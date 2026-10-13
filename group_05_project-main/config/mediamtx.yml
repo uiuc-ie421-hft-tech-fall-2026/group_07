@@ -1,0 +1,11 @@
+webrtcIPsFromInterfaces: yes
+webrtcAdditionalHosts: []
+
+paths:
+  hdmi:
+    # Point to your new script. 
+    # Ensure the path matches where you saved it.
+    runOnInit: /opt/pikvm/scripts/stream_loop.sh
+    
+    # Restart immediately if the script exits (e.g., when signal drops)
+    runOnInitRestart: yes

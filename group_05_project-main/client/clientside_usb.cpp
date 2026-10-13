@@ -1,0 +1,538 @@
+// clientside_usb.cpp
+
+// 1. Define these BEFORE any includes to prevent conflicts and enable modern Windows features
+#define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0600
+
+#include "vendor/mongoose.h" 
+#include "vendor/cJSON.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+// -----------------------------------------------------------------------------
+// HELPER FUNCTIONS (Renamed to avoid conflicts)
+// -----------------------------------------------------------------------------
+static uint64_t my_swap64(uint64_t val) {
+    val = ((val << 8) & 0xFF00FF00FF00FF00ULL) | ((val >> 8) & 0x00FF00FF00FF00FFULL);
+    val = ((val << 16) & 0xFFFF0000FFFF0000ULL) | ((val >> 16) & 0x0000FFFF0000FFFFULL);
+    return (val << 32) | (val >> 32);
+}
+
+static uint64_t my_ntohll(uint64_t n) {
+#if defined(_MSC_VER)
+    return _byteswap_uint64(n);
+#elif defined(__GNUC__) || defined(__clang__)
+    return __builtin_bswap64(n);
+#else
+    return my_swap64(n);
+#endif
+}
+
+static uint64_t my_htonll(uint64_t n) {
+    return my_ntohll(n);
+}
+// -----------------------------------------------------------------------------
+
+#ifdef _WIN32
+  #include <windows.h>
+  #include <winioctl.h>
+  #include <shellapi.h>
+  #include <shlobj.h>
+
+  static HANDLE g_hDrive = INVALID_HANDLE_VALUE;
+
+  static bool has_admin_rights() {
+    return IsUserAnAdmin() != FALSE;
+  }
+
+static bool open_drive_exclusive(const char *path, uint64_t *size) {
+    printf("[DEBUG] Attempting to open drive path: [%s]\n", path);
+    
+    // Open the volume/drive
+g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH, NULL);
+
+    if (g_hDrive == INVALID_HANDLE_VALUE) {
+      DWORD err = GetLastError();
+      printf("[DEBUG] CreateFileA failed! Error Code: %lu\n", err);
+      return false;
+    }
+
+    DWORD bytes = 0;
+    
+    // Attempt to lock. If this fails (e.g. Explorer has it open), we log it but usually continue 
+    // because we might still be able to read. However, NBD writes might fail later if not locked.
+    if (!DeviceIoControl(g_hDrive, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &bytes, NULL)) {
+        printf("[DEBUG] Warning: Could not lock volume (Error %lu). Proceeding anyway...\n", GetLastError());
+    }
+    
+    // Dismount to flush filesystem buffers
+    if (!DeviceIoControl(g_hDrive, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &bytes, NULL)) {
+         printf("[DEBUG] Warning: Could not dismount volume (Error %lu).\n", GetLastError());
+    }
+
+    // METHOD 1: IOCTL_DISK_GET_LENGTH_INFO (Preferred for raw Volumes/Disks)
+    GET_LENGTH_INFORMATION diskLength;
+    if (DeviceIoControl(g_hDrive, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &diskLength, sizeof(diskLength), &bytes, NULL)) {
+        *size = (uint64_t)diskLength.Length.QuadPart;
+    } 
+    // METHOD 2: GetFileSizeEx (Fallback - often fails for volumes)
+    else {
+        DWORD err = GetLastError();
+        printf("[DEBUG] IOCTL_DISK_GET_LENGTH_INFO failed (Error %lu). Trying GetFileSizeEx...\n", err);
+        
+        LARGE_INTEGER sz;
+        if (GetFileSizeEx(g_hDrive, &sz)) {
+            *size = (uint64_t) sz.QuadPart;
+        } else {
+            printf("[DEBUG] GetFileSizeEx failed! Error Code: %lu\n", GetLastError());
+            CloseHandle(g_hDrive);
+            g_hDrive = INVALID_HANDLE_VALUE;
+            return false;
+        }
+    }
+
+    printf("[DEBUG] Drive opened successfully. Size: %llu bytes\n", (unsigned long long)*size);
+    return true;
+  }
+
+  static void close_drive() {
+    if (g_hDrive != INVALID_HANDLE_VALUE) {
+      DWORD bytes = 0;
+      DeviceIoControl(g_hDrive, FSCTL_UNLOCK_VOLUME, NULL, 0, NULL, 0, &bytes, NULL);
+      CloseHandle(g_hDrive);
+      g_hDrive = INVALID_HANDLE_VALUE;
+    }
+  }
+
+  static int read_sector(uint64_t off, void *buf, uint32_t len) {
+    LARGE_INTEGER li; li.QuadPart = (LONGLONG) off;
+    if (!SetFilePointerEx(g_hDrive, li, NULL, FILE_BEGIN)) return 0;
+    DWORD r = 0;
+    return ReadFile(g_hDrive, buf, len, &r, NULL) ? (int) r : 0;
+  }
+
+  static int write_sector(uint64_t off, const void *buf, uint32_t len) {
+    LARGE_INTEGER li; li.QuadPart = (LONGLONG) off;
+    if (!SetFilePointerEx(g_hDrive, li, NULL, FILE_BEGIN)) return 0;
+    DWORD w = 0;
+    return WriteFile(g_hDrive, buf, len, &w, NULL) ? (int) w : 0;
+  }
+
+#else
+  #include <unistd.h>
+  #include <fcntl.h>
+  
+  static int g_fd = -1;
+  static bool has_admin_rights() { return geteuid() == 0; }
+
+  static bool open_drive_exclusive(const char *path, uint64_t *size) {
+    g_fd = open(path, O_RDWR | O_SYNC);
+    if (g_fd < 0) return false;
+    off_t end = lseek(g_fd, 0, SEEK_END);
+    if (end < 0) { close(g_fd); g_fd = -1; return false; }
+    *size = (uint64_t) end;
+    return true;
+  }
+
+  static void close_drive() { if (g_fd >= 0) { close(g_fd); g_fd = -1; } }
+
+  static int read_sector(uint64_t off, void *buf, uint32_t len) {
+    if (lseek(g_fd, (off_t) off, SEEK_SET) < 0) return 0;
+    int r = (int) read(g_fd, buf, len);
+    return r < 0 ? 0 : r;
+  }
+
+  static int write_sector(uint64_t off, const void *buf, uint32_t len) {
+    if (lseek(g_fd, (off_t) off, SEEK_SET) < 0) return 0;
+    int w = (int) write(g_fd, buf, len);
+    return w < 0 ? 0 : w;
+  }
+#endif
+
+// -----------------------------------------------------------------------------
+// NBD Protocol
+// -----------------------------------------------------------------------------
+#define NBD_MAGIC_REQ 0x25609513
+#define NBD_MAGIC_REP 0x67446698
+#pragma pack(push, 1)
+struct nbd_req { uint32_t magic; uint32_t type; char h[8]; uint64_t from; uint32_t len; };
+struct nbd_rep { uint32_t magic; uint32_t err; char h[8]; };
+#pragma pack(pop)
+
+static std::string g_server_url = "ws://127.0.0.1:8000/ws/client";
+static std::string g_active_drive;
+static struct mg_connection *g_nbd_listener = nullptr;
+static bool g_mock_drives = false;
+
+// Track all NBD client connections
+static struct mg_connection *g_nbd_clients[8] = {nullptr};
+static int g_nbd_client_count = 0;
+
+// Global drive state - open once, share among all connections
+static uint64_t g_drive_size = 0;
+static bool g_drive_is_open = false;
+
+static void usage(const char *argv0) {
+  std::printf(
+    "Usage:\n"
+    "  %s --server ws://HOST:8000/ws/client [--mock-drives]\n"
+    "  %s --server ws://HOST:8000/ws/client --drive <PATH>\n"
+    "\n"
+    "Examples:\n"
+    "  %s --server ws://192.168.1.50:8000/ws/client --mock-drives\n"
+    "  %s --server ws://192.168.1.50:8000/ws/client --drive \"\\\\\\\\.\\\\E:\"\n", 
+    argv0, argv0, argv0, argv0);
+}
+
+static char *scan_drives_json() {
+  cJSON *arr = cJSON_CreateArray();
+  int found_count = 0;
+
+  printf("--- Scanning for drives ---\n");
+
+  if (g_mock_drives) {
+    printf("[DEBUG] Using Mock Drives\n");
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "label", "Mock USB Drive");
+    cJSON_AddStringToObject(item, "path", "MOCK:\\\\USB0");
+    cJSON_AddItemToArray(arr, item);
+    found_count++;
+  } else {
+#ifdef _WIN32
+    DWORD mask = GetLogicalDrives();
+    char root[] = "A:\\";
+    char vol[256];
+
+    for (int i = 0; i < 26; i++) {
+      if (mask & (1u << i)) {
+        root[0] = (char)('A' + i);
+        
+        UINT type = GetDriveTypeA(root);
+        printf("[DEBUG] Checking Drive %s - Type: %u", root, type);
+
+        // DRIVE_REMOVABLE = 2, DRIVE_FIXED = 3
+        if ((type == DRIVE_REMOVABLE || type == DRIVE_FIXED) && root[0] != 'C') {
+          printf(" -> CANDIDATE\n");
+            
+          std::memset(vol, 0, sizeof(vol));
+          // Best effort volume name
+          if (!GetVolumeInformationA(root, vol, sizeof(vol), NULL, NULL, NULL, NULL, 0)) {
+              printf("[DEBUG] Failed to get volume label for %s, using default.\n", root);
+          }
+
+          cJSON *item = cJSON_CreateObject();
+          const char* label = vol[0] ? vol : "USB Drive";
+          cJSON_AddStringToObject(item, "label", label);
+
+          char raw[32];
+          std::snprintf(raw, sizeof(raw), "\\\\.\\%c:", root[0]);
+          cJSON_AddStringToObject(item, "path", raw);
+
+          cJSON_AddItemToArray(arr, item);
+          printf("[DEBUG] Added: %s (%s)\n", label, raw);
+          found_count++;
+        } else {
+          printf(" -> SKIPPED (Not removable/fixed or is C:)\n");
+        }
+      }
+    }
+#else
+    // --- LINUX SCANNING IMPLEMENTATION ---
+    DIR *dir = opendir("/sys/block");
+    if (dir) {
+      struct dirent *ent;
+      while ((ent = readdir(dir)) != NULL) {
+        // Skip current/parent dirs and loopback devices
+        if (ent->d_name[0] == '.' || strncmp(ent->d_name, "loop", 4) == 0 || strncmp(ent->d_name, "ram", 3) == 0) {
+            continue;
+        }
+
+        // We usually want sd* (SCSI/USB) or nvme* (SSD)
+        // Adjust filter as needed. Accepting sd* and nvme* here.
+        bool is_disk = (strncmp(ent->d_name, "sd", 2) == 0) || (strncmp(ent->d_name, "nvme", 4) == 0);
+        
+        if (is_disk) {
+            // Check if it's removable (optional, but good for filtering system drives)
+            // For now, we list all physical disks found in /sys/block
+            
+            cJSON *item = cJSON_CreateObject();
+            
+            // Label is hard to get without root/libblkid, using name
+            char label[64];
+            snprintf(label, sizeof(label), "Linux Drive (%s)", ent->d_name);
+            cJSON_AddStringToObject(item, "label", label);
+
+            char path[64];
+            snprintf(path, sizeof(path), "/dev/%s", ent->d_name);
+            cJSON_AddStringToObject(item, "path", path);
+
+            cJSON_AddItemToArray(arr, item);
+            printf("[DEBUG] Found Linux Drive: %s\n", path);
+            found_count++;
+        }
+      }
+      closedir(dir);
+    }
+#endif
+  }
+
+  printf("--- Found %d drives ---\n", found_count);
+
+  cJSON *msg = cJSON_CreateObject();
+  cJSON_AddStringToObject(msg, "type", "drives");
+  cJSON_AddItemToObject(msg, "data", arr);
+
+  char *str = cJSON_PrintUnformatted(msg);
+  printf("[DEBUG] Sending JSON: %s\n", str);
+  cJSON_Delete(msg);
+  return str; 
+}
+
+// Helper to close all NBD client connections
+static void close_all_nbd_clients() {
+  printf("[DEBUG] Closing all NBD client connections...\n");
+  for (int i = 0; i < g_nbd_client_count; i++) {
+    if (g_nbd_clients[i]) {
+      g_nbd_clients[i]->is_closing = 1;
+      g_nbd_clients[i] = nullptr;
+    }
+  }
+  g_nbd_client_count = 0;
+}
+
+// Helper to stop the NBD listener
+static void stop_nbd_listener() {
+  printf("[DEBUG] Stopping NBD listener...\n");
+  
+  // First close all client connections
+  close_all_nbd_clients();
+  
+  // Then close the listener
+  if (g_nbd_listener) {
+    g_nbd_listener->is_closing = 1;
+    g_nbd_listener = nullptr;
+  }
+  
+  // Close the drive and reset state
+  close_drive();
+  g_drive_is_open = false;
+  g_drive_size = 0;
+  
+  // Give Mongoose time to actually close the sockets
+#ifdef _WIN32
+  Sleep(100); // 100ms
+#else
+  usleep(100000); // 100ms
+#endif
+  
+  printf("[DEBUG] NBD listener stopped and port released\n");
+}
+
+static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
+  (void) ev_data;
+  
+  if (ev == MG_EV_ACCEPT) {
+    // Track this client connection
+    if (g_nbd_client_count < 8) {
+      g_nbd_clients[g_nbd_client_count++] = c;
+      printf("[DEBUG] NBD client connected (total: %d)\n", g_nbd_client_count);
+    }
+    
+    // If drive not already open, open it now
+    if (!g_drive_is_open) {
+      if (!open_drive_exclusive(g_active_drive.c_str(), &g_drive_size)) {
+        printf("[ERROR] Failed to open drive: %s\n", g_active_drive.c_str());
+        c->is_closing = 1;
+        return;
+      }
+      g_drive_is_open = true;
+      printf("[DEBUG] Drive opened with size: %llu bytes\n", (unsigned long long)g_drive_size);
+    }
+
+    // Send NBD handshake to this client
+    uint64_t h[2] = { my_htonll(0x4e42444d41474943ULL), my_htonll(0x00420281861253ULL) };
+    uint64_t net_size = my_htonll(g_drive_size);
+    uint32_t f_net = htonl(1);
+    char pad[124] = {0};
+
+    mg_send(c, h, 16);
+    mg_send(c, &net_size, 8);
+    mg_send(c, &f_net, 4);
+    mg_send(c, pad, 124);
+    
+    printf("[DEBUG] Sent NBD handshake to client\n");
+
+  } else if (ev == MG_EV_READ) {
+    struct mg_iobuf *io = &c->recv;
+
+    while (io->len >= sizeof(struct nbd_req)) {
+      struct nbd_req req;
+      std::memcpy(&req, io->buf, sizeof(req));
+
+      if (ntohl(req.magic) != NBD_MAGIC_REQ) {
+        printf("[ERROR] Invalid NBD magic: 0x%08x\n", ntohl(req.magic));
+        c->is_closing = 1;
+        return;
+      }
+
+      const uint32_t len  = ntohl(req.len);
+      const uint32_t type = ntohl(req.type);
+
+      if (type == 1 && io->len < sizeof(req) + len) {
+        return;
+      }
+
+      struct nbd_rep rep;
+      rep.magic = htonl(NBD_MAGIC_REP);
+      rep.err = 0;
+      std::memcpy(rep.h, req.h, 8);
+
+      const uint64_t off = my_ntohll(req.from);
+
+      if (type == 0) {  // READ
+        mg_iobuf_del(io, 0, sizeof(req));
+        mg_send(c, &rep, sizeof(rep));
+
+        char *buf = (char *) std::malloc(len);
+        if (buf) {
+          int r = read_sector(off, buf, len);
+          if (r < (int) len) std::memset(buf + r, 0, len - (uint32_t) r);
+          mg_send(c, buf, len);
+          std::free(buf);
+        }
+      } else if (type == 1) {  // WRITE
+        write_sector(off, io->buf + sizeof(req), len);
+        mg_iobuf_del(io, 0, sizeof(req) + len);
+        mg_send(c, &rep, sizeof(rep));
+      } else {
+        printf("[ERROR] Unknown NBD command type: %u\n", type);
+        c->is_closing = 1;
+        return;
+      }
+    }
+  } else if (ev == MG_EV_CLOSE) {
+    // Remove this client from tracking
+    for (int i = 0; i < g_nbd_client_count; i++) {
+      if (g_nbd_clients[i] == c) {
+        // Shift remaining clients down
+        for (int j = i; j < g_nbd_client_count - 1; j++) {
+          g_nbd_clients[j] = g_nbd_clients[j + 1];
+        }
+        g_nbd_clients[--g_nbd_client_count] = nullptr;
+        printf("[DEBUG] NBD client disconnected (remaining: %d)\n", g_nbd_client_count);
+        break;
+      }
+    }
+    
+    // Only close drive if all clients are gone
+    if (g_nbd_client_count == 0) {
+      close_drive();
+      g_drive_is_open = false;
+      g_drive_size = 0;
+      printf("[DEBUG] All NBD clients gone, drive closed\n");
+    }
+  }
+}
+
+// Helper to strip quotes from JSON strings (e.g., "list" -> list)
+static struct mg_str unquote(struct mg_str s) {
+  if (s.len >= 2 && s.buf[0] == '"' && s.buf[s.len - 1] == '"') {
+    s.buf++;
+    s.len -= 2;
+  }
+  return s;
+}
+
+static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
+  if (ev == MG_EV_WS_MSG) {
+    struct mg_ws_message *wm = (struct mg_ws_message *) ev_data;
+
+    // 1. Get the cmd token
+    struct mg_str raw_cmd = mg_json_get_tok(wm->data, "$.cmd");
+    
+    // Manually unquote cmd for comparison
+    struct mg_str cmd = raw_cmd;
+    if (cmd.len >= 2 && cmd.buf[0] == '"') { cmd.buf++; cmd.len -= 2; }
+
+    if (mg_strcmp(cmd, mg_str("list")) == 0) {
+      printf("[DEBUG] Received list command. Scanning drives...\n");
+      char *json = scan_drives_json();
+      mg_ws_send(c, json, std::strlen(json), WEBSOCKET_OP_TEXT);
+      std::free(json);
+
+    } else if (mg_strcmp(cmd, mg_str("serve")) == 0) {
+      char *p = mg_json_get_str(wm->data, "$.path");
+      
+      if (p) {
+        g_active_drive = p;
+        std::free(p);
+      } else {
+        printf("[ERROR] Could not parse 'path' from JSON\n");
+        return;
+      }
+
+      printf("[DEBUG] Serving path: [%s]\n", g_active_drive.c_str());
+
+      // Properly stop any existing NBD session
+      if (g_nbd_listener) {
+        printf("[DEBUG] Stopping existing NBD listener before starting new one...\n");
+        stop_nbd_listener();
+      }
+      
+      // Listen on 0.0.0.0 so WSL can connect
+      g_nbd_listener = mg_listen(c->mgr, "tcp://0.0.0.0:10809", nbd_handler, NULL);
+
+      if (g_nbd_listener) {
+        printf("[DEBUG] NBD Server listening on port 10809. Sending ready signal.\n");
+        mg_ws_send(c, "{\"type\":\"ready\"}", 16, WEBSOCKET_OP_TEXT);
+      } else {
+        printf("[ERROR] Failed to listen on port 10809 (Is it already in use?)\n");
+      }
+
+    } else if (mg_strcmp(cmd, mg_str("stop")) == 0) {
+      printf("[DEBUG] Received stop command\n");
+      stop_nbd_listener();
+    }
+  }
+}
+
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; i++) {
+    if ((std::strcmp(argv[i], "--server") == 0 || std::strcmp(argv[i], "-s") == 0) && i + 1 < argc) {
+      g_server_url = argv[++i];
+    } else if (std::strcmp(argv[i], "--mock-drives") == 0) {
+      g_mock_drives = true;
+    } else if (std::strcmp(argv[i], "--drive") == 0 && i + 1 < argc) {
+      g_active_drive = argv[++i];
+    } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+      usage(argv[0]);
+      return 0;
+    }
+  }
+
+#ifdef _WIN32
+  if (!g_mock_drives && !has_admin_rights()) {
+    std::printf("ERROR: Run as Administrator to access raw physical drives.\n");
+    std::printf("Or use --mock-drives to test connection without admin.\n");
+    return 1;
+  }
+#endif
+
+  struct mg_mgr mgr;
+  mg_mgr_init(&mgr);
+
+  mg_ws_connect(&mgr, g_server_url.c_str(), ws_handler, NULL, NULL);
+  
+  printf("Client running. Connecting to %s...\n", g_server_url.c_str());
+
+  for (;;) mg_mgr_poll(&mgr, 1000);
+
+  mg_mgr_free(&mgr);
+  return 0;
+}

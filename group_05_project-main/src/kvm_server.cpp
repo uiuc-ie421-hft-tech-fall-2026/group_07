@@ -1,0 +1,397 @@
+// kvm_server.cpp - Updated sections
+
+#include "vendor/mongoose.h"
+#include "vendor/cJSON.h"
+#include "kvm_server.hpp"
+
+#include <pthread.h>
+#include <fcntl.h>
+#include <linux/nbd.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <stdarg.h>
+#include <unistd.h>
+#include <cerrno>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+#include <sys/stat.h>
+#include <linux/fs.h>
+
+// Kernel Defs
+#ifndef BLKRASET
+#define BLKRASET _IO(0x12, 98)
+#endif
+#define NBD_PORT 10809
+#define NBD_DEV "/dev/nbd0"
+#ifndef NBD_SET_SIZE_BLOCKS
+#define NBD_SET_SIZE_BLOCKS _IO(0xab, 7)
+#endif
+
+// Global State
+static struct mg_connection *g_client_ws = nullptr;
+static std::string g_drive_cache;
+
+// Add flag to coordinate cleanup
+static volatile bool g_nbd_is_mounted = false;
+static pthread_mutex_t g_nbd_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t mg_ntohll(uint64_t n) {
+#if defined(__GNUC__) || defined(__clang__)
+  return __builtin_bswap64(n);
+#else
+  return (((uint64_t)mg_ntohl(n)) << 32) | mg_ntohl(n >> 32);
+#endif
+}
+
+static bool wait_for_nbd_ready(const char* dev, int timeout_ms) {
+    const int step_ms = 50;
+    int waited = 0;
+    
+    MG_INFO(("DEBUG: waiting for %s...", dev));
+
+    while (waited < timeout_ms) {
+        struct stat st{};
+        if (stat(dev, &st) == 0 && S_ISBLK(st.st_mode)) {
+            int fd = open(dev, O_RDONLY | O_NONBLOCK);
+            if (fd >= 0) {
+                unsigned long long bytes = 0;
+                if (ioctl(fd, BLKGETSIZE64, &bytes) == 0 && bytes >= 512) {
+                    unsigned char sector[512];
+                    ssize_t r = pread(fd, sector, sizeof(sector), 0);
+                    close(fd);
+
+                    if (r == (ssize_t)sizeof(sector)) {
+                        MG_INFO(("DEBUG: %s is ready. Size: %llu, Read probe: OK", dev, bytes));
+                        return true;
+                    } else {
+                         if (waited % 1000 == 0) MG_INFO(("DEBUG: Read probe failed on %s (r=%ld, err=%s)", dev, r, strerror(errno)));
+                    }
+                } else {
+                    close(fd);
+                    if (waited % 1000 == 0) MG_INFO(("DEBUG: Size check failed on %s (bytes=%llu)", dev, bytes));
+                }
+            } else {
+                 if (waited % 1000 == 0) MG_INFO(("DEBUG: Open failed on %s: %s", dev, strerror(errno)));
+            }
+        } else {
+             if (waited % 1000 == 0) MG_INFO(("DEBUG: Stat failed or not block device: %s", dev));
+        }
+
+        usleep(step_ms * 1000);
+        waited += step_ms;
+    }
+    
+    MG_ERROR(("DEBUG: Timed out waiting for %s", dev));
+    return false;
+}
+
+static std::string get_wsl_gateway_ip() {
+    char buf[128];
+    std::string result = "127.0.0.1";
+    
+    FILE* pipe = popen("ip route show | grep default | awk '{print $3}'", "r");
+    
+    if (!pipe) {
+        MG_ERROR(("DEBUG: Failed to run ip route command"));
+        return result;
+    }
+    
+    if (fgets(buf, sizeof(buf), pipe) != nullptr) {
+        result = buf;
+        while (!result.empty() && (result.back() == '\n' || result.back() == '\r' || result.back() == ' ')) {
+            result.pop_back();
+        }
+        MG_INFO(("DEBUG: Detected WSL Gateway IP: '%s'", result.c_str()));
+    } else {
+        MG_INFO(("DEBUG: Could not read IP from pipe, defaulting to 127.0.0.1"));
+    }
+    pclose(pipe);
+    return result;
+}
+
+static void* delayed_mount_func(void* arg) {
+    (void)arg;
+
+    MG_INFO(("Delayed Mount: Thread started. Waiting for /dev/nbd0..."));
+
+    if (!wait_for_nbd_ready("/dev/nbd0", 5000)) {
+        MG_ERROR(("Delayed Mount: /dev/nbd0 not ready in time; not attaching gadget"));
+        return nullptr;
+    }
+
+    MG_INFO(("Delayed Mount: /dev/nbd0 ready, attaching to USB gadget..."));
+
+    if (set_usb_image("/dev/nbd0")) {
+        MG_INFO(("Delayed Mount: set_usb_image Success!"));
+        pthread_mutex_lock(&g_nbd_mutex);
+        g_nbd_is_mounted = true;
+        pthread_mutex_unlock(&g_nbd_mutex);
+    } else {
+        MG_ERROR(("Delayed Mount: Failed to set USB image. Attempting recovery eject..."));
+        set_usb_image("");
+    }
+    return nullptr;
+}
+
+// NBD thread
+static void *nbd_thread_func(void *arg) {
+  char *ip = static_cast<char *>(arg);
+  int sock = -1, nbd = -1;
+
+  MG_INFO(("NBD Thread: Connecting to %s:%d...", ip, NBD_PORT));
+
+  sock = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (sock < 0) { 
+      MG_ERROR(("NBD Thread: Failed to create socket: %s", strerror(errno))); 
+      free(ip); return nullptr; 
+  }
+
+  struct sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(NBD_PORT);
+  if (inet_pton(AF_INET, ip, &addr.sin_addr) <= 0) {
+      MG_ERROR(("NBD Thread: Invalid IP address format: %s", ip));
+      close(sock); free(ip); return nullptr;
+  }
+
+  bool connected = false;
+  for (int i = 0; i < 50; i++) {
+    if (::connect(sock, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0) {
+        connected = true;
+        break;
+    }
+    if (i % 10 == 0) MG_INFO(("NBD Thread: Connect attempt %d failed: %s", i, strerror(errno)));
+    usleep(100000);
+  }
+
+  if (!connected) {
+      MG_ERROR(("NBD Thread: Failed to connect after retries. Aborting."));
+      close(sock); free(ip); return nullptr;
+  }
+
+  MG_INFO(("NBD Thread: TCP Connection established. Setting socket options..."));
+
+  int one = 1;
+  int buf = 1024 * 1024;
+  setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &buf, sizeof(buf));
+  setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &buf, sizeof(buf));
+
+  char tmp[152];
+  ssize_t received = recv(sock, tmp, sizeof(tmp), MSG_WAITALL);
+  if (received < static_cast<ssize_t>(sizeof(tmp))) {
+    MG_ERROR(("NBD Thread: Short read during handshake. Got %ld bytes, expected %lu. Err: %s", received, sizeof(tmp), strerror(errno)));
+    close(sock); free(ip); return nullptr;
+  }
+
+  MG_INFO(("NBD Thread: Handshake received. Magic: %02x %02x %02x %02x", 
+           (unsigned char)tmp[0], (unsigned char)tmp[1], (unsigned char)tmp[2], (unsigned char)tmp[3]));
+
+  uint64_t net_size;
+  std::memcpy(&net_size, tmp + 16, sizeof(net_size));
+  uint64_t size_bytes = mg_ntohll(net_size);
+
+  MG_INFO(("NBD Thread: Handshake complete. Drive Size: %llu bytes", (unsigned long long)size_bytes));
+
+  nbd = open(NBD_DEV, O_RDWR);
+  if (nbd < 0) { 
+      MG_ERROR(("NBD Thread: Failed to open %s: %s", NBD_DEV, strerror(errno))); 
+      close(sock); free(ip); return nullptr; 
+  }
+
+  MG_INFO(("NBD Thread: Configuring IOCTLs..."));
+
+  if (ioctl(nbd, NBD_CLEAR_SOCK) < 0) MG_ERROR(("IOCTL CLEAR_SOCK failed: %s", strerror(errno)));
+  if (ioctl(nbd, NBD_SET_SOCK, sock) < 0) MG_ERROR(("IOCTL SET_SOCK failed: %s", strerror(errno)));
+  if (ioctl(nbd, NBD_SET_BLKSIZE, (uint32_t)512) < 0) MG_ERROR(("IOCTL SET_BLKSIZE failed: %s", strerror(errno)));
+  if (ioctl(nbd, NBD_SET_SIZE_BLOCKS, size_bytes / 512) < 0) MG_ERROR(("IOCTL SET_SIZE_BLOCKS failed: %s", strerror(errno)));
+  if (ioctl(nbd, BLKRASET, 256) < 0) MG_INFO(("IOCTL BLKRASET failed (non-critical): %s", strerror(errno)));
+
+  MG_INFO(("NBD Thread: Spawning delayed mount thread..."));
+  pthread_t m_tid;
+  if (pthread_create(&m_tid, nullptr, delayed_mount_func, nullptr) != 0) {
+      MG_ERROR(("NBD Thread: Failed to create mount thread: %s", strerror(errno)));
+  } else {
+      pthread_detach(m_tid);
+  }
+
+  MG_INFO(("NBD Thread: Entering NBD_DO_IT (Blocking Kernel Loop)..."));
+
+  // Start processing requests (BLOCKING)
+  int err = ioctl(nbd, NBD_DO_IT);
+  
+  MG_INFO(("NBD Thread: Exited NBD_DO_IT. Return code: %d, Error: %s", err, strerror(errno)));
+
+  // --- PROPER CLEANUP SEQUENCE ---
+  MG_INFO(("NBD Thread: Starting cleanup sequence..."));
+  
+  // 1. Check if we're mounted before trying to eject
+  pthread_mutex_lock(&g_nbd_mutex);
+  bool was_mounted = g_nbd_is_mounted;
+  g_nbd_is_mounted = false;
+  pthread_mutex_unlock(&g_nbd_mutex);
+  
+  // 2. Give time for any pending operations to complete
+  usleep(500000); // 500ms
+  
+  // 3. Clear NBD device BEFORE ejecting USB
+  MG_INFO(("NBD Thread: Clearing NBD device..."));
+  ioctl(nbd, NBD_CLEAR_SOCK);
+  ioctl(nbd, NBD_CLEAR_QUE);
+  close(nbd);
+  
+  // 4. Give NBD time to fully release
+  usleep(500000); // 500ms
+  
+  // 5. NOW eject from USB gadget (if it was mounted)
+  if (was_mounted) {
+      MG_INFO(("NBD Thread: Ejecting from USB gadget..."));
+      if (!set_usb_image("")) {
+          MG_ERROR(("NBD Thread: Failed to eject USB image"));
+      }
+  } else {
+      MG_INFO(("NBD Thread: Skipping USB eject (was not mounted)"));
+  }
+  
+  // 6. Close network socket
+  close(sock);
+  free(ip);
+  
+  MG_INFO(("NBD Thread: Cleanup complete."));
+  return nullptr;
+}
+
+static struct mg_str unquote(struct mg_str s) {
+  if (s.len >= 2 && s.buf[0] == '"') { s.buf++; s.len -= 2; }
+  return s;
+}
+
+void kvm_startup() {
+    // Startup logic now in main
+}
+
+bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
+  if (mg_match(hm->uri, mg_str("/ws/client"), nullptr) || 
+      mg_match(hm->uri, mg_str("/api/*"), nullptr)) {
+      MG_INFO(("HTTP Request: %.*s", (int)hm->uri.len, hm->uri.buf));
+  }
+
+  if (mg_match(hm->uri, mg_str("/ws/client"), nullptr)) {
+    mg_ws_upgrade(c, hm, nullptr);
+    g_client_ws = c;
+    const char *msg = "{\"cmd\": \"list\"}";
+    mg_ws_send(c, msg, strlen(msg), WEBSOCKET_OP_TEXT);
+    MG_INFO(("WS: Upgraded client connection"));
+    return true;
+  }
+  else if (mg_match(hm->uri, mg_str("/api/drives"), nullptr)) {
+    if (g_client_ws) mg_ws_send(g_client_ws, "{\"cmd\": \"list\"}", 15, WEBSOCKET_OP_TEXT);
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                  "{\"connected\": %s, \"drives\": %s}",
+                  g_client_ws ? "true" : "false", g_drive_cache.empty() ? "[]" : g_drive_cache.c_str());
+    return true;
+  }
+  else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
+    if (!g_client_ws) {
+      MG_ERROR(("API Mount: No WS client connected to forward request to"));
+      mg_http_reply(c, 503, "", "{\"error\": \"No Client Connected\"}");
+      return true;
+    }
+    struct mg_str path = mg_json_get_tok(hm->body, "$.path");
+    MG_INFO(("API Mount: Requesting mount for path: %.*s", (int)path.len, path.buf));
+    
+    char msg[512];
+    mg_snprintf(msg, sizeof(msg), "{\"cmd\": \"serve\", \"path\": %.*s}", (int)path.len, path.buf);
+    mg_ws_send(g_client_ws, msg, strlen(msg), WEBSOCKET_OP_TEXT);
+    mg_http_reply(c, 200, "", "{\"status\": \"init\"}");
+    return true;
+  }
+  else if (mg_match(hm->uri, mg_str("/api/unmount"), nullptr)) {
+    MG_INFO(("API Unmount received"));
+    
+    // Step 1: Tell client to stop serving (close NBD server)
+    if (g_client_ws) {
+        MG_INFO(("Unmount: Sending stop command to client..."));
+        mg_ws_send(g_client_ws, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
+    }
+    
+    // Step 2: Wait a moment for client to close NBD server
+    usleep(200000); // 200ms
+    
+    // Step 3: Send disconnect to NBD device (this will cause NBD_DO_IT to exit)
+    MG_INFO(("Unmount: Disconnecting NBD device..."));
+    int fd = open(NBD_DEV, O_RDWR);
+    if (fd >= 0) { 
+        if (ioctl(fd, NBD_DISCONNECT) < 0) {
+            MG_ERROR(("Unmount: IOCTL DISCONNECT failed: %s", strerror(errno)));
+        } else {
+            MG_INFO(("Unmount: NBD_DISCONNECT successful"));
+        }
+        close(fd); 
+    } else {
+        MG_ERROR(("Unmount: Failed to open device for disconnect: %s", strerror(errno)));
+    }
+    
+    // Note: The actual USB gadget eject will happen in nbd_thread_func cleanup
+    // This ensures proper ordering: disconnect NBD, clear device, THEN eject USB
+    
+    mg_http_reply(c, 200, "", "{\"status\": \"ok\"}");
+    return true;
+  }
+  return false;
+}
+
+bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
+  if (c != g_client_ws) return false;
+  if (ev == MG_EV_WS_MSG) {
+    auto *wm = (struct mg_ws_message *)ev_data;
+    struct mg_str type = unquote(mg_json_get_tok(wm->data, "$.type"));
+    
+    MG_INFO(("WS Message received. Type: %.*s", (int)type.len, type.buf));
+
+    if (mg_strcmp(type, mg_str("drives")) == 0) {
+      struct mg_str data = mg_json_get_tok(wm->data, "$.data");
+      g_drive_cache.assign(data.buf, data.len);
+      MG_INFO(("WS: Drive cache updated. Len: %lu", g_drive_cache.length()));
+      return true;
+    } else if (mg_strcmp(type, mg_str("ready")) == 0) {
+      char ip[64];
+      mg_snprintf(ip, sizeof(ip), "%M", mg_print_ip, &c->rem);
+      std::string target = ip;
+      
+      MG_INFO(("WS: Client ready signal from IP: %s", target.c_str()));
+      
+      // WSL Check
+      if (target == "127.0.0.1") {
+          std::string gw = get_wsl_gateway_ip();
+          if (gw != "127.0.0.1") {
+              MG_INFO(("WSL: Re-routing localhost to gateway: %s", gw.c_str()));
+              target = gw;
+          }
+      }
+      
+      pthread_t tid;
+      if (pthread_create(&tid, nullptr, nbd_thread_func, strdup(target.c_str())) != 0) {
+          MG_ERROR(("WS: Failed to spawn NBD thread: %s", strerror(errno)));
+      } else {
+          pthread_detach(tid);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void kvm_on_close(struct mg_connection *c) {
+  if (c == g_client_ws) {
+      MG_INFO(("WS: Client disconnected"));
+      g_client_ws = nullptr;
+  }
+}

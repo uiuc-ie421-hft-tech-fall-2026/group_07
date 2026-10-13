@@ -1,0 +1,16 @@
+[Unit]
+Description=Load NBD Kernel Module for PiKVM Network Drives
+DefaultDependencies=no
+Before=sysinit.target
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe nbd max_part=8
+ExecStop=/sbin/modprobe -r nbd
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=sysinit.target

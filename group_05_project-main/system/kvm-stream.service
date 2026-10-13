@@ -1,0 +1,23 @@
+[Unit]
+Description=HDMI CSI Bridge and MediaMTX Streamer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/pikvm/scripts/start_stream.sh
+WorkingDirectory=/opt/pikvm
+
+# 1. Restart logic
+Restart=always
+RestartSec=3
+
+# 2. Signal Handling fixes
+# Send SIGINT (Ctrl+C) instead of SIGTERM. MediaMTX shuts down faster this way.
+KillSignal=SIGINT
+# Give it 5 seconds to close hooks before force killing
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

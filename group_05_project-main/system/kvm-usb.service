@@ -1,0 +1,11 @@
+[Unit]
+Description=USB Gadget
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/pikvm/scripts/usb_gadget.sh
+
+[Install]
+WantedBy=multi-user.target

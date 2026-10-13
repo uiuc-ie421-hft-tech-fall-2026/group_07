@@ -1,0 +1,101 @@
+#!/bin/bash
+
+# ==========================================
+# PiKVM USB Gadget Initialization Script
+# Fixed for Raspberry Pi OS Lite / Console
+# ==========================================
+
+# 1. Cleanup existing gadget if it exists
+if [ -d /sys/kernel/config/usb_gadget/pikvm ]; then
+    cd /sys/kernel/config/usb_gadget/pikvm
+    
+    # Unbind the gadget
+    if [ -f UDC ]; then
+        echo "" > UDC 2>/dev/null
+    fi
+    
+    # Remove configuration links
+    rm -f configs/c.1/hid.usb0 2>/dev/null
+    rm -f configs/c.1/hid.usb1 2>/dev/null
+    rm -f configs/c.1/mass_storage.usb0 2>/dev/null
+    
+    # Remove functions
+    rmdir functions/hid.usb0 2>/dev/null
+    rmdir functions/hid.usb1 2>/dev/null
+    rmdir functions/mass_storage.usb0 2>/dev/null
+    
+    # Remove configuration
+    rmdir configs/c.1/strings/0x409 2>/dev/null
+    rmdir configs/c.1 2>/dev/null
+    
+    # Remove strings
+    rmdir strings/0x409 2>/dev/null
+    
+    # Remove gadget
+    cd ..
+    rmdir pikvm 2>/dev/null
+fi
+
+# 2. Create new gadget
+cd /sys/kernel/config/usb_gadget/
+mkdir -p pikvm
+cd pikvm
+
+# 3. Define Device ID and Class
+echo 0x1d6b > idVendor  # Linux Foundation
+echo 0x0104 > idProduct # Multifunction Composite Gadget
+echo 0x0100 > bcdDevice # v1.0.0
+echo 0x0200 > bcdUSB    # USB2
+
+# [FIX] Explicitly zero these so host enumerates interfaces individually
+echo 0 > bDeviceClass
+echo 0 > bDeviceSubClass
+echo 0 > bDeviceProtocol
+
+# 4. Define Strings
+mkdir -p strings/0x409
+echo "fedcba98765432-v3" > strings/0x409/serialnumber
+echo "PiKVM" > strings/0x409/manufacturer
+echo "Composite KVM Device" > strings/0x409/product
+
+# 5. Create Configuration
+mkdir -p configs/c.1/strings/0x409
+echo "Config 1: Keyboard, Mouse, Mass Storage" > configs/c.1/strings/0x409/configuration
+echo 250 > configs/c.1/MaxPower
+# [FIX] Add Remote Wakeup support (0xa0 = Bus Powered + Remote Wakeup)
+echo 0xa0 > configs/c.1/bmAttributes
+
+# 6. Keyboard Function (Boot Interface: ENABLED)
+# We keep this as Boot Interface so it works in BIOS
+mkdir -p functions/hid.usb0
+echo 1 > functions/hid.usb0/protocol
+echo 1 > functions/hid.usb0/subclass
+echo 8 > functions/hid.usb0/report_length
+echo -ne \\x05\\x01\\x09\\x06\\xa1\\x01\\x05\\x07\\x19\\xe0\\x29\\xe7\\x15\\x00\\x25\\x01\\x75\\x01\\x95\\x08\\x81\\x02\\x95\\x01\\x75\\x08\\x81\\x03\\x95\\x05\\x75\\x01\\x05\\x08\\x19\\x01\\x29\\x05\\x91\\x02\\x95\\x01\\x75\\x03\\x91\\x03\\x95\\x06\\x75\\x08\\x15\\x00\\x25\\x65\\x05\\x07\\x19\\x00\\x29\\x65\\x81\\x00\\xc0 > functions/hid.usb0/report_desc
+ln -s functions/hid.usb0 configs/c.1/
+
+# 7. Mouse Function (Boot Interface: DISABLED)
+# [FIX] Protocol and Subclass set to 0 to prevent conflict with Lite OS
+mkdir -p functions/hid.usb1
+echo 0 > functions/hid.usb1/protocol
+echo 0 > functions/hid.usb1/subclass
+echo 4 > functions/hid.usb1/report_length
+echo -ne \\x05\\x01\\x09\\x02\\xa1\\x01\\x09\\x01\\xa1\\x00\\x05\\x09\\x19\\x01\\x29\\x03\\x15\\x00\\x25\\x01\\x95\\x03\\x75\\x01\\x81\\x02\\x95\\x01\\x75\\x05\\x81\\x01\\x05\\x01\\x09\\x30\\x09\\x31\\x09\\x38\\x15\\x81\\x25\\x7f\\x75\\x08\\x95\\x03\\x81\\x06\\xc0\\xc0 > functions/hid.usb1/report_desc
+ln -s functions/hid.usb1 configs/c.1/
+
+# 8. Mass Storage Function
+mkdir -p functions/mass_storage.usb0
+echo 1 > functions/mass_storage.usb0/stall
+echo 0 > functions/mass_storage.usb0/lun.0/cdrom
+echo 0 > functions/mass_storage.usb0/lun.0/ro
+echo 1 > functions/mass_storage.usb0/lun.0/removable 
+echo "" > functions/mass_storage.usb0/lun.0/file
+ln -s functions/mass_storage.usb0 configs/c.1/
+
+# 9. Enable Gadget
+ls /sys/class/udc > UDC
+
+echo "USB Gadget configured successfully"
+echo "Keyboard: Boot Protocol (BIOS safe)"
+echo "Mouse: HID Protocol (Lite OS safe)"
+echo "Mass Storage: Ready"

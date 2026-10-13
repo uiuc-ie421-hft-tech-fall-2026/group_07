@@ -1,0 +1,26 @@
+[Unit]
+Description=KVM Web Interface and Control Server
+After=network.target network-online.target kvm-usb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+WorkingDirectory=/opt/pikvm
+
+ExecStart=/opt/pikvm/build/kvm-web
+
+# run as root for to use gadget
+User=root
+Group=root
+
+# Restart automatically if it crashes
+Restart=always
+RestartSec=5
+
+# Environment variables for main.cpp
+Environment=PORT=8000
+Environment=LOG_LEVEL=info
+
+[Install]
+WantedBy=multi-user.target
