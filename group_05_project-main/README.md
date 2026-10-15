@@ -226,9 +226,12 @@ sudo ./install.sh
 ### Web Interface
 Once the installation is complete, you can access the KVM interface via a web browser.
 1. Identify the IP address of your Raspberry Pi.
-2. Navigate to: `http://<pi-ip>:8000`
+2. Navigate to: `http://<pi-ip>:8000/login.html`
+3. Sign in (default lab user **admin** / **changeme** — change via `scripts/gen_password.sh`; see [docs/AUTH.md](docs/AUTH.md)).
 
 *(Replace `<pi-ip>` with the actual IP address of your Raspberry Pi)*
+
+Auth gates `/api/*`, `/control`, and `/ws/client`. Lab escape hatch: `KVM_AUTH_DISABLED=1`. TLS via Caddy is documented in `config/Caddyfile` and `docs/AUTH.md`.
 
 <img src="assets/interface.png" alt="Rishabh Gaur" width="400" style="border-radius:10px;">
 
