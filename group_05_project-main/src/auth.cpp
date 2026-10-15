@@ -1,0 +1,442 @@
+#include "auth.hpp"
+
+#include <argon2.h>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+const char *kCookieName = "kvm_session";
+const int kDefaultTtlSec = 24 * 60 * 60;
+
+std::string g_auth_conf;
+std::string g_session_dir;
+int g_session_ttl = kDefaultTtlSec;
+bool g_auth_disabled = false;
+
+std::string trim(std::string s) {
+  auto start = s.find_first_not_of(" \t\r\n");
+  if (start == std::string::npos) return "";
+  auto end = s.find_last_not_of(" \t\r\n");
+  return s.substr(start, end - start + 1);
+}
+
+bool mkdir_p(const std::string &path, mode_t mode = 0755) {
+  if (path.empty()) return false;
+  if (mkdir(path.c_str(), mode) == 0 || errno == EEXIST) return true;
+  // Create parents
+  size_t pos = 0;
+  while ((pos = path.find('/', pos + 1)) != std::string::npos) {
+    std::string parent = path.substr(0, pos);
+    if (parent.empty()) continue;
+    if (mkdir(parent.c_str(), mode) != 0 && errno != EEXIST) return false;
+  }
+  return mkdir(path.c_str(), mode) == 0 || errno == EEXIST;
+}
+
+std::string env_or(const char *key, const char *fallback) {
+  const char *v = std::getenv(key);
+  return (v && v[0]) ? std::string(v) : std::string(fallback);
+}
+
+std::string random_token_hex(size_t nbytes) {
+  std::vector<uint8_t> buf(nbytes);
+  mg_random(buf.data(), buf.size());
+  static const char *hex = "0123456789abcdef";
+  std::string out;
+  out.resize(nbytes * 2);
+  for (size_t i = 0; i < nbytes; ++i) {
+    out[i * 2] = hex[buf[i] >> 4];
+    out[i * 2 + 1] = hex[buf[i] & 0xf];
+  }
+  return out;
+}
+
+std::string session_path(const std::string &token) {
+  // Token is hex-only from us; still reject path chars.
+  if (token.empty() || token.find('/') != std::string::npos ||
+      token.find("..") != std::string::npos) {
+    return "";
+  }
+  return g_session_dir + "/" + token;
+}
+
+bool parse_cookie(const struct mg_http_message *hm, std::string *token) {
+  struct mg_str *cookie = mg_http_get_header((struct mg_http_message *)hm, "Cookie");
+  if (!cookie || !cookie->buf) return false;
+  std::string raw(cookie->buf, cookie->len);
+  std::string key = std::string(kCookieName) + "=";
+  size_t pos = 0;
+  while (pos < raw.size()) {
+    size_t next = raw.find(';', pos);
+    std::string part = trim(raw.substr(pos, next == std::string::npos ? std::string::npos : next - pos));
+    if (part.compare(0, key.size(), key) == 0) {
+      *token = part.substr(key.size());
+      return !token->empty();
+    }
+    if (next == std::string::npos) break;
+    pos = next + 1;
+  }
+  return false;
+}
+
+bool load_session_file(const std::string &token, AuthUser *out, time_t *expires) {
+  std::string path = session_path(token);
+  if (path.empty()) return false;
+  std::ifstream in(path);
+  if (!in.is_open()) return false;
+  std::string user, role;
+  long exp = 0;
+  std::string line;
+  while (std::getline(in, line)) {
+    line = trim(line);
+    if (line.compare(0, 5, "user=") == 0) user = line.substr(5);
+    else if (line.compare(0, 5, "role=") == 0) role = line.substr(5);
+    else if (line.compare(0, 8, "expires=") == 0) {
+      try { exp = std::stol(line.substr(8)); } catch (...) { exp = 0; }
+    }
+  }
+  if (user.empty() || role.empty() || exp == 0) return false;
+  if (std::time(nullptr) > exp) {
+    unlink(path.c_str());
+    return false;
+  }
+  if (out) {
+    out->user = user;
+    out->role = role;
+  }
+  if (expires) *expires = exp;
+  return true;
+}
+
+bool write_session_file(const std::string &token, const AuthUser &user, time_t expires) {
+  std::string path = session_path(token);
+  if (path.empty()) return false;
+  std::string tmp = path + ".tmp";
+  std::ofstream out(tmp, std::ios::trunc);
+  if (!out.is_open()) return false;
+  out << "user=" << user.user << "\n";
+  out << "role=" << user.role << "\n";
+  out << "expires=" << expires << "\n";
+  out.close();
+  return rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+void delete_session_file(const std::string &token) {
+  std::string path = session_path(token);
+  if (!path.empty()) unlink(path.c_str());
+}
+
+// auth.conf line: username:password_hash:role
+struct AuthRecord {
+  std::string user;
+  std::string hash;
+  std::string role;
+};
+
+bool load_auth_records(std::vector<AuthRecord> *out) {
+  out->clear();
+  std::ifstream in(g_auth_conf);
+  if (!in.is_open()) {
+    std::cerr << "auth: cannot open " << g_auth_conf << std::endl;
+    return false;
+  }
+  std::string line;
+  while (std::getline(in, line)) {
+    line = trim(line);
+    if (line.empty() || line[0] == '#') continue;
+    // Split into 3 fields on ':' — hash may start with $argon2id$...
+    size_t c1 = line.find(':');
+    if (c1 == std::string::npos) continue;
+    size_t c2 = line.rfind(':');
+    if (c2 == std::string::npos || c2 <= c1) continue;
+    AuthRecord r;
+    r.user = line.substr(0, c1);
+    r.hash = line.substr(c1 + 1, c2 - c1 - 1);
+    r.role = line.substr(c2 + 1);
+    if (!r.user.empty() && !r.hash.empty() && !r.role.empty()) out->push_back(r);
+  }
+  return !out->empty();
+}
+
+bool verify_sha256_hash(const std::string &encoded, const std::string &password) {
+  // Format: sha256$<hex_salt>$<hex_digest> where digest = SHA256(salt_bytes || password)
+  if (encoded.compare(0, 7, "sha256$") != 0) return false;
+  size_t s1 = 7;
+  size_t s2 = encoded.find('$', s1);
+  if (s2 == std::string::npos) return false;
+  std::string salt_hex = encoded.substr(s1, s2 - s1);
+  std::string dig_hex = encoded.substr(s2 + 1);
+  if (salt_hex.size() % 2 || dig_hex.size() != 64) return false;
+
+  std::vector<uint8_t> salt(salt_hex.size() / 2);
+  auto hexval = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (size_t i = 0; i < salt.size(); ++i) {
+    int a = hexval(salt_hex[i * 2]);
+    int b = hexval(salt_hex[i * 2 + 1]);
+    if (a < 0 || b < 0) return false;
+    salt[i] = (uint8_t)((a << 4) | b);
+  }
+
+  std::vector<uint8_t> data = salt;
+  data.insert(data.end(), password.begin(), password.end());
+  uint8_t digest[32];
+  mg_sha256(digest, data.data(), data.size());
+
+  static const char *hex = "0123456789abcdef";
+  std::string got;
+  got.resize(64);
+  for (int i = 0; i < 32; ++i) {
+    got[i * 2] = hex[digest[i] >> 4];
+    got[i * 2 + 1] = hex[digest[i] & 0xf];
+  }
+  // Constant-time-ish compare
+  if (got.size() != dig_hex.size()) return false;
+  unsigned diff = 0;
+  for (size_t i = 0; i < got.size(); ++i) {
+    char a = got[i];
+    char b = dig_hex[i];
+    if (b >= 'A' && b <= 'F') b = (char)(b - 'A' + 'a');
+    diff |= (unsigned)(a ^ b);
+  }
+  return diff == 0;
+}
+
+bool verify_password(const std::string &encoded, const std::string &password) {
+  if (encoded.compare(0, 10, "$argon2id$") == 0) {
+    return argon2id_verify(encoded.c_str(), password.c_str(), password.size()) == ARGON2_OK;
+  }
+  if (encoded.compare(0, 9, "$argon2i$") == 0) {
+    return argon2i_verify(encoded.c_str(), password.c_str(), password.size()) == ARGON2_OK;
+  }
+  if (encoded.compare(0, 9, "$argon2d$") == 0) {
+    return argon2d_verify(encoded.c_str(), password.c_str(), password.size()) == ARGON2_OK;
+  }
+  if (encoded.compare(0, 7, "sha256$") == 0) {
+    return verify_sha256_hash(encoded, password);
+  }
+  return false;
+}
+
+bool lookup_credentials(const std::string &username, const std::string &password,
+                        AuthUser *out) {
+  std::vector<AuthRecord> records;
+  if (!load_auth_records(&records)) return false;
+  for (const auto &r : records) {
+    if (r.user != username) continue;
+    if (!verify_password(r.hash, password)) return false;
+    out->user = r.user;
+    out->role = r.role;
+    return true;
+  }
+  return false;
+}
+
+void json_error(struct mg_connection *c, int status, const char *err, const char *msg) {
+  mg_http_reply(c, status, "Content-Type: application/json\r\n",
+                "{\"error\":\"%s\",\"message\":\"%s\"}\n", err, msg);
+}
+
+}  // namespace
+
+void auth_init() {
+  g_auth_disabled = false;
+  const char *dis = std::getenv("KVM_AUTH_DISABLED");
+  if (dis && (strcmp(dis, "1") == 0 || strcmp(dis, "true") == 0 || strcmp(dis, "TRUE") == 0)) {
+    g_auth_disabled = true;
+    std::cerr << "WARNING: KVM_AUTH_DISABLED=1 — authentication is OFF (lab bring-up only)\n";
+  }
+
+  // Prefer production path, then repo lab path.
+  const char *env_conf = std::getenv("KVM_AUTH_CONF");
+  if (env_conf && env_conf[0]) {
+    g_auth_conf = env_conf;
+  } else if (access("/etc/kvm/auth.conf", R_OK) == 0) {
+    g_auth_conf = "/etc/kvm/auth.conf";
+  } else {
+    g_auth_conf = "config/auth.conf";
+  }
+
+  g_session_dir = env_or("KVM_SESSION_DIR", "");
+  if (g_session_dir.empty()) {
+    if (access("/var/lib/kvm", F_OK) == 0 || mkdir_p("/var/lib/kvm/sessions")) {
+      g_session_dir = "/var/lib/kvm/sessions";
+    } else {
+      g_session_dir = "data/sessions";
+    }
+  }
+  mkdir_p(g_session_dir, 0700);
+
+  const char *ttl = std::getenv("KVM_SESSION_TTL_S");
+  if (ttl && ttl[0]) {
+    try { g_session_ttl = std::stoi(ttl); } catch (...) { g_session_ttl = kDefaultTtlSec; }
+    if (g_session_ttl < 60) g_session_ttl = 60;
+  }
+
+  std::cout << "Auth: conf=" << g_auth_conf
+            << " sessions=" << g_session_dir
+            << " disabled=" << (g_auth_disabled ? "yes" : "no") << std::endl;
+}
+
+bool auth_disabled() { return g_auth_disabled; }
+
+bool auth_request_is_secure(const struct mg_http_message *hm) {
+  const char *force = std::getenv("KVM_COOKIE_SECURE");
+  if (force && (strcmp(force, "1") == 0 || strcmp(force, "true") == 0)) return true;
+  struct mg_str *proto = mg_http_get_header((struct mg_http_message *)hm, "X-Forwarded-Proto");
+  if (proto && proto->len >= 5 &&
+      strncasecmp(proto->buf, "https", 5) == 0) {
+    return true;
+  }
+  return false;
+}
+
+std::string auth_set_cookie_header(const std::string &token, bool secure) {
+  std::ostringstream oss;
+  oss << "Set-Cookie: " << kCookieName << "=" << token
+      << "; Path=/; HttpOnly; SameSite=Strict";
+  if (secure) oss << "; Secure";
+  oss << "\r\n";
+  return oss.str();
+}
+
+std::string auth_clear_cookie_header(bool secure) {
+  std::ostringstream oss;
+  oss << "Set-Cookie: " << kCookieName
+      << "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
+  if (secure) oss << "; Secure";
+  oss << "\r\n";
+  return oss.str();
+}
+
+bool auth_is_public(const struct mg_http_message *hm) {
+  // login + verify are handled as public API; other /api/* and WS need a session.
+  if (mg_match(hm->uri, mg_str("/api/auth/login"), NULL)) return true;
+  if (mg_match(hm->uri, mg_str("/api/auth/verify"), NULL)) return true;
+
+  auto starts = [](const struct mg_str &uri, const char *pfx) -> bool {
+    size_t n = strlen(pfx);
+    return uri.len >= n && memcmp(uri.buf, pfx, n) == 0;
+  };
+
+  if (starts(hm->uri, "/api/")) return false;
+  if (mg_match(hm->uri, mg_str("/control"), NULL)) return false;
+  if (starts(hm->uri, "/ws/") || mg_match(hm->uri, mg_str("/ws"), NULL)) return false;
+  return true;  // static web assets, login page, etc.
+}
+
+bool auth_check(const struct mg_http_message *hm, AuthUser *out) {
+  if (g_auth_disabled) {
+    if (out) {
+      out->user = "lab";
+      out->role = "admin";
+    }
+    return true;
+  }
+  std::string token;
+  if (!parse_cookie(hm, &token)) return false;
+  return load_session_file(token, out, nullptr);
+}
+
+bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
+  bool secure = auth_request_is_secure(hm);
+
+  if (mg_match(hm->uri, mg_str("/api/auth/login"), NULL)) {
+    if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+      json_error(c, 405, "method_not_allowed", "POST required");
+      return true;
+    }
+    char *username = mg_json_get_str(hm->body, "$.username");
+    char *password = mg_json_get_str(hm->body, "$.password");
+    std::string user = username ? username : "";
+    std::string pass = password ? password : "";
+    if (username) mg_free(username);
+    if (password) {
+      size_t n = strlen(password);
+      memset(password, 0, n);
+      mg_free(password);
+    }
+
+    if (g_auth_disabled) {
+      AuthUser u{"lab", "admin"};
+      std::string token = random_token_hex(32);
+      time_t exp = std::time(nullptr) + g_session_ttl;
+      write_session_file(token, u, exp);
+      std::string hdr = "Content-Type: application/json\r\n" + auth_set_cookie_header(token, secure);
+      mg_http_reply(c, 200, hdr.c_str(),
+                    "{\"status\":\"ok\",\"user\":\"%s\",\"role\":\"%s\"}\n",
+                    u.user.c_str(), u.role.c_str());
+      return true;
+    }
+
+    AuthUser u;
+    if (user.empty() || pass.empty() || !lookup_credentials(user, pass, &u)) {
+      // Do not echo username/password
+      json_error(c, 401, "invalid_credentials", "invalid username or password");
+      return true;
+    }
+    std::string token = random_token_hex(32);
+    time_t exp = std::time(nullptr) + g_session_ttl;
+    if (!write_session_file(token, u, exp)) {
+      json_error(c, 500, "session_error", "failed to create session");
+      return true;
+    }
+    std::string hdr = "Content-Type: application/json\r\n" + auth_set_cookie_header(token, secure);
+    mg_http_reply(c, 200, hdr.c_str(),
+                  "{\"status\":\"ok\",\"user\":\"%s\",\"role\":\"%s\"}\n",
+                  u.user.c_str(), u.role.c_str());
+    return true;
+  }
+
+  if (mg_match(hm->uri, mg_str("/api/auth/logout"), NULL)) {
+    if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+      json_error(c, 405, "method_not_allowed", "POST required");
+      return true;
+    }
+    std::string token;
+    if (parse_cookie(hm, &token)) delete_session_file(token);
+    std::string hdr = "Content-Type: application/json\r\n" + auth_clear_cookie_header(secure);
+    mg_http_reply(c, 200, hdr.c_str(), "{\"status\":\"ok\"}\n");
+    return true;
+  }
+
+  if (mg_match(hm->uri, mg_str("/api/auth/me"), NULL)) {
+    AuthUser u;
+    if (!auth_check(hm, &u)) {
+      json_error(c, 401, "unauthorized", "authentication required");
+      return true;
+    }
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                  "{\"user\":\"%s\",\"role\":\"%s\"}\n", u.user.c_str(), u.role.c_str());
+    return true;
+  }
+
+  if (mg_match(hm->uri, mg_str("/api/auth/verify"), NULL)) {
+    // Caddy forward_auth: 204 if valid, 401 otherwise. No body.
+    if (auth_check(hm, nullptr)) {
+      mg_http_reply(c, 204, "", "");
+    } else {
+      mg_http_reply(c, 401, "", "");
+    }
+    return true;
+  }
+
+  return false;
+}

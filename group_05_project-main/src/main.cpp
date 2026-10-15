@@ -1,5 +1,7 @@
 #include "vendor/mongoose.h"
-#include "kvm_server.hpp" 
+#include "kvm_server.hpp"
+#include "auth.hpp"
+#include "audit.hpp"
 
 #define MG_IO_SIZE 262144  // 256KB
 #define MG_MAX_RECV_SIZE (10ULL * 1024 * 1024 * 1024) 
@@ -201,6 +203,11 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
     }
 }
 
+static void reply_unauthorized(struct mg_connection *c) {
+    mg_http_reply(c, 401, "Content-Type: application/json\r\n",
+                  "{\"error\":\"unauthorized\",\"message\":\"authentication required\"}\n");
+}
+
 // --- Mongoose Event Handler ---
 static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
     if (ev == MG_EV_CLOSE) {
@@ -209,7 +216,37 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
     }
     if (ev == MG_EV_HTTP_MSG) {
         struct mg_http_message *hm = (struct mg_http_message *) ev_data;
-        if (kvm_try_handle_http(c, hm)) return;
+
+        // Auth routes (login/logout/me/verify) — login & verify are public
+        if (auth_handle_http(c, hm)) return;
+
+        // Gate /api/*, /control, /ws* (except public auth paths above)
+        if (!auth_is_public(hm)) {
+            AuthUser user;
+            if (!auth_check(hm, &user)) {
+                reply_unauthorized(c);
+                return;
+            }
+            // Stash for mutation handlers via re-check; user available below
+            (void)user;
+        }
+
+        AuthUser session;
+        bool have_session = auth_check(hm, &session);
+        const std::string audit_user = have_session ? session.user : "anonymous";
+
+        if (audit_handle_http(c, hm)) return;
+
+        if (mg_match(hm->uri, mg_str("/api/capabilities"), NULL)) {
+            // Current truth for this prototype: GPIO power only
+            mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                          "{\"gpio\":true,\"bmc\":false,\"netboot\":false,"
+                          "\"iscsi\":false,\"nfs\":false,\"usb_ncm\":false,"
+                          "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n");
+            return;
+        }
+
+        if (kvm_try_handle_http(c, hm, audit_user.c_str())) return;
 
         struct mg_http_serve_opts opts = {.root_dir = s_root_dir};
 
@@ -236,9 +273,11 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                         outfile.write(part.body.buf, part.body.len);
                         outfile.close();
                         delete[] buffer;
+                        audit_log(audit_user, "upload", filename, "usb", "ok");
                         mg_http_reply(c, 200, "Content-Type: application/json\r\n", 
                                     "{\"status\":\"ok\", \"filename\":\"%s\", \"size\":%zu}\n", filename.c_str(), part.body.len);
                     } else {
+                        audit_log(audit_user, "upload", filename, "usb", "error");
                         mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
                     }
                     return;
@@ -251,8 +290,14 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             char *fname = mg_json_get_str(json, "$.filename");
             std::string filename = (fname == NULL) ? "" : fname;
             if (fname) mg_free(fname);
-            if (set_usb_image(filename)) mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"mounted\":\"%s\"}\n", filename.c_str());
-            else mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+            std::string action = filename.empty() ? "unmount_file" : "mount_file";
+            if (set_usb_image(filename)) {
+                audit_log(audit_user, action, filename.empty() ? "(eject)" : filename, "usb", "ok");
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"mounted\":\"%s\"}\n", filename.c_str());
+            } else {
+                audit_log(audit_user, action, filename.empty() ? "(eject)" : filename, "usb", "error");
+                mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+            }
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {
             struct mg_str json = hm->body;
@@ -263,8 +308,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                  mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
             } else {
                 std::string full_path = std::string(s_upload_dir) + "/" + filename;
-                if (remove(full_path.c_str()) == 0) mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"deleted\":\"%s\"}\n", filename.c_str());
-                else mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                if (remove(full_path.c_str()) == 0) {
+                    audit_log(audit_user, "delete", filename, "usb", "ok");
+                    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"deleted\":\"%s\"}\n", filename.c_str());
+                } else {
+                    audit_log(audit_user, "delete", filename, "usb", "error");
+                    mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                }
             }
         }
         else if (mg_match(hm->uri, mg_str("/api/files"), NULL)) {
@@ -287,11 +337,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
              mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ip\": \"%s\"}", ip.c_str());
         }
         else if (mg_match(hm->uri, mg_str("/api/power"), NULL)) {
+             // Legacy empty-body power = GPIO short-press pulse
              std::string pin_str = std::to_string(g_power_pin);
              system(("pinctrl set " + pin_str + " op dh").c_str());
              system(("pinctrl set " + pin_str + " dl").c_str()); 
              usleep(200000); 
-             system(("pinctrl set " + pin_str + " dh").c_str()); 
+             system(("pinctrl set " + pin_str + " dh").c_str());
+             audit_log(audit_user, "power", "pulse", "gpio", "ok");
              mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\": \"triggered\"}");
         }
         else {
@@ -338,10 +390,14 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 }
 
 int main(int argc, char *argv[]) {
+    (void)argc;
+    (void)argv;
     mkdir(s_upload_dir, 0755);
     load_gpio_config();
+    auth_init();
+    audit_init();
     
-    // --- UPDATED: Handle Environment Variables ---
+    // --- Environment Variables ---
     
     // 1. Handle LOG_LEVEL (from service file)
     const char* env_log = std::getenv("LOG_LEVEL");
@@ -355,12 +411,14 @@ int main(int argc, char *argv[]) {
     }
     mg_log_set(log_level); 
 
-    // 2. Handle PORT (from service file)
+    // 2. Handle PORT / LISTEN_ADDR
+    // Default remains 0.0.0.0:8000 for existing lab access.
+    // Production cutover: LISTEN_ADDR=127.0.0.1 behind Caddy (see config/Caddyfile).
     const char* env_port = std::getenv("PORT");
     std::string port = env_port ? env_port : "8000";
-    std::string http_addr = "http://0.0.0.0:" + port;
-
-    // --- End Updates ---
+    const char* env_listen = std::getenv("LISTEN_ADDR");
+    std::string listen = env_listen && env_listen[0] ? env_listen : "0.0.0.0";
+    std::string http_addr = "http://" + listen + ":" + port;
 
     // Initial Open
     g_kybd_fd = open("/dev/hidg0", O_WRONLY);
@@ -373,13 +431,16 @@ int main(int argc, char *argv[]) {
     mg_mgr_init(&mgr);
     kvm_startup(); 
 
-    // Use the dynamic http_addr
     if (mg_http_listen(&mgr, http_addr.c_str(), ev_handler, NULL) == NULL) {
         std::cerr << "Failed to listen on " << http_addr << std::endl;
         return 1;
     }
 
     std::cout << "PiKVM Server Started on " << http_addr << std::endl;
+    if (listen != "127.0.0.1" && !auth_disabled()) {
+        std::cout << "Note: listening on " << listen
+                  << " with auth enabled. Prefer LISTEN_ADDR=127.0.0.1 behind Caddy.\n";
+    }
     std::cout << "Power Pin: " << g_power_pin << std::endl;
 
     for (;;) mg_mgr_poll(&mgr, 1000);
