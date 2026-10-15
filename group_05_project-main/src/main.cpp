@@ -2,6 +2,7 @@
 #include "kvm_server.hpp"
 #include "auth.hpp"
 #include "audit.hpp"
+#include "gpio.hpp"
 
 #define MG_IO_SIZE 262144  // 256KB
 #define MG_MAX_RECV_SIZE (10ULL * 1024 * 1024 * 1024) 
@@ -40,41 +41,27 @@ int g_kybd_fd = -1;
 int g_mouse_fd = -1;
 
 // Global GPIO Config
-int g_power_pin = 17; 
+GpioConfig g_gpio;
 
-// --- Helper: Load GPIO Config ---
-void load_gpio_config() {
-    std::ifstream infile(s_config_file);
-    if (!infile.is_open()) {
-        std::cerr << "Warning: Could not open " << s_config_file << ". Using default PIN " << g_power_pin << std::endl;
-        return;
+static bool body_is_json_object(const struct mg_str &body) {
+    size_t i = 0;
+    while (i < body.len && (body.buf[i] == ' ' || body.buf[i] == '\t' ||
+                            body.buf[i] == '\r' || body.buf[i] == '\n')) {
+        i++;
     }
+    return i < body.len && body.buf[i] == '{';
+}
 
-    std::string line;
-    while (std::getline(infile, line)) {
-        if (line.empty() || line[0] == '#') continue;
-        std::istringstream is_line(line);
-        std::string key;
-        if (std::getline(is_line, key, '=')) {
-            std::string value;
-            if (std::getline(is_line, value)) {
-                key.erase(0, key.find_first_not_of(" \t"));
-                key.erase(key.find_last_not_of(" \t") + 1);
-                value.erase(0, value.find_first_not_of(" \t"));
-                value.erase(value.find_last_not_of(" \t") + 1);
+static void reply_json_error(struct mg_connection *c, int status, const char *err,
+                             const char *msg) {
+    mg_http_reply(c, status, "Content-Type: application/json\r\n",
+                  "{\"error\":\"%s\",\"message\":\"%s\"}\n", err, msg);
+}
 
-                if (key == "POWER_PIN") {
-                    try {
-                        g_power_pin = std::stoi(value);
-                        std::cout << "Config: Loaded POWER_PIN=" << g_power_pin << std::endl;
-                    } catch (...) {
-                        std::cerr << "Config Error: Invalid number for POWER_PIN: " << value << std::endl;
-                    }
-                }
-            }
-        }
-    }
-    infile.close();
+static bool gpio_power_pulse(const char *audit_user) {
+    bool ok = gpio_pulse_low(g_gpio.power_pin, g_gpio.power_press_ms);
+    audit_log(audit_user, "power", "pulse", "gpio", ok ? "ok" : "error");
+    return ok;
 }
 
 // --- Helper: Get Local IP Address ---
@@ -336,15 +323,191 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
              std::string ip = get_server_ip();
              mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ip\": \"%s\"}", ip.c_str());
         }
+        else if (mg_match(hm->uri, mg_str("/api/power/state"), NULL)) {
+            PowerStateResult st = gpio_read_power_state(g_gpio);
+            mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                          "{\"state\":\"%s\",\"source\":\"%s\"}\n",
+                          power_led_state_str(st.state), st.source);
+        }
+        else if (mg_match(hm->uri, mg_str("/api/reset"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
+            if (g_gpio.reset_pin < 0) {
+                reply_json_error(c, 503, "not_configured", "RESET_PIN not set");
+                return;
+            }
+            bool ok = gpio_pulse_low(g_gpio.reset_pin, g_gpio.reset_pulse_ms);
+            audit_log(audit_user, "reset", "", "gpio", ok ? "ok" : "error");
+            if (ok) {
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                              "{\"status\":\"ok\",\"action\":\"reset\"}\n");
+            } else {
+                reply_json_error(c, 500, "gpio_error", "reset pulse failed");
+            }
+        }
+        else if (mg_match(hm->uri, mg_str("/api/cmos-clear"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
+            if (!have_session || !auth_is_admin(session)) {
+                reply_json_error(c, 403, "forbidden", "admin role required");
+                return;
+            }
+            if (g_gpio.cmos_pin < 0) {
+                reply_json_error(c, 503, "not_configured", "CMOS_CLEAR_PIN not set");
+                return;
+            }
+            char *tok = mg_json_get_str(hm->body, "$.confirm_token");
+            std::string confirm = tok ? tok : "";
+            if (tok) {
+                memset(tok, 0, strlen(tok));
+                mg_free(tok);
+            }
+            if (!auth_consume_confirm_token(confirm, session.user, "cmos_clear")) {
+                audit_log(audit_user, "cmos_clear", "", "gpio", "denied_token");
+                reply_json_error(c, 403, "confirm_required",
+                                 "valid confirm_token required");
+                return;
+            }
+            PowerStateResult st = gpio_read_power_state(g_gpio);
+            if (st.state == PowerLedState::On) {
+                audit_log(audit_user, "cmos_clear", "", "gpio", "denied_power_on");
+                reply_json_error(c, 409, "power_led_on",
+                                 "CMOS clear refused while powered on");
+                return;
+            }
+            if (st.state == PowerLedState::Unknown) {
+                audit_log(audit_user, "cmos_clear", "", "gpio", "denied_state_unknown");
+                reply_json_error(c, 409, "power_state_unknown",
+                                 "CMOS clear refused while power state unknown");
+                return;
+            }
+            bool ok = gpio_pulse_low(g_gpio.cmos_pin, g_gpio.cmos_pulse_ms);
+            audit_log(audit_user, "cmos_clear", "", "gpio", ok ? "ok" : "error");
+            if (ok) {
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                              "{\"status\":\"ok\",\"action\":\"cmos_clear\"}\n");
+            } else {
+                reply_json_error(c, 500, "gpio_error", "CMOS pulse failed");
+            }
+        }
         else if (mg_match(hm->uri, mg_str("/api/power"), NULL)) {
-             // Legacy empty-body power = GPIO short-press pulse
-             std::string pin_str = std::to_string(g_power_pin);
-             system(("pinctrl set " + pin_str + " op dh").c_str());
-             system(("pinctrl set " + pin_str + " dl").c_str()); 
-             usleep(200000); 
-             system(("pinctrl set " + pin_str + " dh").c_str());
-             audit_log(audit_user, "power", "pulse", "gpio", "ok");
-             mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\": \"triggered\"}");
+            // Legacy: empty / non-JSON body → GPIO short-press pulse
+            if (!body_is_json_object(hm->body)) {
+                if (gpio_power_pulse(audit_user.c_str())) {
+                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                                  "{\"status\": \"triggered\"}");
+                } else {
+                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
+                }
+                return;
+            }
+
+            char *action = mg_json_get_str(hm->body, "$.action");
+            char *via_s = mg_json_get_str(hm->body, "$.via");
+            std::string act = action ? action : "";
+            std::string via = via_s ? via_s : "auto";
+            if (action) mg_free(action);
+            if (via_s) mg_free(via_s);
+            if (act.empty()) {
+                reply_json_error(c, 400, "invalid_action", "action required");
+                return;
+            }
+            if (via.empty()) via = "auto";
+
+            // BMC path not built yet — refuse explicit bmc, treat auto as gpio
+            if (via == "bmc") {
+                reply_json_error(c, 503, "bmc_unavailable", "BMC not enabled");
+                return;
+            }
+            if (via != "auto" && via != "gpio") {
+                reply_json_error(c, 400, "invalid_via", "via must be auto|gpio|bmc");
+                return;
+            }
+
+            if (act == "reset") {
+                reply_json_error(c, 400, "use_reset_endpoint", "use POST /api/reset");
+                return;
+            }
+
+            if (act == "pulse") {
+                if (gpio_power_pulse(audit_user.c_str())) {
+                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                                  "{\"status\":\"ok\",\"action\":\"pulse\",\"via\":\"gpio\"}\n");
+                } else {
+                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
+                }
+                return;
+            }
+
+            PowerStateResult st = gpio_read_power_state(g_gpio);
+
+            if (act == "on") {
+                if (st.state == PowerLedState::Unknown) {
+                    reply_json_error(c, 409, "state_unknown",
+                                     "cannot on via gpio without power LED state");
+                    return;
+                }
+                if (st.state == PowerLedState::On) {
+                    reply_json_error(c, 409, "already_on", "target already powered on");
+                    return;
+                }
+                if (gpio_power_pulse(audit_user.c_str())) {
+                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                                  "{\"status\":\"ok\",\"action\":\"on\",\"via\":\"gpio\"}\n");
+                } else {
+                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
+                }
+                return;
+            }
+
+            if (act == "off") {
+                if (st.state == PowerLedState::Unknown) {
+                    reply_json_error(c, 409, "state_unknown",
+                                     "cannot off via gpio without power LED state");
+                    return;
+                }
+                if (st.state == PowerLedState::Off) {
+                    reply_json_error(c, 409, "already_off", "target already powered off");
+                    return;
+                }
+                if (gpio_power_pulse(audit_user.c_str())) {
+                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                                  "{\"status\":\"ok\",\"action\":\"off\",\"via\":\"gpio\"}\n");
+                } else {
+                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
+                }
+                return;
+            }
+
+            if (act == "cycle") {
+                // GPIO honesty: pulse toggles; if on, one pulse → off then pulse → on
+                if (st.state == PowerLedState::On) {
+                    if (!gpio_power_pulse(audit_user.c_str())) {
+                        reply_json_error(c, 500, "gpio_error", "power pulse failed");
+                        return;
+                    }
+                    usleep(2000000);  // brief settle before second press
+                    if (!gpio_power_pulse(audit_user.c_str())) {
+                        reply_json_error(c, 500, "gpio_error", "power pulse failed");
+                        return;
+                    }
+                } else {
+                    // off or unknown: single pulse (best-effort cycle)
+                    if (!gpio_power_pulse(audit_user.c_str())) {
+                        reply_json_error(c, 500, "gpio_error", "power pulse failed");
+                        return;
+                    }
+                }
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                              "{\"status\":\"ok\",\"action\":\"cycle\",\"via\":\"gpio\"}\n");
+                return;
+            }
+
+            reply_json_error(c, 400, "invalid_action", "unknown power action");
         }
         else {
             mg_http_serve_dir(c, hm, &opts);
@@ -393,7 +556,8 @@ int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
     mkdir(s_upload_dir, 0755);
-    load_gpio_config();
+    gpio_load_config(s_config_file, &g_gpio);
+    gpio_init_pins(g_gpio);
     auth_init();
     audit_init();
     
@@ -441,7 +605,10 @@ int main(int argc, char *argv[]) {
         std::cout << "Note: listening on " << listen
                   << " with auth enabled. Prefer LISTEN_ADDR=127.0.0.1 behind Caddy.\n";
     }
-    std::cout << "Power Pin: " << g_power_pin << std::endl;
+    std::cout << "Power Pin: " << g_gpio.power_pin
+              << " Reset: " << g_gpio.reset_pin
+              << " CMOS: " << g_gpio.cmos_pin
+              << " LED: " << g_gpio.power_led_pin << std::endl;
 
     for (;;) mg_mgr_poll(&mgr, 1000);
 

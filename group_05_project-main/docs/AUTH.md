@@ -36,6 +36,7 @@ Do **not** leave this on outside a trusted VLAN.
 | POST | `/api/auth/logout` | clears cookie |
 | GET | `/api/auth/me` | `{user, role}` |
 | GET | `/api/auth/verify` | `204` / `401` (Caddy `forward_auth`) |
+| POST | `/api/auth/confirm` `{action,ttl_s?}` | session; one-time `confirm_token` (see Feature 3 / `docs/GPIO.md`) |
 | GET | `/api/audit?limit=` | session required |
 | GET | `/api/capabilities` | session; stub truth (`gpio:true`, others false) |
 
@@ -99,7 +100,8 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 
 ## Deferred
 
-- **Feature 3:** GPIO reset / CMOS / `confirm_token` / power state LED
 - **Feature 13 M0:** Vite GUI overhaul, audit dock, design system (this slice only adds `login.html` + session check in `app.js`)
 - Caddy + MediaMTX localhost lock-down, WHEP `forward_auth`, WireGuard/5G
-- `POST /api/auth/confirm`, rate limits, roles beyond single admin
+- Rate limits; richer roles beyond single admin
+
+GPIO reset / CMOS / LED sense / confirm_token: see `docs/GPIO.md`.

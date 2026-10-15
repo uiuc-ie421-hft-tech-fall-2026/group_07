@@ -29,3 +29,11 @@ std::string auth_clear_cookie_header(bool secure);
 
 // True if request arrived (or is destined) over TLS — for Secure cookie flag.
 bool auth_request_is_secure(const struct mg_http_message *hm);
+
+// One-time confirm tokens (CMOS / destructive). Never log the token value.
+// Returns false if missing/expired/wrong user/action (does not consume on mismatch).
+bool auth_consume_confirm_token(const std::string &token, const std::string &user,
+                                const std::string &action);
+
+// True if role is admin (case-sensitive per catalog: "admin").
+bool auth_is_admin(const AuthUser &u);

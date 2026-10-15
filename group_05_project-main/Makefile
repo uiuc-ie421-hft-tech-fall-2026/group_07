@@ -20,7 +20,8 @@ SRC_DIR    := src
 SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/kvm_server.cpp \
 			$(SRC_DIR)/auth.cpp \
-			$(SRC_DIR)/audit.cpp
+			$(SRC_DIR)/audit.cpp \
+			$(SRC_DIR)/gpio.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c

@@ -9,6 +9,8 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <strings.h>
@@ -25,6 +27,19 @@ std::string g_auth_conf;
 std::string g_session_dir;
 int g_session_ttl = kDefaultTtlSec;
 bool g_auth_disabled = false;
+
+struct ConfirmToken {
+  std::string user;
+  std::string action;
+  time_t expires = 0;
+};
+std::mutex g_confirm_mu;
+std::map<std::string, ConfirmToken> g_confirm_tokens;
+
+bool action_allowed_for_confirm(const std::string &action) {
+  return action == "cmos_clear" || action == "sanitize_drive" ||
+         action == "reinstall_os" || action == "agent_destructive";
+}
 
 std::string trim(std::string s) {
   auto start = s.find_first_not_of(" \t\r\n");
@@ -438,5 +453,67 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     return true;
   }
 
+  if (mg_match(hm->uri, mg_str("/api/auth/confirm"), NULL)) {
+    if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+      json_error(c, 405, "method_not_allowed", "POST required");
+      return true;
+    }
+    AuthUser u;
+    if (!auth_check(hm, &u)) {
+      json_error(c, 401, "unauthorized", "authentication required");
+      return true;
+    }
+    char *action = mg_json_get_str(hm->body, "$.action");
+    std::string act = action ? action : "";
+    if (action) mg_free(action);
+    if (!action_allowed_for_confirm(act)) {
+      json_error(c, 400, "invalid_action", "unsupported confirm action");
+      return true;
+    }
+    // CMOS / destructive confirms require admin
+    if ((act == "cmos_clear" || act == "sanitize_drive" || act == "reinstall_os") &&
+        !auth_is_admin(u)) {
+      json_error(c, 403, "forbidden", "admin role required");
+      return true;
+    }
+    int ttl = 60;
+    double ttl_d = 0;
+    if (mg_json_get_num(hm->body, "$.ttl_s", &ttl_d)) ttl = (int)ttl_d;
+    if (ttl < 5) ttl = 5;
+    if (ttl > 300) ttl = 300;
+
+    std::string token = random_token_hex(24);
+    {
+      std::lock_guard<std::mutex> lock(g_confirm_mu);
+      // Drop expired entries opportunistically
+      time_t now = std::time(nullptr);
+      for (auto it = g_confirm_tokens.begin(); it != g_confirm_tokens.end();) {
+        if (it->second.expires <= now) it = g_confirm_tokens.erase(it);
+        else ++it;
+      }
+      g_confirm_tokens[token] = ConfirmToken{u.user, act, now + ttl};
+    }
+    // Never write the token to audit/logs here
+    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
+                  "{\"confirm_token\":\"%s\",\"expires_in\":%d}\n", token.c_str(), ttl);
+    return true;
+  }
+
   return false;
+}
+
+bool auth_is_admin(const AuthUser &u) { return u.role == "admin"; }
+
+bool auth_consume_confirm_token(const std::string &token, const std::string &user,
+                                const std::string &action) {
+  if (token.empty()) return false;
+  std::lock_guard<std::mutex> lock(g_confirm_mu);
+  auto it = g_confirm_tokens.find(token);
+  if (it == g_confirm_tokens.end()) return false;
+  time_t now = std::time(nullptr);
+  if (it->second.expires <= now || it->second.user != user || it->second.action != action) {
+    return false;
+  }
+  g_confirm_tokens.erase(it);
+  return true;
 }
