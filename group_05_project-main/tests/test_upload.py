@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Loopback integration checks for the production upload handler (stdlib only).
+"""Loopback checks for the production multipart upload handler (stdlib only).
 
 Usage: python3 tests/test_upload.py --server build/tests/upload-server
        python3 tests/test_upload.py --server build/tests/upload-server --stress-mib 2048
 
-The harness should use UPLOAD_IDLE_TIMEOUT_MS=2000 for the idle cleanup check.
+The harness uses UPLOAD_IDLE_TIMEOUT_MS=2000 for the idle cleanup check.
 All uploaded files and test subprocesses are cleaned up after each test.
 """
 
@@ -21,12 +21,24 @@ import subprocess
 import tempfile
 import time
 import unittest
-from urllib.parse import quote
 
 
 SERVER_BINARY = None
+SMALL_LIMIT_SERVER_BINARY = None
 STRESS_MIB = 0
 BLOCK = bytes(range(256)) * 256  # 64 KiB, includes NUL and non-ASCII bytes.
+BOUNDARY = "----KvmUploadTestBoundary7MA4YWxk"
+MAX_REQUEST = 10 * 1024**3 + 64 * 1024
+
+
+def part_prefix(filename="image.iso", boundary=BOUNDARY, field="file"):
+    filename = filename.replace("\\", "\\\\").replace('"', '\\"')
+    return (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; '
+            f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n').encode("utf-8")
+
+
+def part_suffix(boundary=BOUNDARY):
+    return f"\r\n--{boundary}--\r\n".encode("ascii")
 
 
 def wait_for(predicate, timeout=4):
@@ -47,24 +59,28 @@ def file_sha256(path):
 
 
 def rss_kib(pid):
-    output = subprocess.check_output(
-        ["ps", "-o", "rss=", "-p", str(pid)], text=True
-    )
+    output = subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)], text=True)
     return int(output.strip())
 
 
 class UploadServer:
-    def __init__(self, directory, file_limit=None):
+    def __init__(self, directory, file_limit=None, auth=False, audit_path=None,
+                 no_auth_hook=False, server_binary=None):
         env = os.environ.copy()
+        for key in ("UPLOAD_TEST_MAX_FILE_BYTES", "UPLOAD_TEST_AUTH", "UPLOAD_TEST_AUDIT_FILE",
+                    "UPLOAD_TEST_NO_AUTH_HOOK"):
+            env.pop(key, None)
         if file_limit is not None:
             env["UPLOAD_TEST_MAX_FILE_BYTES"] = str(file_limit)
+        if auth:
+            env["UPLOAD_TEST_AUTH"] = "1"
+        if no_auth_hook:
+            env["UPLOAD_TEST_NO_AUTH_HOOK"] = "1"
+        if audit_path is not None:
+            env["UPLOAD_TEST_AUDIT_FILE"] = str(audit_path)
         self.log = tempfile.TemporaryFile(mode="w+b")
-        self.process = subprocess.Popen(
-            [str(SERVER_BINARY), str(directory)],
-            stdout=subprocess.PIPE,
-            stderr=self.log,
-            env=env,
-        )
+        self.process = subprocess.Popen([str(server_binary or SERVER_BINARY), str(directory)],
+                                        stdout=subprocess.PIPE, stderr=self.log, env=env)
         if not select.select([self.process.stdout], [], [], 5)[0]:
             self.close()
             raise RuntimeError("Upload test server did not start within 5 seconds")
@@ -95,17 +111,19 @@ class UploadServer:
         connection.settimeout(5)
         return connection
 
-    def headers(self, filename="image.iso", length=1, extra=(), content_type=True):
-        headers = [
-            f"POST /api/upload?filename={quote(filename, safe='')} HTTP/1.1",
-            f"Host: 127.0.0.1:{self.port}",
-        ]
+    def headers(self, length=1, extra=(), content_type=True, boundary=BOUNDARY):
+        headers = ["POST /api/upload HTTP/1.1", f"Host: 127.0.0.1:{self.port}"]
         if content_type:
-            headers.append("Content-Type: application/octet-stream")
+            headers.append(f"Content-Type: multipart/form-data; boundary={boundary}")
         if length is not None:
             headers.append(f"Content-Length: {length}")
         headers.extend(extra)
         return ("\r\n".join(headers) + "\r\n\r\n").encode("ascii")
+
+    def start(self, filename, size, extra=(), boundary=BOUNDARY):
+        prefix = part_prefix(filename, boundary)
+        length = len(prefix) + size + len(part_suffix(boundary))
+        return self.headers(length, extra, boundary=boundary) + prefix
 
     @staticmethod
     def response(connection):
@@ -126,16 +144,30 @@ class UploadServer:
                 pass
             return self.response(connection)
 
+    def upload(self, filename, body, extra=(), boundary=BOUNDARY):
+        return self.request(self.start(filename, len(body), extra, boundary),
+                            [body, part_suffix(boundary)])
+
+    def multipart(self, body, extra=(), boundary=BOUNDARY):
+        return self.request(self.headers(len(body), extra, boundary=boundary), [body])
+
 
 class UploadTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="kvm-upload-test-")
-        self.directory = Path(self.temp.name)
+        self.root = Path(self.temp.name)
+        self.directory = self.root / "uploads"
+        self.directory.mkdir()
+        self.audit_path = self.root / "audit.jsonl"
         self.server = UploadServer(self.directory)
 
     def tearDown(self):
         self.server.close()
         self.temp.cleanup()
+
+    def restart(self, **kwargs):
+        self.server.close()
+        self.server = UploadServer(self.directory, **kwargs)
 
     def assert_success(self, response, filename, size):
         status, headers, body = response
@@ -157,59 +189,104 @@ class UploadTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: not list(self.directory.iterdir())),
                         list(self.directory.iterdir()))
 
-    def test_binary_checksum_and_encoded_filename(self):
+    def audit_events(self):
+        if not self.audit_path.exists():
+            return []
+        return [json.loads(line) for line in self.audit_path.read_text().splitlines()]
+
+    def assert_continue(self, connection):
+        interim = b""
+        while not interim.endswith(b"\r\n\r\n"):
+            piece = connection.recv(1)
+            self.assertTrue(piece, interim)
+            interim += piece
+        self.assertTrue(interim.startswith(b"HTTP/1.1 100 "), interim)
+
+    def test_binary_checksum_and_filename_with_spaces(self):
         filename = "Installer 2026-10_16.IMG"
         body = BLOCK * 128 + b"\x00tail\xff"
-        response = self.server.request(self.server.headers(filename, len(body)), [body])
-        self.assert_success(response, filename, len(body))
+        self.assert_success(self.server.upload(filename, body), filename, len(body))
         self.assertEqual(file_sha256(self.directory / filename), hashlib.sha256(body).hexdigest())
         self.assertEqual(list(self.directory.iterdir()), [self.directory / filename])
 
-    def test_fragmented_headers_and_body(self):
+    def test_fragmented_http_headers_and_multipart_body(self):
         filename = "fragmented.iso"
-        body = BLOCK[:1027]
+        data = BLOCK[:1027]
+        body = part_prefix(filename) + data + part_suffix()
         with self.server.connect() as connection:
-            headers = self.server.headers(filename, len(body))
+            headers = self.server.headers(len(body))
             for offset in range(0, len(headers), 7):
                 connection.sendall(headers[offset:offset + 7])
                 time.sleep(0.001)
-            for offset in range(0, len(body), 13):
-                connection.sendall(body[offset:offset + 13])
+            # Single-byte delivery covers every split in part headers/delimiters.
+            for byte in body:
+                connection.sendall(bytes([byte]))
                 time.sleep(0.001)
-            self.assert_success(self.server.response(connection), filename, len(body))
-        self.assertEqual((self.directory / filename).read_bytes(), body)
+            self.assert_success(self.server.response(connection), filename, len(data))
+        self.assertEqual((self.directory / filename).read_bytes(), data)
+
+    def test_boundary_lookalikes_in_binary_payload_are_preserved(self):
+        marker = b"\r\n--" + BOUNDARY.encode()
+        body = (BLOCK + marker + b"X" + marker + b"-X" + marker + b"\rX" +
+                marker[:-1] + b"X" + marker + b"--X" + BLOCK + b"\r\n")
+        self.assert_success(self.server.upload("lookalikes.iso", body), "lookalikes.iso", len(body))
+        self.assertEqual((self.directory / "lookalikes.iso").read_bytes(), body)
+
+    def test_quoted_boundary_is_accepted(self):
+        data = b"quoted boundary payload"
+        body = part_prefix("quoted.iso") + data + part_suffix()
+        self.assert_success(self.server.request(self.server.headers(
+            len(body), content_type=False,
+            extra=[f'Content-Type: multipart/form-data; boundary="{BOUNDARY}"']), [body]),
+            "quoted.iso", len(data))
+
+    def test_closing_boundary_without_final_crlf_is_accepted(self):
+        data = b"payload"
+        body = part_prefix("no-crlf.iso") + data + part_suffix()[:-2]
+        self.assert_success(self.server.multipart(body), "no-crlf.iso", len(data))
+        self.assertEqual((self.directory / "no-crlf.iso").read_bytes(), data)
 
     def test_partial_upload_is_hidden_then_disconnection_cleans_up(self):
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers("incomplete.iso", len(BLOCK) * 8) + BLOCK)
+            connection.sendall(self.server.start("incomplete.iso", len(BLOCK) * 8) + BLOCK)
             self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
             self.assertFalse((self.directory / "incomplete.iso").exists())
             self.assertTrue(all(path.name.startswith(".") for path in self.directory.iterdir()))
         self.assert_no_files()
 
-    def test_partial_upload_is_published_only_when_complete(self):
+    def test_publication_requires_complete_closing_delimiter(self):
         filename = "completed.img"
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers(filename, len(BLOCK) * 2) + BLOCK)
+            connection.sendall(self.server.start(filename, len(BLOCK) * 2) + BLOCK)
             self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
             self.assertFalse((self.directory / filename).exists())
             connection.sendall(BLOCK)
+            time.sleep(0.05)
+            self.assertFalse((self.directory / filename).exists())
+            connection.sendall(part_suffix()[:-1])
+            time.sleep(0.05)
+            self.assertFalse((self.directory / filename).exists())
+            connection.sendall(part_suffix()[-1:])
             self.assert_success(self.server.response(connection), filename, len(BLOCK) * 2)
         self.assertEqual((self.directory / filename).read_bytes(), BLOCK * 2)
         self.assertEqual(len(list(self.directory.iterdir())), 1)
 
     def test_empty_missing_and_oversize_lengths_rejected_before_body(self):
-        for length, status in [(0, 400), (None, 411), (10 * 1024**3 + 1, 413)]:
+        for length, status in [(0, 400), (None, 411), (MAX_REQUEST + 1, 413)]:
             with self.subTest(length=length):
                 self.assert_error(self.server.request(self.server.headers(length=length)), status)
                 self.assert_no_files()
+
+    def test_empty_file_is_rejected(self):
+        self.assert_error(self.server.upload("empty.iso", b""), 400)
+        self.assert_no_files()
 
     def test_unsafe_filenames_and_extensions(self):
         for filename in ["", "../escape.iso", "sub/file.iso", "sub\\file.iso", ".hidden.iso",
                          "two..dots.iso", "quote'file.iso", "semi;colon.iso", "newline\n.iso",
                          "nul\x00.iso", "image.txt", "missing-extension", "a" * 252 + ".iso"]:
             with self.subTest(filename=filename):
-                self.assert_error(self.server.request(self.server.headers(filename)), 400)
+                self.assert_error(self.server.upload(filename, b"x"), 400)
                 self.assert_no_files()
 
     def test_duplicate_length_transfer_encoding_and_content_type(self):
@@ -219,30 +296,38 @@ class UploadTests(unittest.TestCase):
             (self.server.headers(extra=["Transfer-Encoding: chunked"]), 400),
             (self.server.headers(extra=["Transfer-Encoding: identity"]), 400),
             (self.server.headers(content_type=False), 415),
-            (self.server.headers(content_type=False, extra=["Content-Type: multipart/form-data; boundary=x"]), 415),
-            (self.server.headers(extra=["Content-Type: application/octet-stream"]), 415),
+            (self.server.headers(content_type=False, extra=["Content-Type: application/octet-stream"]), 415),
+            (self.server.headers(extra=[f"Content-Type: multipart/form-data; boundary={BOUNDARY}"]), 415),
         ]
         for headers, status in cases:
             with self.subTest(headers=headers):
                 self.assert_error(self.server.request(headers), status)
                 self.assert_no_files()
 
+    def test_missing_malformed_and_oversized_boundary(self):
+        for content_type in ["multipart/form-data", "multipart/form-data; boundary=",
+                             'multipart/form-data; boundary="unterminated',
+                             "multipart/form-data; boundary=" + "x" * 71,
+                             "multipart/form-data; boundary=x; boundary=y"]:
+            with self.subTest(content_type=content_type):
+                self.assert_error(self.server.request(self.server.headers(
+                    content_type=False, extra=["Content-Type: " + content_type])), (400, 415))
+                self.assert_no_files()
+
     def test_wrong_method_and_unsupported_expectation(self):
-        headers = self.server.headers().replace(b"POST ", b"PUT ", 1)
-        self.assert_error(self.server.request(headers), 405)
-        self.assert_error(self.server.request(self.server.headers(
-            extra=["Expect: unsupported"])), 417)
+        self.assert_error(self.server.request(self.server.headers().replace(b"POST ", b"PUT ", 1)), 405)
+        self.assert_error(self.server.request(self.server.headers(extra=["Expect: unsupported"])), 417)
         self.assert_no_files()
 
     def test_body_exceeding_declared_length_in_same_packet_is_rejected(self):
+        body = part_prefix("extra.iso") + b"xy" + part_suffix()
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers("extra.iso", 1) + b"xy")
+            connection.sendall(self.server.headers(len(body) - 1) + body)
             self.assert_error(self.server.response(connection), 400)
         self.assert_no_files()
 
     def test_malformed_content_lengths_never_create_files(self):
-        # Mongoose rejects malformed framing before dispatching HTTP headers;
-        # either a 4xx or a closed connection is valid at this parser boundary.
+        # Mongoose may reject framing before dispatching HTTP headers.
         for length in ["-1", "+1", "1x", "1, 1", "18446744073709551616"]:
             with self.subTest(length=length):
                 try:
@@ -254,10 +339,83 @@ class UploadTests(unittest.TestCase):
                     self.assertLess(status, 500)
                 self.assert_no_files()
 
+    def test_missing_and_truncated_closing_delimiter(self):
+        for suffix in [b"", b"\r\n--", part_suffix()[:-4], part_suffix()[:-1]]:
+            with self.subTest(suffix=suffix):
+                body = part_prefix("truncated.iso") + BLOCK + suffix
+                self.assert_error(self.server.multipart(body), 400)
+                self.assert_no_files()
+
+    def test_additional_parts_and_trailing_junk_are_rejected(self):
+        bodies = [
+            part_prefix("extra.iso") + b"first" + b"\r\n" + part_prefix("second.iso") + b"second" + part_suffix(),
+            part_prefix("extra.iso") + b"first" + part_suffix() + b"junk",
+        ]
+        for body in bodies:
+            with self.subTest(body=body[:80]):
+                self.assert_error(self.server.multipart(body), 400)
+                self.assert_no_files()
+
+    def test_malformed_part_headers_and_wrong_field_are_rejected(self):
+        opening = f"--{BOUNDARY}\r\n".encode()
+        for headers in [
+            b'Content-Disposition: form-data; name="wrong"; filename="image.iso"',
+            b'Content-Disposition: form-data; name="file"',
+            b'Content-Disposition: form-data; filename="image.iso"',
+            b'Content-Disposition: attachment; name="file"; filename="image.iso"',
+            b'Content-Disposition: form-data; name="file"; filename="image.iso"; filename="other.iso"',
+            b'Content-Disposition: form-data; name="file"; filename="image.iso"\r\nContent-Disposition: form-data; name="file"; filename="other.iso"',
+            b'Content-Disposition form-data; name="file"; filename="image.iso"',
+            b'Content-Type: application/octet-stream',
+        ]:
+            with self.subTest(headers=headers):
+                self.assert_error(self.server.multipart(opening + headers + b"\r\n\r\nx" + part_suffix()), 400)
+                self.assert_no_files()
+
+    def test_oversized_http_and_part_headers_are_rejected(self):
+        self.assert_error(self.server.request(self.server.headers(extra=["X-Padding: " + "x" * 9000])), 431)
+        prefix = part_prefix("large-header.iso").replace(b"\r\n\r\n", b"\r\nX-Padding: " + b"x" * 9000 + b"\r\n\r\n")
+        self.assert_error(self.server.multipart(prefix + b"x" + part_suffix()), (400, 431))
+        self.assert_no_files()
+
+    def test_maximum_part_headers_accept_split_terminator(self):
+        filename = "max-headers.iso"
+        opening = f"--{BOUNDARY}\r\n".encode()
+        fields = (f'Content-Disposition: form-data; name="file"; filename="{filename}"'
+                  '\r\nX-Padding: ').encode()
+        fields += b"x" * (8192 - len(fields))
+        ending = b"\r\n\r\n"
+        length = len(opening) + len(fields) + len(ending) + 1 + len(part_suffix())
+        with self.server.connect() as connection:
+            connection.sendall(self.server.headers(length) + opening + fields)
+            # The terminator is framing, not part of the 8192-byte header cap.
+            # Wait between bytes so each incomplete terminator reaches a read.
+            for byte in ending[:-1]:
+                connection.sendall(bytes([byte]))
+                self.assertFalse(select.select([connection], [], [], 0.03)[0],
+                                 "Valid maximum-sized headers were rejected before their terminator")
+            connection.sendall(ending[-1:] + b"x" + part_suffix())
+            self.assert_success(self.server.response(connection), filename, 1)
+        self.assertEqual((self.directory / filename).read_bytes(), b"x")
+
+    def test_full_http_header_table_cannot_hide_framing_headers(self):
+        # Mongoose retains only 30 headers. Keep one empty slot to prove that
+        # header_count sees every header before accepting request framing.
+        padding = [f"X-Padding-{index}: x" for index in range(27)]
+        self.assert_success(self.server.upload("29-headers.iso", b"x", extra=padding[:-1]),
+                            "29-headers.iso", 1)
+        self.assertEqual((self.directory / "29-headers.iso").read_bytes(), b"x")
+        (self.directory / "29-headers.iso").unlink()
+        for hidden in (None, "Content-Length: 1", "Transfer-Encoding: chunked"):
+            with self.subTest(hidden=hidden):
+                extra = padding + ([hidden] if hidden else [])
+                self.assert_error(self.server.upload("hidden-framing.iso", b"x", extra=extra), 431)
+                self.assert_no_files()
+
     def test_existing_target_is_never_overwritten(self):
         target = self.directory / "existing.iso"
         target.write_bytes(b"original contents")
-        self.assert_error(self.server.request(self.server.headers(target.name, 1024)), 409)
+        self.assert_error(self.server.upload(target.name, BLOCK), 409)
         self.assertEqual(target.read_bytes(), b"original contents")
         self.assertEqual(list(self.directory.iterdir()), [target])
 
@@ -266,7 +424,7 @@ class UploadTests(unittest.TestCase):
         source.write_bytes(b"protected")
         target = self.directory / "link.iso"
         target.symlink_to(source)
-        self.assert_error(self.server.request(self.server.headers(target.name)), 409)
+        self.assert_error(self.server.upload(target.name, b"x"), 409)
         self.assertTrue(target.is_symlink())
         self.assertEqual(source.read_bytes(), b"protected")
         self.assertEqual(set(self.directory.iterdir()), {source, target})
@@ -274,10 +432,10 @@ class UploadTests(unittest.TestCase):
     def test_target_created_during_upload_is_never_overwritten(self):
         target = self.directory / "race.iso"
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers(target.name, len(BLOCK) * 2) + BLOCK)
+            connection.sendall(self.server.start(target.name, len(BLOCK) * 2) + BLOCK)
             self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
             target.write_bytes(b"another writer won")
-            connection.sendall(BLOCK)
+            connection.sendall(BLOCK + part_suffix())
             self.assert_error(self.server.response(connection), 409)
         self.assertEqual(target.read_bytes(), b"another writer won")
         self.assertTrue(wait_for(lambda: list(self.directory.iterdir()) == [target]))
@@ -286,10 +444,8 @@ class UploadTests(unittest.TestCase):
         def upload(index):
             filename = f"parallel-{index}.iso"
             body = bytes([index]) * (2 * 1024 * 1024)
-            response = self.server.request(self.server.headers(filename, len(body)), [body])
-            self.assert_success(response, filename, len(body))
+            self.assert_success(self.server.upload(filename, body), filename, len(body))
             self.assertEqual(file_sha256(self.directory / filename), hashlib.sha256(body).hexdigest())
-
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(upload, range(4)))
         self.assertEqual(len(list(self.directory.iterdir())), 4)
@@ -297,10 +453,10 @@ class UploadTests(unittest.TestCase):
     def test_simultaneous_uploads_with_same_name_publish_one_complete_file(self):
         filename = "collision.iso"
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers(filename, len(BLOCK) * 2) + BLOCK)
+            connection.sendall(self.server.start(filename, len(BLOCK) * 2) + BLOCK)
             self.assertTrue(wait_for(lambda: len(list(self.directory.iterdir())) == 1))
-            self.assert_error(self.server.request(self.server.headers(filename, len(BLOCK))), 409)
-            connection.sendall(BLOCK)
+            self.assert_error(self.server.upload(filename, BLOCK), 409)
+            connection.sendall(BLOCK + part_suffix())
             self.assert_success(self.server.response(connection), filename, len(BLOCK) * 2)
         self.assertEqual((self.directory / filename).read_bytes(), BLOCK * 2)
         self.assertEqual(len(list(self.directory.iterdir())), 1)
@@ -311,84 +467,130 @@ class UploadTests(unittest.TestCase):
             for index in range(4):
                 connection = self.server.connect()
                 connections.append(connection)
-                connection.sendall(self.server.headers(f"waiting-{index}.iso", 1024) + b"x")
+                connection.sendall(self.server.start(f"waiting-{index}.iso", 1024) + b"x")
             self.assertTrue(wait_for(lambda: len(list(self.directory.iterdir())) == 4))
-            self.assert_error(self.server.request(self.server.headers("overflow.iso", 1)), 503)
+            self.assert_error(self.server.request(self.server.start("overflow.iso", 1)), 503)
         finally:
             for connection in connections:
                 connection.close()
         self.assert_no_files()
-        self.assert_success(self.server.request(self.server.headers("retry.iso", 1), [b"x"]),
-                            "retry.iso", 1)
+        self.assert_success(self.server.upload("retry.iso", b"x"), "retry.iso", 1)
 
-    def test_expect_continue_after_validation(self):
+    def test_expect_continue_after_http_validation(self):
+        body = part_prefix("continue.iso") + BLOCK + part_suffix()
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers("continue.iso", len(BLOCK),
-                                                   extra=["Expect: 100-continue"]))
-            interim = b""
-            while not interim.endswith(b"\r\n\r\n"):
-                piece = connection.recv(1)
-                self.assertTrue(piece, interim)
-                interim += piece
-            self.assertTrue(interim.startswith(b"HTTP/1.1 100 "), interim)
-            connection.sendall(BLOCK)
+            connection.sendall(self.server.headers(len(body), extra=["Expect: 100-continue"]))
+            self.assert_continue(connection)
+            self.assert_no_files()
+            connection.sendall(body)
             self.assert_success(self.server.response(connection), "continue.iso", len(BLOCK))
         self.assert_error(self.server.request(self.server.headers(
-            "bad.txt", 1024, extra=["Expect: 100-continue"])), 400)
+            MAX_REQUEST + 1, extra=["Expect: 100-continue"])), 413)
 
-    def test_exact_size_limit_is_accepted_without_allocating_a_large_body(self):
+    def test_exact_request_size_limit_is_accepted_without_large_allocation(self):
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers("maximum.iso", 10 * 1024**3,
-                                                   extra=["Expect: 100-continue"]))
-            interim = b""
-            while not interim.endswith(b"\r\n\r\n"):
-                piece = connection.recv(1)
-                self.assertTrue(piece, interim)
-                interim += piece
-            self.assertTrue(interim.startswith(b"HTTP/1.1 100 "), interim)
-            self.assertFalse((self.directory / "maximum.iso").exists())
+            connection.sendall(self.server.headers(MAX_REQUEST, extra=["Expect: 100-continue"]))
+            self.assert_continue(connection)
+            self.assert_no_files()
         self.assert_no_files()
+
+    def test_file_size_limit_excludes_multipart_envelope(self):
+        if SMALL_LIMIT_SERVER_BINARY is None:
+            self.skipTest("Use --small-limit-server compiled with UPLOAD_MAX_FILE_BYTES=4096")
+        self.restart(server_binary=SMALL_LIMIT_SERVER_BINARY)
+        # Both requests fit beneath the 4096-byte file cap plus 64 KiB framing
+        # allowance. Only the image bytes determine which one must be rejected.
+        self.assert_error(self.server.upload("oversize.iso", BLOCK[:4097]), 413)
+        self.assert_no_files()
+        self.assert_success(self.server.upload("maximum.iso", BLOCK[:4096]), "maximum.iso", 4096)
+        self.assertEqual((self.directory / "maximum.iso").read_bytes(), BLOCK[:4096])
 
     def test_upload_after_pipelined_nonupload_request(self):
         with self.server.connect() as connection:
-            # An unbuffered makefile keeps HTTPResponse from reading bytes from
-            # the second response into the first response's private buffer.
             class UnbufferedSocket:
                 def makefile(self, mode):
                     return connection.makefile(mode, buffering=0)
-
-            connection.sendall(
-                b"GET /not-found HTTP/1.1\r\nHost: localhost\r\n\r\n" +
-                self.server.headers("pipelined.iso", len(BLOCK)) + BLOCK
-            )
+            connection.sendall(b"GET /not-found HTTP/1.1\r\nHost: localhost\r\n\r\n" +
+                               self.server.start("pipelined.iso", len(BLOCK)) + BLOCK + part_suffix())
             self.assertEqual(self.server.response(UnbufferedSocket())[0], 404)
-            self.assert_success(self.server.response(UnbufferedSocket()),
-                                "pipelined.iso", len(BLOCK))
+            self.assert_success(self.server.response(UnbufferedSocket()), "pipelined.iso", len(BLOCK))
         self.assertEqual((self.directory / "pipelined.iso").read_bytes(), BLOCK)
 
     def test_graceful_server_shutdown_cleans_partial_upload(self):
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers("shutdown.iso", len(BLOCK) * 2) + BLOCK)
+            connection.sendall(self.server.start("shutdown.iso", len(BLOCK) * 2) + BLOCK)
             self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
             self.server.close()
         self.assert_no_files()
 
     def test_failed_disk_write_removes_partial_file(self):
-        self.server.close()
-        self.server = UploadServer(self.directory, file_limit=4096)
-        response = self.server.request(self.server.headers("disk-full.iso", len(BLOCK)), [BLOCK])
-        self.assert_error(response, (500, 507))
+        self.restart(file_limit=4096)
+        self.assert_error(self.server.upload("disk-full.iso", BLOCK), (500, 507))
         self.assert_no_files()
-        # The process survives EFBIG and serves another upload within the limit.
-        self.assert_success(self.server.request(self.server.headers("small.iso", 1), [b"x"]),
-                            "small.iso", 1)
+        self.assert_success(self.server.upload("small.iso", b"x"), "small.iso", 1)
 
     def test_idle_upload_timeout_cleans_up(self):
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers("idle.iso", 1024) + b"x")
+            connection.sendall(self.server.start("idle.iso", 1024) + b"x")
             self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
             self.assert_error(self.server.response(connection), 408)
         self.assert_no_files()
+
+    def test_auth_denial_precedes_continue_and_file_creation(self):
+        self.restart(auth=True, audit_path=self.audit_path)
+        for cookie in (None, "test_session=wrong"):
+            with self.subTest(cookie=cookie):
+                extra = ["Expect: 100-continue"]
+                if cookie:
+                    extra.append("Cookie: " + cookie)
+                with self.server.connect() as connection:
+                    connection.sendall(self.server.headers(1024, extra=extra))
+                    # Inspect the wire directly: HTTPResponse skips interim 100s.
+                    status_line = connection.makefile("rb", buffering=0).readline()
+                    self.assertTrue(status_line.startswith(b"HTTP/1.1 401 "), status_line)
+                self.assert_no_files()
+        self.assertFalse(any(event["result"] == "ok" for event in self.audit_events()))
+
+    def test_missing_authorization_hook_denies_upload(self):
+        self.restart(no_auth_hook=True)
+        with self.server.connect() as connection:
+            connection.sendall(self.server.headers(1024, extra=[
+                "Expect: 100-continue", "Cookie: test_session=allowed"]))
+            with connection.makefile("rb", buffering=0) as stream:
+                status_line = stream.readline()
+            self.assertTrue(status_line.startswith(b"HTTP/1.1 401 "), status_line)
+        self.assert_no_files()
+
+    def test_authorized_upload_audited_only_after_publication(self):
+        self.restart(auth=True, audit_path=self.audit_path)
+        filename = "audited.iso"
+        with self.server.connect() as connection:
+            connection.sendall(self.server.start(filename, len(BLOCK) * 2,
+                               extra=["Cookie: test_session=allowed"]) + BLOCK)
+            self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
+            self.assertEqual(self.audit_events(), [])
+            connection.sendall(BLOCK + part_suffix())
+            self.assert_success(self.server.response(connection), filename, len(BLOCK) * 2)
+        self.assertTrue(wait_for(lambda: len(self.audit_events()) == 1))
+        event = self.audit_events()[0]
+        self.assertEqual(event, {"user": "test-user", "filename": filename,
+                                 "result": "ok", "published": True})
+
+    def test_interrupted_and_failed_upload_audits_preserve_actor(self):
+        self.restart(auth=True, audit_path=self.audit_path, file_limit=4096)
+        with self.server.connect() as connection:
+            connection.sendall(self.server.start("interrupted.iso", 1024,
+                               extra=["Cookie: test_session=allowed"]) + b"x")
+            self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
+        self.assert_no_files()
+        self.assert_error(self.server.upload("failed.iso", BLOCK,
+                          extra=["Cookie: test_session=allowed"]), (500, 507))
+        self.assert_no_files()
+        self.assertTrue(wait_for(lambda: len(self.audit_events()) == 2))
+        self.assertEqual(self.audit_events(), [
+            {"user": "test-user", "filename": "interrupted.iso", "result": "error", "published": False},
+            {"user": "test-user", "filename": "failed.iso", "result": "error", "published": False},
+        ])
 
     def check_bounded_memory_upload(self, mebibytes):
         size = mebibytes * 1024 * 1024
@@ -397,13 +599,14 @@ class UploadTests(unittest.TestCase):
         peak = baseline
         digest = hashlib.sha256()
         with self.server.connect() as connection:
-            connection.sendall(self.server.headers(filename, size))
+            connection.sendall(self.server.start(filename, size))
             for offset in range(0, size, len(BLOCK)):
                 chunk = BLOCK[:min(len(BLOCK), size - offset)]
                 connection.sendall(chunk)
                 digest.update(chunk)
                 if offset % (1024 * 1024) == 0:
                     peak = max(peak, rss_kib(self.server.process.pid))
+            connection.sendall(part_suffix())
             self.assert_success(self.server.response(connection), filename, size)
         peak = max(peak, rss_kib(self.server.process.pid))
         self.assertEqual((self.directory / filename).stat().st_size, size)
@@ -423,12 +626,17 @@ class UploadTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--server", required=True, type=Path)
+    parser.add_argument("--small-limit-server", type=Path,
+                        help="Optional harness compiled with UPLOAD_MAX_FILE_BYTES=4096")
     parser.add_argument("--stress-mib", type=int, default=0)
     args, remaining = parser.parse_known_args()
     SERVER_BINARY = args.server.resolve()
+    if args.small_limit_server is not None:
+        SMALL_LIMIT_SERVER_BINARY = args.small_limit_server.resolve()
+        if not SMALL_LIMIT_SERVER_BINARY.is_file():
+            parser.error(f"Small-limit server binary not found: {SMALL_LIMIT_SERVER_BINARY}")
     STRESS_MIB = args.stress_mib
     if not SERVER_BINARY.is_file():
         parser.error(f"Server binary not found: {SERVER_BINARY}")

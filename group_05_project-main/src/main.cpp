@@ -1,6 +1,6 @@
 #include "vendor/mongoose.h"
 #include "kvm_server.hpp" 
-#include "upload_handler.hpp"
+#include "upload_access.hpp"
 
 #include <cstdint>
 #include <csignal>
@@ -204,7 +204,10 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
 
 // --- Mongoose Event Handler ---
 static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
-    if (upload_handle_event(c, ev, ev_data, s_upload_dir)) return;
+    // Keep the streaming upload gate before HTTP_MSG routing. Its adapter uses
+    // Feature 4's auth/audit modules automatically when those are integrated.
+    static const UploadHooks upload_hooks = upload_access_hooks();
+    if (upload_handle_event(c, ev, ev_data, s_upload_dir, upload_hooks)) return;
     if (ev == MG_EV_CLOSE) {
         kvm_on_close(c);
         return;

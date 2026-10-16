@@ -400,11 +400,12 @@ document.addEventListener("DOMContentLoaded", () => {
       fileInput.disabled = true;
 
       try {
-        const res = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, {
+        const form = new FormData();
+        form.append("file", file, file.name);
+        const res = await fetch("/api/upload", {
           method: "POST",
-          headers: { "Content-Type": "application/octet-stream" },
-          // Send the File directly; the browser sets Content-Length and streams it.
-          body: file,
+          // Let the browser set the multipart boundary and Content-Length.
+          body: form,
         });
         const data = await res.json().catch(() => null);
 

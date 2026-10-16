@@ -55,17 +55,24 @@ $(BUILD_DIR)/%.o: %.c
 PYTHON ?= python3
 STRESS_MIB ?= 0
 UPLOAD_TEST_BIN := $(BUILD_DIR)/tests/upload-server
+UPLOAD_LIMIT_TEST_BIN := $(BUILD_DIR)/tests/upload-server-small-limit
 
 $(UPLOAD_TEST_BIN): tests/upload_server.cpp src/upload_handler.cpp src/upload_handler.hpp src/vendor/mongoose.h $(BUILD_DIR)/src/vendor/mongoose.o Makefile
 	@mkdir -p $(dir $@)
 	@$(CXX) $(CXXFLAGS) -DUPLOAD_IDLE_TIMEOUT_MS=2000 tests/upload_server.cpp src/upload_handler.cpp $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS)
 
-test-upload: $(UPLOAD_TEST_BIN)
-	$(PYTHON) tests/test_upload.py --server $(UPLOAD_TEST_BIN) --stress-mib $(STRESS_MIB)
+$(UPLOAD_LIMIT_TEST_BIN): tests/upload_server.cpp src/upload_handler.cpp src/upload_handler.hpp src/vendor/mongoose.h $(BUILD_DIR)/src/vendor/mongoose.o Makefile
+	@mkdir -p $(dir $@)
+	@$(CXX) $(CXXFLAGS) -DUPLOAD_IDLE_TIMEOUT_MS=2000 -DUPLOAD_MAX_FILE_BYTES=4096 tests/upload_server.cpp src/upload_handler.cpp $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS)
+
+test-upload: $(UPLOAD_TEST_BIN) $(UPLOAD_LIMIT_TEST_BIN)
+	$(PYTHON) tests/test_upload.py --server $(UPLOAD_TEST_BIN) --small-limit-server $(UPLOAD_LIMIT_TEST_BIN) --stress-mib $(STRESS_MIB)
+	$(PYTHON) tests/auth_adapter/test_adapter.py
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile
 $(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/upload_handler.o: src/upload_handler.hpp
+$(BUILD_DIR)/src/main.o: src/upload_access.hpp $(wildcard src/auth.hpp src/audit.hpp)
 
 clean:
 	@echo "Cleaning build directory..."
