@@ -11,6 +11,7 @@ Implementation guides for the **Out-of-Band Remote Recovery Platform**, extendin
 | **[SEMESTER-MVP.md](SEMESTER-MVP.md)** | What must ship vs stretch/research |
 | **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Pi port math / reduced cabling |
 | [ADVERSARIAL-AUDIT.md](ADVERSARIAL-AUDIT.md) | Review findings + remediation status |
+| [ALTERNATE-PARALLEL-DASHBOARD-PLAN.md](ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) | Alternate dashboard scope, dependency order, and parallel delivery waves |
 
 Each feature folder: `README.md`, topic docs, **`IMPLEMENTATION.md`**.
 
@@ -71,6 +72,8 @@ Stretch: 6 NCM, 8–10 CAD/fans/thermal, 5G, site map
 ```
 
 Full vision order without cuts remains in git history of this file’s earlier revision; **execute SEMESTER-MVP first**.
+
+The sequence above is the original plan. The [alternate parallel dashboard plan](ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) records a separate delivery option, including its explicit scope differences; it does not replace this baseline.
 
 ---
 
