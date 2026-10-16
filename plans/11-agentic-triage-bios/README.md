@@ -1,0 +1,21 @@
+# Feature 11 — Agentic Triage-First & BIOS Optimization
+
+**Ideas:**
+1. **First step for agentic should be troubleshooting triage** — what most likely failed, what can I test, what’s the quickest discriminating test — *before* remediation playbooks.
+2. Later: **agentic hardware optimization** — tune BIOS settings for performance/thermals/power even when documentation is bad (use dumps, HID exploration, secret key combos, before/after benchmarks).
+
+Extends [05-agentic-maintenance](../05-agentic-maintenance/). Triage is the default mode; optimization is a separate supervised mode.
+
+## Sub-plans
+
+| Doc | Scope |
+|---|---|
+| [01-triage-first.md](01-triage-first.md) | Failure priors, quickest tests, decision tree |
+| [02-bios-optimization-agent.md](02-bios-optimization-agent.md) | BIOS tune loop, bad docs, secret keys, benchmarks |
+
+## Success criteria
+
+- [ ] On incident start, agent outputs ranked hypotheses + next test (not immediately CMOS clear)
+- [ ] Quick-test catalog wired to tools (power LED, sensors, memtest, PXE alpine, SEL)
+- [ ] Optimization mode is opt-in, snapshots BIOS settings, requires approval for each change batch
+- [ ] Fan/thermal policy awareness from Feature 10 integrated into both modes

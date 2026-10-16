@@ -1,0 +1,295 @@
+# Shared API Catalog (Frozen Contract)
+
+**Status:** Frozen for implementation after adversarial audit remediation.  
+Backend, Feature 13 GUI, and agent tools **must** match this file. If a feature doc disagrees, this file wins until explicitly revised.
+
+Auth default: session cookie `kvm_session` (HttpOnly; Secure; SameSite=Strict) unless marked otherwise.
+
+---
+
+## Compatibility with Fall 2025 prototype
+
+| Prototype path | Keep? | Notes |
+|---|---|---|
+| `WS /control` | **Yes — canonical HID** | Do not rename in MVP. Catalog previously wrongly said `/ws`. |
+| `WS /ws/client` | Yes | NBD client |
+| `GET/POST /api/power` (no body) | **Yes — legacy** | Always GPIO short-press pulse; response `{"status":"triggered"}`. Prefer JSON body form below for new UI/agent. |
+| `/api/files`, `/api/upload`, `/api/mount_file`, `/api/delete` | **Yes — USB media** | Do **not** merge with netboot catalog. |
+| `/api/drives`, `/api/mount`, `/api/unmount` | Yes | NBD |
+| `/api/ip`, `/api/client_config` | Yes | |
+
+---
+
+## Capabilities & device
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/capabilities` | `{gpio,bmc,netboot,iscsi,nfs,usb_ncm,thermal_camera,agent,wireguard}` |
+| GET | `/api/uplink` | `{active:"eth"|"wwan", rtt_ms, wg:bool}` |
+| GET | `/api/device/storage` | NVMe/SD usage, SMART summary |
+| GET | `/api/ip` | `{ip}` (**exists**) |
+
+---
+
+## Auth (Feature 4)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/auth/login` | `{username,password}` → Set-Cookie. Roles: `operator` \| `admin` (MVP: single admin user is fine; role field required in `/me`). |
+| POST | `/api/auth/logout` | |
+| GET | `/api/auth/me` | `{user, role}` |
+| GET | `/api/auth/verify` | For Caddy `forward_auth`: `204` if cookie valid, `401` otherwise. No body. |
+| POST | `/api/auth/confirm` | Issues one-time confirm token (see below). |
+
+### Confirm tokens (CMOS / destructive)
+
+```
+POST /api/auth/confirm
+{ "action": "cmos_clear" | "sanitize_drive" | "reinstall_os" | "agent_destructive", "ttl_s": 60 }
+→ { "confirm_token": "...", "expires_in": 60 }
+```
+
+- Token is random, server-stored, single-use, bound to `user` + `action`.
+- Destructive endpoints require header or body `confirm_token`.
+- UI typed phrase (`CLEAR`) is **additional** UX, not a substitute for the token.
+- CSRF: same-origin SPA + `SameSite=Strict` is MVP; no separate CSRF header required unless API is opened cross-site.
+
+### Roles (MVP)
+
+| Role | Allowed |
+|---|---|
+| `operator` | Power pulse/cycle (non-CMOS), boot select, media, sensors, agent triage/tests, non-destructive remediate |
+| `admin` | CMOS clear, sanitize, reinstall, thermal quiet overrides, agent mode=optimize, skip-triage |
+| `agent` (service) | Same as operator via localhost + service credential; high-risk still needs human `approvals` |
+
+---
+
+## Power / GPIO / BMC (Features 2–3)
+
+### Legacy (keep)
+
+| Method | Path | Behavior |
+|---|---|---|
+| ANY | `/api/power` with **empty / non-JSON body** | GPIO short-press pulse only. `{"status":"triggered"}`. |
+
+### Canonical (new UI + agent)
+
+| Method | Path | Body | Behavior |
+|---|---|---|---|
+| GET | `/api/power/state` | — | `{state:"on"|"off"|"unknown", source:"bmc"|"gpio_led"|"none"}` |
+| POST | `/api/power` | `{action, via?}` | See matrix |
+
+**`via`:** `auto` (default) \| `bmc` \| `gpio`
+
+**Action matrix**
+
+| action | `via=gpio` | `via=bmc` |
+|---|---|---|
+| `pulse` | ATX power-button short press | — (use on/off/cycle) |
+| `on` | **Only if** LED/BMC shows off, then pulse; else 409 | BMC power on |
+| `off` | **Only if** LED/BMC shows on, then pulse; else 409 | BMC power off |
+| `cycle` | pulse or off→on using state | BMC cycle |
+| `reset` | use `/api/reset` | BMC reset if supported |
+
+If `via=auto`: prefer BMC when `capabilities.bmc` and health OK; else GPIO rules above.
+
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| POST | `/api/reset` | `{}` | GPIO reset pulse |
+| POST | `/api/cmos-clear` | `{confirm_token}` | LED interlock; 409 if powered on; admin only |
+
+---
+
+## USB virtual media (prototype — keep names)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/files` | List uploaded ISO/IMG |
+| POST | `/api/upload` | Multipart upload |
+| POST | `/api/mount_file` | `{filename}` or empty to eject |
+| POST | `/api/delete` | `{filename}` |
+| GET | `/api/drives` | NBD |
+| POST | `/api/mount` | NBD mount |
+| POST | `/api/unmount` | NBD unmount |
+| GET | `/api/client_config` | NBD WS URL hint |
+
+Agent tool `mount_media` → `/api/mount_file` / upload flows.
+
+---
+
+## Netboot catalog (Feature 1, 7) — separate namespace
+
+**Do not** overload `/api/files`.
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/api/netboot` | — → `{enabled, iface, boot_iface, mode_summary}` |
+| PATCH | `/api/netboot` | `{enabled?: bool}` | Replaces old split `status`/`enable` |
+| GET | `/api/boot-images` | Netboot/PXE catalog (not USB uploads) |
+| POST | `/api/boot-images/import` | |
+| DELETE | `/api/boot-images/:id` | |
+| GET | `/api/boot/current` | |
+| POST | `/api/boot/select` | `{id}` |
+| GET | `/api/netdisk/status` | nfs/iscsi |
+| GET/POST | `/api/iscsi/luns` | |
+
+Deprecated aliases (do not use in new code): `/api/images`, `/api/netboot/status`, `/api/netboot/enable`.
+
+---
+
+## USB profiles (Feature 6)
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/api/usb/profile` | `{profile, functions[]}` |
+| POST | `/api/usb/profile` | `{profile:"kvm"|"netboot"|"full"}` |
+
+After profile apply: kvm-web **must** reopen `/dev/hidg*` and existing `/control` clients should reconnect (UI shows banner).
+
+---
+
+## BMC (Features 2, 10)
+
+All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost — see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/bmc/health` | |
+| GET | `/api/bmc/sensors` | |
+| GET | `/api/bmc/events` | `?since=` |
+| POST | `/api/bmc/dump` | zip |
+| GET/POST | `/api/bmc/thermal-policy` | admin for non-`max` under load policies |
+| GET | `/api/inventory` | |
+| GET | `/api/inventory/:id` | |
+| POST | `/api/inventory/report` | **Boot-net bearer** (below), not session cookie |
+| PATCH | `/api/inventory/:id` | labels |
+
+---
+
+## Diagnostics (Feature 8)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/diagnostics/memory` | MemoryFinding |
+| GET | `/api/diagnostics/memory/latest` | |
+| GET | `/api/diagnostics/memory/history` | |
+
+---
+
+## Thermal (Feature 9)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/thermal/stream` | MJPEG (auth cookie) |
+| POST | `/api/thermal/snapshot` | saved under audit store |
+
+---
+
+## Audit (Feature 4)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/audit` | `?limit=&action=` |
+| POST | `/api/audit/internal` | **localhost only**; sidecars |
+
+---
+
+## Agent (Features 5, 11)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/agent/session` | triage + state machine |
+| POST | `/api/agent/start` | begin observe/triage |
+| POST | `/api/agent/mode` | `{mode}`; `optimize` = admin |
+| POST | `/api/agent/tests/:id/run` | |
+| POST | `/api/agent/approvals/:id` | `{decide:"allow"|"deny"}` |
+| POST | `/api/agent/takeover` | |
+| GET | `/api/agent/snapshot` | JPEG+JSON — **see snapshot strategy below** |
+| POST | `/api/agent/tools/:name` | optional RPC; prefers REST above |
+
+### Agent snapshot strategy (mandatory)
+
+`/dev/video0` is exclusively used by the WHEP ffmpeg pipeline. **Do not** open a second V4L2 capture for snapshots.
+
+**Chosen approach:** ffmpeg in `kvm-stream` tees annotated stills:
+
+1. `start_stream.sh` adds a tee/filter that writes `/run/kvm/last_frame.jpg` every ~1s (atomic replace via `.tmp` + rename).
+2. `GET /api/agent/snapshot` reads that JPEG + packs JSON observe bundle.
+3. If file stale (&gt;3s), return 503 `video_stale` (UI/agent treat as no_signal).
+
+Alternatives explicitly **rejected** for MVP: second `v4l2-ctl` grab; stopping MediaMTX to snapshot.
+
+### Agent auto-remediate defaults
+
+```
+AUTO_REMEDIATE_AFTER_TRIAGE=0   # was AUTO_REMEDIATE=1 — off until triage gate passes
+AUTO_DESTRUCTIVE=0
+```
+
+Non-destructive auto-remediate may be enabled only after triage confidence ≥ τ or human “Run playbook”.
+
+---
+
+## Video (WHEP)
+
+Not a kvm-web JSON API, but part of the contract:
+
+| Path | Upstream | Auth |
+|---|---|---|
+| `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify` **or** short-lived query token from `GET /api/video/token` |
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies |
+| GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
+
+Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces guessing from MediaMTX alone).
+
+---
+
+## Site map stretch (Feature 13)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/site` | Stretch only; omit from MVP capabilities |
+
+---
+
+## WebSockets
+
+| Path | Purpose | Auth |
+|---|---|---|
+| `/control` | **HID keyboard/mouse (canonical)** | Cookie on upgrade |
+| `/ws/client` | NBD | Cookie on upgrade |
+| `/ws/telemetry` | sensors | Cookie |
+| `/ws/serial` | SOL | Cookie |
+| `/ws/agent` | triage/playbook events | Cookie |
+
+Caddy must proxy `/control` and `/ws*`, not only `/ws*`.
+
+---
+
+## Boot-net inventory token
+
+`POST /api/inventory/report`:
+
+- `Authorization: Bearer <boot_token>`
+- Source IP must be on boot subnet (`192.168.66.0/24` or `usb0` subnet)
+- Token from `/etc/kvm/boot_token` (rotate manually MVP); optionally passed into utility image cmdline `kvm.boot_token=`
+- Rate-limited; no session cookie accepted on this path
+
+---
+
+## Error shape
+
+```json
+{ "error": "power_led_on", "message": "CMOS clear refused while powered on", "request_id": "..." }
+```
+
+HTTP: `401` auth, `403` role, `409` conflict/interlock, `503` dependency/stale video.
+
+---
+
+## Change control
+
+Edits to this file require updating Feature 13 `04-component-and-api-map.md` and `ARCHITECTURE.md` in the same change.
