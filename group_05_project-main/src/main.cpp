@@ -1,11 +1,9 @@
 #include "vendor/mongoose.h"
 #include "kvm_server.hpp" 
-
-#define MG_IO_SIZE 262144  // 256KB
-#define MG_MAX_RECV_SIZE (10ULL * 1024 * 1024 * 1024) 
-#define MG_MAX_HTTP_SIZE (10ULL * 1024 * 1024 * 1024) 
+#include "upload_handler.hpp"
 
 #include <cstdint>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -32,6 +30,9 @@ static const char *s_upload_dir = "uploads";
 static const char *s_config_file = "config/gpio_pinout.conf"; 
 
 static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file";
+
+static volatile std::sig_atomic_t s_running = 1;
+static void stop_server(int) { s_running = 0; }
 
 // Global HID file descriptors
 int g_kybd_fd = -1;
@@ -203,6 +204,7 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
 
 // --- Mongoose Event Handler ---
 static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
+    if (upload_handle_event(c, ev, ev_data, s_upload_dir)) return;
     if (ev == MG_EV_CLOSE) {
         kvm_on_close(c);
         return;
@@ -215,36 +217,6 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         if (mg_match(hm->uri, mg_str("/control"), NULL)) {
             mg_ws_upgrade(c, hm, NULL);
-        }
-        else if (mg_match(hm->uri, mg_str("/api/upload"), NULL)) {
-            struct mg_http_part part;
-            size_t pos = 0;
-            while ((pos = mg_http_next_multipart(hm->body, pos, &part)) > 0) {
-                if (part.name.len > 0) {
-                    std::string filename = "upload.img";
-                    if (part.filename.len > 0) filename = std::string(part.filename.buf, part.filename.len);
-                    if (!filename.empty() && filename.front() == '"') filename.erase(0, 1);
-                    if (!filename.empty() && filename.back() == '"') filename.pop_back();
-                    
-                    std::string filepath = std::string(s_upload_dir) + "/" + filename;
-                    std::cout << "Receiving upload: " << filepath << " (" << part.body.len << " bytes)" << std::endl;
-                    
-                    std::ofstream outfile(filepath, std::ios::binary);
-                    if (outfile.is_open()) {
-                        char* buffer = new char[1024 * 1024];
-                        outfile.rdbuf()->pubsetbuf(buffer, 1024 * 1024);
-                        outfile.write(part.body.buf, part.body.len);
-                        outfile.close();
-                        delete[] buffer;
-                        mg_http_reply(c, 200, "Content-Type: application/json\r\n", 
-                                    "{\"status\":\"ok\", \"filename\":\"%s\", \"size\":%zu}\n", filename.c_str(), part.body.len);
-                    } else {
-                        mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
-                    }
-                    return;
-                }
-            }
-            mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
         }
         else if (mg_match(hm->uri, mg_str("/api/mount_file"), NULL)) {
             struct mg_str json = hm->body;
@@ -338,6 +310,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 }
 
 int main(int argc, char *argv[]) {
+    std::signal(SIGINT, stop_server);
+    std::signal(SIGTERM, stop_server);
     mkdir(s_upload_dir, 0755);
     load_gpio_config();
     
@@ -382,7 +356,7 @@ int main(int argc, char *argv[]) {
     std::cout << "PiKVM Server Started on " << http_addr << std::endl;
     std::cout << "Power Pin: " << g_power_pin << std::endl;
 
-    for (;;) mg_mgr_poll(&mgr, 1000);
+    while (s_running) mg_mgr_poll(&mgr, 1000);
 
     mg_mgr_free(&mgr);
     if (g_kybd_fd >= 0) close(g_kybd_fd);

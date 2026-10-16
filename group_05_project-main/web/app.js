@@ -348,48 +348,81 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function showStatus(message, type) {
+  let statusTimer = null;
+
+  function showStatus(message, type, duration = 3000) {
     if (uploadStatus) {
+      clearTimeout(statusTimer);
       uploadStatus.textContent = message;
       uploadStatus.className = `status-message ${type}`;
-      setTimeout(() => {
-        uploadStatus.textContent = "";
-        uploadStatus.className = "status-message";
-      }, 3000);
+      if (duration > 0) {
+        statusTimer = setTimeout(() => {
+          uploadStatus.textContent = "";
+          uploadStatus.className = "status-message";
+        }, duration);
+      }
     }
   }
 
-  if (uploadBtn) {
+  const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024;
+
+  if (uploadBtn && fileInput) {
     uploadBtn.onclick = async (e) => {
       e.stopPropagation();
-      if (!fileInput.files[0]) {
-        alert("Please select a file first");
+      if (uploadBtn.disabled) return;
+
+      const file = fileInput.files[0];
+      if (!file) {
+        showStatus("Please select an ISO or IMG file first", "error");
+        return;
+      }
+      if (!/\.(iso|img)$/i.test(file.name)) {
+        showStatus("Please select an ISO or IMG file", "error");
+        return;
+      }
+      if (file.name.length > 255 ||
+          !/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(file.name) ||
+          file.name.includes("..")) {
+        showStatus("Use a filename starting with a letter or number, containing only ASCII letters, numbers, spaces, dots, underscores or hyphens (255 characters maximum; no '..')", "error");
+        return;
+      }
+      if (file.size === 0) {
+        showStatus("The selected file is empty", "error");
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        showStatus("The maximum upload size is 10 GiB", "error");
         return;
       }
 
-      const formData = new FormData();
-      formData.append("file", fileInput.files[0]);
-
-      showStatus("Uploading... please wait", "");
+      showStatus("Uploading... please wait", "", 0);
       uploadBtn.disabled = true;
+      fileInput.disabled = true;
 
       try {
-        const res = await fetch("/api/upload", {
+        const res = await fetch(`/api/upload?filename=${encodeURIComponent(file.name)}`, {
           method: "POST",
-          body: formData,
+          headers: { "Content-Type": "application/octet-stream" },
+          // Send the File directly; the browser sets Content-Length and streams it.
+          body: file,
         });
+        const data = await res.json().catch(() => null);
 
-        if (res.ok) {
-          showStatus("Upload complete!", "success");
-          fileInput.value = "";
-          loadFiles();
-        } else {
-          showStatus("Error uploading file", "error");
+        if (!res.ok) {
+          throw new Error((data && data.message) || `Server returned HTTP ${res.status}`);
         }
+        if (!data || data.status !== "ok") {
+          throw new Error("Server returned an invalid upload response");
+        }
+
+        showStatus("Upload complete!", "success");
+        fileInput.value = "";
+        loadFiles();
       } catch (e) {
-        showStatus("Connection error: " + e, "error");
+        showStatus("Upload failed: " + e.message, "error");
       } finally {
         uploadBtn.disabled = false;
+        fileInput.disabled = false;
       }
     };
   }

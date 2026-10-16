@@ -129,7 +129,58 @@ Our system serves storage to the target via the Mass Storage Gadget. It supports
 
 ### Disk Images
 
-Users upload .iso or .img files via an HTTP multipart interface to safely handle large ISO files with the limited memory on a Pi. The backend uses a 1MB write buffer to save files to the SD card. These files are then mapped to the gadget's Logical Unit Number (LUN).
+Users upload nonempty `.iso` or `.img` files (case-insensitive) up to **10 GiB** through the web interface. The browser sends the file directly as the HTTP request body. The backend writes incoming data to a temporary file as it arrives and releases consumed network data, so upload memory remains bounded instead of growing with the image size.
+
+Use **64-bit Raspberry Pi OS** to support the full 10 GiB limit. The server accepts up to four simultaneous uploads and times out an upload after 30 seconds without receiving file data.
+
+Filenames must start with an ASCII letter or number and contain only ASCII letters, numbers, spaces, dots, underscores or hyphens, with a maximum of 255 characters and no `..` sequences. For example, `Ubuntu 24.04.iso` is accepted.
+
+An image becomes available in the file list only after the complete upload has been written successfully and published atomically. Temporary files are removed on upload failure, disconnect, timeout, or graceful server shutdown. Abrupt process termination or power loss can leave hidden `.upload-*` temporary files. Uploading a filename that already exists returns HTTP `409` without overwriting the existing image; choose a new name or explicitly delete the old image first. Completed files can then be mapped to the gadget's Logical Unit Number (LUN).
+
+The upload API accepts `POST /api/upload?filename=<URL-encoded-name>` with `Content-Type: application/octet-stream`, a `Content-Length` header, and the raw file contents. Multipart and chunked transfer encoding are not supported. For example:
+
+```bash
+curl --fail-with-body \
+  -H 'Content-Type: application/octet-stream' \
+  --request POST --upload-file installer.iso \
+  'http://<pi-ip>:8000/api/upload?filename=installer.iso'
+```
+
+Successful uploads return JSON with `status: "ok"`, `filename`, and `size` in bytes. Errors return a non-success HTTP status and JSON with `status: "error"` and a `message`, which the web interface displays.
+
+#### Upload validation
+
+The upload integration tests require Python 3 and a POSIX C/C++ toolchain. They run the production upload handler on a loopback server without Raspberry Pi hardware:
+
+```bash
+make test-upload
+```
+
+For an additional 2 GiB upload that checks the saved file's checksum and monitors server memory usage:
+
+```bash
+make test-upload STRESS_MIB=2048
+```
+
+The tests use temporary files and remove them afterward. The larger check requires at least 2 GiB of free space in the system's temporary directory.
+
+#### Streaming upload changes
+
+Previously, the upload endpoint waited for Mongoose to receive the entire multipart request before writing the image. The 1 MiB file-output buffer did not limit the memory used to receive a large ISO. Uploads now consume incoming data incrementally and write it to disk throughout the transfer.
+
+| File | Change |
+| --- | --- |
+| `src/upload_handler.cpp` and `src/upload_handler.hpp` | Added a dedicated streaming handler with filename and request validation, a 10 GiB size limit, four-upload concurrency limit, 30-second idle timeout, partial-file cleanup, and atomic publication without overwriting existing images. Disk write and synchronization failures return errors. |
+| `src/main.cpp` | Routed upload events through the new handler, removed the buffered multipart implementation and conflicting buffer definitions, and added graceful shutdown so active uploads are cleaned up on SIGINT/SIGTERM. |
+| `web/app.js` | Sends the selected file directly, validates filenames and sizes, keeps upload status visible, disables the picker and upload button during transfer, and displays server errors. |
+| `Makefile` | Uses consistent 64 KiB I/O chunks and a 256 KiB receive-buffer cap, builds the upload handler, and provides the `test-upload` target. |
+| `tests/upload_server.cpp` and `tests/test_upload.py` | Added a portable HTTP integration harness and tests covering checksums, memory usage, fragmented requests, validation, concurrent uploads, filename collisions, interruptions, timeouts, disk failures, pipelining, and shutdown cleanup. |
+
+**Validation:** All 24 integration tests passed locally on macOS with `make test-upload STRESS_MIB=2048`. The 2 GiB transfer produced a matching SHA-256 checksum while the upload test server's resident memory stayed around 1.1–1.4 MiB. JavaScript parsing, C++ syntax checks for the changed server code, and `git diff --check` also passed. These results cover the production upload handler in the portable harness; the full Linux server build and Raspberry Pi hardware deployment have not been validated here.
+
+**API compatibility:** External callers must use the raw-body upload API described above. The old multipart request format is no longer accepted; the bundled browser interface has been updated to match.
+
+Disk writes and the final file synchronization still run in the server's event loop. Memory usage is bounded, but slow storage can still delay other control requests during an upload.
 
 ### Network Block Device (NBD) Bridge
 The native C++ client, usb_client, allows a physical drive on the user's computer to be shared with the target machine.

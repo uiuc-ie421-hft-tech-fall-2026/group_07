@@ -2,13 +2,13 @@
 CXX      := g++
 CC       := gcc
 
-MG_FLAGS := -DMG_IO_SIZE=65536 -DMG_MAX_RECV_SIZE=1073741824 -DMG_MAX_HTTP_SIZE=1073741824
+# Receive buffers stay small; image uploads are drained to disk on each read.
+MG_FLAGS := -DMG_IO_SIZE=65536 -DMG_MAX_RECV_SIZE=262144 -D_FILE_OFFSET_BITS=64
 
 INCLUDES := -I./src -I./src/vendor
 
 CXXFLAGS := -std=c++17 -Wall -O2 $(INCLUDES) $(MG_FLAGS) -Wno-unknown-pragmas
-# 64KB chunks for faster uploads
-CFLAGS   := -Wall -O2 -I./src/vendor -DMG_IO_SIZE=65536 -DMG_MAX_RECV_SIZE=10737418240  -DMG_MAX_HTTP_SIZE=10737418240 
+CFLAGS   := -Wall -O2 -I./src/vendor $(MG_FLAGS)
 LDFLAGS  := -pthread -lm
 
 # Project details
@@ -18,7 +18,8 @@ SRC_DIR    := src
 
 # Source files
 SRCS_CPP := $(SRC_DIR)/main.cpp \
-			$(SRC_DIR)/kvm_server.cpp
+			$(SRC_DIR)/kvm_server.cpp \
+			$(SRC_DIR)/upload_handler.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c
@@ -28,7 +29,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories
+.PHONY: all clean directories test-upload
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -41,11 +42,30 @@ $(BUILD_DIR)/$(TARGET_BIN): $(OBJS)
 
 $(BUILD_DIR)/%.o: %.cpp
 	@echo "Compiling $<"
+	@mkdir -p $(dir $@)
 	@$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/%.o: %.c
 	@echo "Compiling $<"
+	@mkdir -p $(dir $@)
 	@$(CC) $(CFLAGS) -c $< -o $@
+
+# The upload harness uses the production HTTP parser/handler without Pi devices.
+# Its shorter timeout keeps failure-path tests fast; production stays at 30s.
+PYTHON ?= python3
+STRESS_MIB ?= 0
+UPLOAD_TEST_BIN := $(BUILD_DIR)/tests/upload-server
+
+$(UPLOAD_TEST_BIN): tests/upload_server.cpp src/upload_handler.cpp src/upload_handler.hpp src/vendor/mongoose.h $(BUILD_DIR)/src/vendor/mongoose.o Makefile
+	@mkdir -p $(dir $@)
+	@$(CXX) $(CXXFLAGS) -DUPLOAD_IDLE_TIMEOUT_MS=2000 tests/upload_server.cpp src/upload_handler.cpp $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS)
+
+test-upload: $(UPLOAD_TEST_BIN)
+	$(PYTHON) tests/test_upload.py --server $(UPLOAD_TEST_BIN) --stress-mib $(STRESS_MIB)
+
+# Rebuild when the shared receive-buffer limits or upload interface changes.
+$(OBJS): Makefile
+$(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/upload_handler.o: src/upload_handler.hpp
 
 clean:
 	@echo "Cleaning build directory..."
