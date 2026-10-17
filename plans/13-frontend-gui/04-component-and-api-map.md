@@ -1,0 +1,83 @@
+# GUI — Component ↔ API Map
+
+**Source of truth:** [API-CATALOG.md](../API-CATALOG.md). This file mirrors it for UI implementers.
+
+## Global
+
+| UI | Method | Path |
+|---|---|---|
+| Login | `POST` | `/api/auth/login` |
+| Logout | `POST` | `/api/auth/logout` |
+| Session | `GET` | `/api/auth/me` |
+| Confirm (destructive) | `POST` | `/api/auth/confirm` → then pass `confirm_token` |
+| Caps | `GET` | `/api/capabilities` |
+| Uplink pill | `GET` | `/api/uplink` |
+| Video token / health | `GET` | `/api/video/token`, `/api/video/health` |
+
+## KVM session
+
+| UI | Path |
+|---|---|
+| HID WebSocket | **`/control`** (not `/ws`) |
+| WHEP playback | `/whep/*` via Caddy (cookie or video token) |
+| Stall banner | `last_frame_age_s` from `/api/video/health` |
+
+## Control tab
+
+| UI | API |
+|---|---|
+| Legacy power button | empty-body `POST /api/power` (pulse) OK for parity |
+| Power on/off/cycle | `POST /api/power` `{action, via?}` per catalog matrix |
+| Reset | `POST /api/reset` |
+| CMOS | `POST /api/auth/confirm` then `POST /api/cmos-clear` `{confirm_token}` |
+| Power pill | `GET /api/power/state` |
+| USB profile | `GET/POST /api/usb/profile` — on change, reconnect `/control` |
+
+## Boot tab (netboot)
+
+| UI | API |
+|---|---|
+| Catalog | `GET /api/boot-images` |
+| Select next | `POST /api/boot/select` |
+| Current | `GET /api/boot/current` |
+| Enable netboot | `GET/PATCH /api/netboot` |
+| Netdisk | `GET /api/netdisk/status` |
+
+## Media tab (USB gadget — prototype names)
+
+| UI | API |
+|---|---|
+| List | `GET /api/files` |
+| Upload | `POST /api/upload` |
+| Mount / eject | `POST /api/mount_file` |
+| Delete | `POST /api/delete` |
+| NBD | `/api/drives`, `/api/mount`, `/api/unmount` |
+
+Do **not** call `/api/boot-images` from the Media tab.
+
+## BMC tab
+
+| UI | API |
+|---|---|
+| Sensors | `GET /api/bmc/sensors` + `/ws/telemetry` |
+| SEL | `GET /api/bmc/events` |
+| Serial | `/ws/serial` |
+| Thermal policy | `/api/bmc/thermal-policy` |
+| Dump | `POST /api/bmc/dump` |
+| Health | `GET /api/bmc/health` |
+
+## CAD / diagnostics / thermal / agent / audit
+
+Unchanged intent; paths per [API-CATALOG.md](../API-CATALOG.md):
+
+- Memory: `/api/diagnostics/memory/*`
+- Thermal: `/api/thermal/stream`, `/api/thermal/snapshot`
+- Agent: `/api/agent/*`, `/ws/agent`
+- Audit: `GET /api/audit`
+
+## Error handling UX
+
+- 401 → login
+- 403 → insufficient role toast
+- 409 → show `error` / `message` (e.g. CMOS while on)
+- 503 `video_stale` → stall banner + BMC console CTA
