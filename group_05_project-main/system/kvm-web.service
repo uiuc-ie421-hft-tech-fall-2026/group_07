@@ -21,6 +21,14 @@ RestartSec=5
 # Environment variables for main.cpp
 Environment=PORT=8000
 Environment=LOG_LEVEL=info
+# HTTPS terminates at Caddy; this backend is local only.
+Environment=LISTEN_ADDR=127.0.0.1
+Environment=KVM_AUTH_CONF=/etc/kvm/auth.conf
+Environment=KVM_SESSION_DIR=/var/lib/kvm/sessions
+Environment=KVM_AUDIT_PATH=/var/lib/kvm/audit/actions.jsonl
+Environment=KVM_AUTH_DISABLED=0
+Environment=KVM_COOKIE_SECURE=1
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

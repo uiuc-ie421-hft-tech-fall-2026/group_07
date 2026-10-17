@@ -3,7 +3,9 @@
 #include "vendor/mongoose.h"
 #include <string>
 // Returns true if the request was handled by KVM code.
-bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm);
+// audit_user is the authenticated username (for mutation audit lines); may be null.
+bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
+                         const char *audit_user);
 
 // Returns true if the websocket event was handled by KVM code.
 bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data);

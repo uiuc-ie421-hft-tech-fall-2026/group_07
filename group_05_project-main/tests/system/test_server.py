@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Smoke-test the actual Linux server with isolated storage and fake GPIO.
+
+Usage: python3 tests/system/test_server.py --server build/kvm-web
+
+These tests never mount media, send HID input, or start an NBD connection.
+The process runs in a temporary project directory; pinctrl is replaced on PATH.
+Real HID/gadget devices cause an explicit refusal before the server starts.
+"""
+
+import argparse
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+SERVER_BINARY = None
+PASSWORD = "integration-test-password"
+BOUNDARY = "KvmSystemIntegrationBoundary"
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="kvm-system-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        for name in ("config", "web", "bin", "sessions", "audit"):
+            (self.root / name).mkdir()
+        for name, content in {
+            "login.html": "<html>sign in</html>",
+            "styles.css": "body { color: black; }",
+            "index.html": "<html>authenticated dashboard</html>",
+            "app.js": "/* authenticated application */",
+        }.items():
+            (self.root / "web" / name).write_text(content)
+        # The application supports this legacy hash format. Argon2 password
+        # verification is separately covered by the real-auth integration suite.
+        salt = b"system-test-salt"
+        digest = hashlib.sha256(salt + PASSWORD.encode()).hexdigest()
+        encoded = f"sha256${salt.hex()}${digest}"
+        (self.root / "config/auth.conf").write_text(
+            f"admin:{encoded}:admin\noperator:{encoded}:operator\n"
+        )
+        (self.root / "config/gpio_pinout.conf").write_text(
+            "POWER_PIN=17\nRESET_PIN=18\nCMOS_CLEAR_PIN=19\nPOWER_LED_PIN=20\n"
+            "POWER_LED_ACTIVE_HIGH=1\nPOWER_PRESS_MS=1\nRESET_PULSE_MS=1\n"
+            "CMOS_PULSE_MS=1\n"
+        )
+        self.pin_log = self.root / "pin.log"
+        self.led_file = self.root / "led.state"
+        self.led_file.write_text("lo\n")
+        fake_pin = self.root / "bin/pinctrl"
+        fake_pin.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$*" >> "$KVM_TEST_PIN_LOG"\n'
+            'if [ "$1" = get ]; then\n'
+            '  IFS= read -r level < "$KVM_TEST_LED_STATE"\n'
+            '  case "$level" in\n'
+            '    hi|lo) printf "%s: ip | %s\\n" "$2" "$level" ;;\n'
+            '    *) printf "%s: unavailable\\n" "$2" ;;\n'
+            "  esac\n"
+            "fi\n"
+        )
+        fake_pin.chmod(0o700)
+        env = os.environ.copy()
+        env.update({
+            "PATH": str(self.root / "bin") + os.pathsep + env.get("PATH", ""),
+            "LISTEN_ADDR": "127.0.0.1",
+            "KVM_AUTH_DISABLED": "0",
+            "KVM_COOKIE_SECURE": "0",
+            "KVM_AUTH_CONF": str(self.root / "config/auth.conf"),
+            "KVM_SESSION_DIR": str(self.root / "sessions"),
+            "KVM_AUDIT_PATH": str(self.root / "audit/actions.jsonl"),
+            "KVM_SESSION_TTL_S": "3600",
+            "KVM_TEST_PIN_LOG": str(self.pin_log),
+            "KVM_TEST_LED_STATE": str(self.led_file),
+            "LOG_LEVEL": "error",
+        })
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        env["PORT"] = str(self.port)
+        self.log = tempfile.TemporaryFile(mode="w+b")
+        self.addCleanup(self.log.close)
+        self.process = subprocess.Popen(
+            [str(SERVER_BINARY)], cwd=self.root, env=env,
+            stdout=self.log, stderr=subprocess.STDOUT,
+        )
+        self.addCleanup(self.stop_server)
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                self.fail("Server exited during startup:\n" + self.server_log())
+            try:
+                if self.request("GET", "/login.html")[0] == 200:
+                    self.pin_log.write_text("")  # Exclude startup pin setup.
+                    return
+            except (OSError, http.client.HTTPException):
+                pass
+            time.sleep(0.01)
+        self.fail("Server did not become ready:\n" + self.server_log())
+
+    def server_log(self):
+        self.log.seek(0)
+        return self.log.read().decode("utf-8", errors="replace")
+
+    def stop_server(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
+                self.fail("Server did not shut down gracefully:\n" + self.server_log())
+        self.assertEqual(self.process.returncode, 0, self.server_log())
+
+    def request(self, method, path, body=None, cookie=None, headers=None):
+        request_headers = dict(headers or {})
+        if cookie:
+            request_headers["Cookie"] = cookie
+        if isinstance(body, dict):
+            body = json.dumps(body).encode()
+            request_headers["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+        try:
+            conn.request(method, path, body=body, headers=request_headers)
+            response = conn.getresponse()
+            return response.status, dict(response.getheaders()), response.read()
+        finally:
+            conn.close()
+
+    def login(self, username="admin"):
+        status, headers, body = self.request("POST", "/api/auth/login", {
+            "username": username, "password": PASSWORD,
+        })
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["user"], username)
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        return cookie.split(";", 1)[0]
+
+    def audit(self):
+        return [json.loads(line) for line in
+                (self.root / "audit/actions.jsonl").read_text().splitlines() if line]
+
+    def pin_commands(self):
+        return self.pin_log.read_text().splitlines()
+
+    def confirm(self, cookie, action="cmos_clear"):
+        status, _, body = self.request("POST", "/api/auth/confirm", {
+            "action": action,
+        }, cookie)
+        self.assertEqual(status, 200, body)
+        return json.loads(body)["confirm_token"]
+
+    def test_static_files_share_the_auth_gate(self):
+        for path in ("/login.html", "/styles.css"):
+            self.assertEqual(self.request("GET", path)[0], 200)
+        for path in ("/", "/index.html"):
+            status, headers, _ = self.request("GET", path)
+            self.assertEqual(status, 302)
+            self.assertEqual(headers["Location"], "/login.html")
+        self.assertEqual(self.request("GET", "/app.js")[0], 401)
+        cookie = self.login()
+        self.assertEqual(self.request("GET", "/", cookie=cookie)[0], 200)
+        self.assertEqual(self.request("GET", "/app.js", cookie=cookie)[0], 200)
+
+    def test_anonymous_apis_and_upload_are_denied_before_body(self):
+        for path in ("/api/files", "/api/capabilities", "/api/power",
+                     "/api/audit", "/api/auth/verify"):
+            self.assertEqual(self.request("GET", path)[0], 401, path)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
+            sock.sendall((
+                "POST /api/upload HTTP/1.1\r\nHost: localhost\r\n"
+                f"Content-Type: multipart/form-data; boundary={BOUNDARY}\r\n"
+                "Content-Length: 1048576\r\nExpect: 100-continue\r\n\r\n"
+            ).encode())
+            response = b""
+            while b"\r\n\r\n" not in response:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+            self.assertTrue(response.startswith(b"HTTP/1.1 401"), response)
+            self.assertNotIn(b"100 Continue", response)
+        self.assertEqual(list((self.root / "uploads").iterdir()), [])
+        self.assertEqual(self.pin_commands(), [])
+
+    def test_websocket_upgrades_require_the_same_session(self):
+        cookie = self.login()
+        for path in ("/control", "/ws/client"):
+            for session, expected in ((None, 401), (cookie, 101)):
+                with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
+                    cookie_header = f"Cookie: {session}\r\n" if session else ""
+                    sock.sendall((
+                        f"GET {path} HTTP/1.1\r\nHost: localhost\r\n"
+                        "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+                        "Sec-WebSocket-Version: 13\r\n"
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                        f"{cookie_header}\r\n"
+                    ).encode())
+                    response = b""
+                    while b"\r\n\r\n" not in response:
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            break
+                        response += chunk
+                    self.assertTrue(response.startswith(f"HTTP/1.1 {expected}".encode()),
+                                    (path, response))
+                    # Do not send any HID or NBD messages after upgrading.
+        self.assertEqual(self.pin_commands(), [])
+
+    def test_capabilities_and_logout_reflect_the_integrated_server(self):
+        cookie = self.login()
+        status, _, body = self.request("GET", "/api/capabilities", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {
+            "gpio": True, "bmc": False, "netboot": False, "iscsi": False,
+            "nfs": False, "usb_ncm": False, "thermal_camera": False,
+            "agent": False, "wireguard": False,
+        })
+        status, _, body = self.request("GET", "/api/auth/me", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"user": "admin", "role": "admin"})
+        self.assertEqual(self.request("GET", "/api/auth/verify", cookie=cookie)[0], 204)
+        self.assertEqual(self.request("POST", "/api/auth/logout", cookie=cookie)[0], 200)
+        self.assertEqual(self.request("GET", "/api/files", cookie=cookie)[0], 401)
+        self.assertEqual(self.request("GET", "/api/auth/verify", cookie=cookie)[0], 401)
+
+    def test_authenticated_upload_publishes_and_audits_once(self):
+        cookie = self.login("operator")
+        payload = bytes(range(256)) * 257
+        body = (
+            f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; '
+            'filename="system-test.iso"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        ).encode() + payload + f"\r\n--{BOUNDARY}--\r\n".encode()
+        headers = {"Content-Type": f"multipart/form-data; boundary={BOUNDARY}"}
+        status, _, reply = self.request("POST", "/api/upload", body, cookie, headers)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(json.loads(reply)["size"], len(payload))
+        self.assertEqual((self.root / "uploads/system-test.iso").read_bytes(), payload)
+        self.assertEqual(len(list((self.root / "uploads").iterdir())), 1)
+        records = self.audit()
+        self.assertEqual(len(records), 1)
+        self.assertEqual({key: records[0][key] for key in
+                          ("user", "action", "target", "via", "result")}, {
+            "user": "operator", "action": "upload", "target": "system-test.iso",
+            "via": "usb", "result": "ok",
+        })
+        self.assertEqual(self.request("POST", "/api/upload", body, cookie, headers)[0], 409)
+        self.assertEqual((self.root / "uploads/system-test.iso").read_bytes(), payload)
+        self.assertEqual([record["result"] for record in self.audit()], ["ok", "error"])
+        status, _, reply = self.request("GET", "/api/audit?action=upload", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual([record["result"] for record in json.loads(reply)], ["error", "ok"])
+
+    def test_reset_uses_mock_gpio_and_records_the_authenticated_actor(self):
+        cookie = self.login("operator")
+        self.assertEqual(self.request("GET", "/api/reset", cookie=cookie)[0], 405)
+        status, _, body = self.request("POST", "/api/reset", {}, cookie)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.pin_commands(), ["set 18 op dh", "set 18 dl", "set 18 dh"])
+        records = self.audit()
+        self.assertEqual(len(records), 1)
+        self.assertEqual((records[0]["user"], records[0]["action"], records[0]["result"]),
+                         ("operator", "reset", "ok"))
+
+    def test_cmos_requires_admin_and_a_token_for_the_right_action(self):
+        operator = self.login("operator")
+        self.assertEqual(self.request("POST", "/api/auth/confirm", {
+            "action": "cmos_clear",
+        }, operator)[0], 403)
+        self.assertEqual(self.request("POST", "/api/cmos-clear", {}, operator)[0], 403)
+        admin = self.login()
+        self.assertEqual(self.request("POST", "/api/cmos-clear", {}, admin)[0], 403)
+        wrong_token = self.confirm(admin, "sanitize_drive")
+        self.assertEqual(self.request("POST", "/api/cmos-clear", {
+            "confirm_token": wrong_token,
+        }, admin)[0], 403)
+        self.assertEqual(self.pin_commands(), [])
+
+    def test_cmos_interlock_and_single_use_token_with_mock_gpio(self):
+        cookie = self.login()
+        for level, expected_error in (("hi", "power_led_on"),
+                                      ("unknown", "power_state_unknown")):
+            self.led_file.write_text(level + "\n")
+            token = self.confirm(cookie)
+            status, _, body = self.request("POST", "/api/cmos-clear", {
+                "confirm_token": token,
+            }, cookie)
+            self.assertEqual(status, 409, body)
+            self.assertEqual(json.loads(body)["error"], expected_error)
+        self.assertFalse(any(command.startswith("set ") for command in self.pin_commands()))
+        self.pin_log.write_text("")
+        self.led_file.write_text("lo\n")
+        token = self.confirm(cookie)
+        status, _, body = self.request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, cookie)
+        self.assertEqual(status, 200, body)
+        commands = self.pin_commands()
+        self.assertEqual(commands, ["get 20"] * 5 +
+                         ["set 19 op dh", "set 19 dl", "set 19 dh"])
+        self.assertEqual(self.request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, cookie)[0], 403)
+        self.assertEqual(self.pin_commands(), commands)
+        self.assertEqual([record["result"] for record in self.audit()], [
+            "denied_power_on", "denied_state_unknown", "ok", "denied_token",
+        ])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server", type=Path, required=True)
+    args = parser.parse_args()
+    if sys.platform != "linux":
+        parser.error("The complete server uses Linux NBD interfaces; run this suite on Linux.")
+    for device in ("/dev/hidg0", "/dev/hidg1", "/sys/kernel/config/usb_gadget/pikvm"):
+        if Path(device).exists():
+            parser.error(f"Refusing hardware access: {device} is present; use an isolated CI host.")
+    global SERVER_BINARY
+    SERVER_BINARY = args.server.resolve(strict=True)
+    unittest.main(argv=[sys.argv[0]], verbosity=2)
+
+
+if __name__ == "__main__":
+    main()

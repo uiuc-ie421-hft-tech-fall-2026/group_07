@@ -3,6 +3,7 @@
 #include "vendor/mongoose.h"
 #include "vendor/cJSON.h"
 #include "kvm_server.hpp"
+#include "audit.hpp"
 
 #include <pthread.h>
 #include <fcntl.h>
@@ -277,7 +278,10 @@ void kvm_startup() {
     // Startup logic now in main
 }
 
-bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
+bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
+                         const char *audit_user) {
+  const char *auser = (audit_user && audit_user[0]) ? audit_user : "anonymous";
+
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr) || 
       mg_match(hm->uri, mg_str("/api/*"), nullptr)) {
       MG_INFO(("HTTP Request: %.*s", (int)hm->uri.len, hm->uri.buf));
@@ -301,6 +305,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
   else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
     if (!g_client_ws) {
       MG_ERROR(("API Mount: No WS client connected to forward request to"));
+      audit_log(auser, "mount", "", "nbd", "error");
       mg_http_reply(c, 503, "", "{\"error\": \"No Client Connected\"}");
       return true;
     }
@@ -310,6 +315,10 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     char msg[512];
     mg_snprintf(msg, sizeof(msg), "{\"cmd\": \"serve\", \"path\": %.*s}", (int)path.len, path.buf);
     mg_ws_send(g_client_ws, msg, strlen(msg), WEBSOCKET_OP_TEXT);
+    std::string target(path.buf, path.len);
+    // Strip surrounding quotes from JSON token if present
+    if (target.size() >= 2 && target.front() == '"') target = target.substr(1, target.size() - 2);
+    audit_log(auser, "mount", target, "nbd", "ok");
     mg_http_reply(c, 200, "", "{\"status\": \"init\"}");
     return true;
   }
@@ -342,6 +351,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     // Note: The actual USB gadget eject will happen in nbd_thread_func cleanup
     // This ensures proper ordering: disconnect NBD, clear device, THEN eject USB
     
+    audit_log(auser, "unmount", "", "nbd", "ok");
     mg_http_reply(c, 200, "", "{\"status\": \"ok\"}");
     return true;
   }

@@ -1,4 +1,4 @@
-name: Linux build and upload tests
+name: Linux build and integration tests
 
 on:
   push:
@@ -30,10 +30,15 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential python3 procps
+          sudo apt-get install --no-install-recommends -y build-essential libargon2-dev python3 procps
 
       - name: Build full Linux server
         run: make -j"$(nproc)" all
 
-      - name: Run upload and auth adapter tests with 2 GiB stress upload
-        run: make test-upload STRESS_MIB=2048
+      - name: Check shell scripts and browser JavaScript
+        run: |
+          for script in install.sh uninstall.sh scripts/*.sh; do bash -n "$script"; done
+          node --check web/app.js
+
+      - name: Run uploads, real sessions and audit integration tests
+        run: make test-upload test-integration test-system STRESS_MIB=2048

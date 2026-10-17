@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>KVM Login</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="styles.css" />
+    <style>
+      body.login-page {
+        overflow: auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        background:
+          radial-gradient(ellipse at 20% 0%, #1a2332 0%, transparent 50%),
+          radial-gradient(ellipse at 80% 100%, #121820 0%, transparent 45%),
+          var(--bg-black);
+      }
+      .login-box {
+        width: min(360px, 92vw);
+        padding: 2rem 1.75rem;
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+      }
+      .login-box h1 {
+        font-size: 1.25rem;
+        font-weight: 600;
+        margin-bottom: 0.35rem;
+      }
+      .login-box p {
+        color: var(--text-secondary);
+        font-size: 0.875rem;
+        margin-bottom: 1.5rem;
+      }
+      .login-box label {
+        display: block;
+        font-size: 0.75rem;
+        color: var(--text-secondary);
+        margin-bottom: 0.35rem;
+      }
+      .login-box input {
+        width: 100%;
+        padding: 0.6rem 0.75rem;
+        margin-bottom: 1rem;
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        color: var(--text-primary);
+        font-size: 0.95rem;
+      }
+      .login-box input:focus {
+        outline: 1px solid var(--accent);
+      }
+      .login-box button {
+        width: 100%;
+        padding: 0.7rem;
+        background: var(--accent-emphasis);
+        color: #fff;
+        border: none;
+        font-size: 0.95rem;
+        cursor: pointer;
+      }
+      .login-box button:hover { background: var(--accent); }
+      .login-box button:disabled { opacity: 0.5; cursor: wait; }
+      #login-error {
+        color: var(--danger);
+        font-size: 0.85rem;
+        min-height: 1.25rem;
+        margin-bottom: 0.75rem;
+      }
+    </style>
+  </head>
+  <body class="login-page">
+    <form class="login-box" id="login-form">
+      <h1>OOB KVM</h1>
+      <p>Sign in to control power, media, and HID.</p>
+      <div id="login-error" role="alert"></div>
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" required value="admin" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <button type="submit" id="login-btn">Sign in</button>
+    </form>
+    <script>
+      (async function () {
+        try {
+          const me = await fetch("/api/auth/me", { credentials: "same-origin" });
+          if (me.ok) {
+            location.replace("/");
+            return;
+          }
+        } catch (_) {}
+
+        const form = document.getElementById("login-form");
+        const err = document.getElementById("login-error");
+        const btn = document.getElementById("login-btn");
+
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          err.textContent = "";
+          btn.disabled = true;
+          try {
+            const res = await fetch("/api/auth/login", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                username: document.getElementById("username").value,
+                password: document.getElementById("password").value,
+              }),
+            });
+            if (!res.ok) {
+              const data = await res.json().catch(() => ({}));
+              err.textContent = data.message || "Login failed";
+              return;
+            }
+            const next = new URLSearchParams(location.search).get("next") || "/";
+            location.replace(next);
+          } catch (ex) {
+            err.textContent = "Could not reach server";
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

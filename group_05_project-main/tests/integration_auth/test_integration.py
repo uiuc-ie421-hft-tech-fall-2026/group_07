@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Real Argon2 login/session/audit integration with production streaming uploads.
+
+Runs only on loopback and stores credentials, sessions, audits, and images in a
+temporary directory. No GPIO, HID, USB gadget, or NBD operations are performed.
+"""
+
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_upload import BLOCK, UploadServer, part_prefix, part_suffix, wait_for
+
+
+SERVER_BINARY = None
+PASSWORD = "integration-password"
+
+
+class AuthServer(UploadServer):
+    def __init__(self, root):
+        self.root = root
+        env = os.environ.copy()
+        for name in ("KVM_AUTH_DISABLED", "KVM_COOKIE_SECURE", "KVM_SESSION_TTL_S"):
+            env.pop(name, None)
+        env.update(KVM_AUTH_CONF=str(root / "auth.conf"),
+                   KVM_SESSION_DIR=str(root / "sessions"),
+                   KVM_AUDIT_PATH=str(root / "audit.jsonl"))
+        self.log = tempfile.TemporaryFile(mode="w+b")
+        self.process = subprocess.Popen(
+            [str(SERVER_BINARY), str(root / "uploads")],
+            stdout=subprocess.PIPE, stderr=self.log, env=env, bufsize=0)
+        deadline = time.monotonic() + 5
+        startup = []
+        while time.monotonic() < deadline:
+            if not select.select([self.process.stdout], [], [], 0.1)[0]:
+                continue
+            line = self.process.stdout.readline().decode("utf-8", errors="replace").strip()
+            startup.append(line)
+            if line.startswith("PORT="):
+                self.port = int(line.removeprefix("PORT="))
+                return
+            if not line:
+                break
+        self.log.seek(0)
+        errors = self.log.read().decode("utf-8", errors="replace")
+        self.close()
+        raise RuntimeError(f"Auth upload server failed: {startup!r} {errors}")
+
+    def api(self, path, method="GET", body=None, cookie=None):
+        headers = {}
+        if cookie:
+            headers["Cookie"] = cookie
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(body)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            return response.status, dict(response.getheaders()), response.read()
+        finally:
+            connection.close()
+
+
+class AuthUploadIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.password_hash = subprocess.check_output(
+            [str(SERVER_BINARY), "--fixture-hash"], text=True).strip()
+        if not cls.password_hash.startswith("$argon2id$"):
+            raise RuntimeError("Test fixture did not produce an Argon2id hash")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="kvm-auth-upload-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.directory = self.root / "uploads"
+        self.directory.mkdir()
+        (self.root / "auth.conf").write_text(
+            f"operator:{self.password_hash}:admin\nviewer:{self.password_hash}:viewer\n")
+        self.server = AuthServer(self.root)
+        self.addCleanup(self.server.close)
+
+    def login(self, user="operator"):
+        status, headers, body = self.server.api(
+            "/api/auth/login", "POST", {"username": user, "password": PASSWORD})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["user"], user)
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        self.assertIn("SameSite=Strict", headers["Set-Cookie"])
+        return headers["Set-Cookie"].split(";", 1)[0]
+
+    def events(self):
+        path = self.root / "audit.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def assert_events(self, cookie, expected):
+        # A real API read gives the event loop a further turn and verifies that
+        # audit records remain unique after connection cleanup.
+        status, _, body = self.server.api("/api/audit?action=upload", cookie=cookie)
+        self.assertEqual(status, 200, body)
+        records = self.events()
+        self.assertEqual(len(records), len(expected), records)
+        self.assertEqual(len(json.loads(body)), len(expected))
+        self.assertEqual(len({record["request_id"] for record in records}), len(expected))
+        actual = [(event["user"], event["target"], event["result"]) for event in records]
+        self.assertEqual(actual, expected)
+        for event in records:
+            self.assertEqual(event["action"], "upload")
+            self.assertEqual(event["via"], "usb")
+            self.assertEqual(event["meta"], {})
+        raw = (self.root / "audit.jsonl").read_text()
+        self.assertNotIn(PASSWORD, raw)
+        self.assertNotIn(cookie, raw)
+
+    def assert_denied_before_continue(self, cookie=None):
+        headers = ["Expect: 100-continue"]
+        if cookie:
+            headers.append("Cookie: " + cookie)
+        with self.server.connect() as connection:
+            connection.sendall(self.server.headers(1024, extra=headers))
+            # HTTPResponse hides intermediate 100 responses; inspect the wire.
+            with connection.makefile("rb", buffering=0) as stream:
+                status_line = stream.readline()
+            self.assertTrue(status_line.startswith(b"HTTP/1.1 401 "), status_line)
+        self.assertTrue(wait_for(lambda: not list(self.directory.iterdir())))
+
+    def test_argon2_login_rejects_wrong_password_without_session(self):
+        status, _, body = self.server.api(
+            "/api/auth/login", "POST", {"username": "operator", "password": "wrong"})
+        self.assertEqual(status, 401, body)
+        self.assertEqual(list((self.root / "sessions").iterdir()), [])
+        cookie = self.login()
+        status, _, body = self.server.api("/api/auth/me", cookie=cookie)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body), {"user": "operator", "role": "admin"})
+
+    def test_missing_invalid_and_expired_sessions_fail_before_continue_and_io(self):
+        self.assert_denied_before_continue()
+        self.assert_denied_before_continue("kvm_session=not-a-session")
+        cookie = self.login()
+        token = cookie.split("=", 1)[1]
+        (self.root / "sessions" / token).write_text(
+            "user=operator\nrole=admin\nexpires=1\n")
+        self.assert_denied_before_continue(cookie)
+        self.assertFalse((self.root / "sessions" / token).exists())
+        self.assertFalse(any(event["result"] == "ok" for event in self.events()))
+
+    def test_real_session_upload_audits_once_after_publication(self):
+        cookie = self.login()
+        filename = "authenticated.iso"
+        prefix = part_prefix(filename)
+        total = len(prefix) + len(BLOCK) * 2 + len(part_suffix())
+        with self.server.connect() as connection:
+            connection.sendall(self.server.headers(
+                total, extra=["Expect: 100-continue", "Cookie: " + cookie]))
+            interim = bytearray()
+            while not interim.endswith(b"\r\n\r\n"):
+                piece = connection.recv(1)
+                self.assertTrue(piece, interim)
+                interim.extend(piece)
+            self.assertTrue(interim.startswith(b"HTTP/1.1 100 "), interim)
+            connection.sendall(prefix + BLOCK)
+            self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
+            self.assertFalse((self.directory / filename).exists())
+            self.assertEqual(self.events(), [])
+            connection.sendall(BLOCK + part_suffix())
+            status, _, body = self.server.response(connection)
+            self.assertEqual(status, 200, body)
+            self.assertEqual(json.loads(body)["size"], len(BLOCK) * 2)
+        self.assertEqual((self.directory / filename).read_bytes(), BLOCK * 2)
+        self.assert_events(cookie, [("operator", filename, "ok")])
+
+    def test_disconnect_audits_original_actor_once_after_cleanup(self):
+        cookie = self.login()
+        with self.server.connect() as connection:
+            connection.sendall(self.server.start(
+                "interrupted.iso", len(BLOCK) * 2, extra=["Cookie: " + cookie]) + BLOCK)
+            self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
+            self.assertEqual(self.events(), [])
+        self.assertTrue(wait_for(lambda: not list(self.directory.iterdir())))
+        self.assertTrue(wait_for(lambda: len(self.events()) == 1))
+        self.assert_events(cookie, [("operator", "interrupted.iso", "error")])
+
+    def test_publication_conflict_audits_failure_and_preserves_existing_file(self):
+        cookie = self.login()
+        filename = "existing.iso"
+        (self.directory / filename).write_bytes(b"keep existing image")
+        status, _, body = self.server.upload(filename, BLOCK, extra=["Cookie: " + cookie])
+        self.assertEqual(status, 409, body)
+        self.assertEqual((self.directory / filename).read_bytes(), b"keep existing image")
+        self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [filename])
+        self.assert_events(cookie, [("operator", filename, "error")])
+
+    def test_logout_invalidates_upload_session(self):
+        cookie = self.login()
+        status, headers, body = self.server.api("/api/auth/logout", "POST", cookie=cookie)
+        self.assertEqual(status, 200, body)
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertEqual(list((self.root / "sessions").iterdir()), [])
+        self.assert_denied_before_continue(cookie)
+
+    def test_websocket_upgrade_requires_real_session(self):
+        cookie = self.login()
+        for session, expected in ((None, 401), (cookie, 101)):
+            with self.subTest(authenticated=session is not None):
+                extra = "Cookie: " + session + "\r\n" if session else ""
+                with self.server.connect() as connection:
+                    connection.sendall((
+                        "GET /control HTTP/1.1\r\nHost: localhost\r\n"
+                        "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                        "Sec-WebSocket-Version: 13\r\n" + extra + "\r\n").encode("ascii"))
+                    with connection.makefile("rb", buffering=0) as stream:
+                        status_line = stream.readline()
+                    self.assertTrue(status_line.startswith(f"HTTP/1.1 {expected} ".encode()),
+                                    status_line)
+
+    def test_cmos_confirm_issuance_requires_admin_without_actuating_hardware(self):
+        admin = self.login()
+        viewer = self.login("viewer")
+        for cookie, expected in ((None, 401), (viewer, 403), (admin, 200)):
+            with self.subTest(expected=expected):
+                status, _, body = self.server.api(
+                    "/api/auth/confirm", "POST", {"action": "cmos_clear"}, cookie)
+                self.assertEqual(status, expected, body)
+                if expected == 200:
+                    payload = json.loads(body)
+                    self.assertEqual(len(payload["confirm_token"]), 48)
+                    self.assertEqual(payload["expires_in"], 60)
+        self.assertEqual(self.events(), [])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--server", type=Path, required=True)
+    options, remaining = parser.parse_known_args()
+    SERVER_BINARY = options.server.resolve()
+    unittest.main(argv=[sys.argv[0], *remaining], verbosity=2)

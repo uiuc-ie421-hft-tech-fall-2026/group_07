@@ -1,6 +1,19 @@
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   // ==========================================
-  // 0. ELEMENTS & INITIALIZATION
+  // 0. AUTH GATE (Feature 4) — redirect before KVM init
+  // ==========================================
+  try {
+    const meRes = await fetch("/api/auth/me", { credentials: "same-origin" });
+    if (meRes.status === 401) {
+      location.replace("/login.html?next=" + encodeURIComponent(location.pathname || "/"));
+      return;
+    }
+  } catch (e) {
+    console.warn("Auth check failed, continuing (server may be down):", e);
+  }
+
+  // ==========================================
+  // 0b. ELEMENTS & INITIALIZATION
   // ==========================================
 
   // --- Video & Capture ---
@@ -152,7 +165,11 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         powerBtn.disabled = true;
         powerBtn.style.opacity = '0.5';
-        const res = await fetch("/api/power");
+        const res = await fetch("/api/power", { credentials: "same-origin" });
+        if (res.status === 401) {
+          location.replace("/login.html?next=/");
+          return;
+        }
         if (res.ok) {
           alert("Power Button Triggered!");
         } else {
@@ -224,7 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      const whepUrl = `http://${serverIp}:8889/hdmi/whep`;
+      const whepUrl = "/whep/hdmi/whep";
       console.log("Connecting WHEP to:", whepUrl);
 
       const res = await fetch(whepUrl, {
@@ -438,11 +455,22 @@ document.addEventListener("DOMContentLoaded", () => {
   // ==========================================
   // 5. HID / WEBSOCKET Logic (RESTORED OLD LOGIC)
   // ==========================================
-  const wsUrl = "ws://" + location.host + "/control";
+  const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
+  const wsUrl = wsProto + location.host + "/control";
   const hid_ws = new WebSocket(wsUrl);
 
   hid_ws.onopen = () => console.log("WS connected");
-  hid_ws.onclose = () => console.log("WS closed");
+  hid_ws.onclose = (ev) => {
+    console.log("WS closed", ev.code, ev.reason);
+    // Auth rejection on upgrade typically closes without a clean open
+    if (ev.code === 1006 || ev.code === 1008) {
+      fetch("/api/auth/me", { credentials: "same-origin" }).then((r) => {
+        if (r.status === 401) {
+          location.replace("/login.html?next=/");
+        }
+      }).catch(() => {});
+    }
+  };
 
   function sendHidEvent(payload) {
     if (hid_ws.readyState === WebSocket.OPEN) {

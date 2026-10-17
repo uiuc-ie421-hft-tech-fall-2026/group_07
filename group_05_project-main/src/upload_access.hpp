@@ -4,7 +4,8 @@
 
 // Feature 4 owns authentication and auditing. Use its existing interfaces when
 // they are present so streaming at HTTP_HDRS cannot bypass its HTTP_MSG gate.
-// This prototype branch has neither module and retains its anonymous access.
+// Both modules are present in the integration build. The anonymous fallback is
+// retained only for standalone prototype builds without either module.
 #if __has_include("auth.hpp") != __has_include("audit.hpp")
 #error "Streaming uploads require both auth.hpp and audit.hpp when integrating Feature 4"
 #endif

@@ -1,0 +1,42 @@
+# install.sh replaces kvm.lab with KVM_HOST (default: kvm.lab).
+# Trust Caddy's local CA on every client; see docs/AUTH.md.
+kvm.lab {
+	tls internal
+
+	# Only the login document, its stylesheet, and login API are public.
+	@public path /login.html /styles.css /api/auth/login
+	handle @public {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# kvm-web checks the session and redirects signed-out document requests.
+	@entry path / /index.html
+	handle @entry {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle {
+		route {
+			# Gate every remaining route, including static files and WHEP.
+			forward_auth 127.0.0.1:8000 {
+				uri /api/auth/verify
+			}
+
+			handle_path /whep/* {
+				reverse_proxy 127.0.0.1:8889 {
+					header_down Location ^/ /whep/
+				}
+			}
+
+			@backend path /api/* /control /ws*
+			handle @backend {
+				reverse_proxy 127.0.0.1:8000
+			}
+
+			handle {
+				root * /opt/pikvm/web
+				file_server
+			}
+		}
+	}
+}
