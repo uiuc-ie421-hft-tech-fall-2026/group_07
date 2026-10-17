@@ -19,7 +19,8 @@ SRC_DIR    := src
 # Source files
 SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/kvm_server.cpp \
-			$(SRC_DIR)/upload_handler.cpp
+			$(SRC_DIR)/upload_handler.cpp \
+			$(SRC_DIR)/upload_storage.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c
@@ -57,13 +58,13 @@ STRESS_MIB ?= 0
 UPLOAD_TEST_BIN := $(BUILD_DIR)/tests/upload-server
 UPLOAD_LIMIT_TEST_BIN := $(BUILD_DIR)/tests/upload-server-small-limit
 
-$(UPLOAD_TEST_BIN): tests/upload_server.cpp src/upload_handler.cpp src/upload_handler.hpp src/vendor/mongoose.h $(BUILD_DIR)/src/vendor/mongoose.o Makefile
+$(UPLOAD_TEST_BIN): tests/upload_server.cpp src/upload_handler.cpp src/upload_handler.hpp src/upload_storage.cpp src/upload_storage.hpp src/vendor/mongoose.h $(BUILD_DIR)/src/vendor/mongoose.o Makefile
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CXXFLAGS) -DUPLOAD_IDLE_TIMEOUT_MS=2000 tests/upload_server.cpp src/upload_handler.cpp $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS)
+	@$(CXX) $(CXXFLAGS) -DUPLOAD_IDLE_TIMEOUT_MS=2000 tests/upload_server.cpp src/upload_handler.cpp src/upload_storage.cpp $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS)
 
-$(UPLOAD_LIMIT_TEST_BIN): tests/upload_server.cpp src/upload_handler.cpp src/upload_handler.hpp src/vendor/mongoose.h $(BUILD_DIR)/src/vendor/mongoose.o Makefile
+$(UPLOAD_LIMIT_TEST_BIN): tests/upload_server.cpp src/upload_handler.cpp src/upload_handler.hpp src/upload_storage.cpp src/upload_storage.hpp src/vendor/mongoose.h $(BUILD_DIR)/src/vendor/mongoose.o Makefile
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CXXFLAGS) -DUPLOAD_IDLE_TIMEOUT_MS=2000 -DUPLOAD_MAX_FILE_BYTES=4096 tests/upload_server.cpp src/upload_handler.cpp $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS)
+	@$(CXX) $(CXXFLAGS) -DUPLOAD_IDLE_TIMEOUT_MS=2000 -DUPLOAD_MAX_FILE_BYTES=4096 tests/upload_server.cpp src/upload_handler.cpp src/upload_storage.cpp $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS)
 
 test-upload: $(UPLOAD_TEST_BIN) $(UPLOAD_LIMIT_TEST_BIN)
 	$(PYTHON) tests/test_upload.py --server $(UPLOAD_TEST_BIN) --small-limit-server $(UPLOAD_LIMIT_TEST_BIN) --stress-mib $(STRESS_MIB)
@@ -73,6 +74,7 @@ test-upload: $(UPLOAD_TEST_BIN) $(UPLOAD_LIMIT_TEST_BIN)
 $(OBJS): Makefile
 $(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/upload_handler.o: src/upload_handler.hpp
 $(BUILD_DIR)/src/main.o: src/upload_access.hpp $(wildcard src/auth.hpp src/audit.hpp)
+$(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/upload_storage.o: src/upload_storage.hpp
 
 clean:
 	@echo "Cleaning build directory..."

@@ -1,4 +1,5 @@
 #include "upload_handler.hpp"
+#include "upload_storage.hpp"
 #include "vendor/mongoose.h"
 
 #include <csignal>
@@ -79,6 +80,12 @@ int main(int argc, char **argv) {
     return 2;
   }
   upload_directory = argv[1];
+  UploadDirectory upload_storage;
+  std::string storage_error;
+  if (!upload_storage.open(argv[1], storage_error)) {
+    std::fprintf(stderr, "%s\n", storage_error.c_str());
+    return 1;
+  }
   std::signal(SIGINT, stop);
   std::signal(SIGTERM, stop);
   std::signal(SIGPIPE, SIG_IGN);

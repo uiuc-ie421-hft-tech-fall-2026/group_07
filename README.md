@@ -16,10 +16,11 @@ Paths below are relative to `group_05_project-main/`.
 | --- | --- |
 | [`src/upload_handler.cpp`](group_05_project-main/src/upload_handler.cpp) and [`src/upload_handler.hpp`](group_05_project-main/src/upload_handler.hpp) | Added bounded multipart streaming, request and filename validation, size and concurrency limits, idle timeouts, disk-error handling, partial-file cleanup, and atomic publication. |
 | [`src/upload_access.hpp`](group_05_project-main/src/upload_access.hpp) | Connects upload authorization and outcome hooks to Feature 4's existing authentication and audit interfaces when those modules are present. |
-| [`src/main.cpp`](group_05_project-main/src/main.cpp) | Integrated the upload handler, removed whole-request multipart buffering and conflicting buffer definitions, and added graceful shutdown for upload cleanup. |
+| [`src/upload_storage.cpp`](group_05_project-main/src/upload_storage.cpp) and [`src/upload_storage.hpp`](group_05_project-main/src/upload_storage.hpp) | Lock the upload directory for the server's lifetime and recover abandoned temporary uploads before accepting connections. |
+| [`src/main.cpp`](group_05_project-main/src/main.cpp) | Integrated the upload handler and startup recovery, removed whole-request multipart buffering and conflicting buffer definitions, and added graceful shutdown for upload cleanup. |
 | [`web/app.js`](group_05_project-main/web/app.js) | Sends the existing multipart `file` field using `FormData`, validates uploads, keeps status visible, disables upload controls during transfer, and displays server errors. |
 | [`Makefile`](group_05_project-main/Makefile) | Uses consistent 64 KiB I/O chunks and a 256 KiB receive-buffer cap; builds the new handler and provides `test-upload`. |
-| [`tests/upload_server.cpp`](group_05_project-main/tests/upload_server.cpp) and [`tests/test_upload.py`](group_05_project-main/tests/test_upload.py) | Added a portable integration harness covering checksums, memory usage, fragmented requests, validation, concurrent uploads, collisions, interruptions, timeouts, disk failures, pipelining, and shutdown cleanup. |
+| [`tests/upload_server.cpp`](group_05_project-main/tests/upload_server.cpp) and [`tests/test_upload.py`](group_05_project-main/tests/test_upload.py) | Added a portable integration harness covering checksums, memory usage, fragmented requests, validation, concurrent uploads, collisions, interruptions, timeouts, disk failures, pipelining, shutdown cleanup, and crash recovery. |
 | [`tests/auth_adapter/test_adapter.py`](group_05_project-main/tests/auth_adapter/test_adapter.py) | Checks anonymous prototype access, delegation to existing authentication/audit interfaces, and build failure when only one integration header is present. |
 
 ## Upload behavior
@@ -31,6 +32,15 @@ Paths below are relative to `group_05_project-main/`.
 - Filenames must start with an ASCII letter or digit. Remaining characters may be ASCII letters, digits, spaces, dots, underscores, or hyphens. Names are limited to 255 characters and cannot contain `..`.
 - Existing filenames return HTTP `409`; uploads never silently overwrite an image.
 - Temporary files are removed on errors, disconnects, timeouts, and graceful shutdown. Images appear in the file list only after completion.
+- On restart, abandoned temporary uploads are removed before the server accepts connections.
+
+## Crash recovery
+
+The server holds an exclusive advisory lock on its upload directory for its lifetime. A second instance using that directory exits before attempting cleanup; instances using separate directories can run independently. The operating system releases the lock after a crash or `SIGKILL`.
+
+Startup removes only regular files owned by the server's OS user whose names match `.upload-` followed by exactly six ASCII letters or digits. Completed images, other filenames, symlinks, directories, and special files are preserved. Cleanup does not recurse or follow symlinks. A lock or cleanup failure stops startup with an error message.
+
+The upload filesystem must support directory `flock` locks. The lock coordinates servers running this version; stop any older server process before starting the updated build because older versions do not acquire it.
 
 ## Upload API
 
@@ -65,7 +75,9 @@ The integration suite verifies saved-file checksums, bounded buffering, multipar
 
 `make test-upload` also builds a separate test server with a **4 KiB** file-size limit. It checks files exactly at the limit and just over it while accounting for multipart framing separately. The production limit remains 10 GiB. Adapter checks run separately within the same target using small test interfaces, without copying or importing Feature 4's implementation.
 
-All **40 integration tests and 3 adapter tests passed** locally on macOS with `make test-upload STRESS_MIB=2048`. The **2 GiB multipart upload** produced a matching SHA-256 checksum while the test server's resident memory grew from approximately **1.4 MiB to 2.0 MiB**. JavaScript parsing and C++ syntax checks for the changed server code also passed. Raspberry Pi measurements remain to be done.
+All **44 integration tests and 3 adapter tests passed** locally on macOS with `make test-upload STRESS_MIB=2048`. The **2 GiB multipart upload** produced a matching SHA-256 checksum while the test server's resident memory grew from approximately **1.3 MiB to 2.1 MiB**. Recovery tests kill the server during an upload, restart it, verify completed files survive, check cleanup exclusions, and reject a second server while the original upload completes. JavaScript parsing and C++ syntax checks for the changed server code also passed. Raspberry Pi measurements remain to be done.
+
+The repository's [Linux workflow](.github/workflows/linux-upload.yml) builds the full server with `make all` and runs `make test-upload STRESS_MIB=2048` on Ubuntu 24.04 for pushes and pull requests. It can also be dispatched manually once the workflow is available on the default branch. This checks the Linux build without requiring Pi devices or deploying the server.
 
 ## Branch scope and integration
 
@@ -79,6 +91,5 @@ When integrating Feature 4, preserve its `auth_init` and `audit_init` startup ca
 
 ## Remaining limitations
 
-- The full Linux server build and Raspberry Pi hardware deployment have not been validated here.
+- Raspberry Pi hardware deployment has not been validated here.
 - Disk writes and final synchronization still run in the server's event loop; slow storage can delay other control requests.
-- Abrupt termination or power loss can leave hidden `.upload-*` temporary files.

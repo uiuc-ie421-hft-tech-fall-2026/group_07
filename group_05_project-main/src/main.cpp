@@ -1,6 +1,7 @@
 #include "vendor/mongoose.h"
 #include "kvm_server.hpp" 
 #include "upload_access.hpp"
+#include "upload_storage.hpp"
 
 #include <cstdint>
 #include <csignal>
@@ -316,6 +317,15 @@ int main(int argc, char *argv[]) {
     std::signal(SIGINT, stop_server);
     std::signal(SIGTERM, stop_server);
     mkdir(s_upload_dir, 0755);
+    UploadDirectory upload_storage;
+    std::string storage_error;
+    if (!upload_storage.open(s_upload_dir, storage_error)) {
+        std::cerr << storage_error << std::endl;
+        return 1;
+    }
+    if (upload_storage.recovered_files() != 0)
+        std::cout << "Removed " << upload_storage.recovered_files()
+                  << " abandoned upload(s)." << std::endl;
     load_gpio_config();
     
     // --- UPDATED: Handle Environment Variables ---

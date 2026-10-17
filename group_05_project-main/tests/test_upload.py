@@ -523,6 +523,94 @@ class UploadTests(unittest.TestCase):
             self.server.close()
         self.assert_no_files()
 
+    def test_restart_after_sigkill_cleans_partial_upload_and_preserves_completed_image(self):
+        completed = self.directory / "completed-before-crash.iso"
+        self.assert_success(self.server.upload(completed.name, BLOCK), completed.name, len(BLOCK))
+        with self.server.connect() as connection:
+            connection.sendall(self.server.start("crashed.iso", len(BLOCK) * 2) + BLOCK)
+            self.assertTrue(wait_for(lambda: any(
+                path.name.startswith(".upload-") and path.stat().st_size > 0
+                for path in self.directory.iterdir())))
+            partials = set(self.directory.iterdir()) - {completed}
+            self.assertEqual(len(partials), 1)
+            # SIGKILL bypasses all graceful shutdown and connection destructors.
+            self.server.process.kill()
+            self.server.process.wait(timeout=5)
+            self.assertEqual(set(self.directory.iterdir()), partials | {completed})
+        self.restart()
+        self.assertEqual(set(self.directory.iterdir()), {completed})
+        self.assertEqual(completed.read_bytes(), BLOCK)
+        self.assert_success(self.server.upload("after-crash.img", BLOCK), "after-crash.img", len(BLOCK))
+        self.assertEqual((self.directory / "after-crash.img").read_bytes(), BLOCK)
+
+    def test_startup_cleanup_preserves_lookalikes_symlinks_and_nonregular_files(self):
+        self.server.close()
+        # Only this application's exact mkstemp names are eligible for recovery.
+        stale = {self.directory / name for name in (
+            ".upload-aB019z", ".upload-000000", ".upload-ZZZZZZ")}
+        for path in stale:
+            path.write_bytes(b"abandoned upload")
+        lookalikes = {self.directory / name for name in (
+            "completed.iso", ".upload-", ".upload-abc12", ".upload-abc1234",
+            ".upload-abc_12", ".upload-abc-12", ".upload-abcdeé",
+            ".upload-Abc123.iso", ".uploads-Abc123")}
+        for path in lookalikes:
+            path.write_bytes(b"preserve this file")
+
+        outside = self.root / "outside.iso"
+        outside.write_bytes(b"symlink target must survive")
+        symlink = self.directory / ".upload-LINK12"
+        symlink.symlink_to(outside)
+        dangling = self.directory / ".upload-DANGLE"
+        dangling.symlink_to(self.root / "does-not-exist.iso")
+        nested = self.directory / ".upload-DIR123"
+        nested.mkdir()
+        nested_file = nested / ".upload-Abc123"
+        nested_file.write_bytes(b"do not descend into directories")
+        fifo = self.directory / ".upload-FIFO12"
+        os.mkfifo(fifo)
+        preserved = lookalikes | {symlink, dangling, nested, fifo}
+
+        self.server = UploadServer(self.directory)
+        self.assertEqual(set(self.directory.iterdir()), preserved)
+        for path in lookalikes:
+            self.assertEqual(path.read_bytes(), b"preserve this file")
+        self.assertTrue(symlink.is_symlink())
+        self.assertTrue(dangling.is_symlink())
+        self.assertEqual(outside.read_bytes(), b"symlink target must survive")
+        self.assertEqual(nested_file.read_bytes(), b"do not descend into directories")
+        self.assert_success(self.server.upload("after-cleanup.iso", b"x"), "after-cleanup.iso", 1)
+
+    def test_second_server_cannot_cleanup_an_active_upload(self):
+        with self.server.connect() as connection:
+            connection.sendall(self.server.start("active.iso", len(BLOCK) * 2) + BLOCK)
+            self.assertTrue(wait_for(lambda: any(
+                path.name.startswith(".upload-") and path.stat().st_size > 0
+                for path in self.directory.iterdir())))
+            partials = set(self.directory.iterdir())
+            self.assertEqual(len(partials), 1)
+            with self.assertRaisesRegex(RuntimeError, r"(?i)lock|in use"):
+                other = UploadServer(self.directory)
+                # If startup unexpectedly succeeds, avoid leaking its process.
+                other.close()
+            self.assertEqual(set(self.directory.iterdir()), partials)
+            connection.sendall(BLOCK + part_suffix())
+            self.assert_success(self.server.response(connection), "active.iso", len(BLOCK) * 2)
+        self.assertEqual((self.directory / "active.iso").read_bytes(), BLOCK * 2)
+        self.assertEqual(set(self.directory.iterdir()), {self.directory / "active.iso"})
+
+    def test_separate_upload_directories_can_run_concurrently(self):
+        other_directory = self.root / "other-uploads"
+        other_directory.mkdir()
+        other = UploadServer(other_directory)
+        try:
+            self.assert_success(other.upload("other.iso", BLOCK), "other.iso", len(BLOCK))
+            self.assert_success(self.server.upload("primary.iso", BLOCK), "primary.iso", len(BLOCK))
+            self.assertEqual((other_directory / "other.iso").read_bytes(), BLOCK)
+            self.assertEqual((self.directory / "primary.iso").read_bytes(), BLOCK)
+        finally:
+            other.close()
+
     def test_failed_disk_write_removes_partial_file(self):
         self.restart(file_limit=4096)
         self.assert_error(self.server.upload("disk-full.iso", BLOCK), (500, 507))
