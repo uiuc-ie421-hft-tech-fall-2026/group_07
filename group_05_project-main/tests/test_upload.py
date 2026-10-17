@@ -19,6 +19,7 @@ import select
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -65,10 +66,12 @@ def rss_kib(pid):
 
 class UploadServer:
     def __init__(self, directory, file_limit=None, auth=False, audit_path=None,
-                 no_auth_hook=False, server_binary=None):
+                 no_auth_hook=False, server_binary=None, write_delay_ms=0,
+                 sync_delay_ms=0, io_marker=None, io_events=None):
         env = os.environ.copy()
         for key in ("UPLOAD_TEST_MAX_FILE_BYTES", "UPLOAD_TEST_AUTH", "UPLOAD_TEST_AUDIT_FILE",
-                    "UPLOAD_TEST_NO_AUTH_HOOK"):
+                    "UPLOAD_TEST_NO_AUTH_HOOK", "UPLOAD_TEST_WRITE_DELAY_MS",
+                    "UPLOAD_TEST_SYNC_DELAY_MS", "UPLOAD_TEST_IO_MARKER", "UPLOAD_TEST_IO_EVENTS"):
             env.pop(key, None)
         if file_limit is not None:
             env["UPLOAD_TEST_MAX_FILE_BYTES"] = str(file_limit)
@@ -78,6 +81,12 @@ class UploadServer:
             env["UPLOAD_TEST_NO_AUTH_HOOK"] = "1"
         if audit_path is not None:
             env["UPLOAD_TEST_AUDIT_FILE"] = str(audit_path)
+        env["UPLOAD_TEST_WRITE_DELAY_MS"] = str(write_delay_ms)
+        env["UPLOAD_TEST_SYNC_DELAY_MS"] = str(sync_delay_ms)
+        if io_marker is not None:
+            env["UPLOAD_TEST_IO_MARKER"] = str(io_marker)
+        if io_events is not None:
+            env["UPLOAD_TEST_IO_EVENTS"] = str(io_events)
         self.log = tempfile.TemporaryFile(mode="w+b")
         self.process = subprocess.Popen([str(server_binary or SERVER_BINARY), str(directory)],
                                         stdout=subprocess.PIPE, stderr=self.log, env=env)
@@ -150,6 +159,49 @@ class UploadServer:
 
     def multipart(self, body, extra=(), boundary=BOUNDARY):
         return self.request(self.headers(len(body), extra, boundary=boundary), [body])
+
+
+class ControlSocket:
+    """Small WebSocket echo client; no HID hardware or application auth implied."""
+
+    def __init__(self, server):
+        self.connection = server.connect()
+        self.connection.sendall(
+            b"GET /control HTTP/1.1\r\nHost: localhost\r\n"
+            b"Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            b"Sec-WebSocket-Version: 13\r\n\r\n")
+        response = bytearray()
+        while not response.endswith(b"\r\n\r\n"):
+            byte = self.connection.recv(1)
+            if not byte:
+                raise RuntimeError("WebSocket upgrade closed before response")
+            response.extend(byte)
+        if not response.startswith(b"HTTP/1.1 101 "):
+            raise RuntimeError(f"WebSocket upgrade failed: {response!r}")
+
+    def close(self):
+        self.connection.close()
+
+    def read_exactly(self, size):
+        result = bytearray()
+        while len(result) < size:
+            piece = self.connection.recv(size - len(result))
+            if not piece:
+                raise RuntimeError("WebSocket closed before echo")
+            result.extend(piece)
+        return bytes(result)
+
+    def echo(self, payload=b"control-latency-probe"):
+        assert len(payload) < 126
+        mask = b"\x12\x34\x56\x78"
+        self.connection.sendall(bytes([0x81, 0x80 | len(payload)]) + mask +
+                                bytes(byte ^ mask[index % 4]
+                                      for index, byte in enumerate(payload)))
+        header = self.read_exactly(2)
+        if header != bytes([0x81, len(payload)]):
+            raise RuntimeError(f"Unexpected WebSocket echo frame: {header!r}")
+        return self.read_exactly(len(payload))
 
 
 class UploadTests(unittest.TestCase):
@@ -679,6 +731,172 @@ class UploadTests(unittest.TestCase):
             {"user": "test-user", "filename": "interrupted.iso", "result": "error", "published": False},
             {"user": "test-user", "filename": "failed.iso", "result": "error", "published": False},
         ])
+
+    def check_control_responsiveness(self, syncing):
+        marker = self.root / "io-marker"
+        self.restart(write_delay_ms=0 if syncing else 750,
+                     sync_delay_ms=750 if syncing else 0, io_marker=marker)
+        control = ControlSocket(self.server)
+        filename = "slow-sync.iso" if syncing else "slow-write.iso"
+        payload = BLOCK[:1024]
+        def health_probe():
+            start = time.monotonic()
+            status, _, body = self.server.request(
+                b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            self.assertEqual((status, body), (200, b"ok\n"))
+            return time.monotonic() - start
+        def control_probe():
+            start = time.monotonic()
+            self.assertEqual(control.echo(), b"control-latency-probe")
+            return time.monotonic() - start
+        try:
+            with self.server.connect() as connection:
+                connection.sendall(self.server.start(filename, len(payload)) +
+                                   payload + part_suffix())
+                self.assertTrue(wait_for(marker.exists), "Slow I/O hook was never reached")
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    health = pool.submit(health_probe)
+                    websocket = pool.submit(control_probe)
+                    health_seconds, websocket_seconds = health.result(), websocket.result()
+                self.assert_success(self.server.response(connection), filename, len(payload))
+            operation = "fsync" if syncing else "write"
+            print(f"\n  During 750 ms {operation}: HTTP {health_seconds * 1000:.1f} ms, "
+                  f"WebSocket echo {websocket_seconds * 1000:.1f} ms", flush=True)
+            self.assertLess(health_seconds, 0.250, "Slow disk I/O blocked HTTP handling")
+            self.assertLess(websocket_seconds, 0.250, "Slow disk I/O blocked WebSocket handling")
+            self.assertEqual((self.directory / filename).read_bytes(), payload)
+        finally:
+            control.close()
+
+    def test_http_and_websocket_remain_responsive_during_slow_write(self):
+        self.check_control_responsiveness(syncing=False)
+
+    def test_http_and_websocket_remain_responsive_during_slow_sync(self):
+        self.check_control_responsiveness(syncing=True)
+
+    def test_slow_disk_applies_backpressure_with_bounded_memory(self):
+        marker = self.root / "io-marker"
+        self.restart(write_delay_ms=10, io_marker=marker)
+        filename = "backpressure.iso"
+        size = 32 * 1024 * 1024
+        baseline = rss_kib(self.server.process.pid)
+        peak = baseline
+        request_sent = threading.Event()
+        def send_upload():
+            digest = hashlib.sha256()
+            with self.server.connect() as connection:
+                connection.sendall(self.server.start(filename, size))
+                for _ in range(size // len(BLOCK)):
+                    connection.sendall(BLOCK)
+                    digest.update(BLOCK)
+                connection.sendall(part_suffix())
+                request_sent.set()
+                return self.server.response(connection), digest.hexdigest()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(send_upload)
+            self.assertTrue(wait_for(marker.exists), "Slow writer never started")
+            # 32 MiB cannot be swallowed into a growing work queue while its
+            # consumer is deliberately slow. A bounded queue must stall sender.
+            time.sleep(0.15)
+            self.assertFalse(request_sent.is_set(), "Slow disk did not apply sender backpressure")
+            deadline = time.monotonic() + 25
+            while not pending.done() and time.monotonic() < deadline:
+                peak = max(peak, rss_kib(self.server.process.pid))
+                time.sleep(0.025)
+            response, checksum = pending.result(timeout=5)
+        peak = max(peak, rss_kib(self.server.process.pid))
+        self.assert_success(response, filename, size)
+        self.assertEqual(file_sha256(self.directory / filename), checksum)
+        self.assertLess(peak - baseline, 16 * 1024,
+                        f"Slow-disk queue grew RSS by {(peak - baseline) / 1024:.1f} MiB")
+        print(f"\n  Slow-disk 32 MiB upload; server RSS baseline {baseline / 1024:.1f} MiB, "
+              f"peak {peak / 1024:.1f} MiB", flush=True)
+
+    def test_disconnect_during_slow_io_cleans_up_without_blocking_event_loop(self):
+        for syncing in (False, True):
+            with self.subTest(operation="fsync" if syncing else "write"):
+                marker = self.root / "io-marker"
+                self.restart(write_delay_ms=0 if syncing else 750,
+                             sync_delay_ms=750 if syncing else 0,
+                             io_marker=marker, audit_path=self.audit_path)
+                self.audit_path.unlink(missing_ok=True)
+                filename = "cancelled-sync.iso" if syncing else "cancelled-write.iso"
+                with self.server.connect() as connection:
+                    connection.sendall(self.server.start(filename, 1024 if syncing else 2048) +
+                                       BLOCK[:1024] + (part_suffix() if syncing else b""))
+                    self.assertTrue(wait_for(marker.exists), "Slow I/O hook was never reached")
+                start = time.monotonic()
+                status, _, body = self.server.request(
+                    b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                elapsed = time.monotonic() - start
+                self.assertEqual((status, body), (200, b"ok\n"))
+                self.assertLess(elapsed, 0.250, "Cancelling an upload blocked the event loop")
+                self.assertTrue(wait_for(lambda: not marker.exists()))
+                self.assert_no_files()
+                self.assertTrue(wait_for(lambda: len(self.audit_events()) == 1))
+                self.assertEqual(self.audit_events(), [{
+                    "user": "test-user", "filename": filename,
+                    "result": "error", "published": False}])
+
+    def test_cancelled_workers_still_count_toward_upload_limit_until_cleanup(self):
+        io_events = self.root / "io-events"
+        self.restart(write_delay_ms=750, io_events=io_events)
+        connections = []
+        def all_workers_are_writing():
+            if not io_events.exists():
+                return False
+            return len({line.split()[1] for line in io_events.read_text().splitlines()
+                        if len(line.split()) == 2 and line.startswith("write ")}) == 4
+        try:
+            for index in range(4):
+                connection = self.server.connect()
+                connections.append(connection)
+                connection.sendall(self.server.start(f"cancelled-{index}.iso", 2048) + BLOCK[:1024])
+            # The hook logs distinct worker IDs before sleeping. One shared
+            # overwritten marker cannot establish that all four are occupied.
+            self.assertTrue(wait_for(all_workers_are_writing))
+            self.assertEqual(len(list(self.directory.iterdir())), 4)
+            self.assertTrue(all(path.stat().st_size == 0 for path in self.directory.iterdir()))
+        finally:
+            for connection in connections:
+                connection.close()
+        # A disconnect cannot release its capacity while the disk worker is
+        # still alive, or repeated cancellation could create unlimited threads.
+        self.assert_error(self.server.upload("too-many.iso", b"x"), 503)
+        self.assert_no_files()
+        self.assert_success(self.server.upload("after-cleanup.iso", b"x"), "after-cleanup.iso", 1)
+
+    def test_shutdown_during_slow_io_cleans_unpublished_upload(self):
+        for syncing in (False, True):
+            with self.subTest(operation="fsync" if syncing else "write"):
+                marker = self.root / "io-marker"
+                self.restart(write_delay_ms=0 if syncing else 750,
+                             sync_delay_ms=750 if syncing else 0,
+                             io_marker=marker, audit_path=self.audit_path)
+                self.audit_path.unlink(missing_ok=True)
+                filename = "shutdown-sync.iso" if syncing else "shutdown-write.iso"
+                with self.server.connect() as connection:
+                    connection.sendall(self.server.start(filename, 1024 if syncing else 2048) +
+                                       BLOCK[:1024] + (part_suffix() if syncing else b""))
+                    self.assertTrue(wait_for(marker.exists), "Slow I/O hook was never reached")
+                    self.server.close()
+                self.assertEqual(self.server.process.returncode, 0,
+                                 "Graceful shutdown required a forced kill")
+                self.assert_no_files()
+                self.assertEqual(self.audit_events(), [{
+                    "user": "test-user", "filename": filename,
+                    "result": "error", "published": False}])
+
+    def test_slow_disk_does_not_trigger_client_idle_timeout(self):
+        # The harness has a 2000 ms client idle timeout. Once a complete body
+        # arrived, spending longer in disk I/O must not turn it into HTTP 408.
+        for syncing in (False, True):
+            with self.subTest(operation="fsync" if syncing else "write"):
+                self.restart(write_delay_ms=0 if syncing else 2500,
+                             sync_delay_ms=2500 if syncing else 0)
+                filename = "patient-sync.iso" if syncing else "patient-write.iso"
+                self.assert_success(self.server.upload(filename, BLOCK[:1024]), filename, 1024)
+                self.assertEqual((self.directory / filename).read_bytes(), BLOCK[:1024])
 
     def check_bounded_memory_upload(self, mebibytes):
         size = mebibytes * 1024 * 1024

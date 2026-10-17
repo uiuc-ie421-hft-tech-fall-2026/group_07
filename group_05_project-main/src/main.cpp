@@ -369,9 +369,10 @@ int main(int argc, char *argv[]) {
     std::cout << "PiKVM Server Started on " << http_addr << std::endl;
     std::cout << "Power Pin: " << g_power_pin << std::endl;
 
-    while (s_running) mg_mgr_poll(&mgr, 1000);
+    while (s_running) mg_mgr_poll(&mgr, upload_poll_timeout_ms());
 
     mg_mgr_free(&mgr);
+    upload_shutdown();
     if (g_kybd_fd >= 0) close(g_kybd_fd);
     if (g_mouse_fd >= 0) close(g_mouse_fd);
     return 0;

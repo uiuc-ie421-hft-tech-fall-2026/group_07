@@ -16,3 +16,10 @@ struct UploadHooks {
 // multipart/form-data field named "file". Returns true for upload events.
 bool upload_handle_event(struct mg_connection *c, int ev, void *ev_data,
                          const char *upload_dir, const UploadHooks &hooks = {});
+
+// Service worker completions promptly without workers accessing Mongoose.
+int upload_poll_timeout_ms();
+
+// Call after mg_mgr_free(), before releasing the upload-directory lock. Waits
+// for cancelled workers to clean up and delivers their final audit events.
+void upload_shutdown();

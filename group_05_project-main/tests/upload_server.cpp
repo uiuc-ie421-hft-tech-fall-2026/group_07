@@ -2,12 +2,45 @@
 #include "upload_storage.hpp"
 #include "vendor/mongoose.h"
 
+#include <atomic>
 #include <csignal>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <sys/resource.h>
+#include <thread>
 #include <unistd.h>
+
+// Compiled only into the portable test harness. The marker lets the client
+// probe the event loop while a deterministic slow disk operation is pending.
+void upload_test_io_delay(bool syncing) {
+  const char *value = std::getenv(syncing ? "UPLOAD_TEST_SYNC_DELAY_MS"
+                                        : "UPLOAD_TEST_WRITE_DELAY_MS");
+  if (value == nullptr) return;
+  const unsigned long delay = std::strtoul(value, nullptr, 10);
+  if (delay == 0) return;
+  const char *marker = std::getenv("UPLOAD_TEST_IO_MARKER");
+  if (marker != nullptr) {
+    if (FILE *stream = std::fopen(marker, "w")) {
+      std::fputs(syncing ? "sync" : "write", stream);
+      std::fclose(stream);
+    }
+  }
+  if (const char *events = std::getenv("UPLOAD_TEST_IO_EVENTS")) {
+    static std::atomic<unsigned long> next_id{1};
+    static std::mutex event_mutex;
+    thread_local const unsigned long worker_id = next_id.fetch_add(1);
+    std::lock_guard<std::mutex> lock(event_mutex);
+    if (FILE *stream = std::fopen(events, "a")) {
+      std::fprintf(stream, "%s %lu\n", syncing ? "sync" : "write", worker_id);
+      std::fclose(stream);
+    }
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+  if (marker != nullptr) unlink(marker);
+}
 
 namespace {
 volatile std::sig_atomic_t running = 1;
@@ -67,7 +100,17 @@ void handle_event(mg_connection *connection, int event, void *event_data) {
       audit};
   if (upload_handle_event(connection, event, event_data, upload_dir, hooks)) return;
   if (event == MG_EV_HTTP_MSG) {
-    mg_http_reply(connection, 404, "Content-Type: text/plain\r\n", "Not found\n");
+    auto *message = static_cast<mg_http_message *>(event_data);
+    if (mg_match(message->uri, mg_str("/health"), nullptr)) {
+      mg_http_reply(connection, 200, "Content-Type: text/plain\r\n", "ok\n");
+    } else if (mg_match(message->uri, mg_str("/control"), nullptr)) {
+      mg_ws_upgrade(connection, message, nullptr);
+    } else {
+      mg_http_reply(connection, 404, "Content-Type: text/plain\r\n", "Not found\n");
+    }
+  } else if (event == MG_EV_WS_MSG) {
+    auto *message = static_cast<mg_ws_message *>(event_data);
+    mg_ws_send(connection, message->data.buf, message->data.len, WEBSOCKET_OP_TEXT);
   }
 }
 }  // namespace
@@ -116,5 +159,6 @@ int main(int argc, char **argv) {
   std::fflush(stdout);
   while (running) mg_mgr_poll(&manager, 10);
   mg_mgr_free(&manager);
+  upload_shutdown();
   return 0;
 }
