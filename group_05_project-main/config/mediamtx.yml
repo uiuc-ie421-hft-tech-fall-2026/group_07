@@ -1,3 +1,11 @@
+# The WHEP HTTP API is reachable only through Caddy's authenticated proxy.
+webrtcAddress: 127.0.0.1:8889
+# The local FFmpeg publisher uses RTSP/TCP. Disable unused public stream APIs.
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+srt: no
 webrtcIPsFromInterfaces: yes
 webrtcAdditionalHosts: []
 

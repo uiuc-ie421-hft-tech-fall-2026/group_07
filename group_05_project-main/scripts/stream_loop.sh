@@ -2,7 +2,7 @@
 
 # --- Configuration ---
 LOG_FILE="/dev/shm/ffmpeg_stream.log"
-RTSP_URL="rtsp://localhost:$RTSP_PORT/$MTX_PATH"
+RTSP_URL="rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH"
 
 CMD="ffmpeg -f v4l2 \
     -fflags nobuffer -flags low_delay \
@@ -10,6 +10,7 @@ CMD="ffmpeg -f v4l2 \
     -input_format uyvy422 \
     -i /dev/video0 \
     -c:v h264_v4l2m2m -b:v 4000k -g 15 -bf 0 \
+    -rtsp_transport tcp \
     -f rtsp $RTSP_URL"
 
 cleanup() {

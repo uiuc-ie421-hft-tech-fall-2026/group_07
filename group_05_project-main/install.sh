@@ -1,77 +1,92 @@
 #!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
-# Exit on error
-set -e
-
-# 0. Build Prerequisites
-echo "Checking dependencies..."
-if ! command -v make &> /dev/null; then
-    echo "Make is not installed. Installing build-essential..."
-    sudo apt-get update && sudo apt-get install -y build-essential
-fi
-# Auth MVP (Feature 4): argon2 password hashes
-if ! pkg-config --exists libargon2 2>/dev/null && [ ! -f /usr/include/argon2.h ]; then
-    echo "Installing libargon2-dev..."
-    sudo apt-get update && sudo apt-get install -y libargon2-dev argon2
-fi
-
-# 1. Stop existing services 
-# (Critical: prevents "Text file busy" errors if binaries are currently running)
-echo "Stopping services for update..."
-sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd 2>/dev/null || true
-
-# 2. Compile the project
-echo "Building project..."
-# Optional: clean previous builds to ensure freshness
-make clean 2>/dev/null || true 
-
-# Run make
-if ! make; then
-    echo "❌ Build failed. Aborting installation."
+# Set KVM_HOST to a DNS name (or Pi IP) reachable by your browser.
+KVM_HOST="${KVM_HOST:-kvm.lab}"
+if [[ ! "$KVM_HOST" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]]; then
+    echo "KVM_HOST must be a hostname or IPv4 address, without a scheme or port." >&2
     exit 1
 fi
 
-# 3. Link the project directory to /opt/pikvm (Standardize path)
+echo "Installing build, password hashing, and HTTPS dependencies..."
+sudo apt-get update
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy
+
+# Provision credentials before stopping an existing installation. Never install
+# a known password. A previous checkout's shared password must also be rotated.
+sudo install -d -m 700 /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit
+LEGACY_HASH='$argon2id$v=19$m=65536,p=4,t=3$MkA93Dj4vJ1BynmDGbYVEQ$Z2nI0zzOCw/foDl2rcC0Co1tk95qhQeQzS+ohTiTqC0'
+ROTATE_AUTH=0
+if ! sudo test -f /etc/kvm/auth.conf; then
+    ROTATE_AUTH=1
+elif sudo grep -Fq "$LEGACY_HASH" /etc/kvm/auth.conf; then
+    echo "The previous shared password must be replaced before services start."
+    ROTATE_AUTH=1
+elif ! sudo grep -Eq '^[^:#]+:[^:]+:admin$' /etc/kvm/auth.conf; then
+    ROTATE_AUTH=1
+fi
+
+AUTH_TMP=""
+CADDY_TMP=""
+cleanup() {
+    [[ -z "$AUTH_TMP" ]] || rm -f -- "$AUTH_TMP"
+    [[ -z "$CADDY_TMP" ]] || rm -f -- "$CADDY_TMP"
+}
+trap cleanup EXIT
+
+if [[ "$ROTATE_AUTH" == 1 ]]; then
+    echo "Choose a new password for the admin account (at least 12 characters)."
+    # No password argument, environment variable, or generated credential is logged.
+    AUTH_LINE="$(bash scripts/gen_password.sh)"
+    AUTH_TMP="$(mktemp)"
+    if sudo test -f /etc/kvm/auth.conf; then
+        # Preserve other accounts while removing admin and any shared hash.
+        sudo cat /etc/kvm/auth.conf |
+            awk -F: -v legacy="$LEGACY_HASH" '$1 != "admin" && index($0, legacy) == 0' > "$AUTH_TMP"
+    fi
+    printf '%s\n' "$AUTH_LINE" >> "$AUTH_TMP"
+    # Quiesce logins before rotating credentials and revoking old sessions.
+    sudo systemctl stop kvm-web 2>/dev/null || true
+    sudo install -m 600 "$AUTH_TMP" /etc/kvm/auth.conf
+    unset AUTH_LINE
+    # Sessions issued using the shared credential must no longer grant access.
+    sudo find /var/lib/kvm/sessions -maxdepth 1 -type f -delete
+fi
+sudo chmod 600 /etc/kvm/auth.conf
+
+# Validate the intended proxy config before replacing the active one.
+CADDY_TMP="$(mktemp)"
+sed "s/^kvm.lab {/$KVM_HOST {/" config/Caddyfile > "$CADDY_TMP"
+sudo caddy validate --config "$CADDY_TMP" --adapter caddyfile
+
+echo "Stopping services for update..."
+sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd 2>/dev/null || true
+echo "Building project..."
+make clean
+make
+
 echo "Linking project to /opt/pikvm..."
 sudo ln -sfn "$(pwd)" /opt/pikvm
-
-# 4. Link the HID mappings into the web folder
-# This allows the frontend to download the CSV config
-echo "Linking configuration..."
 ln -sf ../config/hid_mappings.csv web/hid_mappings.csv
 
-# 5. Auth paths (Feature 4)
-echo "Installing auth config..."
-sudo mkdir -p /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit
-if [ ! -f /etc/kvm/auth.conf ]; then
-    sudo cp config/auth.conf.example /etc/kvm/auth.conf
-    sudo chmod 600 /etc/kvm/auth.conf
-    echo "  Created /etc/kvm/auth.conf (default admin/changeme — change it)"
-fi
-chmod +x scripts/gen_password.sh 2>/dev/null || true
-
-# 6. Install Systemd Services
-echo "Installing systemd services..."
-sudo cp system/kvm-stream.service /etc/systemd/system/
-sudo cp system/kvm-usb.service /etc/systemd/system/
-sudo cp system/kvm-web.service /etc/systemd/system/
-sudo cp system/kvm-nbd.service /etc/systemd/system/
-
-# 7. Reload Daemon and Start Services
-echo "Starting services..."
+echo "Installing HTTPS proxy and systemd services..."
+sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
+sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
+    system/kvm-web.service system/kvm-nbd.service /etc/systemd/system/
 sudo systemctl daemon-reload
+for service in kvm-stream kvm-usb kvm-web kvm-nbd; do
+    sudo systemctl enable "$service"
+    sudo systemctl restart "$service"
+done
+sudo systemctl enable caddy
+sudo systemctl restart caddy
 
-# Restart services
-sudo systemctl enable kvm-stream && sudo systemctl restart kvm-stream
-sudo systemctl enable kvm-usb && sudo systemctl restart kvm-usb
-sudo systemctl enable kvm-web && sudo systemctl restart kvm-web
-sudo systemctl enable kvm-nbd && sudo systemctl restart kvm-nbd
-
-# 8. Final output
-IP=$(hostname -I | awk '{print $1}')
 echo "------------------------------------------------"
 echo "Installation complete!"
-echo " Access at http://$IP:8000/login.html"
-echo " Default login: admin / changeme  (see docs/AUTH.md)"
-echo " Auth escape hatch: KVM_AUTH_DISABLED=1 (lab only)"
+echo " Access at https://$KVM_HOST/login.html"
+echo " Sign in as admin using the password you configured."
+echo " Resolve $KVM_HOST to this Pi and trust Caddy's local CA on your client."
+echo " See docs/AUTH.md for certificate setup and local development."
 echo "------------------------------------------------"

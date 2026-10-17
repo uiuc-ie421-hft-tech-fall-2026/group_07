@@ -14,7 +14,7 @@ void auth_init();
 // True when KVM_AUTH_DISABLED=1 (lab bring-up only).
 bool auth_disabled();
 
-// Paths that do not require a session (login + verify + static).
+// Public login document/stylesheet and auth endpoints that check their own session.
 bool auth_is_public(const struct mg_http_message *hm);
 
 // Validate Cookie kvm_session (or auth disabled). Fills out if non-null.

@@ -1,49 +1,52 @@
 #!/bin/bash
-# Generate an auth.conf line for kvm-web.
-# Usage: ./scripts/gen_password.sh [username] [password] [role]
-#        ./scripts/gen_password.sh 'my-secret'          # admin / admin
+# Generate an auth.conf line without putting the password in argv.
+# Usage: bash scripts/gen_password.sh [--stdin] [username [role]]
+# Default: prompt twice for the admin password. --stdin reads one password line.
 set -euo pipefail
 
-USER_NAME="admin"
-ROLE="admin"
+FROM_STDIN=0
+if [[ "${1:-}" == --stdin ]]; then
+  FROM_STDIN=1
+  shift
+fi
+if [[ $# -gt 2 ]]; then
+  echo "Usage: $0 [--stdin] [username [role]]" >&2
+  exit 1
+fi
+USER_NAME="${1:-admin}"
+ROLE="${2:-admin}"
+if [[ ! "$USER_NAME" =~ ^[a-zA-Z0-9_.-]+$ ]] || [[ "$ROLE" != admin && "$ROLE" != operator ]]; then
+  echo "Use a username containing letters, digits, _, ., or - and role admin or operator." >&2
+  exit 1
+fi
+if ! command -v argon2 >/dev/null || ! command -v openssl >/dev/null; then
+  echo "Install argon2 and openssl before generating a password hash." >&2
+  exit 1
+fi
+
 PASSWORD=""
-
-if [[ $# -eq 1 ]]; then
-  PASSWORD="$1"
-elif [[ $# -eq 3 ]]; then
-  USER_NAME="$1"
-  PASSWORD="$2"
-  ROLE="$3"
-elif [[ $# -eq 0 ]]; then
-  read -r -s -p "Password: " PASSWORD
-  echo
+if [[ "$FROM_STDIN" == 1 ]]; then
+  IFS= read -r PASSWORD || [[ -n "$PASSWORD" ]]
 else
-  echo "Usage: $0 [username] password [role]" >&2
-  echo "   or: $0 password" >&2
+  if [[ ! -t 0 ]]; then
+    echo "Interactive password setup needs a terminal. Provision /etc/kvm/auth.conf with --stdin first." >&2
+    exit 1
+  fi
+  read -r -s -p "Password for $USER_NAME: " PASSWORD
+  printf '\n' >&2
+  read -r -s -p "Confirm password: " CONFIRM
+  printf '\n' >&2
+  if [[ "$PASSWORD" != "$CONFIRM" ]]; then
+    echo "Passwords do not match." >&2
+    exit 1
+  fi
+  unset CONFIRM
+fi
+if [[ ${#PASSWORD} -lt 12 ]]; then
+  echo "Choose a password with at least 12 characters." >&2
   exit 1
 fi
 
-if command -v argon2 >/dev/null 2>&1; then
-  # argon2 CLI: encode with argon2id
-  HASH=$(printf '%s' "$PASSWORD" | argon2 "$(openssl rand -base64 16)" -id -e -t 3 -m 16 -p 4)
-elif command -v python3 >/dev/null 2>&1; then
-  HASH=$(PASSWORD="$PASSWORD" python3 - <<'PY'
-import os, hashlib, secrets
-try:
-    from argon2 import PasswordHasher
-    from argon2.low_level import Type
-    ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4, type=Type.ID)
-    print(ph.hash(os.environ["PASSWORD"]))
-except ImportError:
-    salt = secrets.token_bytes(16)
-    digest = hashlib.sha256(salt + os.environ["PASSWORD"].encode()).hexdigest()
-    print("sha256$%s$%s" % (salt.hex(), digest))
-PY
-)
-else
-  echo "Need argon2 CLI or python3 to generate a hash." >&2
-  exit 1
-fi
-
-echo "${USER_NAME}:${HASH}:${ROLE}"
-echo "# Append the line above to /etc/kvm/auth.conf or config/auth.conf" >&2
+HASH="$(printf '%s' "$PASSWORD" | argon2 "$(openssl rand -base64 16)" -id -e -t 3 -m 16 -p 4)"
+unset PASSWORD
+printf '%s:%s:%s\n' "$USER_NAME" "$HASH" "$ROLE"

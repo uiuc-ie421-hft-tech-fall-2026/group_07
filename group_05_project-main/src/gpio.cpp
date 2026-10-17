@@ -115,12 +115,33 @@ bool gpio_pulse_low(int pin, int ms) {
   if (pin < 0) return false;
   if (ms < 1) ms = 1;
   if (ms > 5000) ms = 5000;  // hard cap — never hold reset/CMOS for minutes
-  std::string p = std::to_string(pin);
-  if (!run_cmd("pinctrl set " + p + " op dh")) return false;
-  if (!run_cmd("pinctrl set " + p + " dl")) return false;
-  usleep((useconds_t)ms * 1000);
-  if (!run_cmd("pinctrl set " + p + " dh")) return false;
-  return true;
+  // Prepare commands before touching hardware. A failed command can have
+  // changed the pin before it exited, so every attempted pulse needs cleanup.
+  const std::string prefix = "pinctrl set " + std::to_string(pin);
+  const std::string idle = prefix + " op dh";
+  const std::string low = prefix + " dl";
+  const std::string high = prefix + " dh";
+  bool ok = run_cmd(idle);
+  if (ok) {
+    ok = run_cmd(low);
+    if (ok && usleep((useconds_t)ms * 1000) != 0) {
+      std::cerr << "gpio: pulse wait interrupted on pin " << pin << std::endl;
+      ok = false;
+    }
+  }
+
+  // Always release, even when setup or drive-low reported an error. Retry once
+  // with the output mode explicitly restored if the normal release fails.
+  if (!run_cmd(high)) {
+    std::cerr << "gpio: release failed on pin " << pin
+              << "; retrying output-high" << std::endl;
+    if (!run_cmd(idle)) {
+      std::cerr << "gpio: RELEASE FAILED on pin " << pin
+                << "; idle-high could not be restored" << std::endl;
+    }
+    ok = false;  // report the release failure even if the retry recovered
+  }
+  return ok;
 }
 
 PowerStateResult gpio_read_power_state(const GpioConfig &cfg) {

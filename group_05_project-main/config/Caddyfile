@@ -1,42 +1,42 @@
-# Feature 4 — TLS termination in front of kvm-web
-# Install: apt install caddy && cp config/Caddyfile /etc/caddy/Caddyfile
-# Then set kvm-web LISTEN_ADDR=127.0.0.1 (see docs/AUTH.md).
-#
-# Replace kvm.lab with your hostname or use :443 with tls internal for lab.
-
+# install.sh replaces kvm.lab with KVM_HOST (default: kvm.lab).
+# Trust Caddy's local CA on every client; see docs/AUTH.md.
 kvm.lab {
 	tls internal
 
-	# Login must reach kvm-web without forward_auth (cookie not set yet)
-	handle /api/auth/login {
+	# Only the login document, its stylesheet, and login API are public.
+	@public path /login.html /styles.css /api/auth/login
+	handle @public {
 		reverse_proxy 127.0.0.1:8000
 	}
 
-	# Protect APIs, HID WS, NBD WS, WHEP, and future boot blobs
-	@authed path /api/* /control /ws* /whep/*
-	forward_auth @authed 127.0.0.1:8000 {
-		uri /api/auth/verify
-		copy_headers Cookie
-	}
-
-	handle /whep/* {
-		reverse_proxy 127.0.0.1:8889
-	}
-
-	handle /api/* {
-		reverse_proxy 127.0.0.1:8000
-	}
-
-	handle /control {
-		reverse_proxy 127.0.0.1:8000
-	}
-
-	handle /ws* {
+	# kvm-web checks the session and redirects signed-out document requests.
+	@entry path / /index.html
+	handle @entry {
 		reverse_proxy 127.0.0.1:8000
 	}
 
 	handle {
-		root * /opt/pikvm/web
-		file_server
+		route {
+			# Gate every remaining route, including static files and WHEP.
+			forward_auth 127.0.0.1:8000 {
+				uri /api/auth/verify
+			}
+
+			handle_path /whep/* {
+				reverse_proxy 127.0.0.1:8889 {
+					header_down Location ^/ /whep/
+				}
+			}
+
+			@backend path /api/* /control /ws*
+			handle @backend {
+				reverse_proxy 127.0.0.1:8000
+			}
+
+			handle {
+				root * /opt/pikvm/web
+				file_server
+			}
+		}
 	}
 }

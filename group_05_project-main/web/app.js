@@ -241,7 +241,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      const whepUrl = `http://${serverIp}:8889/hdmi/whep`;
+      const whepUrl = "/whep/hdmi/whep";
       console.log("Connecting WHEP to:", whepUrl);
 
       const res = await fetch(whepUrl, {

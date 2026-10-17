@@ -26,7 +26,9 @@ bool gpio_load_config(const char *path, GpioConfig *out);
 // Configure output pins high (released) and LED as input. Safe defaults.
 void gpio_init_pins(const GpioConfig &cfg);
 
-// Active-low pulse: drive low for ms, then release high. Returns false if pin unset.
+// Active-low pulse: always attempt idle-high after setup/low/wait failures.
+// Retry a failed release once; log release failures and return false on any error.
+// Software cleanup cannot protect against process termination or loss of power.
 bool gpio_pulse_low(int pin, int ms);
 
 PowerStateResult gpio_read_power_state(const GpioConfig &cfg);

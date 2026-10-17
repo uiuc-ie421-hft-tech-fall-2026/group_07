@@ -1,10 +1,13 @@
 #!/bin/bash
 # Smoke-test Feature 4 auth/audit against a running kvm-web.
-# Usage: ./scripts/verify_auth.sh [base_url]
+# Usage: bash scripts/verify_auth.sh [base_url] [username]; prompts for the password
 set -euo pipefail
-BASE="${1:-http://127.0.0.1:8000}"
+BASE="${1:-https://kvm.lab}"
+USER_NAME="${2:-admin}"
+umask 077
 CK="$(mktemp)"
-trap 'rm -f "$CK"' EXIT
+BODY="$(mktemp)"
+trap 'rm -f "$CK" "$BODY"' EXIT
 
 echo "== unauthenticated /api/power =="
 code=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/api/power")
@@ -12,13 +15,18 @@ echo "HTTP $code (expect 401)"
 [[ "$code" == "401" ]] || { echo FAIL; exit 1; }
 
 echo "== login =="
-curl -s -c "$CK" -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"changeme"}' \
-  "$BASE/api/auth/login" | tee /tmp/kvm-login.json
+# Read from the terminal and encode JSON without putting the password in argv.
+python3 - "$USER_NAME" > "$BODY" <<'PY'
+import getpass, json, sys
+json.dump({"username": sys.argv[1], "password": getpass.getpass("Password: ")}, sys.stdout)
+PY
+curl -fsS -c "$CK" -H 'Content-Type: application/json' \
+  --data-binary "@$BODY" \
+  "$BASE/api/auth/login" >/dev/null
 echo
 
-echo "== authenticated /api/power =="
-curl -s -b "$CK" "$BASE/api/power"
+echo "== authenticated /api/files (read only) =="
+curl -fsS -b "$CK" "$BASE/api/files"
 echo
 
 echo "== /api/auth/me =="

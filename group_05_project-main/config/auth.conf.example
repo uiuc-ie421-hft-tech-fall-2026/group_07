@@ -1,13 +1,7 @@
-# kvm-web auth file — copy to config/auth.conf (lab) or /etc/kvm/auth.conf (Pi).
-# Format: username:password_hash:role
-# Roles: operator | admin
-#
-# Default lab password for user "admin" is: changeme
-# Generate a new hash on the Pi:
-#   ./scripts/gen_password.sh 'your-password'
-#   # then replace the hash below
-#
-# Prefer argon2id (requires libargon2). Lab fallback hash form also accepted:
-#   sha256$<hex_salt>$<hex_sha256(salt_bytes || password)>
-
-admin:$argon2id$v=19$m=65536,p=4,t=3$MkA93Dj4vJ1BynmDGbYVEQ$Z2nI0zzOCw/foDl2rcC0Co1tk95qhQeQzS+ohTiTqC0:admin
+# kvm-web password file. No usable account is shipped.
+# Format: username:argon2_hash:role (operator | admin).
+# install.sh prompts for a new admin password on first installation.
+# To provision manually without putting the password in command history:
+#   bash scripts/gen_password.sh | sudo tee /etc/kvm/auth.conf >/dev/null
+#   sudo chmod 600 /etc/kvm/auth.conf
+# Use config/auth.conf instead for an uninstalled development instance.

@@ -342,19 +342,11 @@ std::string auth_clear_cookie_header(bool secure) {
 }
 
 bool auth_is_public(const struct mg_http_message *hm) {
-  // login + verify are handled as public API; other /api/* and WS need a session.
-  if (mg_match(hm->uri, mg_str("/api/auth/login"), NULL)) return true;
-  if (mg_match(hm->uri, mg_str("/api/auth/verify"), NULL)) return true;
-
-  auto starts = [](const struct mg_str &uri, const char *pfx) -> bool {
-    size_t n = strlen(pfx);
-    return uri.len >= n && memcmp(uri.buf, pfx, n) == 0;
-  };
-
-  if (starts(hm->uri, "/api/")) return false;
-  if (mg_match(hm->uri, mg_str("/control"), NULL)) return false;
-  if (starts(hm->uri, "/ws/") || mg_match(hm->uri, mg_str("/ws"), NULL)) return false;
-  return true;  // static web assets, login page, etc.
+  // Keep this allowlist aligned with Caddy. verify checks the cookie itself.
+  return mg_match(hm->uri, mg_str("/api/auth/login"), NULL) ||
+         mg_match(hm->uri, mg_str("/api/auth/verify"), NULL) ||
+         mg_match(hm->uri, mg_str("/login.html"), NULL) ||
+         mg_match(hm->uri, mg_str("/styles.css"), NULL);
 }
 
 bool auth_check(const struct mg_http_message *hm, AuthUser *out) {

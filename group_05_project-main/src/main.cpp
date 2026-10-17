@@ -207,11 +207,18 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         // Auth routes (login/logout/me/verify) — login & verify are public
         if (auth_handle_http(c, hm)) return;
 
-        // Gate /api/*, /control, /ws* (except public auth paths above)
+        // Gate APIs, WebSockets, and static files (except the login allowlist).
         if (!auth_is_public(hm)) {
             AuthUser user;
             if (!auth_check(hm, &user)) {
-                reply_unauthorized(c);
+                if ((mg_strcasecmp(hm->method, mg_str("GET")) == 0 ||
+                     mg_strcasecmp(hm->method, mg_str("HEAD")) == 0) &&
+                    (mg_match(hm->uri, mg_str("/"), NULL) ||
+                     mg_match(hm->uri, mg_str("/index.html"), NULL))) {
+                    mg_http_reply(c, 302, "Location: /login.html\r\nCache-Control: no-store\r\n", "");
+                } else {
+                    reply_unauthorized(c);
+                }
                 return;
             }
             // Stash for mutation handlers via re-check; user available below
@@ -576,12 +583,11 @@ int main(int argc, char *argv[]) {
     mg_log_set(log_level); 
 
     // 2. Handle PORT / LISTEN_ADDR
-    // Default remains 0.0.0.0:8000 for existing lab access.
-    // Production cutover: LISTEN_ADDR=127.0.0.1 behind Caddy (see config/Caddyfile).
+    // Default to loopback behind Caddy; external lab access requires an explicit override.
     const char* env_port = std::getenv("PORT");
     std::string port = env_port ? env_port : "8000";
     const char* env_listen = std::getenv("LISTEN_ADDR");
-    std::string listen = env_listen && env_listen[0] ? env_listen : "0.0.0.0";
+    std::string listen = env_listen && env_listen[0] ? env_listen : "127.0.0.1";
     std::string http_addr = "http://" + listen + ":" + port;
 
     // Initial Open
