@@ -893,6 +893,196 @@ body {
   transform: translateY(-50%) scale(0.9);
 }
 
+/* Network Boot Catalog */
+.boot-intro {
+  margin: -6px 0 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.boot-state-card {
+  padding: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.boot-info-row {
+  margin-bottom: 8px;
+}
+
+.boot-state-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.boot-service-details {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.boot-current-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.boot-current-image {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.boot-refresh-btn {
+  margin-top: 10px;
+  padding-left: 0;
+}
+
+.boot-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.boot-source-form {
+  padding: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.boot-source-form h4 {
+  margin-bottom: 5px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.boot-source-form > p {
+  margin-bottom: 12px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.boot-source-form code {
+  color: var(--text-secondary);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.boot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.boot-field small {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+.text-input,
+.boot-field input[type="file"] {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.boot-field input[type="file"] {
+  padding: 7px;
+  color: var(--text-secondary);
+}
+
+.text-input:focus,
+.boot-field input[type="file"]:focus,
+.boot-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.1);
+}
+
+.boot-source-form .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.boot-catalog-header {
+  margin-top: 22px;
+}
+
+.boot-image-list {
+  max-height: 360px;
+}
+
+.boot-image-item {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.boot-image-item.boot-image-selected {
+  background: rgba(88, 166, 255, 0.08);
+}
+
+.boot-image-info {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.boot-image-info .media-item-name {
+  width: 100%;
+  margin-right: 0;
+}
+
+.boot-image-metadata,
+.boot-image-unavailable {
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.boot-image-unavailable {
+  color: var(--warning);
+}
+
+.boot-image-actions {
+  align-self: center;
+}
+
+.boot-image-actions .btn {
+  white-space: nowrap;
+}
+
+.boot-image-error {
+  color: var(--danger);
+  text-align: center;
+  line-height: 1.5;
+}
+
 /* Responsive */
 @media (max-width: 768px) {
   .control-panel {

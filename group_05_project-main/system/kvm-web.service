@@ -21,6 +21,7 @@ RestartSec=5
 # Environment variables for main.cpp
 Environment=PORT=8000
 Environment=LOG_LEVEL=info
+EnvironmentFile=-/etc/pikvm/netboot.conf
 
 [Install]
 WantedBy=multi-user.target

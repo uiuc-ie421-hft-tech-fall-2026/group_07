@@ -1,0 +1,1249 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include "netboot.hpp"
+
+#include "vendor/cJSON.h"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <random>
+#include <set>
+#include <signal.h>
+#include <sstream>
+#include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+
+struct BootImage {
+    std::string id;
+    std::string name;
+    std::string filename;
+    std::string source;
+    std::string source_url;
+    std::string iscsi_target;
+    uint64_t size = 0;
+    int64_t created_at = 0;
+};
+
+static std::string g_image_root;
+static std::string g_http_host = "192.168.66.1:8000";
+static std::string g_menu_path;
+static std::string g_catalog_path;
+static std::string g_selected_id;
+static uint64_t g_max_image_bytes = 8ULL * 1024 * 1024 * 1024;
+static bool g_enabled = false;
+static std::vector<BootImage> g_images;
+static bool g_initialized = false;
+
+struct UploadSession {
+    int fd = -1;
+    std::string id;
+    std::string name;
+    std::string filename;
+    std::string temp_name;
+    uint64_t expected = 0;
+    uint64_t received = 0;
+    int64_t created_at = 0;
+};
+
+static constexpr uint64_t kUploadChunkBytes = 1024 * 1024;
+static std::map<std::string, UploadSession> g_uploads;
+
+struct DownloadJob {
+    std::string id;
+    std::string name;
+    std::string filename;
+    std::string source_url;
+    std::string temp_name;
+    std::string status = "downloading";
+    std::string error;
+    std::string image_id;
+    uint64_t received = 0;
+    uint64_t size = 0;
+    int64_t created_at = 0;
+    bool finalizing = false;
+};
+
+static std::map<std::string, DownloadJob> g_downloads;
+static std::mutex g_download_mutex;
+
+static std::string env_or(const char *key, const std::string &fallback) {
+    const char *value = std::getenv(key);
+    return value && *value ? value : fallback;
+}
+
+static bool parse_unsigned_env(const char *key, uint64_t *value) {
+    const char *raw = std::getenv(key);
+    if (!raw || !*raw || !value) return false;
+    for (const char *p = raw; *p; ++p) if (!std::isdigit(static_cast<unsigned char>(*p))) return false;
+    char *end = nullptr;
+    errno = 0;
+    unsigned long long parsed = std::strtoull(raw, &end, 10);
+    if (errno || end == raw || *end != '\0' || parsed == 0) return false;
+    *value = static_cast<uint64_t>(parsed);
+    return true;
+}
+
+static bool parse_bool_env(const char *key, bool fallback) {
+    const char *value = std::getenv(key);
+    if (!value) return fallback;
+    std::string v(value);
+    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (v == "1" || v == "true" || v == "yes" || v == "on") return true;
+    if (v == "0" || v == "false" || v == "no" || v == "off") return false;
+    return fallback;
+}
+
+static bool safe_basename(const std::string &name) {
+    if (name.empty() || name.size() > 180 || name == "." || name == ".." || name.front() == '.') return false;
+    if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos || name.find("..") != std::string::npos) return false;
+    for (unsigned char ch : name) {
+        if (!(std::isalnum(ch) || ch == '.' || ch == '_' || ch == '-')) return false;
+    }
+    return true;
+}
+
+static bool valid_display_name(const std::string &name) {
+    if (name.size() > 120) return false;
+    for (unsigned char ch : name) if (ch < 0x20 || ch == 0x7f) return false;
+    return true;
+}
+
+static std::string clean_filename(const std::string &raw) {
+    std::string base = raw;
+    size_t slash = base.find_last_of("/\\");
+    if (slash != std::string::npos) base = base.substr(slash + 1);
+    while (!base.empty() && (base.front() == ' ' || base.front() == '.')) base.erase(base.begin());
+    if (base.size() > 180) {
+        size_t dot = base.find_last_of('.');
+        std::string ext = dot == std::string::npos ? "" : base.substr(dot);
+        std::string stem = dot == std::string::npos ? base : base.substr(0, dot);
+        size_t max_stem = ext.size() < 40 ? 180 - ext.size() : 140;
+        stem.resize(std::min(stem.size(), max_stem));
+        base = stem + ext;
+    }
+    for (char &ch : base) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        if (!(std::isalnum(c) || ch == '.' || ch == '_' || ch == '-')) ch = '_';
+    }
+    if (base.empty() || base == "." || base == "..") base = "image.iso";
+    if (base.find("..") != std::string::npos) {
+        std::replace(base.begin(), base.end(), '.', '_');
+        if (base.empty()) base = "image.iso";
+    }
+    return base;
+}
+
+static std::string clean_id(const std::string &raw) {
+    std::string id;
+    bool last_dash = false;
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch)) {
+            id.push_back(static_cast<char>(std::tolower(ch)));
+            last_dash = false;
+        } else if (!id.empty() && !last_dash) {
+            id.push_back('-');
+            last_dash = true;
+        }
+        if (id.size() >= 48) break;
+    }
+    while (!id.empty() && id.back() == '-') id.pop_back();
+    return id.empty() ? "image" : id;
+}
+
+static bool safe_id(const std::string &id) {
+    if (id.empty() || id.size() > 64) return false;
+    for (unsigned char ch : id) if (!(std::islower(ch) || std::isdigit(ch) || ch == '-')) return false;
+    return id != "." && id != ".." && id != "shell" && id != "failed";
+}
+
+static std::string new_id(const std::string &seed) {
+    std::string base = clean_id(seed);
+    if (base == "shell" || base == "failed") base += "-image";
+    std::set<std::string> used;
+    for (const auto &image : g_images) used.insert(image.id);
+    std::string candidate = base;
+    for (unsigned n = 2; used.count(candidate); ++n) candidate = base + "-" + std::to_string(n);
+    return candidate;
+}
+
+static std::string new_filename(const std::string &raw) {
+    std::string base = clean_filename(raw);
+    auto exists = [](const std::string &filename) {
+        struct stat st{};
+        return fstatat(AT_FDCWD, (g_image_root + "/" + filename).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0;
+    };
+    if (!exists(base)) return base;
+    size_t dot = base.find_last_of('.');
+    std::string stem = dot == std::string::npos ? base : base.substr(0, dot);
+    std::string ext = dot == std::string::npos ? "" : base.substr(dot);
+    for (unsigned n = 2; n < 100000; ++n) {
+        std::string candidate = stem + "-" + std::to_string(n) + ext;
+        if (safe_basename(candidate) && !exists(candidate)) return candidate;
+    }
+    return "image-" + std::to_string(static_cast<long long>(std::time(nullptr))) + ext;
+}
+
+static std::string json_string(const cJSON *object, const char *field) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, field);
+    if (!cJSON_IsString(item) || !cJSON_GetStringValue(item)) return "";
+    return cJSON_GetStringValue(item);
+}
+
+static void add_string(cJSON *obj, const char *key, const std::string &value) {
+    cJSON_AddStringToObject(obj, key, value.c_str());
+}
+
+static bool file_size(const std::string &filename, uint64_t *size) {
+    if (!safe_basename(filename)) return false;
+    struct stat st{};
+    if (fstatat(AT_FDCWD, (g_image_root + "/" + filename).c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) return false;
+    if (size) *size = static_cast<uint64_t>(st.st_size);
+    return true;
+}
+
+static bool image_available(const BootImage &image) {
+    if (image.source == "iscsi") return !image.iscsi_target.empty();
+    uint64_t actual_size = 0;
+    return file_size(image.filename, &actual_size) && actual_size == image.size;
+}
+
+static cJSON *image_to_json(const BootImage &image) {
+    cJSON *obj = cJSON_CreateObject();
+    if (!obj) return nullptr;
+    bool available = image_available(image);
+    add_string(obj, "id", image.id);
+    add_string(obj, "name", image.name);
+    add_string(obj, "filename", image.filename);
+    cJSON_AddNumberToObject(obj, "size", static_cast<double>(image.size));
+    add_string(obj, "source", image.source);
+    add_string(obj, "sourceUrl", image.source_url);
+    add_string(obj, "iscsiTarget", image.iscsi_target);
+    cJSON_AddBoolToObject(obj, "available", available);
+    add_string(obj, "availability", available ? "available" : "missing");
+    cJSON_AddNumberToObject(obj, "createdAt", static_cast<double>(image.created_at));
+    if (image.source == "iscsi") add_string(obj, "url", image.iscsi_target);
+    else add_string(obj, "url", "/boot-images/" + image.filename);
+    return obj;
+}
+
+static std::string print_json(cJSON *json) {
+    char *text = cJSON_PrintUnformatted(json);
+    std::string result = text ? text : "{}";
+    if (text) std::free(text);
+    cJSON_Delete(json);
+    return result;
+}
+
+static void reply_json(struct mg_connection *c, int status, const std::string &body) {
+    mg_http_reply(c, status, "Content-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n", "%s", body.c_str());
+}
+
+static void reply_error(struct mg_connection *c, int status, const std::string &message) {
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddStringToObject(body, "error", message.c_str());
+    reply_json(c, status, print_json(body));
+}
+
+static std::string catalog_json() {
+    cJSON *root = cJSON_CreateObject();
+    cJSON *items = cJSON_CreateArray();
+    cJSON_AddItemToObject(root, "images", items);
+    add_string(root, "currentId", g_selected_id);
+    for (const auto &image : g_images) {
+        cJSON *item = cJSON_CreateObject();
+        add_string(item, "id", image.id);
+        add_string(item, "name", image.name);
+        add_string(item, "filename", image.filename);
+        add_string(item, "source", image.source);
+        add_string(item, "sourceUrl", image.source_url);
+        add_string(item, "iscsiTarget", image.iscsi_target);
+        cJSON_AddNumberToObject(item, "size", static_cast<double>(image.size));
+        cJSON_AddNumberToObject(item, "createdAt", static_cast<double>(image.created_at));
+        cJSON_AddItemToArray(items, item);
+    }
+    return print_json(root);
+}
+
+static bool write_atomic_file(const std::string &path, const std::string &contents, mode_t mode) {
+    std::string temp = path + ".tmp." + std::to_string(static_cast<long long>(getpid())) + "." + std::to_string(static_cast<long long>(std::time(nullptr)));
+    int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+    if (fd < 0) return false;
+    size_t offset = 0;
+    while (offset < contents.size()) {
+        ssize_t n = write(fd, contents.data() + offset, contents.size() - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            close(fd);
+            unlink(temp.c_str());
+            return false;
+        }
+        offset += static_cast<size_t>(n);
+    }
+    bool ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = false;
+    if (ok && rename(temp.c_str(), path.c_str()) == 0) {
+        int dirfd = open(fs::path(path).parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dirfd >= 0) { fsync(dirfd); close(dirfd); }
+        return true;
+    }
+    unlink(temp.c_str());
+    return false;
+}
+
+static bool persist_catalog() {
+    return write_atomic_file(g_catalog_path, catalog_json() + "\n", 0640);
+}
+
+static std::string ipxe_escape_label(const std::string &raw) {
+    std::string out;
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch) || ch == ' ' || ch == '_' || ch == '-' || ch == '.') out.push_back(static_cast<char>(ch));
+        else out.push_back(' ');
+    }
+    if (out.empty()) out = "Boot image";
+    return out;
+}
+
+static std::string url_encode_path(const std::string &name) {
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char ch : name) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+            out.push_back(static_cast<char>(ch));
+        } else {
+            out.push_back('%');
+            out.push_back(hex[ch >> 4]);
+            out.push_back(hex[ch & 0x0f]);
+        }
+    }
+    return out;
+}
+
+static std::string build_menu() {
+    std::ostringstream out;
+    out << "#!ipxe\n";
+    out << "set boot-server " << g_http_host << "\n";
+    if (g_images.empty()) {
+        out << "echo No netboot images are registered.\n";
+        out << "shell\n";
+        return out.str();
+    }
+    out << "menu Network boot images\n";
+    out << "item shell iPXE shell\n";
+    for (const auto &image : g_images) {
+        if (!image_available(image)) continue;
+        out << "item " << image.id << " " << ipxe_escape_label(image.name) << "\n";
+    }
+    std::string default_id = "shell";
+    auto selected = std::find_if(g_images.begin(), g_images.end(), [&](const BootImage &image) { return image.id == g_selected_id; });
+    if (selected != g_images.end() && image_available(*selected)) default_id = selected->id;
+    out << "choose --default " << default_id << " --timeout 5000 selected || goto shell\n";
+    out << "goto ${selected}\n";
+    for (const auto &image : g_images) {
+        if (!image_available(image)) continue;
+        out << ':' << image.id << "\n";
+        if (image.source == "iscsi") {
+            out << "sanboot " << image.iscsi_target << " || goto failed\n";
+        } else {
+            out << "sanboot http://${boot-server}/boot-images/" << url_encode_path(image.filename) << " || goto failed\n";
+        }
+        out << "goto shell\n";
+    }
+    out << ":failed\necho Failed to boot the selected image.\ngoto shell\n";
+    out << ":shell\nshell\n";
+    return out.str();
+}
+
+static bool write_menu() {
+    fs::path parent = fs::path(g_menu_path).parent_path();
+    std::error_code ec;
+    fs::create_directories(parent, ec);
+    if (ec) return false;
+    return write_atomic_file(g_menu_path, build_menu(), 0644);
+}
+
+static bool valid_http_url(const std::string &url) {
+    if (url.empty() || url.size() > 4096 || url.find('\r') != std::string::npos || url.find('\n') != std::string::npos) return false;
+    for (unsigned char ch : url) if (ch <= 0x20 || ch == 0x7f || ch == '\\') return false;
+    size_t scheme_end = url.find("://");
+    if (scheme_end == std::string::npos) return false;
+    std::string scheme = url.substr(0, scheme_end);
+    std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (scheme != "http" && scheme != "https") return false;
+    size_t authority_begin = scheme_end + 3;
+    size_t authority_end = url.find_first_of("/?#", authority_begin);
+    if (authority_end == std::string::npos) authority_end = url.size();
+    if (authority_end == authority_begin) return false;
+    std::string authority = url.substr(authority_begin, authority_end - authority_begin);
+    if (authority.find('@') != std::string::npos) return false;
+    return true;
+}
+
+static std::string redacted_source_url(const std::string &url) {
+    size_t query_or_fragment = url.find_first_of("?#");
+    return query_or_fragment == std::string::npos ? url : url.substr(0, query_or_fragment);
+}
+
+static bool valid_iscsi_target(const std::string &target) {
+    if (target.size() < 10 || target.size() > 512 || target.compare(0, 6, "iscsi:") != 0) return false;
+    for (unsigned char ch : target) if (!(std::isalnum(ch) || ch == ':' || ch == '.' || ch == '-' || ch == '_' || ch == '/')) return false;
+    return true;
+}
+
+static void cleanup_stale_temp_files() {
+    DIR *dir = opendir(g_image_root.c_str());
+    if (!dir) return;
+    int rootfd = dirfd(dir);
+    struct dirent *entry = nullptr;
+    while ((entry = readdir(dir)) != nullptr) {
+        std::string name(entry->d_name);
+        bool upload_temp = name.compare(0, 13, ".boot-upload-") == 0 && name.size() > 5 && name.compare(name.size() - 5, 5, ".part") == 0;
+        bool download_temp = name.compare(0, 15, ".boot-download-") == 0 && name.size() > 5 && name.compare(name.size() - 5, 5, ".part") == 0;
+        if (!upload_temp && !download_temp) continue;
+        struct stat st{};
+        if (fstatat(rootfd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode)) unlinkat(rootfd, name.c_str(), 0);
+    }
+    closedir(dir);
+}
+
+static void close_child_descriptors(long max_fd) {
+    if (max_fd < 0 || max_fd > 65536) max_fd = 65536;
+    for (int fd = 3; fd < max_fd; ++fd) close(fd);
+}
+
+static bool download_to_temp(const std::string &url, const std::string &temp_name, uint64_t *size_out, std::string *error,
+                             const std::function<void(uint64_t)> &progress = {}) {
+    int rootfd = open(g_image_root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (rootfd < 0) { *error = "Image storage is unavailable"; return false; }
+    int filefd = openat(rootfd, temp_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (filefd < 0) { close(rootfd); *error = "Could not create a temporary image file"; return false; }
+
+    int pipefd[2];
+    if (pipe(pipefd) != 0) {
+        close(filefd); unlinkat(rootfd, temp_name.c_str(), 0); close(rootfd);
+        *error = "Could not start the image download";
+        return false;
+    }
+    long close_limit = sysconf(_SC_OPEN_MAX);
+    if (close_limit < 0 || close_limit > 65536) close_limit = 65536;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pipefd[0]);
+        if (dup2(pipefd[1], STDOUT_FILENO) < 0) _exit(126);
+        close(pipefd[1]);
+        int nullfd = open("/dev/null", O_RDONLY);
+        if (nullfd >= 0) { dup2(nullfd, STDIN_FILENO); if (nullfd > STDERR_FILENO) close(nullfd); }
+        close_child_descriptors(close_limit);
+        execlp("curl", "curl", "--fail", "--location", "--silent", "--connect-timeout", "20", "--max-time", "7200", "--proto", "=http,https", "--proto-redir", "=http,https", "--output", "-", "--", url.c_str(), static_cast<char *>(nullptr));
+        _exit(127);
+    }
+    close(pipefd[1]);
+    if (pid < 0) {
+        close(pipefd[0]); close(filefd); unlinkat(rootfd, temp_name.c_str(), 0); close(rootfd);
+        *error = "Could not start the image download";
+        return false;
+    }
+
+    uint64_t total = 0;
+    bool ok = true;
+    std::array<char, 64 * 1024> buf{};
+    while (true) {
+        ssize_t n = read(pipefd[0], buf.data(), buf.size());
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) { ok = false; *error = "The image download was interrupted"; break; }
+        if (n == 0) break;
+        if (static_cast<uint64_t>(n) > g_max_image_bytes - std::min(g_max_image_bytes, total)) {
+            ok = false;
+            *error = "The image exceeds the configured size limit";
+            kill(pid, SIGTERM);
+            break;
+        }
+        size_t offset = 0;
+        while (offset < static_cast<size_t>(n)) {
+            ssize_t wrote = write(filefd, buf.data() + offset, static_cast<size_t>(n) - offset);
+            if (wrote < 0 && errno == EINTR) continue;
+            if (wrote <= 0) { ok = false; *error = "Could not save the downloaded image"; break; }
+            offset += static_cast<size_t>(wrote);
+        }
+        if (!ok) { kill(pid, SIGTERM); break; }
+        total += static_cast<uint64_t>(n);
+        if (progress) progress(total);
+    }
+    close(pipefd[0]);
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        ok = false;
+        if (error->empty()) *error = "The image server did not return a complete image";
+    }
+    if (total == 0) { ok = false; if (error->empty()) *error = "The downloaded image is empty"; }
+    if (ok && fsync(filefd) != 0) { ok = false; *error = "Could not finish saving the image"; }
+    close(filefd);
+    if (!ok) unlinkat(rootfd, temp_name.c_str(), 0);
+    close(rootfd);
+    if (ok && size_out) *size_out = total;
+    return ok;
+}
+
+static bool commit_temp_file(const std::string &temp_name, const std::string &filename) {
+    if (!safe_basename(filename)) return false;
+    int rootfd = open(g_image_root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (rootfd < 0) return false;
+    struct stat st{};
+    bool free_name = fstatat(rootfd, filename.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
+    bool ok = free_name && renameat(rootfd, temp_name.c_str(), rootfd, filename.c_str()) == 0;
+    if (ok) fsync(rootfd);
+    else unlinkat(rootfd, temp_name.c_str(), 0);
+    close(rootfd);
+    return ok;
+}
+
+static bool read_local_regular_file(const std::string &filename, uint64_t *size) {
+    if (!safe_basename(filename)) return false;
+    int rootfd = open(g_image_root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (rootfd < 0) return false;
+    int fd = openat(rootfd, filename.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    close(rootfd);
+    if (fd < 0) return false;
+    struct stat st{};
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && static_cast<uint64_t>(st.st_size) <= g_max_image_bytes;
+    if (ok && size) *size = static_cast<uint64_t>(st.st_size);
+    close(fd);
+    return ok;
+}
+
+static void read_catalog() {
+    std::ifstream in(g_catalog_path, std::ios::binary);
+    if (!in) return;
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    std::string data = buf.str();
+    cJSON *root = cJSON_ParseWithLength(data.data(), data.size());
+    if (!root || !cJSON_IsObject(root)) { cJSON_Delete(root); return; }
+    g_selected_id = json_string(root, "currentId");
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(root, "images");
+    if (cJSON_IsArray(items)) {
+        const cJSON *item = nullptr;
+        cJSON_ArrayForEach(item, items) {
+            BootImage image;
+            image.id = json_string(item, "id");
+            image.name = json_string(item, "name");
+            image.filename = json_string(item, "filename");
+            image.source = json_string(item, "source");
+            image.source_url = json_string(item, "sourceUrl");
+            image.iscsi_target = json_string(item, "iscsiTarget");
+            const cJSON *size = cJSON_GetObjectItemCaseSensitive(item, "size");
+            const cJSON *created = cJSON_GetObjectItemCaseSensitive(item, "createdAt");
+            if (cJSON_IsNumber(size) && size->valuedouble >= 0) image.size = static_cast<uint64_t>(size->valuedouble);
+            if (cJSON_IsNumber(created)) image.created_at = static_cast<int64_t>(created->valuedouble);
+            if (!safe_id(image.id) || image.name.empty() || !valid_display_name(image.name)) continue;
+            if (image.source != "upload" && image.source != "url" && image.source != "local" && image.source != "iscsi") continue;
+            if (image.source == "iscsi") {
+                if (!valid_iscsi_target(image.iscsi_target)) continue;
+            } else if (!safe_basename(image.filename)) {
+                continue;
+            }
+            if (std::none_of(g_images.begin(), g_images.end(), [&](const BootImage &seen) { return seen.id == image.id; })) g_images.push_back(image);
+        }
+    }
+    auto selected = std::find_if(g_images.begin(), g_images.end(), [&](const BootImage &i) { return i.id == g_selected_id; });
+    if (!safe_id(g_selected_id) || selected == g_images.end() || !image_available(*selected)) g_selected_id.clear();
+    cJSON_Delete(root);
+}
+
+static const BootImage *find_image(const std::string &id) {
+    auto it = std::find_if(g_images.begin(), g_images.end(), [&](const BootImage &image) { return image.id == id; });
+    return it == g_images.end() ? nullptr : &*it;
+}
+
+static bool register_image(BootImage image, BootImage *registered, std::string *error) {
+    image.id = new_id(image.name.empty() ? image.filename : image.name);
+    if (image.name.empty()) image.name = image.filename.empty() ? image.id : image.filename;
+    if (image.name.size() > 120) image.name.resize(120);
+    image.created_at = static_cast<int64_t>(std::time(nullptr));
+    g_images.push_back(image);
+    if (!persist_catalog() || !write_menu()) {
+        g_images.pop_back();
+        persist_catalog();
+        write_menu();
+        if (error) *error = "Could not save the image catalog or iPXE menu";
+        return false;
+    }
+    if (registered) *registered = image;
+    return true;
+}
+
+static bool add_image(BootImage image, struct mg_connection *c) {
+    std::string error;
+    BootImage registered;
+    if (!register_image(image, &registered, &error)) {
+        reply_error(c, 500, error);
+        return false;
+    }
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddItemToObject(body, "image", image_to_json(registered));
+    reply_json(c, 201, print_json(body));
+    return true;
+}
+
+static void expire_upload_sessions() {
+    int64_t now = static_cast<int64_t>(std::time(nullptr));
+    for (auto it = g_uploads.begin(); it != g_uploads.end();) {
+        if (now - it->second.created_at < 7200) { ++it; continue; }
+        if (it->second.fd >= 0) close(it->second.fd);
+        unlink((g_image_root + "/" + it->second.temp_name).c_str());
+        it = g_uploads.erase(it);
+    }
+}
+
+static bool read_query_value(struct mg_http_message *hm, const char *key, std::string *value) {
+    char buf[4096];
+    int n = mg_http_get_var(&hm->query, key, buf, sizeof(buf));
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(buf)) return false;
+    value->assign(buf, static_cast<size_t>(n));
+    return true;
+}
+
+static bool valid_upload_id(const std::string &id) {
+    if (id.size() != 32) return false;
+    for (unsigned char ch : id) if (!std::isdigit(ch) && !(ch >= 'a' && ch <= 'f')) return false;
+    return true;
+}
+
+static std::string make_upload_id() {
+    std::random_device random;
+    static const char hex[] = "0123456789abcdef";
+    std::string id;
+    id.reserve(32);
+    for (int i = 0; i < 4; ++i) {
+        uint32_t value = random();
+        for (int n = 0; n < 8; ++n) {
+            id.push_back(hex[value & 0xf]);
+            value >>= 4;
+        }
+    }
+    return id;
+}
+
+static bool upload_filename_reserved(const std::string &filename) {
+    for (const auto &entry : g_uploads) if (entry.second.filename == filename) return true;
+    return false;
+}
+
+static std::string unique_upload_filename(const std::string &raw) {
+    std::string candidate = new_filename(raw);
+    if (!upload_filename_reserved(candidate)) return candidate;
+    size_t dot = candidate.find_last_of('.');
+    std::string stem = dot == std::string::npos ? candidate : candidate.substr(0, dot);
+    std::string ext = dot == std::string::npos ? "" : candidate.substr(dot);
+    for (unsigned n = 2; n < 100000; ++n) {
+        std::string next = stem + "-" + std::to_string(n) + ext;
+        if (!upload_filename_reserved(next) && !file_size(next, nullptr)) return next;
+    }
+    return "image-" + std::to_string(static_cast<long long>(std::time(nullptr))) + ext;
+}
+
+static bool upload_start(struct mg_connection *c, struct mg_http_message *hm) {
+    if (hm->body.len == 0 || hm->body.len > 65536) { reply_error(c, 400, "A small JSON upload description is required"); return true; }
+    cJSON *body = cJSON_ParseWithLength(hm->body.buf, hm->body.len);
+    if (!body || !cJSON_IsObject(body)) { cJSON_Delete(body); reply_error(c, 400, "Invalid JSON request"); return true; }
+    std::string raw_filename = json_string(body, "filename");
+    std::string name = json_string(body, "name");
+    const cJSON *size_item = cJSON_GetObjectItemCaseSensitive(body, "size");
+    uint64_t size = 0;
+    bool size_valid = cJSON_IsNumber(size_item) && size_item->valuedouble > 0 && size_item->valuedouble <= static_cast<double>(g_max_image_bytes) && std::floor(size_item->valuedouble) == size_item->valuedouble;
+    if (size_valid) size = static_cast<uint64_t>(size_item->valuedouble);
+    cJSON_Delete(body);
+    if (raw_filename.empty() || raw_filename.size() > 512 || !size_valid || !valid_display_name(name)) {
+        reply_error(c, 400, "filename, optional name, and a positive size within the configured limit are required");
+        return true;
+    }
+    expire_upload_sessions();
+    if (g_uploads.size() >= 4) { reply_error(c, 429, "Too many upload sessions are active"); return true; }
+    std::string filename = unique_upload_filename(raw_filename);
+    std::string display_name = name.empty() ? clean_filename(raw_filename) : name;
+    std::string upload_id;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        try { upload_id = make_upload_id(); } catch (...) { upload_id.clear(); }
+        if (!g_uploads.count(upload_id)) break;
+        upload_id.clear();
+    }
+    if (upload_id.empty()) { reply_error(c, 500, "Could not allocate an upload session"); return true; }
+    std::string temp_name = ".boot-upload-" + upload_id + ".part";
+    int rootfd = open(g_image_root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int fd = rootfd < 0 ? -1 : openat(rootfd, temp_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (rootfd >= 0) close(rootfd);
+    if (fd < 0) { reply_error(c, 500, "Could not create upload temporary file"); return true; }
+    UploadSession session;
+    session.fd = fd;
+    session.id = upload_id;
+    session.name = display_name;
+    session.filename = filename;
+    session.temp_name = temp_name;
+    session.expected = size;
+    session.created_at = static_cast<int64_t>(std::time(nullptr));
+    g_uploads.emplace(upload_id, session);
+    cJSON *response = cJSON_CreateObject();
+    add_string(response, "uploadId", upload_id);
+    cJSON_AddNumberToObject(response, "chunkSize", static_cast<double>(kUploadChunkBytes));
+    cJSON_AddNumberToObject(response, "size", static_cast<double>(size));
+    reply_json(c, 201, print_json(response));
+    return true;
+}
+
+static bool upload_chunk(struct mg_connection *c, struct mg_http_message *hm) {
+    expire_upload_sessions();
+    std::string id, offset_text;
+    if (!read_query_value(hm, "uploadId", &id) || !valid_upload_id(id) || !read_query_value(hm, "offset", &offset_text) || offset_text.empty()) {
+        reply_error(c, 400, "uploadId and offset query parameters are required");
+        return true;
+    }
+    char *end = nullptr;
+    errno = 0;
+    unsigned long long parsed = std::strtoull(offset_text.c_str(), &end, 10);
+    if (errno || end == offset_text.c_str() || *end != '\0') { reply_error(c, 400, "Upload offset is invalid"); return true; }
+    auto found = g_uploads.find(id);
+    if (found == g_uploads.end()) { reply_error(c, 404, "Upload session expired or was not found"); return true; }
+    UploadSession &session = found->second;
+    uint64_t offset = static_cast<uint64_t>(parsed);
+    if (offset != session.received) { reply_error(c, 409, "Upload chunks must be sent in order at the exact next offset"); return true; }
+    if (hm->body.len == 0 || hm->body.len > kUploadChunkBytes || hm->body.len > session.expected - session.received) {
+        reply_error(c, 413, "Chunk must be between 1 byte and 1 MiB and must not exceed the declared image size");
+        return true;
+    }
+    size_t written = 0;
+    while (written < hm->body.len) {
+        ssize_t n = pwrite(session.fd, hm->body.buf + written, hm->body.len - written, static_cast<off_t>(session.received + written));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { reply_error(c, 500, "Could not write upload chunk"); return true; }
+        written += static_cast<size_t>(n);
+    }
+    session.received += hm->body.len;
+    session.created_at = static_cast<int64_t>(std::time(nullptr));
+    cJSON *response = cJSON_CreateObject();
+    cJSON_AddNumberToObject(response, "received", static_cast<double>(session.received));
+    cJSON_AddNumberToObject(response, "size", static_cast<double>(session.expected));
+    cJSON_AddNumberToObject(response, "chunkSize", static_cast<double>(kUploadChunkBytes));
+    reply_json(c, 200, print_json(response));
+    return true;
+}
+
+static bool upload_complete(struct mg_connection *c, struct mg_http_message *hm) {
+    if (hm->body.len == 0 || hm->body.len > 65536) { reply_error(c, 400, "A JSON upload id is required"); return true; }
+    expire_upload_sessions();
+    cJSON *body = cJSON_ParseWithLength(hm->body.buf, hm->body.len);
+    std::string id = body ? json_string(body, "uploadId") : "";
+    cJSON_Delete(body);
+    if (!valid_upload_id(id)) { reply_error(c, 400, "uploadId is invalid"); return true; }
+    auto found = g_uploads.find(id);
+    if (found == g_uploads.end()) { reply_error(c, 404, "Upload session expired or was not found"); return true; }
+    UploadSession session = found->second;
+    if (session.received != session.expected) {
+        reply_error(c, 409, "Upload is incomplete");
+        return true;
+    }
+    struct stat st{};
+    if (fsync(session.fd) != 0 || fstat(session.fd, &st) != 0 || !S_ISREG(st.st_mode) || static_cast<uint64_t>(st.st_size) != session.expected || fchmod(session.fd, 0644) != 0) {
+        reply_error(c, 500, "Could not verify the completed upload");
+        return true;
+    }
+    close(session.fd);
+    found->second.fd = -1;
+    session.filename = unique_upload_filename(session.filename);
+    if (!commit_temp_file(session.temp_name, session.filename)) {
+        g_uploads.erase(found);
+        reply_error(c, 500, "Could not finalize the uploaded image");
+        return true;
+    }
+    g_uploads.erase(found);
+    BootImage image;
+    image.name = session.name;
+    image.filename = session.filename;
+    image.source = "upload";
+    image.size = session.expected;
+    if (!add_image(image, c)) unlink((g_image_root + "/" + session.filename).c_str());
+    return true;
+}
+
+static void expire_download_jobs() {
+    int64_t now = static_cast<int64_t>(std::time(nullptr));
+    std::vector<std::string> temp_files;
+    {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        for (auto it = g_downloads.begin(); it != g_downloads.end();) {
+            if (it->second.status != "downloading" && !it->second.finalizing && now - it->second.created_at >= 7200) {
+                if (!it->second.temp_name.empty()) temp_files.push_back(it->second.temp_name);
+                it = g_downloads.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (const auto &temp : temp_files) unlink((g_image_root + "/" + temp).c_str());
+}
+
+static bool start_download_import(struct mg_connection *c, const std::string &url, const std::string &name) {
+    size_t path_start = url.find('/', url.find("://") + 3);
+    size_t path_end = url.find_first_of("?#", path_start);
+    std::string url_name = path_start == std::string::npos ? "" : url.substr(path_start + 1, path_end == std::string::npos ? std::string::npos : path_end - path_start - 1);
+    size_t last_slash = url_name.find_last_of('/');
+    if (last_slash != std::string::npos) url_name = url_name.substr(last_slash + 1);
+    if (url_name.empty()) url_name = "image.iso";
+
+    expire_download_jobs();
+    DownloadJob job;
+    try { job.id = make_upload_id(); } catch (...) { reply_error(c, 500, "Could not allocate a download job"); return true; }
+    job.name = name.empty() ? clean_filename(url_name) : name;
+    job.filename = new_filename(clean_filename(url_name));
+    job.source_url = redacted_source_url(url);
+    job.temp_name = ".boot-download-" + job.id + ".part";
+    job.created_at = static_cast<int64_t>(std::time(nullptr));
+    {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        size_t active = 0;
+        for (const auto &entry : g_downloads) {
+            if (entry.second.status == "downloading" || entry.second.status == "ready" || entry.second.finalizing) ++active;
+        }
+        if (active >= 2) { reply_error(c, 429, "Too many image downloads are active"); return true; }
+        try {
+            while (g_downloads.count(job.id)) job.id = make_upload_id();
+        } catch (...) {
+            reply_error(c, 500, "Could not allocate a download job");
+            return true;
+        }
+        job.temp_name = ".boot-download-" + job.id + ".part";
+        g_downloads.emplace(job.id, job);
+    }
+
+    try {
+        std::thread([id = job.id, url, temp = job.temp_name]() {
+            uint64_t size = 0;
+            std::string error;
+            auto progress = [id](uint64_t bytes) {
+                std::lock_guard<std::mutex> lock(g_download_mutex);
+                auto found = g_downloads.find(id);
+                if (found != g_downloads.end()) found->second.received = bytes;
+            };
+            bool ok = false;
+            try { ok = download_to_temp(url, temp, &size, &error, progress); }
+            catch (...) { error = "Download failed while processing the image"; unlink((g_image_root + "/" + temp).c_str()); }
+            std::lock_guard<std::mutex> lock(g_download_mutex);
+            auto found = g_downloads.find(id);
+            if (found == g_downloads.end()) {
+                if (ok) unlink((g_image_root + "/" + temp).c_str());
+                return;
+            }
+            found->second.received = ok ? size : found->second.received;
+            found->second.size = size;
+            found->second.status = ok ? "ready" : "failed";
+            found->second.error = ok ? "" : (error.empty() ? "Could not download the image" : error);
+        }).detach();
+    } catch (...) {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        g_downloads.erase(job.id);
+        unlink((g_image_root + "/" + job.temp_name).c_str());
+        reply_error(c, 500, "Could not start the image download");
+        return true;
+    }
+
+    cJSON *body = cJSON_CreateObject();
+    cJSON *entry = cJSON_CreateObject();
+    add_string(entry, "id", job.id);
+    add_string(entry, "status", "downloading");
+    cJSON_AddNumberToObject(entry, "received", 0);
+    cJSON_AddItemToObject(body, "job", entry);
+    reply_json(c, 202, print_json(body));
+    return true;
+}
+
+static bool route_download_status(struct mg_connection *c, const std::string &id) {
+    if (!valid_upload_id(id)) { reply_error(c, 404, "Download job not found"); return true; }
+    expire_download_jobs();
+    DownloadJob job;
+    bool should_finalize = false;
+    {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        auto found = g_downloads.find(id);
+        if (found == g_downloads.end()) { reply_error(c, 404, "Download job not found or expired"); return true; }
+        job = found->second;
+        if (job.status == "ready" && !found->second.finalizing) {
+            found->second.finalizing = true;
+            should_finalize = true;
+        }
+    }
+    if (should_finalize) {
+        job.filename = new_filename(job.filename);
+        if (!commit_temp_file(job.temp_name, job.filename)) {
+            std::lock_guard<std::mutex> lock(g_download_mutex);
+            auto found = g_downloads.find(id);
+            if (found != g_downloads.end()) {
+                found->second.status = "failed";
+                found->second.finalizing = false;
+                found->second.error = "Could not finalize the downloaded image";
+            }
+        } else {
+            BootImage image;
+            image.name = job.name;
+            image.filename = job.filename;
+            image.source = "url";
+            image.source_url = job.source_url;
+            image.size = job.size;
+            std::string error;
+            BootImage registered;
+            bool ok = register_image(image, &registered, &error);
+            if (!ok) unlink((g_image_root + "/" + job.filename).c_str());
+            std::lock_guard<std::mutex> lock(g_download_mutex);
+            auto found = g_downloads.find(id);
+            if (found != g_downloads.end()) {
+                found->second.finalizing = false;
+                found->second.status = ok ? "completed" : "failed";
+                found->second.error = ok ? "" : error;
+                found->second.filename = job.filename;
+                found->second.image_id = ok ? registered.id : "";
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_download_mutex);
+            auto found = g_downloads.find(id);
+            if (found != g_downloads.end()) job = found->second;
+        }
+    }
+
+    cJSON *body = cJSON_CreateObject();
+    cJSON *entry = cJSON_CreateObject();
+    add_string(entry, "id", job.id);
+    add_string(entry, "status", job.status == "ready" ? "downloading" : job.status.c_str());
+    cJSON_AddNumberToObject(entry, "received", static_cast<double>(job.received));
+    if (job.size > 0) cJSON_AddNumberToObject(entry, "size", static_cast<double>(job.size));
+    if (!job.error.empty()) add_string(entry, "error", job.error);
+    if (job.status == "completed") {
+        const BootImage *image = find_image(job.image_id);
+        if (image) cJSON_AddItemToObject(entry, "image", image_to_json(*image));
+        else cJSON_AddNullToObject(entry, "image");
+    }
+    cJSON_AddItemToObject(body, "job", entry);
+    reply_json(c, 200, print_json(body));
+    return true;
+}
+
+static bool route_import(struct mg_connection *c, struct mg_http_message *hm) {
+    if (hm->body.len == 0 || hm->body.len > 65536) { reply_error(c, 400, "A small JSON import request is required"); return true; }
+    cJSON *body = cJSON_ParseWithLength(hm->body.buf, hm->body.len);
+    if (!body || !cJSON_IsObject(body)) { cJSON_Delete(body); reply_error(c, 400, "Invalid JSON request"); return true; }
+    std::string source = json_string(body, "source");
+    std::string name = json_string(body, "name");
+    std::string url = json_string(body, "url");
+    std::string filename = json_string(body, "filename");
+    std::string target = json_string(body, "target");
+    cJSON_Delete(body);
+    if (!valid_display_name(name)) { reply_error(c, 400, "Image name is invalid or too long"); return true; }
+
+    BootImage image;
+    image.name = name;
+    image.source = source;
+    if (source == "url") {
+        if (!valid_http_url(url)) { reply_error(c, 400, "URL must use http or https and must not contain credentials or control characters"); return true; }
+        return start_download_import(c, url, name);
+    } else if (source == "local") {
+        if (!safe_basename(filename)) { reply_error(c, 400, "Local filename must be a plain filename inside the configured image storage root"); return true; }
+        if (!read_local_regular_file(filename, &image.size)) { reply_error(c, 404, "Local image is missing, empty, not a regular file, or exceeds the size limit"); return true; }
+        image.filename = filename;
+    } else if (source == "iscsi") {
+        if (!valid_iscsi_target(target)) { reply_error(c, 400, "iSCSI target must be an iPXE iscsi: URI using safe URI characters"); return true; }
+        image.iscsi_target = target;
+    } else {
+        reply_error(c, 400, "source must be url, local, or iscsi");
+        return true;
+    }
+    add_image(image, c);
+    return true;
+}
+
+static std::string current_image_json() {
+    cJSON *obj = cJSON_CreateObject();
+    const BootImage *image = find_image(g_selected_id);
+    if (image) cJSON_AddItemToObject(obj, "image", image_to_json(*image));
+    else cJSON_AddNullToObject(obj, "image");
+    return print_json(obj);
+}
+
+static bool route_list(struct mg_connection *c) {
+    cJSON *body = cJSON_CreateObject();
+    cJSON *images = cJSON_CreateArray();
+    cJSON_AddItemToObject(body, "images", images);
+    for (const auto &image : g_images) cJSON_AddItemToArray(images, image_to_json(image));
+
+    cJSON *local_files = cJSON_CreateArray();
+    cJSON_AddItemToObject(body, "localFiles", local_files);
+    std::set<std::string> registered;
+    for (const auto &image : g_images) if (image.source != "iscsi") registered.insert(image.filename);
+    DIR *dir = opendir(g_image_root.c_str());
+    if (dir) {
+        struct dirent *entry = nullptr;
+        while ((entry = readdir(dir)) != nullptr) {
+            std::string filename(entry->d_name);
+            if (!safe_basename(filename) || registered.count(filename)) continue;
+            uint64_t size = 0;
+            if (!file_size(filename, &size) || size == 0 || size > g_max_image_bytes) continue;
+            cJSON *item = cJSON_CreateObject();
+            add_string(item, "filename", filename);
+            cJSON_AddNumberToObject(item, "size", static_cast<double>(size));
+            cJSON_AddItemToArray(local_files, item);
+        }
+        closedir(dir);
+    }
+    cJSON_AddNumberToObject(body, "maxImageBytes", static_cast<double>(g_max_image_bytes));
+    reply_json(c, 200, print_json(body));
+    return true;
+}
+
+static bool route_select(struct mg_connection *c, struct mg_http_message *hm) {
+    if (hm->body.len == 0 || hm->body.len > 65536) { reply_error(c, 400, "A JSON image id is required"); return true; }
+    cJSON *body = cJSON_ParseWithLength(hm->body.buf, hm->body.len);
+    std::string id = body ? json_string(body, "id") : "";
+    cJSON_Delete(body);
+    const BootImage *image = find_image(id);
+    if (!image || !image_available(*image)) { reply_error(c, 404, "Image was not found or is unavailable"); return true; }
+    std::string previous = g_selected_id;
+    g_selected_id = id;
+    if (!write_menu() || !persist_catalog()) {
+        g_selected_id = previous;
+        write_menu();
+        persist_catalog();
+        reply_error(c, 500, "Could not update the current boot target");
+        return true;
+    }
+    cJSON *response = cJSON_CreateObject();
+    cJSON_AddStringToObject(response, "status", "ok");
+    cJSON_AddItemToObject(response, "current", image_to_json(*image));
+    reply_json(c, 200, print_json(response));
+    return true;
+}
+
+static bool route_netboot(struct mg_connection *c) {
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddBoolToObject(body, "enabled", g_enabled);
+    add_string(body, "status", g_enabled ? "enabled" : "disabled");
+    add_string(body, "host", g_http_host);
+    add_string(body, "menuUrl", "http://" + g_http_host + "/boot/menu.ipxe");
+    add_string(body, "imageRoot", g_image_root);
+    cJSON_AddNumberToObject(body, "imageCount", static_cast<double>(g_images.size()));
+    cJSON *current = nullptr;
+    const BootImage *image = find_image(g_selected_id);
+    if (image) current = image_to_json(*image);
+    else current = cJSON_CreateNull();
+    cJSON_AddItemToObject(body, "current", current);
+    reply_json(c, 200, print_json(body));
+    return true;
+}
+
+static bool method_is(struct mg_http_message *hm, const char *method) {
+    return mg_strcmp(hm->method, mg_str(method)) == 0;
+}
+
+static std::string uri_string(struct mg_http_message *hm) {
+    return std::string(hm->uri.buf ? hm->uri.buf : "", hm->uri.len);
+}
+
+static bool starts_with(const std::string &value, const std::string &prefix) {
+    return value.size() >= prefix.size() && value.compare(0, prefix.size(), prefix) == 0;
+}
+
+static bool serve_image(struct mg_connection *c, struct mg_http_message *hm, const std::string &uri) {
+    if (!method_is(hm, "GET") && !method_is(hm, "HEAD")) { reply_error(c, 405, "Only GET and HEAD are supported for image files"); return true; }
+    constexpr const char *prefix = "/boot-images/";
+    std::string encoded = uri.substr(std::strlen(prefix));
+    char decoded[512];
+    int decoded_len = mg_url_decode(encoded.data(), encoded.size(), decoded, sizeof(decoded), 0);
+    if (decoded_len <= 0 || decoded_len >= static_cast<int>(sizeof(decoded))) { reply_error(c, 404, "Image not found"); return true; }
+    std::string filename(decoded, static_cast<size_t>(decoded_len));
+    if (!safe_basename(filename)) { reply_error(c, 404, "Image not found"); return true; }
+    uint64_t size = 0;
+    if (!file_size(filename, &size)) { reply_error(c, 404, "Image not found"); return true; }
+    std::string path = g_image_root + "/" + filename;
+    struct mg_http_serve_opts opts{};
+    opts.mime_types = "iso=application/octet-stream,img=application/octet-stream,raw=application/octet-stream,bin=application/octet-stream,efi=application/octet-stream";
+    opts.extra_headers = "Accept-Ranges: bytes\r\nCache-Control: no-store\r\n";
+    mg_http_serve_file(c, hm, path.c_str(), &opts);
+    return true;
+}
+
+static bool valid_config_host(const std::string &host) {
+    if (host.empty() || host.size() > 255 || host.find_first_of("/\\ \t\r\n") != std::string::npos) return false;
+    for (unsigned char ch : host) if (!(std::isalnum(ch) || ch == '.' || ch == ':' || ch == '-' || ch == '[' || ch == ']')) return false;
+    return true;
+}
+
+}  // namespace
+
+bool netboot_init() {
+    g_image_root = env_or("NETBOOT_IMAGE_ROOT", "netboot/images");
+    g_http_host = env_or("NETBOOT_HTTP_HOST", "192.168.66.1:8000");
+    g_menu_path = env_or("NETBOOT_MENU_PATH", "netboot/http/boot/menu.ipxe");
+    g_max_image_bytes = 8ULL * 1024 * 1024 * 1024;
+    parse_unsigned_env("NETBOOT_MAX_IMAGE_BYTES", &g_max_image_bytes);
+    g_enabled = parse_bool_env("NETBOOT_ENABLED", parse_bool_env("ENABLE", false));
+    if (!valid_config_host(g_http_host)) {
+        std::fprintf(stderr, "Netboot: invalid NETBOOT_HTTP_HOST; using 192.168.66.1:8000\n");
+        g_http_host = "192.168.66.1:8000";
+    }
+    std::error_code ec;
+    fs::create_directories(g_image_root, ec);
+    if (ec) {
+        std::fprintf(stderr, "Netboot: could not create image root %s: %s\n", g_image_root.c_str(), ec.message().c_str());
+        return false;
+    }
+    g_image_root = fs::canonical(g_image_root, ec).string();
+    if (ec || g_image_root.empty()) return false;
+    cleanup_stale_temp_files();
+    g_menu_path = fs::absolute(g_menu_path, ec).string();
+    if (ec) return false;
+    fs::path menu_parent = fs::path(g_menu_path).parent_path();
+    if (!menu_parent.empty()) fs::create_directories(menu_parent, ec);
+    if (ec) {
+        std::fprintf(stderr, "Netboot: could not create menu directory: %s\n", ec.message().c_str());
+        return false;
+    }
+    g_catalog_path = g_image_root + "/.boot-catalog.json";
+    read_catalog();
+    if (!persist_catalog()) std::fprintf(stderr, "Netboot: warning: could not persist initial catalog\n");
+    if (!write_menu()) std::fprintf(stderr, "Netboot: warning: could not generate iPXE menu\n");
+    g_initialized = true;
+    std::printf("Netboot catalog ready: %s (%zu images)\n", g_image_root.c_str(), g_images.size());
+    return true;
+}
+
+bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
+    if (!g_initialized) netboot_init();
+    std::string uri = uri_string(hm);
+    if (uri == "/api/boot-images") {
+        if (method_is(hm, "GET")) return route_list(c);
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
+    if (uri == "/api/boot-images/import") {
+        if (method_is(hm, "POST")) return route_import(c, hm);
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
+    if (starts_with(uri, "/api/boot-images/import/")) {
+        if (method_is(hm, "GET")) return route_download_status(c, uri.substr(std::strlen("/api/boot-images/import/")));
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
+    if (uri == "/api/boot-images/upload/start") {
+        if (method_is(hm, "POST")) return upload_start(c, hm);
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
+    if (uri == "/api/boot-images/upload/chunk") {
+        if (method_is(hm, "POST")) return upload_chunk(c, hm);
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
+    if (uri == "/api/boot-images/upload/complete") {
+        if (method_is(hm, "POST")) return upload_complete(c, hm);
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
+    if (starts_with(uri, "/api/boot-images/") && method_is(hm, "DELETE")) {
+        std::string id = uri.substr(std::strlen("/api/boot-images/"));
+        const BootImage *found = find_image(id);
+        if (!found) { reply_error(c, 404, "Image not found"); return true; }
+        BootImage removed = *found;
+        size_t index = static_cast<size_t>(found - g_images.data());
+        g_images.erase(g_images.begin() + static_cast<std::ptrdiff_t>(index));
+        std::string previous = g_selected_id;
+        if (g_selected_id == id) g_selected_id.clear();
+        if (!persist_catalog() || !write_menu()) {
+            g_images.insert(g_images.begin() + static_cast<std::ptrdiff_t>(index), removed);
+            g_selected_id = previous;
+            persist_catalog(); write_menu();
+            reply_error(c, 500, "Could not update the image catalog");
+            return true;
+        }
+        if ((removed.source == "upload" || removed.source == "url") && !removed.filename.empty()) unlink((g_image_root + "/" + removed.filename).c_str());
+        mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\"}");
+        return true;
+    }
+    if (uri == "/api/boot/select") {
+        if (method_is(hm, "POST")) return route_select(c, hm);
+        reply_error(c, 405, "Method not allowed");
+        return true;
+    }
+    if (uri == "/api/boot/current") {
+        if (!method_is(hm, "GET")) { reply_error(c, 405, "Method not allowed"); return true; }
+        reply_json(c, 200, current_image_json());
+        return true;
+    }
+    if (uri == "/api/netboot") {
+        if (!method_is(hm, "GET")) { reply_error(c, 405, "Method not allowed"); return true; }
+        return route_netboot(c);
+    }
+    if (uri == "/boot/menu.ipxe") {
+        if (!method_is(hm, "GET") && !method_is(hm, "HEAD")) { reply_error(c, 405, "Method not allowed"); return true; }
+        struct mg_http_serve_opts opts{};
+        opts.mime_types = "ipxe=text/plain";
+        opts.extra_headers = "Cache-Control: no-store\r\n";
+        mg_http_serve_file(c, hm, g_menu_path.c_str(), &opts);
+        return true;
+    }
+    if (starts_with(uri, "/boot-images/")) return serve_image(c, hm, uri);
+    return false;
+}
+
+bool netboot_handle_http_headers(struct mg_connection *c, struct mg_http_message *hm) {
+    std::string uri = uri_string(hm);
+    if (!starts_with(uri, "/api/boot-images") && uri != "/api/boot/select") return false;
+
+    uint64_t limit = uri == "/api/boot-images/upload/chunk" ? kUploadChunkBytes : 65536;
+    struct mg_str *transfer_encoding = mg_http_get_header(hm, "Transfer-Encoding");
+    if (transfer_encoding && mg_strcasecmp(*transfer_encoding, mg_str("chunked")) == 0) {
+        mg_http_reply(c, 413, "Connection: close\r\nContent-Type: application/json\r\n", "{\"error\":\"Chunked request bodies are not accepted for netboot APIs\"}");
+        c->recv.len = 0;
+        c->is_draining = 1;
+        return true;
+    }
+    struct mg_str *content_length = mg_http_get_header(hm, "Content-Length");
+    if (content_length) {
+        std::string raw(content_length->buf, content_length->len);
+        bool digits = !raw.empty() && std::all_of(raw.begin(), raw.end(), [](unsigned char ch) { return std::isdigit(ch); });
+        char *end = nullptr;
+        errno = 0;
+        unsigned long long length = std::strtoull(raw.c_str(), &end, 10);
+        if (!digits || errno || end == raw.c_str() || *end != '\0' || length > limit) {
+            mg_http_reply(c, 413, "Connection: close\r\nContent-Type: application/json\r\n", "{\"error\":\"Netboot request body exceeds its limit\"}");
+            c->recv.len = 0;
+            c->is_draining = 1;
+            return true;
+        }
+    }
+    return false;
+}

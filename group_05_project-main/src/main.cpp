@@ -1,5 +1,6 @@
 #include "vendor/mongoose.h"
 #include "kvm_server.hpp" 
+#include "netboot.hpp"
 
 #define MG_IO_SIZE 262144  // 256KB
 #define MG_MAX_RECV_SIZE (10ULL * 1024 * 1024 * 1024) 
@@ -207,9 +208,14 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         kvm_on_close(c);
         return;
     }
+    if (ev == MG_EV_HTTP_HDRS) {
+        struct mg_http_message *hm = (struct mg_http_message *) ev_data;
+        if (netboot_handle_http_headers(c, hm)) return;
+    }
     if (ev == MG_EV_HTTP_MSG) {
         struct mg_http_message *hm = (struct mg_http_message *) ev_data;
         if (kvm_try_handle_http(c, hm)) return;
+        if (netboot_try_handle_http(c, hm)) return;
 
         struct mg_http_serve_opts opts = {.root_dir = s_root_dir};
 
@@ -371,6 +377,10 @@ int main(int argc, char *argv[]) {
 
     struct mg_mgr mgr;
     mg_mgr_init(&mgr);
+    if (!netboot_init()) {
+        std::cerr << "Failed to initialize the netboot image catalog" << std::endl;
+        return 1;
+    }
     kvm_startup(); 
 
     // Use the dynamic http_addr

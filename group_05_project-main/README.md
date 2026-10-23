@@ -223,6 +223,24 @@ sudo ./install.sh
 
 ## Usage
 
+### Network boot (PXE/iPXE)
+
+Network boot uses a separate Ethernet interface on the Pi and a dedicated target network or isolated switch/VLAN. It is disabled until an operator chooses that interface. The target firmware must be configured to boot from its NIC; choosing an image in the web UI changes the next iPXE boot and does not change firmware boot order.
+
+1. Connect the Pi's second NIC, the target server's boot NIC, and (if using a LAN drive) the iSCSI storage server to the same isolated switch/VLAN. Keep this network separate from the Pi's management uplink.
+2. Run `sudo ./install.sh`. It installs `dnsmasq-base` and iPXE binaries, prepares storage, and installs `kvm-netboot.service`. This service runs its own `dnsmasq` instance bound to the selected boot NIC.
+3. Edit `/etc/pikvm/netboot.conf`: set `IFACE`, `ADDR`, `NETMASK`, `DHCP_RANGE`, and `NETBOOT_HTTP_HOST` for that isolated network, then set `ENABLE=1`. The example uses `eth1` and `192.168.66.1/24`. Do not point `IFACE` at the Pi's management/default-route interface.
+4. Run `sudo systemctl enable --now kvm-netboot` and `sudo systemctl restart kvm-web`. Check `systemctl status kvm-netboot` and `curl http://192.168.66.1:8000/boot/menu.ipxe` from the boot network.
+5. In the web interface, add a source and choose **Boot this next**. PXE boot or reboot the target from the boot NIC.
+
+The Network Boot section accepts an uploaded disk image, an HTTP(S) image link (downloaded to Pi storage), a disk image already in `/var/lib/kvm/images`, or an iSCSI target URI for a drive reachable on the boot LAN. The iSCSI URI has the iPXE form `iscsi:<host>:::<lun>:<iqn>`, for example `iscsi:192.168.66.20:::1:iqn.2026-10.example:bootdisk`. An SMB/NFS share cannot be passed directly to firmware as a SAN disk; export that drive as iSCSI or use a bootable HTTP disk image. Uploaded and cached files are served by the Pi at `/boot-images/`, so the target does not need access to the public internet.
+
+`sanboot` expects bootable disk/ISO content and the target firmware must support the image's boot mode. In particular, an arbitrary `.img` or `.iso` is not automatically a working UEFI boot image. Secure Boot may require a signed iPXE chainloader. The boot interface serves DHCP addresses without a default router or DNS server; external iSCSI storage must be reachable on the boot network.
+
+The iPXE script and image-serving conventions follow the [iPXE SAN boot command](https://ipxe.org/cmd/sanboot) and [iPXE chainloading guide](https://ipxe.org/howto/chainloading). Avoid attaching the boot interface to a general production LAN unless its DHCP plan is coordinated with that network's administrator.
+
+For a host-side API check after `make`, run `python3 -m unittest discover -s tests -v`. This verifies all four source registrations, image upload/download, HTTP Range delivery, menu selection, and catalog persistence. It does not replace a PXE boot test on the target hardware.
+
 ### Web Interface
 Once the installation is complete, you can access the KVM interface via a web browser.
 1. Identify the IP address of your Raspberry Pi.

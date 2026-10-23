@@ -10,10 +10,16 @@ if ! command -v make &> /dev/null; then
     sudo apt-get update && sudo apt-get install -y build-essential
 fi
 
+if ! command -v dnsmasq &> /dev/null || ! test -r /usr/lib/ipxe/undionly.kpxe || ! command -v curl &> /dev/null; then
+    echo "Installing netboot dependencies..."
+    sudo apt-get update
+    sudo apt-get install -y dnsmasq-base ipxe curl
+fi
+
 # 1. Stop existing services 
 # (Critical: prevents "Text file busy" errors if binaries are currently running)
 echo "Stopping services for update..."
-sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd 2>/dev/null || true
+sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot 2>/dev/null || true
 
 # 2. Compile the project
 echo "Building project..."
@@ -34,6 +40,14 @@ sudo ln -sfn "$(pwd)" /opt/pikvm
 # This allows the frontend to download the CSV config
 echo "Linking configuration..."
 ln -sf ../config/hid_mappings.csv web/hid_mappings.csv
+sudo install -d -m 0700 /etc/pikvm
+if ! sudo test -f /etc/pikvm/netboot.conf; then
+    sudo install -m 0600 config/netboot.conf /etc/pikvm/netboot.conf
+fi
+sudo chown root:root /etc/pikvm/netboot.conf
+sudo chmod 0600 /etc/pikvm/netboot.conf
+sudo install -d -m 0755 /var/lib/kvm/images /var/lib/kvm/http/boot /var/lib/kvm/tftp
+sudo chmod +x scripts/netboot_setup.sh
 
 # 5. Install Systemd Services
 echo "Installing systemd services..."
@@ -41,6 +55,7 @@ sudo cp system/kvm-stream.service /etc/systemd/system/
 sudo cp system/kvm-usb.service /etc/systemd/system/
 sudo cp system/kvm-web.service /etc/systemd/system/
 sudo cp system/kvm-nbd.service /etc/systemd/system/
+sudo cp system/kvm-netboot.service /etc/systemd/system/
 
 # 6. Reload Daemon and Start Services
 echo "Starting services..."
@@ -51,6 +66,11 @@ sudo systemctl enable kvm-stream && sudo systemctl restart kvm-stream
 sudo systemctl enable kvm-usb && sudo systemctl restart kvm-usb
 sudo systemctl enable kvm-web && sudo systemctl restart kvm-web
 sudo systemctl enable kvm-nbd && sudo systemctl restart kvm-nbd
+if sudo grep -Eq '^ENABLE=1$' /etc/pikvm/netboot.conf; then
+    sudo systemctl enable kvm-netboot && sudo systemctl restart kvm-netboot
+else
+    sudo systemctl disable --now kvm-netboot 2>/dev/null || true
+fi
 
 # 7. Final output
 IP=$(hostname -I | awk '{print $1}')

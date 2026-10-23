@@ -1,0 +1,14 @@
+[Unit]
+Description=Dedicated-link PXE and iPXE service for PiKVM
+After=network.target kvm-web.service
+Wants=kvm-web.service
+ConditionPathExists=/etc/pikvm/netboot.conf
+
+[Service]
+Type=simple
+ExecStart=/opt/pikvm/scripts/netboot_setup.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

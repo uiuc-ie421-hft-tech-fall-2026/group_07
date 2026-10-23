@@ -18,7 +18,8 @@ SRC_DIR    := src
 
 # Source files
 SRCS_CPP := $(SRC_DIR)/main.cpp \
-			$(SRC_DIR)/kvm_server.cpp
+			$(SRC_DIR)/kvm_server.cpp \
+			$(SRC_DIR)/netboot.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c

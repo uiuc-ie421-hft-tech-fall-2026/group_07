@@ -1,3 +1,5 @@
 build/
 uploads/
 web/hid_mappings.csv
+__pycache__/
+*.pyc
