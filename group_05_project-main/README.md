@@ -239,7 +239,7 @@ The Network Boot section accepts an uploaded disk image, an HTTP(S) image link (
 
 The iPXE script and image-serving conventions follow the [iPXE SAN boot command](https://ipxe.org/cmd/sanboot) and [iPXE chainloading guide](https://ipxe.org/howto/chainloading). Avoid attaching the boot interface to a general production LAN unless its DHCP plan is coordinated with that network's administrator.
 
-For a host-side API check after `make`, run `python3 -m unittest discover -s tests -v`. This verifies all four source registrations, image upload/download, HTTP Range delivery, menu selection, and catalog persistence. It does not replace a PXE boot test on the target hardware.
+For host-side API integration tests after `make`, run `python3 -m unittest discover -s tests -v`. The suite verifies all four image sources, upload ordering and limits, failed imports, unsafe input rejection, HTTP Range delivery, deletion behavior, menu selection, and catalog persistence. It does not replace a PXE boot test on the target hardware.
 
 ### Web Interface
 Once the installation is complete, you can access the KVM interface via a web browser.
