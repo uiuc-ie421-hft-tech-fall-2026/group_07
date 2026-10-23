@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-config=/etc/pikvm/netboot.conf
+config=${NETBOOT_CONFIG_FILE:-/etc/pikvm/netboot.conf}
+run_dir=${NETBOOT_RUN_DIR:-/run/kvm-netboot}
 if [[ ! -r "$config" ]]; then
   echo "Missing $config" >&2
   exit 1
@@ -21,7 +22,11 @@ done
 # Do not bind DHCP to the Pi's management/uplink interface.
 [[ "${IFACE:-}" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo "Invalid IFACE" >&2; exit 1; }
 ip link show dev "$IFACE" >/dev/null || { echo "Boot interface $IFACE does not exist" >&2; exit 1; }
-if ip -4 route show default dev "$IFACE" | grep -q '^default'; then
+if ! default_routes=$(ip -4 route show default dev "$IFACE"); then
+  echo "Failed to query default routes for $IFACE" >&2
+  exit 1
+fi
+if grep -q '^default' <<< "$default_routes"; then
   echo "Refusing to serve DHCP on default-route interface $IFACE" >&2
   exit 1
 fi
@@ -36,7 +41,7 @@ if ! ip -o -4 addr show dev "$IFACE" | grep -Fq " $ADDR "; then
   ip -4 addr add "$ADDR" dev "$IFACE"
 fi
 
-install -d -m 0755 "$TFTP_ROOT" /run/kvm-netboot
+install -d -m 0755 "$TFTP_ROOT" "$run_dir"
 copy_ipxe() {
   local filename="$1" candidate
   for candidate in "/usr/lib/ipxe/$filename" "/usr/share/ipxe/$filename" "/usr/lib/ipxe/boot/$filename"; do
@@ -51,7 +56,7 @@ copy_ipxe() {
 copy_ipxe undionly.kpxe
 copy_ipxe ipxe.efi
 
-cat > /run/kvm-netboot/dnsmasq.conf <<EOF
+cat > "$run_dir/dnsmasq.conf" <<EOF
 port=0
 interface=$IFACE
 bind-dynamic
@@ -70,5 +75,5 @@ dhcp-boot=tag:ipxe,http://$NETBOOT_HTTP_HOST/boot/menu.ipxe
 log-dhcp
 EOF
 
-dnsmasq --test --conf-file=/run/kvm-netboot/dnsmasq.conf
-exec dnsmasq --no-daemon --conf-file=/run/kvm-netboot/dnsmasq.conf
+dnsmasq --test --conf-file="$run_dir/dnsmasq.conf"
+exec dnsmasq --no-daemon --conf-file="$run_dir/dnsmasq.conf"

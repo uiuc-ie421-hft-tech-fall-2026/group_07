@@ -1,4 +1,5 @@
 #include "vendor/mongoose.h"
+#include "vendor/cJSON.h"
 #include "kvm_server.hpp" 
 #include "netboot.hpp"
 
@@ -33,6 +34,42 @@ static const char *s_upload_dir = "uploads";
 static const char *s_config_file = "config/gpio_pinout.conf"; 
 
 static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file";
+
+// HTTP upload and mount requests only accept plain upload basenames. Keep
+// set_usb_image's /dev handling intact for the internal NBD path.
+static bool is_safe_upload_filename(const std::string& filename) {
+    if (filename.empty() || filename.size() > 180 || filename == "." || filename == "..") return false;
+    for (unsigned char ch : filename) {
+        const bool alphanumeric = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                  (ch >= '0' && ch <= '9');
+        if (!alphanumeric && ch != ' ' && ch != '.' && ch != '_' && ch != '-' &&
+            ch != '(' && ch != ')' && ch != '"') return false;
+    }
+    return true;
+}
+
+static std::string serialize_json(cJSON *value) {
+    if (value == NULL) return "{}";
+    char *serialized = cJSON_PrintUnformatted(value);
+    cJSON_Delete(value);
+    if (serialized == NULL) return "{}";
+    std::string result(serialized);
+    std::free(serialized);
+    return result;
+}
+
+static void reply_json(struct mg_connection *c, int status, cJSON *value) {
+    std::string body = serialize_json(value);
+    mg_http_reply(c, status, "Content-Type: application/json\r\n", "%s\n", body.c_str());
+}
+
+static cJSON *filename_response(const char *status, const char *field, const std::string& filename) {
+    cJSON *body = cJSON_CreateObject();
+    if (body == NULL) return NULL;
+    cJSON_AddStringToObject(body, "status", status);
+    cJSON_AddStringToObject(body, field, filename.c_str());
+    return body;
+}
 
 // Global HID file descriptors
 int g_kybd_fd = -1;
@@ -161,21 +198,18 @@ bool set_usb_image(const std::string& filename) {
 
 // --- Helper: List files ---
 std::string get_file_list_json() {
-    std::string json = "[";
+    cJSON *files = cJSON_CreateArray();
+    if (files == NULL) return "[]";
     DIR *dir;
     struct dirent *ent;
-    bool first = true;
     if ((dir = opendir(s_upload_dir)) != NULL) {
         while ((ent = readdir(dir)) != NULL) {
             if (ent->d_name[0] == '.') continue;
-            if (!first) json += ",";
-            json += "\"" + std::string(ent->d_name) + "\"";
-            first = false;
+            cJSON_AddItemToArray(files, cJSON_CreateString(ent->d_name));
         }
         closedir(dir);
     }
-    json += "]";
-    return json;
+    return serialize_json(files);
 }
 
 // --- HID Helper Functions ---
@@ -227,10 +261,15 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             size_t pos = 0;
             while ((pos = mg_http_next_multipart(hm->body, pos, &part)) > 0) {
                 if (part.name.len > 0) {
-                    std::string filename = "upload.img";
-                    if (part.filename.len > 0) filename = std::string(part.filename.buf, part.filename.len);
+                    std::string filename;
+                    if (part.filename.len > 0) filename.assign(part.filename.buf, part.filename.len);
                     if (!filename.empty() && filename.front() == '"') filename.erase(0, 1);
                     if (!filename.empty() && filename.back() == '"') filename.pop_back();
+
+                    if (!is_safe_upload_filename(filename)) {
+                        mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                        return;
+                    }
                     
                     std::string filepath = std::string(s_upload_dir) + "/" + filename;
                     std::cout << "Receiving upload: " << filepath << " (" << part.body.len << " bytes)" << std::endl;
@@ -242,8 +281,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                         outfile.write(part.body.buf, part.body.len);
                         outfile.close();
                         delete[] buffer;
-                        mg_http_reply(c, 200, "Content-Type: application/json\r\n", 
-                                    "{\"status\":\"ok\", \"filename\":\"%s\", \"size\":%zu}\n", filename.c_str(), part.body.len);
+                        cJSON *response = filename_response("ok", "filename", filename);
+                        if (response != NULL) {
+                            cJSON_AddNumberToObject(response, "size", static_cast<double>(part.body.len));
+                            reply_json(c, 200, response);
+                        } else {
+                            mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                        }
                     } else {
                         mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
                     }
@@ -255,9 +299,17 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         else if (mg_match(hm->uri, mg_str("/api/mount_file"), NULL)) {
             struct mg_str json = hm->body;
             char *fname = mg_json_get_str(json, "$.filename");
-            std::string filename = (fname == NULL) ? "" : fname;
+            if (fname == NULL) {
+                mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                return;
+            }
+            std::string filename = fname;
             if (fname) mg_free(fname);
-            if (set_usb_image(filename)) mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"mounted\":\"%s\"}\n", filename.c_str());
+            if (!filename.empty() && !is_safe_upload_filename(filename)) {
+                mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                return;
+            }
+            if (set_usb_image(filename)) reply_json(c, 200, filename_response("ok", "mounted", filename));
             else mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {
@@ -265,11 +317,11 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             char *fname = mg_json_get_str(json, "$.filename");
             std::string filename = (fname == NULL) ? "" : fname;
             if (fname) mg_free(fname);
-            if (filename.empty() || filename.find("..") != std::string::npos || filename.find("/") != std::string::npos) {
+            if (!is_safe_upload_filename(filename)) {
                  mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
             } else {
                 std::string full_path = std::string(s_upload_dir) + "/" + filename;
-                if (remove(full_path.c_str()) == 0) mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"deleted\":\"%s\"}\n", filename.c_str());
+                if (remove(full_path.c_str()) == 0) reply_json(c, 200, filename_response("ok", "deleted", filename));
                 else mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
             }
         }

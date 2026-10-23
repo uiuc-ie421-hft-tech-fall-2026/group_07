@@ -1,0 +1,148 @@
+"""Run the real setup script with temporary paths and fake network commands."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from server_fixture import PROJECT
+
+
+class NetbootSetupTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="kvm-shell-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.tftp = self.root / "tftp"
+        self.tftp.mkdir()
+        for image in ("undionly.kpxe", "ipxe.efi"):
+            (self.tftp / image).write_text("test bootloader")
+        self.config = self.root / "netboot.conf"
+        self.log = self.root / "commands.log"
+        self.values = {
+            "ENABLE": "1", "IFACE": "boot0", "ADDR": "192.168.66.1/24",
+            "NETMASK": "255.255.255.0", "DHCP_RANGE": "192.168.66.50,192.168.66.100",
+            "NETBOOT_HTTP_HOST": "192.168.66.1:8000", "TFTP_ROOT": str(self.tftp),
+        }
+        self.env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+                    "NETBOOT_CONFIG_FILE": str(self.config), "NETBOOT_RUN_DIR": str(self.root / "run"),
+                    "KVM_SHELL_LOG": str(self.log), "KVM_FAKE_DEFAULT_ROUTE": "0",
+                    "KVM_FAKE_HAS_ADDR": "0", "KVM_FAKE_MISSING_LINK": "0",
+                    "KVM_FAKE_ROUTE_FAILURE": "0",
+                    "KVM_FAKE_DNSMASQ_FAILURE": "0"}
+        self.fake("ip", '''
+printf 'ip %s\\n' "$*" >> "$KVM_SHELL_LOG"
+case "$*" in
+  'link show dev boot0') [ "$KVM_FAKE_MISSING_LINK" = 0 ] ;;
+  '-4 route show default dev boot0')
+    if [ "$KVM_FAKE_ROUTE_FAILURE" = 1 ]; then exit 2; fi
+    if [ "$KVM_FAKE_DEFAULT_ROUTE" = 1 ]; then echo 'default via 192.168.66.254 dev boot0'; fi ;;
+  '-o -4 addr show dev boot0')
+    if [ "$KVM_FAKE_HAS_ADDR" = 1 ]; then echo '2: boot0 inet 192.168.66.1/24 scope global boot0'; fi ;;
+  'link set dev boot0 up'|'-4 addr add 192.168.66.1/24 dev boot0') : ;;
+  *) echo "Unexpected ip command: $*" >&2; exit 99 ;;
+esac
+''')
+        self.fake("dnsmasq", '''
+printf 'dnsmasq %s\\n' "$*" >> "$KVM_SHELL_LOG"
+if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
+''')
+
+    def fake(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/usr/bin/env bash\nset -eu\n" + body)
+        path.chmod(0o755)
+
+    def run_setup(self, **updates):
+        values = {**self.values, **updates}
+        self.config.write_text("\n".join(f"{key}='{value}'" for key, value in values.items()) + "\n")
+        return subprocess.run(["bash", str(PROJECT / "scripts/netboot_setup.sh")],
+                              env=self.env, text=True, capture_output=True, timeout=10)
+
+    def commands(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_disabled_service_does_not_touch_network(self):
+        result = self.run_setup(ENABLE="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("disabled", result.stdout)
+        self.assertEqual(self.commands(), [])
+        self.assertFalse((self.root / "run").exists())
+
+    def test_missing_config_fails_before_any_command(self):
+        result = subprocess.run(["bash", str(PROJECT / "scripts/netboot_setup.sh")],
+                                env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing", result.stderr)
+        self.assertEqual(self.commands(), [])
+
+    def test_default_route_interface_is_refused(self):
+        self.env["KVM_FAKE_DEFAULT_ROUTE"] = "1"
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("default-route interface", result.stderr)
+        self.assertFalse(any("link set" in command or "dnsmasq" in command for command in self.commands()))
+
+    def test_missing_interface_is_refused(self):
+        self.env["KVM_FAKE_MISSING_LINK"] = "1"
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not exist", result.stderr)
+        self.assertEqual(self.commands(), ["ip link show dev boot0"])
+
+    def test_route_query_failure_prevents_network_mutation(self):
+        self.env["KVM_FAKE_ROUTE_FAILURE"] = "1"
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Failed to query default routes", result.stderr)
+        self.assertFalse(any("link set" in command or "dnsmasq" in command for command in self.commands()))
+
+    def test_invalid_configuration_is_rejected_before_network_mutation(self):
+        for key, value in (("IFACE", "boot0;touch oops"), ("ADDR", "garbage"),
+                           ("NETMASK", "bad"), ("DHCP_RANGE", "bad"),
+                           ("NETBOOT_HTTP_HOST", "example.com:8000"),
+                           ("TFTP_ROOT", "relative/path"), ("TFTP_ROOT", "/tmp/../etc")):
+            with self.subTest(key=key, value=value):
+                self.log.unlink(missing_ok=True)
+                result = self.run_setup(**{key: value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid {key}", result.stderr)
+                self.assertFalse(any("link set" in command or "dnsmasq" in command for command in self.commands()))
+
+    def test_generates_isolated_dhcp_and_bios_uefi_chainload_configuration(self):
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (self.root / "run/dnsmasq.conf").read_text().splitlines()
+        required = ["port=0", "interface=boot0", "bind-dynamic", "dhcp-authoritative",
+                    "dhcp-range=192.168.66.50,192.168.66.100,255.255.255.0,12h",
+                    "dhcp-option=option:router", "dhcp-option=option:dns-server",
+                    "enable-tftp", f"tftp-root={self.tftp}", "dhcp-match=set:ipxe,175",
+                    "dhcp-match=set:efi64,option:client-arch,7",
+                    "dhcp-match=set:efi64,option:client-arch,9",
+                    "dhcp-boot=tag:!ipxe,tag:efi64,ipxe.efi",
+                    "dhcp-boot=tag:!ipxe,tag:!efi64,undionly.kpxe",
+                    "dhcp-boot=tag:ipxe,http://192.168.66.1:8000/boot/menu.ipxe"]
+        for line in required:
+            self.assertIn(line, lines)
+        commands = self.commands()
+        self.assertIn("ip -4 addr add 192.168.66.1/24 dev boot0", commands)
+        self.assertEqual(commands[-2:], [f"dnsmasq --test --conf-file={self.root}/run/dnsmasq.conf",
+                                         f"dnsmasq --no-daemon --conf-file={self.root}/run/dnsmasq.conf"])
+
+    def test_existing_address_is_not_added_twice(self):
+        self.env["KVM_FAKE_HAS_ADDR"] = "1"
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("addr add" in command for command in self.commands()))
+
+    def test_dnsmasq_validation_failure_prevents_launch(self):
+        self.env["KVM_FAKE_DNSMASQ_FAILURE"] = "1"
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertFalse(any("--no-daemon" in command for command in self.commands()))
+
+
+if __name__ == "__main__":
+    unittest.main()

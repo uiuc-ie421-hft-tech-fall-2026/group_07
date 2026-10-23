@@ -1,107 +1,32 @@
 """Host-side netboot API integration tests; run after `make` on Linux."""
 
-import functools
-import http.server
 import json
-import os
 import socket
-import subprocess
-import tempfile
-import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
-from pathlib import Path
 
-
-PROJECT = Path(__file__).resolve().parents[1]
-
-
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-class QuietFileHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *_args):
-        pass
+from server_fixture import ServerFixture
 
 
 class NetbootApiTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="pikvm-netboot-test-")
-        self.root = Path(self.temp.name)
-        self.images = self.root / "images"
-        self.images.mkdir()
-        self.work = self.root / "work"
-        self.work.mkdir()
+        self.server = ServerFixture()
+        self.addCleanup(self.server.stop)
+        self.server.start()
+        self.root = self.server.root
+        self.images = self.server.images
+        self.work = self.server.work
         self.local_bytes = b"local image contents" * 128
         (self.images / "local.img").write_bytes(self.local_bytes)
-        self.remote = self.root / "remote"
-        self.remote.mkdir()
+        self.remote = self.server.remote
         (self.remote / "remote.iso").write_bytes(b"remote image contents" * 128)
         (self.remote / "large.iso").write_bytes(b"x" * (1024 * 1024 + 1))
-
-        self.source_port = free_port()
-        handler = functools.partial(QuietFileHandler, directory=str(self.remote))
-        self.source_server = http.server.ThreadingHTTPServer(("127.0.0.1", self.source_port), handler)
-        self.source_thread = threading.Thread(target=self.source_server.serve_forever, daemon=True)
-        self.source_thread.start()
-
-        self.port = free_port()
-        self.base = f"http://127.0.0.1:{self.port}"
-        env = os.environ.copy()
-        env.update({
-            "PORT": str(self.port),
-            "ENABLE": "1",
-            "NETBOOT_IMAGE_ROOT": str(self.images),
-            "NETBOOT_MENU_PATH": str(self.root / "http" / "boot" / "menu.ipxe"),
-            "NETBOOT_HTTP_HOST": f"127.0.0.1:{self.port}",
-            "NETBOOT_MAX_IMAGE_BYTES": str(1024 * 1024),
-        })
-        self.env = env
-        self.proc = subprocess.Popen(
-            [str(PROJECT / "build" / "kvm-web")],
-            cwd=self.work,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        for _ in range(100):
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"kvm-web exited with {self.proc.returncode}")
-            try:
-                with urllib.request.urlopen(self.base + "/api/netboot", timeout=0.5) as response:
-                    if response.status == 200:
-                        break
-            except (urllib.error.URLError, TimeoutError):
-                time.sleep(0.1)
-        else:
-            raise RuntimeError("kvm-web did not become ready")
-
-    def tearDown(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait(timeout=5)
-        self.source_server.shutdown()
-        self.source_server.server_close()
-        self.temp.cleanup()
+        self.source_port = self.server.source_port
+        self.port = self.server.port
+        self.base = self.server.base
 
     def request(self, path, method="GET", data=None, headers=None):
-        if isinstance(data, dict):
-            data = json.dumps(data).encode()
-            headers = {**(headers or {}), "Content-Type": "application/json"}
-        req = urllib.request.Request(self.base + path, data=data, headers=headers or {}, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=5) as response:
-                return response.status, dict(response.headers), response.read()
-        except urllib.error.HTTPError as response:
-            return response.code, dict(response.headers), response.read()
+        return self.server.request(path, method, data, headers)
 
     def wait_for_job(self, job_id):
         deadline = time.monotonic() + 10
@@ -172,20 +97,8 @@ class NetbootApiTest(unittest.TestCase):
         self.assertEqual(sources, {"local", "upload", "iscsi", "url"})
 
         # The selected target and catalog must survive a web-service restart.
-        self.proc.terminate()
-        self.proc.wait(timeout=5)
-        self.proc = subprocess.Popen(
-            [str(PROJECT / "build" / "kvm-web")], cwd=self.work, env=self.env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        for _ in range(50):
-            try:
-                _, _, body = self.request("/api/boot/current")
-                break
-            except (urllib.error.URLError, TimeoutError):
-                time.sleep(0.1)
-        else:
-            self.fail("kvm-web did not restart")
+        self.server.restart()
+        _, _, body = self.request("/api/boot/current")
         self.assertEqual(json.loads(body)["image"]["id"], iscsi["id"])
         _, _, body = self.request("/api/boot-images")
         self.assertEqual(len(json.loads(body)["images"]), 4)
@@ -200,6 +113,7 @@ class NetbootApiTest(unittest.TestCase):
             ({"source": "url", "url": "file:///etc/passwd", "name": "File URL"}, 400),
             ({"source": "url", "url": "http://user:secret@example.com/disk.img", "name": "Credentials"}, 400),
             ({"source": "iscsi", "target": "iscsi:host:::1:iqn.name\ngoto shell", "name": "Injected script"}, 400),
+            ({"source": "iscsi", "target": "iscsi:host:::1:iqn.name", "name": "Bad\nname"}, 400),
         ]
         for payload, expected in invalid_imports:
             with self.subTest(payload=payload):
@@ -216,6 +130,222 @@ class NetbootApiTest(unittest.TestCase):
         self.assertIsNone(json.loads(body)["image"])
         _, _, menu = self.request("/boot/menu.ipxe")
         self.assertNotIn(b"sanboot", menu)
+
+    def test_netboot_status_and_api_method_contract(self):
+        status, _, body = self.request("/api/netboot")
+        self.assertEqual(status, 200)
+        netboot = json.loads(body)
+        self.assertTrue(netboot["enabled"])
+        self.assertEqual(netboot["status"], "enabled")
+        self.assertEqual(netboot["host"], f"127.0.0.1:{self.port}")
+        self.assertEqual(netboot["menuUrl"], f"{self.base}/boot/menu.ipxe")
+        self.assertEqual(netboot["imageCount"], 0)
+        self.assertIsNone(netboot["current"])
+
+        method_cases = [
+            ("/api/netboot", "POST"),
+            ("/api/boot-images", "POST"),
+            ("/api/boot-images/import", "GET"),
+            ("/api/boot-images/import", "DELETE"),
+            ("/api/boot-images/import/00000000000000000000000000000000", "POST"),
+            ("/api/boot-images/upload/start", "GET"),
+            ("/api/boot-images/upload/chunk?uploadId=00000000000000000000000000000000&offset=0", "GET"),
+            ("/api/boot-images/upload/complete", "GET"),
+            ("/api/boot/select", "GET"),
+            ("/api/boot/current", "POST"),
+        ]
+        for path, method in method_cases:
+            with self.subTest(path=path, method=method):
+                status, _, body = self.request(path, method)
+                self.assertEqual(status, 405, body)
+
+    def test_malformed_json_and_invalid_fields_do_not_mutate_state(self):
+        malformed_bodies = (b"", b"{", b"[]", b"null", b"\"text\"")
+        for body in malformed_bodies:
+            with self.subTest(endpoint="import", body=body):
+                status, _, _ = self.request("/api/boot-images/import", "POST", body)
+                self.assertEqual(status, 400)
+            with self.subTest(endpoint="upload-start", body=body):
+                status, _, _ = self.request("/api/boot-images/upload/start", "POST", body)
+                self.assertEqual(status, 400)
+            with self.subTest(endpoint="select", body=body):
+                expected = 400 if not body else 404
+                status, _, _ = self.request("/api/boot/select", "POST", body)
+                self.assertEqual(status, expected)
+
+        invalid_uploads = [
+            {},
+            {"filename": 7, "name": "Bad filename", "size": 1},
+            {"filename": "disk.img", "name": "Bad size", "size": "1"},
+            {"filename": "disk.img", "name": "Zero size", "size": 0},
+            {"filename": "disk.img", "name": "Fractional size", "size": 1.5},
+            {"filename": "disk.img", "name": "Too large", "size": 1024 * 1024 + 1},
+            {"filename": "disk.img", "name": "x" * 121, "size": 1},
+            {"filename": "disk.img", "name": "bad\nname", "size": 1},
+        ]
+        for payload in invalid_uploads:
+            with self.subTest(payload=payload):
+                status, _, _ = self.request("/api/boot-images/upload/start", "POST", payload)
+                self.assertEqual(status, 400)
+
+        for payload in (
+            {},
+            {"uploadId": "not-an-id"},
+            {"uploadId": 3},
+        ):
+            with self.subTest(endpoint="upload-complete", payload=payload):
+                status, _, _ = self.request("/api/boot-images/upload/complete", "POST", payload)
+                self.assertEqual(status, 400)
+
+        status, _, _ = self.request("/api/boot-images/upload/chunk", "POST", b"abc")
+        self.assertEqual(status, 400)  # Required query parameters are absent.
+        status, _, _ = self.request(
+            "/api/boot-images/upload/chunk?uploadId=00000000000000000000000000000000&offset=zero",
+            "POST", b"abc",
+        )
+        self.assertEqual(status, 400)
+        status, _, _ = self.request(
+            "/api/boot-images/upload/chunk?uploadId=00000000000000000000000000000000&offset=0",
+            "POST", b"abc",
+        )
+        self.assertEqual(status, 404)
+
+        # Small JSON APIs reject bodies above the declared 64 KiB envelope.
+        oversized = b" " * (64 * 1024 + 1)
+        for path in ("/api/boot-images/import", "/api/boot-images/upload/start", "/api/boot/select"):
+            with self.subTest(path=path):
+                status, _, _ = self.request(path, "POST", oversized)
+                self.assertEqual(status, 413)
+
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall((
+                "POST /api/boot-images/import HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\n"
+                "Content-Type: application/json\r\n"
+                "Transfer-Encoding: chunked\r\n\r\n"
+            ).encode())
+            response = sock.recv(4096)
+        self.assertIn(b" 413 ", response)
+
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual(json.loads(body)["images"], [])
+        local_files = json.loads(body)["localFiles"]
+        self.assertEqual(local_files, [{"filename": "local.img", "size": len(self.local_bytes)}])
+        self.assertEqual((self.images / "local.img").read_bytes(), self.local_bytes)
+        _, _, body = self.request("/api/boot/current")
+        self.assertIsNone(json.loads(body)["image"])
+
+    def test_image_http_get_head_ranges_and_path_safety(self):
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"
+        })
+        self.assertEqual(status, 201)
+        image = json.loads(body)["image"]
+        image_path = image["url"]
+
+        status, headers, body = self.request(image_path)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.local_bytes)
+        self.assertEqual(headers.get("Accept-Ranges"), "bytes")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertEqual(headers.get("Content-Type", "").split(";")[0], "application/octet-stream")
+
+        status, headers, body = self.request(image_path, headers={"Range": "bytes=0-15"})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.local_bytes[:16])
+        self.assertEqual(headers.get("Content-Range"), f"bytes 0-15/{len(self.local_bytes)}")
+
+        status, headers, body = self.request(image_path, method="HEAD")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"")
+        self.assertEqual(headers.get("Content-Length"), str(len(self.local_bytes)))
+
+        # A validly registered symlink and traversal path must never be served.
+        (self.images / "link.img").symlink_to(self.remote / "remote.iso")
+        for path in ("/boot-images/link.img", "/boot-images/%2e%2e%2fremote.iso"):
+            with self.subTest(path=path):
+                status, _, _ = self.request(path)
+                self.assertEqual(status, 404)
+        status, _, _ = self.request(image_path, method="POST", data=b"ignored")
+        self.assertEqual(status, 405)
+
+    def test_disabled_netboot_reports_configuration_without_enabling_it(self):
+        # NETBOOT_ENABLED explicitly overrides the legacy ENABLE value.
+        server = ServerFixture(enabled=True, extra_env={"NETBOOT_ENABLED": "0"})
+        self.addCleanup(server.stop)
+        server.start()
+        status, _, body = server.request("/api/netboot")
+        self.assertEqual(status, 200)
+        netboot = json.loads(body)
+        self.assertFalse(netboot["enabled"])
+        self.assertEqual(netboot["status"], "disabled")
+
+        # API routes remain queryable while the separate service is disabled.
+        status, _, body = server.request("/api/boot-images")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["images"], [])
+        status, _, body = server.request("/boot/menu.ipxe")
+        self.assertEqual(status, 200)
+        self.assertIn(b"No netboot images", body)
+
+    def test_restart_clears_stale_uploads_and_unavailable_selection(self):
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"
+        })
+        self.assertEqual(status, 201)
+        image = json.loads(body)["image"]
+        self.assertEqual(self.request("/api/boot/select", "POST", {"id": image["id"]})[0], 200)
+
+        status, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "unfinished.img", "size": 6
+        })
+        self.assertEqual(status, 201)
+        upload_id = json.loads(body)["uploadId"]
+        self.assertEqual(len(list(self.images.glob(".boot-upload-*.part"))), 1)
+
+        (self.images / "local.img").unlink()
+        self.server.restart()
+
+        self.assertEqual(list(self.images.glob(".boot-upload-*.part")), [])
+        self.assertEqual(self.request(
+            "/api/boot-images/upload/complete", "POST", {"uploadId": upload_id}
+        )[0], 404)
+        _, _, body = self.request("/api/boot/current")
+        self.assertIsNone(json.loads(body)["image"])
+        _, _, body = self.request("/api/boot-images")
+        images = json.loads(body)["images"]
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["id"], image["id"])
+        self.assertFalse(images[0]["available"])
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertNotIn(image["id"].encode(), menu)
+
+    def test_imports_default_names_and_redact_query_tokens(self):
+        status, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "unnamed.img", "size": 1
+        })
+        self.assertEqual(status, 201)
+        upload_id = json.loads(body)["uploadId"]
+        status, _, _ = self.request(
+            f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset=0", "POST", b"x"
+        )
+        self.assertEqual(status, 200)
+        status, _, body = self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})
+        self.assertEqual(status, 201)
+        self.assertEqual(json.loads(body)["image"]["name"], "unnamed.img")
+
+        (self.remote / "token.iso").write_bytes(b"private URL token" * 16)
+        url = f"http://127.0.0.1:{self.source_port}/token.iso?token=secret-value"
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "url", "name": "Token protected", "url": url
+        })
+        self.assertEqual(status, 202)
+        job = self.wait_for_job(json.loads(body)["job"]["id"])
+        self.assertEqual(job["status"], "completed", job.get("error"))
+        _, _, body = self.request("/api/boot-images")
+        downloaded = next(image for image in json.loads(body)["images"] if image["name"] == "Token protected")
+        self.assertEqual(downloaded["sourceUrl"], url.split("?", 1)[0])
+        self.assertNotIn("secret-value", json.dumps(downloaded))
 
     def test_upload_requires_order_and_bounded_chunks(self):
         status, _, body = self.request("/api/boot-images/upload/start", "POST", {
