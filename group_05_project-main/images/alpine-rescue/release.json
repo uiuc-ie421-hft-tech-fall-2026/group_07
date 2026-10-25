@@ -1,0 +1,7 @@
+{
+  "release": "3.24.3",
+  "arch": "x86_64",
+  "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-netboot-3.24.3-x86_64.tar.gz",
+  "sha256": "0228553464c9588ffeb63ec04d26abb5f79405006b74574034394199af47dab4",
+  "size": 393207435
+}

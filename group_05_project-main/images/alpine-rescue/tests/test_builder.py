@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""Offline contract tests for the Alpine rescue bundle builder.
+
+The small local artifacts exercise packaging and integrity checks. They are
+deliberately not a bootable Alpine distribution and do not prove hardware boot.
+Run with: python3 -m unittest discover -s images/alpine-rescue/tests -v
+"""
+
+import hashlib
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path, PurePosixPath
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+
+BUILDER = Path(__file__).resolve().parents[1] / "rescue.py"
+RELEASE = "3.24.3"
+ARCH = "x86_64"
+ASSET_NAMES = ("vmlinuz-lts", "initramfs-lts", "modloop-lts")
+
+
+def builder_module():
+    spec = importlib.util.spec_from_file_location("alpine_rescue_builder", BUILDER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class BuilderTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="rescue-builder-test-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.assets = self.root / "assets"
+        self.packages = self.root / "packages"
+        self.assets.mkdir()
+        (self.packages / ARCH).mkdir(parents=True)
+        for name in ASSET_NAMES:
+            (self.assets / name).write_bytes(b"synthetic Alpine artifact\x00" + name.encode())
+        index_bytes = b"P:alpine-base\nV:3.24.3-r0\nA:x86_64\n\nP:nfs-utils\nV:2.8.4-r0\nA:x86_64\n"
+        with tarfile.open(self.packages / ARCH / "APKINDEX.tar.gz", "w:gz") as archive:
+            entry = tarfile.TarInfo("APKINDEX")
+            entry.size = len(index_bytes)
+            archive.addfile(entry, io.BytesIO(index_bytes))
+        for filename in ("alpine-base-3.24.3-r0.apk", "nfs-utils-2.8.4-r0.apk"):
+            (self.packages / ARCH / filename).write_bytes(b"synthetic cached APK\x00" + filename.encode())
+        self.assets_manifest = {
+            "release": RELEASE,
+            "arch": ARCH,
+            "files": {name: sha256(self.assets / name) for name in ASSET_NAMES},
+        }
+        self.packages_manifest = {
+            "release": RELEASE,
+            "arch": ARCH,
+            "files": {
+                path.relative_to(self.packages).as_posix(): sha256(path)
+                for path in sorted((self.packages / ARCH).iterdir())
+            },
+        }
+        self.config = {
+            "boot_server": "192.168.66.1",
+            "target_ip": "192.168.66.10",
+            "boot_cidr": "192.168.66.0/24",
+            "target_id": "lab-target-01",
+            "nfs_export": "/srv/kvm-rescue",
+        }
+        self.config_path = self.root / "config.json"
+        self.output = self.root / "bundle"
+        self.save_inputs()
+
+    def save_inputs(self):
+        write_json(self.assets / "assets.json", self.assets_manifest)
+        write_json(self.packages / "packages.json", self.packages_manifest)
+        write_json(self.config_path, self.config)
+
+    def build(self, succeeds=True):
+        result = subprocess.run(
+            [sys.executable, str(BUILDER), "build", "--assets", str(self.assets),
+             "--packages", str(self.packages), "--config", str(self.config_path),
+             "--output", str(self.output)],
+            capture_output=True, text=True, timeout=15,
+        )
+        if succeeds:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((result.stdout + result.stderr).strip(), "Failure needs an explanation")
+        return result
+
+    def assert_build_rejected_cleanly(self):
+        before = {path.relative_to(self.root) for path in self.root.rglob("*")}
+        self.build(succeeds=False)
+        self.assertFalse(self.output.exists(), "Failed build published a partial bundle")
+        after = {path.relative_to(self.root) for path in self.root.rglob("*")}
+        self.assertEqual(after, before, "Failed build left staging files behind")
+
+    def overlay(self):
+        result = {}
+        with tarfile.open(self.output / "rescue.apkovl.tar.gz", "r:gz") as archive:
+            for member in archive.getmembers():
+                name = member.name.removeprefix("./")
+                path = PurePosixPath(name)
+                self.assertFalse(path.is_absolute(), member.name)
+                self.assertNotIn("..", path.parts, member.name)
+                self.assertFalse(member.issym() or member.islnk(), member.name)
+                if member.isfile():
+                    result[name] = (archive.extractfile(member).read(), member)
+        return result
+
+    def test_build_contains_verified_local_artifacts_and_repository(self):
+        self.build()
+        for name in ASSET_NAMES:
+            self.assertEqual((self.output / name).read_bytes(), (self.assets / name).read_bytes())
+        for relative in self.packages_manifest["files"]:
+            self.assertEqual((self.output / "repository" / relative).read_bytes(),
+                             (self.packages / relative).read_bytes())
+        metadata = json.loads((self.output / "meta.json").read_text())
+        self.assertIsInstance(metadata, dict)
+        serialized = json.dumps(metadata)
+        self.assertIn(RELEASE, serialized)
+        self.assertIn(ARCH, serialized)
+
+    def test_ipxe_boot_uses_local_repository_overlay_and_modloop(self):
+        self.build()
+        script = (self.output / "boot.ipxe").read_text()
+        self.assertTrue(script.startswith("#!ipxe"))
+        self.assertIn("http://192.168.66.1/rescue/alpine", script)
+        expanded = script.replace("${base}", "http://192.168.66.1/rescue/alpine")
+        self.assertIn("alpine_repo=http://192.168.66.1/rescue/alpine/repository", expanded)
+        self.assertIn("modloop=http://192.168.66.1/rescue/alpine/modloop-lts", expanded)
+        self.assertIn("apkovl=http://192.168.66.1/rescue/alpine/rescue.apkovl.tar.gz", expanded)
+        self.assertIn("ip=dhcp", script)
+        self.assertIn("initrd=initramfs-lts", script)
+        self.assertRegex(expanded, r"(?m)^kernel\s+http://192\.168\.66\.1/rescue/alpine/vmlinuz-lts\s")
+        self.assertRegex(expanded, r"(?m)^initrd\s+(?:--name initramfs-lts\s+)?http://192\.168\.66\.1/rescue/alpine/initramfs-lts(?:\s|$)")
+        self.assertRegex(script, r"(?m)^boot(?:\s|$)")
+        self.assertNotIn("dl-cdn.alpinelinux.org", script)
+
+    def test_overlay_installs_base_nfs_and_runtime_without_host_credentials(self):
+        self.build()
+        contents = self.overlay()
+        self.assertIn("etc/.default_boot_services", contents)
+        world = contents["etc/apk/world"][0].decode().splitlines()
+        self.assertIn("alpine-base", world)
+        self.assertIn("nfs-utils", world)
+        config = contents["etc/kvm-rescue.conf"][0].decode()
+        self.assertIn("192.168.66.1", config)
+        self.assertIn("/srv/kvm-rescue", config)
+        self.assertIn("lab-target-01", config)
+        runtime, member = contents["usr/local/sbin/rescue-work"]
+        self.assertTrue(member.mode & 0o111, "rescue-work must be executable")
+        self.assertTrue(runtime.startswith(b"#!"))
+        self.assertNotIn("root/.ssh/id_rsa", contents)
+        self.assertNotIn("root/.ssh/id_ed25519", contents)
+        self.assertNotIn("etc/shadow", contents)
+
+    def test_nfs_export_is_restricted_and_squashes_client_identity(self):
+        self.build()
+        exports = (self.output / "nfs" / "kvm-rescue.exports").read_text()
+        active = [line for line in exports.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        self.assertEqual(len(active), 1)
+        entry = active[0]
+        self.assertTrue(entry.startswith("/srv/kvm-rescue "), entry)
+        self.assertIn("192.168.66.10/32(", entry)
+        for option in ("rw", "sync", "no_subtree_check", "all_squash", "anonuid=65534", "anongid=65534"):
+            self.assertIn(option, entry.split("(", 1)[1].rstrip(")").split(","))
+        self.assertNotIn("no_root_squash", exports)
+        self.assertNotIn("*", entry)
+        self.assertNotIn("fsid=0", entry)
+        prepare = self.output / "nfs" / "prepare-storage.sh"
+        self.assertTrue(prepare.is_file())
+        syntax = subprocess.run(["sh", "-n", str(prepare)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+    def test_default_nfs_export_is_documented_server_path(self):
+        del self.config["nfs_export"]
+        self.save_inputs()
+        self.build()
+        self.assertIn("/srv/kvm-rescue", (self.output / "nfs" / "kvm-rescue.exports").read_text())
+
+    def test_existing_output_is_never_replaced(self):
+        self.output.mkdir()
+        marker = self.output / "keep.txt"
+        marker.write_text("existing deployment\n")
+        self.build(succeeds=False)
+        self.assertEqual(marker.read_text(), "existing deployment\n")
+        self.assertEqual(list(self.output.iterdir()), [marker])
+
+    def test_existing_empty_output_is_not_reused(self):
+        self.output.mkdir()
+        self.build(succeeds=False)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_existing_output_symlink_is_never_replaced(self):
+        destination = self.root / "existing-deployment"
+        destination.mkdir()
+        marker = destination / "keep.txt"
+        marker.write_text("existing deployment\n")
+        self.output.symlink_to(destination, target_is_directory=True)
+        self.build(succeeds=False)
+        self.assertTrue(self.output.is_symlink())
+        self.assertEqual(marker.read_text(), "existing deployment\n")
+        self.assertEqual(list(destination.iterdir()), [marker])
+
+    def test_dangling_output_symlink_is_never_replaced(self):
+        destination = self.root / "not-yet-created"
+        self.output.symlink_to(destination, target_is_directory=True)
+        self.build(succeeds=False)
+        self.assertTrue(self.output.is_symlink())
+        self.assertFalse(destination.exists())
+
+    def test_malformed_json_leaves_no_output(self):
+        self.config_path.write_text('{"boot_server":')
+        self.assert_build_rejected_cleanly()
+
+    def test_config_must_be_an_object(self):
+        for value in ([], None, "192.168.66.1"):
+            with self.subTest(value=value):
+                write_json(self.config_path, value)
+                self.assert_build_rejected_cleanly()
+
+    def test_invalid_config_values_are_rejected(self):
+        invalid = {
+            "boot_server": ["example.test", "192.168.66.1;id", "127.0.0.1", "::1", "192.168.67.1"],
+            "target_ip": ["*", "192.168.66.1", "192.168.67.10", "192.168.66.0", "192.168.66.255"],
+            "boot_cidr": ["*", "192.168.66.1/24", "not-a-network", "::/64"],
+            "target_id": ["", "../escape", "target/child", "target;id", "target\nsecond", "*"],
+            "nfs_export": ["/", "relative/path", "/etc/kvm", "/srv/../etc", "/srv/rescue;id", "/srv/one two", "/srv/rescue\n*"],
+        }
+        baseline = self.config.copy()
+        for field, values in invalid.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self.config = dict(baseline, **{field: value})
+                    self.save_inputs()
+                    self.assert_build_rejected_cleanly()
+
+    def test_required_configuration_fields_cannot_be_omitted(self):
+        baseline = self.config.copy()
+        for field in ("boot_server", "target_ip", "boot_cidr", "target_id"):
+            with self.subTest(field=field):
+                self.config = baseline.copy()
+                del self.config[field]
+                self.save_inputs()
+                self.assert_build_rejected_cleanly()
+
+    def test_tampered_asset_is_rejected(self):
+        (self.assets / "vmlinuz-lts").write_bytes(b"changed after checksum was recorded")
+        self.assert_build_rejected_cleanly()
+
+    def test_missing_asset_is_rejected(self):
+        (self.assets / "modloop-lts").unlink()
+        self.assert_build_rejected_cleanly()
+
+    def test_tampered_repository_file_is_rejected(self):
+        (self.packages / ARCH / "APKINDEX.tar.gz").write_bytes(b"unverified replacement index")
+        self.assert_build_rejected_cleanly()
+
+    def test_missing_repository_package_is_rejected(self):
+        (self.packages / ARCH / "nfs-utils-2.8.4-r0.apk").unlink()
+        self.assert_build_rejected_cleanly()
+
+    def test_repository_requires_an_index(self):
+        relative = f"{ARCH}/APKINDEX.tar.gz"
+        (self.packages / relative).unlink()
+        del self.packages_manifest["files"][relative]
+        self.save_inputs()
+        self.assert_build_rejected_cleanly()
+
+    def test_repository_requires_cached_packages(self):
+        for relative in list(self.packages_manifest["files"]):
+            if relative.endswith(".apk"):
+                (self.packages / relative).unlink()
+                del self.packages_manifest["files"][relative]
+        self.save_inputs()
+        self.assert_build_rejected_cleanly()
+
+    def test_manifest_release_and_architecture_must_match_supported_build(self):
+        for manifest in (self.assets_manifest, self.packages_manifest):
+            for field, bad in (("release", "3.23.0"), ("arch", "aarch64")):
+                with self.subTest(manifest="assets" if manifest is self.assets_manifest else "packages", field=field):
+                    original = manifest[field]
+                    manifest[field] = bad
+                    self.save_inputs()
+                    self.assert_build_rejected_cleanly()
+                    manifest[field] = original
+                    self.save_inputs()
+
+    def test_manifest_path_traversal_is_rejected(self):
+        outside = self.root / "outside.apk"
+        outside.write_bytes(b"must never become a repository artifact")
+        for relative in ("../outside.apk", str(outside), f"{ARCH}/../../outside.apk"):
+            with self.subTest(relative=relative):
+                self.packages_manifest["files"][relative] = sha256(outside)
+                self.save_inputs()
+                self.assert_build_rejected_cleanly()
+                del self.packages_manifest["files"][relative]
+
+    def test_missing_asset_checksum_is_rejected(self):
+        del self.assets_manifest["files"]["initramfs-lts"]
+        self.save_inputs()
+        self.assert_build_rejected_cleanly()
+
+    def test_invalid_checksum_encoding_is_rejected(self):
+        self.assets_manifest["files"]["initramfs-lts"] = "not-sha256"
+        self.save_inputs()
+        self.assert_build_rejected_cleanly()
+
+    def test_interrupted_copy_leaves_no_partial_output_or_staging_files(self):
+        module = builder_module()
+        original_copy = module.shutil.copyfile
+        copied = []
+
+        def fail_second_copy(source, destination):
+            copied.append(destination)
+            if len(copied) == 2:
+                Path(destination).write_bytes(b"partial write")
+                raise OSError("injected storage failure")
+            return original_copy(source, destination)
+
+        before = {path.relative_to(self.root) for path in self.root.rglob("*")}
+        with mock.patch.object(module.shutil, "copyfile", side_effect=fail_second_copy):
+            with self.assertRaisesRegex(OSError, "injected storage failure"):
+                module.build(self.assets, self.packages, self.config_path, self.output)
+        self.assertEqual(len(copied), 2)
+        self.assertFalse(self.output.exists())
+        self.assertEqual({path.relative_to(self.root) for path in self.root.rglob("*")}, before)
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="rescue-fetch-test-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.archive = self.root / "alpine-netboot.tar.gz"
+        self.output = self.root / "assets"
+        self.module = builder_module()
+
+    def make_archive(self, extra=(), omit=()):
+        with tarfile.open(self.archive, "w:gz") as archive:
+            for name in ASSET_NAMES:
+                if name in omit:
+                    continue
+                data = b"synthetic boot artifact " + name.encode()
+                entry = tarfile.TarInfo("boot/" + name)
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+            for entry, data in extra:
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+        self.pin = dict(self.module.RELEASE, size=self.archive.stat().st_size, sha256=sha256(self.archive))
+
+    def fetch(self):
+        with mock.patch.object(self.module, "RELEASE", self.pin), \
+             mock.patch.object(self.module.urllib.request, "urlopen", side_effect=AssertionError("unexpected network access")), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.module.fetch(self.output, self.archive)
+
+    def assert_fetch_rejected_cleanly(self):
+        before = {path.relative_to(self.root) for path in self.root.rglob("*")}
+        with self.assertRaises((ValueError, OSError, tarfile.TarError)):
+            self.fetch()
+        self.assertFalse(self.output.exists())
+        self.assertEqual({path.relative_to(self.root) for path in self.root.rglob("*")}, before)
+
+    def test_fetch_extracts_only_named_artifacts_and_records_hashes(self):
+        self.make_archive()
+        self.fetch()
+        self.assertEqual({path.name for path in self.output.iterdir()}, {*ASSET_NAMES, "assets.json"})
+        manifest = json.loads((self.output / "assets.json").read_text())
+        self.assertEqual(manifest["release"], RELEASE)
+        self.assertEqual(manifest["arch"], ARCH)
+        self.assertEqual(manifest["files"], {name: sha256(self.output / name) for name in ASSET_NAMES})
+
+    def test_fetch_rejects_wrong_pinned_size_or_checksum(self):
+        self.make_archive()
+        original = self.pin.copy()
+        for key, bad in (("size", self.pin["size"] + 1), ("sha256", "0" * 64)):
+            with self.subTest(field=key):
+                self.pin = dict(original, **{key: bad})
+                self.assert_fetch_rejected_cleanly()
+
+    def test_fetch_rejects_missing_required_artifact(self):
+        self.make_archive(omit=("modloop-lts",))
+        self.assert_fetch_rejected_cleanly()
+
+    def test_fetch_rejects_symlink_and_hardlink_boot_artifacts(self):
+        for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+            with self.subTest(type=kind):
+                link = tarfile.TarInfo("boot/vmlinuz-lts")
+                link.type = kind
+                link.linkname = "../../outside"
+                self.make_archive(extra=((link, b""),), omit=("vmlinuz-lts",))
+                self.assert_fetch_rejected_cleanly()
+
+    def test_fetch_rejects_duplicate_and_traversing_boot_artifact_names(self):
+        for name in ("boot/vmlinuz-lts", "../../vmlinuz-lts", "/boot/vmlinuz-lts"):
+            with self.subTest(name=name):
+                extra = tarfile.TarInfo(name)
+                self.make_archive(extra=((extra, b"unexpected duplicate or unsafe path"),))
+                self.assert_fetch_rejected_cleanly()
+
+    def test_fetch_never_extracts_unrelated_archive_entries(self):
+        traversal = tarfile.TarInfo("../../unwanted-file")
+        link = tarfile.TarInfo("unexpected-link")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "../../outside"
+        self.make_archive(extra=((traversal, b"unsafe path"), (link, b"")))
+        self.fetch()
+        self.assertEqual({path.name for path in self.output.iterdir()}, {*ASSET_NAMES, "assets.json"})
+        self.assertEqual({path.name for path in self.root.iterdir()}, {self.archive.name, self.output.name})
+
+
+if __name__ == "__main__":
+    unittest.main()

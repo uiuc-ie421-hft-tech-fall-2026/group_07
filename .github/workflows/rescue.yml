@@ -1,0 +1,43 @@
+name: Alpine rescue tooling
+
+on:
+  push:
+    paths:
+      - 'group_05_project-main/images/alpine-rescue/**'
+      - '.github/workflows/rescue.yml'
+  pull_request:
+    paths:
+      - 'group_05_project-main/images/alpine-rescue/**'
+      - '.github/workflows/rescue.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run isolated builder and persistence tests
+        run: python3 -m unittest discover -s group_05_project-main/images/alpine-rescue/tests -v
+      - name: Stage signed Alpine packages and prove offline dependency closure
+        run: |
+          mkdir -p "$RUNNER_TEMP/rescue-packages"
+          docker run --rm --platform linux/amd64 \
+            -v "$GITHUB_WORKSPACE:/source:ro" \
+            -v "$RUNNER_TEMP/rescue-packages:/output" \
+            alpine:3.24.3 sh /source/group_05_project-main/images/alpine-rescue/stage-packages.sh /output/packages
+      - name: Verify official boot assets and build the real bundle
+        working-directory: group_05_project-main/images/alpine-rescue
+        run: |
+          python3 rescue.py fetch --output "$RUNNER_TEMP/rescue-assets"
+          python3 rescue.py build --assets "$RUNNER_TEMP/rescue-assets" \
+            --packages "$RUNNER_TEMP/rescue-packages/packages" \
+            --config example.json --output "$RUNNER_TEMP/rescue-bundle"
+          sh -n "$RUNNER_TEMP/rescue-bundle/nfs/prepare-storage.sh"
+          sh -n runtime/rescue-work
+          tar -tzf "$RUNNER_TEMP/rescue-bundle/rescue.apkovl.tar.gz"

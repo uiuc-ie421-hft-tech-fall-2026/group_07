@@ -1,4 +1,12 @@
-# IE421FA26 — Integration baseline
+# IE421FA26 — Alpine rescue and NFS tooling
+
+This feature branch adds standalone [Alpine rescue and NFS work-storage tooling](group_05_project-main/images/alpine-rescue/README.md) on top of the integration baseline below. The **alternate dashboard plan is the selected delivery scope**. Features are being built and tested independently before their combined integration.
+
+The new tooling prepares verified Alpine boot files, an offline package repository, an iPXE script, a rescue configuration overlay, and restricted NFS server configuration. Its `rescue-work` command checks the mounted storage and provides a persistence probe for the later reboot test. See the linked guide for build commands, deployment steps, and validation limits.
+
+The teammate's `feature/netboot-image-sources` branch remains separate. Its image catalog, UI and DHCP setup are not duplicated or merged here; the generated kernel/initramfs recipe needs a future catalog adapter. Physical boot and NFS persistence across a target reboot remain unverified without hardware.
+
+## Inherited integration baseline
 
 This branch combines the drafted project plans, authentication and audit logging, GPIO controls, secure installation, and bounded streaming uploads. It establishes the secure-control baseline while preserving the existing KVM interface and API contracts. The remaining semester features are still described in the plans; this is not a claim that the full MVP is complete.
 
@@ -26,7 +34,7 @@ The integration branch preserves these histories with merges. The source branche
 
 ## Plan alignment
 
-The [semester MVP cut line](plans/SEMESTER-MVP.md), [API catalog](plans/API-CATALOG.md), [architecture](plans/ARCHITECTURE.md), and [alternate dashboard plan](plans/ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) are included as drafted. This branch combines their existing implementation work without selecting a new roadmap or implementing every planned feature.
+The [alternate dashboard plan](plans/ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) governs new work: Alpine rescue and NFS first, with independent dashboard and diagnostics tracks. The [API catalog](plans/API-CATALOG.md) and [architecture](plans/ARCHITECTURE.md) remain the shared contracts. The [original semester MVP](plans/SEMESTER-MVP.md) is retained for reference; the milestone labels below describe the inherited implementation, not the selected delivery order.
 
 | Area | Current state |
 | --- | --- |
