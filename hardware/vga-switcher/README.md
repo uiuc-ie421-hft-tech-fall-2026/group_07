@@ -4,6 +4,8 @@
 
 The 3-input version is the first build: four video-switch ICs, four vertical HD15 female connectors, and a 150 × 132 mm four-layer PCB. The 5/8-input versions are costed architectures in [BOM-SOURCES.md](docs/BOM-SOURCES.md), not completed PCB variants.
 
+The next revision targets **four inputs and the Illinois E-shop's two-layer/rivet process**. See [the accepted four-input direction](docs/FOUR-INPUT-ESHOP.md). The existing revision A files below retain their original four-layer manufacturing requirements.
+
 ## Files to use
 
 | File | Purpose |
