@@ -2,6 +2,8 @@
 
 Validated on 2026-10-29 with KiCad 9.0.8. No violations were excluded or suppressed in the saved ERC/DRC reports.
 
+Rechecked on 2026-10-30 after a visual concern about disconnected traces: fresh ERC/DRC/parity passed, and all 815 trace segments and 96 vias were audited. See [CONNECTIVITY-REVIEW.md](CONNECTIVITY-REVIEW.md) for the evidence and combined-layer drawing. The delivered copper was unchanged; the routing source's via drill placeholders were corrected for reproducible regeneration.
+
 | Check | Result |
 | --- | --- |
 | Native schematic parse and ERC | Pass; zero errors/warnings |

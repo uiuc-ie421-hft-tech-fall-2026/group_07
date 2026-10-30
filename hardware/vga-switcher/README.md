@@ -12,6 +12,8 @@ The 3-input version is the first build: four video-switch ICs, four vertical HD1
 | [bom.csv](bom.csv) | Exact PCB component quantities, reference designators and manufacturer part numbers |
 | [preview/schematic.pdf](preview/schematic.pdf) | Schematic review drawing |
 | [preview/pcb-top.svg](preview/pcb-top.svg), [preview/pcb-bottom.svg](preview/pcb-bottom.svg) | Native KiCad copper/silkscreen plots; bottom plot is viewed through the board, not mirrored |
+| [preview/connectivity-review.svg](preview/connectivity-review.svg) | Both outer copper layers together, with an example signal highlighted across its vias |
+| [reports/CONNECTIVITY-REVIEW.md](reports/CONNECTIVITY-REVIEW.md) | Trace-by-trace recheck, via/plane audit, and reproducible verification |
 | `fabrication/` | Gerber X2 copper, masks, top silk, outline, and separate plated/unplated drills |
 | [FABRICATION.md](docs/FABRICATION.md) | Stackup, manufacturing constraints and prototype release conditions |
 | [ELECTRICAL.md](docs/ELECTRICAL.md) | Circuit rationale, signal levels, attenuation and limitations |

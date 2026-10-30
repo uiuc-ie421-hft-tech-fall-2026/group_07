@@ -1,6 +1,6 @@
 """Create editable KiCad PCB, local footprint library, BOM and placement CSV.
 
-Routing is produced separately by route_board.py. No hidden system libraries.
+Routing is loaded from routing.json. No hidden system libraries.
 """
 import csv, json, math, uuid, sys
 from pathlib import Path
@@ -72,7 +72,7 @@ def main():
     for a,b in [((0,0),(150,0)),((150,0),(150,132)),((150,132),(0,132)),((0,132),(0,0))]:
         out.append(f'(gr_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))')
     out.extend([text('VGA 3:1 | REV A PROTOTYPE',75,8,size=1.8),text('75 ohm RGB | 4 layer | 5V ONLY',75,12),text('IN 1',28,20),text('IN 2',28,58),text('IN 3',28,96),text('VGA OUT',126,57),text('5V  GND',35,125),text('PI: GND A B EN GND NC',106,120),text('SELECT BEFORE SERVER BOOT',75,128)])
-    # Solid reference planes. KiCad zone fill is performed by validate_kicad.py.
+    # Solid reference planes. KiCad zone fill is performed by kicad_finish.py.
     for layer in ['In1.Cu','In2.Cu']:
         out.append(f'(zone (net {nets["GND"]}) (net_name "/GND") (layer "{layer}") (uuid {uid(layer)}) (hatch edge 0.5) (connect_pads (clearance 0.25)) (min_thickness 0.25) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 0.5 0.5) (xy 149.5 0.5) (xy 149.5 131.5) (xy 0.5 131.5))))')
     routepath=ROOT/'routing.json'
@@ -84,6 +84,8 @@ def main():
         for i,t in enumerate(routing['tracks']):
             out.append(f'(segment (start {t["x1"]} {t["y1"]}) (end {t["x2"]} {t["y2"]}) (width {t["width"]}) (layer "{t["layer"]}") (net {nets[t["net"]]}) (uuid {uid("track"+str(i))}))')
         for i,v in enumerate(routing['vias']):
+            if not 0 < v.get('drill',.3) < v.get('size',.6):
+                raise ValueError(f'Invalid via drill in routing.json: {v}')
             out.append(f'(via (at {v["x"]} {v["y"]}) (size {v.get("size",.6)}) (drill {v.get("drill",.3)}) (layers "F.Cu" "B.Cu") (net {nets[v["net"]]}) (uuid {uid("via"+str(i))}))')
     out.append(')'); (ROOT/('vga3-routing-base.kicad_pcb' if seed else 'vga3.kicad_pcb')).write_text('\n'.join(out)+'\n')
     (ROOT/'fp-lib-table').write_text('(fp_lib_table (lib (name "VGA_Switch")(type "KiCad")(uri "${KIPRJMOD}/footprints/VGA_Switch.pretty")(options "")(descr "Verified part-specific local footprints")))\n')
