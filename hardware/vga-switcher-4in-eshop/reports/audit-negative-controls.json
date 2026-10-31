@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "board_sha256": "a86fc4b2195a8f977955ae7500829161996db39421f18f0a7752c4bbd74671d9",
+  "board_sha256": "639f7567f5cb1ae00530aeefc799f7fd80844b07b04271bf2a7c409bac55fbce",
   "tests": [
     {
       "fault": "cut_control_trace",
@@ -27,7 +27,7 @@
       "detected": true,
       "exit_code": 1,
       "split_nets": {
-        "/GND": 15
+        "/GND": 14
       },
       "dangling_endpoints": 0,
       "orphan_groups": 0

@@ -1234,88 +1234,100 @@
 <text x="29.0" y="103.0" text-anchor="middle" font-size="1.25" font-weight="bold">D15</text>
 <circle cx="59.0" cy="26.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
 <text x="60.0" y="25.4" text-anchor="start" font-size=".7">RV1</text>
+<circle cx="16.0" cy="28.4" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="27.799999999999997" text-anchor="start" font-size=".7">RV2</text>
 <circle cx="74.0" cy="28.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="75.0" y="27.9" text-anchor="start" font-size=".7">RV2</text>
+<text x="75.0" y="27.9" text-anchor="start" font-size=".7">RV3</text>
+<circle cx="16.0" cy="37.6" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="37.0" text-anchor="start" font-size=".7">RV4</text>
 <circle cx="61.0" cy="41.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="62.0" y="40.9" text-anchor="start" font-size=".7">RV3</text>
+<text x="62.0" y="40.9" text-anchor="start" font-size=".7">RV5</text>
 <circle cx="43.5547" cy="45.0997" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="44.5547" y="44.4997" text-anchor="start" font-size=".7">RV4</text>
+<text x="44.5547" y="44.4997" text-anchor="start" font-size=".7">RV6</text>
 <circle cx="47.0" cy="54.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="48.0" y="53.4" text-anchor="start" font-size=".7">RV5</text>
+<text x="48.0" y="53.4" text-anchor="start" font-size=".7">RV7</text>
 <circle cx="105.5557" cy="56.5999" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="104.5557" y="55.9999" text-anchor="end" font-size=".7">RV6</text>
+<text x="104.5557" y="55.9999" text-anchor="end" font-size=".7">RV8</text>
 <circle cx="107.495" cy="56.825" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="106.495" y="56.225" text-anchor="end" font-size=".7">RV7</text>
+<text x="106.495" y="56.225" text-anchor="end" font-size=".7">RV9</text>
 <circle cx="116.496" cy="59.0435" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="117.496" y="58.4435" text-anchor="start" font-size=".7">RV8</text>
+<text x="117.496" y="58.4435" text-anchor="start" font-size=".7">RV10</text>
 <circle cx="41.8858" cy="59.2424" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="40.8858" y="58.6424" text-anchor="end" font-size=".7">RV9</text>
+<text x="40.8858" y="58.6424" text-anchor="end" font-size=".7">RV11</text>
 <circle cx="107.509" cy="59.244" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="106.509" y="58.644" text-anchor="end" font-size=".7">RV10</text>
+<text x="106.509" y="58.644" text-anchor="end" font-size=".7">RV12</text>
 <circle cx="119.5" cy="68.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="120.5" y="67.4" text-anchor="start" font-size=".7">RV11</text>
+<text x="120.5" y="67.4" text-anchor="start" font-size=".7">RV13</text>
 <circle cx="61.0" cy="71.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="62.0" y="70.9" text-anchor="start" font-size=".7">RV12</text>
+<text x="62.0" y="70.9" text-anchor="start" font-size=".7">RV14</text>
+<circle cx="99.0" cy="74.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="100.0" y="73.9" text-anchor="start" font-size=".7">RV15</text>
 <circle cx="111.8" cy="76.3847" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="112.8" y="75.7847" text-anchor="start" font-size=".7">RV13</text>
+<text x="112.8" y="75.7847" text-anchor="start" font-size=".7">RV16</text>
 <circle cx="119.0" cy="77.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="120.0" y="76.4" text-anchor="start" font-size=".7">RV14</text>
+<text x="120.0" y="76.4" text-anchor="start" font-size=".7">RV17</text>
 <circle cx="43.5643" cy="77.0501" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="44.5643" y="76.4501" text-anchor="start" font-size=".7">RV15</text>
+<text x="44.5643" y="76.4501" text-anchor="start" font-size=".7">RV18</text>
 <circle cx="15.0" cy="80.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="16.0" y="79.4" text-anchor="start" font-size=".7">RV16</text>
+<text x="16.0" y="79.4" text-anchor="start" font-size=".7">RV19</text>
 <circle cx="42.1909" cy="85.0" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="43.1909" y="84.4" text-anchor="start" font-size=".7">RV17</text>
+<text x="43.1909" y="84.4" text-anchor="start" font-size=".7">RV20</text>
 <circle cx="77.0468" cy="92.8769" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="78.0468" y="92.27690000000001" text-anchor="start" font-size=".7">RV18</text>
+<text x="78.0468" y="92.27690000000001" text-anchor="start" font-size=".7">RV21</text>
 <circle cx="96.6339" cy="93.7054" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="97.6339" y="93.1054" text-anchor="start" font-size=".7">RV19</text>
+<text x="97.6339" y="93.1054" text-anchor="start" font-size=".7">RV22</text>
 <circle cx="101.583" cy="95.4128" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="102.583" y="94.81280000000001" text-anchor="start" font-size=".7">RV20</text>
+<text x="102.583" y="94.81280000000001" text-anchor="start" font-size=".7">RV23</text>
 <circle cx="119.0" cy="95.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="120.0" y="94.9" text-anchor="start" font-size=".7">RV21</text>
+<text x="120.0" y="94.9" text-anchor="start" font-size=".7">RV24</text>
 <circle cx="46.5" cy="99.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="47.5" y="98.4" text-anchor="start" font-size=".7">RV22</text>
+<text x="47.5" y="98.4" text-anchor="start" font-size=".7">RV25</text>
 <circle cx="87.6928" cy="99.7772" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="88.6928" y="99.1772" text-anchor="start" font-size=".7">RV23</text>
+<text x="88.6928" y="99.1772" text-anchor="start" font-size=".7">RV26</text>
 <circle cx="86.4738" cy="100.995" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="87.4738" y="100.39500000000001" text-anchor="start" font-size=".7">RV24</text>
+<text x="87.4738" y="100.39500000000001" text-anchor="start" font-size=".7">RV27</text>
 <circle cx="107.513" cy="103.095" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="106.513" y="102.495" text-anchor="end" font-size=".7">RV25</text>
+<text x="106.513" y="102.495" text-anchor="end" font-size=".7">RV28</text>
+<circle cx="16.0" cy="103.4" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="102.80000000000001" text-anchor="start" font-size=".7">RV29</text>
 <circle cx="107.32" cy="107.285" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="106.32" y="106.685" text-anchor="end" font-size=".7">RV26</text>
+<text x="106.32" y="106.685" text-anchor="end" font-size=".7">RV30</text>
 <circle cx="116.481" cy="107.364" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="117.481" y="106.76400000000001" text-anchor="start" font-size=".7">RV27</text>
+<text x="117.481" y="106.76400000000001" text-anchor="start" font-size=".7">RV31</text>
 <circle cx="40.5101" cy="109.365" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="39.5101" y="108.765" text-anchor="end" font-size=".7">RV28</text>
+<text x="39.5101" y="108.765" text-anchor="end" font-size=".7">RV32</text>
 <circle cx="49.5159" cy="110.635" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="50.5159" y="110.03500000000001" text-anchor="start" font-size=".7">RV29</text>
+<text x="50.5159" y="110.03500000000001" text-anchor="start" font-size=".7">RV33</text>
+<circle cx="16.0" cy="112.6" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="112.0" text-anchor="start" font-size=".7">RV34</text>
+<circle cx="74.0" cy="112.6" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="75.0" y="112.0" text-anchor="start" font-size=".7">RV35</text>
 <circle cx="111.7534" cy="113.7987" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="112.7534" y="113.1987" text-anchor="start" font-size=".7">RV30</text>
+<text x="112.7534" y="113.1987" text-anchor="start" font-size=".7">RV36</text>
 <circle cx="49.4925" cy="114.778" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="50.4925" y="114.17800000000001" text-anchor="start" font-size=".7">RV31</text>
+<text x="50.4925" y="114.17800000000001" text-anchor="start" font-size=".7">RV37</text>
 <circle cx="121.5" cy="115.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="122.5" y="114.4" text-anchor="start" font-size=".7">RV32</text>
+<text x="122.5" y="114.4" text-anchor="start" font-size=".7">RV38</text>
 <circle cx="41.0733" cy="117.055" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="42.0733" y="116.45500000000001" text-anchor="start" font-size=".7">RV33</text>
+<text x="42.0733" y="116.45500000000001" text-anchor="start" font-size=".7">RV39</text>
 <circle cx="115.6489" cy="120.8791" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="116.6489" y="120.2791" text-anchor="start" font-size=".7">RV34</text>
+<text x="116.6489" y="120.2791" text-anchor="start" font-size=".7">RV40</text>
 <circle cx="46.0" cy="129.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="47.0" y="128.4" text-anchor="start" font-size=".7">RV35</text>
+<text x="47.0" y="128.4" text-anchor="start" font-size=".7">RV41</text>
 <circle cx="145.0" cy="135.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="146.0" y="134.4" text-anchor="start" font-size=".7">RV36</text>
+<text x="146.0" y="134.4" text-anchor="start" font-size=".7">RV42</text>
 <circle cx="40.5074" cy="139.365" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="39.5074" y="138.76500000000001" text-anchor="end" font-size=".7">RV37</text>
+<text x="39.5074" y="138.76500000000001" text-anchor="end" font-size=".7">RV43</text>
 <circle cx="40.5212" cy="142.689" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="39.5212" y="142.089" text-anchor="end" font-size=".7">RV38</text>
+<text x="39.5212" y="142.089" text-anchor="end" font-size=".7">RV44</text>
 <circle cx="142.0" cy="144.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="143.0" y="143.9" text-anchor="start" font-size=".7">RV39</text>
+<text x="143.0" y="143.9" text-anchor="start" font-size=".7">RV45</text>
 <circle cx="146.5" cy="144.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="147.5" y="143.9" text-anchor="start" font-size=".7">RV40</text>
+<text x="147.5" y="143.9" text-anchor="start" font-size=".7">RV46</text>
 <circle cx="49.4913" cy="145.0096" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
-<text x="50.4913" y="144.4096" text-anchor="start" font-size=".7">RV41</text>
+<text x="50.4913" y="144.4096" text-anchor="start" font-size=".7">RV47</text>
 <circle cx="61.0" cy="146.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
-<text x="62.0" y="145.9" text-anchor="start" font-size=".7">RV42</text>
+<text x="62.0" y="145.9" text-anchor="start" font-size=".7">RV48</text>
 </g>
 <text x="40" y="1210" font-size="16">Green pads: ground • gray pads: unused • rings: rivets • see BOM for values and harness guide for wiring</text>
 </svg>

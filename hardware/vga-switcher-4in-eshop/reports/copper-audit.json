@@ -1,13 +1,15 @@
 {
   "result": "PASS",
-  "board_sha256": "a86fc4b2195a8f977955ae7500829161996db39421f18f0a7752c4bbd74671d9",
-  "traces": 481,
-  "vias": 42,
+  "board_sha256": "639f7567f5cb1ae00530aeefc799f7fd80844b07b04271bf2a7c409bac55fbce",
+  "traces": 482,
+  "vias": 48,
   "active_net_count": 60,
   "active_connected_components": 60,
   "endpoint_contacts": {
     "pad": 140,
+    "pad+plane": 1,
     "pad+trace": 97,
+    "plane+via": 1,
     "trace": 645,
     "trace+via": 32,
     "via": 48
@@ -177,9 +179,9 @@
         "U6.8",
         "U7.2"
       ],
-      "traces": 0,
-      "vias": 16,
-      "plane_polygons": 16
+      "traces": 1,
+      "vias": 22,
+      "plane_polygons": 15
     },
     {
       "nets": [
@@ -1207,8 +1209,47 @@
     {
       "net": "/GND",
       "at_mm": [
+        74.0,
+        112.6
+      ],
+      "drill_mm": 0.9,
+      "trace_layers": [],
+      "plane_layers": [
+        "B.Cu",
+        "F.Cu"
+      ]
+    },
+    {
+      "net": "/GND",
+      "at_mm": [
         142.0,
         144.5
+      ],
+      "drill_mm": 0.9,
+      "trace_layers": [],
+      "plane_layers": [
+        "B.Cu",
+        "F.Cu"
+      ]
+    },
+    {
+      "net": "/GND",
+      "at_mm": [
+        99.0,
+        74.5
+      ],
+      "drill_mm": 0.9,
+      "trace_layers": [],
+      "plane_layers": [
+        "B.Cu",
+        "F.Cu"
+      ]
+    },
+    {
+      "net": "/GND",
+      "at_mm": [
+        16.0,
+        37.6
       ],
       "drill_mm": 0.9,
       "trace_layers": [],
@@ -1235,6 +1276,19 @@
       "at_mm": [
         61.0,
         71.5
+      ],
+      "drill_mm": 0.9,
+      "trace_layers": [],
+      "plane_layers": [
+        "B.Cu",
+        "F.Cu"
+      ]
+    },
+    {
+      "net": "/GND",
+      "at_mm": [
+        16.0,
+        28.4
       ],
       "drill_mm": 0.9,
       "trace_layers": [],
@@ -1302,7 +1356,9 @@
         144.5
       ],
       "drill_mm": 0.9,
-      "trace_layers": [],
+      "trace_layers": [
+        "F.Cu"
+      ],
       "plane_layers": [
         "B.Cu",
         "F.Cu"
@@ -1363,8 +1419,34 @@
     {
       "net": "/GND",
       "at_mm": [
+        16.0,
+        103.4
+      ],
+      "drill_mm": 0.9,
+      "trace_layers": [],
+      "plane_layers": [
+        "B.Cu",
+        "F.Cu"
+      ]
+    },
+    {
+      "net": "/GND",
+      "at_mm": [
         145.0,
         135.0
+      ],
+      "drill_mm": 0.9,
+      "trace_layers": [],
+      "plane_layers": [
+        "B.Cu",
+        "F.Cu"
+      ]
+    },
+    {
+      "net": "/GND",
+      "at_mm": [
+        16.0,
+        112.6
       ],
       "drill_mm": 0.9,
       "trace_layers": [],

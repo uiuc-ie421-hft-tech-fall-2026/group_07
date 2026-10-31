@@ -19,7 +19,7 @@ R3,1,100R 1%,RC0805FR-07100RL,VGA_Switch4:R0805,SMD COMPONENT
 R6,1,4.7k 1%,RC0805FR-074K7L,VGA_Switch4:R0805,SMD COMPONENT
 R7,1,10k 1%,RC0805FR-0710KL,VGA_Switch4:R0805,SMD COMPONENT
 Q1,1,AO3400A,AO3400A,VGA_Switch4:SOT23,SMD COMPONENT
-RV1-RV42,42,EasyContac rivet: 0.6 mm ID / 0.8 mm OD,SHOP STOCK - verify length for actual board thickness,0.9 mm drill / 1.4 mm land,INSTALL AND SOLDER BOTH FACES
+RV1-RV48,48,EasyContac rivet: 0.6 mm ID / 0.8 mm OD,SHOP STOCK - verify length for actual board thickness,0.9 mm drill / 1.4 mm land,INSTALL AND SOLDER BOTH FACES
 J1-J5 socket materials,5,HD15 female panel solder-cup socket,180-015-203L001,Panel-mounted,HARNESS MATERIAL
 J1-J5 RGB cable materials,15,75-ohm miniature coax sections,Select length / wire size for enclosure,External harness,HARNESS MATERIAL
 J1-J5 hardware,5,Panel hardware and cable-retaining jackpost sets,Select for panel thickness,Panel-mounted,HARNESS MATERIAL

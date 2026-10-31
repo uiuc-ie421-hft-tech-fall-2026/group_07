@@ -1,22 +1,22 @@
 # Four-input prototype: assembly and validation
 
-The saved layout meets the checked two-layer copper rules: 0.30 mm minimum trace/spacing, 42 rivets, no wire jumpers, no plated component holes, and no manufactured silkscreen. KiCad reports no clearance errors, opens or schematic mismatches. This is not yet a fabrication release: the shop must confirm the 160 × 170 mm outline, actual thickness/material, and access for its rivet-setting tool. The 1.6 mm project thickness is a placeholder, not a shop specification.
+The saved layout meets the checked two-layer copper rules: 0.30 mm minimum trace/spacing, 48 rivets, no wire jumpers, no plated component holes, and no manufactured silkscreen. KiCad reports no clearance errors, opens or schematic mismatches. This is not yet a fabrication release: the shop must confirm the 160 × 170 mm outline, actual thickness/material, and access for its rivet-setting tool. The 1.6 mm project thickness is a placeholder, not a shop specification.
 
 ## Shop handoff
 
 Use the editable KiCad project, the two native copper previews, outline and numbered assembly drawing for review. Manufacture only F.Cu, B.Cu and Edge.Cuts plus drilled holes when the material/outline review is complete. Do not request solder mask, solder paste stencils or silkscreen from this shop.
 
-KiCad's 42 CAD vias represent **manually installed copper rivets**, not chemically plated holes. Every one requires a 0.90 mm drill and 1.40 mm land on both faces, using the shop's 0.60 mm-ID / 0.80 mm-OD rivet. Select the rivet length for the confirmed board thickness. The four mounting holes are 3.20 mm NPTH. All other electrical terminations are surface solder pads. No hidden component-hole plating is assumed.
+KiCad's 48 CAD vias represent **manually installed copper rivets**, not chemically plated holes. Every one requires a 0.90 mm drill and 1.40 mm land on both faces, using the shop's 0.60 mm-ID / 0.80 mm-OD rivet. Select the rivet length for the confirmed board thickness. The four mounting holes are 3.20 mm NPTH. All other electrical terminations are surface solder pads. No hidden component-hole plating is assumed.
 
-The exact RV1–RV42 coordinates and net assignments are in `reports/shop-checks.json`, ordered by Y then X to match `preview/assembly.svg`. Sixteen rivets join ground copper and 26 carry other nets. Ground rivets are essential connections; omitting them leaves isolated returns.
+The exact RV1–RV48 coordinates and net assignments are in `reports/shop-checks.json`, ordered by Y then X to match `preview/assembly.svg`. Twenty-two rivets join ground copper and 26 carry other nets. Ground rivets are essential connections; omitting them leaves isolated returns.
 
 Rule areas keep each rivet's copper land outside component bodies with a 0.15 mm extra gap. They do not model the full setting-tool envelope. Set and solder the rivets before installing components. Have the shop check this order and the small SOD882 protection footprints on bare copper before accepting the job.
 
 ## Assembly
 
 1. Inspect the milled/etched copper and drill registration. Remove burrs and check for bridges, especially the 0.30 mm pad gaps at D1–D35.
-2. Install all 42 rivets; solder and inspect both faces. Verify continuity across each rivet and between all ground lands. Confirm that 5V_IN, 5V_FUSED, 3V3 and each signal remain isolated from ground except through their intended components.
-3. Fit the regulator, capacitors, resistors, transistor and fuse, then the six TS3V340 switches and 35 protection devices. Use the numbered assembly drawing for orientation; the board has no printed references. IC ground pads use solid copper connections and may need additional soldering heat.
+2. Install all 48 rivets; solder and inspect both faces. Verify continuity across each rivet and between all ground lands. Confirm that 5V_IN, 5V_FUSED, 3V3 and each signal remain isolated from ground except through their intended components.
+3. Fit the regulator, capacitors, resistors, transistor and fuse, then the six TS3V340 switches and 35 protection devices. Use the numbered assembly drawing for orientation; the board has no printed references. IC and Q1 ground pads use solid copper connections and may need additional soldering heat.
 4. Build five panel harnesses using the NorComp socket and wiring map in `HARNESS.md`. The distributed solder lands preserve VGA **electrical pin numbers**, but do not resemble the socket's physical pin pattern. Use `harness-land-map.csv` and meter every wire. Land 16 means shell/drain. Leave all input pin-9 wires and reserved contacts insulated and disconnected.
 5. Route each RGB signal with its own 75-ohm coax return to lands 6, 7 or 8 as appropriate. Keep internal harnesses short and secure them to the enclosure so the solder lands carry no cable force. The harness may branch to both sides of an IC pair; this is external socket wiring, not an interlayer PCB jumper.
 6. Insulate wire ends against adjacent bare copper. Fit the panel cable-retention hardware and provide board support using the mounting holes.

@@ -62,7 +62,7 @@ def footprint(p,nets,standalone=False):
         nn=f'(net {nets[net]} {q(netname(net))})' if net and not standalone else ''
         drill=f'(drill {pa["drill"]})' if pa['drill'] else ''
         layers='"F.Cu" "F.Paste" "F.Mask"' if pa['kind']=='smd' else '"*.Cu" "*.Mask"'
-        solid='(zone_connect 2)' if net=='GND' and ref.startswith('U') else ''
+        solid='(zone_connect 2)' if net=='GND' and ref.startswith(('U','Q')) else ''
         out.append(f'(pad {q(n)} {pa["kind"]} {pa["shape"]} (at {pa["x"]} {pa["y"]} {r}) (size {pa["w"]} {pa["h"]}) {drill} (layers {layers}) {nn} {solid})')
     out.append(')'); return '\n'.join(out)
 
@@ -95,7 +95,7 @@ def main():
         out.append(f'(zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid {uid("rivet_access_"+p["ref"])}) (hatch edge 0.5) (keepout (tracks allowed) (vias not_allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (polygon (pts {points})))')
     # Bare copper ground on both sides; all intentional interlayer joins need rivets.
     for layer in ['F.Cu','B.Cu']:
-        out.append(f'(zone (net {nets["GND"]}) (net_name "/GND") (layer "{layer}") (uuid {uid(layer)}) (hatch edge 0.5) (connect_pads (clearance 0.3)) (min_thickness 0.3) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts (xy 0.5 0.5) (xy {width-.5} 0.5) (xy {width-.5} {height-.5}) (xy 0.5 {height-.5}))))')
+        out.append(f'(zone (net {nets["GND"]}) (net_name "/GND") (layer "{layer}") (uuid {uid(layer)}) (hatch edge 0.5) (connect_pads (clearance 0.4)) (min_thickness 0.3) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts (xy 0.5 0.5) (xy {width-.5} 0.5) (xy {width-.5} {height-.5}) (xy 0.5 {height-.5}))))')
     # Provisional ground stitches for routing trial; retain every one in rivet count.
     for i,(x,y) in enumerate([(145,135),(15,80)]):
         out.append(f'(via (at {x} {y}) (size 1.4) (drill 0.9) (layers "F.Cu" "B.Cu") (net {nets["GND"]}) (uuid {uid("stitch"+str(i))}))')
