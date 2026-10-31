@@ -1,0 +1,8 @@
+__pycache__/
+*.kicad_prl
+*-backups/
+~*.lck
+vga4-routing-base.*
+*.dsn
+*.ses
+reports/router*.log

@@ -1,0 +1,5954 @@
+{
+  "title": "VGA 4:1 switcher - DRAFT",
+  "revision": "A DRAFT",
+  "status": "DRAFT - NOT FABRICATION QUALIFIED",
+  "board": {
+    "width": 160,
+    "height": 170,
+    "layers": 2,
+    "thickness": 1.6,
+    "thickness_confirmed": false,
+    "min_clearance": 0.3,
+    "min_track_width": 0.3,
+    "solder_mask": false,
+    "silkscreen": false,
+    "plated_component_holes": false
+  },
+  "controls": {
+    "enable": "GPIO_EN",
+    "active_high_enable": true,
+    "select_a": "SEL_A",
+    "select_b": "SEL_B",
+    "selection": "1 + SEL_A + 2 * SEL_B",
+    "default": "disabled; both selects low"
+  },
+  "qualification_notes": [
+    "Board thickness 1.6 mm is provisional and UNCONFIRMED.",
+    "Two copper layers; no solder mask or silkscreen in shop exports.",
+    "No through-hole component pads. Panel sockets attach through short shielded harnesses.",
+    "Harness pad order and final panel socket part require assembly review.",
+    "SOD882 pads retain 0.30 mm copper gap; hand soldering and local shop capability require review.",
+    "Static connectivity is checked; bandwidth, impedance, ESD, hot-plug, EDID and dynamic behavior are unqualified."
+  ],
+  "parts": [
+    {
+      "ref": "J1",
+      "value": "VGA IN 1 HARNESS",
+      "mpn": "CUSTOM-PANEL-HD15-HARNESS-TBD",
+      "footprint": "VGA_Switch4:DistributedHarness_J1_16Lands",
+      "group": "inputs",
+      "x": 45,
+      "y": 50.0,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "R",
+          "net": "I1_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "G",
+          "net": "I1_G",
+          "type": "passive"
+        },
+        "3": {
+          "name": "B",
+          "net": "I1_B",
+          "type": "passive"
+        },
+        "4": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "5": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        },
+        "6": {
+          "name": "R_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "7": {
+          "name": "G_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "8": {
+          "name": "B_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "9": {
+          "name": "+5V",
+          "net": null,
+          "type": "passive"
+        },
+        "10": {
+          "name": "SYNC_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "11": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "12": {
+          "name": "SDA",
+          "net": "I1_SDA",
+          "type": "passive"
+        },
+        "13": {
+          "name": "HS",
+          "net": "I1_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "VS",
+          "net": "I1_VS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "SCL",
+          "net": "I1_SCL",
+          "type": "passive"
+        },
+        "16": {
+          "name": "SHELL",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -23,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -23,
+          "y": -10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": 23,
+          "y": -10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -36,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -29,
+          "y": 6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -29,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -29,
+          "y": -10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": 29,
+          "y": -10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": -36,
+          "y": -10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 29,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": -36,
+          "y": 6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 23,
+          "y": 19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 23,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": -23,
+          "y": 6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": -23,
+          "y": 19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 29,
+          "y": 19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1,
+        -1,
+        1,
+        1
+      ],
+      "assembly_note": "Distributed panel-harness solder lands: use the coordinate/pin map; there is no connector-shaped pin sequence. Strain-relieve the harness to the enclosure before it branches onto these lands. RGB return lands remain beside their respective signal lands. Pin 16 is shell/drain; bond panel shells directly to chassis. Unused 4/11 and input 9 are isolated parking lands, not wires to join.",
+      "distributed_lands": true
+    },
+    {
+      "ref": "D1",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 25.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I1_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D2",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 39.2,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I1_G",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D3",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 39.2,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I1_B",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D4",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 25.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I1_HS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D5",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 55.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I1_VS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D6",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 69.19999999999999,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I1_SCL",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D7",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 69.19999999999999,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I1_SDA",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "J2",
+      "value": "VGA IN 2 HARNESS",
+      "mpn": "CUSTOM-PANEL-HD15-HARNESS-TBD",
+      "footprint": "VGA_Switch4:DistributedHarness_J2_16Lands",
+      "group": "inputs",
+      "x": 45,
+      "y": 50.0,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "R",
+          "net": "I2_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "G",
+          "net": "I2_G",
+          "type": "passive"
+        },
+        "3": {
+          "name": "B",
+          "net": "I2_B",
+          "type": "passive"
+        },
+        "4": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "5": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        },
+        "6": {
+          "name": "R_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "7": {
+          "name": "G_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "8": {
+          "name": "B_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "9": {
+          "name": "+5V",
+          "net": null,
+          "type": "passive"
+        },
+        "10": {
+          "name": "SYNC_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "11": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "12": {
+          "name": "SDA",
+          "net": "I2_SDA",
+          "type": "passive"
+        },
+        "13": {
+          "name": "HS",
+          "net": "I2_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "VS",
+          "net": "I2_VS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "SCL",
+          "net": "I2_SCL",
+          "type": "passive"
+        },
+        "16": {
+          "name": "SHELL",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -23,
+          "y": -19.6,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -23,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": 23,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -36,
+          "y": -19.6,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -29,
+          "y": 10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -29,
+          "y": -19.6,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -29,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": 29,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": -36,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 29,
+          "y": -19.6,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": -36,
+          "y": 10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 23,
+          "y": 24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 23,
+          "y": -19.6,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": -23,
+          "y": 10.399999999999999,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": -23,
+          "y": 24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 29,
+          "y": 24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1,
+        -1,
+        1,
+        1
+      ],
+      "assembly_note": "Distributed panel-harness solder lands: use the coordinate/pin map; there is no connector-shaped pin sequence. Strain-relieve the harness to the enclosure before it branches onto these lands. RGB return lands remain beside their respective signal lands. Pin 16 is shell/drain; bond panel shells directly to chassis. Unused 4/11 and input 9 are isolated parking lands, not wires to join.",
+      "distributed_lands": true
+    },
+    {
+      "ref": "D8",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 30.0,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I2_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D9",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 43.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I2_G",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D10",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 43.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I2_B",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D11",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 30.0,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I2_HS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D12",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 60.0,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I2_VS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D13",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 73.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I2_SCL",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D14",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 73.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I2_SDA",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "J3",
+      "value": "VGA IN 3 HARNESS",
+      "mpn": "CUSTOM-PANEL-HD15-HARNESS-TBD",
+      "footprint": "VGA_Switch4:DistributedHarness_J3_16Lands",
+      "group": "inputs",
+      "x": 45,
+      "y": 125.0,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "R",
+          "net": "I3_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "G",
+          "net": "I3_G",
+          "type": "passive"
+        },
+        "3": {
+          "name": "B",
+          "net": "I3_B",
+          "type": "passive"
+        },
+        "4": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "5": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        },
+        "6": {
+          "name": "R_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "7": {
+          "name": "G_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "8": {
+          "name": "B_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "9": {
+          "name": "+5V",
+          "net": null,
+          "type": "passive"
+        },
+        "10": {
+          "name": "SYNC_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "11": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "12": {
+          "name": "SDA",
+          "net": "I3_SDA",
+          "type": "passive"
+        },
+        "13": {
+          "name": "HS",
+          "net": "I3_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "VS",
+          "net": "I3_VS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "SCL",
+          "net": "I3_SCL",
+          "type": "passive"
+        },
+        "16": {
+          "name": "SHELL",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -23,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -23,
+          "y": -10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": 23,
+          "y": -10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -36,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -29,
+          "y": 6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -29,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -29,
+          "y": -10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": 29,
+          "y": -10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": -36,
+          "y": -10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 29,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": -36,
+          "y": 6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 23,
+          "y": 19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 23,
+          "y": -24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": -23,
+          "y": 6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": -23,
+          "y": 19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 29,
+          "y": 19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1,
+        -1,
+        1,
+        1
+      ],
+      "assembly_note": "Distributed panel-harness solder lands: use the coordinate/pin map; there is no connector-shaped pin sequence. Strain-relieve the harness to the enclosure before it branches onto these lands. RGB return lands remain beside their respective signal lands. Pin 16 is shell/drain; bond panel shells directly to chassis. Unused 4/11 and input 9 are isolated parking lands, not wires to join.",
+      "distributed_lands": true
+    },
+    {
+      "ref": "D15",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 100.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I3_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D16",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 114.19999999999999,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I3_G",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D17",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 114.19999999999999,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I3_B",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D18",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 100.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I3_HS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D19",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 130.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I3_VS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D20",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 144.2,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I3_SCL",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D21",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 144.2,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I3_SDA",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "J4",
+      "value": "VGA IN 4 HARNESS",
+      "mpn": "CUSTOM-PANEL-HD15-HARNESS-TBD",
+      "footprint": "VGA_Switch4:DistributedHarness_J4_16Lands",
+      "group": "inputs",
+      "x": 45,
+      "y": 125.0,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "R",
+          "net": "I4_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "G",
+          "net": "I4_G",
+          "type": "passive"
+        },
+        "3": {
+          "name": "B",
+          "net": "I4_B",
+          "type": "passive"
+        },
+        "4": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "5": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        },
+        "6": {
+          "name": "R_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "7": {
+          "name": "G_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "8": {
+          "name": "B_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "9": {
+          "name": "+5V",
+          "net": null,
+          "type": "passive"
+        },
+        "10": {
+          "name": "SYNC_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "11": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "12": {
+          "name": "SDA",
+          "net": "I4_SDA",
+          "type": "passive"
+        },
+        "13": {
+          "name": "HS",
+          "net": "I4_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "VS",
+          "net": "I4_VS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "SCL",
+          "net": "I4_SCL",
+          "type": "passive"
+        },
+        "16": {
+          "name": "SHELL",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -23,
+          "y": -19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -23,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": 23,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -36,
+          "y": -19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -29,
+          "y": 10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -29,
+          "y": -19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -29,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": 29,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": -36,
+          "y": -6.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 29,
+          "y": -19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": -36,
+          "y": 10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 23,
+          "y": 24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 23,
+          "y": -19.599999999999994,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": -23,
+          "y": 10.400000000000006,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": -23,
+          "y": 24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 29,
+          "y": 24.0,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1,
+        -1,
+        1,
+        1
+      ],
+      "assembly_note": "Distributed panel-harness solder lands: use the coordinate/pin map; there is no connector-shaped pin sequence. Strain-relieve the harness to the enclosure before it branches onto these lands. RGB return lands remain beside their respective signal lands. Pin 16 is shell/drain; bond panel shells directly to chassis. Unused 4/11 and input 9 are isolated parking lands, not wires to join.",
+      "distributed_lands": true
+    },
+    {
+      "ref": "D22",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 105.0,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I4_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D23",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 118.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I4_G",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D24",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 118.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I4_B",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D25",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 105.0,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I4_HS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D26",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 135.0,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I4_VS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D27",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 29,
+      "y": 148.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I4_SCL",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D28",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 61,
+      "y": 148.6,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "I4_SDA",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "J5",
+      "value": "VGA OUT HARNESS",
+      "mpn": "CUSTOM-PANEL-HD15-HARNESS-TBD",
+      "footprint": "VGA_Switch4:DistributedHarness_J5_16Lands",
+      "group": "output",
+      "x": 117,
+      "y": 96,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "R",
+          "net": "OUT_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "G",
+          "net": "OUT_G",
+          "type": "passive"
+        },
+        "3": {
+          "name": "B",
+          "net": "OUT_B",
+          "type": "passive"
+        },
+        "4": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "5": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        },
+        "6": {
+          "name": "R_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "7": {
+          "name": "G_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "8": {
+          "name": "B_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "9": {
+          "name": "+5V",
+          "net": "5V_FUSED",
+          "type": "passive"
+        },
+        "10": {
+          "name": "SYNC_RTN",
+          "net": "GND",
+          "type": "passive"
+        },
+        "11": {
+          "name": "RESERVED",
+          "net": null,
+          "type": "passive"
+        },
+        "12": {
+          "name": "SDA",
+          "net": "OUT_SDA",
+          "type": "passive"
+        },
+        "13": {
+          "name": "HS",
+          "net": "OUT_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "VS",
+          "net": "OUT_VS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "SCL",
+          "net": "OUT_SCL",
+          "type": "passive"
+        },
+        "16": {
+          "name": "SHELL",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -8,
+          "y": -22,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -13,
+          "y": -22,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": 2,
+          "y": -22,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": 13,
+          "y": 20,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -3,
+          "y": -17,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -8,
+          "y": -17,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -13,
+          "y": -17,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": 2,
+          "y": -17,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": 13,
+          "y": -12,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 7,
+          "y": -22,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": 13,
+          "y": 26,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 2,
+          "y": 23,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": -3,
+          "y": -22,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": -8,
+          "y": 23,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": -13,
+          "y": 23,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 12,
+          "y": -22,
+          "w": 2.8,
+          "h": 1.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1,
+        -1,
+        1,
+        1
+      ],
+      "assembly_note": "Distributed panel-harness solder lands: use the coordinate/pin map; there is no connector-shaped pin sequence. Strain-relieve the harness to the enclosure before it branches onto these lands. RGB return lands remain beside their respective signal lands. Pin 16 is shell/drain; bond panel shells directly to chassis. Unused 4/11 and input 9 are isolated parking lands, not wires to join.",
+      "distributed_lands": true
+    },
+    {
+      "ref": "D29",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 108.60000000000001,
+      "y": 70,
+      "rotation": 180,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "OUT_R",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D30",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 104.4,
+      "y": 70,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "OUT_G",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D31",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 119.4,
+      "y": 70,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "OUT_B",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D32",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 117,
+      "y": 76.8,
+      "rotation": 270,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "OUT_HS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D33",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 108.60000000000001,
+      "y": 115,
+      "rotation": 180,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "OUT_VS",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D34",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 104.4,
+      "y": 115,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "OUT_SCL",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "D35",
+      "value": "PESD5V0F1BL-Q",
+      "mpn": "PESD5V0F1BL-QYL",
+      "footprint": "VGA_Switch4:SOD882",
+      "group": "esd",
+      "x": 119.4,
+      "y": 115,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "OUT_SDA",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.4,
+          "y": 0,
+          "w": 0.5,
+          "h": 0.65,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.5,
+        -0.3,
+        0.5,
+        0.3
+      ]
+    },
+    {
+      "ref": "U1",
+      "value": "TS3V340D",
+      "mpn": "TS3V340DR",
+      "footprint": "VGA_Switch4:SOIC16_3.9x9.9_P1.27",
+      "group": "mux",
+      "x": 45,
+      "y": 35,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "SEL",
+          "net": "SEL_A",
+          "type": "input"
+        },
+        "2": {
+          "name": "S1A",
+          "net": "I1_R",
+          "type": "passive"
+        },
+        "3": {
+          "name": "S2A",
+          "net": "I2_R",
+          "type": "passive"
+        },
+        "4": {
+          "name": "DA",
+          "net": "PAIR_A_R",
+          "type": "passive"
+        },
+        "5": {
+          "name": "S1B",
+          "net": "I1_G",
+          "type": "passive"
+        },
+        "6": {
+          "name": "S2B",
+          "net": "I2_G",
+          "type": "passive"
+        },
+        "7": {
+          "name": "DB",
+          "net": "PAIR_A_G",
+          "type": "passive"
+        },
+        "8": {
+          "name": "GND",
+          "net": "GND",
+          "type": "power_in"
+        },
+        "9": {
+          "name": "DC",
+          "net": "PAIR_A_B",
+          "type": "passive"
+        },
+        "10": {
+          "name": "S2C",
+          "net": "I2_B",
+          "type": "passive"
+        },
+        "11": {
+          "name": "S1C",
+          "net": "I1_B",
+          "type": "passive"
+        },
+        "12": {
+          "name": "DD",
+          "net": "PAIR_A_HS",
+          "type": "passive"
+        },
+        "13": {
+          "name": "S2D",
+          "net": "I2_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "S1D",
+          "net": "I1_HS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "~{EN}",
+          "net": "OE_N",
+          "type": "input"
+        },
+        "16": {
+          "name": "VCC",
+          "net": "3V3",
+          "type": "power_in"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": -2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": 2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": 2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": 2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": 2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.95,
+        -4.95,
+        1.95,
+        4.95
+      ],
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ts3v340.pdf",
+      "stage": 1
+    },
+    {
+      "ref": "C1",
+      "value": "100nF 16V X7R",
+      "mpn": "GRM21BR71C104KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 45,
+      "y": 27,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "U2",
+      "value": "TS3V340D",
+      "mpn": "TS3V340DR",
+      "footprint": "VGA_Switch4:SOIC16_3.9x9.9_P1.27",
+      "group": "mux",
+      "x": 45,
+      "y": 65,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "SEL",
+          "net": "SEL_A",
+          "type": "input"
+        },
+        "2": {
+          "name": "S1A",
+          "net": "I1_VS",
+          "type": "passive"
+        },
+        "3": {
+          "name": "S2A",
+          "net": "I2_VS",
+          "type": "passive"
+        },
+        "4": {
+          "name": "DA",
+          "net": "PAIR_A_VS",
+          "type": "passive"
+        },
+        "5": {
+          "name": "S1B",
+          "net": "I1_SCL",
+          "type": "passive"
+        },
+        "6": {
+          "name": "S2B",
+          "net": "I2_SCL",
+          "type": "passive"
+        },
+        "7": {
+          "name": "DB",
+          "net": "PAIR_A_SCL",
+          "type": "passive"
+        },
+        "8": {
+          "name": "GND",
+          "net": "GND",
+          "type": "power_in"
+        },
+        "9": {
+          "name": "DC",
+          "net": "PAIR_A_SDA",
+          "type": "passive"
+        },
+        "10": {
+          "name": "S2C",
+          "net": "I2_SDA",
+          "type": "passive"
+        },
+        "11": {
+          "name": "S1C",
+          "net": "I1_SDA",
+          "type": "passive"
+        },
+        "12": {
+          "name": "DD",
+          "net": null,
+          "type": "passive"
+        },
+        "13": {
+          "name": "S2D",
+          "net": null,
+          "type": "passive"
+        },
+        "14": {
+          "name": "S1D",
+          "net": null,
+          "type": "passive"
+        },
+        "15": {
+          "name": "~{EN}",
+          "net": "OE_N",
+          "type": "input"
+        },
+        "16": {
+          "name": "VCC",
+          "net": "3V3",
+          "type": "power_in"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": -2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": 2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": 2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": 2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": 2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.95,
+        -4.95,
+        1.95,
+        4.95
+      ],
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ts3v340.pdf",
+      "stage": 1
+    },
+    {
+      "ref": "C2",
+      "value": "100nF 16V X7R",
+      "mpn": "GRM21BR71C104KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 45,
+      "y": 57,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "U3",
+      "value": "TS3V340D",
+      "mpn": "TS3V340DR",
+      "footprint": "VGA_Switch4:SOIC16_3.9x9.9_P1.27",
+      "group": "mux",
+      "x": 45,
+      "y": 110,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "SEL",
+          "net": "SEL_A",
+          "type": "input"
+        },
+        "2": {
+          "name": "S1A",
+          "net": "I3_R",
+          "type": "passive"
+        },
+        "3": {
+          "name": "S2A",
+          "net": "I4_R",
+          "type": "passive"
+        },
+        "4": {
+          "name": "DA",
+          "net": "PAIR_B_R",
+          "type": "passive"
+        },
+        "5": {
+          "name": "S1B",
+          "net": "I3_G",
+          "type": "passive"
+        },
+        "6": {
+          "name": "S2B",
+          "net": "I4_G",
+          "type": "passive"
+        },
+        "7": {
+          "name": "DB",
+          "net": "PAIR_B_G",
+          "type": "passive"
+        },
+        "8": {
+          "name": "GND",
+          "net": "GND",
+          "type": "power_in"
+        },
+        "9": {
+          "name": "DC",
+          "net": "PAIR_B_B",
+          "type": "passive"
+        },
+        "10": {
+          "name": "S2C",
+          "net": "I4_B",
+          "type": "passive"
+        },
+        "11": {
+          "name": "S1C",
+          "net": "I3_B",
+          "type": "passive"
+        },
+        "12": {
+          "name": "DD",
+          "net": "PAIR_B_HS",
+          "type": "passive"
+        },
+        "13": {
+          "name": "S2D",
+          "net": "I4_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "S1D",
+          "net": "I3_HS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "~{EN}",
+          "net": "OE_N",
+          "type": "input"
+        },
+        "16": {
+          "name": "VCC",
+          "net": "3V3",
+          "type": "power_in"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": -2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": 2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": 2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": 2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": 2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.95,
+        -4.95,
+        1.95,
+        4.95
+      ],
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ts3v340.pdf",
+      "stage": 1
+    },
+    {
+      "ref": "C3",
+      "value": "100nF 16V X7R",
+      "mpn": "GRM21BR71C104KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 45,
+      "y": 102,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "U4",
+      "value": "TS3V340D",
+      "mpn": "TS3V340DR",
+      "footprint": "VGA_Switch4:SOIC16_3.9x9.9_P1.27",
+      "group": "mux",
+      "x": 45,
+      "y": 140,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "SEL",
+          "net": "SEL_A",
+          "type": "input"
+        },
+        "2": {
+          "name": "S1A",
+          "net": "I3_VS",
+          "type": "passive"
+        },
+        "3": {
+          "name": "S2A",
+          "net": "I4_VS",
+          "type": "passive"
+        },
+        "4": {
+          "name": "DA",
+          "net": "PAIR_B_VS",
+          "type": "passive"
+        },
+        "5": {
+          "name": "S1B",
+          "net": "I3_SCL",
+          "type": "passive"
+        },
+        "6": {
+          "name": "S2B",
+          "net": "I4_SCL",
+          "type": "passive"
+        },
+        "7": {
+          "name": "DB",
+          "net": "PAIR_B_SCL",
+          "type": "passive"
+        },
+        "8": {
+          "name": "GND",
+          "net": "GND",
+          "type": "power_in"
+        },
+        "9": {
+          "name": "DC",
+          "net": "PAIR_B_SDA",
+          "type": "passive"
+        },
+        "10": {
+          "name": "S2C",
+          "net": "I4_SDA",
+          "type": "passive"
+        },
+        "11": {
+          "name": "S1C",
+          "net": "I3_SDA",
+          "type": "passive"
+        },
+        "12": {
+          "name": "DD",
+          "net": null,
+          "type": "passive"
+        },
+        "13": {
+          "name": "S2D",
+          "net": null,
+          "type": "passive"
+        },
+        "14": {
+          "name": "S1D",
+          "net": null,
+          "type": "passive"
+        },
+        "15": {
+          "name": "~{EN}",
+          "net": "OE_N",
+          "type": "input"
+        },
+        "16": {
+          "name": "VCC",
+          "net": "3V3",
+          "type": "power_in"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": -2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": 2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": 2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": 2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": 2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.95,
+        -4.95,
+        1.95,
+        4.95
+      ],
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ts3v340.pdf",
+      "stage": 1
+    },
+    {
+      "ref": "C4",
+      "value": "100nF 16V X7R",
+      "mpn": "GRM21BR71C104KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 45,
+      "y": 132,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "U5",
+      "value": "TS3V340D",
+      "mpn": "TS3V340DR",
+      "footprint": "VGA_Switch4:SOIC16_3.9x9.9_P1.27",
+      "group": "mux",
+      "x": 112,
+      "y": 60,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "SEL",
+          "net": "SEL_B",
+          "type": "input"
+        },
+        "2": {
+          "name": "S1A",
+          "net": "PAIR_A_R",
+          "type": "passive"
+        },
+        "3": {
+          "name": "S2A",
+          "net": "PAIR_B_R",
+          "type": "passive"
+        },
+        "4": {
+          "name": "DA",
+          "net": "OUT_R",
+          "type": "passive"
+        },
+        "5": {
+          "name": "S1B",
+          "net": "PAIR_A_G",
+          "type": "passive"
+        },
+        "6": {
+          "name": "S2B",
+          "net": "PAIR_B_G",
+          "type": "passive"
+        },
+        "7": {
+          "name": "DB",
+          "net": "OUT_G",
+          "type": "passive"
+        },
+        "8": {
+          "name": "GND",
+          "net": "GND",
+          "type": "power_in"
+        },
+        "9": {
+          "name": "DC",
+          "net": "OUT_B",
+          "type": "passive"
+        },
+        "10": {
+          "name": "S2C",
+          "net": "PAIR_B_B",
+          "type": "passive"
+        },
+        "11": {
+          "name": "S1C",
+          "net": "PAIR_A_B",
+          "type": "passive"
+        },
+        "12": {
+          "name": "DD",
+          "net": "OUT_HS",
+          "type": "passive"
+        },
+        "13": {
+          "name": "S2D",
+          "net": "PAIR_B_HS",
+          "type": "passive"
+        },
+        "14": {
+          "name": "S1D",
+          "net": "PAIR_A_HS",
+          "type": "passive"
+        },
+        "15": {
+          "name": "~{EN}",
+          "net": "OE_N",
+          "type": "input"
+        },
+        "16": {
+          "name": "VCC",
+          "net": "3V3",
+          "type": "power_in"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": -2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": 2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": 2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": 2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": 2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.95,
+        -4.95,
+        1.95,
+        4.95
+      ],
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ts3v340.pdf",
+      "stage": 2
+    },
+    {
+      "ref": "C5",
+      "value": "100nF 16V X7R",
+      "mpn": "GRM21BR71C104KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 112,
+      "y": 52,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "U6",
+      "value": "TS3V340D",
+      "mpn": "TS3V340DR",
+      "footprint": "VGA_Switch4:SOIC16_3.9x9.9_P1.27",
+      "group": "mux",
+      "x": 112,
+      "y": 105,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "SEL",
+          "net": "SEL_B",
+          "type": "input"
+        },
+        "2": {
+          "name": "S1A",
+          "net": "PAIR_A_VS",
+          "type": "passive"
+        },
+        "3": {
+          "name": "S2A",
+          "net": "PAIR_B_VS",
+          "type": "passive"
+        },
+        "4": {
+          "name": "DA",
+          "net": "OUT_VS",
+          "type": "passive"
+        },
+        "5": {
+          "name": "S1B",
+          "net": "PAIR_A_SCL",
+          "type": "passive"
+        },
+        "6": {
+          "name": "S2B",
+          "net": "PAIR_B_SCL",
+          "type": "passive"
+        },
+        "7": {
+          "name": "DB",
+          "net": "OUT_SCL",
+          "type": "passive"
+        },
+        "8": {
+          "name": "GND",
+          "net": "GND",
+          "type": "power_in"
+        },
+        "9": {
+          "name": "DC",
+          "net": "OUT_SDA",
+          "type": "passive"
+        },
+        "10": {
+          "name": "S2C",
+          "net": "PAIR_B_SDA",
+          "type": "passive"
+        },
+        "11": {
+          "name": "S1C",
+          "net": "PAIR_A_SDA",
+          "type": "passive"
+        },
+        "12": {
+          "name": "DD",
+          "net": null,
+          "type": "passive"
+        },
+        "13": {
+          "name": "S2D",
+          "net": null,
+          "type": "passive"
+        },
+        "14": {
+          "name": "S1D",
+          "net": null,
+          "type": "passive"
+        },
+        "15": {
+          "name": "~{EN}",
+          "net": "OE_N",
+          "type": "input"
+        },
+        "16": {
+          "name": "VCC",
+          "net": "3V3",
+          "type": "power_in"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": -2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": -2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": -2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "7",
+          "x": -2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "8",
+          "x": -2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "9",
+          "x": 2.7,
+          "y": 4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "10",
+          "x": 2.7,
+          "y": 3.175,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "11",
+          "x": 2.7,
+          "y": 1.9049999999999994,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "12",
+          "x": 2.7,
+          "y": 0.6349999999999998,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "13",
+          "x": 2.7,
+          "y": -0.6350000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "14",
+          "x": 2.7,
+          "y": -1.9050000000000002,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "15",
+          "x": 2.7,
+          "y": -3.1750000000000003,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "16",
+          "x": 2.7,
+          "y": -4.445,
+          "w": 1.55,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.95,
+        -4.95,
+        1.95,
+        4.95
+      ],
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ts3v340.pdf",
+      "stage": 2
+    },
+    {
+      "ref": "C6",
+      "value": "100nF 16V X7R",
+      "mpn": "GRM21BR71C104KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 112,
+      "y": 97,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "U7",
+      "value": "AP2112K-3.3",
+      "mpn": "AP2112K-3.3TRG1",
+      "footprint": "VGA_Switch4:SOT23_5",
+      "group": "power",
+      "x": 119,
+      "y": 151,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "VIN",
+          "net": "5V_FUSED",
+          "type": "power_in"
+        },
+        "2": {
+          "name": "GND",
+          "net": "GND",
+          "type": "power_in"
+        },
+        "3": {
+          "name": "EN",
+          "net": "5V_FUSED",
+          "type": "input"
+        },
+        "4": {
+          "name": "NC",
+          "net": null,
+          "type": "passive"
+        },
+        "5": {
+          "name": "VOUT",
+          "net": "3V3",
+          "type": "power_out"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -1.1,
+          "y": -0.95,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -1.1,
+          "y": 0,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -1.1,
+          "y": 0.95,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": 1.1,
+          "y": 0.95,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": 1.1,
+          "y": -0.95,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.8,
+        -1.45,
+        0.8,
+        1.45
+      ]
+    },
+    {
+      "ref": "C7",
+      "value": "1uF 16V X7R",
+      "mpn": "GRM21BR71C105KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 113,
+      "y": 151,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "5V_FUSED",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "C8",
+      "value": "1uF 16V X7R",
+      "mpn": "GRM21BR71C105KA01L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 125,
+      "y": 151,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "C9",
+      "value": "10uF 16V X5R",
+      "mpn": "GRM21BR61C106KE15L",
+      "footprint": "VGA_Switch4:C0805",
+      "group": "power",
+      "x": 108,
+      "y": 151,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "5V_FUSED",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "F1",
+      "value": "PTC 0.5A",
+      "mpn": "MF-MSMF050-2",
+      "footprint": "VGA_Switch4:Fuse1812",
+      "group": "power",
+      "x": 98,
+      "y": 155,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "5V_IN",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "5V_FUSED",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -2.2,
+          "y": 0,
+          "w": 1.8,
+          "h": 3.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 2.2,
+          "y": 0,
+          "w": 1.8,
+          "h": 3.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -3.0,
+        -1,
+        3.0,
+        1
+      ]
+    },
+    {
+      "ref": "J6",
+      "value": "5V INPUT WIRE",
+      "mpn": "WIRE-SOLDER-PADS",
+      "footprint": "VGA_Switch4:WirePads_1x02_P3.2_2x3",
+      "group": "power",
+      "x": 86,
+      "y": 155,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "5V_IN",
+          "net": "5V_IN",
+          "type": "passive"
+        },
+        "2": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -1.6,
+          "y": 0,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 1.6,
+          "y": 0,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -2.6,
+        -1.5,
+        2.6,
+        1.5
+      ]
+    },
+    {
+      "ref": "J7",
+      "value": "PI CONTROL WIRE",
+      "mpn": "WIRE-SOLDER-PADS",
+      "footprint": "VGA_Switch4:ControlHarness_6Lands",
+      "group": "control",
+      "x": 141,
+      "y": 158,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        },
+        "2": {
+          "name": "SEL_A",
+          "net": "GPIO_A",
+          "type": "passive"
+        },
+        "3": {
+          "name": "SEL_B",
+          "net": "GPIO_B",
+          "type": "passive"
+        },
+        "4": {
+          "name": "ENABLE",
+          "net": "GPIO_EN",
+          "type": "passive"
+        },
+        "5": {
+          "name": "GND",
+          "net": "GND",
+          "type": "passive"
+        },
+        "6": {
+          "name": "NC",
+          "net": null,
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -8.0,
+          "y": 0,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -4.800000000000001,
+          "y": 0,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": -1.6,
+          "y": 0,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "4",
+          "x": 1.6,
+          "y": 0,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "5",
+          "x": 4.800000000000001,
+          "y": 6,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "6",
+          "x": 8.0,
+          "y": 0,
+          "w": 2,
+          "h": 3,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -9,
+        -1.5,
+        9,
+        7.5
+      ],
+      "distributed_lands": true
+    },
+    {
+      "ref": "R1",
+      "value": "1k 1%",
+      "mpn": "RC0805FR-071KL",
+      "footprint": "VGA_Switch4:R0805",
+      "group": "control",
+      "x": 132,
+      "y": 148,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "GPIO_A",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "SEL_A",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "R4",
+      "value": "100k 1%",
+      "mpn": "RC0805FR-07100KL",
+      "footprint": "VGA_Switch4:R0805",
+      "group": "control",
+      "x": 135,
+      "y": 148,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "SEL_A",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "R2",
+      "value": "1k 1%",
+      "mpn": "RC0805FR-071KL",
+      "footprint": "VGA_Switch4:R0805",
+      "group": "control",
+      "x": 139,
+      "y": 148,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "GPIO_B",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "SEL_B",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "R5",
+      "value": "100k 1%",
+      "mpn": "RC0805FR-07100KL",
+      "footprint": "VGA_Switch4:R0805",
+      "group": "control",
+      "x": 142,
+      "y": 148,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "SEL_B",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "R3",
+      "value": "100R 1%",
+      "mpn": "RC0805FR-07100RL",
+      "footprint": "VGA_Switch4:R0805",
+      "group": "control",
+      "x": 146,
+      "y": 148,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "GPIO_EN",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "EN_GATE",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "R6",
+      "value": "4.7k 1%",
+      "mpn": "RC0805FR-074K7L",
+      "footprint": "VGA_Switch4:R0805",
+      "group": "control",
+      "x": 149,
+      "y": 148,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "EN_GATE",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "GND",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "R7",
+      "value": "10k 1%",
+      "mpn": "RC0805FR-0710KL",
+      "footprint": "VGA_Switch4:R0805",
+      "group": "control",
+      "x": 143,
+      "y": 140,
+      "rotation": 90,
+      "pins": {
+        "1": {
+          "name": "1",
+          "net": "3V3",
+          "type": "passive"
+        },
+        "2": {
+          "name": "2",
+          "net": "OE_N",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": 0.95,
+          "y": 0,
+          "w": 1.2,
+          "h": 1.4,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -1.75,
+        -1,
+        1.75,
+        1
+      ]
+    },
+    {
+      "ref": "Q1",
+      "value": "AO3400A",
+      "mpn": "AO3400A",
+      "footprint": "VGA_Switch4:SOT23",
+      "group": "control",
+      "x": 136,
+      "y": 140,
+      "rotation": 0,
+      "pins": {
+        "1": {
+          "name": "G",
+          "net": "EN_GATE",
+          "type": "input"
+        },
+        "2": {
+          "name": "S",
+          "net": "GND",
+          "type": "passive"
+        },
+        "3": {
+          "name": "D",
+          "net": "OE_N",
+          "type": "passive"
+        }
+      },
+      "pads": [
+        {
+          "num": "1",
+          "x": -1.1,
+          "y": -0.95,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "2",
+          "x": -1.1,
+          "y": 0.95,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        },
+        {
+          "num": "3",
+          "x": 1.1,
+          "y": 0,
+          "w": 1,
+          "h": 0.6,
+          "kind": "smd",
+          "drill": 0,
+          "shape": "rect"
+        }
+      ],
+      "body": [
+        -0.8,
+        -1.45,
+        0.8,
+        1.45
+      ]
+    },
+    {
+      "ref": "H1",
+      "value": "M3 mounting NPTH",
+      "mpn": "MECHANICAL",
+      "footprint": "VGA_Switch4:MountingHole_3.2",
+      "group": "mechanical",
+      "x": 5,
+      "y": 5,
+      "rotation": 0,
+      "pins": {},
+      "pads": [
+        {
+          "num": "",
+          "x": 0,
+          "y": 0,
+          "w": 3.2,
+          "h": 3.2,
+          "kind": "np_thru_hole",
+          "drill": 3.2,
+          "shape": "circle"
+        }
+      ],
+      "body": [
+        -3,
+        -3,
+        3,
+        3
+      ]
+    },
+    {
+      "ref": "H2",
+      "value": "M3 mounting NPTH",
+      "mpn": "MECHANICAL",
+      "footprint": "VGA_Switch4:MountingHole_3.2",
+      "group": "mechanical",
+      "x": 155,
+      "y": 5,
+      "rotation": 0,
+      "pins": {},
+      "pads": [
+        {
+          "num": "",
+          "x": 0,
+          "y": 0,
+          "w": 3.2,
+          "h": 3.2,
+          "kind": "np_thru_hole",
+          "drill": 3.2,
+          "shape": "circle"
+        }
+      ],
+      "body": [
+        -3,
+        -3,
+        3,
+        3
+      ]
+    },
+    {
+      "ref": "H3",
+      "value": "M3 mounting NPTH",
+      "mpn": "MECHANICAL",
+      "footprint": "VGA_Switch4:MountingHole_3.2",
+      "group": "mechanical",
+      "x": 5,
+      "y": 165,
+      "rotation": 0,
+      "pins": {},
+      "pads": [
+        {
+          "num": "",
+          "x": 0,
+          "y": 0,
+          "w": 3.2,
+          "h": 3.2,
+          "kind": "np_thru_hole",
+          "drill": 3.2,
+          "shape": "circle"
+        }
+      ],
+      "body": [
+        -3,
+        -3,
+        3,
+        3
+      ]
+    },
+    {
+      "ref": "H4",
+      "value": "M3 mounting NPTH",
+      "mpn": "MECHANICAL",
+      "footprint": "VGA_Switch4:MountingHole_3.2",
+      "group": "mechanical",
+      "x": 155,
+      "y": 165,
+      "rotation": 0,
+      "pins": {},
+      "pads": [
+        {
+          "num": "",
+          "x": 0,
+          "y": 0,
+          "w": 3.2,
+          "h": 3.2,
+          "kind": "np_thru_hole",
+          "drill": 3.2,
+          "shape": "circle"
+        }
+      ],
+      "body": [
+        -3,
+        -3,
+        3,
+        3
+      ]
+    }
+  ]
+}

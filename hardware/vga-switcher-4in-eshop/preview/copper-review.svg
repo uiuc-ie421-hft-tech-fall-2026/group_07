@@ -1,0 +1,1760 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1240" viewBox="0 0 1120 1240">
+<rect width="1120" height="1240" fill="#ffffff"/>
+<style>text{font-family:Arial,sans-serif;fill:#142b3b}</style>
+<text x="40" y="36" font-size="25" font-weight="bold">VGA 4:1 — outer copper review</text>
+<text x="40" y="65" font-size="17">DRAFT • thickness / shop size unconfirmed • top view • no printed silkscreen</text>
+<g transform="translate(48,95) scale(6.4)">
+<rect width="160" height="170" fill="#f8fafb" stroke="#263d4c" stroke-width=".15"/>
+<path d="M 107.508 59.2424 L 107.509 59.244" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 41.8858 59.2424 L 107.508 59.2424" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 43.5547 45.0997 L 43.5547 45.0998" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 43.5547 45.0998 L 95.7702 45.0998" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 95.7702 45.0998 L 107.495 56.825" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 42.1909 85.0 L 70.7987 85.0" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 70.7987 85.0 L 86.4738 100.675" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 86.4738 100.675 L 86.4738 100.995" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 102.823 93.7054 L 116.481 107.364" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 96.6339 93.7054 L 102.823 93.7054" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 43.5643 77.0501 L 64.9657 77.0501" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 64.9657 77.0501 L 87.6928 99.7772" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 111.8 76.3847 L 95.4821 92.7023" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 95.4821 92.7023 L 95.4821 94.5342" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 95.4821 94.5342 L 75.2383 114.778" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 75.2383 114.778 L 49.4925 114.778" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 79.9407 117.055 L 41.0733 117.055" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 101.583 95.4128 L 79.9407 117.055" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 78.5264 110.635 L 49.5159 110.635" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 90.7804 84.7586 L 90.7804 98.381" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 90.7804 98.381 L 78.5264 110.635" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 116.496 59.0435 L 90.7804 84.7586" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 56.9982 92.8769 L 40.5101 109.365" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 77.0468 92.8769 L 56.9982 92.8769" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 71.9169 142.689 L 107.32 107.285" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 40.5212 142.689 L 71.9169 142.689" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 91.5184 145.0096 L 49.4913 145.0096" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 115.6489 120.8791 L 91.5184 145.0096" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 40.5074 139.365 L 71.2427 139.365" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 71.2427 139.365 L 107.513 103.095" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 108.2243 57.869 L 116.9718 57.869" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 105.5557 56.5999 L 106.9903 58.0345" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 117.6578 107.8943 L 111.7534 113.7987" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 108.0588 58.0345 L 108.2243 57.869" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 116.9718 57.869 L 117.6578 58.555" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 106.9903 58.0345 L 108.0588 58.0345" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 117.6578 58.555 L 117.6578 107.8943" fill="none" stroke="#267bbe" stroke-width="0.3"/>
+<path d="M 115.927 100.555 L 122.09 94.3917" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 57.0 L 44.05 59.2732" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.05 52.0 L 111.05 53.1517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 144.152 140.95 L 144.854 140.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 144.2 159.632 L 143.848 159.983" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 100.555 L 115.927 100.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 30.555 L 48.9267 30.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 55.8483 L 45.5023 54.396" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.05 98.1517 L 111.07 98.1517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 125.0 153.151 L 125.0 151.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.07 98.1517 L 113.473 100.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 122.09 61.7183 L 115.927 55.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 100.555 L 113.473 100.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.927 100.555 L 123.592 108.221" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 120.1 150.05 L 121.052 150.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 150.154 150.505 L 144.2 156.458" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 143.0 140.95 L 144.152 140.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 57.0 L 44.05 55.8483" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.2304 105.555 L 45.2304 121.556" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 30.555 L 46.4733 30.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.05 53.1517 L 111.07 53.1517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 133.152 L 44.07 133.152" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 27.0 L 44.05 28.1517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 122.737 L 44.05 132.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.3318 60.555 L 47.7 60.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.07 28.1517 L 44.05 28.1517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 102.0 L 44.05 100.848" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 131.833 159.983 L 125.0 153.151" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 100.848 L 45.3318 99.5665" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 125.0 151.95 L 122.952 151.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 144.2 156.458 L 144.2 159.632" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.07 133.152 L 46.4733 135.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 46.4733 30.555 L 44.07 28.1517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 102.0 L 44.05 103.152" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 135.555 L 46.4733 135.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 144.152 138.263 L 144.152 140.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 150.154 146.249 L 150.154 150.505" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 123.592 112.467 L 131.852 120.727" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 55.555 L 115.927 55.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 105.555 L 46.4733 105.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 131.852 120.727 L 131.852 125.963" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.2304 104.332 L 45.2304 105.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 123.592 108.221 L 123.592 112.467" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 122.09 94.3917 L 122.09 61.7183" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.2304 121.556 L 44.05 122.737" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 30.555 L 54.9894 24.4923" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 59.2732 L 45.3318 60.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 55.555 L 113.473 55.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 122.952 151.95 L 121.052 150.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 132.0 L 44.05 133.152" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.05 52.0 L 109.998 52.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.05 103.152 L 45.2304 104.332" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 131.852 125.963 L 144.152 138.263" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.2304 105.555 L 46.4733 105.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.07 53.1517 L 113.473 55.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.5023 31.5275 L 46.4748 30.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 82.4906 24.4923 L 109.998 52.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.3318 99.5665 L 45.3318 60.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 54.9894 24.4923 L 82.4906 24.4923" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 144.854 140.95 L 150.154 146.249" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 45.5023 54.396 L 45.5023 31.5275" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 143.848 159.983 L 131.833 159.983" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.05 97.0 L 111.05 98.1517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 116.948 151.95 L 116.948 150.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.9 150.05 L 116.948 150.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.0 151.95 L 113.0 151.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.9 151.95 L 118.852 151.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 146.373 160.621 L 127.24 160.621" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 127.24 160.621 L 118.852 152.232" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 150.762 102.91 L 150.762 151.879" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.0 151.95 L 108.0 153.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 106.002 155.0 L 108.0 153.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 100.2 155.0 L 106.002 155.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 150.762 151.879 L 147.4 155.241" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 118.852 152.232 L 118.852 151.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 113.0 151.95 L 117.9 151.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 147.4 155.241 L 147.4 159.594" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 130.0 84.0 L 131.852 84.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 147.4 159.594 L 146.373 160.621" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 131.852 84.0 L 150.762 102.91" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 92.4792 156.969 L 94.4483 155.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 84.4 155.0 L 85.8517 155.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 86.3691 156.969 L 92.4792 156.969" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 85.8517 155.0 L 85.8517 156.452" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 95.8 155.0 L 94.4483 155.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 85.8517 156.452 L 86.3691 156.969" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 146.576 147.05 L 140.927 141.402" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 147.848 148.95 L 147.848 147.747" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 135.408 139.802 L 134.9 139.802" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 146.0 147.05 L 147.152 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 147.848 147.747 L 147.152 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 140.927 141.402 L 137.008 141.402" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 134.9 139.05 L 134.9 139.802" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 149.0 148.95 L 147.848 148.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 137.008 141.402 L 135.408 139.802" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 132.0 148.95 L 132.0 150.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 136.2 158.0 L 136.2 154.202" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 136.2 154.202 L 132.0 150.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 139.4 158.0 L 139.4 150.402" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 139.4 150.402 L 139.0 150.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 139.0 148.95 L 139.0 150.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 146.0 148.95 L 146.0 150.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 142.6 153.402 L 146.0 150.002" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 142.6 158.0 L 142.6 153.402" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 36.905 L 55.1049 36.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 39.6 L 68.0 39.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 57.7999 39.6 L 61.0 39.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 55.1049 36.905 L 57.7999 39.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 35.635 L 35.4569 35.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 35.4569 35.635 L 31.4919 39.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 31.4919 39.6 L 29.0 39.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 39.6 L 22.0 39.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 33.095 L 54.6067 33.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 26.3508 L 65.7975 26.3508" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 65.7975 26.3508 L 66.1483 26.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 26.0 L 61.0 26.7017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 26.0 L 66.1483 26.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 54.6067 33.095 L 61.0 26.7017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 26.0 L 29.0 26.7017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 26.3508 L 24.2025 26.3508" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 34.1233 31.825 L 29.0 26.7017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 24.2025 26.3508 L 23.8517 26.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 26.0 L 23.8517 26.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 31.825 L 34.1233 31.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 35.4986 65.635 L 31.5336 69.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 31.5336 69.6 L 29.0 69.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 69.6 L 22.0 69.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 65.635 L 35.4986 65.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 55.1049 66.905 L 57.7999 69.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 57.7999 69.6 L 61.0 69.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 66.905 L 55.1049 66.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 69.6 L 68.0 69.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 24.2025 56.3508 L 23.8517 56.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 61.825 L 34.1233 61.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 56.0 L 29.0 56.7017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 56.3508 L 24.2025 56.3508" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 34.1233 61.825 L 29.0 56.7017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 56.0 L 23.8517 56.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 38.175 L 48.9267 38.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 54.7517 44.0 L 61.0 44.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 44.0 L 61.0 44.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 38.175 L 54.7517 44.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 39.1447 36.905 L 32.0497 44.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 36.905 L 39.1447 36.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 44.0 L 29.0 44.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 32.0497 44.0 L 29.0 44.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 30.4 L 61.0 30.4" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 34.365 L 57.7367 34.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 30.4 L 61.0 31.1017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 57.7367 34.365 L 61.0 31.1017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 33.095 L 30.9933 33.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 30.4 L 29.0 30.4" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 30.9933 33.095 L 29.0 31.1017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 30.4 L 29.0 31.1017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 39.27 66.905 L 32.175 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 66.905 L 39.27 66.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 74.0 L 29.0 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 32.175 74.0 L 29.0 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 68.175 L 52.1695 68.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 74.0 L 61.0 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 52.1695 68.175 L 57.9945 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 57.9945 74.0 L 61.0 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 63.095 L 30.9933 63.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 60.4 L 29.0 60.4" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 60.4 L 29.0 61.1017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 30.9933 63.095 L 29.0 61.1017" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 55.1049 111.905 L 57.7999 114.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 111.905 L 55.1049 111.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 57.7999 114.6 L 61.0 114.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 114.6 L 68.0 114.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 33.7249 114.6 L 37.6899 110.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 114.6 L 33.7249 114.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 114.6 L 22.0 114.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 110.635 L 41.0733 110.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 37.6899 110.635 L 41.0733 110.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 54.6067 108.095 L 47.7 108.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 101.351 L 65.7975 101.351" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 101.702 L 54.6067 108.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 101.0 L 66.1483 101.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 101.0 L 61.0 101.702" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 65.7975 101.351 L 66.1483 101.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 101.0 L 29.0 101.702" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 24.2025 101.351 L 23.8517 101.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 106.825 L 34.1233 106.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 101.351 L 24.2025 101.351" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 34.1233 106.825 L 29.0 101.702" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 101.0 L 23.8517 101.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 35.4882 140.635 L 31.5232 144.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 31.5232 144.6 L 29.0 144.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 140.635 L 35.4882 140.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 144.6 L 22.0 144.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 58.9351 144.6 L 61.0 144.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 144.6 L 68.0 144.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 56.2401 141.905 L 58.9351 144.6" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 141.905 L 56.2401 141.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 131.0 L 23.8517 131.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 24.2025 131.351 L 23.8517 131.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 136.825 L 34.1233 136.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 34.1233 136.825 L 29.0 131.702" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 131.351 L 24.2025 131.351" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 131.0 L 29.0 131.702" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 55.3433 119.0 L 49.5183 113.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 119.0 L 55.3433 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 113.175 L 48.9267 113.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 119.0 L 61.0 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 49.5183 113.175 L 48.9267 113.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 111.905 L 39.1447 111.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 119.0 L 29.0 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 39.1447 111.905 L 32.0497 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 32.0497 119.0 L 29.0 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 105.4 L 61.0 106.102" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 106.102 L 57.7367 109.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 105.4 L 61.0 105.4" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 57.7367 109.365 L 47.7 109.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 105.4 L 29.0 106.102" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 30.9933 108.095 L 29.0 106.102" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 105.4 L 29.0 105.4" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 108.095 L 30.9933 108.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 39.629 141.515 L 32.1438 149.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 32.1438 149.0 L 29.0 149.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 141.905 L 41.9098 141.515" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 149.0 L 29.0 149.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 41.9098 141.515 L 39.629 141.515" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 57.8567 149.0 L 52.0317 143.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 61.0 149.0 L 57.8567 149.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 52.0317 143.175 L 47.7 143.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 68.0 149.0 L 61.0 149.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 138.095 L 30.9933 138.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 29.0 135.4 L 29.0 136.102" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 30.9933 138.095 L 29.0 136.102" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 22.0 135.4 L 29.0 135.4" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.856 103.754 L 115.927 101.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 122.992 125.14 L 122.992 112.943" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 121.488 62.3866 L 121.488 82.0616" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 137.1 139.248 L 141.65 139.248" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 120.252 L 48.9267 136.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 46.4733 31.825 L 46.4733 51.2662" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 101.825 L 115.927 101.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.927 56.825 L 121.488 62.3866" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 101.825 L 113.473 101.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.967 98.3189 L 113.473 101.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 137.1 140.0 L 137.1 139.248" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 46.4733 51.2662 L 48.9267 53.7196" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 106.825 L 48.9267 106.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 97.9818 L 109.967 97.9818" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 46.4733 106.825 L 46.4733 117.798" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 61.825 L 48.9267 61.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 61.825 L 46.4733 61.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 143.0 139.05 L 141.848 139.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 122.992 112.943 L 117.856 107.807" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 46.4733 61.825 L 46.4733 95.5284" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 106.825 L 46.4733 106.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 141.65 139.248 L 141.848 139.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 121.488 82.0616 L 109.967 93.5827" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.967 93.5827 L 109.967 97.9818" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 46.4733 95.5284 L 48.9267 97.9818" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.856 107.807 L 117.856 103.754" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 136.825 L 48.9267 136.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 53.7196 L 48.9267 61.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 106.825 L 48.9267 97.9818" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 56.825 L 115.927 56.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 137.1 139.248 L 122.992 125.14" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 46.4733 117.798 L 48.9267 120.252" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 31.825 L 46.4733 31.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.967 97.9818 L 109.967 98.3189" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.148 71.5009 L 117.148 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 119.0 74.0 L 117.148 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 64.445 L 115.927 64.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 118.649 70.0 L 117.148 71.5009" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.927 67.6284 L 118.298 70.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.927 64.445 L 115.927 67.6284" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 119.0 70.0 L 118.298 70.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 70.0 L 104.0 67.2483" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 74.0 L 105.852 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 67.2483 L 108.073 63.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 70.8966 L 105.852 72.7483" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 70.0 L 104.0 70.8966" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 105.852 72.7483 L 105.852 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 63.175 L 108.073 63.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 120.852 65.56 L 120.852 74.9871" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.0 74.0 L 115.852 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.103 75.2517 L 117.0 75.3547" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 60.635 L 115.927 60.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.927 60.635 L 120.852 65.56" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.0 75.3547 L 117.0 76.4" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 120.587 75.2517 L 117.103 75.2517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 120.852 74.9871 L 120.587 75.2517" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.103 75.2517 L 115.852 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 74.0 L 110.852 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 110.527 59.365 L 110.527 66.9704" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 70.8966 L 110.852 72.7483" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 59.365 L 110.527 59.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 70.0 L 109.0 70.8966" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 110.527 66.9704 L 109.0 68.4971" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 68.4971 L 109.0 70.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 110.852 72.7483 L 110.852 74.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.073 108.175 L 104.0 112.248" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 112.248 L 104.0 115.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 119.0 L 105.852 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 105.852 117.748 L 105.852 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 108.175 L 108.073 108.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 115.0 L 104.0 115.897" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 104.0 115.897 L 105.852 117.748" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 109.445 L 115.927 109.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.927 112.628 L 115.927 109.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 119.0 119.0 L 117.148 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 119.0 115.0 L 118.298 115.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 117.148 116.501 L 117.148 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 118.649 115.0 L 117.148 116.501" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 118.298 115.0 L 115.927 112.628" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 112.61 L 109.0 115.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 115.897 L 110.852 117.748" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 119.0 L 110.852 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 110.852 117.748 L 110.852 119.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.0 115.0 L 109.0 115.897" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 104.365 L 110.527 104.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 110.527 111.083 L 109.0 112.61" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 110.527 104.365 L 110.527 111.083" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 62.6851 53.2034 L 108.662 53.2034" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.662 53.2034 L 111.711 56.2521" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.711 56.2521 L 111.711 60.1426" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 39.445 L 48.9267 39.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.711 60.1426 L 113.473 61.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 61.905 L 113.473 61.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 39.445 L 62.6851 53.2034" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.073 60.635 L 108.073 59.8079" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 39.9701 L 41.8858 41.611" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 38.175 L 43.5267 39.9701" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 41.8858 41.611 L 41.8858 59.2424" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 38.175 L 43.5267 38.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 60.635 L 108.073 60.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.073 59.8079 L 107.509 59.244" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 35.635 L 91.9447 35.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 91.9447 35.635 L 113.473 57.1636" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 58.095 L 113.473 58.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 113.473 57.1636 L 113.473 58.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 34.365 L 44.1284 34.9667" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.1284 44.526 L 43.5547 45.0997" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.1284 34.9667 L 44.1284 44.526" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 34.365 L 43.5267 34.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 56.825 L 107.495 56.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.1909 71.3059 L 42.1909 85.0" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 105.635 L 91.1142 105.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 68.175 L 43.5267 68.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 68.175 L 43.5267 69.9701" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 69.9701 L 42.1909 71.3059" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 91.1142 105.635 L 86.4738 100.995" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 70.595 L 72.3603 94.0286" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 69.445 L 48.9267 69.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 72.3603 94.0286 L 96.3107 94.0286" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 116.386 107.364 L 116.481 107.364" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 106.905 L 115.927 106.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 48.9267 69.445 L 48.9267 70.595" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.927 106.905 L 116.386 107.364" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 96.3107 94.0286 L 96.6339 93.7054" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 89.7406 101.825 L 87.6928 99.7772" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 64.365 L 44.1284 64.9667" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 64.365 L 43.5267 64.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.1284 76.486 L 43.5643 77.0501" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.1284 64.9667 L 44.1284 76.486" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 101.825 L 89.7406 101.825" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 49.1595 114.445 L 49.4925 114.778" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 63.175 L 113.473 63.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 114.445 L 49.1595 114.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.8 64.8486 L 111.8 76.3847" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 113.473 63.175 L 111.8 64.8486" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 101.583 68.3953 L 101.583 95.4128" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 113.175 L 41.0733 113.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 41.0733 113.175 L 41.0733 117.055" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.073 61.905 L 101.583 68.3953" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 61.905 L 108.073 61.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 116.496 59.0435 L 116.248 59.0435" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 59.365 L 115.927 59.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 116.248 59.0435 L 115.927 59.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 110.635 L 49.5159 110.635" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 109.365 L 40.5101 109.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 77.0468 92.8769 L 77.0468 88.0767" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 77.0468 88.0767 L 107.043 58.0807" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.059 58.0807 L 108.073 58.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 58.095 L 108.073 58.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 107.043 58.0807 L 108.059 58.0807" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 107.693 107.285 L 107.32 107.285" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 108.073 106.905 L 107.693 107.285" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 106.905 L 108.073 106.905" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 143.175 L 41.0076 143.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 41.0076 143.175 L 40.5212 142.689" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 113.4733 108.175 L 113.4733 118.2209" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 115.6489 120.3965 L 115.6489 120.8791" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 113.4733 118.2209 L 115.6489 120.3965" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 47.7 144.445 L 48.9267 144.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.7 108.175 L 113.4733 108.175" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 49.4913 145.0096 L 48.9267 144.445" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 107.513 103.095 L 109.3 103.095" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 139.365 L 40.5074 139.365" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 142.022 L 52.4064 150.901" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.99 104.267 L 42.99 85.8297" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 135.555 L 43.5267 135.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 135.555 L 43.5267 142.022" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 60.555 L 43.5267 59.9913" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.7301 45.5531 L 44.7301 31.7584" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 105.555 L 43.5267 104.803" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.3426 59.8072 L 43.3426 58.7653" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 30.555 L 43.5267 30.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 135.555 L 43.5267 135.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.7301 84.0896 L 44.7301 61.7584" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 60.555 L 43.5267 60.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 133.848 148.95 L 133.848 147.747" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 104.803 L 42.99 104.267" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.99 134.267 L 42.99 118.696" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.3 105.555 L 43.5267 105.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.3426 58.7653 L 42.9928 58.4155" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 135.0 148.95 L 133.848 148.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.7301 61.7584 L 43.5267 60.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 86.15 147.05 L 132.0 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.9928 47.2904 L 44.7301 45.5531" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5658 105.745 L 43.3759 105.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 59.9913 L 43.3426 59.8072" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 44.7301 31.7584 L 43.5267 30.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 52.4064 150.901 L 82.2986 150.901" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 135.555 L 43.5267 134.803" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 133.848 147.747 L 133.152 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5658 118.12 L 43.5658 105.745" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 43.5267 134.803 L 42.99 134.267" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 132.0 147.05 L 133.152 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.9928 58.4155 L 42.9928 47.2904" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.99 85.8297 L 44.7301 84.0896" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 42.99 118.696 L 43.5658 118.12" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 82.2986 150.901 L 86.15 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 139.0 147.05 L 140.152 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 138.474 145.998 L 139.0 145.998" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.45 117.051 L 114.302 119.902" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 109.3 100.555 L 110.527 100.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 140.848 148.95 L 140.848 147.747" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.7534 113.7987 L 111.45 114.1021" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.45 114.1021 L 111.45 117.051" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 106.6006 55.555 L 109.3 55.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.302 121.826 L 138.474 145.998" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 110.527 100.555 L 111.45 101.479" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 105.5557 56.5999 L 106.6006 55.555" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 114.302 119.902 L 114.302 121.826" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 111.45 101.479 L 111.45 117.051" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 140.848 147.747 L 140.152 147.05" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 139.0 147.05 L 139.0 145.998" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<path d="M 142.0 148.95 L 140.848 148.95" fill="none" stroke="#c44236" stroke-width="0.3"/>
+<g transform="translate(113.0,151.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(113.0,151.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(113.0,150.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="113.0" y="148.6" text-anchor="middle" font-size="1.25" font-weight="bold">C7</text>
+<g transform="translate(22.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="26.22" text-anchor="middle" font-size=".62">J1.1</text>
+<g transform="translate(22.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="39.82" text-anchor="middle" font-size=".62">J1.2</text>
+<g transform="translate(68.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="39.82" text-anchor="middle" font-size=".62">J1.3</text>
+<g transform="translate(9.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="26.22" text-anchor="middle" font-size=".62">J1.4</text>
+<g transform="translate(16.0,56.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="56.22" text-anchor="middle" font-size=".62">J1.5</text>
+<g transform="translate(16.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="26.22" text-anchor="middle" font-size=".62">J1.6</text>
+<g transform="translate(16.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="39.82" text-anchor="middle" font-size=".62">J1.7</text>
+<g transform="translate(74.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="39.82" text-anchor="middle" font-size=".62">J1.8</text>
+<g transform="translate(9.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="39.82" text-anchor="middle" font-size=".62">J1.9</text>
+<g transform="translate(74.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="26.22" text-anchor="middle" font-size=".62">J1.10</text>
+<g transform="translate(9.0,56.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="56.22" text-anchor="middle" font-size=".62">J1.11</text>
+<g transform="translate(68.0,69.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="69.82" text-anchor="middle" font-size=".62">J1.12</text>
+<g transform="translate(68.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="26.22" text-anchor="middle" font-size=".62">J1.13</text>
+<g transform="translate(22.0,56.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="56.22" text-anchor="middle" font-size=".62">J1.14</text>
+<g transform="translate(22.0,69.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="69.82" text-anchor="middle" font-size=".62">J1.15</text>
+<g transform="translate(74.0,69.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="69.82" text-anchor="middle" font-size=".62">J1.16</text>
+<text x="45" y="18" text-anchor="middle" font-size="1.8" font-weight="bold">INPUTS 1 / 2</text>
+<g transform="translate(29.0,60.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,60.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,59.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="62.4" text-anchor="middle" font-size="1.25" font-weight="bold">D12</text>
+<g transform="translate(119.4,115.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(119.0,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(119.8,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.4" y="117.4" text-anchor="middle" font-size="1.25" font-weight="bold">D35</text>
+<g transform="translate(104.4,70.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(104.0,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(104.8,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.4" y="72.4" text-anchor="middle" font-size="1.25" font-weight="bold">D30</text>
+<g transform="translate(45.0,140.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,135.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="135.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,136.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="137.02499999999998" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,138.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="138.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,139.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="139.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,140.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="140.83499999999998" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,141.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="142.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,143.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="143.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,144.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="144.64499999999998" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,144.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="144.64499999999998" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,143.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="143.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,141.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="142.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,140.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="140.83499999999998" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,139.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="139.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,138.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="138.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,136.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="137.02499999999998" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,135.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="135.755" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="133.85000000000002" text-anchor="middle" font-size="1.25" font-weight="bold">U4</text>
+<g transform="translate(109.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="109.0" y="74.22" text-anchor="middle" font-size=".62">J5.1</text>
+<g transform="translate(104.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.0" y="74.22" text-anchor="middle" font-size=".62">J5.2</text>
+<g transform="translate(119.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.0" y="74.22" text-anchor="middle" font-size=".62">J5.3</text>
+<g transform="translate(130.0,116.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="130.0" y="116.22" text-anchor="middle" font-size=".62">J5.4</text>
+<g transform="translate(114.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="114.0" y="79.22" text-anchor="middle" font-size=".62">J5.5</text>
+<g transform="translate(109.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="109.0" y="79.22" text-anchor="middle" font-size=".62">J5.6</text>
+<g transform="translate(104.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.0" y="79.22" text-anchor="middle" font-size=".62">J5.7</text>
+<g transform="translate(119.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.0" y="79.22" text-anchor="middle" font-size=".62">J5.8</text>
+<g transform="translate(130.0,84.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="130.0" y="84.22" text-anchor="middle" font-size=".62">J5.9</text>
+<g transform="translate(124.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="124.0" y="74.22" text-anchor="middle" font-size=".62">J5.10</text>
+<g transform="translate(130.0,122.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="130.0" y="122.22" text-anchor="middle" font-size=".62">J5.11</text>
+<g transform="translate(119.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.0" y="119.22" text-anchor="middle" font-size=".62">J5.12</text>
+<g transform="translate(114.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="114.0" y="74.22" text-anchor="middle" font-size=".62">J5.13</text>
+<g transform="translate(109.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="109.0" y="119.22" text-anchor="middle" font-size=".62">J5.14</text>
+<g transform="translate(104.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.0" y="119.22" text-anchor="middle" font-size=".62">J5.15</text>
+<g transform="translate(129.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="129.0" y="74.22" text-anchor="middle" font-size=".62">J5.16</text>
+<text x="117.0" y="93.8" text-anchor="middle" font-size="1.25" font-weight="bold">J5</text>
+<text x="137" y="95" text-anchor="middle" font-size="1.8" font-weight="bold">OUTPUT J5</text>
+<g transform="translate(45.0,35.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,30.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="30.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,31.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="32.025" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,33.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="33.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,34.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="34.565000000000005" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,35.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="35.835" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,36.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="37.105000000000004" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,38.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="38.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,39.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="39.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,39.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="39.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,38.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="38.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,36.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="37.105000000000004" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,35.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="35.835" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,34.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="34.565000000000005" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,33.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="33.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,31.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="32.025" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,30.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="30.755" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="28.85" text-anchor="middle" font-size="1.25" font-weight="bold">U1</text>
+<g transform="translate(29.0,69.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,69.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,68.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="71.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D6</text>
+<g transform="translate(29.0,105.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,105.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,104.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="107.4" text-anchor="middle" font-size="1.25" font-weight="bold">D22</text>
+<g transform="translate(61.0,148.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,149.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,148.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="151.0" text-anchor="middle" font-size="1.25" font-weight="bold">D28</text>
+<g transform="translate(119.0,151.0) rotate(-0.0)"><rect x="-0.8" y="-1.45" width="1.6" height="2.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(117.9,150.05) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="116.65" y="150.25" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(117.9,151.0) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="116.65" y="151.2" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(117.9,151.95) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="116.65" y="152.14999999999998" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(120.1,151.95) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="121.35" y="152.14999999999998" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(120.1,150.05) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="121.35" y="150.25" text-anchor="middle" font-size=".65">5</text>
+<text x="119.0" y="148.35000000000002" text-anchor="middle" font-size="1.25" font-weight="bold">U7</text>
+<g transform="translate(29.0,39.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,39.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,38.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="41.6" text-anchor="middle" font-size="1.25" font-weight="bold">D2</text>
+<g transform="translate(29.0,144.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,144.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,143.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="146.6" text-anchor="middle" font-size="1.25" font-weight="bold">D20</text>
+<g transform="translate(45.0,57.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,57.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,57.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="54.6" text-anchor="middle" font-size="1.25" font-weight="bold">C2</text>
+<g transform="translate(104.4,115.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(104.0,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(104.8,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.4" y="117.4" text-anchor="middle" font-size="1.25" font-weight="bold">D34</text>
+<g transform="translate(135.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(135.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(135.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="135.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R4</text>
+<g transform="translate(112.0,97.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(111.05,97.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(112.95,97.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="112.0" y="94.6" text-anchor="middle" font-size="1.25" font-weight="bold">C6</text>
+<g transform="translate(61.0,144.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,144.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,143.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="146.6" text-anchor="middle" font-size="1.25" font-weight="bold">D21</text>
+<g transform="translate(119.4,70.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(119.0,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(119.8,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.4" y="72.4" text-anchor="middle" font-size="1.25" font-weight="bold">D31</text>
+<g transform="translate(61.0,25.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,26.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,25.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="28.0" text-anchor="middle" font-size="1.25" font-weight="bold">D4</text>
+<g transform="translate(108.6,115.0) rotate(-180.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.0,115.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(108.2,115.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.6" y="117.4" text-anchor="middle" font-size="1.25" font-weight="bold">D33</text>
+<g transform="translate(132.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(132.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(132.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="132.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R1</text>
+<g transform="translate(143.0,140.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(143.0,140.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(143.0,139.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="143.0" y="137.6" text-anchor="middle" font-size="1.25" font-weight="bold">R7</text>
+<g transform="translate(61.0,43.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,44.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,43.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="46.0" text-anchor="middle" font-size="1.25" font-weight="bold">D10</text>
+<g transform="translate(61.0,100.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,101.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,100.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="103.0" text-anchor="middle" font-size="1.25" font-weight="bold">D18</text>
+<g transform="translate(108.0,151.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(108.0,151.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(108.0,150.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.0" y="148.6" text-anchor="middle" font-size="1.25" font-weight="bold">C9</text>
+<g transform="translate(45.0,65.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,60.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="60.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,61.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="62.025000000000006" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,63.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="63.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,64.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="64.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,65.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="65.83500000000001" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,66.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="67.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,68.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="68.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,69.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="69.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,69.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="69.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,68.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="68.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,66.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="67.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,65.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="65.83500000000001" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,64.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="64.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,63.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="63.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,61.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="62.025000000000006" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,60.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="60.755" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="58.849999999999994" text-anchor="middle" font-size="1.25" font-weight="bold">U2</text>
+<g transform="translate(29.0,130.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,131.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,130.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="133.0" text-anchor="middle" font-size="1.25" font-weight="bold">D19</text>
+<g transform="translate(61.0,69.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,69.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,68.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="71.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D7</text>
+<g transform="translate(136.0,140.0) rotate(-0.0)"><rect x="-0.8" y="-1.45" width="1.6" height="2.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(134.9,139.05) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="133.65" y="139.25" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(134.9,140.95) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="133.65" y="141.14999999999998" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(137.1,140.0) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="138.35" y="140.2" text-anchor="middle" font-size=".65">3</text>
+<text x="136.0" y="137.35000000000002" text-anchor="middle" font-size="1.25" font-weight="bold">Q1</text>
+<g transform="translate(29.0,114.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,114.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,113.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="116.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D16</text>
+<g transform="translate(108.6,70.0) rotate(-180.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.0,70.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(108.2,70.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.6" y="72.4" text-anchor="middle" font-size="1.25" font-weight="bold">D29</text>
+<g transform="translate(61.0,30.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,30.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,29.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="32.4" text-anchor="middle" font-size="1.25" font-weight="bold">D11</text>
+<g transform="translate(61.0,114.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,114.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,113.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="116.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D17</text>
+<g transform="translate(155.0,165.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="155.0" y="169.0" text-anchor="middle" font-size="1.25" font-weight="bold">H4</text>
+<g transform="translate(45.0,132.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,132.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,132.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="129.6" text-anchor="middle" font-size="1.25" font-weight="bold">C4</text>
+<g transform="translate(45.0,110.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,105.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="105.75500000000001" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,106.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="107.025" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,108.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="108.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,109.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="109.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,110.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="110.83500000000001" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,111.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="112.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,113.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="113.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,114.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="114.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,114.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="114.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,113.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="113.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,111.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="112.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,110.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="110.83500000000001" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,109.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="109.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,108.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="108.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,106.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="107.025" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,105.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="105.75500000000001" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="103.85" text-anchor="middle" font-size="1.25" font-weight="bold">U3</text>
+<g transform="translate(112.0,60.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.3,55.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="55.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(109.3,56.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="57.025000000000006" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(109.3,58.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="58.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(109.3,59.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="59.565000000000005" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(109.3,60.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="60.835" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(109.3,61.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="62.105000000000004" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(109.3,63.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="63.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(109.3,64.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="64.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(114.7,64.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="64.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(114.7,63.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="63.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(114.7,61.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="62.105000000000004" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(114.7,60.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="60.835" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(114.7,59.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="59.565000000000005" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(114.7,58.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="58.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(114.7,56.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="57.025000000000006" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(114.7,55.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="55.755" text-anchor="middle" font-size=".65">16</text>
+<text x="112.0" y="53.849999999999994" text-anchor="middle" font-size="1.25" font-weight="bold">U5</text>
+<g transform="translate(149.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(149.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(149.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="149.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R6</text>
+<g transform="translate(98.0,155.0) rotate(-0.0)"><rect x="-3.0" y="-1" width="6.0" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(95.8,155.0) rotate(-0.0)">
+<rect x="-0.9" y="-1.8" width="1.8" height="3.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(100.2,155.0) rotate(-0.0)">
+<rect x="-0.9" y="-1.8" width="1.8" height="3.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="98.0" y="152.8" text-anchor="middle" font-size="1.25" font-weight="bold">F1</text>
+<g transform="translate(61.0,105.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,105.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,104.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="107.4" text-anchor="middle" font-size="1.25" font-weight="bold">D25</text>
+<g transform="translate(86.0,155.0) rotate(-0.0)"><rect x="-2.6" y="-1.5" width="5.2" height="3.0" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(84.4,155.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="84.4" y="155.22" text-anchor="middle" font-size=".62">J6.1</text>
+<g transform="translate(87.6,155.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="87.6" y="155.22" text-anchor="middle" font-size=".62">J6.2</text>
+<text x="86.0" y="152.3" text-anchor="middle" font-size="1.25" font-weight="bold">J6</text>
+<g transform="translate(29.0,148.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,149.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,148.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="151.0" text-anchor="middle" font-size="1.25" font-weight="bold">D27</text>
+<g transform="translate(29.0,43.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,44.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,43.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="46.0" text-anchor="middle" font-size="1.25" font-weight="bold">D9</text>
+<g transform="translate(133.0,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="133.0" y="158.22" text-anchor="middle" font-size=".62">J7.1</text>
+<g transform="translate(136.2,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="136.2" y="158.22" text-anchor="middle" font-size=".62">J7.2</text>
+<g transform="translate(139.4,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="139.4" y="158.22" text-anchor="middle" font-size=".62">J7.3</text>
+<g transform="translate(142.6,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="142.6" y="158.22" text-anchor="middle" font-size=".62">J7.4</text>
+<g transform="translate(145.8,164.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="145.8" y="164.22" text-anchor="middle" font-size=".62">J7.5</text>
+<g transform="translate(149.0,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="149.0" y="158.22" text-anchor="middle" font-size=".62">J7.6</text>
+<text x="141.0" y="155.3" text-anchor="middle" font-size="1.25" font-weight="bold">J7</text>
+<g transform="translate(22.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.1</text>
+<g transform="translate(22.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="44.22" text-anchor="middle" font-size=".62">J2.2</text>
+<g transform="translate(68.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="44.22" text-anchor="middle" font-size=".62">J2.3</text>
+<g transform="translate(9.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.4</text>
+<g transform="translate(16.0,60.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="60.62" text-anchor="middle" font-size=".62">J2.5</text>
+<g transform="translate(16.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.6</text>
+<g transform="translate(16.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="44.22" text-anchor="middle" font-size=".62">J2.7</text>
+<g transform="translate(74.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="44.22" text-anchor="middle" font-size=".62">J2.8</text>
+<g transform="translate(9.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="44.22" text-anchor="middle" font-size=".62">J2.9</text>
+<g transform="translate(74.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.10</text>
+<g transform="translate(9.0,60.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="60.62" text-anchor="middle" font-size=".62">J2.11</text>
+<g transform="translate(68.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="74.22" text-anchor="middle" font-size=".62">J2.12</text>
+<g transform="translate(68.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.13</text>
+<g transform="translate(22.0,60.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="60.62" text-anchor="middle" font-size=".62">J2.14</text>
+<g transform="translate(22.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="74.22" text-anchor="middle" font-size=".62">J2.15</text>
+<g transform="translate(74.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="74.22" text-anchor="middle" font-size=".62">J2.16</text>
+<g transform="translate(117.0,76.8) rotate(90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(117.0,76.4) rotate(-270.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(117.0,77.2) rotate(-270.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="113" y="77" text-anchor="middle" font-size="1.25" font-weight="bold">D32</text>
+<g transform="translate(125.0,151.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(125.0,151.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(125.0,150.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="125.0" y="148.6" text-anchor="middle" font-size="1.25" font-weight="bold">C8</text>
+<g transform="translate(146.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(146.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(146.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="146.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R3</text>
+<g transform="translate(22.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="101.22" text-anchor="middle" font-size=".62">J3.1</text>
+<g transform="translate(22.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="114.82" text-anchor="middle" font-size=".62">J3.2</text>
+<g transform="translate(68.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="114.82" text-anchor="middle" font-size=".62">J3.3</text>
+<g transform="translate(9.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="101.22" text-anchor="middle" font-size=".62">J3.4</text>
+<g transform="translate(16.0,131.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="131.22" text-anchor="middle" font-size=".62">J3.5</text>
+<g transform="translate(16.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="101.22" text-anchor="middle" font-size=".62">J3.6</text>
+<g transform="translate(16.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="114.82" text-anchor="middle" font-size=".62">J3.7</text>
+<g transform="translate(74.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="114.82" text-anchor="middle" font-size=".62">J3.8</text>
+<g transform="translate(9.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="114.82" text-anchor="middle" font-size=".62">J3.9</text>
+<g transform="translate(74.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="101.22" text-anchor="middle" font-size=".62">J3.10</text>
+<g transform="translate(9.0,131.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="131.22" text-anchor="middle" font-size=".62">J3.11</text>
+<g transform="translate(68.0,144.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="144.82" text-anchor="middle" font-size=".62">J3.12</text>
+<g transform="translate(68.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="101.22" text-anchor="middle" font-size=".62">J3.13</text>
+<g transform="translate(22.0,131.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="131.22" text-anchor="middle" font-size=".62">J3.14</text>
+<g transform="translate(22.0,144.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="144.82" text-anchor="middle" font-size=".62">J3.15</text>
+<g transform="translate(74.0,144.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="144.82" text-anchor="middle" font-size=".62">J3.16</text>
+<text x="45" y="93" text-anchor="middle" font-size="1.8" font-weight="bold">INPUTS 3 / 4</text>
+<g transform="translate(61.0,39.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,39.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,38.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="41.6" text-anchor="middle" font-size="1.25" font-weight="bold">D3</text>
+<g transform="translate(22.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="105.62" text-anchor="middle" font-size=".62">J4.1</text>
+<g transform="translate(22.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="119.22" text-anchor="middle" font-size=".62">J4.2</text>
+<g transform="translate(68.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="119.22" text-anchor="middle" font-size=".62">J4.3</text>
+<g transform="translate(9.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="105.62" text-anchor="middle" font-size=".62">J4.4</text>
+<g transform="translate(16.0,135.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="135.62" text-anchor="middle" font-size=".62">J4.5</text>
+<g transform="translate(16.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="105.62" text-anchor="middle" font-size=".62">J4.6</text>
+<g transform="translate(16.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="119.22" text-anchor="middle" font-size=".62">J4.7</text>
+<g transform="translate(74.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="119.22" text-anchor="middle" font-size=".62">J4.8</text>
+<g transform="translate(9.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="119.22" text-anchor="middle" font-size=".62">J4.9</text>
+<g transform="translate(74.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="105.62" text-anchor="middle" font-size=".62">J4.10</text>
+<g transform="translate(9.0,135.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="135.62" text-anchor="middle" font-size=".62">J4.11</text>
+<g transform="translate(68.0,149.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="149.22" text-anchor="middle" font-size=".62">J4.12</text>
+<g transform="translate(68.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="105.62" text-anchor="middle" font-size=".62">J4.13</text>
+<g transform="translate(22.0,135.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="135.62" text-anchor="middle" font-size=".62">J4.14</text>
+<g transform="translate(22.0,149.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="149.22" text-anchor="middle" font-size=".62">J4.15</text>
+<g transform="translate(74.0,149.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="149.22" text-anchor="middle" font-size=".62">J4.16</text>
+<g transform="translate(61.0,118.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,119.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,118.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="121.0" text-anchor="middle" font-size="1.25" font-weight="bold">D24</text>
+<g transform="translate(29.0,118.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,119.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,118.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="121.0" text-anchor="middle" font-size="1.25" font-weight="bold">D23</text>
+<g transform="translate(5.0,165.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="5.0" y="169.0" text-anchor="middle" font-size="1.25" font-weight="bold">H3</text>
+<g transform="translate(29.0,73.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,74.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,73.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="76.0" text-anchor="middle" font-size="1.25" font-weight="bold">D13</text>
+<g transform="translate(155.0,5.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="155.0" y="9.0" text-anchor="middle" font-size="1.25" font-weight="bold">H2</text>
+<g transform="translate(5.0,5.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="5.0" y="9.0" text-anchor="middle" font-size="1.25" font-weight="bold">H1</text>
+<g transform="translate(29.0,55.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,56.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,55.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="58.0" text-anchor="middle" font-size="1.25" font-weight="bold">D5</text>
+<g transform="translate(142.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(142.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(142.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="142.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R5</text>
+<g transform="translate(45.0,27.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,27.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,27.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="24.6" text-anchor="middle" font-size="1.25" font-weight="bold">C1</text>
+<g transform="translate(112.0,105.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.3,100.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="100.75500000000001" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(109.3,101.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="102.025" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(109.3,103.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="103.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(109.3,104.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="104.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(109.3,105.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="105.83500000000001" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(109.3,106.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="107.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(109.3,108.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="108.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(109.3,109.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="109.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(114.7,109.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="109.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(114.7,108.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="108.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(114.7,106.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="107.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(114.7,105.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="105.83500000000001" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(114.7,104.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="104.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(114.7,103.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="103.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(114.7,101.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="102.025" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(114.7,100.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="100.75500000000001" text-anchor="middle" font-size=".65">16</text>
+<text x="112.0" y="98.85" text-anchor="middle" font-size="1.25" font-weight="bold">U6</text>
+<g transform="translate(29.0,30.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,30.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,29.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="32.4" text-anchor="middle" font-size="1.25" font-weight="bold">D8</text>
+<g transform="translate(61.0,73.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,74.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,73.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="76.0" text-anchor="middle" font-size="1.25" font-weight="bold">D14</text>
+<g transform="translate(29.0,135.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,135.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,134.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="137.4" text-anchor="middle" font-size="1.25" font-weight="bold">D26</text>
+<g transform="translate(139.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(139.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(139.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="139.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R2</text>
+<g transform="translate(45.0,102.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,102.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,102.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="99.6" text-anchor="middle" font-size="1.25" font-weight="bold">C3</text>
+<g transform="translate(29.0,25.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,26.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,25.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="28.0" text-anchor="middle" font-size="1.25" font-weight="bold">D1</text>
+<g transform="translate(112.0,52.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(111.05,52.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(112.95,52.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="112.0" y="49.6" text-anchor="middle" font-size="1.25" font-weight="bold">C5</text>
+<g transform="translate(29.0,100.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,101.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,100.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="103.0" text-anchor="middle" font-size="1.25" font-weight="bold">D15</text>
+<circle cx="59.0" cy="26.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="74.0" cy="28.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="61.0" cy="41.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="43.5547" cy="45.0997" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="47.0" cy="54.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="105.5557" cy="56.5999" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="107.495" cy="56.825" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="116.496" cy="59.0435" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="41.8858" cy="59.2424" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="107.509" cy="59.244" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="119.5" cy="68.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="61.0" cy="71.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="111.8" cy="76.3847" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="119.0" cy="77.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="43.5643" cy="77.0501" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="15.0" cy="80.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="42.1909" cy="85.0" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="77.0468" cy="92.8769" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="96.6339" cy="93.7054" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="101.583" cy="95.4128" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="119.0" cy="95.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="46.5" cy="99.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="87.6928" cy="99.7772" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="86.4738" cy="100.995" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="107.513" cy="103.095" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="107.32" cy="107.285" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="116.481" cy="107.364" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="40.5101" cy="109.365" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="49.5159" cy="110.635" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="111.7534" cy="113.7987" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="49.4925" cy="114.778" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="121.5" cy="115.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="41.0733" cy="117.055" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="115.6489" cy="120.8791" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="46.0" cy="129.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="145.0" cy="135.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="40.5074" cy="139.365" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="40.5212" cy="142.689" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="142.0" cy="144.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="146.5" cy="144.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<circle cx="49.4913" cy="145.0096" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<circle cx="61.0" cy="146.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+</g>
+<text x="40" y="1210" font-size="16">Green pads: ground • gray pads: unused • rings: rivets • see BOM for values and harness guide for wiring</text>
+</svg>

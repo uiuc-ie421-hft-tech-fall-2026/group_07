@@ -1,0 +1,89 @@
+PCB land,Signal,Net,X_mm,Y_mm,Wire instruction
+J1.1,R,I1_R,22.0,26.0,Connect per HARNESS.md
+J1.2,G,I1_G,22.0,39.6,Connect per HARNESS.md
+J1.3,B,I1_B,68.0,39.6,Connect per HARNESS.md
+J1.4,RESERVED,NC,9.0,26.0,Leave unwired / insulate
+J1.5,GND,GND,16.0,56.0,Connect per HARNESS.md
+J1.6,R_RTN,GND,16.0,26.0,Connect per HARNESS.md
+J1.7,G_RTN,GND,16.0,39.6,Connect per HARNESS.md
+J1.8,B_RTN,GND,74.0,39.6,Connect per HARNESS.md
+J1.9,+5V,NC,9.0,39.6,Leave unwired / insulate
+J1.10,SYNC_RTN,GND,74.0,26.0,Connect per HARNESS.md
+J1.11,RESERVED,NC,9.0,56.0,Leave unwired / insulate
+J1.12,SDA,I1_SDA,68.0,69.6,Connect per HARNESS.md
+J1.13,HS,I1_HS,68.0,26.0,Connect per HARNESS.md
+J1.14,VS,I1_VS,22.0,56.0,Connect per HARNESS.md
+J1.15,SCL,I1_SCL,22.0,69.6,Connect per HARNESS.md
+J1.16,SHELL,GND,74.0,69.6,Connect per HARNESS.md
+J2.1,R,I2_R,22.0,30.4,Connect per HARNESS.md
+J2.2,G,I2_G,22.0,44.0,Connect per HARNESS.md
+J2.3,B,I2_B,68.0,44.0,Connect per HARNESS.md
+J2.4,RESERVED,NC,9.0,30.4,Leave unwired / insulate
+J2.5,GND,GND,16.0,60.4,Connect per HARNESS.md
+J2.6,R_RTN,GND,16.0,30.4,Connect per HARNESS.md
+J2.7,G_RTN,GND,16.0,44.0,Connect per HARNESS.md
+J2.8,B_RTN,GND,74.0,44.0,Connect per HARNESS.md
+J2.9,+5V,NC,9.0,44.0,Leave unwired / insulate
+J2.10,SYNC_RTN,GND,74.0,30.4,Connect per HARNESS.md
+J2.11,RESERVED,NC,9.0,60.4,Leave unwired / insulate
+J2.12,SDA,I2_SDA,68.0,74.0,Connect per HARNESS.md
+J2.13,HS,I2_HS,68.0,30.4,Connect per HARNESS.md
+J2.14,VS,I2_VS,22.0,60.4,Connect per HARNESS.md
+J2.15,SCL,I2_SCL,22.0,74.0,Connect per HARNESS.md
+J2.16,SHELL,GND,74.0,74.0,Connect per HARNESS.md
+J3.1,R,I3_R,22.0,101.0,Connect per HARNESS.md
+J3.2,G,I3_G,22.0,114.6,Connect per HARNESS.md
+J3.3,B,I3_B,68.0,114.6,Connect per HARNESS.md
+J3.4,RESERVED,NC,9.0,101.0,Leave unwired / insulate
+J3.5,GND,GND,16.0,131.0,Connect per HARNESS.md
+J3.6,R_RTN,GND,16.0,101.0,Connect per HARNESS.md
+J3.7,G_RTN,GND,16.0,114.6,Connect per HARNESS.md
+J3.8,B_RTN,GND,74.0,114.6,Connect per HARNESS.md
+J3.9,+5V,NC,9.0,114.6,Leave unwired / insulate
+J3.10,SYNC_RTN,GND,74.0,101.0,Connect per HARNESS.md
+J3.11,RESERVED,NC,9.0,131.0,Leave unwired / insulate
+J3.12,SDA,I3_SDA,68.0,144.6,Connect per HARNESS.md
+J3.13,HS,I3_HS,68.0,101.0,Connect per HARNESS.md
+J3.14,VS,I3_VS,22.0,131.0,Connect per HARNESS.md
+J3.15,SCL,I3_SCL,22.0,144.6,Connect per HARNESS.md
+J3.16,SHELL,GND,74.0,144.6,Connect per HARNESS.md
+J4.1,R,I4_R,22.0,105.4,Connect per HARNESS.md
+J4.2,G,I4_G,22.0,119.0,Connect per HARNESS.md
+J4.3,B,I4_B,68.0,119.0,Connect per HARNESS.md
+J4.4,RESERVED,NC,9.0,105.4,Leave unwired / insulate
+J4.5,GND,GND,16.0,135.4,Connect per HARNESS.md
+J4.6,R_RTN,GND,16.0,105.4,Connect per HARNESS.md
+J4.7,G_RTN,GND,16.0,119.0,Connect per HARNESS.md
+J4.8,B_RTN,GND,74.0,119.0,Connect per HARNESS.md
+J4.9,+5V,NC,9.0,119.0,Leave unwired / insulate
+J4.10,SYNC_RTN,GND,74.0,105.4,Connect per HARNESS.md
+J4.11,RESERVED,NC,9.0,135.4,Leave unwired / insulate
+J4.12,SDA,I4_SDA,68.0,149.0,Connect per HARNESS.md
+J4.13,HS,I4_HS,68.0,105.4,Connect per HARNESS.md
+J4.14,VS,I4_VS,22.0,135.4,Connect per HARNESS.md
+J4.15,SCL,I4_SCL,22.0,149.0,Connect per HARNESS.md
+J4.16,SHELL,GND,74.0,149.0,Connect per HARNESS.md
+J5.1,R,OUT_R,109.0,74.0,Connect per HARNESS.md
+J5.2,G,OUT_G,104.0,74.0,Connect per HARNESS.md
+J5.3,B,OUT_B,119.0,74.0,Connect per HARNESS.md
+J5.4,RESERVED,NC,130.0,116.0,Leave unwired / insulate
+J5.5,GND,GND,114.0,79.0,Connect per HARNESS.md
+J5.6,R_RTN,GND,109.0,79.0,Connect per HARNESS.md
+J5.7,G_RTN,GND,104.0,79.0,Connect per HARNESS.md
+J5.8,B_RTN,GND,119.0,79.0,Connect per HARNESS.md
+J5.9,+5V,5V_FUSED,130.0,84.0,Connect per HARNESS.md
+J5.10,SYNC_RTN,GND,124.0,74.0,Connect per HARNESS.md
+J5.11,RESERVED,NC,130.0,122.0,Leave unwired / insulate
+J5.12,SDA,OUT_SDA,119.0,119.0,Connect per HARNESS.md
+J5.13,HS,OUT_HS,114.0,74.0,Connect per HARNESS.md
+J5.14,VS,OUT_VS,109.0,119.0,Connect per HARNESS.md
+J5.15,SCL,OUT_SCL,104.0,119.0,Connect per HARNESS.md
+J5.16,SHELL,GND,129.0,74.0,Connect per HARNESS.md
+J6.1,5V_IN,5V_IN,84.4,155.0,Connect per HARNESS.md
+J6.2,GND,GND,87.6,155.0,Connect per HARNESS.md
+J7.1,GND,GND,133.0,158.0,Connect per HARNESS.md
+J7.2,SEL_A,GPIO_A,136.2,158.0,Connect per HARNESS.md
+J7.3,SEL_B,GPIO_B,139.4,158.0,Connect per HARNESS.md
+J7.4,ENABLE,GPIO_EN,142.6,158.0,Connect per HARNESS.md
+J7.5,GND,GND,145.8,164.0,Connect per HARNESS.md
+J7.6,NC,NC,149.0,158.0,Leave unwired / insulate
