@@ -1,6 +1,6 @@
 {
   "result": "PASS_GEOMETRY_ONLY",
-  "board_sha256": "7458f58712d32f07b2c6dafa56e42cce6dfe7e44a6e6e32085ef6f3c6fd8de9b",
+  "board_sha256": "52ce189a9a6fb53183d170477fe5ba7fd3cee803b658aa3d145860aa5eff131b",
   "copper_layers": 2,
   "trace_count": 422,
   "minimum_trace_mm": 0.3,

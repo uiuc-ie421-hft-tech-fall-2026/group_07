@@ -1,0 +1,58 @@
+# 16-input VGA switcher — modular prototype
+
+**Sixteen panel-mounted VGA inputs, one VGA output, five identical 4:1 PCBs.** Four input banks feed a fifth selector. This adapts the routed no-ESD board without making a large single PCB that exceeds the shop's rivet limit. Fabricate **five copies** of [the module PCB](../vga-switcher-4in-no-esd/vga4.kicad_pcb); the module's own schematic and assembly files apply to each copy.
+
+This is a buildable electrical/interconnect proposal using checked PCB geometry, **not a qualified 16-input video product or a chassis fabrication release**. User confirmation is still needed for the chassis/available board space and whether simultaneous monitor detection is required on all inputs. The current configuration forwards EDID only to the selected server. It contains no external ESD clamps.
+
+## Architecture and files
+
+![System overview](preview/system-overview.svg)
+
+| Module | Its four input connections | Its output |
+| --- | --- | --- |
+| B1 | Rear inputs 1–4 at J1–J4 | J5 → M1.J1 |
+| B2 | Rear inputs 5–8 at J1–J4 | J5 → M1.J2 |
+| B3 | Rear inputs 9–12 at J1–J4 | J5 → M1.J3 |
+| B4 | Rear inputs 13–16 at J1–J4 | J5 → M1.J4 |
+| M1 | B1–B4 outputs | J5 → external VGA converter/capture |
+
+The panel sockets are **Amphenol L77HDE15S**, Mouser **523-L77HDE15S**, mounted mechanically to the panel and wired to solder lands. No extra sockets are required on the four internal links. A passive connector daughterboard is optional future work; it is not part of the checked design. The selected parts are solder-cup connectors, so do not insert them into an unverified PCB footprint.
+
+- [System BOM](system-bom.csv): 5 PCBs, 125 fitted SMD components, 245 rivets and **17 external sockets**, plus harness/hardware allowances. Do not multiply the module BOM's five-socket allowance by five.
+- [Point-to-point harness wiring](harness-wiring.csv): all 16 inputs, four internal links and the output.
+- [Control/power distribution](control-power-wiring.csv) and [selection table](selection-table.csv): signal names, module terminals and all 16 input codes.
+- [Harness and assembly instructions](docs/ASSEMBLY.md): pin-9 isolation, coax returns, power and bring-up.
+- [Electrical review](docs/ELECTRICAL-REVIEW.md): four-stage loss estimate and limits, DDC/EDID and control loading.
+- [Rear-panel concept](preview/rear-panel-concept.svg), [PCB envelope](preview/pcb-envelope.svg): provisional packaging drawings, not drilling/cutting templates.
+- [System verification](reports/system-checks.json): 32 enabled/disabled selection states, 224 signal cases, all 256 transitions, and six injected assembly mistakes.
+- `system.json`: machine-readable module instances and wiring; `tools/` reproduces and checks the system package.
+
+## PCB and chassis requirements
+
+Each 135 × 145 mm PCB retains two layers, ≥0.30 mm tracks/clearance, 0.40 mm ground-pour clearance, **49 rivets**, no wire jumpers, no mask/silkscreen and no chemically plated holes. Inter-board harnesses are chassis wiring, not PCB crossover jumpers. Each board needs all its specified rivets installed and soldered on both faces. Board thickness and rivet length remain subject to shop confirmation.
+
+The five modules occupy a **425 × 300 mm board-only bounding envelope** in the illustrated arrangement with 10 mm gaps. Mounting margins, connector backs, bend radii, harness restraint and the Pi/capture hardware need additional space. This is plausible as a dedicated chassis proposal; it is not a claim that five modules fit beside a populated server motherboard.
+
+The provisional rear insert is 370 × 80 mm, with two rows of eight inputs at 40 mm horizontal and 32 mm vertical pitch. Cable-hood envelopes are assumptions pending measurement. Prefer a dedicated **2U** enclosure for this arrangement. A 1U layout requires measured port orientation, cable access, board standoff and internal-height work. The one VGA output can be placed on the front to keep exactly 16 rear inputs. The panel drawing intentionally omits fabrication cutouts.
+
+## Control
+
+Nine **3.3 V GPIO outputs** are used: S0/S1 shared by four banks, S2/S3 for M1, EN_B1…EN_B4, and EN_OUT. Physical Pi pin assignments are deliberately not chosen without checking the host's other GPIO uses. Connect at each board's J7; do not join internal OE_N or the separate regulator outputs.
+
+For input `n` from 1 to 16, encode `n−1` in S3…S0. Enable only bank `1 + floor((n−1)/4)` and M1. Disable M1 first, disable all banks, wait 1 ms, set the four selector bits, wait 1 ms, enable the selected bank, wait 1 ms, then enable M1 and wait for the capture chain to relock. Initialize all enable GPIOs low. The pure-Python [control sequence](tools/control_sequence.py) supplies ordered operations but does not touch real GPIOs or integrate with the server application.
+
+## Qualification before ordering five assemblies
+
+**Bench-test two 4:1 boards in series first.** The selected path crosses four switch elements, so the original single-board bandwidth cannot be assumed. Compare direct versus cascaded firmware/text modes using the actual cables and capture converter; check RGB levels/edges, sync locking and EDID repeatedly. Establish the supported upper video mode by measurement. No extra 75-ohm termination belongs on an internal link.
+
+Only the selected server sees the converter's EDID. If all 16 must detect a monitor during simultaneous boot, independent per-input EDID emulation is required and is **not implemented** in this package. Select a server before its boot/reset when using this version.
+
+## Reproduce
+
+```text
+python tools/build_system.py
+python tools/verify_system.py
+python tools/render_system.py
+```
+
+The verifier checks the module PCB/design hashes and its recorded native validation before evaluating the interconnect. If the module changes, revalidate it and rebuild this package. The existing module PCB passes native KiCad ERC/DRC, schematic parity and copper connectivity checks; system tests are an ideal wiring/control model and do not establish analog performance or mechanical fit. Prices/stock are not refreshed by these generators.

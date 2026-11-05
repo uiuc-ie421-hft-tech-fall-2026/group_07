@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1040" viewBox="0 0 1200 1040">
+<rect width="1200" height="1040" fill="#f6f8fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#172d42} .small{font-size:15px} .label{font-size:19px;font-weight:bold}</style>
+<text x="36" y="42" font-size="28" font-weight="bold">PCB arrangement envelope — preliminary top view</text>
+<text x="36" y="72" class="small">Five 135 × 145 mm boards at one level • shows space requirement, not an approved chassis layout</text>
+<g transform="translate(80,155) scale(2.35)">
+<rect x="-10" y="-20" width="445" height="345" fill="#e7ecf1" stroke="#758699" stroke-dasharray="3,2"/>
+<rect x="0" y="0" width="135" height="145" fill="white" stroke="#2d6fbc" stroke-width="1"/>
+<text x="67.5" y="60" text-anchor="middle" font-size="12" font-weight="bold">B1</text>
+<text x="67.5" y="76" text-anchor="middle" font-size="6">135 × 145 mm</text>
+<text x="67.5" y="89" text-anchor="middle" font-size="5">49 rivets / two layers</text>
+<rect x="145" y="0" width="135" height="145" fill="white" stroke="#17836c" stroke-width="1"/>
+<text x="212.5" y="60" text-anchor="middle" font-size="12" font-weight="bold">B2</text>
+<text x="212.5" y="76" text-anchor="middle" font-size="6">135 × 145 mm</text>
+<text x="212.5" y="89" text-anchor="middle" font-size="5">49 rivets / two layers</text>
+<rect x="0" y="155" width="135" height="145" fill="white" stroke="#9462b4" stroke-width="1"/>
+<text x="67.5" y="215" text-anchor="middle" font-size="12" font-weight="bold">B3</text>
+<text x="67.5" y="231" text-anchor="middle" font-size="6">135 × 145 mm</text>
+<text x="67.5" y="244" text-anchor="middle" font-size="5">49 rivets / two layers</text>
+<rect x="145" y="155" width="135" height="145" fill="white" stroke="#bf7425" stroke-width="1"/>
+<text x="212.5" y="215" text-anchor="middle" font-size="12" font-weight="bold">B4</text>
+<text x="212.5" y="231" text-anchor="middle" font-size="6">135 × 145 mm</text>
+<text x="212.5" y="244" text-anchor="middle" font-size="5">49 rivets / two layers</text>
+<rect x="290" y="77.5" width="135" height="145" fill="white" stroke="#172d42" stroke-width="1"/>
+<text x="357.5" y="137.5" text-anchor="middle" font-size="12" font-weight="bold">M1</text>
+<text x="357.5" y="153.5" text-anchor="middle" font-size="6">135 × 145 mm</text>
+<text x="357.5" y="166.5" text-anchor="middle" font-size="5">49 rivets / two layers</text>
+</g>
+<text x="45" y="125" class="small" >REAR PANEL — allow additional space for solder cups, cable bends and strain relief</text>
+<text x="45" y="940" class="small" >Board-only bounding envelope: 425 × 300 mm with 10 mm inter-board gaps. Supports and wiring need extra room.</text>
+<text x="45" y="971" class="small" >This uses 245 rivets across five boards; no individual PCB exceeds 50. The sockets do not sit on the PCB edges.</text>
+<text x="45" y="1002" class="small" >Confirm usable chassis dimensions, host hardware clearance and cable lengths before freezing placement.</text>
+</svg>

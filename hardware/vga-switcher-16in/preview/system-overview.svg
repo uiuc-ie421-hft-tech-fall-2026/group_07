@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+<rect width="1200" height="800" fill="#f6f8fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#172d42} .small{font-size:15px} .label{font-size:19px;font-weight:bold}</style>
+<text x="36" y="42" font-size="28" font-weight="bold">16 VGA inputs → one capture output</text>
+<text x="36" y="72" class="small">Five identical two-layer PCBs • nine GPIO controls • no external ESD clamps</text>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#566c82"/></marker></defs>
+<rect x="35" y="118" width="230" height="90" rx="10" fill="white" stroke="#2d6fbc" stroke-width="2"/>
+<text x="55" y="151" class="label" >REAR INPUTS 1–4</text>
+<text x="55" y="179" class="small" >Panel-mounted HD15 sockets</text>
+<path d="M265,163 H333" fill="none" stroke="#2d6fbc" stroke-width="3"/>
+<rect x="333" y="118" width="245" height="90" rx="10" fill="white" stroke="#2d6fbc" stroke-width="2"/>
+<text x="352" y="148" class="label" >B1 · 4:1 bank PCB</text>
+<text x="352" y="173" class="small" >Select: S1/S0 · two switch stages</text>
+<text x="352" y="195" class="small" >Enable: EN_B1 · 49 rivets</text>
+<path d="M578,163 H610 V267 H719" fill="none" stroke="#2d6fbc" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="35" y="241" width="230" height="90" rx="10" fill="white" stroke="#17836c" stroke-width="2"/>
+<text x="55" y="274" class="label" >REAR INPUTS 5–8</text>
+<text x="55" y="302" class="small" >Panel-mounted HD15 sockets</text>
+<path d="M265,286 H333" fill="none" stroke="#17836c" stroke-width="3"/>
+<rect x="333" y="241" width="245" height="90" rx="10" fill="white" stroke="#17836c" stroke-width="2"/>
+<text x="352" y="271" class="label" >B2 · 4:1 bank PCB</text>
+<text x="352" y="296" class="small" >Select: S1/S0 · two switch stages</text>
+<text x="352" y="318" class="small" >Enable: EN_B2 · 49 rivets</text>
+<path d="M578,286 H625 V317 H719" fill="none" stroke="#17836c" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="35" y="364" width="230" height="90" rx="10" fill="white" stroke="#9462b4" stroke-width="2"/>
+<text x="55" y="397" class="label" >REAR INPUTS 9–12</text>
+<text x="55" y="425" class="small" >Panel-mounted HD15 sockets</text>
+<path d="M265,409 H333" fill="none" stroke="#9462b4" stroke-width="3"/>
+<rect x="333" y="364" width="245" height="90" rx="10" fill="white" stroke="#9462b4" stroke-width="2"/>
+<text x="352" y="394" class="label" >B3 · 4:1 bank PCB</text>
+<text x="352" y="419" class="small" >Select: S1/S0 · two switch stages</text>
+<text x="352" y="441" class="small" >Enable: EN_B3 · 49 rivets</text>
+<path d="M578,409 H640 V367 H719" fill="none" stroke="#9462b4" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="35" y="487" width="230" height="90" rx="10" fill="white" stroke="#bf7425" stroke-width="2"/>
+<text x="55" y="520" class="label" >REAR INPUTS 13–16</text>
+<text x="55" y="548" class="small" >Panel-mounted HD15 sockets</text>
+<path d="M265,532 H333" fill="none" stroke="#bf7425" stroke-width="3"/>
+<rect x="333" y="487" width="245" height="90" rx="10" fill="white" stroke="#bf7425" stroke-width="2"/>
+<text x="352" y="517" class="label" >B4 · 4:1 bank PCB</text>
+<text x="352" y="542" class="small" >Select: S1/S0 · two switch stages</text>
+<text x="352" y="564" class="small" >Enable: EN_B4 · 49 rivets</text>
+<path d="M578,532 H655 V417 H719" fill="none" stroke="#bf7425" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="720" y="227" width="230" height="240" rx="12" fill="white" stroke="#172d42" stroke-width="2"/>
+<text x="740" y="258" class="label" >M1 · final 4:1 PCB</text>
+<text x="740" y="286" class="small" >Select: S3/S2</text>
+<text x="740" y="312" class="small" >Enable: EN_OUT</text>
+<text x="740" y="348" class="small" >Two additional switch stages</text>
+<text x="740" y="378" class="small" >49 rivets</text>
+<text x="740" y="426" class="small" >Only selected bank enabled</text>
+<path d="M950,345 H999" stroke="#172d42" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="1000" y="282" width="163" height="130" rx="10" fill="#e4edf7"/>
+<text x="1014" y="315" class="label" >VGA OUTPUT</text>
+<text x="1014" y="345" class="small" >External converter</text>
+<text x="1014" y="369" class="small" >and Pi capture</text>
+<rect x="35" y="645" width="1128" height="119" rx="12" fill="#e6edf4"/>
+<text x="53" y="673" class="small" >All seven signals are switched: R, G, B, HS, VS, SDA and SCL. RGB uses individual 75-ohm coax sections.</text>
+<text x="53" y="699" class="small" >Four internal links have NO pin-9 wire. Supply each PCB at J6 from common regulated 5 V; join grounds.</text>
+<text x="53" y="725" class="small" >Selected video crosses four switch elements. DDC/EDID reaches only the selected server in this version.</text>
+<text x="53" y="751" class="small" >PCB geometry is checked; four-stage VGA performance and actual chassis fit still require qualification.</text>
+</svg>

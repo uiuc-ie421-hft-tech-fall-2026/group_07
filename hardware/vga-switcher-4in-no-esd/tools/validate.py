@@ -30,6 +30,8 @@ record = dict(utc=datetime.now(timezone.utc).isoformat(), return_codes=results,
               board_sha256=sha(ROOT/'vga4.kicad_pcb'),
               schematic_sha256=sha(ROOT/'vga4.kicad_sch'),
               project_sha256=sha(ROOT/'vga4.kicad_pro'),
+              design_sha256=sha(ROOT/'design.json'),
+              circuit_sha256=sha(ROOT/'reports/circuit-checks.json'),
               drc_sha256=sha(ROOT/'reports/drc.json'),
               erc_sha256=sha(ROOT/'reports/erc.json'))
 (ROOT/'reports/validation-run.json').write_text(json.dumps(record, indent=2)+'\n')
