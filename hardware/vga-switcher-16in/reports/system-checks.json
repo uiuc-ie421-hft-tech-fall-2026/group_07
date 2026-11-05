@@ -170,6 +170,7 @@
     }
   ],
   "limits": "Ideal connectivity/sequence only; analog bandwidth, EDID timing and mechanical fit require physical tests",
+  "verification_scope": "VGA subsystem only; USB selector not implemented or verified",
   "fault_injection": [
     {
       "fault": "swapped_banks",
@@ -197,5 +198,5 @@
     }
   ],
   "module_board_sha256": "52ce189a9a6fb53183d170477fe5ba7fd3cee803b658aa3d145860aa5eff131b",
-  "system_sha256": "79c7457ff7d0a90851d0faed840defd1720876d658a201d845fbde1d8c39377c"
+  "system_sha256": "3945ba17787f5650b6e137bd910d5cb85df4d3215516a9e7d5767608d1be1af3"
 }

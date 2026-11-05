@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
 <rect width="1200" height="630" fill="#f6f8fb"/>
 <style>text{font-family:Arial,sans-serif;fill:#172d42} .small{font-size:15px} .label{font-size:19px;font-weight:bold}</style>
-<text x="36" y="42" font-size="28" font-weight="bold">1U target: 16 vertically oriented VGA inputs</text>
+<text x="36" y="42" font-size="28" font-weight="bold">1U target: 16 VGA inputs + 16 captive USB leads</text>
 <text x="36" y="72" class="small">Dedicated chassis preferred • actual cable fit unverified • not a cutting/drilling template</text>
 <g transform="translate(40,150) scale(2.7)">
 <rect width="415" height="43.7" rx="1" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>
-<rect x="9" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(20,21.85) rotate(90)">
+<rect x="3" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(14,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -25,9 +25,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="20" y="52" text-anchor="middle" font-size="4" font-weight="bold">01</text>
-<rect x="34" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(45,21.85) rotate(90)">
+<text x="14" y="52" text-anchor="middle" font-size="4" font-weight="bold">01</text>
+<rect x="27" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(38,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -46,9 +46,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="45" y="52" text-anchor="middle" font-size="4" font-weight="bold">02</text>
-<rect x="59" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(70,21.85) rotate(90)">
+<text x="38" y="52" text-anchor="middle" font-size="4" font-weight="bold">02</text>
+<rect x="51" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(62,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -67,9 +67,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="70" y="52" text-anchor="middle" font-size="4" font-weight="bold">03</text>
-<rect x="84" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(95,21.85) rotate(90)">
+<text x="62" y="52" text-anchor="middle" font-size="4" font-weight="bold">03</text>
+<rect x="75" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(86,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -88,9 +88,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="95" y="52" text-anchor="middle" font-size="4" font-weight="bold">04</text>
-<rect x="109" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(120,21.85) rotate(90)">
+<text x="86" y="52" text-anchor="middle" font-size="4" font-weight="bold">04</text>
+<rect x="99" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(110,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -109,9 +109,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="120" y="52" text-anchor="middle" font-size="4" font-weight="bold">05</text>
-<rect x="134" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(145,21.85) rotate(90)">
+<text x="110" y="52" text-anchor="middle" font-size="4" font-weight="bold">05</text>
+<rect x="123" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(134,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -130,9 +130,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="145" y="52" text-anchor="middle" font-size="4" font-weight="bold">06</text>
-<rect x="159" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(170,21.85) rotate(90)">
+<text x="134" y="52" text-anchor="middle" font-size="4" font-weight="bold">06</text>
+<rect x="147" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(158,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -151,9 +151,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="170" y="52" text-anchor="middle" font-size="4" font-weight="bold">07</text>
-<rect x="184" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(195,21.85) rotate(90)">
+<text x="158" y="52" text-anchor="middle" font-size="4" font-weight="bold">07</text>
+<rect x="171" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(182,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -172,9 +172,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="195" y="52" text-anchor="middle" font-size="4" font-weight="bold">08</text>
-<rect x="209" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(220,21.85) rotate(90)">
+<text x="182" y="52" text-anchor="middle" font-size="4" font-weight="bold">08</text>
+<rect x="195" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(206,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -193,9 +193,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="220" y="52" text-anchor="middle" font-size="4" font-weight="bold">09</text>
-<rect x="234" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(245,21.85) rotate(90)">
+<text x="206" y="52" text-anchor="middle" font-size="4" font-weight="bold">09</text>
+<rect x="219" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(230,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -214,9 +214,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="245" y="52" text-anchor="middle" font-size="4" font-weight="bold">10</text>
-<rect x="259" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(270,21.85) rotate(90)">
+<text x="230" y="52" text-anchor="middle" font-size="4" font-weight="bold">10</text>
+<rect x="243" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(254,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -235,9 +235,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="270" y="52" text-anchor="middle" font-size="4" font-weight="bold">11</text>
-<rect x="284" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(295,21.85) rotate(90)">
+<text x="254" y="52" text-anchor="middle" font-size="4" font-weight="bold">11</text>
+<rect x="267" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(278,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -256,9 +256,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="295" y="52" text-anchor="middle" font-size="4" font-weight="bold">12</text>
-<rect x="309" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(320,21.85) rotate(90)">
+<text x="278" y="52" text-anchor="middle" font-size="4" font-weight="bold">12</text>
+<rect x="291" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(302,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -277,9 +277,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="320" y="52" text-anchor="middle" font-size="4" font-weight="bold">13</text>
-<rect x="334" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(345,21.85) rotate(90)">
+<text x="302" y="52" text-anchor="middle" font-size="4" font-weight="bold">13</text>
+<rect x="315" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(326,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -298,9 +298,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="345" y="52" text-anchor="middle" font-size="4" font-weight="bold">14</text>
-<rect x="359" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(370,21.85) rotate(90)">
+<text x="326" y="52" text-anchor="middle" font-size="4" font-weight="bold">14</text>
+<rect x="339" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(350,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -319,9 +319,9 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="370" y="52" text-anchor="middle" font-size="4" font-weight="bold">15</text>
-<rect x="384" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<g transform="translate(395,21.85) rotate(90)">
+<text x="350" y="52" text-anchor="middle" font-size="4" font-weight="bold">15</text>
+<rect x="363" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(374,21.85) rotate(90)">
 <rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
 <path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
 <circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
@@ -340,13 +340,17 @@
 <circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
 <circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="395" y="52" text-anchor="middle" font-size="4" font-weight="bold">16</text>
+<text x="374" y="52" text-anchor="middle" font-size="4" font-weight="bold">16</text>
+<rect x="388" y="5.85" width="24" height="32" rx="2" fill="#d8ece5" stroke="#17836c" stroke-width=".5"/>
+<text x="400" y="19" text-anchor="middle" font-size="3">USB</text>
+<text x="400" y="25" text-anchor="middle" font-size="3">×16</text>
+<text x="400" y="52" text-anchor="middle" font-size="3">LEADS</text>
 </g>
-<text x="40" y="330" class="small" >Illustrative region: 415 × 43.7 mm. Centers: 25 mm pitch. Port numbers are shown below for readability.</text>
+<text x="40" y="330" class="small" >Illustrative region: 415 × 43.7 mm. VGA pitch: 24 mm. USB cable-entry allocation: 24 × 32 mm at right.</text>
 <text x="40" y="365" class="small" >Dashed outlines: assumed rotated hood + screw envelope of 22 × 38 mm. These are NOT measured cable sizes.</text>
-<text x="40" y="400" class="small" >Only 3 mm between assumed hoods: trial-fit adjacent plugs and check thumbscrew/tool access and rack clearance.</text>
-<text x="40" y="435" class="small" >Panel sockets carry plugging force. Route RGB on 75-ohm coax to distributed board lands; provide strain relief.</text>
-<text x="40" y="480" class="small" >Keep the single output on the front. Final socket cutouts, fasteners and front-panel hardware are not laid out.</text>
-<text x="40" y="520" class="small" >If actual plugs do not fit: use the separate 2U two-row concept. Do not machine from this drawing.</text>
+<text x="40" y="400" class="small" >Only 2 mm between assumed hoods: trial-fit plugs, thumbscrew access and the actual sixteen-cable entry hardware.</text>
+<text x="40" y="435" class="small" >Label USB leads 01–16 to match VGA. All USB-A plugs connect to servers; provide individual internal strain relief.</text>
+<text x="40" y="480" class="small" >USB supports keyboard/mouse + virtual media as a requirement; the USB selector circuit and PCB are not yet designed.</text>
+<text x="40" y="520" class="small" >Keep the single VGA output on the front. No gland or cutouts selected; use 2U if actual parts fail this fit check.</text>
 <text x="40" y="560" class="small" >The boards use a deep, two-column floor plan. Verify internal depth and height before selecting the enclosure.</text>
 </svg>

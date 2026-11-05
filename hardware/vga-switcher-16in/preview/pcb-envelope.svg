@@ -27,7 +27,7 @@
 <text x="87.5" y="412" text-anchor="middle" font-size="8">145 across × 135 deep</text>
 <text x="87.5" y="430" text-anchor="middle" font-size="7">49 rivets / two layers</text>
 <text x="242.5" y="395" text-anchor="middle" font-size="10">Unallocated space</text>
-<text x="242.5" y="414" text-anchor="middle" font-size="7">Pi/capture fit unverified</text>
+<text x="242.5" y="414" text-anchor="middle" font-size="7">USB/Pi/capture fit unverified</text>
 <text x="165" y="490" text-anchor="middle" font-size="8">FRONT: 25 mm wiring allowance</text>
 </g>
 <text x="650" y="175" class="small" >BOARD ENVELOPE: 300 × 425 mm</text>
@@ -38,13 +38,13 @@
 <text x="650" y="380" class="small" >Preliminary height budget: 27.6 mm</text>
 <text x="650" y="415" class="small" >6 mm standoff + 1.6 mm PCB + 20 mm above.</text>
 <text x="650" y="450" class="small" >Check actual rivets, cables, lid and supports.</text>
-<text x="650" y="500" class="small" >All 16 inputs remain at the rear.</text>
+<text x="650" y="500" class="small" >16 VGA + 16 USB leads at the rear.</text>
 <text x="650" y="535" class="small" >Some input harnesses cross the rear bank row.</text>
 <text x="650" y="570" class="small" >No detailed harness routes are shown.</text>
 <text x="650" y="620" class="small" >Measure longest coax paths and bench-test</text>
 <text x="650" y="650" class="small" >two cascaded modules at those lengths.</text>
 <text x="650" y="700" class="small" >The unused position is not a confirmed</text>
-<text x="650" y="730" class="small" >Pi/converter mount or thermal design.</text>
+<text x="650" y="730" class="small" >USB selector / Pi / converter mount.</text>
 <text x="650" y="790" class="small" >2U fallback keeps these floor requirements</text>
 <text x="650" y="820" class="small" >unless the board placement is redesigned.</text>
 <text x="45" y="995" class="small" >Planning dimensions only. Select the chassis and actual cables before freezing mounting holes or panel machining.</text>

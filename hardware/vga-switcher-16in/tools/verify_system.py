@@ -168,7 +168,8 @@ def main():
         except AssertionError:caught=True
         assert caught,name
         faults.append(dict(fault=name,detected=True))
-    report.update(fault_injection=faults,module_board_sha256=system['module_board_sha256'],
+    report.update(verification_scope='VGA subsystem only; USB selector not implemented or verified',
+                  fault_injection=faults,module_board_sha256=system['module_board_sha256'],
                   system_sha256=hashlib.sha256((ROOT/'system.json').read_bytes()).hexdigest())
     (ROOT/'reports/system-checks.json').write_text(json.dumps(report,indent=2)+'\n')
     print('PASS: 32 selection states, 224 signal cases, all 256 channel transitions, 6 assembly faults detected')

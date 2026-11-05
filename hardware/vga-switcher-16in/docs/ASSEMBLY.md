@@ -1,5 +1,7 @@
 # Sixteen-input system assembly
 
+These assembly instructions cover VGA only. The rear panel now reserves space for sixteen captive USB leads, but their selector, VBUS isolation and USB control are not implemented. See [USB integration](USB-INTEGRATION.md); do not connect server USB wires to VGA PCB lands or tie the host power wires together.
+
 ## Board copies and identifiers
 
 Build five identical copies of `../../vga-switcher-4in-no-esd/vga4.kicad_pcb`. Mark the chassis locations B1, B2, B3, B4 and M1. Component references are local to each board: `B2.U1` and `M1.U1` are different physical devices. Board land labels in `harness-wiring.csv` use the same convention. Use the module's numbered assembly drawing, harness-land map and rivet schedule for exact land coordinates.

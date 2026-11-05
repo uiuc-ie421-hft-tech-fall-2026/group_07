@@ -22,7 +22,7 @@ def text(out,x,y,value,cls='small',**attributes):
 
 def architecture():
     out=begin(1200,800,'16 VGA inputs → one capture output',
-              'Five identical two-layer PCBs • nine GPIO controls • no external ESD clamps')
+              'VGA subsystem only • USB keyboard/mouse + virtual-media selector required separately; not yet designed')
     out.append('<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#566c82"/></marker></defs>')
     for i,color in enumerate(COLORS):
         y=118+i*123
@@ -57,13 +57,13 @@ def architecture():
 
 
 def panel_2u():
-    out=begin(1200,640,'Rear-panel concept: two rows of eight VGA inputs',
+    out=begin(1200,640,'2U fallback: 16 VGA inputs and rear USB cable entry',
               '2U FALLBACK arrangement • enclosure dimensions unconfirmed • not a cutting/drilling template')
-    out.append('<g transform="translate(45,125) scale(3)">')
-    out.append('<rect width="370" height="80" rx="2" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>')
+    out.append('<g transform="translate(40,125) scale(2.7)">')
+    out.append('<rect width="415" height="80" rx="2" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>')
     for row in range(2):
         for col in range(8):
-            number=row*8+col+1;x=35+col*40;y=24+row*32;color=COLORS[(number-1)//4]
+            number=row*8+col+1;x=25+col*40;y=24+row*32;color=COLORS[(number-1)//4]
             # 38 x 26 mm is a reserved hood envelope, not a measured connector.
             out.append(f'<rect x="{x-19}" y="{y-13}" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>')
             out.append(f'<rect x="{x-15.4}" y="{y-6.5}" width="30.8" height="13" rx="2" fill="white" stroke="{color}" stroke-width=".6"/>')
@@ -71,23 +71,26 @@ def panel_2u():
             for r in range(3):
                 for c in range(5):out.append(f'<circle cx="{x-5.5+c*2.7+(r%2)*.6}" cy="{y-2.4+r*2.4}" r=".42" fill="white"/>')
             out.append(f'<text x="{x}" y="{y-9}" text-anchor="middle" font-size="3.5" font-weight="bold">{number:02d}</text>')
+    out.append('<rect x="350" y="18" width="50" height="44" rx="3" fill="#d8ece5" stroke="#17836c" stroke-width=".5"/>')
+    out.append('<text x="375" y="37" text-anchor="middle" font-size="4">16 USB leads</text>')
+    out.append('<text x="375" y="45" text-anchor="middle" font-size="3">entry reservation</text>')
     out.append('</g>')
-    for y,line in [(407,'Illustrative panel insert: 370 × 80 mm. Socket centers: 40 mm horizontally and 32 mm vertically.'),
+    for y,line in [(407,'Illustrative region: 415 × 80 mm. VGA centers: 40 × 32 mm pitch. Right: 50 × 44 mm USB-entry reservation.'),
                    (438,'Dashed boxes reserve an assumed 38 × 26 mm cable-hood envelope. Measure your actual plugs and thumbscrews.'),
                    (469,'Sockets bolt to the panel; short harnesses run to the bank PCBs. The single VGA output can sit on the front.'),
-                   (500,'A generic motherboard I/O-shield opening is not assumed. A populated server needs its own measured panel design.'),
+                   (500,'Sixteen numbered captive USB-A leads exit at the rear; the separate USB selector hardware is not yet designed.'),
                    (550,'Fallback if the vertical 1U sockets or actual cable hoods do not fit. Chassis depth still needs checking.'),
                    (581,'Follow the selected Amphenol drawing for the actual flange, cutouts and mounting holes.')]:text(out,45,y,line)
     out.append('</svg>');(OUT/'rear-panel-2u.svg').write_text('\n'.join(out)+'\n',encoding='utf-8')
 
 
 def panel():
-    out=begin(1200,630,'1U target: 16 vertically oriented VGA inputs',
+    out=begin(1200,630,'1U target: 16 VGA inputs + 16 captive USB leads',
               'Dedicated chassis preferred • actual cable fit unverified • not a cutting/drilling template')
     out.append('<g transform="translate(40,150) scale(2.7)">')
     out.append('<rect width="415" height="43.7" rx="1" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>')
     for i in range(16):
-        x=20+25*i;y=21.85;color=COLORS[i//4]
+        x=14+24*i;y=21.85;color=COLORS[i//4]
         out.append(f'<rect x="{x-11}" y="{y-19}" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>')
         out.append(f'<g transform="translate({x},{y}) rotate(90)">')
         out.append(f'<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="{color}" stroke-width=".6"/>')
@@ -96,13 +99,17 @@ def panel():
             for c in range(5):out.append(f'<circle cx="{-5.5+c*2.7+(r%2)*.6}" cy="{-2.4+r*2.4}" r=".42" fill="white"/>')
         out.append('</g>')
         out.append(f'<text x="{x}" y="52" text-anchor="middle" font-size="4" font-weight="bold">{i+1:02d}</text>')
+    out.append('<rect x="388" y="5.85" width="24" height="32" rx="2" fill="#d8ece5" stroke="#17836c" stroke-width=".5"/>')
+    out.append('<text x="400" y="19" text-anchor="middle" font-size="3">USB</text>')
+    out.append('<text x="400" y="25" text-anchor="middle" font-size="3">×16</text>')
+    out.append('<text x="400" y="52" text-anchor="middle" font-size="3">LEADS</text>')
     out.append('</g>')
-    for y,line in [(330,'Illustrative region: 415 × 43.7 mm. Centers: 25 mm pitch. Port numbers are shown below for readability.'),
+    for y,line in [(330,'Illustrative region: 415 × 43.7 mm. VGA pitch: 24 mm. USB cable-entry allocation: 24 × 32 mm at right.'),
                    (365,'Dashed outlines: assumed rotated hood + screw envelope of 22 × 38 mm. These are NOT measured cable sizes.'),
-                   (400,'Only 3 mm between assumed hoods: trial-fit adjacent plugs and check thumbscrew/tool access and rack clearance.'),
-                   (435,'Panel sockets carry plugging force. Route RGB on 75-ohm coax to distributed board lands; provide strain relief.'),
-                   (480,'Keep the single output on the front. Final socket cutouts, fasteners and front-panel hardware are not laid out.'),
-                   (520,'If actual plugs do not fit: use the separate 2U two-row concept. Do not machine from this drawing.'),
+                   (400,'Only 2 mm between assumed hoods: trial-fit plugs, thumbscrew access and the actual sixteen-cable entry hardware.'),
+                   (435,'Label USB leads 01–16 to match VGA. All USB-A plugs connect to servers; provide individual internal strain relief.'),
+                   (480,'USB supports keyboard/mouse + virtual media as a requirement; the USB selector circuit and PCB are not yet designed.'),
+                   (520,'Keep the single VGA output on the front. No gland or cutouts selected; use 2U if actual parts fail this fit check.'),
                    (560,'The boards use a deep, two-column floor plan. Verify internal depth and height before selecting the enclosure.')]:text(out,40,y,line)
     out.append('</svg>');(OUT/'rear-panel-concept.svg').write_text('\n'.join(out)+'\n',encoding='utf-8')
 
@@ -120,7 +127,7 @@ def enclosure():
         out.append(f'<text x="{x+72.5}" y="{y+72}" text-anchor="middle" font-size="8">145 across × 135 deep</text>')
         out.append(f'<text x="{x+72.5}" y="{y+90}" text-anchor="middle" font-size="7">49 rivets / two layers</text>')
     out.append('<text x="242.5" y="395" text-anchor="middle" font-size="10">Unallocated space</text>')
-    out.append('<text x="242.5" y="414" text-anchor="middle" font-size="7">Pi/capture fit unverified</text>')
+    out.append('<text x="242.5" y="414" text-anchor="middle" font-size="7">USB/Pi/capture fit unverified</text>')
     out.append('<text x="165" y="490" text-anchor="middle" font-size="8">FRONT: 25 mm wiring allowance</text>')
     out.append('</g>')
     for y,line in [(175,'BOARD ENVELOPE: 300 × 425 mm'),
@@ -131,13 +138,13 @@ def enclosure():
                    (380,'Preliminary height budget: 27.6 mm'),
                    (415,'6 mm standoff + 1.6 mm PCB + 20 mm above.'),
                    (450,'Check actual rivets, cables, lid and supports.'),
-                   (500,'All 16 inputs remain at the rear.'),
+                   (500,'16 VGA + 16 USB leads at the rear.'),
                    (535,'Some input harnesses cross the rear bank row.'),
                    (570,'No detailed harness routes are shown.'),
                    (620,'Measure longest coax paths and bench-test'),
                    (650,'two cascaded modules at those lengths.'),
                    (700,'The unused position is not a confirmed'),
-                   (730,'Pi/converter mount or thermal design.'),
+                   (730,'USB selector / Pi / converter mount.'),
                    (790,'2U fallback keeps these floor requirements'),
                    (820,'unless the board placement is redesigned.')]:text(out,650,y,line)
     text(out,45,995,'Planning dimensions only. Select the chassis and actual cables before freezing mounting holes or panel machining.')

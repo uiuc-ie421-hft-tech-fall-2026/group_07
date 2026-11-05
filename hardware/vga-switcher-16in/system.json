@@ -91,6 +91,19 @@
   "esd_clamps": false,
   "edid_mode": "Selected source only; select before boot/reset; qualify on actual server BMC/VGA",
   "chassis_preference": "Dedicated 1U preferred; 2U fallback",
+  "usb_requirement": {
+    "host_count": 16,
+    "location": "Rear",
+    "connection": "Captive USB-A male leads",
+    "functions": [
+      "keyboard",
+      "mouse",
+      "virtual_media"
+    ],
+    "selection": "Same server as VGA",
+    "implementation_status": "NOT IMPLEMENTED: USB selector schematic, PCB, power isolation and controller pending",
+    "electrically_verified": false
+  },
   "board_envelope_mm": [
     300,
     425
