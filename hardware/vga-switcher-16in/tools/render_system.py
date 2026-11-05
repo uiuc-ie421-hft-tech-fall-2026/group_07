@@ -56,9 +56,9 @@ def architecture():
     out.append('</svg>');(OUT/'system-overview.svg').write_text('\n'.join(out)+'\n',encoding='utf-8')
 
 
-def panel():
+def panel_2u():
     out=begin(1200,640,'Rear-panel concept: two rows of eight VGA inputs',
-              'PROVISIONAL 2U arrangement • enclosure dimensions unconfirmed • not a cutting/drilling template')
+              '2U FALLBACK arrangement • enclosure dimensions unconfirmed • not a cutting/drilling template')
     out.append('<g transform="translate(45,125) scale(3)">')
     out.append('<rect width="370" height="80" rx="2" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>')
     for row in range(2):
@@ -76,30 +76,74 @@ def panel():
                    (438,'Dashed boxes reserve an assumed 38 × 26 mm cable-hood envelope. Measure your actual plugs and thumbscrews.'),
                    (469,'Sockets bolt to the panel; short harnesses run to the bank PCBs. The single VGA output can sit on the front.'),
                    (500,'A generic motherboard I/O-shield opening is not assumed. A populated server needs its own measured panel design.'),
-                   (550,'1U is not claimed to fit this arrangement. Rework port orientation and hood access after selecting an enclosure.'),
+                   (550,'Fallback if the vertical 1U sockets or actual cable hoods do not fit. Chassis depth still needs checking.'),
                    (581,'Follow the selected Amphenol drawing for the actual flange, cutouts and mounting holes.')]:text(out,45,y,line)
+    out.append('</svg>');(OUT/'rear-panel-2u.svg').write_text('\n'.join(out)+'\n',encoding='utf-8')
+
+
+def panel():
+    out=begin(1200,630,'1U target: 16 vertically oriented VGA inputs',
+              'Dedicated chassis preferred • actual cable fit unverified • not a cutting/drilling template')
+    out.append('<g transform="translate(40,150) scale(2.7)">')
+    out.append('<rect width="415" height="43.7" rx="1" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>')
+    for i in range(16):
+        x=20+25*i;y=21.85;color=COLORS[i//4]
+        out.append(f'<rect x="{x-11}" y="{y-19}" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>')
+        out.append(f'<g transform="translate({x},{y}) rotate(90)">')
+        out.append(f'<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="{color}" stroke-width=".6"/>')
+        out.append('<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>')
+        for r in range(3):
+            for c in range(5):out.append(f'<circle cx="{-5.5+c*2.7+(r%2)*.6}" cy="{-2.4+r*2.4}" r=".42" fill="white"/>')
+        out.append('</g>')
+        out.append(f'<text x="{x}" y="52" text-anchor="middle" font-size="4" font-weight="bold">{i+1:02d}</text>')
+    out.append('</g>')
+    for y,line in [(330,'Illustrative region: 415 × 43.7 mm. Centers: 25 mm pitch. Port numbers are shown below for readability.'),
+                   (365,'Dashed outlines: assumed rotated hood + screw envelope of 22 × 38 mm. These are NOT measured cable sizes.'),
+                   (400,'Only 3 mm between assumed hoods: trial-fit adjacent plugs and check thumbscrew/tool access and rack clearance.'),
+                   (435,'Panel sockets carry plugging force. Route RGB on 75-ohm coax to distributed board lands; provide strain relief.'),
+                   (480,'Keep the single output on the front. Final socket cutouts, fasteners and front-panel hardware are not laid out.'),
+                   (520,'If actual plugs do not fit: use the separate 2U two-row concept. Do not machine from this drawing.'),
+                   (560,'The boards use a deep, two-column floor plan. Verify internal depth and height before selecting the enclosure.')]:text(out,40,y,line)
     out.append('</svg>');(OUT/'rear-panel-concept.svg').write_text('\n'.join(out)+'\n',encoding='utf-8')
 
 
 def enclosure():
-    out=begin(1200,1040,'PCB arrangement envelope — preliminary top view',
-              'Five 135 × 145 mm boards at one level • shows space requirement, not an approved chassis layout')
-    out.append('<g transform="translate(80,155) scale(2.35)">')
-    out.append('<rect x="-10" y="-20" width="445" height="345" fill="#e7ecf1" stroke="#758699" stroke-dasharray="3,2"/>')
-    positions=[('B1',0,0,COLORS[0]),('B2',145,0,COLORS[1]),('B3',0,155,COLORS[2]),('B4',145,155,COLORS[3]),('M1',290,77.5,'#172d42')]
+    out=begin(1200,1050,'1U PCB floor plan — two columns, three rows',
+              'All five 135 × 145 mm boards rotated 90° • top view • no measured chassis or harness routing yet')
+    out.append('<g transform="translate(85,140) scale(1.6)">')
+    out.append('<rect width="330" height="500" fill="#e7ecf1" stroke="#758699" stroke-dasharray="3,2"/>')
+    out.append('<text x="165" y="24" text-anchor="middle" font-size="9">REAR: 50 mm wiring allowance</text>')
+    positions=[('B1',15,50,COLORS[0]),('B2',170,50,COLORS[1]),('B3',15,195,COLORS[2]),('B4',170,195,COLORS[3]),('M1',15,340,'#172d42')]
     for name,x,y,color in positions:
-        out.append(f'<rect x="{x}" y="{y}" width="135" height="145" fill="white" stroke="{color}" stroke-width="1"/>')
-        out.append(f'<text x="{x+67.5}" y="{y+60}" text-anchor="middle" font-size="12" font-weight="bold">{name}</text>')
-        out.append(f'<text x="{x+67.5}" y="{y+76}" text-anchor="middle" font-size="6">135 × 145 mm</text>')
-        out.append(f'<text x="{x+67.5}" y="{y+89}" text-anchor="middle" font-size="5">49 rivets / two layers</text>')
+        out.append(f'<rect x="{x}" y="{y}" width="145" height="135" fill="white" stroke="{color}" stroke-width="1"/>')
+        out.append(f'<text x="{x+72.5}" y="{y+51}" text-anchor="middle" font-size="15" font-weight="bold">{name}</text>')
+        out.append(f'<text x="{x+72.5}" y="{y+72}" text-anchor="middle" font-size="8">145 across × 135 deep</text>')
+        out.append(f'<text x="{x+72.5}" y="{y+90}" text-anchor="middle" font-size="7">49 rivets / two layers</text>')
+    out.append('<text x="242.5" y="395" text-anchor="middle" font-size="10">Unallocated space</text>')
+    out.append('<text x="242.5" y="414" text-anchor="middle" font-size="7">Pi/capture fit unverified</text>')
+    out.append('<text x="165" y="490" text-anchor="middle" font-size="8">FRONT: 25 mm wiring allowance</text>')
     out.append('</g>')
-    for y,line in [(125,'REAR PANEL — allow additional space for solder cups, cable bends and strain relief'),
-                   (940,'Board-only bounding envelope: 425 × 300 mm with 10 mm inter-board gaps. Supports and wiring need extra room.'),
-                   (971,'This uses 245 rivets across five boards; no individual PCB exceeds 50. The sockets do not sit on the PCB edges.'),
-                   (1002,'Confirm usable chassis dimensions, host hardware clearance and cable lengths before freezing placement.')]:text(out,45,y,line)
+    for y,line in [(175,'BOARD ENVELOPE: 300 × 425 mm'),
+                   (210,'10 mm between boards; 15 mm side margins.'),
+                   (260,'RESERVED CLEAR FLOOR: 330 × 500 mm'),
+                   (295,'Rear-panel region requires more width.'),
+                   (330,'Nominal rack width is not usable internal width.'),
+                   (380,'Preliminary height budget: 27.6 mm'),
+                   (415,'6 mm standoff + 1.6 mm PCB + 20 mm above.'),
+                   (450,'Check actual rivets, cables, lid and supports.'),
+                   (500,'All 16 inputs remain at the rear.'),
+                   (535,'Some input harnesses cross the rear bank row.'),
+                   (570,'No detailed harness routes are shown.'),
+                   (620,'Measure longest coax paths and bench-test'),
+                   (650,'two cascaded modules at those lengths.'),
+                   (700,'The unused position is not a confirmed'),
+                   (730,'Pi/converter mount or thermal design.'),
+                   (790,'2U fallback keeps these floor requirements'),
+                   (820,'unless the board placement is redesigned.')]:text(out,650,y,line)
+    text(out,45,995,'Planning dimensions only. Select the chassis and actual cables before freezing mounting holes or panel machining.')
     out.append('</svg>');(OUT/'pcb-envelope.svg').write_text('\n'.join(out)+'\n',encoding='utf-8')
 
 
 if __name__=='__main__':
-    architecture();panel();enclosure()
-    print('Wrote system diagram and provisional panel/PCB-envelope drawings')
+    architecture();panel();panel_2u();enclosure()
+    print('Wrote system diagram, 1U target, 2U fallback and PCB floor plan')

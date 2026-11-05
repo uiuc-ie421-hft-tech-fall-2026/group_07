@@ -1,319 +1,352 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640">
-<rect width="1200" height="640" fill="#f6f8fb"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<rect width="1200" height="630" fill="#f6f8fb"/>
 <style>text{font-family:Arial,sans-serif;fill:#172d42} .small{font-size:15px} .label{font-size:19px;font-weight:bold}</style>
-<text x="36" y="42" font-size="28" font-weight="bold">Rear-panel concept: two rows of eight VGA inputs</text>
-<text x="36" y="72" class="small">PROVISIONAL 2U arrangement • enclosure dimensions unconfirmed • not a cutting/drilling template</text>
-<g transform="translate(45,125) scale(3)">
-<rect width="370" height="80" rx="2" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>
-<rect x="16" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="19.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
-<path d="M26,20 H44 L42.5,28 H27.5 Z" fill="#203044"/>
-<circle cx="29.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="32.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="34.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="37.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="40.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="30.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="32.800000000000004" cy="24.0" r=".42" fill="white"/>
-<circle cx="35.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="38.2" cy="24.0" r=".42" fill="white"/>
-<circle cx="40.9" cy="24.0" r=".42" fill="white"/>
-<circle cx="29.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="32.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="34.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="37.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="40.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="35" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">01</text>
-<rect x="56" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="59.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
-<path d="M66,20 H84 L82.5,28 H67.5 Z" fill="#203044"/>
-<circle cx="69.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="72.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="74.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="77.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="80.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="70.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="72.8" cy="24.0" r=".42" fill="white"/>
-<circle cx="75.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="78.19999999999999" cy="24.0" r=".42" fill="white"/>
-<circle cx="80.89999999999999" cy="24.0" r=".42" fill="white"/>
-<circle cx="69.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="72.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="74.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="77.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="80.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="75" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">02</text>
-<rect x="96" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="99.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
-<path d="M106,20 H124 L122.5,28 H107.5 Z" fill="#203044"/>
-<circle cx="109.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="112.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="114.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="117.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="120.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="110.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="112.8" cy="24.0" r=".42" fill="white"/>
-<circle cx="115.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="118.19999999999999" cy="24.0" r=".42" fill="white"/>
-<circle cx="120.89999999999999" cy="24.0" r=".42" fill="white"/>
-<circle cx="109.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="112.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="114.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="117.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="120.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="115" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">03</text>
-<rect x="136" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="139.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
-<path d="M146,20 H164 L162.5,28 H147.5 Z" fill="#203044"/>
-<circle cx="149.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="152.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="154.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="157.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="160.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="150.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="152.79999999999998" cy="24.0" r=".42" fill="white"/>
-<circle cx="155.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="158.2" cy="24.0" r=".42" fill="white"/>
-<circle cx="160.9" cy="24.0" r=".42" fill="white"/>
-<circle cx="149.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="152.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="154.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="157.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="160.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="155" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">04</text>
-<rect x="176" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="179.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
-<path d="M186,20 H204 L202.5,28 H187.5 Z" fill="#203044"/>
-<circle cx="189.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="192.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="194.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="197.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="200.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="190.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="192.79999999999998" cy="24.0" r=".42" fill="white"/>
-<circle cx="195.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="198.2" cy="24.0" r=".42" fill="white"/>
-<circle cx="200.9" cy="24.0" r=".42" fill="white"/>
-<circle cx="189.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="192.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="194.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="197.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="200.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="195" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">05</text>
-<rect x="216" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="219.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
-<path d="M226,20 H244 L242.5,28 H227.5 Z" fill="#203044"/>
-<circle cx="229.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="232.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="234.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="237.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="240.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="230.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="232.79999999999998" cy="24.0" r=".42" fill="white"/>
-<circle cx="235.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="238.2" cy="24.0" r=".42" fill="white"/>
-<circle cx="240.9" cy="24.0" r=".42" fill="white"/>
-<circle cx="229.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="232.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="234.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="237.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="240.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="235" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">06</text>
-<rect x="256" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="259.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
-<path d="M266,20 H284 L282.5,28 H267.5 Z" fill="#203044"/>
-<circle cx="269.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="272.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="274.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="277.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="280.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="270.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="272.8" cy="24.0" r=".42" fill="white"/>
-<circle cx="275.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="278.20000000000005" cy="24.0" r=".42" fill="white"/>
-<circle cx="280.90000000000003" cy="24.0" r=".42" fill="white"/>
-<circle cx="269.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="272.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="274.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="277.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="280.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="275" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">07</text>
-<rect x="296" y="11" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="299.6" y="17.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
-<path d="M306,20 H324 L322.5,28 H307.5 Z" fill="#203044"/>
-<circle cx="309.5" cy="21.6" r=".42" fill="white"/>
-<circle cx="312.2" cy="21.6" r=".42" fill="white"/>
-<circle cx="314.9" cy="21.6" r=".42" fill="white"/>
-<circle cx="317.6" cy="21.6" r=".42" fill="white"/>
-<circle cx="320.3" cy="21.6" r=".42" fill="white"/>
-<circle cx="310.1" cy="24.0" r=".42" fill="white"/>
-<circle cx="312.8" cy="24.0" r=".42" fill="white"/>
-<circle cx="315.5" cy="24.0" r=".42" fill="white"/>
-<circle cx="318.20000000000005" cy="24.0" r=".42" fill="white"/>
-<circle cx="320.90000000000003" cy="24.0" r=".42" fill="white"/>
-<circle cx="309.5" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="312.2" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="314.9" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="317.6" cy="26.400000000000002" r=".42" fill="white"/>
-<circle cx="320.3" cy="26.400000000000002" r=".42" fill="white"/>
-<text x="315" y="15" text-anchor="middle" font-size="3.5" font-weight="bold">08</text>
-<rect x="16" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="19.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
-<path d="M26,52 H44 L42.5,60 H27.5 Z" fill="#203044"/>
-<circle cx="29.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="32.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="34.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="37.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="40.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="30.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="32.800000000000004" cy="56.0" r=".42" fill="white"/>
-<circle cx="35.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="38.2" cy="56.0" r=".42" fill="white"/>
-<circle cx="40.9" cy="56.0" r=".42" fill="white"/>
-<circle cx="29.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="32.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="34.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="37.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="40.3" cy="58.4" r=".42" fill="white"/>
-<text x="35" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">09</text>
-<rect x="56" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="59.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
-<path d="M66,52 H84 L82.5,60 H67.5 Z" fill="#203044"/>
-<circle cx="69.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="72.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="74.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="77.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="80.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="70.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="72.8" cy="56.0" r=".42" fill="white"/>
-<circle cx="75.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="78.19999999999999" cy="56.0" r=".42" fill="white"/>
-<circle cx="80.89999999999999" cy="56.0" r=".42" fill="white"/>
-<circle cx="69.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="72.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="74.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="77.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="80.3" cy="58.4" r=".42" fill="white"/>
-<text x="75" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">10</text>
-<rect x="96" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="99.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
-<path d="M106,52 H124 L122.5,60 H107.5 Z" fill="#203044"/>
-<circle cx="109.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="112.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="114.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="117.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="120.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="110.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="112.8" cy="56.0" r=".42" fill="white"/>
-<circle cx="115.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="118.19999999999999" cy="56.0" r=".42" fill="white"/>
-<circle cx="120.89999999999999" cy="56.0" r=".42" fill="white"/>
-<circle cx="109.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="112.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="114.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="117.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="120.3" cy="58.4" r=".42" fill="white"/>
-<text x="115" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">11</text>
-<rect x="136" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="139.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
-<path d="M146,52 H164 L162.5,60 H147.5 Z" fill="#203044"/>
-<circle cx="149.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="152.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="154.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="157.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="160.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="150.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="152.79999999999998" cy="56.0" r=".42" fill="white"/>
-<circle cx="155.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="158.2" cy="56.0" r=".42" fill="white"/>
-<circle cx="160.9" cy="56.0" r=".42" fill="white"/>
-<circle cx="149.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="152.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="154.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="157.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="160.3" cy="58.4" r=".42" fill="white"/>
-<text x="155" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">12</text>
-<rect x="176" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="179.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
-<path d="M186,52 H204 L202.5,60 H187.5 Z" fill="#203044"/>
-<circle cx="189.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="192.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="194.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="197.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="200.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="190.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="192.79999999999998" cy="56.0" r=".42" fill="white"/>
-<circle cx="195.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="198.2" cy="56.0" r=".42" fill="white"/>
-<circle cx="200.9" cy="56.0" r=".42" fill="white"/>
-<circle cx="189.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="192.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="194.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="197.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="200.3" cy="58.4" r=".42" fill="white"/>
-<text x="195" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">13</text>
-<rect x="216" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="219.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
-<path d="M226,52 H244 L242.5,60 H227.5 Z" fill="#203044"/>
-<circle cx="229.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="232.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="234.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="237.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="240.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="230.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="232.79999999999998" cy="56.0" r=".42" fill="white"/>
-<circle cx="235.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="238.2" cy="56.0" r=".42" fill="white"/>
-<circle cx="240.9" cy="56.0" r=".42" fill="white"/>
-<circle cx="229.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="232.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="234.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="237.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="240.3" cy="58.4" r=".42" fill="white"/>
-<text x="235" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">14</text>
-<rect x="256" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="259.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
-<path d="M266,52 H284 L282.5,60 H267.5 Z" fill="#203044"/>
-<circle cx="269.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="272.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="274.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="277.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="280.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="270.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="272.8" cy="56.0" r=".42" fill="white"/>
-<circle cx="275.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="278.20000000000005" cy="56.0" r=".42" fill="white"/>
-<circle cx="280.90000000000003" cy="56.0" r=".42" fill="white"/>
-<circle cx="269.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="272.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="274.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="277.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="280.3" cy="58.4" r=".42" fill="white"/>
-<text x="275" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">15</text>
-<rect x="296" y="43" width="38" height="26" rx="2" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
-<rect x="299.6" y="49.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
-<path d="M306,52 H324 L322.5,60 H307.5 Z" fill="#203044"/>
-<circle cx="309.5" cy="53.6" r=".42" fill="white"/>
-<circle cx="312.2" cy="53.6" r=".42" fill="white"/>
-<circle cx="314.9" cy="53.6" r=".42" fill="white"/>
-<circle cx="317.6" cy="53.6" r=".42" fill="white"/>
-<circle cx="320.3" cy="53.6" r=".42" fill="white"/>
-<circle cx="310.1" cy="56.0" r=".42" fill="white"/>
-<circle cx="312.8" cy="56.0" r=".42" fill="white"/>
-<circle cx="315.5" cy="56.0" r=".42" fill="white"/>
-<circle cx="318.20000000000005" cy="56.0" r=".42" fill="white"/>
-<circle cx="320.90000000000003" cy="56.0" r=".42" fill="white"/>
-<circle cx="309.5" cy="58.4" r=".42" fill="white"/>
-<circle cx="312.2" cy="58.4" r=".42" fill="white"/>
-<circle cx="314.9" cy="58.4" r=".42" fill="white"/>
-<circle cx="317.6" cy="58.4" r=".42" fill="white"/>
-<circle cx="320.3" cy="58.4" r=".42" fill="white"/>
-<text x="315" y="47" text-anchor="middle" font-size="3.5" font-weight="bold">16</text>
+<text x="36" y="42" font-size="28" font-weight="bold">1U target: 16 vertically oriented VGA inputs</text>
+<text x="36" y="72" class="small">Dedicated chassis preferred • actual cable fit unverified • not a cutting/drilling template</text>
+<g transform="translate(40,150) scale(2.7)">
+<rect width="415" height="43.7" rx="1" fill="#dce3e9" stroke="#405870" stroke-width=".5"/>
+<rect x="9" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(20,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
 </g>
-<text x="45" y="407" class="small" >Illustrative panel insert: 370 × 80 mm. Socket centers: 40 mm horizontally and 32 mm vertically.</text>
-<text x="45" y="438" class="small" >Dashed boxes reserve an assumed 38 × 26 mm cable-hood envelope. Measure your actual plugs and thumbscrews.</text>
-<text x="45" y="469" class="small" >Sockets bolt to the panel; short harnesses run to the bank PCBs. The single VGA output can sit on the front.</text>
-<text x="45" y="500" class="small" >A generic motherboard I/O-shield opening is not assumed. A populated server needs its own measured panel design.</text>
-<text x="45" y="550" class="small" >1U is not claimed to fit this arrangement. Rework port orientation and hood access after selecting an enclosure.</text>
-<text x="45" y="581" class="small" >Follow the selected Amphenol drawing for the actual flange, cutouts and mounting holes.</text>
+<text x="20" y="52" text-anchor="middle" font-size="4" font-weight="bold">01</text>
+<rect x="34" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(45,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="45" y="52" text-anchor="middle" font-size="4" font-weight="bold">02</text>
+<rect x="59" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(70,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="70" y="52" text-anchor="middle" font-size="4" font-weight="bold">03</text>
+<rect x="84" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(95,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#2d6fbc" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="95" y="52" text-anchor="middle" font-size="4" font-weight="bold">04</text>
+<rect x="109" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(120,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="120" y="52" text-anchor="middle" font-size="4" font-weight="bold">05</text>
+<rect x="134" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(145,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="145" y="52" text-anchor="middle" font-size="4" font-weight="bold">06</text>
+<rect x="159" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(170,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="170" y="52" text-anchor="middle" font-size="4" font-weight="bold">07</text>
+<rect x="184" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(195,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#17836c" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="195" y="52" text-anchor="middle" font-size="4" font-weight="bold">08</text>
+<rect x="209" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(220,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="220" y="52" text-anchor="middle" font-size="4" font-weight="bold">09</text>
+<rect x="234" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(245,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="245" y="52" text-anchor="middle" font-size="4" font-weight="bold">10</text>
+<rect x="259" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(270,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="270" y="52" text-anchor="middle" font-size="4" font-weight="bold">11</text>
+<rect x="284" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(295,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#9462b4" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="295" y="52" text-anchor="middle" font-size="4" font-weight="bold">12</text>
+<rect x="309" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(320,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="320" y="52" text-anchor="middle" font-size="4" font-weight="bold">13</text>
+<rect x="334" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(345,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="345" y="52" text-anchor="middle" font-size="4" font-weight="bold">14</text>
+<rect x="359" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(370,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="370" y="52" text-anchor="middle" font-size="4" font-weight="bold">15</text>
+<rect x="384" y="2.8500000000000014" width="22" height="38" rx="1" fill="none" stroke="#718091" stroke-width=".3" stroke-dasharray="1,1"/>
+<g transform="translate(395,21.85) rotate(90)">
+<rect x="-15.4" y="-6.5" width="30.8" height="13" rx="2" fill="white" stroke="#bf7425" stroke-width=".6"/>
+<path d="M-9,-4 H9 L7.5,4 H-7.5 Z" fill="#203044"/>
+<circle cx="-5.5" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="-2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="-2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="-2.4" r=".42" fill="white"/>
+<circle cx="-4.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-2.1999999999999997" cy="0.0" r=".42" fill="white"/>
+<circle cx="0.5000000000000003" cy="0.0" r=".42" fill="white"/>
+<circle cx="3.2000000000000015" cy="0.0" r=".42" fill="white"/>
+<circle cx="5.9" cy="0.0" r=".42" fill="white"/>
+<circle cx="-5.5" cy="2.4" r=".42" fill="white"/>
+<circle cx="-2.8" cy="2.4" r=".42" fill="white"/>
+<circle cx="-0.09999999999999964" cy="2.4" r=".42" fill="white"/>
+<circle cx="2.6000000000000014" cy="2.4" r=".42" fill="white"/>
+<circle cx="5.300000000000001" cy="2.4" r=".42" fill="white"/>
+</g>
+<text x="395" y="52" text-anchor="middle" font-size="4" font-weight="bold">16</text>
+</g>
+<text x="40" y="330" class="small" >Illustrative region: 415 × 43.7 mm. Centers: 25 mm pitch. Port numbers are shown below for readability.</text>
+<text x="40" y="365" class="small" >Dashed outlines: assumed rotated hood + screw envelope of 22 × 38 mm. These are NOT measured cable sizes.</text>
+<text x="40" y="400" class="small" >Only 3 mm between assumed hoods: trial-fit adjacent plugs and check thumbscrew/tool access and rack clearance.</text>
+<text x="40" y="435" class="small" >Panel sockets carry plugging force. Route RGB on 75-ohm coax to distributed board lands; provide strain relief.</text>
+<text x="40" y="480" class="small" >Keep the single output on the front. Final socket cutouts, fasteners and front-panel hardware are not laid out.</text>
+<text x="40" y="520" class="small" >If actual plugs do not fit: use the separate 2U two-row concept. Do not machine from this drawing.</text>
+<text x="40" y="560" class="small" >The boards use a deep, two-column floor plan. Verify internal depth and height before selecting the enclosure.</text>
 </svg>

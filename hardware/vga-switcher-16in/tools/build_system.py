@@ -30,7 +30,10 @@ def main():
                 modules=modules,external_input_count=16,external_output_count=1,
                 signal_pins={str(k):v for k,v in SIGNALS.items()},
                 ground_pins=sorted(RETURNS),gpio_count=9,esd_clamps=False,
-                edid_mode='Selected source only; per-input emulation not included',
+                edid_mode='Selected source only; select before boot/reset; qualify on actual server BMC/VGA',
+                chassis_preference='Dedicated 1U preferred; 2U fallback',
+                board_envelope_mm=[300,425],
+                reserved_internal_floor_mm=[330,500],
                 mechanical_status='PROVISIONAL: awaiting chassis and cable-hood dimensions',
                 fabrication_release=False,
                 harnesses=[],control_wires=[],power_wires=[])
@@ -106,7 +109,7 @@ def main():
         w.writerow(['Board mounting and insulation',20,'mounting points','M3 hardware suitable for chassis','Four 3.2 mm NPTH mounting holes per board','Set spacer height from underside rivet clearance and chassis'])
         w.writerow(['Harness strain relief',21,'sets','Select for enclosure','Prevent cable load reaching solder lands','Plus control/power cable restraint'])
         w.writerow(['Local supply',1,'unit','Regulated 5 V +/-2%, at least 0.5 A','Switcher supply only','Supply choice not yet fixed; converter and Pi have separate power budgets'])
-        w.writerow(['Chassis / panel',1,'assembly','TBD','Dedicated 2U provisional packaging','No fit claim for populated server or 1U chassis'])
+        w.writerow(['Chassis / panel',1,'assembly','TBD','Dedicated 1U preferred; 2U fallback','Reserve at least 330 x 500 mm internal floor for illustrated board/wiring layout; full rear panel and actual height/hood access must be checked'])
     print('Built 16 inputs, 4 interstage links, 1 output; 5 PCBs, 125 SMD parts, 17 sockets')
 
 

@@ -8,6 +8,8 @@ There are 125 SMD devices total, including 30 TS3V340DR switches, five DMN2056U-
 
 ## External sockets
 
+Target a dedicated 1U enclosure using the [mechanical requirements](MECHANICAL.md) and vertical-socket panel concept. Keep the 2U drawing as the fallback if actual cable hoods, screws or chassis rails prevent 1U fit. These drawings are not machining templates.
+
 Fit 16 input sockets and one output socket. Use the chosen L77HDE15S connector's actual mounting drawing and mating cable hoods to finalize panel pitch, opening, fixings and jackposts. Socket pin numbering is electrical identity; solder-cup and mating-face views are mirrored. Check every pin with a meter before attaching a server.
 
 The panel or chassis must carry plugging forces. Strain-relieve each harness before it splits into the PCB's distributed solder lands; there is no board-mounted VGA connector. PCB land 16 means shell/drain, not an extra VGA contact. Bond connector shells to a conductive panel when used and follow the module's return wiring map.
@@ -35,7 +37,7 @@ Request GPIOs with enables initially low, use a single application/process lock 
 
 1. Validate one bare assembled module using its own instructions. Check all rivets and all 16 source pin-9 isolation paths in the complete chassis.
 2. Test two modules in cascade on a bench, with short RGB coax links and no intermediate termination. Use the real external cable and converter. Measure full-white RGB amplitude, black level, edges and ringing at the terminated output; compare direct and four-switch paths.
-3. Verify text/firmware capture, sync polarity/mode changes and DDC reads. Boot/reset with the source selected. Determine upper usable resolution/refresh empirically; there is no assigned 16-input bandwidth rating.
+3. Verify text/firmware capture, sync polarity/mode changes and DDC reads. Cold-boot and warm-reset with the source selected; also try selecting a server that booted unselected. Record the earliest VGA frame relative to BMC initialization. If firmware requires persistent monitor detection, revisit per-input EDID emulation. Determine upper usable resolution/refresh empirically; there is no assigned 16-input bandwidth rating.
 4. Only after the cascade test passes, populate and integrate the remaining modules. Check the mapping for all 16 panel labels and every selector code, then test all transitions.
 5. Confirm unselected sources remain isolated; disable output before manipulating harnesses. This version has no external connector ESD protection and makes no hot-plug qualification claim.
 

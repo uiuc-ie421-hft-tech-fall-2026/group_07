@@ -16,7 +16,7 @@ Use only the final converter's intended RGB termination. Adding intermediate shu
 
 The selected SDA/SCL path remains bidirectional. Four switch elements, two PCB routes, internal harness and external cables share one selected bus. Existing source and sink pullups can combine, while additional capacitance slows edges. No automatic extra pullups are specified: measure rise time and low level using the real endpoints. Pullup constraints depend on sink-current capability, bus voltage/capacitance and timing; see [NXP UM10204](https://www.nxp.com/docs/en/user-guide/UM10204.pdf).
 
-No per-input EDID cache is present. Only the selected server can read the converter's EDID. If all sixteen must detect a monitor at once during unattended boot, add independent per-input EDID emulators with compatible contents. Do not solve that requirement by joining the sixteen DDC buses. That is a distinct input daughterboard design and remains pending the user's functional requirement.
+No per-input EDID cache is present. Only the selected server can read the converter's EDID. For the requested BMC use, the baseline is selection before boot/reset, with no always-present monitor emulation. This is not a universal claim about server firmware: test cold boot, warm reset and later selection of a server that booted unselected. If reliable capture requires all sixteen to detect a monitor at once, add independent per-input EDID emulators with compatible contents. Do not join the sixteen DDC buses. That would require a distinct input daughterboard design. A server whose VGA controller is implemented by its BMC may produce no video before BMC initialization; an external switch cannot change that dependency.
 
 ## GPIO and supply loading
 

@@ -89,7 +89,16 @@
   ],
   "gpio_count": 9,
   "esd_clamps": false,
-  "edid_mode": "Selected source only; per-input emulation not included",
+  "edid_mode": "Selected source only; select before boot/reset; qualify on actual server BMC/VGA",
+  "chassis_preference": "Dedicated 1U preferred; 2U fallback",
+  "board_envelope_mm": [
+    300,
+    425
+  ],
+  "reserved_internal_floor_mm": [
+    330,
+    500
+  ],
   "mechanical_status": "PROVISIONAL: awaiting chassis and cable-hood dimensions",
   "fabrication_release": false,
   "harnesses": [

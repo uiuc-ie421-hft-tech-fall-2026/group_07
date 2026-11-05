@@ -2,7 +2,7 @@
 
 **Sixteen panel-mounted VGA inputs, one VGA output, five identical 4:1 PCBs.** Four input banks feed a fifth selector. This adapts the routed no-ESD board without making a large single PCB that exceeds the shop's rivet limit. Fabricate **five copies** of [the module PCB](../vga-switcher-4in-no-esd/vga4.kicad_pcb); the module's own schematic and assembly files apply to each copy.
 
-This is a buildable electrical/interconnect proposal using checked PCB geometry, **not a qualified 16-input video product or a chassis fabrication release**. User confirmation is still needed for the chassis/available board space and whether simultaneous monitor detection is required on all inputs. The current configuration forwards EDID only to the selected server. It contains no external ESD clamps.
+This is an electrical/interconnect prototype using checked PCB geometry, **not a qualified 16-input video product or a chassis fabrication release**. The target is a **dedicated 1U chassis**, with 2U as the fallback. The current BMC workflow selects one server before boot/reset and forwards EDID only to it; actual server behavior still needs testing. It contains no external ESD clamps.
 
 ## Architecture and files
 
@@ -23,7 +23,7 @@ The panel sockets are **Amphenol L77HDE15S**, Mouser **523-L77HDE15S**, mounted 
 - [Control/power distribution](control-power-wiring.csv) and [selection table](selection-table.csv): signal names, module terminals and all 16 input codes.
 - [Harness and assembly instructions](docs/ASSEMBLY.md): pin-9 isolation, coax returns, power and bring-up.
 - [Electrical review](docs/ELECTRICAL-REVIEW.md): four-stage loss estimate and limits, DDC/EDID and control loading.
-- [Rear-panel concept](preview/rear-panel-concept.svg), [PCB envelope](preview/pcb-envelope.svg): provisional packaging drawings, not drilling/cutting templates.
+- [1U rear-panel concept](preview/rear-panel-concept.svg), [2U fallback](preview/rear-panel-2u.svg), [PCB envelope](preview/pcb-envelope.svg), and [mechanical requirements](docs/MECHANICAL.md): provisional packaging drawings, not drilling/cutting templates.
 - [System verification](reports/system-checks.json): 32 enabled/disabled selection states, 224 signal cases, all 256 transitions, and six injected assembly mistakes.
 - `system.json`: machine-readable module instances and wiring; `tools/` reproduces and checks the system package.
 
@@ -31,9 +31,9 @@ The panel sockets are **Amphenol L77HDE15S**, Mouser **523-L77HDE15S**, mounted 
 
 Each 135 × 145 mm PCB retains two layers, ≥0.30 mm tracks/clearance, 0.40 mm ground-pour clearance, **49 rivets**, no wire jumpers, no mask/silkscreen and no chemically plated holes. Inter-board harnesses are chassis wiring, not PCB crossover jumpers. Each board needs all its specified rivets installed and soldered on both faces. Board thickness and rivet length remain subject to shop confirmation.
 
-The five modules occupy a **425 × 300 mm board-only bounding envelope** in the illustrated arrangement with 10 mm gaps. Mounting margins, connector backs, bend radii, harness restraint and the Pi/capture hardware need additional space. This is plausible as a dedicated chassis proposal; it is not a claim that five modules fit beside a populated server motherboard.
+The five modules are rotated 90 degrees and arranged in two columns over three rows, occupying a **300 × 425 mm board-only bounding envelope** with 10 mm gaps. Reserve at least **330 × 500 mm of unobstructed internal floor** for the illustrated boards and wiring allowances. This is an allocation, not a confirmed enclosure size: connector backs, actual coax bend radii, supports and the Pi/capture hardware must still be checked. The sixth board position is unallocated space, not a verified Pi/capture fit.
 
-The provisional rear insert is 370 × 80 mm, with two rows of eight inputs at 40 mm horizontal and 32 mm vertical pitch. Cable-hood envelopes are assumptions pending measurement. Prefer a dedicated **2U** enclosure for this arrangement. A 1U layout requires measured port orientation, cable access, board standoff and internal-height work. The one VGA output can be placed on the front to keep exactly 16 rear inputs. The panel drawing intentionally omits fabrication cutouts.
+The 1U concept uses **one row of 16 vertically oriented sockets at 25 mm pitch**, within an illustrative 415 × 43.7 mm panel region. It assumes each rotated cable hood and screws fit inside 22 × 38 mm; this is an acceptance envelope, not a measured or sourced cable specification. Check both access and adjacent rack equipment. If the real plugs cannot fit, use the retained 2U two-row arrangement. The single VGA output can sit on the front. Drawings omit fabrication cutouts; select the enclosure and measure the mating cables before machining.
 
 ## Control
 
@@ -45,7 +45,7 @@ For input `n` from 1 to 16, encode `n−1` in S3…S0. Enable only bank `1 + flo
 
 **Bench-test two 4:1 boards in series first.** The selected path crosses four switch elements, so the original single-board bandwidth cannot be assumed. Compare direct versus cascaded firmware/text modes using the actual cables and capture converter; check RGB levels/edges, sync locking and EDID repeatedly. Establish the supported upper video mode by measurement. No extra 75-ohm termination belongs on an internal link.
 
-Only the selected server sees the converter's EDID. If all 16 must detect a monitor during simultaneous boot, independent per-input EDID emulation is required and is **not implemented** in this package. Select a server before its boot/reset when using this version.
+Only the selected server sees the converter's EDID. The baseline BMC workflow is to select a server before its boot/reset; qualify cold boot, warm reset and switching to an already-running unselected server on the actual hardware. If that server suppresses VGA without an attached monitor, per-input EDID emulation may be needed and is **not implemented**. The switch can capture only VGA that the server actually produces; it cannot produce pre-BMC video when VGA initialization itself depends on the BMC.
 
 ## Reproduce
 
