@@ -1,0 +1,426 @@
+{
+  "result": "PASS_GEOMETRY_ONLY",
+  "board_sha256": "7458f58712d32f07b2c6dafa56e42cce6dfe7e44a6e6e32085ef6f3c6fd8de9b",
+  "copper_layers": 2,
+  "trace_count": 422,
+  "minimum_trace_mm": 0.3,
+  "rivet_count": 49,
+  "rivet_limit": 50,
+  "rivets_by_net": {
+    "/GND": 25,
+    "/PAIR_A_B": 2,
+    "/PAIR_A_G": 2,
+    "/PAIR_A_HS": 2,
+    "/PAIR_A_R": 2,
+    "/PAIR_A_SCL": 2,
+    "/PAIR_A_SDA": 2,
+    "/PAIR_A_VS": 2,
+    "/PAIR_B_B": 2,
+    "/PAIR_B_G": 2,
+    "/PAIR_B_R": 2,
+    "/PAIR_B_SCL": 2,
+    "/PAIR_B_VS": 2
+  },
+  "violations": [],
+  "rivet_schedule": [
+    {
+      "id": "RV1",
+      "net": "/GND",
+      "x_mm": 37.75,
+      "y_mm": 10.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV2",
+      "net": "/PAIR_A_R",
+      "x_mm": 30.4832,
+      "y_mm": 17.365,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV3",
+      "net": "/PAIR_A_HS",
+      "x_mm": 39.4849,
+      "y_mm": 18.635,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV4",
+      "net": "/PAIR_A_B",
+      "x_mm": 39.5072,
+      "y_mm": 22.445,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV5",
+      "net": "/PAIR_A_G",
+      "x_mm": 31.0733,
+      "y_mm": 23.7608,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV6",
+      "net": "/GND",
+      "x_mm": 54.0,
+      "y_mm": 24.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV7",
+      "net": "/GND",
+      "x_mm": 89.75,
+      "y_mm": 35.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV8",
+      "net": "/PAIR_A_R",
+      "x_mm": 82.5039,
+      "y_mm": 39.825,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV9",
+      "net": "/GND",
+      "x_mm": 37.75,
+      "y_mm": 40.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV10",
+      "net": "/PAIR_A_HS",
+      "x_mm": 91.4782,
+      "y_mm": 41.6465,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV11",
+      "net": "/PAIR_A_G",
+      "x_mm": 82.5003,
+      "y_mm": 43.1303,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV12",
+      "net": "/PAIR_B_R",
+      "x_mm": 79.6249,
+      "y_mm": 44.2886,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV13",
+      "net": "/PAIR_A_B",
+      "x_mm": 91.4767,
+      "y_mm": 45.3496,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV14",
+      "net": "/GND",
+      "x_mm": 84.25,
+      "y_mm": 48.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV15",
+      "net": "/PAIR_B_B",
+      "x_mm": 87.2886,
+      "y_mm": 51.7569,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV16",
+      "net": "/GND",
+      "x_mm": 32.25,
+      "y_mm": 53.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV17",
+      "net": "/GND",
+      "x_mm": 54.0,
+      "y_mm": 54.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV18",
+      "net": "/GND",
+      "x_mm": 99.0,
+      "y_mm": 55.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV19",
+      "net": "/PAIR_B_B",
+      "x_mm": 65.7586,
+      "y_mm": 56.0727,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV20",
+      "net": "/PAIR_B_R",
+      "x_mm": 32.2618,
+      "y_mm": 56.6908,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV21",
+      "net": "/PAIR_A_SDA",
+      "x_mm": 38.9267,
+      "y_mm": 57.2244,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV22",
+      "net": "/PAIR_A_SCL",
+      "x_mm": 31.0121,
+      "y_mm": 57.9431,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV23",
+      "net": "/PAIR_A_VS",
+      "x_mm": 33.5267,
+      "y_mm": 58.8902,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV24",
+      "net": "/GND",
+      "x_mm": 84.0,
+      "y_mm": 60.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV25",
+      "net": "/PAIR_A_VS",
+      "x_mm": 75.902,
+      "y_mm": 67.4007,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV26",
+      "net": "/GND",
+      "x_mm": 89.75,
+      "y_mm": 72.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV27",
+      "net": "/GND",
+      "x_mm": 16.0,
+      "y_mm": 74.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV28",
+      "net": "/GND",
+      "x_mm": 37.75,
+      "y_mm": 77.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV29",
+      "net": "/GND",
+      "x_mm": 54.0,
+      "y_mm": 79.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV30",
+      "net": "/PAIR_A_SCL",
+      "x_mm": 82.4998,
+      "y_mm": 80.348,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV31",
+      "net": "/PAIR_A_SDA",
+      "x_mm": 91.4944,
+      "y_mm": 81.3643,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV32",
+      "net": "/GND",
+      "x_mm": 84.25,
+      "y_mm": 85.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV33",
+      "net": "/PAIR_B_VS",
+      "x_mm": 20.1308,
+      "y_mm": 86.27,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV34",
+      "net": "/PAIR_B_VS",
+      "x_mm": 77.8736,
+      "y_mm": 86.27,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV35",
+      "net": "/PAIR_B_G",
+      "x_mm": 30.5228,
+      "y_mm": 88.7777,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV36",
+      "net": "/PAIR_B_G",
+      "x_mm": 62.7909,
+      "y_mm": 88.7777,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV37",
+      "net": "/GND",
+      "x_mm": 31.75,
+      "y_mm": 90.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV38",
+      "net": "/PAIR_B_SCL",
+      "x_mm": 81.8967,
+      "y_mm": 90.7199,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV39",
+      "net": "/GND",
+      "x_mm": 54.0,
+      "y_mm": 91.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV40",
+      "net": "/GND",
+      "x_mm": 37.75,
+      "y_mm": 107.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV41",
+      "net": "/PAIR_B_SCL",
+      "x_mm": 30.4847,
+      "y_mm": 118.6752,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV42",
+      "net": "/GND",
+      "x_mm": 122.5,
+      "y_mm": 120.25,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV43",
+      "net": "/GND",
+      "x_mm": 32.25,
+      "y_mm": 120.5,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV44",
+      "net": "/GND",
+      "x_mm": 54.0,
+      "y_mm": 121.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV45",
+      "net": "/GND",
+      "x_mm": 119.0,
+      "y_mm": 122.25,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV46",
+      "net": "/GND",
+      "x_mm": 100.0,
+      "y_mm": 123.25,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV47",
+      "net": "/GND",
+      "x_mm": 110.0,
+      "y_mm": 125.75,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV48",
+      "net": "/GND",
+      "x_mm": 92.25,
+      "y_mm": 128.25,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    },
+    {
+      "id": "RV49",
+      "net": "/GND",
+      "x_mm": 64.25,
+      "y_mm": 130.0,
+      "drill_mm": 0.9,
+      "pad_mm": 1.4
+    }
+  ],
+  "fabrication_release": false,
+  "pending": [
+    "Shop board thickness and maximum size",
+    "Video impedance/return-path review",
+    "Bare-copper assembly and rivet-tool access review",
+    "Physical VGA/EDID validation"
+  ]
+}
