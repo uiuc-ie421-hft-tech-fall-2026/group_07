@@ -1,0 +1,6 @@
+{
+  "power": {"state": "unknown", "source": "none"},
+  "video_health": {"ok": false, "last_frame_age_s": null},
+  "memory_finding": null,
+  "bmc_health": {"reachable": false, "stale": true}
+}
