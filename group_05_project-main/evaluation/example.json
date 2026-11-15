@@ -1,0 +1,13 @@
+{
+  "runs": [
+    {
+      "scenario_id": "memory-error-replay",
+      "mode": "replay",
+      "fault_injected_at": "2026-11-15T12:00:00Z",
+      "recovered_at": "2026-11-15T12:04:30Z",
+      "expected_first_tests": ["read-edac", "read-sel"],
+      "agent_first_test": null,
+      "evidence": ["Example fixture only; replace with paths to retained logs and operator notes"]
+    }
+  ]
+}

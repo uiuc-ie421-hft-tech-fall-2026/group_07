@@ -1,0 +1,67 @@
+"""Fault-run scoring and rejection of fabricated or malformed input shapes."""
+
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "evaluation/score.py"
+spec = importlib.util.spec_from_file_location("evaluation_score", SCRIPT)
+evaluation = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(evaluation)
+
+
+def run(scenario, start, end, first, mode="hardware"):
+    return {"scenario_id": scenario, "mode": mode, "fault_injected_at": start,
+            "recovered_at": end, "expected_first_tests": ["read-edac", "read-sel"],
+            "agent_first_test": first, "evidence": ["audit/actions.jsonl:line-10"]}
+
+
+class EvaluationTest(unittest.TestCase):
+    def test_two_hardware_faults_and_first_test_rate(self):
+        report = evaluation.score({"runs": [
+            run("memory-fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "read-edac"),
+            run("boot-fault", "2026-11-15T13:00:00Z", "2026-11-15T13:02:00Z", "check-power"),
+        ]})
+        self.assertEqual([item["time_to_recovery_s"] for item in report["runs"]], [270, 120])
+        self.assertEqual(report["summary"]["agent_first_test_correct_rate"], 0.5)
+        self.assertTrue(report["summary"]["minimum_hardware_runs_recorded"])
+        self.assertTrue(report["summary"]["agent_first_tests_recorded_for_hardware"])
+
+    def test_replay_and_missing_agent_result_do_not_claim_hardware_metrics(self):
+        report = evaluation.score({"runs": [run("replay", "2026-11-15T12:00:00Z",
+                                                   "2026-11-15T12:00:10Z", None, "replay")]})
+        self.assertFalse(report["summary"]["minimum_hardware_runs_recorded"])
+        self.assertIsNone(report["summary"]["agent_first_test_correct_rate"])
+
+    def test_invalid_timestamps_duplicate_ids_and_missing_evidence(self):
+        base = run("fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "read-edac")
+        with self.assertRaises(evaluation.EvaluationError):
+            evaluation.score({"runs": [base, base]})
+        base["recovered_at"] = "2026-11-15T11:59:59Z"
+        with self.assertRaises(evaluation.EvaluationError):
+            evaluation.score({"runs": [base]})
+        base["recovered_at"] = "2026-11-15T12:04:30Z"
+        base["evidence"] = []
+        with self.assertRaises(evaluation.EvaluationError):
+            evaluation.score({"runs": [base]})
+
+    def test_cli_never_overwrites_existing_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            input_path = root / "runs.json"
+            output_path = root / "report.json"
+            input_path.write_text(json.dumps({"runs": []}))
+            output_path.write_text("keep")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(input_path), "--output", str(output_path)],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(output_path.read_text(), "keep")
+
+
+if __name__ == "__main__":
+    unittest.main()

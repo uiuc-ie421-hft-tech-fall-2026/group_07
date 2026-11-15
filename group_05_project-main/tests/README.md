@@ -85,3 +85,4 @@ features, and are not counted as tested functionality.
 # `make test-netboot-control` checks isolated service toggling and rollback with fake systemd.
 # `make test-netboot-toggle` checks asynchronous API state and failure reporting.
 # `make test-bmc-proxy` checks authenticated routing to a loopback BMC sidecar.
+# `make test-evaluation` checks fault-run scoring and evidence-label validation.
