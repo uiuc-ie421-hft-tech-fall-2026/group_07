@@ -18,9 +18,11 @@ document.addEventListener("DOMContentLoaded", () => {
     button.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
+      const visible = buttons.filter((candidate) => !candidate.hidden);
+      const current = visible.indexOf(button);
       const direction = event.key === "ArrowRight" ? 1 : -1;
-      const next = (index + direction + buttons.length) % buttons.length;
-      selectTab(buttons[next].dataset.tabButton, true);
+      const next = (current + direction + visible.length) % visible.length;
+      selectTab(visible[next].dataset.tabButton, true);
     });
   });
   selectTab("control");

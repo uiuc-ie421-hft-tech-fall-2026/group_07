@@ -247,11 +247,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (bmc_proxy_handle_http(c, hm)) return;
 
         if (mg_match(hm->uri, mg_str("/api/capabilities"), NULL)) {
-            // Current truth for this prototype: GPIO power only
+            // BMC support is advertised only after explicit hardware verification.
+            const char *bmc_verified = std::getenv("KVM_BMC_VERIFIED");
             mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                          "{\"gpio\":true,\"bmc\":false,\"netboot\":%s,"
+                          "{\"gpio\":true,\"bmc\":%s,\"netboot\":%s,"
                           "\"iscsi\":false,\"nfs\":false,\"usb_ncm\":false,"
                           "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n",
+                          bmc_verified && std::strcmp(bmc_verified, "1") == 0 ? "true" : "false",
                           netboot_enabled() ? "true" : "false");
             return;
         }

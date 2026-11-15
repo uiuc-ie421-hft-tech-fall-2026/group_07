@@ -29,8 +29,12 @@ class BmcProxyTest(unittest.TestCase):
         self.addCleanup(thread.join, 1)
         self.addCleanup(sidecar.server_close)
         self.addCleanup(sidecar.shutdown)
-        server = ServerFixture(extra_env={"KVM_BMC_TEST_PORT": str(sidecar.server_port)}).start()
+        server = ServerFixture(extra_env={"KVM_BMC_TEST_PORT": str(sidecar.server_port),
+                                          "KVM_BMC_VERIFIED": "1"}).start()
         self.addCleanup(server.stop)
+        status, _, body = server.request("/api/capabilities")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["bmc"])
         for path, upstream in (("/api/bmc/health", "/health"),
                                ("/api/bmc/sensors", "/sensors"),
                                ("/api/bmc/events", "/events")):

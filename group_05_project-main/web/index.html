@@ -9,6 +9,7 @@
     <script src="video_health.js" defer></script>
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js" defer></script>
+    <script src="bmc_monitoring.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -78,6 +79,7 @@
         <button type="button" data-tab-button="control" aria-current="page">Control</button>
         <button type="button" data-tab-button="boot">Boot</button>
         <button type="button" data-tab-button="media">Media</button>
+        <button type="button" data-tab-button="monitoring" hidden>Monitoring</button>
         <button type="button" data-tab-button="activity">Activity</button>
       </nav>
 
@@ -357,6 +359,15 @@
 
             </div>
           </details>
+        </section>
+
+        <section class="panel-section" data-panel-tab="monitoring" hidden>
+          <h3>BMC monitoring</h3>
+          <p id="bmc-health" class="status-message" role="status" aria-live="polite">Checking BMC…</p>
+          <h4>Sensors</h4>
+          <ul id="bmc-sensors" class="audit-list" aria-label="BMC sensors"></ul>
+          <h4>Recent events</h4>
+          <ul id="bmc-events" class="audit-list" aria-label="BMC events"></ul>
         </section>
 
         <section class="panel-section" aria-labelledby="audit-heading" data-panel-tab="activity" hidden>

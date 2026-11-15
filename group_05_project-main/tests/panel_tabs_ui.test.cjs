@@ -37,3 +37,19 @@ test("dashboard tabs show one view and support keyboard navigation", () => {
   assert.deepEqual(panels.map((panel) => panel.hidden), [true, true, false, true]);
   assert.equal(buttons[2].focused, true);
 });
+
+test("keyboard navigation skips a capability-hidden monitoring view", () => {
+  const names = ["control", "boot", "media", "monitoring", "activity"];
+  const buttons = names.map((name) => node("tabButton", name));
+  const panels = names.map((name) => node("panelTab", name));
+  buttons[3].hidden = true;
+  let ready;
+  vm.runInNewContext(script, { document: {
+    querySelectorAll: (selector) => selector === "[data-tab-button]" ? buttons : panels,
+    addEventListener: (_event, handler) => { ready = handler; },
+  } });
+  ready();
+  buttons[2].listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(panels[4].hidden, false);
+  assert.equal(panels[3].hidden, true);
+});
