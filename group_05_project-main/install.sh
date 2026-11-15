@@ -16,7 +16,7 @@ sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsma
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
-sudo install -d -m 700 /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit
+sudo install -d -m 700 /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics
 LEGACY_HASH='$argon2id$v=19$m=65536,p=4,t=3$MkA93Dj4vJ1BynmDGbYVEQ$Z2nI0zzOCw/foDl2rcC0Co1tk95qhQeQzS+ohTiTqC0'
 ROTATE_AUTH=0
 if ! sudo test -f /etc/kvm/auth.conf; then

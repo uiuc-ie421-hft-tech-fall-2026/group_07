@@ -6,6 +6,7 @@
 #include "audit.hpp"
 #include "gpio.hpp"
 #include "netboot.hpp"
+#include "memory_findings.hpp"
 
 #include <cstdint>
 #include <csignal>
@@ -241,6 +242,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         const std::string audit_user = have_session ? session.user : "anonymous";
 
         if (audit_handle_http(c, hm)) return;
+        if (memory_findings_handle_http(c, hm, audit_user)) return;
 
         if (mg_match(hm->uri, mg_str("/api/capabilities"), NULL)) {
             // Current truth for this prototype: GPIO power only

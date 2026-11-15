@@ -81,3 +81,4 @@ visual layout and browser interoperability need separate end-to-end checks.
 The remaining feature directories under `plans/` are designs, not implemented
 features, and are not counted as tested functionality.
 # `make test-video-health` checks the FFmpeg frame-heartbeat health API.
+# `make test-memory-findings` checks structured finding validation and persistence.
