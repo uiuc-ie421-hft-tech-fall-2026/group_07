@@ -284,6 +284,30 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
 
+        if (mg_match(hm->uri, mg_str("/api/agent/snapshot"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("GET")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "GET required");
+                return;
+            }
+            const char *configured = std::getenv("KVM_FRAME_SNAPSHOT");
+            const char *path = configured && *configured ? configured : "/run/kvm/last_frame.jpg";
+            struct stat frame{};
+            struct timespec now{};
+            bool fresh = stat(path, &frame) == 0 && S_ISREG(frame.st_mode) &&
+                         frame.st_size > 0 && clock_gettime(CLOCK_REALTIME, &now) == 0;
+            double age = fresh ? static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
+                                 static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9 : 0.0;
+            if (!fresh || age < 0 || age > 3.0) {
+                reply_json_error(c, 503, "snapshot_unavailable", "No recent video frame");
+                return;
+            }
+            struct mg_http_serve_opts opts{};
+            opts.mime_types = "jpg=image/jpeg";
+            opts.extra_headers = "Cache-Control: no-store\r\n";
+            mg_http_serve_file(c, hm, path, &opts);
+            return;
+        }
+
         if (kvm_try_handle_http(c, hm, audit_user.c_str())) return;
         if (netboot_try_handle_http(c, hm)) {
             if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||

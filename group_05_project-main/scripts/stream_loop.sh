@@ -3,18 +3,25 @@
 # --- Configuration ---
 LOG_FILE="/dev/shm/ffmpeg_stream.log"
 FRAME_HEARTBEAT="${KVM_FRAME_HEARTBEAT:-/run/kvm/last_frame}"
+FRAME_SNAPSHOT="${KVM_FRAME_SNAPSHOT:-/run/kvm/last_frame.jpg}"
 mkdir -p "$(dirname "$FRAME_HEARTBEAT")"
+mkdir -p "$(dirname "$FRAME_SNAPSHOT")"
 rm -f "$FRAME_HEARTBEAT"
+rm -f "$FRAME_SNAPSHOT"
 RTSP_URL="rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH"
 
-CMD="ffmpeg -f v4l2 \
-    -fflags nobuffer -flags low_delay \
-    -strict experimental \
-    -input_format uyvy422 \
-    -i /dev/video0 \
-    -c:v h264_v4l2m2m -b:v 4000k -g 15 -bf 0 \
-    -rtsp_transport tcp \
-    -f rtsp $RTSP_URL"
+run_ffmpeg() {
+    ffmpeg -f v4l2 \
+        -fflags nobuffer -flags low_delay \
+        -strict experimental \
+        -input_format uyvy422 \
+        -i /dev/video0 \
+        -filter_complex '[0:v]split=2[stream][still];[still]fps=1[shot]' \
+        -map '[stream]' -c:v h264_v4l2m2m -b:v 4000k -g 15 -bf 0 \
+        -rtsp_transport tcp -f rtsp "$RTSP_URL" \
+        -map '[shot]' -c:v mjpeg -q:v 5 -f image2 \
+        -update 1 -atomic_writing 1 "$FRAME_SNAPSHOT"
+}
 
 cleanup() {
     echo "[Stream Loop] Exiting..."
@@ -47,7 +54,7 @@ done
 while true; do
     echo "" > $LOG_FILE
     echo "[Stream Loop] Launching FFmpeg..."
-    $CMD > $LOG_FILE 2>&1 &
+    run_ffmpeg > "$LOG_FILE" 2>&1 &
     FFMPEG_PID=$!
 
     # Wait 0.3s to see if it crashes immediately (Device Busy)
