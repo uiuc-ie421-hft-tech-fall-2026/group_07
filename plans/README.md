@@ -9,6 +9,7 @@ Implementation guides for the **Out-of-Band Remote Recovery Platform**, extendin
 | **[API-CATALOG.md](API-CATALOG.md)** | Frozen REST/WS contracts — wins on conflict |
 | **[ARCHITECTURE.md](ARCHITECTURE.md)** | Caddy + kvm-web auth/proxy — locked |
 | **[SEMESTER-MVP.md](SEMESTER-MVP.md)** | What must ship vs stretch/research |
+| [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) | Current branch inventory, missing MVP features, and integration order |
 | **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Pi port math / reduced cabling |
 | [ADVERSARIAL-AUDIT.md](ADVERSARIAL-AUDIT.md) | Review findings + remediation status |
 | [ALTERNATE-PARALLEL-DASHBOARD-PLAN.md](ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) | Alternate dashboard scope, dependency order, and parallel delivery waves |

@@ -5,6 +5,7 @@
     <title>PiKVM Control</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
+    <script src="audit.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -233,6 +234,16 @@
 
             </div>
           </details>
+        </section>
+
+        <section class="panel-section" aria-labelledby="audit-heading">
+          <div class="section-header-row">
+            <h3 id="audit-heading">Activity history</h3>
+            <button id="refresh-audit" class="btn-text" type="button">Refresh</button>
+          </div>
+          <p class="audit-note">Recent control actions on this Pi.</p>
+          <div id="audit-status" class="status-message" role="status" aria-live="polite"></div>
+          <ol id="audit-list" class="audit-list" aria-label="Recent control actions"></ol>
         </section>
 
       </div>
