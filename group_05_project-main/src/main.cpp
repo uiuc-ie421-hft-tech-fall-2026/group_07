@@ -5,6 +5,7 @@
 #include "auth.hpp"
 #include "audit.hpp"
 #include "gpio.hpp"
+#include "netboot.hpp"
 
 #include <cstdint>
 #include <csignal>
@@ -203,6 +204,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
     // the same session and audit modules as the remaining application routes.
     static const UploadHooks upload_hooks = upload_access_hooks();
     if (upload_handle_event(c, ev, ev_data, s_upload_dir, upload_hooks)) return;
+    if (ev == MG_EV_HTTP_HDRS) {
+        struct mg_http_message *hm = (struct mg_http_message *) ev_data;
+        if (netboot_handle_http_headers(c, hm)) return;
+    }
     if (ev == MG_EV_CLOSE) {
         kvm_on_close(c);
         return;
@@ -240,13 +245,22 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (mg_match(hm->uri, mg_str("/api/capabilities"), NULL)) {
             // Current truth for this prototype: GPIO power only
             mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                          "{\"gpio\":true,\"bmc\":false,\"netboot\":false,"
+                          "{\"gpio\":true,\"bmc\":false,\"netboot\":%s,"
                           "\"iscsi\":false,\"nfs\":false,\"usb_ncm\":false,"
-                          "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n");
+                          "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n",
+                          netboot_enabled() ? "true" : "false");
             return;
         }
 
         if (kvm_try_handle_http(c, hm, audit_user.c_str())) return;
+        if (netboot_try_handle_http(c, hm)) {
+            if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
+                mg_strcasecmp(hm->method, mg_str("DELETE")) == 0) {
+                audit_log(audit_user, "netboot_request", std::string(hm->uri.buf, hm->uri.len),
+                          "api", "submitted");
+            }
+            return;
+        }
 
         struct mg_http_serve_opts opts = {.root_dir = s_root_dir};
 
@@ -584,6 +598,10 @@ int main(int argc, char *argv[]) {
 
     struct mg_mgr mgr;
     mg_mgr_init(&mgr);
+    if (!netboot_init()) {
+        std::cerr << "Failed to initialize the netboot image catalog" << std::endl;
+        return 1;
+    }
     kvm_startup(); 
 
     if (mg_http_listen(&mgr, http_addr.c_str(), ev_handler, NULL) == NULL) {

@@ -1,0 +1,461 @@
+"""Host-side netboot API integration tests; run after `make` on Linux."""
+
+import json
+import socket
+import time
+import unittest
+
+from server_fixture import ServerFixture
+
+
+class NetbootApiTest(unittest.TestCase):
+    def setUp(self):
+        self.server = ServerFixture()
+        self.addCleanup(self.server.stop)
+        self.server.start()
+        self.root = self.server.root
+        self.images = self.server.images
+        self.work = self.server.work
+        self.local_bytes = b"local image contents" * 128
+        (self.images / "local.img").write_bytes(self.local_bytes)
+        self.remote = self.server.remote
+        (self.remote / "remote.iso").write_bytes(b"remote image contents" * 128)
+        (self.remote / "large.iso").write_bytes(b"x" * (1024 * 1024 + 1))
+        self.source_port = self.server.source_port
+        self.port = self.server.port
+        self.base = self.server.base
+
+    def request(self, path, method="GET", data=None, headers=None):
+        return self.server.request(path, method, data, headers)
+
+    def wait_for_job(self, job_id):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status, _, body = self.request(f"/api/boot-images/import/{job_id}")
+            self.assertEqual(status, 200)
+            job = json.loads(body)["job"]
+            if job["status"] in ("completed", "failed"):
+                return job
+            time.sleep(0.05)
+        self.fail("Download job did not finish within 10 seconds")
+
+    def test_sources_selection_and_range(self):
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"
+        })
+        self.assertEqual(status, 201)
+        local = json.loads(body)["image"]
+
+        status, _, body = self.request("/api/boot/select", "POST", {"id": local["id"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["current"]["id"], local["id"])
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(b"sanboot", menu)
+        self.assertIn(b"local.img", menu)
+
+        status, _, body = self.request("/boot-images/local.img", headers={"Range": "bytes=0-15"})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.local_bytes[:16])
+
+        _, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "uploaded.img", "name": "Uploaded disk", "size": 6
+        })
+        upload_id = json.loads(body)["uploadId"]
+        for offset, chunk in ((0, b"abc"), (3, b"def")):
+            status, _, body = self.request(
+                f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset={offset}",
+                "POST", chunk, {"Content-Type": "application/octet-stream"}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["received"], offset + len(chunk))
+        status, _, body = self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})
+        self.assertEqual(status, 201)
+        uploaded = json.loads(body)["image"]
+        self.assertEqual((self.images / uploaded["filename"]).read_bytes(), b"abcdef")
+
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "iscsi", "name": "LAN drive",
+            "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:bootdisk"
+        })
+        self.assertEqual(status, 201)
+        iscsi = json.loads(body)["image"]
+        self.request("/api/boot/select", "POST", {"id": iscsi["id"]})
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(iscsi["iscsiTarget"].encode(), menu)
+
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "url", "name": "Online disk", "url": f"http://127.0.0.1:{self.source_port}/remote.iso"
+        })
+        self.assertEqual(status, 202)
+        job_id = json.loads(body)["job"]["id"]
+        job = self.wait_for_job(job_id)
+        self.assertEqual(job["status"], "completed", job.get("error"))
+        self.assertEqual((self.images / job["image"]["filename"]).read_bytes(), (self.remote / "remote.iso").read_bytes())
+
+        _, _, body = self.request("/api/boot-images")
+        sources = {image["source"] for image in json.loads(body)["images"]}
+        self.assertEqual(sources, {"local", "upload", "iscsi", "url"})
+
+        # The selected target and catalog must survive a web-service restart.
+        self.server.restart()
+        _, _, body = self.request("/api/boot/current")
+        self.assertEqual(json.loads(body)["image"]["id"], iscsi["id"])
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual(len(json.loads(body)["images"]), 4)
+
+    def test_rejects_unsafe_sources_and_keeps_catalog_unchanged(self):
+        (self.images / "empty.img").touch()
+        (self.images / "link.img").symlink_to(self.remote / "remote.iso")
+        invalid_imports = [
+            ({"source": "local", "filename": "../local.img", "name": "Traversal"}, 400),
+            ({"source": "local", "filename": "link.img", "name": "Symlink"}, 404),
+            ({"source": "local", "filename": "empty.img", "name": "Empty"}, 404),
+            ({"source": "url", "url": "file:///etc/passwd", "name": "File URL"}, 400),
+            ({"source": "url", "url": "http://user:secret@example.com/disk.img", "name": "Credentials"}, 400),
+            ({"source": "iscsi", "target": "iscsi:host:::1:iqn.name\ngoto shell", "name": "Injected script"}, 400),
+            ({"source": "iscsi", "target": "iscsi:host:::1:iqn.name", "name": "Bad\nname"}, 400),
+        ]
+        for payload, expected in invalid_imports:
+            with self.subTest(payload=payload):
+                status, _, _ = self.request("/api/boot-images/import", "POST", payload)
+                self.assertEqual(status, expected)
+
+        status, _, _ = self.request("/api/boot/select", "POST", {"id": "does-not-exist"})
+        self.assertEqual(status, 404)
+        status, _, _ = self.request("/api/boot-images/import", "GET")
+        self.assertEqual(status, 405)
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual(json.loads(body)["images"], [])
+        _, _, body = self.request("/api/boot/current")
+        self.assertIsNone(json.loads(body)["image"])
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertNotIn(b"sanboot", menu)
+
+    def test_netboot_status_and_api_method_contract(self):
+        status, _, body = self.request("/api/netboot")
+        self.assertEqual(status, 200)
+        netboot = json.loads(body)
+        self.assertTrue(netboot["enabled"])
+        self.assertEqual(netboot["status"], "enabled")
+        self.assertEqual(netboot["host"], f"127.0.0.1:{self.port}")
+        self.assertEqual(netboot["menuUrl"], f"{self.base}/boot/menu.ipxe")
+        self.assertEqual(netboot["imageCount"], 0)
+        self.assertIsNone(netboot["current"])
+
+        method_cases = [
+            ("/api/netboot", "POST"),
+            ("/api/boot-images", "POST"),
+            ("/api/boot-images/import", "GET"),
+            ("/api/boot-images/import", "DELETE"),
+            ("/api/boot-images/import/00000000000000000000000000000000", "POST"),
+            ("/api/boot-images/upload/start", "GET"),
+            ("/api/boot-images/upload/chunk?uploadId=00000000000000000000000000000000&offset=0", "GET"),
+            ("/api/boot-images/upload/complete", "GET"),
+            ("/api/boot/select", "GET"),
+            ("/api/boot/current", "POST"),
+        ]
+        for path, method in method_cases:
+            with self.subTest(path=path, method=method):
+                status, _, body = self.request(path, method)
+                self.assertEqual(status, 405, body)
+
+    def test_malformed_json_and_invalid_fields_do_not_mutate_state(self):
+        malformed_bodies = (b"", b"{", b"[]", b"null", b"\"text\"")
+        for body in malformed_bodies:
+            with self.subTest(endpoint="import", body=body):
+                status, _, _ = self.request("/api/boot-images/import", "POST", body)
+                self.assertEqual(status, 400)
+            with self.subTest(endpoint="upload-start", body=body):
+                status, _, _ = self.request("/api/boot-images/upload/start", "POST", body)
+                self.assertEqual(status, 400)
+            with self.subTest(endpoint="select", body=body):
+                expected = 400 if not body else 404
+                status, _, _ = self.request("/api/boot/select", "POST", body)
+                self.assertEqual(status, expected)
+
+        invalid_uploads = [
+            {},
+            {"filename": 7, "name": "Bad filename", "size": 1},
+            {"filename": "disk.img", "name": "Bad size", "size": "1"},
+            {"filename": "disk.img", "name": "Zero size", "size": 0},
+            {"filename": "disk.img", "name": "Fractional size", "size": 1.5},
+            {"filename": "disk.img", "name": "Too large", "size": 1024 * 1024 + 1},
+            {"filename": "disk.img", "name": "x" * 121, "size": 1},
+            {"filename": "disk.img", "name": "bad\nname", "size": 1},
+        ]
+        for payload in invalid_uploads:
+            with self.subTest(payload=payload):
+                status, _, _ = self.request("/api/boot-images/upload/start", "POST", payload)
+                self.assertEqual(status, 400)
+
+        for payload in (
+            {},
+            {"uploadId": "not-an-id"},
+            {"uploadId": 3},
+        ):
+            with self.subTest(endpoint="upload-complete", payload=payload):
+                status, _, _ = self.request("/api/boot-images/upload/complete", "POST", payload)
+                self.assertEqual(status, 400)
+
+        status, _, _ = self.request("/api/boot-images/upload/chunk", "POST", b"abc")
+        self.assertEqual(status, 400)  # Required query parameters are absent.
+        status, _, _ = self.request(
+            "/api/boot-images/upload/chunk?uploadId=00000000000000000000000000000000&offset=zero",
+            "POST", b"abc",
+        )
+        self.assertEqual(status, 400)
+        status, _, _ = self.request(
+            "/api/boot-images/upload/chunk?uploadId=00000000000000000000000000000000&offset=0",
+            "POST", b"abc",
+        )
+        self.assertEqual(status, 404)
+
+        # Small JSON APIs reject bodies above the declared 64 KiB envelope.
+        oversized = b" " * (64 * 1024 + 1)
+        for path in ("/api/boot-images/import", "/api/boot-images/upload/start", "/api/boot/select"):
+            with self.subTest(path=path):
+                status, _, _ = self.request(path, "POST", oversized)
+                self.assertEqual(status, 413)
+
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall((
+                "POST /api/boot-images/import HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\n"
+                "Content-Type: application/json\r\n"
+                "Transfer-Encoding: chunked\r\n\r\n"
+            ).encode())
+            response = sock.recv(4096)
+        self.assertIn(b" 413 ", response)
+
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual(json.loads(body)["images"], [])
+        local_files = json.loads(body)["localFiles"]
+        self.assertEqual(local_files, [{"filename": "local.img", "size": len(self.local_bytes)}])
+        self.assertEqual((self.images / "local.img").read_bytes(), self.local_bytes)
+        _, _, body = self.request("/api/boot/current")
+        self.assertIsNone(json.loads(body)["image"])
+
+    def test_image_http_get_head_ranges_and_path_safety(self):
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"
+        })
+        self.assertEqual(status, 201)
+        image = json.loads(body)["image"]
+        image_path = image["url"]
+
+        status, headers, body = self.request(image_path)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.local_bytes)
+        self.assertEqual(headers.get("Accept-Ranges"), "bytes")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertEqual(headers.get("Content-Type", "").split(";")[0], "application/octet-stream")
+
+        status, headers, body = self.request(image_path, headers={"Range": "bytes=0-15"})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.local_bytes[:16])
+        self.assertEqual(headers.get("Content-Range"), f"bytes 0-15/{len(self.local_bytes)}")
+
+        status, headers, body = self.request(image_path, method="HEAD")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"")
+        self.assertEqual(headers.get("Content-Length"), str(len(self.local_bytes)))
+
+        # A validly registered symlink and traversal path must never be served.
+        (self.images / "link.img").symlink_to(self.remote / "remote.iso")
+        for path in ("/boot-images/link.img", "/boot-images/%2e%2e%2fremote.iso"):
+            with self.subTest(path=path):
+                status, _, _ = self.request(path)
+                self.assertEqual(status, 404)
+        status, _, _ = self.request(image_path, method="POST", data=b"ignored")
+        self.assertEqual(status, 405)
+
+    def test_disabled_netboot_reports_configuration_without_enabling_it(self):
+        # NETBOOT_ENABLED explicitly overrides the legacy ENABLE value.
+        server = ServerFixture(enabled=True, extra_env={"NETBOOT_ENABLED": "0"})
+        self.addCleanup(server.stop)
+        server.start()
+        status, _, body = server.request("/api/netboot")
+        self.assertEqual(status, 200)
+        netboot = json.loads(body)
+        self.assertFalse(netboot["enabled"])
+        self.assertEqual(netboot["status"], "disabled")
+
+        # API routes remain queryable while the separate service is disabled.
+        status, _, body = server.request("/api/boot-images")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["images"], [])
+        status, _, body = server.request("/boot/menu.ipxe")
+        self.assertEqual(status, 200)
+        self.assertIn(b"No netboot images", body)
+
+    def test_restart_clears_stale_uploads_and_unavailable_selection(self):
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"
+        })
+        self.assertEqual(status, 201)
+        image = json.loads(body)["image"]
+        self.assertEqual(self.request("/api/boot/select", "POST", {"id": image["id"]})[0], 200)
+
+        status, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "unfinished.img", "size": 6
+        })
+        self.assertEqual(status, 201)
+        upload_id = json.loads(body)["uploadId"]
+        self.assertEqual(len(list(self.images.glob(".boot-upload-*.part"))), 1)
+
+        (self.images / "local.img").unlink()
+        self.server.restart()
+
+        self.assertEqual(list(self.images.glob(".boot-upload-*.part")), [])
+        self.assertEqual(self.request(
+            "/api/boot-images/upload/complete", "POST", {"uploadId": upload_id}
+        )[0], 404)
+        _, _, body = self.request("/api/boot/current")
+        self.assertIsNone(json.loads(body)["image"])
+        _, _, body = self.request("/api/boot-images")
+        images = json.loads(body)["images"]
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["id"], image["id"])
+        self.assertFalse(images[0]["available"])
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertNotIn(image["id"].encode(), menu)
+
+    def test_imports_default_names_and_redact_query_tokens(self):
+        status, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "unnamed.img", "size": 1
+        })
+        self.assertEqual(status, 201)
+        upload_id = json.loads(body)["uploadId"]
+        status, _, _ = self.request(
+            f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset=0", "POST", b"x"
+        )
+        self.assertEqual(status, 200)
+        status, _, body = self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})
+        self.assertEqual(status, 201)
+        self.assertEqual(json.loads(body)["image"]["name"], "unnamed.img")
+
+        (self.remote / "token.iso").write_bytes(b"private URL token" * 16)
+        url = f"http://127.0.0.1:{self.source_port}/token.iso?token=secret-value"
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "url", "name": "Token protected", "url": url
+        })
+        self.assertEqual(status, 202)
+        job = self.wait_for_job(json.loads(body)["job"]["id"])
+        self.assertEqual(job["status"], "completed", job.get("error"))
+        _, _, body = self.request("/api/boot-images")
+        downloaded = next(image for image in json.loads(body)["images"] if image["name"] == "Token protected")
+        self.assertEqual(downloaded["sourceUrl"], url.split("?", 1)[0])
+        self.assertNotIn("secret-value", json.dumps(downloaded))
+
+    def test_upload_requires_order_and_bounded_chunks(self):
+        status, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "bad.img", "name": "Too large", "size": 1024 * 1024 + 1
+        })
+        self.assertEqual(status, 400, body)
+
+        status, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "ordered.img", "name": "Ordered", "size": 6
+        })
+        self.assertEqual(status, 201)
+        upload_id = json.loads(body)["uploadId"]
+        chunk_url = f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset="
+        self.assertEqual(self.request(chunk_url + "1", "POST", b"abc")[0], 409)
+        self.assertEqual(self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})[0], 409)
+        self.assertEqual(self.request(chunk_url + "0", "POST", b"abc")[0], 200)
+        self.assertEqual(self.request(chunk_url + "0", "POST", b"abc")[0], 409)
+        self.assertEqual(self.request(chunk_url + "3", "POST", b"defg")[0], 413)
+        self.assertEqual(self.request(chunk_url + "3", "POST", b"def")[0], 200)
+        status, _, body = self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})
+        self.assertEqual(status, 201)
+        image = json.loads(body)["image"]
+        self.assertEqual((self.images / image["filename"]).read_bytes(), b"abcdef")
+
+        status, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "bounded.img", "name": "Bounded", "size": 1024 * 1024
+        })
+        self.assertEqual(status, 201)
+        second_id = json.loads(body)["uploadId"]
+        # Send only headers: the server must reject the declared oversized
+        # body before allocating space for it or waiting for the bytes.
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall((
+                f"POST /api/boot-images/upload/chunk?uploadId={second_id}&offset=0 HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\n"
+                "Content-Type: application/octet-stream\r\n"
+                "Content-Length: 1048577\r\n\r\n"
+            ).encode())
+            response = sock.recv(4096)
+        self.assertIn(b" 413 ", response)
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual(len(json.loads(body)["images"]), 1)
+
+    def test_failed_online_imports_leave_no_catalog_entry(self):
+        for filename in ("missing.iso", "large.iso"):
+            with self.subTest(filename=filename):
+                status, _, body = self.request("/api/boot-images/import", "POST", {
+                    "source": "url", "name": filename,
+                    "url": f"http://127.0.0.1:{self.source_port}/{filename}",
+                })
+                self.assertEqual(status, 202)
+                job = self.wait_for_job(json.loads(body)["job"]["id"])
+                self.assertEqual(job["status"], "failed", job)
+                self.assertTrue(job.get("error"))
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual(json.loads(body)["images"], [])
+        self.assertEqual(list(self.images.glob(".boot-download-*.part")), [])
+
+    def test_delete_clears_selection_and_preserves_pi_owned_image(self):
+        _, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Pi-owned image"
+        })
+        local = json.loads(body)["image"]
+        self.assertEqual(self.request("/api/boot/select", "POST", {"id": local["id"]})[0], 200)
+        self.assertEqual(self.request(f"/api/boot-images/{local['id']}", "DELETE")[0], 200)
+        self.assertTrue((self.images / "local.img").exists())
+        _, _, body = self.request("/api/boot/current")
+        self.assertIsNone(json.loads(body)["image"])
+
+        _, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "disposable.img", "name": "Disposable", "size": 3
+        })
+        upload_id = json.loads(body)["uploadId"]
+        self.assertEqual(self.request(
+            f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset=0", "POST", b"abc"
+        )[0], 200)
+        _, _, body = self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})
+        uploaded = json.loads(body)["image"]
+        self.assertTrue((self.images / uploaded["filename"]).exists())
+        self.assertEqual(self.request(f"/api/boot-images/{uploaded['id']}", "DELETE")[0], 200)
+        self.assertFalse((self.images / uploaded["filename"]).exists())
+        self.assertEqual(self.request(f"/boot-images/{uploaded['filename']}")[0], 404)
+
+    def test_ipxe_rescue_script_is_chained_and_survives_catalog_reload(self):
+        script = "http://192.168.66.1/rescue/alpine/boot.ipxe"
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "ipxe", "name": "Alpine rescue", "url": script,
+        })
+        self.assertEqual(status, 201, body)
+        image = json.loads(body)["image"]
+        self.assertEqual(image["url"], script)
+        self.assertTrue(image["available"])
+        self.assertEqual(self.request("/api/boot/select", "POST", {"id": image["id"]})[0], 200)
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(f"chain {script} || goto failed".encode(), menu)
+        self.assertNotIn(f"sanboot {script}".encode(), menu)
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual([item["filename"] for item in json.loads(body)["localFiles"]], ["local.img"])
+        self.server.restart()
+        _, _, body = self.request("/api/boot/current")
+        self.assertEqual(json.loads(body)["image"]["url"], script)
+
+        for bad in ("http://host/boot.ipxe;reboot", "http://host/boot.ipxe\nreboot",
+                    "http://user:pass@host/boot.ipxe", "http://host/boot.ipxe?token=x",
+                    "file:///boot.ipxe", "http://host/disk.img"):
+            with self.subTest(url=bad):
+                self.assertEqual(self.request("/api/boot-images/import", "POST", {
+                    "source": "ipxe", "name": "Unsafe", "url": bad,
+                })[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

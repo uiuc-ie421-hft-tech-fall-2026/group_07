@@ -1,0 +1,24 @@
+[Unit]
+Description=Isolated HTTP service for PXE boot assets
+After=kvm-netboot.service
+Wants=kvm-netboot.service
+PartOf=kvm-netboot.service
+ConditionPathExists=/etc/pikvm/netboot.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/pikvm/scripts/boot_asset_server.py
+Restart=on-failure
+RestartSec=5
+User=root
+Group=root
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/kvm
+
+[Install]
+WantedBy=multi-user.target

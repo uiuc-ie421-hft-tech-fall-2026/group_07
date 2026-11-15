@@ -237,6 +237,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/files", cookie=cookie)[0], 401)
         self.assertEqual(self.request("GET", "/api/auth/verify", cookie=cookie)[0], 401)
 
+    def test_netboot_catalog_requires_session_and_audits_mutation(self):
+        self.assertEqual(self.request("GET", "/api/netboot")[0], 401)
+        self.assertEqual(self.request("GET", "/boot/menu.ipxe")[0], 401)
+        self.assertEqual(self.request("POST", "/api/boot-images/import", {
+            "source": "iscsi", "name": "Unauthorized", "target": "iscsi:192.168.66.20::::iqn.test:disk",
+        })[0], 401)
+        cookie = self.login("operator")
+        self.assertEqual(self.request("GET", "/api/netboot", cookie=cookie)[0], 200)
+        status, _, body = self.request("POST", "/api/boot-images/import", {
+            "source": "iscsi", "name": "SAN disk", "target": "iscsi:192.168.66.20::::iqn.test:disk",
+        }, cookie)
+        self.assertEqual(status, 201, body)
+        self.assertTrue(any(row["action"] == "netboot_request" and row["user"] == "operator"
+                            for row in self.audit()))
+
     def test_authenticated_upload_publishes_and_audits_once(self):
         cookie = self.login("operator")
         payload = bytes(range(256)) * 257

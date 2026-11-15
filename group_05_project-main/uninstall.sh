@@ -8,12 +8,20 @@ sudo systemctl stop kvm-web
 sudo systemctl disable kvm-web
 
 sudo systemctl stop kvm-nbd
-sudo systemctl disbale kvm-nbd
+sudo systemctl disable kvm-nbd
+
+sudo systemctl stop kvm-netboot
+sudo systemctl disable kvm-netboot
+
+sudo systemctl stop kvm-boot-http
+sudo systemctl disable kvm-boot-http
 
 sudo rm -f /etc/systemd/system/kvm-usb.service
 sudo rm -f /etc/systemd/system/kvm-stream.service
 sudo rm -f /etc/systemd/system/kvm-web.service
 sudo rm -f /etc/systemd/system/kvm-nbd.service
+sudo rm -f /etc/systemd/system/kvm-netboot.service
+sudo rm -f /etc/systemd/system/kvm-boot-http.service
 
 sudo systemctl daemon-reload
 

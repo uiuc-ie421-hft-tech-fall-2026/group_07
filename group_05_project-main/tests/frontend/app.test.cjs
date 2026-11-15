@@ -1,0 +1,594 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const test = require("node:test");
+
+const appSource = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+
+class FakeElement {
+  constructor(tagName = "div", id = "") {
+    this.tagName = tagName.toUpperCase();
+    this.id = id;
+    this._textContent = "";
+    this._innerHTML = "";
+    this._className = "";
+    this.children = [];
+    this.listeners = new Map();
+    this.attributes = new Map();
+    this.style = {};
+    this.disabled = false;
+    this.checked = false;
+    this.files = [];
+    this._value = "";
+    this.onclick = null;
+    this.type = "";
+    this.resetCalls = 0;
+    this.title = "";
+    this.elements = { namedItem: (name) => this.fields?.[name] || null };
+    this._syncClassList();
+  }
+
+  get className() { return this._className; }
+  set className(value) {
+    this._className = String(value || "");
+    this._syncClassList();
+  }
+  _syncClassList() {
+    const tokens = new Set(this._className.split(/\s+/).filter(Boolean));
+    this.classList = {
+      add: (...names) => { names.forEach((name) => tokens.add(name)); this._className = [...tokens].join(" "); },
+      remove: (...names) => { names.forEach((name) => tokens.delete(name)); this._className = [...tokens].join(" "); },
+      contains: (name) => tokens.has(name),
+      toggle: (name, force) => {
+        const shouldAdd = force === undefined ? !tokens.has(name) : Boolean(force);
+        if (shouldAdd) tokens.add(name); else tokens.delete(name);
+        this._className = [...tokens].join(" ");
+        return shouldAdd;
+      },
+    };
+  }
+  get textContent() { return this._textContent; }
+  set textContent(value) {
+    this._textContent = String(value ?? "");
+    this.children = [];
+    this._innerHTML = "";
+  }
+  get innerText() { return this.textContent; }
+  set innerText(value) { this.textContent = value; }
+  get innerHTML() { return this._innerHTML; }
+  set innerHTML(value) {
+    this._innerHTML = String(value ?? "");
+    this._textContent = this._innerHTML.replace(/<[^>]*>/g, "");
+    this.children = [];
+  }
+  get value() {
+    if (this.tagName === "SELECT" && this._value === "" && this.children.length) {
+      return this.children.find((child) => child.selected)?.value ?? this.children[0].value;
+    }
+    return this._value;
+  }
+  set value(value) { this._value = String(value ?? ""); }
+  get options() { return this.children; }
+  addEventListener(type, callback) {
+    const listeners = this.listeners.get(type) || [];
+    listeners.push(callback);
+    this.listeners.set(type, listeners);
+  }
+  async fire(type, properties = {}) {
+    const event = makeEvent(type, { target: this, ...properties });
+    const results = [];
+    if (type === "click" && typeof this.onclick === "function") results.push(this.onclick(event));
+    for (const callback of this.listeners.get(type) || []) results.push(callback(event));
+    await Promise.all(results.map((result) => Promise.resolve(result)));
+    return event;
+  }
+  appendChild(child) { this.children.push(child); return child; }
+  append(...children) { children.forEach((child) => this.appendChild(child)); }
+  replaceChildren(...children) { this.children = [...children]; }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  querySelector(selector) {
+    if (selector === 'button[type="submit"]' || selector === "button[type='submit']") return this.submitButton || null;
+    return null;
+  }
+  reset() {
+    this.resetCalls += 1;
+    for (const field of Object.values(this.fields || {})) field.value = "";
+  }
+}
+
+function makeEvent(type, properties = {}) {
+  return {
+    type,
+    defaultPrevented: false,
+    propagationStopped: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.propagationStopped = true; },
+    ...properties,
+  };
+}
+
+function response(data, { ok = true, status = ok ? 200 : 500, text = null } = {}) {
+  return {
+    ok,
+    status,
+    async json() {
+      if (data instanceof Error) throw data;
+      return data;
+    },
+    async text() { return text ?? String(data ?? ""); },
+  };
+}
+
+function makeForm(fields) {
+  const form = new FakeElement("form");
+  form.fields = Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, { value }]));
+  form.submitButton = new FakeElement("button");
+  form.submitButton.type = "submit";
+  return form;
+}
+
+function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
+  const ids = [
+    "video", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
+    "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
+    "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
+    "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details",
+    "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
+    "power-btn", "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
+    "drive-select", "drive-status", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
+    "boot-upload-file",
+  ];
+  const elements = new Map(ids.map((id) => [id, new FakeElement(id === "video" ? "video" : id.endsWith("-form") ? "form" : "div", id)]));
+  const byId = (id) => elements.get(id) || null;
+  const documentListeners = new Map();
+  const sockets = [];
+  const peerConnections = [];
+  const calls = [];
+  const alerts = [];
+  const confirms = [];
+  const timers = new Map();
+  let timerId = 0;
+
+  const fileInput = byId("boot-upload-file");
+  const uploadFields = {};
+  byId("boot-upload-form").fields = uploadFields;
+  byId("boot-upload-form").submitButton = new FakeElement("button");
+  byId("boot-upload-form").submitButton.type = "submit";
+  const urlForm = makeForm({ name: "", url: "" });
+  const iscsiForm = makeForm({ name: "", target: "" });
+  const ipxeForm = makeForm({ name: "", url: "" });
+  const localForm = makeForm({ name: "", filename: "" });
+  elements.set("boot-url-form", urlForm);
+  elements.set("boot-iscsi-form", iscsiForm);
+  elements.set("boot-ipxe-form", ipxeForm);
+  elements.set("boot-local-form", localForm);
+
+  const captureArea = byId("capture-area");
+  const document = {
+    pointerLockElement: null,
+    getElementById: byId,
+    querySelector(selector) { return selector === ".status-indicator" ? (this.statusIndicator ||= new FakeElement("span")) : null; },
+    createElement(tagName) { return new FakeElement(tagName); },
+    addEventListener(type, callback) {
+      const listeners = documentListeners.get(type) || [];
+      listeners.push(callback);
+      documentListeners.set(type, listeners);
+    },
+    async fire(type, properties = {}) {
+      const event = makeEvent(type, properties);
+      const results = (documentListeners.get(type) || []).map((callback) => callback(event));
+      await Promise.all(results.map((result) => Promise.resolve(result)));
+      return event;
+    },
+    exitPointerLock() {
+      this.pointerLockElement = null;
+      for (const listener of documentListeners.get("pointerlockchange") || []) listener(makeEvent("pointerlockchange"));
+    },
+  };
+  captureArea.requestPointerLock = () => {
+    document.pointerLockElement = captureArea;
+    for (const listener of documentListeners.get("pointerlockchange") || []) listener(makeEvent("pointerlockchange"));
+    return Promise.resolve();
+  };
+
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor(url) { this.url = url; this.readyState = FakeWebSocket.OPEN; this.sent = []; sockets.push(this); }
+    send(value) { this.sent.push(JSON.parse(value)); }
+  }
+  class FakePeerConnection {
+    constructor() {
+      this.connectionState = "new";
+      this.localDescription = null;
+      this.remoteDescription = null;
+      this.transceivers = [];
+      peerConnections.push(this);
+    }
+    addTransceiver(kind, options) { this.transceivers.push({ kind, options }); }
+    async createOffer() { return { type: "offer", sdp: "offer-sdp" }; }
+    async setLocalDescription(description) { this.localDescription = description; }
+    async setRemoteDescription(description) { this.remoteDescription = description; }
+    close() {}
+  }
+  class FakeFormData {
+    constructor() { this.values = []; }
+    append(...args) { this.values.push(args); }
+  }
+
+  const defaultFetch = async (url, options = {}) => {
+    const normalizedUrl = String(url);
+    calls.push({ url: normalizedUrl, options });
+    if (fetchOverride) {
+      const override = await fetchOverride(normalizedUrl, options, calls);
+      if (override !== undefined) return override;
+    }
+    if (normalizedUrl === "/api/ip") return response({ ip: "192.0.2.10" });
+    if (normalizedUrl.endsWith("/hdmi/whep")) return response(null, { text: "answer-sdp" });
+    if (normalizedUrl === "hid_mappings.csv") return response(null, { text: "# fixture\nKeyA,4\nKeyB,5\n" });
+    if (normalizedUrl === "/api/files") return response([]);
+    if (normalizedUrl === "/api/drives") return response({ connected: true, drives: [] });
+    if (normalizedUrl === "/api/boot-images") return response({
+      images: [
+        { id: "rescue", name: "Rescue", filename: "rescue.iso", source: "upload", size: 1024 },
+        { id: "missing", name: "Missing", available: false, availability: "missing", source: "local" },
+      ],
+      localFiles: [{ filename: "offline.img", size: 2048 }, { filename: "folder/file.img", size: 1 }],
+    });
+    if (normalizedUrl === "/api/boot/current") return response({ image: null });
+    if (normalizedUrl === "/api/netboot") return response({ enabled: true, host: "192.0.2.10", imageCount: 1, imageRoot: "/srv/boot" });
+    if (normalizedUrl === "/api/boot/select") return response({ current: { id: "rescue", name: "Rescue", source: "upload" } });
+    if (normalizedUrl === "/api/boot-images/upload/start") return response({ uploadId: "upload/one", chunkSize: 4 });
+    if (normalizedUrl.startsWith("/api/boot-images/upload/chunk?")) {
+      const chunk = options.body;
+      const query = new URLSearchParams(normalizedUrl.split("?")[1]);
+      return response({ received: Number(query.get("offset")) + chunk.size });
+    }
+    if (normalizedUrl === "/api/boot-images/upload/complete") return response({ image: { id: "uploaded", name: "Test disk" } });
+    if (normalizedUrl === "/api/boot-images/import") return response({ image: { id: "imported", name: "Imported image" } });
+    if (normalizedUrl === "/api/power") return response({});
+    if (normalizedUrl === "/api/mount" || normalizedUrl === "/api/unmount" || normalizedUrl === "/api/mount_file" || normalizedUrl === "/api/delete" || normalizedUrl === "/api/upload") return response({});
+    return response({ message: `Unexpected request: ${normalizedUrl}` }, { ok: false, status: 404 });
+  };
+
+  const context = {
+    document,
+    location: { hostname: "kvm.local", host: "kvm.local:8000" },
+    URL,
+    URLSearchParams,
+    fetch: defaultFetch,
+    WebSocket: FakeWebSocket,
+    RTCPeerConnection: FakePeerConnection,
+    FormData: FakeFormData,
+    navigator: { clipboard: { async writeText() {} } },
+    confirm: (message) => { confirms.push(message); return true; },
+    alert: (message) => alerts.push(message),
+    console: { log() {}, error() {} },
+    setTimeout: (callback, delay) => {
+      const id = ++timerId;
+      timers.set(id, { callback, delay });
+      if (immediateTimerDelays.includes(delay)) queueMicrotask(callback);
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+  };
+  vm.runInNewContext(appSource, context, { filename: "web/app.js" });
+  const ready = documentListeners.get("DOMContentLoaded")[0];
+  ready();
+
+  async function settle() {
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  }
+  return { document, elements, byId, calls, sockets, peerConnections, alerts, confirms, timers, settle, context, fileInput };
+}
+
+function latestSocket(harness) { return harness.sockets[harness.sockets.length - 1]; }
+function requestCalls(harness, url) { return harness.calls.filter((call) => call.url === url); }
+
+test("HID capture gates keyboard and mouse input, maps reports, scales scroll, and releases state on exit", async () => {
+  const h = createHarness();
+  await h.settle();
+  const socket = latestSocket(h);
+  assert.equal(socket.url, "ws://kvm.local:8000/control");
+
+  const ignored = await h.document.fire("keydown", { code: "KeyA" });
+  assert.equal(ignored.defaultPrevented, false);
+  assert.equal(socket.sent.length, 0);
+
+  const lockRequest = await h.byId("capture-area").fire("mousedown", { button: 0 });
+  assert.equal(lockRequest.defaultPrevented, true);
+  assert.equal(h.document.pointerLockElement, h.byId("capture-area"));
+  assert.match(h.byId("capture-status").innerHTML, /Capturing/);
+
+  const keyDown = await h.document.fire("keydown", { code: "KeyA" });
+  assert.equal(keyDown.defaultPrevented, true);
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [4, 0, 0, 0, 0, 0] });
+  await h.document.fire("keydown", { code: "ControlLeft" });
+  assert.equal(socket.sent.at(-1).modifiers, 1);
+  await h.document.fire("keyup", { code: "KeyA" });
+  await h.document.fire("keyup", { code: "ControlLeft" });
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+
+  await h.document.fire("mousedown", { button: 2 });
+  assert.equal(socket.sent.at(-1).buttons, 2);
+  await h.document.fire("mousemove", { movementX: 7, movementY: -3 });
+  assert.equal(socket.sent.at(-1).movementX, 7);
+  assert.equal(socket.sent.at(-1).movementY, -3);
+  h.byId("scroll-sensitivity-slider").value = "250";
+  await h.byId("scroll-sensitivity-slider").fire("input", { target: h.byId("scroll-sensitivity-slider") });
+  await h.document.fire("wheel", { deltaX: 4, deltaY: -8, deltaZ: 2 });
+  assert.deepEqual([socket.sent.at(-1).deltaX, socket.sent.at(-1).deltaY, socket.sent.at(-1).deltaZ], [0.1, -0.2, 0.05]);
+  h.byId("invert-scroll").checked = true;
+  await h.byId("invert-scroll").fire("change", { target: h.byId("invert-scroll") });
+  await h.document.fire("wheel", { deltaX: 4, deltaY: -8, deltaZ: 2 });
+  assert.deepEqual([socket.sent.at(-1).deltaX, socket.sent.at(-1).deltaY, socket.sent.at(-1).deltaZ], [-0.1, 0.2, -0.05]);
+
+  const beforeOutsideKey = socket.sent.length;
+  await h.byId("capture-area").fire("mouseleave");
+  const outsideKey = await h.document.fire("keydown", { code: "KeyB" });
+  assert.equal(outsideKey.defaultPrevented, false);
+  assert.equal(socket.sent.length, beforeOutsideKey);
+  await h.byId("capture-area").fire("mouseenter");
+  await h.document.fire("mousedown", { button: 0 });
+  await h.document.fire("keydown", { code: "KeyB" });
+
+  const exit = await h.document.fire("keydown", { code: "KeyP", ctrlKey: true, altKey: true, shiftKey: true });
+  assert.equal(exit.defaultPrevented, true);
+  assert.equal(h.document.pointerLockElement, null);
+  assert.equal(h.byId("capture-area").classList.contains("capturing"), false);
+  assert.deepEqual(socket.sent.at(-2), { type: "mouse", buttons: 0, eventType: "mouseup" });
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+});
+
+test("WHEP negotiates receive-only video, attaches tracks, and updates connection state", async () => {
+  const h = createHarness(undefined, { immediateTimerDelays: [] });
+  await h.settle();
+  assert.equal(h.peerConnections.length, 1);
+  const pc = h.peerConnections[0];
+  assert.equal(JSON.stringify(pc.transceivers), JSON.stringify([{ kind: "video", options: { direction: "recvonly" } }]));
+  assert.equal(JSON.stringify(pc.localDescription), JSON.stringify({ type: "offer", sdp: "offer-sdp" }));
+  assert.equal(JSON.stringify(pc.remoteDescription), JSON.stringify({ type: "answer", sdp: "answer-sdp" }));
+
+  const whepRequest = h.calls.find((call) => call.url === "/whep/hdmi/whep");
+  assert.equal(whepRequest.options.method, "POST");
+  assert.equal(whepRequest.options.body, "offer-sdp");
+  assert.equal(whepRequest.options.headers["Content-Type"], "application/sdp");
+
+  const stream = { id: "video-stream" };
+  pc.ontrack({ streams: [stream] });
+  assert.equal(h.byId("video").srcObject, stream);
+
+  pc.connectionState = "connected";
+  pc.onconnectionstatechange();
+  assert.equal(h.byId("connection-status").innerText, "Connected");
+  assert.equal(h.document.statusIndicator.classList.contains("connected"), true);
+  pc.connectionState = "failed";
+  pc.onconnectionstatechange();
+  assert.equal(h.byId("connection-status").innerText, "Disconnected");
+  assert.equal(h.document.statusIndicator.classList.contains("connected"), false);
+  assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [1000]);
+});
+
+test("WHEP errors expose failed connection state and schedule a retry", async () => {
+  const h = createHarness((url) => {
+    if (url === "/whep/hdmi/whep") return response(null, { ok: false, status: 503 });
+    return undefined;
+  }, { immediateTimerDelays: [] });
+  await h.settle();
+  assert.equal(h.byId("connection-status").innerText, "Connection failed");
+  assert.equal(h.document.statusIndicator.classList.contains("connected"), false);
+  assert.equal(h.calls.filter((call) => call.url === "/whep/hdmi/whep").length, 1);
+  assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [1000]);
+});
+
+test("power action confirms before requesting and always restores the control", async () => {
+  let releasePower;
+  const h = createHarness((url) => url === "/api/power"
+    ? new Promise((resolve) => { releasePower = resolve; })
+    : Promise.resolve(response({})));
+  await h.settle();
+  const power = h.byId("power-btn");
+  const clickPromise = power.fire("click");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(power.disabled, true);
+  assert.equal(requestCalls(h, "/api/power").length, 1);
+  releasePower(response({}));
+  await clickPromise;
+  assert.equal(power.disabled, false);
+  assert.equal(h.alerts.at(-1), "Power Button Triggered!");
+
+  h.context.confirm = () => false;
+  const before = requestCalls(h, "/api/power").length;
+  await power.fire("click");
+  assert.equal(requestCalls(h, "/api/power").length, before);
+});
+
+test("USB file controls upload, mount, eject, and delete with their expected payloads", async () => {
+  const h = createHarness();
+  await h.settle();
+  const fileInput = h.byId("fileInput");
+  fileInput.files = [{ name: "disk.iso", size: 10 }];
+  await h.byId("upload-btn").fire("click");
+  await h.settle();
+  assert.equal(requestCalls(h, "/api/upload").length, 1, JSON.stringify(h.calls.map((call) => call.url)));
+  assert.equal(fileInput.value, "");
+
+  const mountFile = h.calls.find((call) => call.url === "/api/mount_file");
+  assert.equal(mountFile, undefined);
+  const deleteButton = h.byId("fileList");
+  assert.match(deleteButton.innerHTML, /No images uploaded yet/);
+
+  const filesHarness = createHarness((url, options) => {
+    if (url === "/api/files") return response(["rescue.img"]);
+    if (url === "/api/mount_file") return response({ mounted: "rescue.img" });
+    if (url === "/api/delete") return response({});
+    return response({});
+  });
+  await filesHarness.settle();
+  const row = filesHarness.byId("fileList").children[0];
+  const actions = row.children[1];
+  await actions.children[0].fire("click");
+  await filesHarness.settle();
+  assert.deepEqual(JSON.parse(requestCalls(filesHarness, "/api/mount_file")[0].options.body), { filename: "rescue.img" });
+  await filesHarness.byId("eject-btn").fire("click");
+  await filesHarness.settle();
+  assert.deepEqual(JSON.parse(requestCalls(filesHarness, "/api/mount_file").at(-1).options.body), { filename: "" });
+  await actions.children[1].fire("click");
+  await filesHarness.settle();
+  assert.deepEqual(JSON.parse(requestCalls(filesHarness, "/api/delete")[0].options.body), { filename: "rescue.img" });
+  assert.equal(filesHarness.alerts.length, 0);
+});
+
+test("network drives render status, mount selected path, and unmount", async () => {
+  const h = createHarness((url) => {
+    if (url === "/api/drives") return response({ connected: true, drives: [{ path: "E:\\", label: "Archive" }] });
+    if (url === "/api/mount" || url === "/api/unmount") return response({});
+    return response({});
+  });
+  await h.settle();
+  const select = h.byId("drive-select");
+  assert.equal(h.byId("drive-status").textContent, "Connected");
+  assert.equal(select.options[0].textContent, "Archive — E:\\");
+  select.value = "E:\\";
+  await h.byId("mount-drive").fire("click");
+  await h.settle();
+  assert.deepEqual(JSON.parse(requestCalls(h, "/api/mount")[0].options.body), { path: "E:\\" });
+  assert.equal(h.byId("drive-status").textContent, "Mounted");
+  await h.byId("unmount-drive").fire("click");
+  await h.settle();
+  assert.equal(requestCalls(h, "/api/unmount").length, 1);
+  assert.equal(h.byId("drive-status").textContent, "Unmounted");
+});
+
+test("boot catalog marks unavailable images, selects an available image, and shows service details", async () => {
+  const h = createHarness();
+  await h.settle();
+  const rows = h.byId("boot-image-list").children;
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].children[0].children[1].textContent, /Uploaded · 1\.0 KB/);
+  assert.equal(rows[1].children[1].children[0].disabled, true);
+  assert.equal(h.byId("boot-local-filename").options[1].value, "offline.img");
+  assert.match(h.byId("netboot-service-details").textContent, /Host: 192\.0\.2\.10/);
+
+  await rows[0].children[1].children[0].fire("click");
+  assert.deepEqual(JSON.parse(requestCalls(h, "/api/boot/select")[0].options.body), { id: "rescue" });
+  assert.match(h.byId("boot-current-image").textContent, /Rescue · Uploaded/);
+  assert.equal(h.byId("boot-image-list").children[0].classList.contains("boot-image-selected"), true);
+});
+
+test("network boot image upload sends acknowledged chunks in order and completes the upload", async () => {
+  const h = createHarness();
+  await h.settle();
+  const file = {
+    name: "disk.raw",
+    size: 10,
+    slice(start, end) { return { start, end, size: end - start }; },
+  };
+  h.fileInput.files = [file];
+  h.byId("boot-upload-form").fields.name = { value: "Test disk" };
+  await h.byId("boot-upload-form").fire("submit");
+  const chunks = h.calls.filter((call) => call.url.startsWith("/api/boot-images/upload/chunk?"));
+  assert.deepEqual(chunks.map((call) => call.options.body.start), [0, 4, 8]);
+  assert.deepEqual(chunks.map((call) => call.options.body.size), [4, 4, 2]);
+  assert.equal(requestCalls(h, "/api/boot-images/upload/complete").length, 1);
+  const startPayload = JSON.parse(requestCalls(h, "/api/boot-images/upload/start")[0].options.body);
+  assert.deepEqual(startPayload, { filename: "disk.raw", name: "Test disk", size: 10 });
+  assert.match(h.byId("boot-source-status").textContent, /Test disk uploaded to the catalog\./);
+  assert.equal(h.byId("boot-upload-form").submitButton.disabled, false);
+});
+
+test("online boot imports poll a streaming download job until its image is ready", async () => {
+  const h = createHarness((url, options) => {
+    if (url === "/api/boot-images/import" && options.method === "POST") {
+      return response({ job: { id: "job /one", status: "downloading", received: 512 } });
+    }
+    if (url === "/api/boot-images/import/job%20%2Fone") {
+      return response({ job: { id: "job /one", status: "completed", image: { id: "online", name: "Online disk" } } });
+    }
+    return undefined;
+  });
+  await h.settle();
+  const form = h.byId("boot-url-form");
+  form.fields.url.value = "https://example.test/disk.iso";
+  await form.fire("submit");
+  await h.settle();
+  assert.equal(requestCalls(h, "/api/boot-images/import/job%20%2Fone").length, 1);
+  assert.match(h.byId("boot-source-status").textContent, /Online disk added to the catalog/);
+  assert.equal(form.resetCalls, 1);
+});
+
+test("boot source forms validate input and submit normalized URL, iSCSI, and local payloads", async () => {
+  const h = createHarness();
+  await h.settle();
+  const urlForm = h.byId("boot-url-form");
+  urlForm.fields.url.value = "ftp://example.test/disk.img";
+  await urlForm.fire("submit");
+  await h.settle();
+  assert.match(h.byId("boot-source-status").textContent, /must use HTTP or HTTPS/);
+  assert.equal(requestCalls(h, "/api/boot-images/import").length, 0);
+
+  urlForm.fields.url.value = "https://example.test/path/My%20Disk.img";
+  await urlForm.fire("submit");
+  await h.settle();
+  let payload = JSON.parse(requestCalls(h, "/api/boot-images/import").at(-1).options.body);
+  assert.deepEqual(payload, { source: "url", name: "My Disk.img", url: "https://example.test/path/My%20Disk.img" });
+  assert.equal(urlForm.resetCalls, 1);
+
+  const iscsiForm = h.byId("boot-iscsi-form");
+  iscsiForm.fields.target.value = "not-an-iscsi-uri";
+  await iscsiForm.fire("submit");
+  await h.settle();
+  assert.match(h.byId("boot-source-status").textContent, /beginning with iscsi:/);
+  iscsiForm.fields.target.value = "ISCSI:192.0.2.20::iqn.test:boot";
+  await iscsiForm.fire("submit");
+  await h.settle();
+  payload = JSON.parse(requestCalls(h, "/api/boot-images/import").at(-1).options.body);
+  assert.deepEqual(payload, { source: "iscsi", name: "ISCSI:192.0.2.20::iqn.test:boot", target: "ISCSI:192.0.2.20::iqn.test:boot" });
+
+  const localForm = h.byId("boot-local-form");
+  localForm.fields.filename.value = "../escape.img";
+  await localForm.fire("submit");
+  await h.settle();
+  assert.match(h.byId("boot-source-status").textContent, /Select a file from the Pi storage list/);
+  localForm.fields.filename.value = "offline.img";
+  await localForm.fire("submit");
+  await h.settle();
+  payload = JSON.parse(requestCalls(h, "/api/boot-images/import").at(-1).options.body);
+  assert.deepEqual(payload, { source: "local", name: "offline.img", filename: "offline.img" });
+});
+
+test("rescue script form rejects command characters and registers an iPXE chain URL", async () => {
+  const h = createHarness();
+  await h.settle();
+  const form = h.byId("boot-ipxe-form");
+  form.fields.name.value = "Alpine rescue";
+  form.fields.url.value = "http://192.168.66.1/rescue/alpine/boot.ipxe;reboot";
+  await form.fire("submit");
+  assert.equal(requestCalls(h, "/api/boot-images/import").length, 0);
+  const scriptUrl = "http://192.168.66.1/rescue/alpine/boot.ipxe";
+  form.fields.url.value = scriptUrl;
+  await form.fire("submit");
+  await h.settle();
+  assert.deepEqual(JSON.parse(requestCalls(h, "/api/boot-images/import")[0].options.body), {
+    source: "ipxe", name: "Alpine rescue", url: scriptUrl,
+  });
+});
+
+test("boot API failures are rendered as actionable catalog and import messages", async () => {
+  const h = createHarness((url) => {
+    if (url === "/api/boot-images") return response({ message: "catalog offline" }, { ok: false, status: 503 });
+    if (url === "/api/boot-images/import") return response({ detail: "source rejected" }, { ok: false, status: 422 });
+    if (url === "/api/boot/current") return response({ image: null });
+    if (url === "/api/netboot") return response({ enabled: false });
+    return response({});
+  });
+  await h.settle();
+  assert.match(h.byId("boot-image-list").children[0].textContent, /Could not load network boot catalog: catalog offline/);
+  const form = h.byId("boot-iscsi-form");
+  form.fields.target.value = "iscsi:target";
+  await form.fire("submit");
+  await h.settle();
+  assert.match(h.byId("boot-source-status").textContent, /Could not add image: source rejected/);
+  assert.equal(form.submitButton.disabled, false);
+});

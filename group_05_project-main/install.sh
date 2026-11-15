@@ -12,7 +12,7 @@ fi
 
 echo "Installing build, password hashing, and HTTPS dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
@@ -62,7 +62,7 @@ sed "s/^kvm.lab {/$KVM_HOST {/" config/Caddyfile > "$CADDY_TMP"
 sudo caddy validate --config "$CADDY_TMP" --adapter caddyfile
 
 echo "Stopping services for update..."
-sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd 2>/dev/null || true
+sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot kvm-boot-http 2>/dev/null || true
 echo "Building project..."
 make clean
 make
@@ -70,16 +70,31 @@ make
 echo "Linking project to /opt/pikvm..."
 sudo ln -sfn "$(pwd)" /opt/pikvm
 ln -sf ../config/hid_mappings.csv web/hid_mappings.csv
+sudo install -d -m 0700 /etc/pikvm
+if ! sudo test -f /etc/pikvm/netboot.conf; then
+    sudo install -m 0600 config/netboot.conf /etc/pikvm/netboot.conf
+fi
+sudo chown root:root /etc/pikvm/netboot.conf
+sudo chmod 0600 /etc/pikvm/netboot.conf
+sudo install -d -m 0755 /var/lib/kvm/images /var/lib/kvm/http/boot /var/lib/kvm/tftp
+sudo chmod 0755 scripts/netboot_setup.sh
 
 echo "Installing HTTPS proxy and systemd services..."
 sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
 sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
-    system/kvm-web.service system/kvm-nbd.service /etc/systemd/system/
+    system/kvm-web.service system/kvm-nbd.service system/kvm-netboot.service \
+    system/kvm-boot-http.service /etc/systemd/system/
 sudo systemctl daemon-reload
 for service in kvm-stream kvm-usb kvm-web kvm-nbd; do
     sudo systemctl enable "$service"
     sudo systemctl restart "$service"
 done
+if sudo grep -Eq '^ENABLE=1$' /etc/pikvm/netboot.conf; then
+    sudo systemctl enable kvm-netboot kvm-boot-http
+    sudo systemctl restart kvm-netboot kvm-boot-http
+else
+    sudo systemctl disable --now kvm-netboot kvm-boot-http 2>/dev/null || true
+fi
 sudo systemctl enable caddy
 sudo systemctl restart caddy
 

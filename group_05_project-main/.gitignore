@@ -1,5 +1,7 @@
 build/
+build-*/
 __pycache__/
+*.pyc
 uploads/
 web/hid_mappings.csv
 data/

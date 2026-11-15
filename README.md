@@ -1,6 +1,6 @@
-# IE421FA26 — Integration baseline
+# IE421FA26 — Secure controls and network boot integration
 
-This branch combines the drafted project plans, authentication and audit logging, GPIO controls, secure installation, and bounded streaming uploads. It establishes the secure-control baseline while preserving the existing KVM interface and API contracts. The remaining semester features are still described in the plans; this is not a claim that the full MVP is complete.
+This branch combines authentication, GPIO controls, bounded streaming uploads, the PXE catalog, and a separate boot-network asset listener. It preserves the browser KVM interface. Hardware boot and the remaining semester features still need validation and implementation.
 
 Application code lives in [`group_05_project-main/`](group_05_project-main/). The inherited previous-semester README remains deleted; this file describes the combined implementation.
 
@@ -13,6 +13,7 @@ Application code lives in [`group_05_project-main/`](group_05_project-main/). Th
 | `feature/3-gpio-bios-control` | `3296cfb` | GPIO power/reset, LED power-state sensing and confirmed CMOS clear. Included through the hardening branch's history. |
 | `codex/security-gpio-install-hardening` | `94fd823` | Credential provisioning, Caddy/MediaMTX protection, loopback defaults and GPIO release handling. |
 | `fix/streaming-uploads` | `13b3b55` | Multipart upload workers, bounded buffers, interruption/crash cleanup, responsiveness tests and Linux CI. |
+| `codex/boot-asset-server` | `332e3e8` | Netboot catalog, iPXE script entries, subnet checks, and a separate static firmware listener. |
 
 The integration branch preserves these histories with merges. The source branches are unchanged.
 
@@ -23,6 +24,7 @@ The integration branch preserves these histories with merges. The source branche
 - The Makefile builds all auth, audit, GPIO and upload modules together, links Argon2, and retains consistent 64 KiB I/O chunks and 256 KiB network receive limits.
 - The browser keeps multipart `POST /api/upload`, same-origin authenticated WHEP and `wss://` control sockets under HTTPS. USB media remains separate from the planned netboot catalog.
 - CI builds the full Linux server, runs upload and real-session integration tests, and checks production routes with mocked GPIO. It also parses shell scripts and browser JavaScript.
+- Catalog changes run through the authenticated loopback server. Firmware retrieves only menu and image bytes from the boot-IP listener on port 8001. The catalog's upload chunks stay below the secure server's 256 KiB receive limit.
 
 ## Plan alignment
 
@@ -34,7 +36,8 @@ The [semester MVP cut line](plans/SEMESTER-MVP.md), [API catalog](plans/API-CATA
 | M2: GPIO power/reset/state and CMOS interlock | Implemented with configuration and mock-route checks; electrical and Pi validation remain. |
 | Upload reliability | Background disk workers, bounded queues, atomic publication, crash recovery and regression tests. |
 | Existing browser KVM | Video/HID interface retained; hardware behavior remains to be checked. |
-| M3–M8 and dashboard expansion | Netboot/persistent storage, redesigned GUI, BMC, agent workflows and fault evaluation remain planned work. |
+| M3: PXE/iPXE catalog | Integrated in the authenticated server with a separate boot asset listener; real DHCP/BIOS/UEFI boot remains to be verified. |
+| M4–M8 and dashboard expansion | Alpine/NFS deployment, redesigned GUI, BMC, agent workflows and fault evaluation remain separate work. |
 
 ## Build and test
 
@@ -42,10 +45,10 @@ On Ubuntu/Debian, from the repository root:
 
 ```bash
 sudo apt-get update
-sudo apt-get install build-essential libargon2-dev python3 procps
+sudo apt-get install build-essential libargon2-dev python3 procps curl
 cd group_05_project-main
 make -j2
-make test-upload test-integration test-system STRESS_MIB=2048
+make test STRESS_MIB=2048
 ```
 
 The upload suite covers multipart framing, checksums, bounded memory, concurrent uploads, disk errors, cancellation, crash recovery and responsiveness during simulated slow storage. The 2 GiB test needs at least 2 GiB of free temporary storage.
@@ -63,6 +66,8 @@ KVM_HOST=kvm.lab ./install.sh
 ```
 
 Use your chosen hostname, configure its name resolution, and trust Caddy's root certificate on client devices. The installer provisions a new admin password; no usable default account is shipped. Open `https://kvm.lab/login.html` using the configured hostname. The backend remains on loopback behind Caddy.
+
+For PXE, edit `/etc/pikvm/netboot.conf` on the Pi: select the isolated boot NIC, its address, the matching DHCP range, and `NETBOOT_HTTP_HOST=BOOT_IP:8001`; then set `ENABLE=1` and rerun the installer. The installer enables `kvm-netboot` and `kvm-boot-http` only when netboot is enabled. The boot listener exposes no management APIs. Keep the boot NIC off the management/default-route network. The Alpine rescue bundle is still a separate branch and is not deployed by this installer.
 
 Detailed upload behavior, limits, API usage and measured responsiveness are in [UPLOADS.md](group_05_project-main/docs/UPLOADS.md).
 

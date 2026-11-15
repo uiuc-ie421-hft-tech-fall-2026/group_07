@@ -25,7 +25,8 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/upload_storage.cpp \
 			$(SRC_DIR)/auth.cpp \
 			$(SRC_DIR)/audit.cpp \
-			$(SRC_DIR)/gpio.cpp
+			$(SRC_DIR)/gpio.cpp \
+			$(SRC_DIR)/netboot.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c
@@ -35,7 +36,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test-upload test-integration test-system
+.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -93,6 +94,27 @@ test-integration: $(INTEGRATION_TEST_BIN)
 # Exercise the actual Linux server with temporary state and mocked GPIO only.
 test-system: $(BUILD_DIR)/$(TARGET_BIN)
 	$(PYTHON) tests/system/test_server.py --server $(BUILD_DIR)/$(TARGET_BIN)
+
+# Exercise netboot APIs against the full authenticated server with the same
+# hardware wrappers used by the standalone netboot branch.
+$(BUILD_DIR)/tests/hardware_shim.o: tests/hardware_shim.c
+	@mkdir -p $(dir $@)
+	$(CC) -Wall -Wextra -O2 -c $< -o $@
+
+$(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
+	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=system,--wrap=ioctl,--wrap=usleep
+
+test-netboot: $(BUILD_DIR)/kvm-web-test
+	KVM_TEST_BINARY=$(abspath $(BUILD_DIR)/kvm-web-test) PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
+
+NODE ?= node
+test-frontend:
+	"$(NODE)" --test tests/frontend/*.test.cjs
+
+test-scripts:
+	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
+
+test: test-upload test-integration test-system test-netboot test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

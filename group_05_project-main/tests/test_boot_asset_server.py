@@ -1,0 +1,76 @@
+"""Isolated firmware HTTP surface; no Pi hardware or privileges required."""
+import importlib.util
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/boot_asset_server.py"
+spec = importlib.util.spec_from_file_location("boot_asset_server", SCRIPT)
+assets = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(assets)
+
+
+class BootAssetServerTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="boot-http-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.images = self.root / "images"
+        self.images.mkdir()
+        (self.images / "disk.img").write_bytes(b"0123456789")
+        self.menu = self.root / "menu.ipxe"
+        self.menu.write_text("#!ipxe\nshell\n")
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), assets.make_handler(self.images, self.menu))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.thread.join, 3)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+
+    def request(self, path, method="GET", headers=None):
+        request = urllib.request.Request(self.base + path, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.status, response.headers, response.read()
+        except urllib.error.HTTPError as response:
+            return response.code, response.headers, response.read()
+
+    def test_serves_only_menu_and_regular_images_with_ranges(self):
+        status, headers, body = self.request("/boot/menu.ipxe")
+        self.assertEqual((status, body), (200, b"#!ipxe\nshell\n"))
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        status, headers, body = self.request("/boot-images/disk.img", headers={"Range": "bytes=2-5"})
+        self.assertEqual((status, body), (206, b"2345"))
+        self.assertEqual(headers["Content-Range"], "bytes 2-5/10")
+        self.assertEqual(self.request("/boot-images/disk.img", "HEAD")[2], b"")
+        self.assertEqual(self.request("/boot-images/disk.img", headers={"Range": "bytes=-3"})[2], b"789")
+        status, headers, _ = self.request("/boot-images/disk.img", headers={"Range": "bytes=99-"})
+        self.assertEqual((status, headers["Content-Range"]), (416, "bytes */10"))
+
+        for path in ("/api/boot-images", "/api/power", "/", "/boot-images/../menu.ipxe",
+                     "/boot-images/%2e%2e%2fdisk.img", "/boot/menu.ipxe?token=x"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path)[0], 404)
+        (self.images / "link.img").symlink_to(self.menu)
+        self.assertEqual(self.request("/boot-images/link.img")[0], 404)
+
+    def test_config_requires_boot_address_and_disabled_mode(self):
+        config = self.root / "netboot.conf"
+        config.write_text("ENABLE=0\n")
+        self.assertIsNone(assets.load_config(config))
+        config.write_text(f"ENABLE=1\nADDR=127.0.0.1/8\nNETBOOT_HTTP_HOST=127.0.0.1:8001\n"
+                          f"NETBOOT_IMAGE_ROOT={self.images}\nNETBOOT_MENU_PATH={self.menu}\n")
+        self.assertEqual(assets.load_config(config)[:2], ("127.0.0.1", 8001))
+        config.write_text(config.read_text().replace("127.0.0.1:8001", "127.0.0.2:8001"))
+        with self.assertRaises(ValueError):
+            assets.load_config(config)
+
+
+if __name__ == "__main__":
+    unittest.main()

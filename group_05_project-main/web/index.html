@@ -150,6 +150,116 @@
           </ul>
         </section>
 
+        <!-- Network Boot image catalog (separate from USB virtual media) -->
+        <section class="panel-section" id="network-boot-section">
+          <div class="section-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="5" cy="12" r="3"/>
+              <circle cx="19" cy="5" r="3"/>
+              <circle cx="19" cy="19" r="3"/>
+              <path d="m7.7 10.7 8.6-4.4M7.7 13.3l8.6 4.4"/>
+            </svg>
+            <h3>Network Boot (PXE/iPXE)</h3>
+          </div>
+          <p class="boot-intro">Choose a disk image for the next PXE/iPXE boot. This catalog is separate from USB Virtual Media.</p>
+
+          <div class="boot-state-card">
+            <div class="info-row boot-info-row">
+              <span class="boot-state-label">Netboot configuration</span>
+              <span id="netboot-service-status" class="status-badge">Loading…</span>
+            </div>
+            <p id="netboot-service-details" class="boot-service-details">Checking network boot status…</p>
+            <div class="boot-current-row">
+              <span class="boot-state-label">Next PXE boot</span>
+              <span id="boot-current-image" class="boot-current-image">Loading…</span>
+            </div>
+            <button id="refresh-boot-images" class="btn-text boot-refresh-btn" type="button">Refresh status and catalog</button>
+          </div>
+
+          <div class="boot-source-list">
+            <form id="boot-upload-form" class="boot-source-form">
+              <h4>Upload disk image</h4>
+              <p>Upload an image from this computer into the network boot catalog.</p>
+              <label class="boot-field" for="boot-upload-file">
+                <span>Disk image file</span>
+                <input id="boot-upload-file" name="file" type="file" accept=".iso,.img,.raw,.bin" required />
+              </label>
+              <label class="boot-field" for="boot-upload-name">
+                <span>Catalog name <small>(optional)</small></span>
+                <input id="boot-upload-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Use the file name" />
+              </label>
+              <button class="btn btn-primary" type="submit">Upload to catalog</button>
+            </form>
+
+            <form id="boot-url-form" class="boot-source-form">
+              <h4>Online HTTP(S) image</h4>
+              <p>Import a disk image available from an HTTP or HTTPS URL.</p>
+              <label class="boot-field" for="boot-url">
+                <span>Image URL</span>
+                <input id="boot-url" name="url" class="text-input" type="url" inputmode="url" placeholder="https://example.com/disk.img" required />
+              </label>
+              <label class="boot-field" for="boot-url-name">
+                <span>Catalog name <small>(optional)</small></span>
+                <input id="boot-url-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Name this image" />
+              </label>
+              <button class="btn btn-secondary" type="submit">Import URL</button>
+            </form>
+
+            <form id="boot-iscsi-form" class="boot-source-form">
+              <h4>LAN iSCSI target</h4>
+              <p>Register an iPXE iSCSI target URI for SAN boot, such as <code>iscsi:192.168.1.20::::iqn.2026-01.example:disk</code>.</p>
+              <label class="boot-field" for="boot-iscsi-target">
+                <span>iPXE iSCSI target URI</span>
+                <input id="boot-iscsi-target" name="target" class="text-input" type="text" inputmode="url" placeholder="iscsi:host::::iqn.name:target" required />
+              </label>
+              <label class="boot-field" for="boot-iscsi-name">
+                <span>Catalog name <small>(optional)</small></span>
+                <input id="boot-iscsi-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Name this target" />
+              </label>
+              <button class="btn btn-secondary" type="submit">Add iSCSI target</button>
+            </form>
+
+            <form id="boot-ipxe-form" class="boot-source-form">
+              <h4>iPXE rescue script</h4>
+              <p>Chain a reviewed boot script served on the isolated boot network. The server does not verify that the script is reachable.</p>
+              <label class="boot-field" for="boot-ipxe-url">
+                <span>Script URL</span>
+                <input id="boot-ipxe-url" name="url" class="text-input" type="url" placeholder="http://192.168.66.1/rescue/alpine/boot.ipxe" required />
+              </label>
+              <label class="boot-field" for="boot-ipxe-name">
+                <span>Catalog name</span>
+                <input id="boot-ipxe-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Alpine rescue" required />
+              </label>
+              <button class="btn btn-secondary" type="submit">Add boot script</button>
+            </form>
+
+            <form id="boot-local-form" class="boot-source-form">
+              <h4>Image already on the Pi</h4>
+              <p>Choose an unregistered file directly inside the configured network boot image directory.</p>
+              <label class="boot-field" for="boot-local-filename">
+                <span>Available files on the Pi</span>
+                <select id="boot-local-filename" name="filename" class="select-input" required>
+                  <option value="">Loading files…</option>
+                </select>
+              </label>
+              <label class="boot-field" for="boot-local-name">
+                <span>Catalog name <small>(optional)</small></span>
+                <input id="boot-local-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Use the file name" />
+              </label>
+              <button class="btn btn-secondary" type="submit">Register local image</button>
+            </form>
+          </div>
+
+          <div id="boot-source-status" class="status-message" role="status" aria-live="polite"></div>
+
+          <div class="section-header-row boot-catalog-header">
+            <span class="section-subtitle">Network Boot Catalog</span>
+          </div>
+          <ul id="boot-image-list" class="media-list boot-image-list" aria-live="polite">
+            <li class="media-item loading">Loading network boot catalog…</li>
+          </ul>
+        </section>
+
         <!-- Network Drive Section -->
         <section class="panel-section">
           <div class="section-title">

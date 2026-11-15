@@ -2,6 +2,8 @@
 
 **Rule:** Browsers never talk to sidecars directly. All `/api/*` and control WebSockets terminate on **kvm-web** after Caddy TLS (except static files and WHEP, which still require auth).
 
+Firmware on the isolated boot network has a separate read-only HTTP listener at `BOOT_IP:8001`. It serves only `/boot/menu.ipxe` and `/boot-images/<filename>`; it has no `/api/*`, WebSocket, login, or dashboard route. Management browsers use Caddy and the loopback `kvm-web` listener for catalog control. The boot listener is implemented by `kvm-boot-http.service`, not a catalog API sidecar.
+
 ```
 Engineer browser ──TLS──► Caddy :443
                             │
@@ -32,7 +34,7 @@ Engineer browser ──TLS──► Caddy :443
 | TLS | **Caddy only** — not mongoose TLS |
 | Authz | **kvm-web** validates session (and `forward_auth` for WHEP/static gated paths) |
 | BMC | **kvm-bmc** sidecar; kvm-web proxies |
-| Boot catalog HTTP blobs | nginx **or** Caddy `file_server` for `/boot-images/` **static files only**; **control APIs** stay on kvm-web (`/api/boot-images`, `/api/boot/*`). Prefer Caddy file_server to avoid a third daemon. |
+| Boot catalog HTTP blobs | Dedicated `kvm-boot-http` static listener on the isolated boot address. Only menu and image bytes are public there; control APIs stay on authenticated `kvm-web`. |
 | Catalog “FastAPI on :8001” | **Rejected for MVP.** Implement catalog in kvm-web **or** a localhost sidecar **only if** kvm-web proxies it under `/api/boot-images/*` with auth. No direct Caddy→:8001. |
 | HID WS | **`/control`** (unchanged from prototype) |
 | Agent snapshots | ffmpeg tee → `/run/kvm/last_frame.jpg` (see API catalog) |

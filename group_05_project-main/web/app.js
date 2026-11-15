@@ -36,6 +36,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   const uploadStatus = document.getElementById("uploadStatus");
   const fileList = document.getElementById("fileList");
   const ejectBtn = document.getElementById("eject-btn");
+
+  // --- Network Boot Elements (separate from USB virtual media) ---
+  const bootImageList = document.getElementById("boot-image-list");
+  const bootSourceStatus = document.getElementById("boot-source-status");
+  const bootRefreshBtn = document.getElementById("refresh-boot-images");
+  const bootCurrentImage = document.getElementById("boot-current-image");
+  const netbootServiceStatus = document.getElementById("netboot-service-status");
+  const netbootServiceDetails = document.getElementById("netboot-service-details");
+  const bootUploadForm = document.getElementById("boot-upload-form");
+  const bootUrlForm = document.getElementById("boot-url-form");
+  const bootIscsiForm = document.getElementById("boot-iscsi-form");
+  const bootIpxeForm = document.getElementById("boot-ipxe-form");
+  const bootLocalForm = document.getElementById("boot-local-form");
+  const bootLocalFileSelect = document.getElementById("boot-local-filename");
    
   // --- System Elements ---
   const powerBtn = document.getElementById("power-btn");
@@ -453,6 +467,484 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // ==========================================
+  // 4A. NETWORK BOOT Catalog and Selection
+  // ==========================================
+
+  let bootImages = [];
+  let bootCatalogError = "";
+  let selectedBootImageId = null;
+  let bootMessageTimer = null;
+  let configuredImageRoot = "";
+
+  async function requestBootJson(url, options = {}) {
+    const response = await fetch(url, options);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (e) {
+      // Some error responses do not contain JSON.
+    }
+    if (!response.ok) {
+      const apiMessage = data && typeof data === "object"
+        ? (data.message || data.detail || data.error)
+        : null;
+      const message = typeof apiMessage === "string" ? apiMessage : `Request failed (${response.status})`;
+      throw new Error(message);
+    }
+    return data;
+  }
+
+  function setBootSourceStatus(message, type = "") {
+    if (!bootSourceStatus) return;
+    if (bootMessageTimer) {
+      clearTimeout(bootMessageTimer);
+      bootMessageTimer = null;
+    }
+    bootSourceStatus.textContent = message;
+    bootSourceStatus.className = `status-message${type ? ` ${type}` : ""}`;
+    if (type === "success") {
+      bootMessageTimer = setTimeout(() => {
+        bootSourceStatus.textContent = "";
+        bootSourceStatus.className = "status-message";
+        bootMessageTimer = null;
+      }, 5000);
+    }
+  }
+
+  function sourceLabel(source) {
+    const labels = { upload: "Uploaded", url: "HTTP(S)", local: "Pi storage", iscsi: "iSCSI", ipxe: "iPXE script" };
+    return Object.prototype.hasOwnProperty.call(labels, source)
+      ? labels[source]
+      : (source ? String(source) : "Unknown source");
+  }
+
+  function formatImageSize(size) {
+    if (typeof size === "string" && size.trim()) return size;
+    const bytes = Number(size);
+    if (!Number.isFinite(bytes) || bytes < 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let value = bytes / 1024;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit += 1;
+    }
+    return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+  }
+
+  function imageIsAvailable(image) {
+    const availability = typeof image?.availability === "string" ? image.availability.toLowerCase() : "";
+    return image?.available !== false && availability !== "missing" && availability !== "unavailable";
+  }
+
+  function renderLocalFiles(files) {
+    if (!bootLocalFileSelect) return;
+    const validFiles = files.filter((file) => file && typeof file.filename === "string" && file.filename);
+    bootLocalFileSelect.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = validFiles.length ? "Select a file on the Pi…" : "No unregistered files found";
+    placeholder.disabled = validFiles.length > 0;
+    placeholder.selected = true;
+    bootLocalFileSelect.appendChild(placeholder);
+    for (const file of validFiles) {
+      const option = document.createElement("option");
+      option.value = file.filename;
+      const size = formatImageSize(file.size);
+      option.textContent = size ? `${file.filename} · ${size}` : file.filename;
+      bootLocalFileSelect.appendChild(option);
+    }
+    if (bootLocalFileSelect.options.length === 1) {
+      placeholder.disabled = true;
+    }
+  }
+
+  function renderBootImages() {
+    if (!bootImageList) return;
+    bootImageList.replaceChildren();
+    if (bootCatalogError) {
+      const errorItem = document.createElement("li");
+      errorItem.className = "media-item loading boot-image-error";
+      errorItem.textContent = bootCatalogError;
+      bootImageList.appendChild(errorItem);
+      return;
+    }
+    if (!bootImages.length) {
+      const empty = document.createElement("li");
+      empty.className = "media-item loading";
+      empty.textContent = "No network boot images in the catalog yet";
+      bootImageList.appendChild(empty);
+      return;
+    }
+
+    for (const image of bootImages) {
+      const item = document.createElement("li");
+      item.className = "media-item boot-image-item";
+      const selected = image.id !== undefined && image.id !== null && String(image.id) === String(selectedBootImageId);
+      if (selected) item.classList.add("boot-image-selected");
+
+      const info = document.createElement("div");
+      info.className = "boot-image-info";
+      const name = document.createElement("span");
+      name.className = "media-item-name";
+      name.textContent = image.name || image.filename || "Unnamed image";
+      info.appendChild(name);
+
+      const metadata = document.createElement("span");
+      metadata.className = "boot-image-metadata";
+      const details = [sourceLabel(image.source)];
+      const sizeText = image.source === "ipxe" ? "" : formatImageSize(image.size);
+      if (sizeText) details.push(sizeText);
+      if (image.filename && image.filename !== image.name) details.push(image.filename);
+      if (image.availability === "unverified") details.push("Reachability unverified");
+      metadata.textContent = details.join(" · ");
+      info.appendChild(metadata);
+
+      if (!imageIsAvailable(image)) {
+        const availability = document.createElement("span");
+        availability.className = "boot-image-unavailable";
+        availability.textContent = typeof image.availability === "string" ? image.availability : "Unavailable";
+        info.appendChild(availability);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "media-item-actions boot-image-actions";
+      const selectButton = document.createElement("button");
+      selectButton.className = selected ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
+      selectButton.type = "button";
+      selectButton.textContent = selected ? "Selected" : "Use for PXE";
+      selectButton.disabled = selected || image.id === undefined || image.id === null || !imageIsAvailable(image);
+      selectButton.setAttribute("aria-label", `Use ${image.name || image.filename || "image"} for PXE boot`);
+      selectButton.addEventListener("click", () => selectBootImage(image.id, selectButton));
+      actions.appendChild(selectButton);
+
+      item.append(info, actions);
+      bootImageList.appendChild(item);
+    }
+  }
+
+  async function loadBootCatalog() {
+    if (!bootImageList) return;
+    try {
+      const data = await requestBootJson("/api/boot-images");
+      bootCatalogError = "";
+      bootImages = Array.isArray(data?.images) ? data.images : [];
+      renderLocalFiles(Array.isArray(data?.localFiles) ? data.localFiles : []);
+      renderBootImages();
+    } catch (error) {
+      bootImages = [];
+      renderLocalFiles([]);
+      bootCatalogError = `Could not load network boot catalog: ${error.message}`;
+      renderBootImages();
+      console.error("Could not load network boot catalog:", error);
+    }
+  }
+
+  function renderCurrentBootImage(image) {
+    if (!bootCurrentImage) return;
+    if (!image) {
+      selectedBootImageId = null;
+      bootCurrentImage.textContent = "No image selected";
+    } else {
+      selectedBootImageId = image.id ?? null;
+      const label = image.name || image.filename || "Image selected";
+      bootCurrentImage.textContent = image.source ? `${label} · ${sourceLabel(image.source)}` : label;
+    }
+    renderBootImages();
+  }
+
+  async function loadCurrentBootImage() {
+    try {
+      const data = await requestBootJson("/api/boot/current");
+      renderCurrentBootImage(data?.image || null);
+    } catch (error) {
+      if (bootCurrentImage) bootCurrentImage.textContent = `Could not load selection: ${error.message}`;
+      console.error("Could not load current network boot image:", error);
+    }
+  }
+
+  async function loadNetbootStatus() {
+    if (!netbootServiceStatus || !netbootServiceDetails) return;
+    netbootServiceStatus.textContent = "Checking…";
+    netbootServiceStatus.classList.remove("connected");
+    try {
+      const data = await requestBootJson("/api/netboot");
+      const enabled = data?.enabled === true;
+      netbootServiceStatus.textContent = enabled ? "Configured" : "Disabled";
+      netbootServiceStatus.classList.toggle("connected", enabled);
+      configuredImageRoot = typeof data?.imageRoot === "string" ? data.imageRoot : "";
+      const details = [];
+      if (data?.host) details.push(`Host: ${data.host}`);
+      if (data?.imageCount !== undefined && data?.imageCount !== null) details.push(`Images: ${data.imageCount}`);
+      if (data?.menuUrl) details.push(`iPXE menu: ${data.menuUrl}`);
+      if (configuredImageRoot) details.push(`Pi image directory: ${configuredImageRoot}`);
+      if (enabled) details.unshift("Check kvm-netboot service for live DHCP/TFTP status");
+      netbootServiceDetails.textContent = details.join(" · ") || "Network boot is disabled.";
+    } catch (error) {
+      netbootServiceStatus.textContent = "Unavailable";
+      netbootServiceDetails.textContent = `Could not load service status: ${error.message}`;
+      console.error("Could not load netboot service status:", error);
+    }
+  }
+
+  async function refreshBootData() {
+    await Promise.allSettled([loadBootCatalog(), loadCurrentBootImage(), loadNetbootStatus()]);
+  }
+
+  async function selectBootImage(id, button) {
+    if (id === undefined || id === null || id === "") return;
+    if (button) button.disabled = true;
+    setBootSourceStatus("Setting the image for the next PXE boot…");
+    try {
+      const data = await requestBootJson("/api/boot/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      renderCurrentBootImage(data?.current || null);
+      setBootSourceStatus("Network boot image selected.", "success");
+      await Promise.allSettled([loadBootCatalog(), loadNetbootStatus()]);
+    } catch (error) {
+      setBootSourceStatus(`Could not select image: ${error.message}`, "error");
+      console.error("Could not select network boot image:", error);
+    } finally {
+      if (button) button.disabled = false;
+      renderBootImages();
+    }
+  }
+
+  function formValue(form, name) {
+    const field = form?.elements.namedItem(name);
+    return field && typeof field.value === "string" ? field.value.trim() : "";
+  }
+
+  function formButton(form) {
+    return form?.querySelector('button[type="submit"]') || null;
+  }
+
+  async function uploadBootImageInChunks(file, name) {
+    if (file.size <= 0) throw new Error("The selected file is empty.");
+
+    const start = await requestBootJson("/api/boot-images/upload/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: file.name, name: name || file.name, size: file.size }),
+    });
+    const uploadId = typeof start?.uploadId === "string" ? start.uploadId : "";
+    const requestedChunkSize = Number(start?.chunkSize);
+    if (!uploadId || !Number.isSafeInteger(requestedChunkSize) || requestedChunkSize < 1) {
+      throw new Error("The server returned an invalid upload session.");
+    }
+    const chunkSize = Math.min(requestedChunkSize, 1024 * 1024);
+    let offset = 0;
+
+    while (offset < file.size) {
+      const end = Math.min(offset + chunkSize, file.size);
+      const chunk = file.slice(offset, end);
+      const query = new URLSearchParams({ uploadId, offset: String(offset) });
+      const received = await requestBootJson(`/api/boot-images/upload/chunk?${query.toString()}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: chunk,
+      });
+      const nextOffset = Number(received?.received);
+      if (!Number.isSafeInteger(nextOffset) || nextOffset !== end) {
+        throw new Error("The server did not confirm the complete image chunk.");
+      }
+      offset = nextOffset;
+      const percent = Math.floor((offset / file.size) * 100);
+      setBootSourceStatus(`Uploading disk image… ${percent}% (${formatImageSize(offset)} of ${formatImageSize(file.size)})`);
+    }
+
+    if (offset !== file.size) throw new Error("The uploaded image size did not match the selected file.");
+    return requestBootJson("/api/boot-images/upload/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uploadId }),
+    });
+  }
+
+  async function importBootImage(form, payload) {
+    const button = formButton(form);
+    if (button) button.disabled = true;
+    setBootSourceStatus("Adding image to the network boot catalog…");
+    try {
+      const data = await requestBootJson("/api/boot-images/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const imageName = data?.image?.name || payload.name || "Image";
+      setBootSourceStatus(`${imageName} added to the catalog.`, "success");
+      form.reset();
+      await Promise.allSettled([loadBootCatalog(), loadNetbootStatus()]);
+    } catch (error) {
+      setBootSourceStatus(`Could not add image: ${error.message}`, "error");
+      console.error("Could not import network boot image:", error);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function waitForUrlImport(job) {
+    if (!job || job.id === undefined || job.id === null || job.id === "") {
+      throw new Error("The server did not return an import job ID.");
+    }
+    const jobId = encodeURIComponent(String(job.id));
+    let currentJob = job;
+    while (true) {
+      const state = typeof currentJob.status === "string" ? currentJob.status.toLowerCase() : "";
+      if (state === "completed") {
+        if (!currentJob.image) throw new Error("The download completed without an image record.");
+        return currentJob.image;
+      }
+      if (state === "failed") {
+        throw new Error(typeof currentJob.error === "string" ? currentJob.error : "The server could not download this image.");
+      }
+      if (state !== "downloading") {
+        throw new Error(`The server returned an unexpected import status${state ? `: ${state}` : ""}.`);
+      }
+
+      const received = Number(currentJob.received);
+      const progress = Number.isFinite(received) && received >= 0
+        ? `${formatImageSize(received)} received`
+        : "download in progress";
+      setBootSourceStatus(`Downloading online image… ${progress}`);
+
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const result = await requestBootJson(`/api/boot-images/import/${jobId}`);
+      if (!result?.job) throw new Error("The server returned no import job status.");
+      currentJob = result.job;
+    }
+  }
+
+  async function importBootUrlImage(form, payload) {
+    const button = formButton(form);
+    if (button) button.disabled = true;
+    setBootSourceStatus("Starting online image download…");
+    try {
+      const result = await requestBootJson("/api/boot-images/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      let image = result?.image || null;
+      if (!image && result?.job) image = await waitForUrlImport(result.job);
+      if (!image) throw new Error("The server did not return an imported image.");
+
+      setBootSourceStatus(`${image.name || payload.name || "Online image"} added to the catalog.`, "success");
+      form.reset();
+      await Promise.allSettled([loadBootCatalog(), loadNetbootStatus()]);
+    } catch (error) {
+      setBootSourceStatus(`Could not import URL: ${error.message}`, "error");
+      console.error("Could not import online network boot image:", error);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  if (bootUploadForm) {
+    bootUploadForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const fileInput = document.getElementById("boot-upload-file");
+      const name = formValue(bootUploadForm, "name");
+      const file = fileInput?.files?.[0];
+      if (!file) {
+        setBootSourceStatus("Choose a disk image file to upload.", "error");
+        return;
+      }
+      const button = formButton(bootUploadForm);
+      if (button) button.disabled = true;
+      setBootSourceStatus("Preparing image upload…");
+      try {
+        const data = await uploadBootImageInChunks(file, name);
+        setBootSourceStatus(`${data?.image?.name || name || file.name} uploaded to the catalog.`, "success");
+        bootUploadForm.reset();
+        await Promise.allSettled([loadBootCatalog(), loadNetbootStatus()]);
+      } catch (error) {
+        setBootSourceStatus(`Could not upload image: ${error.message}`, "error");
+        console.error("Could not upload network boot image:", error);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+  }
+
+  if (bootUrlForm) {
+    bootUrlForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const rawUrl = formValue(bootUrlForm, "url");
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(rawUrl);
+      } catch (error) {
+        setBootSourceStatus("Enter a valid HTTP or HTTPS image URL.", "error");
+        return;
+      }
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        setBootSourceStatus("Image URL must use HTTP or HTTPS.", "error");
+        return;
+      }
+      let suggestedName = parsedUrl.pathname.split("/").filter(Boolean).pop() || parsedUrl.hostname;
+      try { suggestedName = decodeURIComponent(suggestedName); } catch (error) { /* Keep encoded name. */ }
+      importBootUrlImage(bootUrlForm, {
+        source: "url",
+        name: formValue(bootUrlForm, "name") || suggestedName,
+        url: parsedUrl.href,
+      });
+    });
+  }
+
+  if (bootIscsiForm) {
+    bootIscsiForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const target = formValue(bootIscsiForm, "target");
+      if (!/^iscsi:/i.test(target)) {
+        setBootSourceStatus("Enter an iPXE iSCSI target URI beginning with iscsi:.", "error");
+        return;
+      }
+      importBootImage(bootIscsiForm, {
+        source: "iscsi",
+        name: formValue(bootIscsiForm, "name") || target,
+        target,
+      });
+    });
+  }
+
+  if (bootIpxeForm) {
+    bootIpxeForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const url = formValue(bootIpxeForm, "url");
+      const name = formValue(bootIpxeForm, "name");
+      if (!/^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*[A-Za-z0-9_-]\.ipxe$/.test(url)) {
+        setBootSourceStatus("Enter a plain HTTP(S) .ipxe URL without credentials, queries, or command characters.", "error");
+        return;
+      }
+      if (!name) {
+        setBootSourceStatus("Name the boot script.", "error");
+        return;
+      }
+      importBootImage(bootIpxeForm, { source: "ipxe", name, url });
+    });
+  }
+
+  if (bootLocalForm) {
+    bootLocalForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const filename = formValue(bootLocalForm, "filename");
+      if (!filename || filename === "." || filename === ".." || /[\\/]/.test(filename)) {
+        setBootSourceStatus("Select a file from the Pi storage list.", "error");
+        return;
+      }
+      const name = formValue(bootLocalForm, "name") || filename;
+      importBootImage(bootLocalForm, { source: "local", name, filename });
+    });
+  }
+
+  if (bootRefreshBtn) bootRefreshBtn.addEventListener("click", refreshBootData);
+
+  // ==========================================
   // 5. HID / WEBSOCKET Logic (RESTORED OLD LOGIC)
   // ==========================================
   const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
@@ -804,4 +1296,5 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Initial loads
   loadFiles();
   refreshDrives();
+  refreshBootData();
 });

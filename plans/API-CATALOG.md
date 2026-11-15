@@ -126,7 +126,7 @@ Agent tool `mount_media` → `/api/mount_file` / upload flows.
 | GET | `/api/netboot` | — → `{enabled, iface, boot_iface, mode_summary}` |
 | PATCH | `/api/netboot` | `{enabled?: bool}` | Replaces old split `status`/`enable` |
 | GET | `/api/boot-images` | Netboot/PXE catalog (not USB uploads) |
-| POST | `/api/boot-images/import` | |
+| POST | `/api/boot-images/import` | `{source:"local"|"url"|"iscsi"|"ipxe", name, filename?|url?|target?}`. `ipxe` registers a plain HTTP(S) `.ipxe` URL and chains it at boot; reachability is unverified. |
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |

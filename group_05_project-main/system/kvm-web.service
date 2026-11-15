@@ -28,6 +28,7 @@ Environment=KVM_SESSION_DIR=/var/lib/kvm/sessions
 Environment=KVM_AUDIT_PATH=/var/lib/kvm/audit/actions.jsonl
 Environment=KVM_AUTH_DISABLED=0
 Environment=KVM_COOKIE_SECURE=1
+EnvironmentFile=-/etc/pikvm/netboot.conf
 UMask=0077
 
 [Install]

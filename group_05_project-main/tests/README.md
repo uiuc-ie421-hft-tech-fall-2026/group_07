@@ -1,0 +1,80 @@
+# Regression tests
+
+Run from `group_05_project-main` on Linux:
+
+```sh
+make test
+```
+
+Requires a C/C++17 toolchain, Make, Bash, Python 3.10+, curl, and Node.js 18+.
+There are no pip or npm dependencies. The suite builds both applications from
+source, uses temporary files and loopback HTTP servers, and needs no root access
+or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
+
+| Target | Coverage |
+| --- | --- |
+| `make test-upload` | Bounded streaming USB upload behavior and recovery. |
+| `make test-integration` | Real sessions and audit records around uploads. |
+| `make test-system` | Authenticated production routes with mocked Pi hardware, including netboot access control. |
+| `make test-netboot` | Netboot catalog, iPXE script entries, DHCP setup, and the isolated boot asset listener. |
+| `make test-frontend` | Real app.js with browser doubles: WHEP/HID, media, boot catalog and controls. |
+| `make test-scripts` | Bash syntax validation for installation and device scripts. |
+
+The API fixture starts `build/kvm-web-test`, which links the production server
+objects with test-only hardware wrappers. The wrappers deny device opens and
+ioctls, record `system()` commands without executing them, and remove hardware
+delays. Tests inspect the recorded commands, including injected failure paths.
+The production binaries contain none of these wrappers. `KVM_TEST_BINARY` can
+select a separately built **hardware-isolated test binary**; do not point it at
+a production server on a machine with attached hardware.
+
+Netboot setup tests execute the real script with temporary `NETBOOT_CONFIG_FILE`
+and `NETBOOT_RUN_DIR` paths and fake `ip`/`dnsmasq` executables. The normal defaults
+remain `/etc/pikvm/netboot.conf` and `/run/kvm-netboot`.
+
+To run a single netboot Python test after building `build/kvm-web-test`:
+
+```sh
+KVM_TEST_BINARY="$PWD/build/kvm-web-test" PYTHONPATH=tests python3 -m unittest test_netboot_api.NetbootApiTest.test_ipxe_rescue_script_is_chained_and_survives_catalog_reload -v
+```
+
+To select another compiler, use a separate build directory:
+
+```sh
+make test BUILD_DIR=build-clang CC=clang CXX=clang++
+```
+
+## Automatic checks
+
+The repository's `.github/workflows/tests.yml` runs the full suite on every push
+and pull request, using separate GCC and Clang jobs on Ubuntu with Node 22.
+There are no path filters or skipped test categories. GitHub runs checks when a
+commit is pushed; purely local commits are covered by the optional hook below.
+After the workflow is merged to the default branch, it applies to future branches
+that include it. Repository administrators can make both compiler jobs required
+in branch protection.
+
+Enable the local pre-commit hook from the repository root:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook exports the **staged index** to a temporary snapshot and runs `make test`
+there. It does not stash or change working files, and it deletes its snapshot
+when finished. On Git for Windows it uses WSL `Ubuntu-22.04`; set
+`KVM_TEST_WSL_DISTRO` to select another installed distribution. It uses Linux
+`node` when available, with Windows `node.exe` as a fallback. A custom Node path
+can be supplied in `NODE`. Builds intentionally run afresh for each commit.
+
+## Hardware and platform checks
+
+Host tests do not demonstrate physical PXE boot, real DHCP lease negotiation,
+USB gadget enumeration, actual GPIO voltage/timing, HDMI capture, kernel NBD
+mount/readiness, or Windows raw-disk access. Before a release, validate these on
+an isolated Pi/target network and exercise the Windows USB client on Windows.
+Frontend tests use browser doubles rather than a real browser/media server;
+visual layout and browser interoperability need separate end-to-end checks.
+
+The remaining feature directories under `plans/` are designs, not implemented
+features, and are not counted as tested functionality.

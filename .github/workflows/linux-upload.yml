@@ -30,7 +30,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential libargon2-dev python3 procps
+          sudo apt-get install --no-install-recommends -y build-essential libargon2-dev python3 procps curl
 
       - name: Build full Linux server
         run: make -j"$(nproc)" all
@@ -40,5 +40,5 @@ jobs:
           for script in install.sh uninstall.sh scripts/*.sh; do bash -n "$script"; done
           node --check web/app.js
 
-      - name: Run uploads, real sessions and audit integration tests
-        run: make test-upload test-integration test-system STRESS_MIB=2048
+      - name: Run uploads, sessions, netboot, frontend and audit integration tests
+        run: make test STRESS_MIB=2048
