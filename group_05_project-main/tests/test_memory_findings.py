@@ -30,6 +30,14 @@ class MemoryFindingsTest(unittest.TestCase):
             status, _, body = server.request("/api/diagnostics/memory/history")
             self.assertEqual(status, 200)
             self.assertEqual(len(json.loads(body)["findings"]), 1)
+            status, headers, body = server.request("/api/diagnostics/report")
+            self.assertEqual(status, 200)
+            self.assertIn("attachment", headers.get("Content-Disposition", ""))
+            report = json.loads(body)
+            self.assertEqual(report["verification"], "recorded-evidence-only")
+            self.assertEqual(report["memory_findings"][0]["slot_label"], "A2")
+            self.assertTrue(any(event["action"] == "memory_finding_create"
+                                for event in report["audit_events"]))
             finding["confidence"] = 2
             status, _, _ = server.request("/api/diagnostics/memory", "POST", finding)
             self.assertEqual(status, 400)

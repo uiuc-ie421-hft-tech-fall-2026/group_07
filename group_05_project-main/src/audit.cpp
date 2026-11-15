@@ -1,4 +1,5 @@
 #include "audit.hpp"
+#include "vendor/cJSON.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -177,4 +178,30 @@ bool audit_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
 
   mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", body.str().c_str());
   return true;
+}
+
+std::string audit_recent_json(size_t limit) {
+  if (limit > 100) limit = 100;
+  std::ifstream in(g_audit_path);
+  std::deque<std::string> lines;
+  std::string line;
+  while (in.is_open() && std::getline(in, line)) {
+    if (line.empty() || line.size() > 16384) continue;
+    cJSON *record = cJSON_ParseWithLength(line.data(), line.size());
+    if (cJSON_IsObject(record)) {
+      lines.push_back(line);
+      if (lines.size() > limit) lines.pop_front();
+    }
+    cJSON_Delete(record);
+  }
+  std::ostringstream result;
+  result << '[';
+  bool first = true;
+  for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+    if (!first) result << ',';
+    result << *it;
+    first = false;
+  }
+  result << ']';
+  return result.str();
 }

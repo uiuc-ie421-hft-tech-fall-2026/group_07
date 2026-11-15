@@ -14,3 +14,6 @@ void audit_log(const std::string &user, const std::string &action,
 
 // Handle GET /api/audit?limit=&action= — returns true if handled.
 bool audit_handle_http(struct mg_connection *c, struct mg_http_message *hm);
+
+// Recent audit events as a JSON array, newest first, for report snapshots.
+std::string audit_recent_json(size_t limit);

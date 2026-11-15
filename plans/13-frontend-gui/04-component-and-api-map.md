@@ -71,6 +71,7 @@ Do **not** call `/api/boot-images` from the Media tab.
 Unchanged intent; paths per [API-CATALOG.md](../API-CATALOG.md):
 
 - Memory: `/api/diagnostics/memory/*`
+- Maintenance report: `GET /api/diagnostics/report` downloads a JSON snapshot of recorded evidence and audit events; show its verification label.
 - Thermal: `/api/thermal/stream`, `/api/thermal/snapshot`
 - Agent: `/api/agent/*`, `/ws/agent`
 - Audit: `GET /api/audit`

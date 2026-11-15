@@ -2,6 +2,8 @@
 
 **Rule:** Browsers never talk to sidecars directly. All `/api/*` and control WebSockets terminate on **kvm-web** after Caddy TLS (except static files and WHEP, which still require auth).
 
+`GET /api/diagnostics/report` is an authenticated kvm-web JSON export of recent memory findings and audit records. It labels the data as recorded evidence; it does not certify hardware health or include unimplemented BMC/clock/JTAG observations.
+
 Firmware on the isolated boot network has a separate read-only HTTP listener at `BOOT_IP:8001`. It serves `/boot/menu.ipxe`, `/boot-images/<filename>`, and a deployed `/rescue/alpine/*` bundle; it has no `/api/*`, WebSocket, login, or dashboard route. Management browsers use Caddy and the loopback `kvm-web` listener for catalog control. The boot listener is implemented by `kvm-boot-http.service`, not a catalog API sidecar.
 
 ```

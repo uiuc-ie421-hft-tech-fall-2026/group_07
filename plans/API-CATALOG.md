@@ -173,6 +173,7 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | POST | `/api/diagnostics/memory` | MemoryFinding |
 | GET | `/api/diagnostics/memory/latest` | |
 | GET | `/api/diagnostics/memory/history` | |
+| GET | `/api/diagnostics/report` | Downloadable JSON snapshot of the last 100 memory findings and audit events; `verification:recorded-evidence-only`, no hardware-health claim. |
 
 ---
 

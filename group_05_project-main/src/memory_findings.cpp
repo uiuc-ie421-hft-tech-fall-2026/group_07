@@ -95,7 +95,7 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
                                  const std::string &user) {
     std::string uri(hm->uri.buf, hm->uri.len);
     if (uri != "/api/diagnostics/memory" && uri != "/api/diagnostics/memory/latest" &&
-        uri != "/api/diagnostics/memory/history") return false;
+        uri != "/api/diagnostics/memory/history" && uri != "/api/diagnostics/report") return false;
     bool post = mg_strcmp(hm->method, mg_str("POST")) == 0;
     bool get = mg_strcmp(hm->method, mg_str("GET")) == 0;
     if (uri == "/api/diagnostics/memory") {
@@ -126,6 +126,28 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
     }
     if (!get) { error(c, 405, "method_not_allowed"); return true; }
     auto records = read_records();
+    if (uri == "/api/diagnostics/report") {
+        cJSON *report = cJSON_CreateObject();
+        cJSON_AddStringToObject(report, "generated_at", now_utc().c_str());
+        cJSON_AddStringToObject(report, "scope", "single-machine-maintenance-snapshot");
+        cJSON_AddStringToObject(report, "verification", "recorded-evidence-only");
+        cJSON *findings = cJSON_CreateArray();
+        for (const auto &line : records) {
+            cJSON *finding = cJSON_ParseWithLength(line.data(), line.size());
+            if (finding) cJSON_AddItemToArray(findings, finding);
+        }
+        cJSON_AddItemToObject(report, "memory_findings", findings);
+        std::string audit_json = audit_recent_json(100);
+        cJSON *events = cJSON_ParseWithLength(audit_json.data(), audit_json.size());
+        cJSON_AddItemToObject(report, "audit_events", events ? events : cJSON_CreateArray());
+        char *printed = cJSON_PrintUnformatted(report);
+        std::string data = printed ? printed : "{}";
+        cJSON_free(printed);
+        cJSON_Delete(report);
+        mg_http_reply(c, 200, "Content-Type: application/json\r\nContent-Disposition: attachment; filename=maintenance-report.json\r\nCache-Control: no-store\r\n",
+                      "%s\n", data.c_str());
+        return true;
+    }
     if (uri == "/api/diagnostics/memory/latest") {
         mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s\n",
                       records.empty() ? "null" : records.back().c_str());
