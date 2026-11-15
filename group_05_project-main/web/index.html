@@ -10,6 +10,7 @@
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
+    <script src="inventory_ui.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -79,6 +80,7 @@
         <button type="button" data-tab-button="control" aria-current="page">Control</button>
         <button type="button" data-tab-button="boot">Boot</button>
         <button type="button" data-tab-button="media">Media</button>
+        <button type="button" data-tab-button="inventory">Inventory</button>
         <button type="button" data-tab-button="monitoring" hidden>Monitoring</button>
         <button type="button" data-tab-button="activity">Activity</button>
       </nav>
@@ -359,6 +361,19 @@
 
             </div>
           </details>
+        </section>
+
+        <section class="panel-section" data-panel-tab="inventory" hidden>
+          <h3>Machine inventory</h3>
+          <p class="audit-note">Review the JSON from <code>rescue-inventory</code> on the target before importing it. Firmware identity may be incomplete or inaccurate.</p>
+          <form id="inventory-import-form">
+            <label class="boot-field" for="inventory-json">Reviewed DMI snapshot JSON
+              <textarea id="inventory-json" name="snapshot" class="text-input" maxlength="8192" required></textarea>
+            </label>
+            <button class="btn btn-secondary" type="submit">Import snapshot</button>
+          </form>
+          <p id="inventory-status" class="status-message" role="status" aria-live="polite"></p>
+          <ul id="inventory-machines" class="audit-list" aria-label="Recorded machines"></ul>
         </section>
 
         <section class="panel-section" data-panel-tab="monitoring" hidden>

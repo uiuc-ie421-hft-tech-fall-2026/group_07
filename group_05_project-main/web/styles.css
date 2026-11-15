@@ -299,6 +299,18 @@ body {
   resize: vertical;
 }
 
+#inventory-import-form {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+#inventory-json {
+  min-height: 150px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
 .close-btn {
   width: 32px;
   height: 32px;
