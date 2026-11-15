@@ -252,6 +252,30 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
 
+        if (mg_match(hm->uri, mg_str("/api/video/health"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("GET")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "GET required");
+                return;
+            }
+            const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
+            const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
+            struct stat frame{};
+            struct timespec now{};
+            bool have_frame = stat(path, &frame) == 0 && S_ISREG(frame.st_mode) &&
+                              clock_gettime(CLOCK_REALTIME, &now) == 0;
+            double age = have_frame ? static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
+                                      static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9 : 0.0;
+            if (age < 0) have_frame = false;
+            if (have_frame) {
+                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                              "{\"ok\":%s,\"last_frame_age_s\":%.3f}\n", age <= 2.5 ? "true" : "false", age);
+            } else {
+                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                              "{\"ok\":false,\"last_frame_age_s\":null}\n");
+            }
+            return;
+        }
+
         if (kvm_try_handle_http(c, hm, audit_user.c_str())) return;
         if (netboot_try_handle_http(c, hm)) {
             if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||

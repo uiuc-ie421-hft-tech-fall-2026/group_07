@@ -2,6 +2,9 @@
 
 # --- Configuration ---
 LOG_FILE="/dev/shm/ffmpeg_stream.log"
+FRAME_HEARTBEAT="${KVM_FRAME_HEARTBEAT:-/run/kvm/last_frame}"
+mkdir -p "$(dirname "$FRAME_HEARTBEAT")"
+rm -f "$FRAME_HEARTBEAT"
 RTSP_URL="rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH"
 
 CMD="ffmpeg -f v4l2 \
@@ -89,6 +92,9 @@ while kill -0 $FFMPEG_PID 2>/dev/null; do
         fi
     else
         stalls=0
+        if [ "$curr_frame" -gt "$last_frame" ]; then
+            touch "$FRAME_HEARTBEAT"
+        fi
         last_frame=$curr_frame
         # Log rotation
         if [ $(stat -c%s $LOG_FILE) -gt 1000000 ]; then
