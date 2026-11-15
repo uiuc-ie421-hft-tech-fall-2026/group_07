@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
     <script src="audit.js" defer></script>
+    <script src="video_health.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -354,6 +355,9 @@
             <button id="refresh-audit" class="btn-text" type="button">Refresh</button>
           </div>
           <p class="audit-note">Recent control actions on this Pi.</p>
+          <p id="video-health-status" class="audit-note" role="status" aria-live="polite">Video frame health: checking…</p>
+          <a class="btn btn-secondary" href="/api/diagnostics/report" download="maintenance-report.json">Download maintenance report</a>
+          <p class="audit-note">The report contains recorded findings and actions; it does not certify hardware health.</p>
           <div id="audit-status" class="status-message" role="status" aria-live="polite"></div>
           <ol id="audit-list" class="audit-list" aria-label="Recent control actions"></ol>
         </section>
