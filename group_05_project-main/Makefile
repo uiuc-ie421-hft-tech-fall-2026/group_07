@@ -86,9 +86,9 @@ INTEGRATION_TEST_BIN := $(BUILD_DIR)/tests/integration-auth
 INTEGRATION_TEST_SOURCES := tests/integration_auth/server.cpp src/auth.cpp src/audit.cpp src/upload_handler.cpp src/upload_worker.cpp src/upload_storage.cpp
 INTEGRATION_TEST_HEADERS := $(UPLOAD_TEST_HEADERS) src/upload_access.hpp src/auth.hpp src/audit.hpp
 
-$(INTEGRATION_TEST_BIN): $(INTEGRATION_TEST_SOURCES) $(INTEGRATION_TEST_HEADERS) $(BUILD_DIR)/src/vendor/mongoose.o Makefile
+$(INTEGRATION_TEST_BIN): $(INTEGRATION_TEST_SOURCES) $(INTEGRATION_TEST_HEADERS) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o Makefile
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o -o $@ $(LDFLAGS) $(LDLIBS)
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INTEGRATION_TEST_SOURCES) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o -o $@ $(LDFLAGS) $(LDLIBS)
 
 test-integration: $(INTEGRATION_TEST_BIN)
 	$(PYTHON) tests/integration_auth/test_integration.py --server $(INTEGRATION_TEST_BIN)

@@ -116,8 +116,10 @@ class UploadServer:
         self.log.close()
 
     def connect(self):
-        connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
-        connection.settimeout(5)
+        # Disk-delay tests deliberately exceed the server's 2 s client-idle
+        # limit; allow host filesystem scheduling overhead before timing out.
+        connection = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        connection.settimeout(10)
         return connection
 
     def headers(self, length=1, extra=(), content_type=True, boundary=BOUNDARY):
