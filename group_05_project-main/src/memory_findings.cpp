@@ -1,5 +1,6 @@
 #include "memory_findings.hpp"
 #include "audit.hpp"
+#include "inventory.hpp"
 #include "vendor/cJSON.h"
 
 #include <algorithm>
@@ -140,6 +141,9 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
         std::string audit_json = audit_recent_json(100);
         cJSON *events = cJSON_ParseWithLength(audit_json.data(), audit_json.size());
         cJSON_AddItemToObject(report, "audit_events", events ? events : cJSON_CreateArray());
+        std::string inventory_json = inventory_latest_json();
+        cJSON *inventory = cJSON_ParseWithLength(inventory_json.data(), inventory_json.size());
+        cJSON_AddItemToObject(report, "inventory", inventory ? inventory : cJSON_CreateArray());
         char *printed = cJSON_PrintUnformatted(report);
         std::string data = printed ? printed : "{}";
         cJSON_free(printed);

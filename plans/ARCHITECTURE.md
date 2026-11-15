@@ -10,6 +10,8 @@ Firmware on the isolated boot network has a separate read-only HTTP listener at 
 
 The optional `kvm-bmc` sidecar binds only `127.0.0.1:8002` and caches read-only Redfish observations. kvm-web asynchronously proxies authenticated `GET /api/bmc/health`, `/sensors`, and `/events` to that loopback listener with a bounded response and timeout. The browser never uses port 8002. BMC capability remains false until the target hardware and power path are verified.
 
+The rescue image prints a read-only DMI snapshot. An operator can review and submit it through session-authenticated `POST /api/inventory/manual`; kvm-web stores private snapshots and exposes the latest per machine through `GET /api/inventory`. This manual path does not change the planned boot-net bearer `POST /api/inventory/report`, which remains unimplemented. The maintenance report includes only recorded inventory, findings, and audit evidence.
+
 ```
 Engineer browser ──TLS──► Caddy :443
                             │

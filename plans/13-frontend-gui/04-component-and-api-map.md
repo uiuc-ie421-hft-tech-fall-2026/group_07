@@ -73,6 +73,7 @@ Unchanged intent; paths per [API-CATALOG.md](../API-CATALOG.md):
 
 - Memory: `/api/diagnostics/memory/*`
 - Maintenance report: `GET /api/diagnostics/report` downloads a JSON snapshot of recorded evidence and audit events; show its verification label.
+- Inventory: `GET /api/inventory`, `GET /api/inventory/:id`, and reviewed operator import via `POST /api/inventory/manual`; preserve source and observation time.
 - Thermal: `/api/thermal/stream`, `/api/thermal/snapshot`
 - Agent: `/api/agent/*`, `/ws/agent`
 - Audit: `GET /api/audit`

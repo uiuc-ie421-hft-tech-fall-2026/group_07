@@ -1,0 +1,186 @@
+#include "inventory.hpp"
+#include "audit.hpp"
+#include "vendor/cJSON.h"
+
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fcntl.h>
+#include <map>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+std::string path() {
+    const char *value = std::getenv("KVM_INVENTORY_PATH");
+    return value && *value ? value : "/var/lib/kvm/inventory/snapshots.jsonl";
+}
+
+void error(mg_connection *c, int status, const char *code) {
+    mg_http_reply(c, status, "Content-Type: application/json\r\n", "{\"error\":\"%s\"}\n", code);
+}
+
+bool slug(const char *value) {
+    if (!value || !*value || std::strlen(value) > 64 ||
+        (!std::islower(static_cast<unsigned char>(*value)) &&
+         !std::isdigit(static_cast<unsigned char>(*value)))) return false;
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(value); *p; ++p)
+        if (!std::islower(*p) && !std::isdigit(*p) && *p != '-' && *p != '_') return false;
+    return true;
+}
+
+bool utc_timestamp(const char *value) {
+    if (!value || std::strlen(value) != 20) return false;
+    for (int i = 0; i < 20; ++i) {
+        if (i == 4 || i == 7) { if (value[i] != '-') return false; }
+        else if (i == 10) { if (value[i] != 'T') return false; }
+        else if (i == 13 || i == 16) { if (value[i] != ':') return false; }
+        else if (i == 19) { if (value[i] != 'Z') return false; }
+        else if (!std::isdigit(static_cast<unsigned char>(value[i]))) return false;
+    }
+    return true;
+}
+
+bool field(const cJSON *source, const char *key, cJSON *target) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(source, key);
+    if (!item || cJSON_IsNull(item)) { cJSON_AddNullToObject(target, key); return true; }
+    if (!cJSON_IsString(item) || !item->valuestring || std::strlen(item->valuestring) > 128) return false;
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(item->valuestring); *p; ++p)
+        if (*p < 0x20 || *p == 0x7f) return false;
+    cJSON_AddStringToObject(target, key, item->valuestring);
+    return true;
+}
+
+std::string now_utc() {
+    std::time_t now = std::time(nullptr);
+    struct tm utc{};
+    gmtime_r(&now, &utc);
+    char result[32];
+    std::strftime(result, sizeof(result), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    return result;
+}
+
+bool append(const std::string &data) {
+    int fd = open(path().c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+    struct stat st{};
+    bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+                write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) &&
+                write(fd, "\n", 1) == 1 && fsync(fd) == 0;
+    close(fd);
+    return okay;
+}
+
+std::map<std::string, std::string> latest() {
+    std::map<std::string, std::string> result;
+    int fd = open(path().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return result;
+    struct stat st{};
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return result; }
+    char buffer[4096];
+    std::string line;
+    ssize_t count;
+    while ((count = read(fd, buffer, sizeof(buffer))) > 0) {
+        for (ssize_t i = 0; i < count; ++i) {
+            if (buffer[i] == '\n') {
+                cJSON *record = cJSON_ParseWithLength(line.data(), line.size());
+                const cJSON *id = record ? cJSON_GetObjectItemCaseSensitive(record, "machine_id") : nullptr;
+                if (cJSON_IsObject(record) && cJSON_IsString(id) && slug(id->valuestring))
+                    result[id->valuestring] = line;
+                cJSON_Delete(record);
+                line.clear();
+            } else if (line.size() < 16384) line += buffer[i];
+        }
+    }
+    close(fd);
+    return result;
+}
+}  // namespace
+
+bool inventory_handle_http(mg_connection *c, mg_http_message *hm, const std::string &user) {
+    std::string uri(hm->uri.buf, hm->uri.len);
+    if (uri != "/api/inventory" && uri != "/api/inventory/manual" &&
+        uri.rfind("/api/inventory/", 0) != 0) return false;
+    bool get = mg_strcmp(hm->method, mg_str("GET")) == 0;
+    bool post = mg_strcmp(hm->method, mg_str("POST")) == 0;
+    if (uri == "/api/inventory/manual") {
+        if (!post) { error(c, 405, "method_not_allowed"); return true; }
+        if (hm->body.len == 0 || hm->body.len > 8192) { error(c, 413, "invalid_inventory_size"); return true; }
+        cJSON *input = cJSON_ParseWithLength(hm->body.buf, hm->body.len);
+        const cJSON *id = input ? cJSON_GetObjectItemCaseSensitive(input, "machine_id") : nullptr;
+        const cJSON *source = input ? cJSON_GetObjectItemCaseSensitive(input, "source") : nullptr;
+        const cJSON *observed = input ? cJSON_GetObjectItemCaseSensitive(input, "observed_at") : nullptr;
+        const cJSON *status = input ? cJSON_GetObjectItemCaseSensitive(input, "status") : nullptr;
+        const cJSON *system = input ? cJSON_GetObjectItemCaseSensitive(input, "system") : nullptr;
+        const cJSON *board = input ? cJSON_GetObjectItemCaseSensitive(input, "board") : nullptr;
+        const cJSON *bios = input ? cJSON_GetObjectItemCaseSensitive(input, "bios") : nullptr;
+        bool valid = cJSON_IsObject(input) && cJSON_IsString(id) && slug(id->valuestring) &&
+                     cJSON_IsString(source) && std::strcmp(source->valuestring, "linux_dmi") == 0 &&
+                     cJSON_IsString(observed) && utc_timestamp(observed->valuestring) &&
+                     cJSON_IsString(status) && (std::strcmp(status->valuestring, "observed") == 0 ||
+                     std::strcmp(status->valuestring, "unavailable") == 0) &&
+                     cJSON_IsObject(system) && cJSON_IsObject(board) && cJSON_IsObject(bios);
+        cJSON *record = cJSON_CreateObject();
+        if (valid) {
+            cJSON_AddStringToObject(record, "machine_id", id->valuestring);
+            cJSON_AddStringToObject(record, "source", "linux_dmi");
+            cJSON_AddStringToObject(record, "observed_at", observed->valuestring);
+            cJSON_AddStringToObject(record, "status", status->valuestring);
+            cJSON *normalized_system = cJSON_CreateObject();
+            cJSON *normalized_board = cJSON_CreateObject();
+            cJSON *normalized_bios = cJSON_CreateObject();
+            valid = field(system, "vendor", normalized_system) && field(system, "product", normalized_system) &&
+                    field(system, "serial", normalized_system) && field(system, "uuid", normalized_system) &&
+                    field(board, "vendor", normalized_board) && field(board, "name", normalized_board) &&
+                    field(board, "serial", normalized_board) && field(bios, "version", normalized_bios);
+            cJSON_AddItemToObject(record, "system", normalized_system);
+            cJSON_AddItemToObject(record, "board", normalized_board);
+            cJSON_AddItemToObject(record, "bios", normalized_bios);
+            cJSON_AddStringToObject(record, "recorded_at", now_utc().c_str());
+            cJSON_AddStringToObject(record, "recorded_by", user.c_str());
+        }
+        char *printed = valid ? cJSON_PrintUnformatted(record) : nullptr;
+        std::string data = printed ? printed : "";
+        cJSON_free(printed);
+        cJSON_Delete(record);
+        cJSON_Delete(input);
+        if (!valid || data.empty()) { error(c, 400, "invalid_inventory"); return true; }
+        if (!append(data)) { error(c, 503, "inventory_store_unavailable"); return true; }
+        audit_log(user, "inventory_manual_import", "inventory", "api", "ok");
+        mg_http_reply(c, 201, "Content-Type: application/json\r\n", "%s\n", data.c_str());
+        return true;
+    }
+    if (!get) { error(c, 405, "method_not_allowed"); return true; }
+    auto records = latest();
+    if (uri == "/api/inventory") {
+        std::string body = "{\"machines\":[";
+        bool first = true;
+        for (const auto &entry : records) {
+            if (!first) body += ',';
+            first = false;
+            body += entry.second;
+        }
+        body += "]}";
+        mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s\n", body.c_str());
+    } else {
+        std::string id = uri.substr(std::strlen("/api/inventory/"));
+        if (!slug(id.c_str()) || !records.count(id)) { error(c, 404, "inventory_not_found"); return true; }
+        mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s\n", records[id].c_str());
+    }
+    return true;
+}
+
+std::string inventory_latest_json() {
+    auto records = latest();
+    std::string body = "[";
+    bool first = true;
+    for (const auto &entry : records) {
+        if (!first) body += ',';
+        first = false;
+        body += entry.second;
+    }
+    body += "]";
+    return body;
+}

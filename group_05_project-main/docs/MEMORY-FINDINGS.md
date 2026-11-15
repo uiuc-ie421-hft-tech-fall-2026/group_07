@@ -4,4 +4,4 @@ The authenticated `POST /api/diagnostics/memory` accepts a manual or tool-produc
 
 This API stores evidence; it does not verify a DIMM fault, map addresses to slots, run memtest, or authorize the actions listed in `actionable`. The UI should label the evidence source and confidence. Hardware collection and inventory mapping remain separate steps.
 
-`GET /api/diagnostics/report` downloads a JSON maintenance snapshot with the last 100 valid memory findings and audit events. Its `verification` field is `recorded-evidence-only`; sensor and hardware state are outside this report until those collectors exist.
+`GET /api/diagnostics/report` downloads a JSON maintenance snapshot with the latest reviewed inventory per machine, the last 100 valid memory findings, and recent audit events. Its `verification` field is `recorded-evidence-only`; sensor and hardware state are outside this report until those collectors exist.

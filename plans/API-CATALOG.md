@@ -159,8 +159,9 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | GET | `/api/bmc/events` | `{reachable,stale,observed_at,events[]}`; optional `?since=YYYY-MM-DDTHH:MM:SSZ`. |
 | POST | `/api/bmc/dump` | zip |
 | GET/POST | `/api/bmc/thermal-policy` | admin for non-`max` under load policies |
-| GET | `/api/inventory` | |
-| GET | `/api/inventory/:id` | |
+| GET | `/api/inventory` | `{machines:[...]}` latest reviewed DMI snapshot per machine. |
+| GET | `/api/inventory/:id` | Latest reviewed snapshot for one machine. |
+| POST | `/api/inventory/manual` | Session-authenticated reviewed import of `rescue-inventory` JSON; audited. Separate from boot-net bearer reporting. |
 | POST | `/api/inventory/report` | **Boot-net bearer** (below), not session cookie |
 | PATCH | `/api/inventory/:id` | labels |
 
@@ -173,7 +174,7 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | POST | `/api/diagnostics/memory` | MemoryFinding |
 | GET | `/api/diagnostics/memory/latest` | |
 | GET | `/api/diagnostics/memory/history` | |
-| GET | `/api/diagnostics/report` | Downloadable JSON snapshot of the last 100 memory findings and audit events; `verification:recorded-evidence-only`, no hardware-health claim. |
+| GET | `/api/diagnostics/report` | Downloadable JSON snapshot of reviewed inventory, the last 100 memory findings and audit events; `verification:recorded-evidence-only`, no hardware-health claim. |
 
 ---
 

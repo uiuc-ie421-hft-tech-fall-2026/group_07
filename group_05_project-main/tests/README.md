@@ -88,3 +88,4 @@ features, and are not counted as tested functionality.
 # `make test-evaluation` checks fault-run scoring and evidence-label validation.
 # `make test-triage` checks read-only, non-destructive first-test recommendations.
 # `make test-jtag-probe` checks allowlisted USB candidate detection without claiming verified JTAG operations.
+# `make test-inventory` checks reviewed DMI import, private persistence, lookup, and report export.
