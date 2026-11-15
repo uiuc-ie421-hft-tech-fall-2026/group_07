@@ -19,7 +19,7 @@ fi
 # 1. Stop existing services 
 # (Critical: prevents "Text file busy" errors if binaries are currently running)
 echo "Stopping services for update..."
-sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot 2>/dev/null || true
+sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot kvm-boot-http 2>/dev/null || true
 
 # 2. Compile the project
 echo "Building project..."
@@ -56,6 +56,7 @@ sudo cp system/kvm-usb.service /etc/systemd/system/
 sudo cp system/kvm-web.service /etc/systemd/system/
 sudo cp system/kvm-nbd.service /etc/systemd/system/
 sudo cp system/kvm-netboot.service /etc/systemd/system/
+sudo cp system/kvm-boot-http.service /etc/systemd/system/
 
 # 6. Reload Daemon and Start Services
 echo "Starting services..."
@@ -68,8 +69,15 @@ sudo systemctl enable kvm-web && sudo systemctl restart kvm-web
 sudo systemctl enable kvm-nbd && sudo systemctl restart kvm-nbd
 if sudo grep -Eq '^ENABLE=1$' /etc/pikvm/netboot.conf; then
     sudo systemctl enable kvm-netboot && sudo systemctl restart kvm-netboot
+    if sudo grep -Eq '^NETBOOT_HTTP_HOST=[0-9.]+:8000$' /etc/pikvm/netboot.conf; then
+        echo "Existing boot HTTP port 8000 is used by kvm-web. Set NETBOOT_HTTP_HOST to the boot IP on port 8001 to enable the isolated asset service."
+        sudo systemctl disable --now kvm-boot-http 2>/dev/null || true
+    else
+        sudo systemctl enable kvm-boot-http && sudo systemctl restart kvm-boot-http
+    fi
 else
     sudo systemctl disable --now kvm-netboot 2>/dev/null || true
+    sudo systemctl disable --now kvm-boot-http 2>/dev/null || true
 fi
 
 # 7. Final output
