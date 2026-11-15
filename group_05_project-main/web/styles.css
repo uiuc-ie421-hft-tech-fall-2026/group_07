@@ -898,6 +898,7 @@ body {
 .audit-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .audit-entry { display: grid; gap: 3px; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-elevated); font-size: 12px; overflow-wrap: anywhere; }
 .audit-entry time { color: var(--text-secondary); }
+.session-user { color: var(--text-secondary); font-size: 12px; margin-left: auto; overflow-wrap: anywhere; }
 
 @media (max-width: 768px) {
   .control-panel {

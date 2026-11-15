@@ -1,4 +1,5 @@
 document.addEventListener("DOMContentLoaded", async () => {
+  let sessionUser = null;
   // ==========================================
   // 0. AUTH GATE (Feature 4) — redirect before KVM init
   // ==========================================
@@ -8,6 +9,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       location.replace("/login.html?next=" + encodeURIComponent(location.pathname || "/"));
       return;
     }
+    if (meRes.ok) sessionUser = await meRes.json();
   } catch (e) {
     console.warn("Auth check failed, continuing (server may be down):", e);
   }
@@ -29,6 +31,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   const closePanelBtn = document.getElementById("close-panel");
   const controlPanel = document.getElementById("control-panel");
   const panelOverlay = document.getElementById("panel-overlay");
+  const sessionUserLabel = document.getElementById("session-user");
+  const logoutBtn = document.getElementById("logout-btn");
+  if (sessionUserLabel && sessionUser && typeof sessionUser.user === "string") {
+    const role = typeof sessionUser.role === "string" ? ` (${sessionUser.role})` : "";
+    sessionUserLabel.textContent = `${sessionUser.user}${role}`;
+  }
+  if (logoutBtn) logoutBtn.addEventListener("click", async () => {
+    logoutBtn.disabled = true;
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      location.replace("/login.html");
+    } catch (error) {
+      logoutBtn.disabled = false;
+      if (sessionUserLabel) sessionUserLabel.textContent = `Sign out failed: ${error.message}`;
+    }
+  });
    
   // --- USB Manager Elements ---
   const fileInput = document.getElementById("fileInput");
