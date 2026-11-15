@@ -175,6 +175,9 @@ class BuilderTests(unittest.TestCase):
         runtime, member = contents["usr/local/sbin/rescue-work"]
         self.assertTrue(member.mode & 0o111, "rescue-work must be executable")
         self.assertTrue(runtime.startswith(b"#!"))
+        edac, edac_member = contents["usr/local/sbin/rescue-edac"]
+        self.assertTrue(edac_member.mode & 0o111, "rescue-edac must be executable")
+        self.assertTrue(edac.startswith(b"#!"))
         self.assertNotIn("root/.ssh/id_rsa", contents)
         self.assertNotIn("root/.ssh/id_ed25519", contents)
         self.assertNotIn("etc/shadow", contents)

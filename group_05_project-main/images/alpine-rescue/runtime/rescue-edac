@@ -1,0 +1,70 @@
+#!/bin/sh
+# Read-only EDAC snapshot from the running rescue kernel. No memory test is run.
+set -eu
+
+CONFIG=/etc/kvm-rescue.conf
+EDAC_ROOT=/sys/devices/system/edac/mc
+if [ "${RESCUE_EDAC_TEST_MODE:-0}" = 1 ]; then
+    CONFIG=${RESCUE_EDAC_TEST_CONFIG:?Missing test config}
+    EDAC_ROOT=${RESCUE_EDAC_TEST_ROOT:?Missing test root}
+fi
+
+[ -r "$CONFIG" ] || { echo 'rescue-edac: missing rescue config' >&2; exit 1; }
+target_id=
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in TARGET_ID=*) target_id=${line#TARGET_ID=} ;; esac
+done < "$CONFIG"
+printf '%s\n' "$target_id" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' || {
+    echo 'rescue-edac: invalid target id' >&2; exit 1;
+}
+
+counter() {
+    value=
+    if [ -r "$1" ]; then IFS= read -r value < "$1" || :; fi
+    if printf '%s\n' "$value" | LC_ALL=C grep -Eq '^[0-9]{1,12}$'; then
+        printf '%s' "$value"
+    else
+        printf 'null'
+    fi
+}
+
+label() {
+    value=
+    if [ -r "$1" ]; then IFS= read -r value < "$1" || :; fi
+    if printf '%s\n' "$value" | LC_ALL=C grep -Eq '^[A-Za-z0-9_. -]{1,64}$'; then
+        printf '"%s"' "$value"
+    else
+        printf 'null'
+    fi
+}
+
+observed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+printf '{"machine_id":"%s","source":"linux_edac","observed_at":"%s","controllers":[' \
+    "$target_id" "$observed_at"
+first_mc=1
+for mc in "$EDAC_ROOT"/mc[0-9]*; do
+    [ -d "$mc" ] || continue
+    mc_name=${mc##*/}
+    printf '%s\n' "$mc_name" | LC_ALL=C grep -Eq '^mc[0-9]+$' || continue
+    [ "$first_mc" -eq 1 ] || printf ','
+    first_mc=0
+    printf '{"id":"%s","corrected":%s,"uncorrected":%s,"dimms":[' \
+        "$mc_name" "$(counter "$mc/ce_count")" "$(counter "$mc/ue_count")"
+    first_dimm=1
+    for dimm in "$mc"/dimm[0-9]*; do
+        [ -d "$dimm" ] || continue
+        dimm_name=${dimm##*/}
+        printf '%s\n' "$dimm_name" | LC_ALL=C grep -Eq '^dimm[0-9]+$' || continue
+        [ "$first_dimm" -eq 1 ] || printf ','
+        first_dimm=0
+        printf '{"id":"%s","label":%s,"corrected":%s,"uncorrected":%s}' \
+            "$dimm_name" "$(label "$dimm/dimm_label")" \
+            "$(counter "$dimm/dimm_ce_count")" "$(counter "$dimm/dimm_ue_count")"
+    done
+    printf ']}'
+done
+if [ "$first_mc" -eq 1 ]; then
+    printf '],"status":"unavailable"}\n'
+else
+    printf '],"status":"observed"}\n'
+fi

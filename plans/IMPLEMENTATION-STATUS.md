@@ -13,7 +13,7 @@ Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and
 | M7 Triage agent and supervised playbook | Plans only. | Build observations after reliable snapshot/telemetry, one non-destructive test/playbook, takeover and approval flow. |
 | M8 Evaluation | Plans define metrics; no hardware run data found. | Inject two faults, measure time to recovery and first-test correctness, retain reproducible evidence. |
 
-The alternate dashboard plan also calls for inventory, monitoring, clock diagnostics, JTAG feasibility, maintenance findings, and reports. A manual memory-finding API stores bounded, attributed records, and an authenticated JSON report exports those records with recent audit events. No collector, component map, or diagnostic runner is integrated. Clock and JTAG need a specific target/probe capability matrix and API contract before implementation. The VGA PCB branches are hardware design work and do not satisfy the management dashboard or BMC items.
+The alternate dashboard plan also calls for inventory, monitoring, clock diagnostics, JTAG feasibility, maintenance findings, and reports. A rescue EDAC collector can emit read-only counter snapshots; a separate manual memory-finding API stores attributed records, and an authenticated JSON report exports those records with recent audit events. There is no automatic collector-to-API bridge, component map, or diagnostic runner. Clock and JTAG need a specific target/probe capability matrix and API contract before implementation. The VGA PCB branches are hardware design work and do not satisfy the management dashboard or BMC items.
 
 ## Integration sequence
 

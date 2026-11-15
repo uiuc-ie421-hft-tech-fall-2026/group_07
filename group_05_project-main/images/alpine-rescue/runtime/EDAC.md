@@ -1,0 +1,5 @@
+# Rescue EDAC snapshot
+
+Run `rescue-edac` from the Alpine console to print one JSON object containing the target ID, UTC observation time, and Linux EDAC memory-controller and DIMM counters. It reads `/sys/devices/system/edac/mc` only. Missing files produce `null`, and a machine without EDAC controllers produces `status:unavailable`. A positive corrected or uncorrected count is evidence to investigate; this snapshot alone does not identify a bad chip or prove that a DIMM must be replaced. Counter values may be cumulative since boot and depend on the kernel driver.
+
+The collector does not run memtest, change memory settings, mount target disks, or send data over the network. To retain the output, first verify the NFS work mount with `rescue-work status`, then save it in the intended target work directory. The operator should review the resulting JSON before submitting a finding to the dashboard API. Host tests use `RESCUE_EDAC_TEST_MODE=1` with synthetic sysfs and config paths; this mode is not set in the image.
