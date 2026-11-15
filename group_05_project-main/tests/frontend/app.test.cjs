@@ -133,7 +133,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
     "video", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
-    "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details",
+    "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
     "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
     "power-btn", "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
     "drive-select", "drive-status", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
@@ -475,6 +475,28 @@ test("boot catalog marks unavailable images, selects an available image, and sho
   assert.deepEqual(JSON.parse(requestCalls(h, "/api/boot/select")[0].options.body), { id: "rescue" });
   assert.match(h.byId("boot-current-image").textContent, /Rescue · Uploaded/);
   assert.equal(h.byId("boot-image-list").children[0].classList.contains("boot-image-selected"), true);
+});
+
+test("netboot toggle sends a boolean and waits for service completion", async () => {
+  let enabled = true;
+  let controlStatus = "idle";
+  const h = createHarness((url, options) => {
+    if (url === "/api/netboot" && options.method === "PATCH") {
+      assert.deepEqual(JSON.parse(options.body), { enabled: false });
+      enabled = false;
+      controlStatus = "succeeded";
+      return response({ status: "applying", enabled: false });
+    }
+    if (url === "/api/netboot") return response({ enabled, controlStatus });
+    return undefined;
+  });
+  await h.settle();
+  assert.equal(h.byId("netboot-toggle").textContent, "Disable netboot");
+  await h.byId("netboot-toggle").fire("click");
+  await h.settle();
+  assert.equal(requestCalls(h, "/api/netboot").filter((call) => call.options.method === "PATCH").length, 1);
+  assert.equal(h.byId("netboot-toggle").textContent, "Enable netboot");
+  assert.match(h.byId("boot-source-status").textContent, /Network boot disabled/);
 });
 
 test("network boot image upload sends acknowledged chunks in order and completes the upload", async () => {

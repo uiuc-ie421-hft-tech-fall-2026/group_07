@@ -60,6 +60,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bootImageList = document.getElementById("boot-image-list");
   const bootSourceStatus = document.getElementById("boot-source-status");
   const bootRefreshBtn = document.getElementById("refresh-boot-images");
+  const netbootToggleBtn = document.getElementById("netboot-toggle");
   const bootCurrentImage = document.getElementById("boot-current-image");
   const netbootServiceStatus = document.getElementById("netboot-service-status");
   const netbootServiceDetails = document.getElementById("netboot-service-details");
@@ -494,6 +495,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   let selectedBootImageId = null;
   let bootMessageTimer = null;
   let configuredImageRoot = "";
+  let netbootEnabled = false;
+  let netbootApplying = false;
 
   async function requestBootJson(url, options = {}) {
     const response = await fetch(url, options);
@@ -690,8 +693,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const data = await requestBootJson("/api/netboot");
       const enabled = data?.enabled === true;
-      netbootServiceStatus.textContent = enabled ? "Configured" : "Disabled";
+      netbootEnabled = enabled;
+      const applying = data?.controlStatus === "applying";
+      netbootApplying = applying;
+      netbootServiceStatus.textContent = applying ? "Applying…" : enabled ? "Configured" : "Disabled";
       netbootServiceStatus.classList.toggle("connected", enabled);
+      if (netbootToggleBtn) {
+        netbootToggleBtn.disabled = applying;
+        netbootToggleBtn.textContent = enabled ? "Disable netboot" : "Enable netboot";
+      }
       configuredImageRoot = typeof data?.imageRoot === "string" ? data.imageRoot : "";
       const details = [];
       if (data?.host) details.push(`Host: ${data.host}`);
@@ -699,11 +709,46 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (data?.menuUrl) details.push(`iPXE menu: ${data.menuUrl}`);
       if (configuredImageRoot) details.push(`Pi image directory: ${configuredImageRoot}`);
       if (enabled) details.unshift("Check kvm-netboot service for live DHCP/TFTP status");
+      if (data?.controlStatus === "failed") details.unshift(data.controlError || "Netboot service change failed");
       netbootServiceDetails.textContent = details.join(" · ") || "Network boot is disabled.";
+      return data;
     } catch (error) {
       netbootServiceStatus.textContent = "Unavailable";
       netbootServiceDetails.textContent = `Could not load service status: ${error.message}`;
+      if (netbootToggleBtn) netbootToggleBtn.disabled = true;
       console.error("Could not load netboot service status:", error);
+      throw error;
+    }
+  }
+
+  async function toggleNetboot() {
+    if (!netbootToggleBtn) return;
+    const desired = !netbootEnabled;
+    const verb = desired ? "enable PXE/DHCP on the configured isolated boot interface" : "disable PXE/DHCP";
+    if (!confirm(`Do you want to ${verb}?`)) return;
+    netbootToggleBtn.disabled = true;
+    setBootSourceStatus(desired ? "Enabling network boot…" : "Disabling network boot…");
+    try {
+      await requestBootJson("/api/netboot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: desired }),
+      });
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const state = await loadNetbootStatus();
+        if (state?.controlStatus === "succeeded") {
+          setBootSourceStatus(`Network boot ${desired ? "enabled" : "disabled"}.`, "success");
+          return;
+        }
+        if (state?.controlStatus === "failed") throw new Error(state.controlError || "Service change failed");
+      }
+      throw new Error("Service change is still running; refresh status shortly");
+    } catch (error) {
+      setBootSourceStatus(`Could not change network boot: ${error.message}`, "error");
+      await loadNetbootStatus().catch(() => {});
+    } finally {
+      netbootToggleBtn.disabled = netbootApplying;
     }
   }
 
@@ -962,6 +1007,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   if (bootRefreshBtn) bootRefreshBtn.addEventListener("click", refreshBootData);
+  if (netbootToggleBtn) netbootToggleBtn.addEventListener("click", toggleNetboot);
 
   // ==========================================
   // 5. HID / WEBSOCKET Logic (RESTORED OLD LOGIC)
