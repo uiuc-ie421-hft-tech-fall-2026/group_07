@@ -281,6 +281,23 @@ body {
   outline-offset: 2px;
 }
 
+.finding-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  margin: 16px 0;
+}
+
+.finding-card form {
+  display: grid;
+  gap: 12px;
+}
+
+.finding-card textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
 .close-btn {
   width: 32px;
   height: 32px;

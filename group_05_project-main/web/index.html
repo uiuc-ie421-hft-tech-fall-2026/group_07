@@ -8,6 +8,7 @@
     <script src="audit.js" defer></script>
     <script src="video_health.js" defer></script>
     <script src="panel_tabs.js" defer></script>
+    <script src="memory_findings_ui.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -365,6 +366,27 @@
           </div>
           <p class="audit-note">Recent control actions on this Pi.</p>
           <p id="video-health-status" class="audit-note" role="status" aria-live="polite">Video frame health: checking…</p>
+          <div class="finding-card">
+            <h4>Memory finding</h4>
+            <p class="audit-note">Record a reviewed observation. EDAC counters alone do not prove a DIMM is faulty.</p>
+            <form id="memory-finding-form">
+              <label class="boot-field" for="finding-machine">Target ID
+                <input id="finding-machine" class="text-input" name="machine_id" maxlength="64" required placeholder="target-01" />
+              </label>
+              <label class="boot-field" for="finding-slot">Slot label
+                <input id="finding-slot" class="text-input" name="slot_label" maxlength="64" required placeholder="A2 or unknown" />
+              </label>
+              <label class="boot-field" for="finding-evidence">Evidence and source
+                <textarea id="finding-evidence" class="text-input" name="evidence" maxlength="512" required placeholder="rescue-edac: mc0/dimm0 corrected=7; label CPU0_DIMM_A2"></textarea>
+              </label>
+              <label class="boot-field" for="finding-confidence">Confidence (0 to 1)
+                <input id="finding-confidence" class="text-input" name="confidence" type="number" min="0" max="1" step="0.01" value="0.5" required />
+              </label>
+              <button class="btn btn-secondary" type="submit">Record finding</button>
+            </form>
+            <p id="memory-finding-status" class="status-message" role="status" aria-live="polite"></p>
+            <p id="memory-finding-latest" class="audit-note">Latest finding: loading…</p>
+          </div>
           <a class="btn btn-secondary" href="/api/diagnostics/report" download="maintenance-report.json">Download maintenance report</a>
           <p class="audit-note">The report contains recorded findings and actions; it does not certify hardware health.</p>
           <div id="audit-status" class="status-message" role="status" aria-live="polite"></div>
