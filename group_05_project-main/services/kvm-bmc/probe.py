@@ -56,8 +56,11 @@ def read_config(path):
     verify = values.get("VERIFY_TLS", "1")
     if verify not in ("0", "1"):
         raise ProbeError("VERIFY_TLS must be 0 or 1")
+    interval = values.get("POLL_INTERVAL_S", "3")
+    if not interval.isascii() or not interval.isdecimal() or not 1 <= int(interval) <= 60:
+        raise ProbeError("POLL_INTERVAL_S must be 1 to 60 seconds")
     return {"enabled": True, "host": host, "user": user, "password": password,
-            "verify_tls": verify == "1"}
+            "verify_tls": verify == "1", "poll_interval_s": int(interval)}
 
 
 def safe_redfish_path(link):

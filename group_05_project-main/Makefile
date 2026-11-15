@@ -37,7 +37,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-video-health test-memory-findings test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-video-health test-memory-findings test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -114,6 +114,9 @@ test-rescue:
 test-bmc:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_probe
 
+test-bmc-sidecar:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar
+
 test-netboot-control:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_control
 
@@ -133,7 +136,7 @@ test-frontend:
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
 
-test: test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-video-health test-memory-findings test-frontend test-scripts
+test: test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-video-health test-memory-findings test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

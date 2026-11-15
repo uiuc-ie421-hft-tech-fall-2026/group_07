@@ -17,6 +17,11 @@ sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsma
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
 sudo install -d -m 700 /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics
+if ! sudo test -f /etc/kvm/bmc.conf; then
+    sudo install -m 0600 config/bmc.conf.example /etc/kvm/bmc.conf
+fi
+sudo chown root:root /etc/kvm/bmc.conf
+sudo chmod 0600 /etc/kvm/bmc.conf
 LEGACY_HASH='$argon2id$v=19$m=65536,p=4,t=3$MkA93Dj4vJ1BynmDGbYVEQ$Z2nI0zzOCw/foDl2rcC0Co1tk95qhQeQzS+ohTiTqC0'
 ROTATE_AUTH=0
 if ! sudo test -f /etc/kvm/auth.conf; then
@@ -83,7 +88,7 @@ echo "Installing HTTPS proxy and systemd services..."
 sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
 sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
     system/kvm-web.service system/kvm-nbd.service system/kvm-netboot.service \
-    system/kvm-boot-http.service /etc/systemd/system/
+    system/kvm-boot-http.service system/kvm-bmc.service /etc/systemd/system/
 sudo systemctl daemon-reload
 for service in kvm-stream kvm-usb kvm-web kvm-nbd; do
     sudo systemctl enable "$service"
@@ -94,6 +99,12 @@ if sudo grep -Eq '^ENABLE=1$' /etc/pikvm/netboot.conf; then
     sudo systemctl restart kvm-netboot kvm-boot-http
 else
     sudo systemctl disable --now kvm-netboot kvm-boot-http 2>/dev/null || true
+fi
+if sudo grep -Eq '^ENABLED=1$' /etc/kvm/bmc.conf; then
+    sudo systemctl enable kvm-bmc
+    sudo systemctl restart kvm-bmc
+else
+    sudo systemctl disable --now kvm-bmc 2>/dev/null || true
 fi
 sudo systemctl enable caddy
 sudo systemctl restart caddy
