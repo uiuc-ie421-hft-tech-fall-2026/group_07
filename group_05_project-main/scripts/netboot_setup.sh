@@ -34,7 +34,7 @@ fi
 [[ "${NETMASK:-}" =~ ^[0-9.]+$ ]] || { echo "Invalid NETMASK" >&2; exit 1; }
 [[ "${DHCP_RANGE:-}" =~ ^[0-9.]+,[0-9.]+$ ]] || { echo "Invalid DHCP_RANGE" >&2; exit 1; }
 [[ "${NETBOOT_HTTP_HOST:-}" =~ ^[0-9.]+:[0-9]+$ ]] || { echo "Invalid NETBOOT_HTTP_HOST" >&2; exit 1; }
-[[ "${TFTP_ROOT:-}" == /* && "${TFTP_ROOT}" != *..* ]] || { echo "Invalid TFTP_ROOT" >&2; exit 1; }
+[[ "${TFTP_ROOT:-}" =~ ^/[a-zA-Z0-9_./-]+$ && "${TFTP_ROOT}" != *..* ]] || { echo "Invalid TFTP_ROOT" >&2; exit 1; }
 
 ip link set dev "$IFACE" up
 if ! ip -o -4 addr show dev "$IFACE" | grep -Fq " $ADDR "; then

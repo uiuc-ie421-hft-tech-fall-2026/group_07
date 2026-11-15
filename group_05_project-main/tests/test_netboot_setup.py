@@ -103,7 +103,8 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
         for key, value in (("IFACE", "boot0;touch oops"), ("ADDR", "garbage"),
                            ("NETMASK", "bad"), ("DHCP_RANGE", "bad"),
                            ("NETBOOT_HTTP_HOST", "example.com:8000"),
-                           ("TFTP_ROOT", "relative/path"), ("TFTP_ROOT", "/tmp/../etc")):
+                           ("TFTP_ROOT", "relative/path"), ("TFTP_ROOT", "/tmp/../etc"),
+                           ("TFTP_ROOT", "/tmp/tftp\nlog-queries")):
             with self.subTest(key=key, value=value):
                 self.log.unlink(missing_ok=True)
                 result = self.run_setup(**{key: value})
