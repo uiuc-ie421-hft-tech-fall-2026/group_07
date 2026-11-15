@@ -7,6 +7,7 @@
 #include "gpio.hpp"
 #include "netboot.hpp"
 #include "memory_findings.hpp"
+#include "bmc_proxy.hpp"
 
 #include <cstdint>
 #include <csignal>
@@ -243,6 +244,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         if (audit_handle_http(c, hm)) return;
         if (memory_findings_handle_http(c, hm, audit_user)) return;
+        if (bmc_proxy_handle_http(c, hm)) return;
 
         if (mg_match(hm->uri, mg_str("/api/capabilities"), NULL)) {
             // Current truth for this prototype: GPIO power only

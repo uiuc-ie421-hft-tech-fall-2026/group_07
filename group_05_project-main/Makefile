@@ -27,7 +27,8 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/audit.cpp \
 			$(SRC_DIR)/gpio.cpp \
 			$(SRC_DIR)/netboot.cpp \
-			$(SRC_DIR)/memory_findings.cpp
+			$(SRC_DIR)/memory_findings.cpp \
+			$(SRC_DIR)/bmc_proxy.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c
@@ -37,7 +38,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-video-health test-memory-findings test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-memory-findings test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -117,6 +118,9 @@ test-bmc:
 test-bmc-sidecar:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar
 
+test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy
+
 test-netboot-control:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_control
 
@@ -136,7 +140,7 @@ test-frontend:
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
 
-test: test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-video-health test-memory-findings test-frontend test-scripts
+test: test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-memory-findings test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

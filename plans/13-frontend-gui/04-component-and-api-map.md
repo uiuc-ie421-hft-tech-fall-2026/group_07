@@ -65,6 +65,7 @@ Do **not** call `/api/boot-images` from the Media tab.
 | Thermal policy | `/api/bmc/thermal-policy` |
 | Dump | `POST /api/bmc/dump` |
 | Health | `GET /api/bmc/health` |
+| Sensor/event freshness | Read `stale` and `observed_at` from authenticated `/api/bmc/sensors` and `/api/bmc/events`; an absent BMC remains capability-off. |
 
 ## CAD / diagnostics / thermal / agent / audit
 

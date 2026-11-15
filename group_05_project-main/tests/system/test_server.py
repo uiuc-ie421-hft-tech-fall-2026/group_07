@@ -177,7 +177,8 @@ class ServerTests(unittest.TestCase):
 
     def test_anonymous_apis_and_upload_are_denied_before_body(self):
         for path in ("/api/files", "/api/capabilities", "/api/power",
-                     "/api/audit", "/api/auth/verify"):
+                     "/api/audit", "/api/auth/verify", "/api/bmc/health",
+                     "/api/bmc/sensors", "/api/bmc/events"):
             self.assertEqual(self.request("GET", path)[0], 401, path)
         with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
             sock.sendall((

@@ -154,9 +154,9 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/bmc/health` | |
-| GET | `/api/bmc/sensors` | |
-| GET | `/api/bmc/events` | `?since=` |
+| GET | `/api/bmc/health` | Loopback sidecar cache via authenticated kvm-web proxy; includes `configured`, `reachable`, `stale`, `observed_at`, power and firmware. |
+| GET | `/api/bmc/sensors` | `{reachable,stale,observed_at,sensors[]}`; values may be null. |
+| GET | `/api/bmc/events` | `{reachable,stale,observed_at,events[]}`; optional `?since=YYYY-MM-DDTHH:MM:SSZ`. |
 | POST | `/api/bmc/dump` | zip |
 | GET/POST | `/api/bmc/thermal-policy` | admin for non-`max` under load policies |
 | GET | `/api/inventory` | |

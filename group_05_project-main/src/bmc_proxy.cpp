@@ -1,0 +1,109 @@
+#include "bmc_proxy.hpp"
+
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace {
+struct Request {
+    unsigned long browser_id;
+    uint64_t started_ms;
+    bool answered = false;
+    std::string path;
+};
+
+mg_connection *browser_for(mg_mgr *mgr, unsigned long id) {
+    for (mg_connection *item = mgr->conns; item; item = item->next)
+        if (item->id == id && !item->is_closing) return item;
+    return nullptr;
+}
+
+void unavailable(mg_connection *upstream, Request *request) {
+    if (request->answered) return;
+    request->answered = true;
+    if (mg_connection *browser = browser_for(upstream->mgr, request->browser_id)) {
+        mg_http_reply(browser, 503, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                      "{\"error\":\"bmc_unavailable\"}\n");
+    }
+}
+
+void upstream_handler(mg_connection *upstream, int event, void *event_data) {
+    auto *request = static_cast<Request *>(upstream->fn_data);
+    if (event == MG_EV_CONNECT) {
+        mg_printf(upstream, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", request->path.c_str());
+    } else if (event == MG_EV_HTTP_MSG) {
+        auto *message = static_cast<mg_http_message *>(event_data);
+        if (mg_http_status(message) != 200 || message->body.len > 200000) {
+            unavailable(upstream, request);
+        } else if (!request->answered) {
+            request->answered = true;
+            if (mg_connection *browser = browser_for(upstream->mgr, request->browser_id)) {
+                mg_http_reply(browser, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                              "%.*s", static_cast<int>(message->body.len), message->body.buf);
+            }
+        }
+        upstream->is_closing = 1;
+    } else if (event == MG_EV_POLL) {
+        if (mg_millis() - request->started_ms > 1500) {
+            unavailable(upstream, request);
+            upstream->is_closing = 1;
+        }
+    } else if (event == MG_EV_ERROR) {
+        unavailable(upstream, request);
+        upstream->is_closing = 1;
+    } else if (event == MG_EV_CLOSE) {
+        unavailable(upstream, request);
+        delete request;
+    }
+}
+}  // namespace
+
+bool bmc_proxy_handle_http(mg_connection *c, mg_http_message *hm) {
+    std::string uri(hm->uri.buf, hm->uri.len);
+    const char *path = nullptr;
+    if (uri == "/api/bmc/health") path = "/health";
+    else if (uri == "/api/bmc/sensors") path = "/sensors";
+    else if (uri == "/api/bmc/events") path = "/events";
+    else return false;
+    if (mg_strcmp(hm->method, mg_str("GET")) != 0) {
+        mg_http_reply(c, 405, "Content-Type: application/json\r\n", "{\"error\":\"method_not_allowed\"}\n");
+        return true;
+    }
+    std::string upstream_path = path;
+    if (hm->query.len) {
+        char since[64] = {};
+        int length = uri == "/api/bmc/events" ? mg_http_get_var(&hm->query, "since", since, sizeof(since)) : -1;
+        bool valid = length == 20 && since[4] == '-' && since[7] == '-' && since[10] == 'T' &&
+                     since[13] == ':' && since[16] == ':' && since[19] == 'Z';
+        for (int i = 0; valid && i < 20; ++i) {
+            if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16 || i == 19) continue;
+            if (!std::isdigit(static_cast<unsigned char>(since[i]))) valid = false;
+        }
+        if (!valid) {
+            mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"error\":\"invalid_since\"}\n");
+            return true;
+        }
+        upstream_path += "?since=";
+        upstream_path += since;
+    }
+    unsigned port = 8002;
+    const char *lab = std::getenv("KVM_AUTH_DISABLED");
+    const char *override = std::getenv("KVM_BMC_TEST_PORT");
+    if (lab && std::strcmp(lab, "1") == 0 && override && *override) {
+        char *end = nullptr;
+        unsigned long parsed = std::strtoul(override, &end, 10);
+        if (end && *end == 0 && parsed >= 1 && parsed <= 65535) port = static_cast<unsigned>(parsed);
+    }
+    char url[64];
+    std::snprintf(url, sizeof(url), "http://127.0.0.1:%u", port);
+    auto *request = new Request{c->id, mg_millis(), false, upstream_path};
+    mg_connection *upstream = mg_http_connect(c->mgr, url, upstream_handler, request);
+    if (!upstream) {
+        delete request;
+        mg_http_reply(c, 503, "Content-Type: application/json\r\n", "{\"error\":\"bmc_unavailable\"}\n");
+        return true;
+    }
+    return true;
+}

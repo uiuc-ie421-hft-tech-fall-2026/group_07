@@ -8,6 +8,7 @@ import json
 import threading
 import time
 import urllib.error
+from urllib.parse import parse_qs, urlsplit
 
 from probe import ProbeError, RedfishClient, read_config
 
@@ -64,18 +65,37 @@ class SnapshotCache:
 def handler_for(cache):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path not in ("/health", "/sensors", "/events"):
+            parsed = urlsplit(self.path)
+            if parsed.path not in ("/health", "/sensors", "/events"):
                 self.send_error(404)
                 return
+            try:
+                params = parse_qs(parsed.query, strict_parsing=True) if parsed.query else {}
+            except ValueError:
+                self.send_error(400)
+                return
+            if parsed.query and (parsed.path != "/events" or set(params) != {"since"} or len(params["since"]) != 1):
+                self.send_error(400)
+                return
+            since = params.get("since", [None])[0]
+            if since and (len(since) != 20 or since[4] != "-" or since[7] != "-" or
+                          since[10] != "T" or since[13] != ":" or since[16] != ":" or
+                          since[19] != "Z" or not all(since[i].isdigit() for i in
+                          list(range(4)) + list(range(5, 7)) + list(range(8, 10)) +
+                          list(range(11, 13)) + list(range(14, 16)) + list(range(17, 19)))):
+                self.send_error(400)
+                return
             snapshot = cache.snapshot()
-            if self.path == "/health":
+            if parsed.path == "/health":
                 result = {key: snapshot[key] for key in (
                     "configured", "reachable", "stale", "observed_at", "error", "protocol",
                     "power", "firmwareVersion")}
             else:
-                key = self.path[1:]
+                key = parsed.path[1:]
                 result = {"reachable": snapshot["reachable"], "stale": snapshot["stale"],
                           "observed_at": snapshot["observed_at"], key: snapshot[key]}
+                if key == "events" and since:
+                    result[key] = [item for item in result[key] if isinstance(item.get("ts"), str) and item["ts"] >= since]
             body = json.dumps(result, separators=(",", ":"), allow_nan=False).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

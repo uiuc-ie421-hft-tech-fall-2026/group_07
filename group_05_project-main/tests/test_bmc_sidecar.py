@@ -30,7 +30,7 @@ class BmcSidecarTest(unittest.TestCase):
                     raise sidecar.ProbeError("secret BMC failure")
                 return {"power": {"state": "on", "source": "bmc"},
                         "firmwareVersion": "1.2.3", "sensors": [{"id": "inlet", "value": 24.1}],
-                        "events": [{"id": "1", "message": "Fan low"}]}
+                        "events": [{"id": "1", "ts": "2026-11-15T12:00:00Z", "message": "Fan low"}]}
 
         cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3},
                                      client_factory=FakeClient, clock=lambda: ticks[0])
@@ -52,6 +52,7 @@ class BmcSidecarTest(unittest.TestCase):
         self.assertEqual(health["power"]["state"], "on")
         self.assertEqual(get("/sensors")["sensors"][0]["value"], 24.1)
         self.assertEqual(get("/events")["events"][0]["message"], "Fan low")
+        self.assertEqual(get("/events?since=2026-11-15T13:00:00Z")["events"], [])
         ticks[0] += 7
         self.assertTrue(get("/health")["stale"])
         FakeClient.fail = True
