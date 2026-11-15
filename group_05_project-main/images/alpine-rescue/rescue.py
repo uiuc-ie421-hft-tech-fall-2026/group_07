@@ -154,6 +154,7 @@ def overlay(path, config):
             f"WORK_DIR=/work\nTARGET_ID={config['target_id']}\n").encode(), 0o644),
         "usr/local/sbin/rescue-work": ((HERE / "runtime/rescue-work").read_bytes(), 0o755),
         "usr/local/sbin/rescue-edac": ((HERE / "runtime/rescue-edac").read_bytes(), 0o755),
+        "usr/local/sbin/rescue-inventory": ((HERE / "runtime/rescue-inventory").read_bytes(), 0o755),
         "etc/motd": (b"KVM Alpine rescue (RAM root). No target disks are mounted automatically.\n"
                      b"Run rescue-work mount, then rescue-work status before saving to /work.\n"
                      b"Only the NFS work directory persists; changes elsewhere disappear at reboot.\n", 0o644),

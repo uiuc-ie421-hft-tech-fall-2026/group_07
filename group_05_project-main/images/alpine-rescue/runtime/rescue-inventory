@@ -1,0 +1,50 @@
+#!/bin/sh
+# Read-only DMI identity snapshot from the rescue kernel.
+set -eu
+
+CONFIG=/etc/kvm-rescue.conf
+DMI_ROOT=/sys/class/dmi/id
+if [ "${RESCUE_INVENTORY_TEST_MODE:-0}" = 1 ]; then
+    CONFIG=${RESCUE_INVENTORY_TEST_CONFIG:?Missing test config}
+    DMI_ROOT=${RESCUE_INVENTORY_TEST_ROOT:?Missing test root}
+fi
+
+[ -r "$CONFIG" ] || { echo 'rescue-inventory: missing rescue config' >&2; exit 1; }
+target_id=
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in TARGET_ID=*) target_id=${line#TARGET_ID=} ;; esac
+done < "$CONFIG"
+printf '%s\n' "$target_id" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' || {
+    echo 'rescue-inventory: invalid target id' >&2; exit 1;
+}
+
+field() {
+    value=
+    if [ -r "$1" ]; then IFS= read -r value < "$1" || :; fi
+    if printf '%s\n' "$value" | LC_ALL=C grep -Eq '^[A-Za-z0-9 _./:()+-]{1,128}$'; then
+        printf '"%s"' "$value"
+    else
+        printf 'null'
+    fi
+}
+
+observed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+vendor=$(field "$DMI_ROOT/sys_vendor")
+product=$(field "$DMI_ROOT/product_name")
+product_serial=$(field "$DMI_ROOT/product_serial")
+uuid=$(field "$DMI_ROOT/product_uuid")
+board_vendor=$(field "$DMI_ROOT/board_vendor")
+board_name=$(field "$DMI_ROOT/board_name")
+board_serial=$(field "$DMI_ROOT/board_serial")
+bios_version=$(field "$DMI_ROOT/bios_version")
+if [ "$vendor" = null ] && [ "$product" = null ] && [ "$board_name" = null ]; then
+    status=unavailable
+else
+    status=observed
+fi
+printf '{"machine_id":"%s","source":"linux_dmi","observed_at":"%s","status":"%s",' \
+    "$target_id" "$observed_at" "$status"
+printf '"system":{"vendor":%s,"product":%s,"serial":%s,"uuid":%s},' \
+    "$vendor" "$product" "$product_serial" "$uuid"
+printf '"board":{"vendor":%s,"name":%s,"serial":%s},"bios":{"version":%s}}\n' \
+    "$board_vendor" "$board_name" "$board_serial" "$bios_version"

@@ -12,6 +12,7 @@ This branch builds the feature independently. It does not change the application
 - NFSv4 configuration restricted to one target IP, identity squashing, a new-storage preparation script, and an HTTP site bound to the boot-network address.
 - Manual mount/status commands and a marker that an operator can verify after reboot. Missing or wrong NFS mounts fail; the helper never reports a RAM directory as persistent storage.
 - A read-only `rescue-edac` collector that emits a JSON snapshot of kernel EDAC controller and DIMM counters when exposed by the target hardware; missing counters are `null` and absent EDAC support is `unavailable`.
+- A read-only `rescue-inventory` collector that emits bounded DMI system, board, and BIOS identity fields when exposed by the target firmware; absent or unsafe values are `null`.
 
 The root filesystem remains in RAM. This is **NFS work-data persistence**, not an NFS root, an overlay root, or a persistent operating-system installation. No target disk is automatically mounted or modified. The stock Alpine console login behavior is retained; no SSH server or remote shell is enabled by this recipe.
 
