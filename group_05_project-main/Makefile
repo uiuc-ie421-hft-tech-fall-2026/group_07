@@ -36,7 +36,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-rescue test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-rescue test-bmc test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -110,6 +110,9 @@ test-netboot: $(BUILD_DIR)/kvm-web-test
 test-rescue:
 	$(PYTHON) -m unittest discover -s images/alpine-rescue/tests -v
 
+test-bmc:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_probe
+
 NODE ?= node
 test-frontend:
 	"$(NODE)" --test tests/frontend/*.test.cjs
@@ -117,7 +120,7 @@ test-frontend:
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
 
-test: test-upload test-integration test-system test-netboot test-rescue test-frontend test-scripts
+test: test-upload test-integration test-system test-netboot test-rescue test-bmc test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

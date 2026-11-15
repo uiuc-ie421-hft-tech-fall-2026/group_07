@@ -1,0 +1,7 @@
+# Copy to /etc/kvm/bmc.conf with owner root and mode 0600 after probing hardware.
+ENABLED=0
+HOST=192.168.67.10
+USER=
+PASSWORD=
+PREFER=redfish
+VERIFY_TLS=1

@@ -9,7 +9,7 @@ Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and
 | M3 PXE/iPXE and boot catalog | Authenticated catalog and isolated firmware asset listener integrated on `codex/semester-platform`. | Verify DHCP isolation and BIOS/UEFI boots on target hardware; `PATCH /api/netboot` remains unimplemented. |
 | M4 Alpine rescue and NFS work storage | Builder, NFS tooling, iPXE chain entry, asset serving, and a preparation-status API integrated. | Deploy bundle and NFS export on Pi, boot real target, verify marker after reboot. NVMe backing depends on hardware. |
 | M5 Dashboard | Existing console/media/boot UI, activity history, and session controls integrated on `codex/semester-platform`. | Vite/TypeScript dashboard shell, Control/Boot/Media tabs, unified capability handling, and full operator workflow remain. |
-| M6 BMC power, sensors, SEL | No adapter found on current branches. | Probe the actual server BMC first; implement a sidecar and normalized APIs only if present, otherwise report `bmc:false`. |
+| M6 BMC power, sensors, SEL | A read-only Redfish capability probe exists; no target BMC has been probed. | Run it against the actual server, retain sanitized fixtures, then implement a sidecar and authenticated proxy only if supported. Until then report `bmc:false`. |
 | M7 Triage agent and supervised playbook | Plans only. | Build observations after reliable snapshot/telemetry, one non-destructive test/playbook, takeover and approval flow. |
 | M8 Evaluation | Plans define metrics; no hardware run data found. | Inject two faults, measure time to recovery and first-test correctness, retain reproducible evidence. |
 

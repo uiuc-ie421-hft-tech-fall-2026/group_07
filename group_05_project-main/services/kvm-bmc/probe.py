@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Read-only Redfish capability probe for one configured BMC."""
+
+import argparse
+import base64
+import ipaddress
+import json
+from pathlib import Path
+import re
+import ssl
+import stat
+import sys
+import urllib.error
+import urllib.request
+
+
+class ProbeError(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        raise ProbeError("BMC redirected the Redfish request")
+
+
+def read_config(path):
+    path = Path(path)
+    if not path.exists():
+        return {"enabled": False}
+    values = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise ProbeError("invalid BMC config line")
+        key, value = line.split("=", 1)
+        if key in values:
+            raise ProbeError(f"duplicate BMC config key: {key}")
+        values[key] = value.strip()
+    if values.get("ENABLED", "0") == "0":
+        return {"enabled": False}
+    if values.get("ENABLED") != "1" or values.get("PREFER", "redfish") != "redfish":
+        raise ProbeError("only enabled Redfish probing is supported")
+    host = values.get("HOST", "")
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError as error:
+        raise ProbeError("HOST must be a BMC IPv4 address") from error
+    user, password = values.get("USER", ""), values.get("PASSWORD", "")
+    if not user or not password or ":" in user or any(ord(ch) < 0x20 for ch in user + password):
+        raise ProbeError("BMC credentials are missing or invalid")
+    if stat.S_IMODE(path.stat().st_mode) & 0o077:
+        raise ProbeError("BMC config containing credentials must be mode 0600")
+    verify = values.get("VERIFY_TLS", "1")
+    if verify not in ("0", "1"):
+        raise ProbeError("VERIFY_TLS must be 0 or 1")
+    return {"enabled": True, "host": host, "user": user, "password": password,
+            "verify_tls": verify == "1"}
+
+
+def safe_redfish_path(link):
+    if not isinstance(link, str) or not re.fullmatch(r"/redfish/v1(?:/[A-Za-z0-9_.~/-]*)?", link):
+        raise ProbeError("BMC returned an unsafe Redfish link")
+    if "//" in link or ".." in link.split("/"):
+        raise ProbeError("BMC returned an unsafe Redfish link")
+    return link
+
+
+class RedfishClient:
+    def __init__(self, config, transport=None):
+        self.config = config
+        self.transport = transport or self._request
+
+    def _request(self, path):
+        token = base64.b64encode((self.config["user"] + ":" + self.config["password"]).encode()).decode()
+        request = urllib.request.Request(
+            "https://" + self.config["host"] + path,
+            headers={"Accept": "application/json", "Authorization": "Basic " + token},
+        )
+        context = ssl.create_default_context() if self.config["verify_tls"] else ssl._create_unverified_context()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                             urllib.request.HTTPSHandler(context=context), NoRedirect())
+        with opener.open(request, timeout=5) as response:
+            if response.status != 200:
+                raise ProbeError(f"BMC returned HTTP {response.status}")
+            data = response.read(1024 * 1024 + 1)
+            if len(data) > 1024 * 1024:
+                raise ProbeError("BMC response is too large")
+        return json.loads(data)
+
+    def get(self, path):
+        result = self.transport(safe_redfish_path(path))
+        if not isinstance(result, dict):
+            raise ProbeError("BMC returned a non-object resource")
+        return result
+
+    def first_member(self, parent, key):
+        link = parent.get(key)
+        if not isinstance(link, dict) or not link.get("@odata.id"):
+            return None
+        collection = self.get(link["@odata.id"])
+        members = collection.get("Members")
+        if not isinstance(members, list) or not members:
+            return None
+        first = members[0]
+        if not isinstance(first, dict) or not first.get("@odata.id"):
+            return None
+        return self.get(first["@odata.id"])
+
+    def probe(self):
+        root = self.get("/redfish/v1/")
+        system = self.first_member(root, "Systems")
+        chassis = self.first_member(root, "Chassis")
+        manager = self.first_member(root, "Managers")
+        actions = system.get("Actions") if system else None
+        reset = actions.get("#ComputerSystem.Reset") if isinstance(actions, dict) else None
+        return {
+            "reachable": True,
+            "protocol": "redfish",
+            "system": {"id": system.get("Id"), "name": system.get("Name"),
+                       "powerState": system.get("PowerState", "Unknown")} if system else None,
+            "chassis": {"id": chassis.get("Id"), "name": chassis.get("Name")} if chassis else None,
+            "manager": {"id": manager.get("Id"), "firmwareVersion": manager.get("FirmwareVersion")} if manager else None,
+            "capabilities": {
+                "power": isinstance(reset, dict) and bool(reset.get("target")),
+                "sensors": bool(chassis and (chassis.get("Sensors") or chassis.get("Thermal"))),
+                "events": bool((system and system.get("LogServices")) or
+                               (manager and manager.get("LogServices")) or
+                               (chassis and chassis.get("LogServices"))),
+            },
+        }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default="/etc/kvm/bmc.conf")
+    args = parser.parse_args(argv)
+    try:
+        config = read_config(args.config)
+        if not config["enabled"]:
+            result = {"reachable": False, "configured": False, "capabilities": {
+                "power": False, "sensors": False, "events": False}}
+        else:
+            try:
+                result = RedfishClient(config).probe()
+                result["configured"] = True
+            except (ProbeError, urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+                result = {"reachable": False, "configured": True, "error": str(error),
+                          "capabilities": {"power": False, "sensors": False, "events": False}}
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except ProbeError as error:
+        print(f"BMC probe: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
