@@ -429,6 +429,33 @@ class NetbootApiTest(unittest.TestCase):
         self.assertFalse((self.images / uploaded["filename"]).exists())
         self.assertEqual(self.request(f"/boot-images/{uploaded['filename']}")[0], 404)
 
+    def test_ipxe_rescue_script_is_chained_and_survives_catalog_reload(self):
+        script = "http://192.168.66.1/rescue/alpine/boot.ipxe"
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "ipxe", "name": "Alpine rescue", "url": script,
+        })
+        self.assertEqual(status, 201, body)
+        image = json.loads(body)["image"]
+        self.assertEqual(image["url"], script)
+        self.assertTrue(image["available"])
+        self.assertEqual(self.request("/api/boot/select", "POST", {"id": image["id"]})[0], 200)
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(f"chain {script} || goto failed".encode(), menu)
+        self.assertNotIn(f"sanboot {script}".encode(), menu)
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual([item["filename"] for item in json.loads(body)["localFiles"]], ["local.img"])
+        self.server.restart()
+        _, _, body = self.request("/api/boot/current")
+        self.assertEqual(json.loads(body)["image"]["url"], script)
+
+        for bad in ("http://host/boot.ipxe;reboot", "http://host/boot.ipxe\nreboot",
+                    "http://user:pass@host/boot.ipxe", "http://host/boot.ipxe?token=x",
+                    "file:///boot.ipxe", "http://host/disk.img"):
+            with self.subTest(url=bad):
+                self.assertEqual(self.request("/api/boot-images/import", "POST", {
+                    "source": "ipxe", "name": "Unsafe", "url": bad,
+                })[0], 400)
+
 
 if __name__ == "__main__":
     unittest.main()

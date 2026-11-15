@@ -134,7 +134,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
     "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details",
-    "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-local-form", "boot-local-filename",
+    "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
     "power-btn", "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
     "drive-select", "drive-status", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
     "boot-upload-file",
@@ -157,9 +157,11 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
   byId("boot-upload-form").submitButton.type = "submit";
   const urlForm = makeForm({ name: "", url: "" });
   const iscsiForm = makeForm({ name: "", target: "" });
+  const ipxeForm = makeForm({ name: "", url: "" });
   const localForm = makeForm({ name: "", filename: "" });
   elements.set("boot-url-form", urlForm);
   elements.set("boot-iscsi-form", iscsiForm);
+  elements.set("boot-ipxe-form", ipxeForm);
   elements.set("boot-local-form", localForm);
 
   const captureArea = byId("capture-area");
@@ -554,6 +556,23 @@ test("boot source forms validate input and submit normalized URL, iSCSI, and loc
   await h.settle();
   payload = JSON.parse(requestCalls(h, "/api/boot-images/import").at(-1).options.body);
   assert.deepEqual(payload, { source: "local", name: "offline.img", filename: "offline.img" });
+});
+
+test("rescue script form rejects command characters and registers an iPXE chain URL", async () => {
+  const h = createHarness();
+  await h.settle();
+  const form = h.byId("boot-ipxe-form");
+  form.fields.name.value = "Alpine rescue";
+  form.fields.url.value = "http://192.168.66.1/rescue/alpine/boot.ipxe;reboot";
+  await form.fire("submit");
+  assert.equal(requestCalls(h, "/api/boot-images/import").length, 0);
+  const scriptUrl = "http://192.168.66.1/rescue/alpine/boot.ipxe";
+  form.fields.url.value = scriptUrl;
+  await form.fire("submit");
+  await h.settle();
+  assert.deepEqual(JSON.parse(requestCalls(h, "/api/boot-images/import")[0].options.body), {
+    source: "ipxe", name: "Alpine rescue", url: scriptUrl,
+  });
 });
 
 test("boot API failures are rendered as actionable catalog and import messages", async () => {

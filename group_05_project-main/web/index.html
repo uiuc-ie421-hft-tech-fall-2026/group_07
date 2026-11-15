@@ -219,6 +219,20 @@
               <button class="btn btn-secondary" type="submit">Add iSCSI target</button>
             </form>
 
+            <form id="boot-ipxe-form" class="boot-source-form">
+              <h4>iPXE rescue script</h4>
+              <p>Chain a reviewed boot script served on the isolated boot network. The server does not verify that the script is reachable.</p>
+              <label class="boot-field" for="boot-ipxe-url">
+                <span>Script URL</span>
+                <input id="boot-ipxe-url" name="url" class="text-input" type="url" placeholder="http://192.168.66.1/rescue/alpine/boot.ipxe" required />
+              </label>
+              <label class="boot-field" for="boot-ipxe-name">
+                <span>Catalog name</span>
+                <input id="boot-ipxe-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Alpine rescue" required />
+              </label>
+              <button class="btn btn-secondary" type="submit">Add boot script</button>
+            </form>
+
             <form id="boot-local-form" class="boot-source-form">
               <h4>Image already on the Pi</h4>
               <p>Choose an unregistered file directly inside the configured network boot image directory.</p>

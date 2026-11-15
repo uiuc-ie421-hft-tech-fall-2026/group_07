@@ -34,6 +34,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const bootUploadForm = document.getElementById("boot-upload-form");
   const bootUrlForm = document.getElementById("boot-url-form");
   const bootIscsiForm = document.getElementById("boot-iscsi-form");
+  const bootIpxeForm = document.getElementById("boot-ipxe-form");
   const bootLocalForm = document.getElementById("boot-local-form");
   const bootLocalFileSelect = document.getElementById("boot-local-filename");
    
@@ -460,7 +461,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function sourceLabel(source) {
-    const labels = { upload: "Uploaded", url: "HTTP(S)", local: "Pi storage", iscsi: "iSCSI" };
+    const labels = { upload: "Uploaded", url: "HTTP(S)", local: "Pi storage", iscsi: "iSCSI", ipxe: "iPXE script" };
     return Object.prototype.hasOwnProperty.call(labels, source)
       ? labels[source]
       : (source ? String(source) : "Unknown source");
@@ -542,9 +543,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const metadata = document.createElement("span");
       metadata.className = "boot-image-metadata";
       const details = [sourceLabel(image.source)];
-      const sizeText = formatImageSize(image.size);
+      const sizeText = image.source === "ipxe" ? "" : formatImageSize(image.size);
       if (sizeText) details.push(sizeText);
       if (image.filename && image.filename !== image.name) details.push(image.filename);
+      if (image.availability === "unverified") details.push("Reachability unverified");
       metadata.textContent = details.join(" · ");
       info.appendChild(metadata);
 
@@ -856,6 +858,23 @@ document.addEventListener("DOMContentLoaded", () => {
         name: formValue(bootIscsiForm, "name") || target,
         target,
       });
+    });
+  }
+
+  if (bootIpxeForm) {
+    bootIpxeForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const url = formValue(bootIpxeForm, "url");
+      const name = formValue(bootIpxeForm, "name");
+      if (!/^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*[A-Za-z0-9_-]\.ipxe$/.test(url)) {
+        setBootSourceStatus("Enter a plain HTTP(S) .ipxe URL without credentials, queries, or command characters.", "error");
+        return;
+      }
+      if (!name) {
+        setBootSourceStatus("Name the boot script.", "error");
+        return;
+      }
+      importBootImage(bootIpxeForm, { source: "ipxe", name, url });
     });
   }
 

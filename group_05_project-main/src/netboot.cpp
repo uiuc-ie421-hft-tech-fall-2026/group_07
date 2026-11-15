@@ -229,6 +229,7 @@ static bool file_size(const std::string &filename, uint64_t *size) {
 
 static bool image_available(const BootImage &image) {
     if (image.source == "iscsi") return !image.iscsi_target.empty();
+    if (image.source == "ipxe") return !image.source_url.empty();
     uint64_t actual_size = 0;
     return file_size(image.filename, &actual_size) && actual_size == image.size;
 }
@@ -245,9 +246,10 @@ static cJSON *image_to_json(const BootImage &image) {
     add_string(obj, "sourceUrl", image.source_url);
     add_string(obj, "iscsiTarget", image.iscsi_target);
     cJSON_AddBoolToObject(obj, "available", available);
-    add_string(obj, "availability", available ? "available" : "missing");
+    add_string(obj, "availability", !available ? "missing" : image.source == "ipxe" ? "unverified" : "available");
     cJSON_AddNumberToObject(obj, "createdAt", static_cast<double>(image.created_at));
     if (image.source == "iscsi") add_string(obj, "url", image.iscsi_target);
+    else if (image.source == "ipxe") add_string(obj, "url", image.source_url);
     else add_string(obj, "url", "/boot-images/" + image.filename);
     return obj;
 }
@@ -370,6 +372,8 @@ static std::string build_menu() {
         out << ':' << image.id << "\n";
         if (image.source == "iscsi") {
             out << "sanboot " << image.iscsi_target << " || goto failed\n";
+        } else if (image.source == "ipxe") {
+            out << "chain " << image.source_url << " || goto failed\n";
         } else {
             out << "sanboot http://${boot-server}/boot-images/" << url_encode_path(image.filename) << " || goto failed\n";
         }
@@ -402,6 +406,16 @@ static bool valid_http_url(const std::string &url) {
     if (authority_end == authority_begin) return false;
     std::string authority = url.substr(authority_begin, authority_end - authority_begin);
     if (authority.find('@') != std::string::npos) return false;
+    return true;
+}
+
+static bool valid_ipxe_script_url(const std::string &url) {
+    if (!valid_http_url(url) || url.size() > 512 ||
+        url.size() < 5 || url.compare(url.size() - 5, 5, ".ipxe") != 0) return false;
+    // iPXE interprets metacharacters in command lines. Accept a plain URL only.
+    for (unsigned char ch : url) {
+        if (!(std::isalnum(ch) || ch == ':' || ch == '/' || ch == '.' || ch == '_' || ch == '-')) return false;
+    }
     return true;
 }
 
@@ -568,9 +582,11 @@ static void read_catalog() {
             if (cJSON_IsNumber(size) && size->valuedouble >= 0) image.size = static_cast<uint64_t>(size->valuedouble);
             if (cJSON_IsNumber(created)) image.created_at = static_cast<int64_t>(created->valuedouble);
             if (!safe_id(image.id) || image.name.empty() || !valid_display_name(image.name)) continue;
-            if (image.source != "upload" && image.source != "url" && image.source != "local" && image.source != "iscsi") continue;
+            if (image.source != "upload" && image.source != "url" && image.source != "local" && image.source != "iscsi" && image.source != "ipxe") continue;
             if (image.source == "iscsi") {
                 if (!valid_iscsi_target(image.iscsi_target)) continue;
+            } else if (image.source == "ipxe") {
+                if (!valid_ipxe_script_url(image.source_url)) continue;
             } else if (!safe_basename(image.filename)) {
                 continue;
             }
@@ -982,8 +998,11 @@ static bool route_import(struct mg_connection *c, struct mg_http_message *hm) {
     } else if (source == "iscsi") {
         if (!valid_iscsi_target(target)) { reply_error(c, 400, "iSCSI target must be an iPXE iscsi: URI using safe URI characters"); return true; }
         image.iscsi_target = target;
+    } else if (source == "ipxe") {
+        if (!valid_ipxe_script_url(url)) { reply_error(c, 400, "iPXE script URL must be a plain HTTP(S) .ipxe URL without credentials or command characters"); return true; }
+        image.source_url = url;
     } else {
-        reply_error(c, 400, "source must be url, local, or iscsi");
+        reply_error(c, 400, "source must be url, local, iscsi, or ipxe");
         return true;
     }
     add_image(image, c);
@@ -1007,7 +1026,7 @@ static bool route_list(struct mg_connection *c) {
     cJSON *local_files = cJSON_CreateArray();
     cJSON_AddItemToObject(body, "localFiles", local_files);
     std::set<std::string> registered;
-    for (const auto &image : g_images) if (image.source != "iscsi") registered.insert(image.filename);
+    for (const auto &image : g_images) if (image.source != "iscsi" && image.source != "ipxe") registered.insert(image.filename);
     DIR *dir = opendir(g_image_root.c_str());
     if (dir) {
         struct dirent *entry = nullptr;
