@@ -130,7 +130,7 @@ Agent tool `mount_media` → `/api/mount_file` / upload flows.
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |
-| GET | `/api/netdisk/status` | nfs/iscsi |
+| GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"}}`. File presence is a preparation check, not proof of a live NFS export or target persistence. |
 | GET/POST | `/api/iscsi/luns` | |
 
 Deprecated aliases (do not use in new code): `/api/images`, `/api/netboot/status`, `/api/netboot/enable`.

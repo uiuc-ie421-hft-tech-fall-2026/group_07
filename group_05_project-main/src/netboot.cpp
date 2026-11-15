@@ -1088,6 +1088,34 @@ static bool route_netboot(struct mg_connection *c) {
     return true;
 }
 
+static bool regular_nonempty(const fs::path &path) {
+    struct stat st{};
+    return lstat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+static bool route_netdisk_status(struct mg_connection *c) {
+    fs::path root = env_or("NETBOOT_RESCUE_ROOT", "/var/lib/kvm/rescue/alpine");
+    fs::path exports = env_or("NETBOOT_NFS_EXPORTS_FILE", "/etc/exports.d/kvm-rescue.exports");
+    bool bundle = regular_nonempty(root / "boot.ipxe") && regular_nonempty(root / "vmlinuz-lts") &&
+                  regular_nonempty(root / "initramfs-lts") && regular_nonempty(root / "modloop-lts") &&
+                  regular_nonempty(root / "repository/x86_64/APKINDEX.tar.gz");
+    bool export_config = regular_nonempty(exports);
+    cJSON *body = cJSON_CreateObject();
+    cJSON *nfs = cJSON_CreateObject();
+    cJSON *iscsi = cJSON_CreateObject();
+    cJSON_AddBoolToObject(nfs, "bundlePresent", bundle);
+    cJSON_AddBoolToObject(nfs, "exportConfigured", export_config);
+    cJSON_AddBoolToObject(nfs, "targetMountVerified", false);
+    cJSON_AddBoolToObject(nfs, "persistenceVerified", false);
+    add_string(nfs, "status", bundle && export_config ? "ready_for_validation" :
+                             bundle || export_config ? "incomplete" : "not_configured");
+    add_string(iscsi, "status", "not_configured");
+    cJSON_AddItemToObject(body, "nfs", nfs);
+    cJSON_AddItemToObject(body, "iscsi", iscsi);
+    reply_json(c, 200, print_json(body));
+    return true;
+}
+
 static bool method_is(struct mg_http_message *hm, const char *method) {
     return mg_strcmp(hm->method, mg_str(method)) == 0;
 }
@@ -1232,6 +1260,10 @@ bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm
     if (uri == "/api/netboot") {
         if (!method_is(hm, "GET")) { reply_error(c, 405, "Method not allowed"); return true; }
         return route_netboot(c);
+    }
+    if (uri == "/api/netdisk/status") {
+        if (!method_is(hm, "GET")) { reply_error(c, 405, "Method not allowed"); return true; }
+        return route_netdisk_status(c);
     }
     if (uri == "/boot/menu.ipxe") {
         if (!method_is(hm, "GET") && !method_is(hm, "HEAD")) { reply_error(c, 405, "Method not allowed"); return true; }

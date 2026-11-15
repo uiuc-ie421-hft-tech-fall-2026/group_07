@@ -142,6 +142,11 @@ class NetbootApiTest(unittest.TestCase):
         self.assertEqual(netboot["imageCount"], 0)
         self.assertIsNone(netboot["current"])
 
+        status, _, body = self.request("/api/netdisk/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["nfs"]["status"], "not_configured")
+        self.assertEqual(self.request("/api/netdisk/status", "POST")[0], 405)
+
         method_cases = [
             ("/api/netboot", "POST"),
             ("/api/boot-images", "POST"),
@@ -158,6 +163,27 @@ class NetbootApiTest(unittest.TestCase):
             with self.subTest(path=path, method=method):
                 status, _, body = self.request(path, method)
                 self.assertEqual(status, 405, body)
+
+    def test_netdisk_status_reports_files_without_claiming_target_persistence(self):
+        bundle = self.root / "rescue"
+        (bundle / "repository/x86_64").mkdir(parents=True)
+        for name in ("boot.ipxe", "vmlinuz-lts", "initramfs-lts", "modloop-lts",
+                     "repository/x86_64/APKINDEX.tar.gz"):
+            (bundle / name).write_bytes(b"verified fixture")
+        exports = self.root / "kvm-rescue.exports"
+        self.server.env.update({"NETBOOT_RESCUE_ROOT": str(bundle),
+                                "NETBOOT_NFS_EXPORTS_FILE": str(exports)})
+        self.server.restart()
+        _, _, body = self.request("/api/netdisk/status")
+        self.assertEqual(json.loads(body)["nfs"]["status"], "incomplete")
+        exports.write_text("/srv/kvm-rescue 192.168.66.50/32(rw,all_squash)\n")
+        _, _, body = self.request("/api/netdisk/status")
+        nfs = json.loads(body)["nfs"]
+        self.assertEqual(nfs["status"], "ready_for_validation")
+        self.assertTrue(nfs["bundlePresent"])
+        self.assertTrue(nfs["exportConfigured"])
+        self.assertFalse(nfs["targetMountVerified"])
+        self.assertFalse(nfs["persistenceVerified"])
 
     def test_malformed_json_and_invalid_fields_do_not_mutate_state(self):
         malformed_bodies = (b"", b"{", b"[]", b"null", b"\"text\"")

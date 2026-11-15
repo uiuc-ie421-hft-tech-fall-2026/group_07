@@ -84,6 +84,8 @@ class ServerFixture:
                 "ENABLE": "1" if self.enabled else "0",
                 "NETBOOT_ENABLED": "1" if self.enabled else "0",
                 "NETBOOT_IMAGE_ROOT": str(self.images),
+                "NETBOOT_RESCUE_ROOT": str(self.root / "rescue"),
+                "NETBOOT_NFS_EXPORTS_FILE": str(self.root / "kvm-rescue.exports"),
                 "NETBOOT_MENU_PATH": str(self.root / "http" / "boot" / "menu.ipxe"),
                 "NETBOOT_HTTP_HOST": f"127.0.0.1:{self.port}",
                 "NETBOOT_MAX_IMAGE_BYTES": str(1024 * 1024),
