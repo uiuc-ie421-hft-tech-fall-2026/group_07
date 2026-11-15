@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="styles.css" />
     <script src="audit.js" defer></script>
     <script src="video_health.js" defer></script>
+    <script src="panel_tabs.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -61,7 +62,7 @@
     <!-- Sliding Control Panel -->
     <div id="control-panel" class="control-panel">
       <div class="panel-header">
-        <h2>Settings & Controls</h2>
+        <h2>Dashboard</h2>
         <span id="session-user" class="session-user" aria-label="Signed in user"></span>
         <button id="logout-btn" class="btn-text" type="button">Sign out</button>
         <button id="close-panel" class="close-btn">
@@ -72,10 +73,17 @@
         </button>
       </div>
 
+      <nav class="panel-tabs" aria-label="Dashboard sections">
+        <button type="button" data-tab-button="control" aria-current="page">Control</button>
+        <button type="button" data-tab-button="boot">Boot</button>
+        <button type="button" data-tab-button="media">Media</button>
+        <button type="button" data-tab-button="activity">Activity</button>
+      </nav>
+
       <div class="panel-content">
         
         <!-- Input Settings Section -->
-        <section class="panel-section">
+        <section class="panel-section" data-panel-tab="control">
           <div class="section-title">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M20 14.66V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5.34"/>
@@ -105,7 +113,7 @@
         </section>
 
         <!-- USB Drive Manager Section -->
-        <section class="panel-section">
+        <section class="panel-section" data-panel-tab="media" hidden>
           <div class="section-title">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"/>
@@ -155,7 +163,7 @@
         </section>
 
         <!-- Network Boot image catalog (separate from USB virtual media) -->
-        <section class="panel-section" id="network-boot-section">
+        <section class="panel-section" id="network-boot-section" data-panel-tab="boot" hidden>
           <div class="section-title">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="5" cy="12" r="3"/>
@@ -266,7 +274,7 @@
         </section>
 
         <!-- Network Drive Section -->
-        <section class="panel-section">
+        <section class="panel-section" data-panel-tab="media" hidden>
           <div class="section-title">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="2" y="7" width="20" height="14" rx="2"/>
@@ -350,7 +358,7 @@
           </details>
         </section>
 
-        <section class="panel-section" aria-labelledby="audit-heading">
+        <section class="panel-section" aria-labelledby="audit-heading" data-panel-tab="activity" hidden>
           <div class="section-header-row">
             <h3 id="audit-heading">Activity history</h3>
             <button id="refresh-audit" class="btn-text" type="button">Refresh</button>
