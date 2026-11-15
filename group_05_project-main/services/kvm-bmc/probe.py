@@ -5,6 +5,7 @@ import argparse
 import base64
 import ipaddress
 import json
+import math
 from pathlib import Path
 import re
 import ssl
@@ -108,6 +109,73 @@ class RedfishClient:
             return None
         return self.get(first["@odata.id"])
 
+    def members(self, parent, key, limit=64):
+        link = parent.get(key) if isinstance(parent, dict) else None
+        if not isinstance(link, dict) or not link.get("@odata.id"):
+            return []
+        collection = self.get(link["@odata.id"])
+        entries = collection.get("Members")
+        if not isinstance(entries, list):
+            raise ProbeError("BMC returned an invalid collection")
+        resources = []
+        for entry in entries[:limit]:
+            if isinstance(entry, dict) and entry.get("@odata.id"):
+                resources.append(self.get(entry["@odata.id"]))
+        return resources
+
+    @staticmethod
+    def health(value):
+        value = value.get("Health") if isinstance(value, dict) else None
+        return {"OK": "ok", "Warning": "warn", "Critical": "crit"}.get(value, "unknown") if isinstance(value, str) else "unknown"
+
+    @staticmethod
+    def short_string(value, limit=256):
+        return value[:limit] if isinstance(value, str) else None
+
+    def snapshot(self):
+        root = self.get("/redfish/v1/")
+        system = self.first_member(root, "Systems")
+        chassis = self.first_member(root, "Chassis")
+        manager = self.first_member(root, "Managers")
+        sensors = []
+        for item in self.members(chassis, "Sensors"):
+            reading = item.get("Reading")
+            if (isinstance(reading, bool) or not isinstance(reading, (int, float)) or
+                    abs(reading) > 1e12 or (isinstance(reading, float) and not math.isfinite(reading))):
+                reading = None
+            sensors.append({
+                "id": self.short_string(item.get("Id")),
+                "name": self.short_string(item.get("Name")),
+                "value": reading,
+                "unit": self.short_string(item.get("ReadingUnits"), 32),
+                "status": self.health(item.get("Status")),
+                "locator": self.short_string(item.get("PhysicalContext"), 64),
+            })
+        events = []
+        for owner in (manager, system, chassis):
+            for log in self.members(owner, "LogServices", limit=8):
+                for entry in self.members(log, "Entries", limit=50):
+                    events.append({
+                        "id": self.short_string(entry.get("Id")),
+                        "ts": self.short_string(entry.get("Created"), 64),
+                        "severity": {"OK": "ok", "Warning": "warn", "Critical": "crit"}.get(
+                            entry.get("Severity"), "unknown") if isinstance(entry.get("Severity"), str) else "unknown",
+                        "message": self.short_string(entry.get("Message"), 512),
+                    })
+                if len(events) >= 100:
+                    break
+            if len(events) >= 100:
+                break
+        return {
+            "reachable": True, "protocol": "redfish",
+            "power": {"state": {"On": "on", "Off": "off"}.get(
+                system.get("PowerState"), "unknown") if system and isinstance(system.get("PowerState"), str)
+                else "unknown", "source": "bmc"},
+            "firmwareVersion": self.short_string(manager.get("FirmwareVersion")) if manager else None,
+            "sensors": sensors,
+            "events": events[:100],
+        }
+
     def probe(self):
         root = self.get("/redfish/v1/")
         system = self.first_member(root, "Systems")
@@ -135,6 +203,7 @@ class RedfishClient:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="/etc/kvm/bmc.conf")
+    parser.add_argument("--snapshot", action="store_true", help="read normalized sensor and event snapshot")
     args = parser.parse_args(argv)
     try:
         config = read_config(args.config)
@@ -143,7 +212,8 @@ def main(argv=None):
                 "power": False, "sensors": False, "events": False}}
         else:
             try:
-                result = RedfishClient(config).probe()
+                client = RedfishClient(config)
+                result = client.snapshot() if args.snapshot else client.probe()
                 result["configured"] = True
             except (ProbeError, urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
                 result = {"reachable": False, "configured": True, "error": str(error),

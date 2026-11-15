@@ -56,6 +56,45 @@ class BmcProbeTest(unittest.TestCase):
                     "Systems": {"@odata.id": link}
                 }).probe()
 
+    def test_normalizes_read_only_sensor_and_event_snapshot(self):
+        resources = {
+            "/redfish/v1/": {"Systems": {"@odata.id": "/redfish/v1/Systems"},
+                            "Chassis": {"@odata.id": "/redfish/v1/Chassis"},
+                            "Managers": {"@odata.id": "/redfish/v1/Managers"}},
+            "/redfish/v1/Systems": {"Members": [{"@odata.id": "/redfish/v1/Systems/1"}]},
+            "/redfish/v1/Systems/1": {"PowerState": "On"},
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {"Sensors": {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}},
+            "/redfish/v1/Chassis/1/Sensors": {"Members": [
+                {"@odata.id": "/redfish/v1/Chassis/1/Sensors/inlet"},
+                {"@odata.id": "/redfish/v1/Chassis/1/Sensors/missing"}]},
+            "/redfish/v1/Chassis/1/Sensors/inlet": {"Id": "inlet", "Name": "Inlet Temp",
+                "Reading": 24.1, "ReadingUnits": "Cel", "Status": {"Health": "OK"}},
+            "/redfish/v1/Chassis/1/Sensors/missing": {"Id": "missing", "Reading": "unavailable"},
+            "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
+            "/redfish/v1/Managers/1": {"FirmwareVersion": "1.2.3",
+                "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
+            "/redfish/v1/Managers/1/LogServices": {"Members": [
+                {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"}]},
+            "/redfish/v1/Managers/1/LogServices/SEL": {"Entries": {
+                "@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries"}},
+            "/redfish/v1/Managers/1/LogServices/SEL/Entries": {"Members": [
+                {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries/1"}]},
+            "/redfish/v1/Managers/1/LogServices/SEL/Entries/1": {"Id": "1",
+                "Created": "2026-11-15T12:00:00Z", "Severity": "Warning", "Message": "Fan low"},
+        }
+        calls = []
+        def transport(path):
+            calls.append(path)
+            return resources[path]
+        snapshot = probe.RedfishClient(probe.read_config(self.config), transport).snapshot()
+        self.assertEqual(snapshot["power"], {"state": "on", "source": "bmc"})
+        self.assertEqual(snapshot["sensors"][0]["value"], 24.1)
+        self.assertEqual(snapshot["sensors"][0]["status"], "ok")
+        self.assertIsNone(snapshot["sensors"][1]["value"])
+        self.assertEqual(snapshot["events"][0]["severity"], "warn")
+        self.assertTrue(all(path.startswith("/redfish/v1/") for path in calls))
+
     def test_disabled_missing_and_bad_permissions(self):
         missing = Path(self.temp.name) / "missing.conf"
         self.assertFalse(probe.read_config(missing)["enabled"])

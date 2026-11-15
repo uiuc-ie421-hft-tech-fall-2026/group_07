@@ -8,6 +8,9 @@ Copy `config/bmc.conf.example` to `/etc/kvm/bmc.conf`, edit the target IPv4 addr
 sudo install -m 0600 config/bmc.conf.example /etc/kvm/bmc.conf
 sudoedit /etc/kvm/bmc.conf
 python3 services/kvm-bmc/probe.py --config /etc/kvm/bmc.conf
+python3 services/kvm-bmc/probe.py --config /etc/kvm/bmc.conf --snapshot
 ```
 
-An absent or disabled config reports `configured:false`; an enabled but unreachable BMC reports `reachable:false` with a short error. The output excludes credentials and raw Redfish documents. This probe does not establish sensor values, SEL entries, power safety, or target hardware support. Save a sanitized fixture from the actual target before implementing the sidecar and authenticated proxy described in the plan.
+An absent or disabled config reports `configured:false`; an enabled but unreachable BMC reports `reachable:false` with a short error. The output excludes credentials and raw Redfish documents. The default probe reports advertised capabilities; it does not read values or establish power safety or target hardware support. Save a sanitized fixture from the actual target before implementing the sidecar and authenticated proxy described in the plan.
+
+`--snapshot` additionally reads the first system's power state, up to 64 chassis sensor resources, and up to 100 event entries across available log services. It returns bounded normalized fields with `unknown` or `null` when the BMC omits data. This remains a command-line, read-only probe; the dashboard capability stays off until a sidecar and authenticated proxy are integrated and verified on the target.
