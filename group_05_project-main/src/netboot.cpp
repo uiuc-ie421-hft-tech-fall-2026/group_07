@@ -516,11 +516,15 @@ static bool commit_temp_file(const std::string &temp_name, const std::string &fi
     if (!safe_basename(filename)) return false;
     int rootfd = open(g_image_root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (rootfd < 0) return false;
-    struct stat st{};
-    bool free_name = fstatat(rootfd, filename.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
-    bool ok = free_name && renameat(rootfd, temp_name.c_str(), rootfd, filename.c_str()) == 0;
-    if (ok) fsync(rootfd);
-    else unlinkat(rootfd, temp_name.c_str(), 0);
+    // linkat is atomic and fails with EEXIST if another writer claimed the name.
+    // A check followed by renameat could replace that writer's image.
+    bool ok = linkat(rootfd, temp_name.c_str(), rootfd, filename.c_str(), 0) == 0;
+    if (ok) {
+        unlinkat(rootfd, temp_name.c_str(), 0);
+        fsync(rootfd);
+    } else {
+        unlinkat(rootfd, temp_name.c_str(), 0);
+    }
     close(rootfd);
     return ok;
 }
