@@ -10,10 +10,10 @@ if ! command -v make &> /dev/null; then
     sudo apt-get update && sudo apt-get install -y build-essential
 fi
 
-if ! command -v dnsmasq &> /dev/null || ! test -r /usr/lib/ipxe/undionly.kpxe || ! command -v curl &> /dev/null; then
+if ! command -v dnsmasq &> /dev/null || ! test -r /usr/lib/ipxe/undionly.kpxe || ! command -v curl &> /dev/null || ! command -v python3 &> /dev/null; then
     echo "Installing netboot dependencies..."
     sudo apt-get update
-    sudo apt-get install -y dnsmasq-base ipxe curl
+    sudo apt-get install -y dnsmasq-base ipxe curl python3
 fi
 
 # 1. Stop existing services 

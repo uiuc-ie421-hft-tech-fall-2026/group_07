@@ -230,6 +230,8 @@ Network boot uses a separate Ethernet interface on the Pi and a dedicated target
 1. Connect the Pi's second NIC, the target server's boot NIC, and (if using a LAN drive) the iSCSI storage server to the same isolated switch/VLAN. Keep this network separate from the Pi's management uplink.
 2. Run `sudo ./install.sh`. It installs `dnsmasq-base` and iPXE binaries, prepares storage, and installs `kvm-netboot.service`. This service runs its own `dnsmasq` instance bound to the selected boot NIC.
 3. Edit `/etc/pikvm/netboot.conf`: set `IFACE`, `ADDR`, `NETMASK`, `DHCP_RANGE`, and `NETBOOT_HTTP_HOST` for that isolated network, then set `ENABLE=1`. The example uses `eth1` and `192.168.66.1/24`. Do not point `IFACE` at the Pi's management/default-route interface.
+
+The netboot service rejects an invalid address or netmask, a DHCP pool outside the configured subnet (or containing the Pi address), and an HTTP host that does not match the Pi's boot address. It checks these before bringing up the interface or starting dnsmasq.
 4. Run `sudo systemctl enable --now kvm-netboot` and `sudo systemctl restart kvm-web`. Check `systemctl status kvm-netboot` and `curl http://192.168.66.1:8000/boot/menu.ipxe` from the boot network.
 5. In the web interface, add a source and choose **Boot this next**. PXE boot or reboot the target from the boot NIC.
 

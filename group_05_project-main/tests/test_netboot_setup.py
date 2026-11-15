@@ -101,8 +101,18 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
 
     def test_invalid_configuration_is_rejected_before_network_mutation(self):
         for key, value in (("IFACE", "boot0;touch oops"), ("ADDR", "garbage"),
+                           ("ADDR", "999.999.999.1/24"), ("ADDR", "192.168.66.0/24"),
+                           ("ADDR", "192.168.66.1/31"),
                            ("NETMASK", "bad"), ("DHCP_RANGE", "bad"),
+                           ("NETMASK", "255.255.0.0"),
+                           ("DHCP_RANGE", "192.168.67.50,192.168.67.100"),
+                           ("DHCP_RANGE", "192.168.66.100,192.168.66.50"),
+                           ("DHCP_RANGE", "192.168.66.1,192.168.66.50"),
+                           ("DHCP_RANGE", "192.168.66.0,192.168.66.50"),
                            ("NETBOOT_HTTP_HOST", "example.com:8000"),
+                           ("NETBOOT_HTTP_HOST", "192.168.67.1:8000"),
+                           ("NETBOOT_HTTP_HOST", "192.168.66.1:0"),
+                           ("NETBOOT_HTTP_HOST", "192.168.66.1:65536"),
                            ("TFTP_ROOT", "relative/path"), ("TFTP_ROOT", "/tmp/../etc"),
                            ("TFTP_ROOT", "/tmp/tftp\nlog-queries")):
             with self.subTest(key=key, value=value):

@@ -15,7 +15,7 @@ if [[ "${ENABLE:-0}" != 1 ]]; then
   exit 0
 fi
 
-for command in ip dnsmasq install; do
+for command in ip dnsmasq install python3; do
   command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }
 done
 
@@ -30,10 +30,46 @@ if grep -q '^default' <<< "$default_routes"; then
   echo "Refusing to serve DHCP on default-route interface $IFACE" >&2
   exit 1
 fi
-[[ "${ADDR:-}" =~ ^[0-9.]+/[0-9]+$ ]] || { echo "Invalid ADDR" >&2; exit 1; }
-[[ "${NETMASK:-}" =~ ^[0-9.]+$ ]] || { echo "Invalid NETMASK" >&2; exit 1; }
-[[ "${DHCP_RANGE:-}" =~ ^[0-9.]+,[0-9.]+$ ]] || { echo "Invalid DHCP_RANGE" >&2; exit 1; }
-[[ "${NETBOOT_HTTP_HOST:-}" =~ ^[0-9.]+:[0-9]+$ ]] || { echo "Invalid NETBOOT_HTTP_HOST" >&2; exit 1; }
+# Validate address relationships before changing the interface or starting DHCP.
+python3 - "${ADDR:-}" "${NETMASK:-}" "${DHCP_RANGE:-}" "${NETBOOT_HTTP_HOST:-}" <<'PY'
+import ipaddress
+import sys
+
+addr, mask, pool, http_host = sys.argv[1:]
+
+def invalid(field):
+    raise SystemExit(f"Invalid {field}")
+
+try:
+    iface = ipaddress.IPv4Interface(addr)
+    if iface.network.prefixlen > 30 or iface.ip in (iface.network.network_address, iface.network.broadcast_address):
+        invalid("ADDR")
+except ValueError:
+    invalid("ADDR")
+
+try:
+    if ipaddress.IPv4Address(mask) != iface.network.netmask:
+        invalid("NETMASK")
+except ValueError:
+    invalid("NETMASK")
+
+try:
+    first, last = (ipaddress.IPv4Address(value) for value in pool.split(","))
+    if (first not in iface.network or last not in iface.network or first > last or
+            first <= iface.ip <= last or
+            first in (iface.network.network_address, iface.network.broadcast_address) or
+            last in (iface.network.network_address, iface.network.broadcast_address)):
+        invalid("DHCP_RANGE")
+except (ValueError, TypeError):
+    invalid("DHCP_RANGE")
+
+try:
+    host, port = http_host.rsplit(":", 1)
+    if ipaddress.IPv4Address(host) != iface.ip or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        invalid("NETBOOT_HTTP_HOST")
+except (ValueError, TypeError):
+    invalid("NETBOOT_HTTP_HOST")
+PY
 [[ "${TFTP_ROOT:-}" =~ ^/[a-zA-Z0-9_./-]+$ && "${TFTP_ROOT}" != *..* ]] || { echo "Invalid TFTP_ROOT" >&2; exit 1; }
 
 ip link set dev "$IFACE" up
