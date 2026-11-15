@@ -2,7 +2,7 @@
 
 **Rule:** Browsers never talk to sidecars directly. All `/api/*` and control WebSockets terminate on **kvm-web** after Caddy TLS (except static files and WHEP, which still require auth).
 
-Firmware on the isolated boot network has a separate read-only HTTP listener at `BOOT_IP:8001`. It serves only `/boot/menu.ipxe` and `/boot-images/<filename>`; it has no `/api/*`, WebSocket, login, or dashboard route. Management browsers use Caddy and the loopback `kvm-web` listener for catalog control. The boot listener is implemented by `kvm-boot-http.service`, not a catalog API sidecar.
+Firmware on the isolated boot network has a separate read-only HTTP listener at `BOOT_IP:8001`. It serves `/boot/menu.ipxe`, `/boot-images/<filename>`, and a deployed `/rescue/alpine/*` bundle; it has no `/api/*`, WebSocket, login, or dashboard route. Management browsers use Caddy and the loopback `kvm-web` listener for catalog control. The boot listener is implemented by `kvm-boot-http.service`, not a catalog API sidecar.
 
 ```
 Engineer browser ──TLS──► Caddy :443

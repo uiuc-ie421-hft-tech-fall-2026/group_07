@@ -1,4 +1,5 @@
 *.sh text eol=lf
+group_05_project-main/images/alpine-rescue/runtime/rescue-work text eol=lf
 .githooks/* text eol=lf
 Makefile text eol=lf
 *.c text eol=lf

@@ -1,0 +1,8 @@
+{
+  "boot_server": "192.168.66.1",
+  "boot_port": "8001",
+  "target_ip": "192.168.66.50",
+  "boot_cidr": "192.168.66.0/24",
+  "target_id": "target-01",
+  "nfs_export": "/srv/kvm-rescue"
+}

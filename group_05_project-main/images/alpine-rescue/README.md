@@ -1,0 +1,121 @@
+# Alpine rescue and NFS work storage
+
+Standalone tooling for the selected [alternate dashboard plan](../../../plans/ALTERNATE-PARALLEL-DASHBOARD-PLAN.md): boot an x86_64 target into Alpine in RAM and retain selected work on a Pi-hosted NFS export. The Pi is the file/storage server, not the machine booting this x86_64 image. Other target architectures need a separately verified recipe.
+
+This branch builds the feature independently. It does not change the application, DHCP setup, installer, GPIO, USB uploads, or teammate boot catalog. It prepares files for an operator to review and deploy; running the builder never mounts filesystems, starts services, or changes host networking.
+
+## What is implemented
+
+- Download and SHA-256 verification of the pinned official Alpine **3.24.3 x86_64** netboot archive; extraction of its `lts` kernel, initramfs and modloop without arbitrary archive extraction.
+- A signed Alpine package repository containing the recursive base/NFS dependencies, plus an offline package-install check and a file checksum manifest.
+- A local-only iPXE recipe and deterministic `apkovl` overlay with Alpine's default boot services and the `rescue-work` helper.
+- NFSv4 configuration restricted to one target IP, identity squashing, a new-storage preparation script, and an HTTP site bound to the boot-network address.
+- Manual mount/status commands and a marker that an operator can verify after reboot. Missing or wrong NFS mounts fail; the helper never reports a RAM directory as persistent storage.
+
+The root filesystem remains in RAM. This is **NFS work-data persistence**, not an NFS root, an overlay root, or a persistent operating-system installation. No target disk is automatically mounted or modified. The stock Alpine console login behavior is retained; no SSH server or remote shell is enabled by this recipe.
+
+## Build without a Pi
+
+The Python builder needs Python 3.10+ and uses only the standard library. Package staging needs the matching Alpine release in a disposable Linux container (root inside that container). Docker on an ARM host uses the x86_64 platform explicitly.
+
+From this directory:
+
+```sh
+mkdir -p work
+python3 rescue.py fetch --output work/assets
+
+docker run --rm --platform linux/amd64 \
+  -v "$PWD:/source:ro" -v "$PWD/work:/output" \
+  alpine:3.24.3 sh /source/stage-packages.sh /output/packages
+
+cp example.json work/target.json
+# Edit work/target.json for the dedicated boot subnet and target.
+python3 rescue.py build --assets work/assets --packages work/packages \
+  --config work/target.json --output work/bundle
+```
+
+All output directories must be new. A failed build removes its temporary staging files; an existing bundle is never intentionally replaced. Keep separate versioned bundles rather than rebuilding into a live HTTP directory.
+
+`fetch` pins the release archive's size and SHA-256 from [Alpine's release metadata](https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/latest-releases.yaml), recorded in `release.json`. It streams the download and copies only three regular files. If the local Python installation lacks trusted TLS certificates, fix its CA configuration or download the archive using a correctly configured TLS client and use `--archive PATH`; checksum verification still applies. TLS verification is never disabled.
+
+The v3.24 package repository can receive updates. Staging pins the base release, retains the original signed index, verifies package installation against Alpine's keys without network access, and records the exact package snapshot in `packages.json`. Retain that directory and `assets.json` to rebuild from the same inputs. Updating the release requires updating the lock, package staging pin, tests, and CI together. The Python builder checks those recorded file hashes; it does not replace APK's signature/dependency checks.
+
+The target needs only the Pi's boot-network HTTP and NFS services. It does not download packages from the internet during boot. Internet access is needed on the build machine for initial staging.
+
+## Configuration and generated files
+
+`example.json` describes a private IPv4 boot subnet, its Pi address, boot HTTP port 8001, one target address, a stable target ID, and an export directory under `/srv` or `/mnt`. Addresses must be distinct usable hosts in the same subnet. The generator cannot infer whether that subnet is physically isolated; the operator must verify the wiring/VLAN. Reserve the configured target IP in DHCP, because the export permits exactly that address. Port 80 remains the default for standalone use when `boot_port` is omitted.
+
+| Output | Purpose |
+| --- | --- |
+| `boot.ipxe` | Kernel/initramfs recipe; all assets use `http://BOOT_SERVER/rescue/alpine/`. |
+| `vmlinuz-lts`, `initramfs-lts`, `modloop-lts` | Verified upstream boot files. |
+| `repository/x86_64/` | Original signed index and cached dependency packages. |
+| `rescue.apkovl.tar.gz` | Configuration and helper; no host credentials. |
+| `nfs/kvm-rescue.exports` | One target's NFS export with `all_squash`, UID/GID 65534. |
+| `nfs/kvm-rescue.conf` | NFSv4/TCP bound to the Pi boot address. |
+| `nfs/prepare-storage.sh` | Creates a new export directory; refuses existing directories and symlink paths. |
+| `Caddyfile.boot.example` | Generated only for standalone port 80 use; the integrated port 8001 listener serves the bundle without this file. |
+| `meta.json` | Artifact checksums, configuration, source manifests and explicit pending validation/integration status. |
+
+The overlay includes `/etc/.default_boot_services`. Alpine otherwise suppresses its default OpenRC service setup when an overlay is supplied. Boot modules therefore continue to be initialized normally. The upstream initramfs carries its modloop signature; the staged package set includes the verifier dependencies.
+
+## Manual deployment on the Pi
+
+These steps need a Pi/Linux server and isolated target network. They are not executed by the builder or tests. Review existing Caddy/NFS configuration before applying them; NFS daemon settings affect the server as a whole.
+
+1. Configure the Pi boot NIC with the chosen static address, keep forwarding to the management uplink off, and restrict TCP 80/2049 to the target network. Use the teammate's DHCP/TFTP setup or an existing isolated PXE service. Add a DHCP reservation matching `target_ip`. Do not attach the DHCP service to a general LAN.
+2. Copy the generated bundle to the Pi at `/var/lib/kvm/rescue/alpine` (the destination must not already contain an older deployment). For the integrated port 8001 setup, set `NETBOOT_RESCUE_ROOT=/var/lib/kvm/rescue/alpine` in `/etc/pikvm/netboot.conf` and restart `kvm-boot-http`; its file allowlist serves this bundle and no management API. For standalone port 80 use, install the generated `Caddyfile.boot.example` site after review, validate it with `caddy validate`, and reload Caddy. Preserve the authenticated management site and loopback backend.
+3. Install the Pi's `nfs-kernel-server` package. From the deployed bundle run `sudo sh nfs/prepare-storage.sh`. For existing/NVMe-backed storage, provision the export manually instead: the helper deliberately refuses to change ownership or permissions of existing data. Use a dedicated empty directory, owned by UID/GID 65534, mode 0750.
+4. Install the reviewed exports entry as `/etc/exports.d/kvm-rescue.exports` and the daemon configuration as `/etc/nfs.conf.d/kvm-rescue.conf`. Keep the full server path; this recipe does not assign `fsid=0`. Reload exports with `sudo exportfs -ra` and restart `nfs-kernel-server` so the bind/protocol changes take effect. Check `exportfs -v` and listening addresses. An existing custom NFSv4 pseudo-root may require a different client path and a separately reviewed recipe.
+5. In the target's iPXE console, with its network configured, run:
+
+   ```text
+   dhcp
+   chain http://192.168.66.1:8001/rescue/alpine/boot.ipxe
+   ```
+
+   Replace the address and port with the bundle's `meta.json` boot URL. In the integrated dashboard, register that URL as an **iPXE rescue script**, then select it for the next PXE boot. Use an appropriate iPXE BIOS/UEFI chainloader. Secure Boot support and target NIC/kernel compatibility still need validation on the chosen machine.
+
+NFS uses `sec=sys` on the isolated boot network. Source-IP restriction and squashing are not cryptographic authentication. The generated service is intentionally separate from session-authenticated management APIs. No secret belongs in the publicly served overlay.
+
+## Verify work storage and persistence
+
+At the target's rescue console:
+
+```sh
+rescue-work mount
+rescue-work status
+rescue-work probe-write demo-001
+reboot
+# Boot the same recipe again, then:
+rescue-work mount
+rescue-work probe-check demo-001
+```
+
+The first command mounts the exact configured server/export at `/work` using NFSv4, `hard`, `sec=sys`, `nodev`, `nosuid`, and `noexec`. Mounting is manual so a missing NFS server does not prevent reaching the rescue console. Hard NFS I/O, including a probe flush, can wait for an unavailable server; restore connectivity rather than claiming a successful save. The helper checks the actual mount table, expected source, protocol and options before writing.
+
+The marker is under `/work/TARGET_ID/.rescue-probe-TOKEN/marker`; it records the target, source and token. Existing probes are never overwritten. Choose a fresh token for each acceptance run. `probe-check` is also usable without reboot for troubleshooting, but only the full reboot sequence demonstrates persistence across reboot. Save selected diagnostics and reports under `/work/TARGET_ID/` after checking storage. `/etc`, `/root`, `/tmp` and other RAM-root changes do not persist.
+
+## Tests and limits
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Tests use synthetic boot files, temporary directories, fake mount tables, and fake mount/sync commands. They cover checksums, malformed configuration, safe tar handling, interrupted publication, wrong/unmounted/read-only filesystems, unsafe paths, marker integrity and fresh-process readback. They never mount NFS or modify host network/services.
+
+[The rescue workflow](../../../.github/workflows/rescue.yml) additionally stages real signed packages in Alpine, installs the dependency set offline into a temporary root, verifies the real netboot archive, and builds a complete bundle. That is build verification, not a demonstrated kernel boot or hardware NFS test.
+
+Hardware acceptance remains: BIOS/UEFI PXE, Alpine login, NIC/module discovery, NFS mount/permissions, marker verification after reboot, boot time/RAM usage, server/link loss, and retained diagnostic output. Record evidence and target details before declaring this workflow complete.
+
+## Integration status
+
+The authenticated boot catalog can register the bundle's `meta.json` boot URL and emits `chain` for it. The isolated `kvm-boot-http` listener serves the script, kernel, modloop, overlay, and package repository at port 8001 when the bundle is deployed to `NETBOOT_RESCUE_ROOT`. Registration is manual and reachability is marked unverified until an operator tests the target boot. No NFS status API or automatic deployment is included. iSCSI, extra distributions, automatic diagnostics and agent execution remain separate work.
+
+## Upstream references
+
+- [Pinned Alpine release and checksum files](https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/)
+- [Alpine initramfs implementation](https://git.alpinelinux.org/mkinitfs/plain/initramfs-init.in?h=3.14.1): `alpine_repo`, `apkovl`, default service setup and package installation.
+- [Alpine modloop service](https://git.alpinelinux.org/aports/plain/main/openrc/modloop.initd?h=3.24-stable): module image and signature handling.
+- [Debian NFS server configuration](https://manpages.debian.org/trixie/nfs-common/nfs.conf.5.en.html) and [export options](https://manpages.debian.org/unstable/nfs-kernel-server/exports.5.en.html).

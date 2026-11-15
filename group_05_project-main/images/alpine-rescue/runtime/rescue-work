@@ -1,0 +1,226 @@
+#!/bin/sh
+# Manual NFS work-storage helper for the Alpine rescue image.
+set -eu
+set -f
+
+fail() {
+    printf 'rescue-work: %s\n' "$*" >&2
+    exit 1
+}
+
+usage() {
+    printf 'Usage: rescue-work mount | status | probe-write TOKEN | probe-check TOKEN\n' >&2
+    exit 2
+}
+
+safe_slug() {
+    [ -n "$1" ] && [ "${#1}" -le 64 ] || return 1
+    case "$1" in
+        [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*) return 1 ;;
+    esac
+}
+
+canonical_path() {
+    case "$1" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "$1/" in
+        *'/../'* | *'/./'*) return 1 ;;
+    esac
+    case "$1" in
+        *'//'*) return 1 ;;
+        /) ;;
+        */) return 1 ;;
+    esac
+}
+
+check_no_symlinks() {
+    canonical_path "$1" || fail "Invalid absolute directory path"
+    path_rest=${1#/}
+    path_prefix=
+    while [ -n "$path_rest" ]; do
+        path_component=${path_rest%%/*}
+        path_prefix=$path_prefix/$path_component
+        [ ! -L "$path_prefix" ] || fail "Refusing symlink directory: $path_prefix"
+        case "$path_rest" in
+            */*) path_rest=${path_rest#*/} ;;
+            *) path_rest= ;;
+        esac
+    done
+}
+
+# The overrides exist only for host tests. Never set TEST_MODE in an image.
+CONFIG=/etc/kvm-rescue.conf
+MOUNTS=/proc/mounts
+MOUNT_COMMAND=/bin/mount
+SYNC_COMMAND=/bin/sync
+WORK_DIR=/work
+if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
+    CONFIG=${RESCUE_WORK_TEST_CONFIG:?Missing test config}
+    MOUNTS=${RESCUE_WORK_TEST_MOUNTS:?Missing test mounts fixture}
+    MOUNT_COMMAND=${RESCUE_WORK_TEST_MOUNT:?Missing fake mount command}
+    SYNC_COMMAND=${RESCUE_WORK_TEST_SYNC:?Missing fake sync command}
+fi
+
+[ -r "$CONFIG" ] || fail "Cannot read $CONFIG"
+NFS_SERVER=
+NFS_EXPORT=/srv/kvm-rescue
+TARGET_ID=
+seen='|'
+while IFS= read -r config_line || [ -n "$config_line" ]; do
+    case "$config_line" in '' | \#*) continue ;; esac
+    case "$config_line" in *=*) ;; *) fail "Expected literal KEY=value configuration" ;; esac
+    config_key=${config_line%%=*}
+    config_value=${config_line#*=}
+    case "$seen" in *"|$config_key|"*) fail "Duplicate configuration key: $config_key" ;; esac
+    seen=$seen$config_key'|'
+    case "$config_key" in
+        NFS_SERVER) NFS_SERVER=$config_value ;;
+        NFS_EXPORT) NFS_EXPORT=$config_value ;;
+        WORK_DIR) WORK_DIR=$config_value ;;
+        TARGET_ID) TARGET_ID=$config_value ;;
+        *) fail "Unknown configuration key: $config_key" ;;
+    esac
+done < "$CONFIG"
+
+printf '%s\n' "$NFS_SERVER" | awk '
+    BEGIN { valid = 0 }
+    NF == 1 {
+        if (split($0, octets, ".") != 4) exit 1
+        for (i = 1; i <= 4; i++) {
+            if (octets[i] !~ /^[0-9]+$/ || length(octets[i]) > 3 ||
+                octets[i] + 0 > 255 || (length(octets[i]) > 1 && substr(octets[i], 1, 1) == "0")) exit 1
+        }
+        valid = 1
+    }
+    END { if (!valid) exit 1 }
+' || fail "NFS_SERVER must be one canonical IPv4 address"
+case "$NFS_EXPORT" in *[!A-Za-z0-9/_.-]*) fail "Invalid NFS_EXPORT characters" ;; esac
+canonical_path "$NFS_EXPORT" || fail "NFS_EXPORT must be an absolute path without dot segments"
+safe_slug "$TARGET_ID" || fail "TARGET_ID must be a safe slug of 1 to 64 characters"
+[ "$WORK_DIR" = /work ] || fail "WORK_DIR must be /work"
+if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
+    WORK_DIR=${RESCUE_WORK_TEST_WORK_DIR:?Missing test work directory}
+    canonical_path "$WORK_DIR" || fail "Invalid test work directory"
+fi
+
+command=${1:-}
+case "$command" in
+    mount | status) [ "$#" -eq 1 ] || usage ;;
+    probe-write | probe-check)
+        [ "$#" -eq 2 ] || usage
+        TOKEN=$2
+        safe_slug "$TOKEN" || fail "TOKEN must be a safe slug of 1 to 64 characters"
+        ;;
+    *) usage ;;
+esac
+
+# /proc/mounts encodes whitespace and backslash as octal escapes. Translate
+# them to POSIX printf's \0ddd form. A sentinel preserves trailing newlines,
+# so a mount at a different newline-suffixed path can never match /work.
+decode_mount_field() {
+    encoded_field=$(printf '%s' "$1" | sed 's/\\\([0-7][0-7][0-7]\)/\\0\1/g')
+    DECODED=$(printf '%b_' "$encoded_field")
+    DECODED=${DECODED%_}
+}
+
+# Return 1 only for an absent mount. All mismatches return 2, preventing mount
+# from stacking another filesystem over the wrong existing filesystem.
+verify_mount() {
+    [ -r "$MOUNTS" ] || { printf 'rescue-work: Cannot read mount table\n' >&2; return 2; }
+    mount_count=0
+    while IFS=' ' read -r mount_source mount_point mount_type mount_options mount_rest; do
+        decode_mount_field "$mount_point"
+        case "$DECODED" in
+            "$WORK_DIR"/*) printf 'rescue-work: Nested mounts beneath work storage are not allowed\n' >&2; return 2 ;;
+        esac
+        [ "$DECODED" = "$WORK_DIR" ] || continue
+        mount_count=$((mount_count + 1))
+        decode_mount_field "$mount_source"
+        if [ "$DECODED" != "$NFS_SERVER:$NFS_EXPORT" ] || [ "$mount_type" != nfs4 ]; then
+            printf 'rescue-work: Wrong filesystem or NFS source mounted at %s\n' "$WORK_DIR" >&2
+            return 2
+        fi
+        for required_option in rw hard sec=sys nodev nosuid noexec; do
+            case ",$mount_options," in
+                *",$required_option,"*) ;;
+                *) printf 'rescue-work: Required mount option missing: %s\n' "$required_option" >&2; return 2 ;;
+            esac
+        done
+        case ",$mount_options," in
+            *,vers=4,* | *,vers=4.0,* | *,vers=4.1,* | *,vers=4.2,*) ;;
+            *) printf 'rescue-work: NFSv4 mount version is required\n' >&2; return 2 ;;
+        esac
+        case ",$mount_options," in
+            *,soft,* | *,softerr,* | *,ro,*) printf 'rescue-work: Unsafe mount mode\n' >&2; return 2 ;;
+        esac
+    done < "$MOUNTS"
+    [ "$mount_count" -ne 0 ] || return 1
+    [ "$mount_count" -eq 1 ] || { printf 'rescue-work: Ambiguous stacked mounts\n' >&2; return 2; }
+}
+
+require_mount() {
+    check_no_symlinks "$WORK_DIR"
+    [ -d "$WORK_DIR" ] || fail "Work mount directory does not exist"
+    verify_mount || fail "Verified NFS work storage is unavailable; no local fallback"
+}
+
+marker_contents() {
+    printf 'rescue-work-v1\nserver=%s\nexport=%s\ntarget=%s\ntoken=%s\n' \
+        "$NFS_SERVER" "$NFS_EXPORT" "$TARGET_ID" "$TOKEN"
+}
+
+if [ "$command" = mount ]; then
+    check_no_symlinks "$WORK_DIR"
+    if verify_mount; then
+        printf 'Already mounted: %s -> %s\n' "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR"
+        exit 0
+    else
+        result=$?
+        [ "$result" -eq 1 ] || fail "Refusing to replace an existing mount"
+    fi
+    if [ ! -d "$WORK_DIR" ]; then
+        mkdir -m 0755 "$WORK_DIR" || fail "Cannot create mount directory"
+    fi
+    "$MOUNT_COMMAND" -t nfs4 -o rw,hard,vers=4,sec=sys,nodev,nosuid,noexec \
+        "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR" || fail "NFS mount failed"
+    require_mount
+    printf 'Mounted: %s -> %s\n' "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR"
+    exit 0
+fi
+
+require_mount
+if [ "$command" = status ]; then
+    printf 'Verified NFSv4 work storage: %s -> %s/%s\n' "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR" "$TARGET_ID"
+    exit 0
+fi
+
+# Work relative to an anchored directory after checking every path component.
+# Existing probe directories are never reused, even after an interrupted write.
+target_dir=$WORK_DIR/$TARGET_ID
+check_no_symlinks "$target_dir"
+cd -P "$WORK_DIR" || fail "Cannot enter work mount"
+if [ "$command" = probe-write ] && [ ! -d "$TARGET_ID" ]; then
+    mkdir -m 0700 "$TARGET_ID" || fail "Cannot create target directory"
+fi
+[ -d "$TARGET_ID" ] && [ ! -L "$TARGET_ID" ] || fail "Missing or unsafe target directory"
+cd -P "$TARGET_ID" || fail "Cannot enter target directory"
+[ "$(pwd -P)" = "$target_dir" ] || fail "Target directory resolved outside work storage"
+probe_dir=.rescue-probe-$TOKEN
+if [ "$command" = probe-write ]; then
+    mkdir -m 0700 "$probe_dir" || fail "Probe already exists or cannot be created; choose a new token"
+fi
+[ -d "$probe_dir" ] && [ ! -L "$probe_dir" ] || fail "Missing or unsafe probe directory"
+cd -P "$probe_dir" || fail "Cannot enter probe directory"
+[ "$(pwd -P)" = "$target_dir/$probe_dir" ] || fail "Probe directory resolved outside work storage"
+require_mount
+if [ "$command" = probe-write ]; then
+    (umask 077; set -C; marker_contents > marker) || fail "Cannot write a new probe marker"
+    "$SYNC_COMMAND" || fail "Could not flush probe marker; persistence is not confirmed"
+    printf 'Probe written: %s; reboot and run rescue-work probe-check %s\n' "$TOKEN" "$TOKEN"
+else
+    [ -f marker ] && [ ! -L marker ] || fail "Missing or unsafe probe marker"
+    marker_contents | cmp -s - marker || fail "Probe contents do not match this target and NFS source"
+    printf 'Probe verified: %s on %s\n' "$TOKEN" "$NFS_SERVER:$NFS_EXPORT"
+fi

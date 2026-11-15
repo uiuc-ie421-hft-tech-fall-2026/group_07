@@ -30,12 +30,27 @@ def load_config(path):
         raise ValueError("NETBOOT_HTTP_HOST must use ADDR and a valid port")
     root = Path(values["NETBOOT_IMAGE_ROOT"])
     menu = Path(values["NETBOOT_MENU_PATH"])
-    if not root.is_absolute() or not menu.is_absolute() or root.is_symlink() or menu.is_symlink():
+    rescue = Path(values.get("NETBOOT_RESCUE_ROOT", "/var/lib/kvm/rescue/alpine"))
+    if (not root.is_absolute() or not menu.is_absolute() or not rescue.is_absolute() or
+            root.is_symlink() or menu.is_symlink() or rescue.is_symlink()):
         raise ValueError("boot asset paths must be absolute and must not be symlinks")
-    return host, int(port), root, menu
+    return host, int(port), root, menu, rescue
 
 
-def make_handler(image_root, menu_path):
+def open_rescue_file(root, segments):
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        for segment in segments[:-1]:
+            child = os.open(segment, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                            dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return os.open(segments[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def make_handler(image_root, menu_path, rescue_root=None):
     class BootAssets(BaseHTTPRequestHandler):
         def do_GET(self):
             self.serve_asset(False)
@@ -55,11 +70,23 @@ def make_handler(image_root, menu_path):
                     return
                 path = image_root / name
                 content_type = "application/octet-stream"
+            elif rescue_root is not None and self.path.startswith("/rescue/alpine/"):
+                relative = self.path[len("/rescue/alpine/"):]
+                segments = relative.split("/")
+                if (len(relative) > 512 or not segments or
+                        any(not re.fullmatch(r"[A-Za-z0-9._+~-]+", segment) or segment in (".", "..")
+                            for segment in segments)):
+                    self.send_error(404)
+                    return
+                path = rescue_root / relative
+                content_type = "text/plain; charset=utf-8" if relative.endswith(".ipxe") else "application/octet-stream"
             else:
                 self.send_error(404)
                 return
             try:
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                fd = (open_rescue_file(rescue_root, segments) if rescue_root is not None and
+                      self.path.startswith("/rescue/alpine/") else
+                      os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC))
                 metadata = os.fstat(fd)
                 if not stat.S_ISREG(metadata.st_mode):
                     os.close(fd)
@@ -120,8 +147,8 @@ def main():
     if config is None:
         print("Boot asset server disabled")
         return 0
-    host, port, root, menu = config
-    with ThreadingHTTPServer((host, port), make_handler(root, menu)) as server:
+    host, port, root, menu, rescue = config
+    with ThreadingHTTPServer((host, port), make_handler(root, menu, rescue)) as server:
         print(f"Serving boot assets on {host}:{port}", flush=True)
         server.serve_forever()
     return 0

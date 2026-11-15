@@ -25,7 +25,11 @@ class BootAssetServerTest(unittest.TestCase):
         (self.images / "disk.img").write_bytes(b"0123456789")
         self.menu = self.root / "menu.ipxe"
         self.menu.write_text("#!ipxe\nshell\n")
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), assets.make_handler(self.images, self.menu))
+        self.rescue = self.root / "rescue"
+        (self.rescue / "repository/x86_64").mkdir(parents=True)
+        (self.rescue / "boot.ipxe").write_text("#!ipxe\nboot\n")
+        (self.rescue / "repository/x86_64/APKINDEX.tar.gz").write_bytes(b"index")
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), assets.make_handler(self.images, self.menu, self.rescue))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.thread.join, 3)
@@ -52,20 +56,26 @@ class BootAssetServerTest(unittest.TestCase):
         self.assertEqual(self.request("/boot-images/disk.img", headers={"Range": "bytes=-3"})[2], b"789")
         status, headers, _ = self.request("/boot-images/disk.img", headers={"Range": "bytes=99-"})
         self.assertEqual((status, headers["Content-Range"]), (416, "bytes */10"))
+        self.assertEqual(self.request("/rescue/alpine/boot.ipxe")[2], b"#!ipxe\nboot\n")
+        self.assertEqual(self.request("/rescue/alpine/repository/x86_64/APKINDEX.tar.gz")[2], b"index")
 
         for path in ("/api/boot-images", "/api/power", "/", "/boot-images/../menu.ipxe",
-                     "/boot-images/%2e%2e%2fdisk.img", "/boot/menu.ipxe?token=x"):
+                     "/boot-images/%2e%2e%2fdisk.img", "/boot/menu.ipxe?token=x",
+                     "/rescue/alpine/../boot.ipxe", "/rescue/alpine/%2e%2e/boot.ipxe"):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path)[0], 404)
         (self.images / "link.img").symlink_to(self.menu)
         self.assertEqual(self.request("/boot-images/link.img")[0], 404)
+        (self.rescue / "linked").symlink_to(self.rescue / "repository", target_is_directory=True)
+        self.assertEqual(self.request("/rescue/alpine/linked/x86_64/APKINDEX.tar.gz")[0], 404)
 
     def test_config_requires_boot_address_and_disabled_mode(self):
         config = self.root / "netboot.conf"
         config.write_text("ENABLE=0\n")
         self.assertIsNone(assets.load_config(config))
         config.write_text(f"ENABLE=1\nADDR=127.0.0.1/8\nNETBOOT_HTTP_HOST=127.0.0.1:8001\n"
-                          f"NETBOOT_IMAGE_ROOT={self.images}\nNETBOOT_MENU_PATH={self.menu}\n")
+                          f"NETBOOT_IMAGE_ROOT={self.images}\nNETBOOT_MENU_PATH={self.menu}\n"
+                          f"NETBOOT_RESCUE_ROOT={self.rescue}\n")
         self.assertEqual(assets.load_config(config)[:2], ("127.0.0.1", 8001))
         config.write_text(config.read_text().replace("127.0.0.1:8001", "127.0.0.2:8001"))
         with self.assertRaises(ValueError):

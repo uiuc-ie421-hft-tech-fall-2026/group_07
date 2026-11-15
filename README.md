@@ -1,6 +1,6 @@
 # IE421FA26 — Secure controls and network boot integration
 
-This branch combines authentication, GPIO controls, bounded streaming uploads, the PXE catalog, and a separate boot-network asset listener. It preserves the browser KVM interface. Hardware boot and the remaining semester features still need validation and implementation.
+This branch combines authentication, GPIO controls, bounded streaming uploads, the PXE catalog, a separate boot-network asset listener, and the Alpine rescue/NFS bundle builder. It preserves the browser KVM interface. Hardware boot, NFS persistence, and the remaining semester features still need validation and implementation.
 
 Application code lives in [`group_05_project-main/`](group_05_project-main/). The inherited previous-semester README remains deleted; this file describes the combined implementation.
 
@@ -14,6 +14,7 @@ Application code lives in [`group_05_project-main/`](group_05_project-main/). Th
 | `codex/security-gpio-install-hardening` | `94fd823` | Credential provisioning, Caddy/MediaMTX protection, loopback defaults and GPIO release handling. |
 | `fix/streaming-uploads` | `13b3b55` | Multipart upload workers, bounded buffers, interruption/crash cleanup, responsiveness tests and Linux CI. |
 | `codex/boot-asset-server` | `332e3e8` | Netboot catalog, iPXE script entries, subnet checks, and a separate static firmware listener. |
+| `feature/alpine-rescue-nfs` | `3a181dd` | Pinned Alpine rescue bundle builder, NFS work storage tooling, and isolated tests. |
 
 The integration branch preserves these histories with merges. The source branches are unchanged.
 
@@ -37,7 +38,8 @@ The [semester MVP cut line](plans/SEMESTER-MVP.md), [API catalog](plans/API-CATA
 | Upload reliability | Background disk workers, bounded queues, atomic publication, crash recovery and regression tests. |
 | Existing browser KVM | Video/HID interface retained; hardware behavior remains to be checked. |
 | M3: PXE/iPXE catalog | Integrated in the authenticated server with a separate boot asset listener; real DHCP/BIOS/UEFI boot remains to be verified. |
-| M4–M8 and dashboard expansion | Alpine/NFS deployment, redesigned GUI, BMC, agent workflows and fault evaluation remain separate work. |
+| M4: Alpine/NFS rescue | Builder and file serving are integrated; bundle deployment, target boot, and NFS reboot persistence remain unverified. |
+| M5–M8 and dashboard expansion | Redesigned GUI, BMC, agent workflows and fault evaluation remain separate work. |
 
 ## Build and test
 
@@ -67,7 +69,7 @@ KVM_HOST=kvm.lab ./install.sh
 
 Use your chosen hostname, configure its name resolution, and trust Caddy's root certificate on client devices. The installer provisions a new admin password; no usable default account is shipped. Open `https://kvm.lab/login.html` using the configured hostname. The backend remains on loopback behind Caddy.
 
-For PXE, edit `/etc/pikvm/netboot.conf` on the Pi: select the isolated boot NIC, its address, the matching DHCP range, and `NETBOOT_HTTP_HOST=BOOT_IP:8001`; then set `ENABLE=1` and rerun the installer. The installer enables `kvm-netboot` and `kvm-boot-http` only when netboot is enabled. The boot listener exposes no management APIs. Keep the boot NIC off the management/default-route network. The Alpine rescue bundle is still a separate branch and is not deployed by this installer.
+For PXE, edit `/etc/pikvm/netboot.conf` on the Pi: select the isolated boot NIC, its address, the matching DHCP range, and `NETBOOT_HTTP_HOST=BOOT_IP:8001`; then set `ENABLE=1` and rerun the installer. The installer enables `kvm-netboot` and `kvm-boot-http` only when netboot is enabled. The boot listener exposes no management APIs. Keep the boot NIC off the management/default-route network. Build and deploy the Alpine bundle separately using [its guide](group_05_project-main/images/alpine-rescue/README.md), then register its `boot.ipxe` URL in the dashboard. The installer does not deploy the bundle or configure NFS.
 
 Detailed upload behavior, limits, API usage and measured responsiveness are in [UPLOADS.md](group_05_project-main/docs/UPLOADS.md).
 

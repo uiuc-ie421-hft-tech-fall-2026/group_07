@@ -17,6 +17,7 @@ or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
 | `make test-integration` | Real sessions and audit records around uploads. |
 | `make test-system` | Authenticated production routes with mocked Pi hardware, including netboot access control. |
 | `make test-netboot` | Netboot catalog, iPXE script entries, DHCP setup, and the isolated boot asset listener. |
+| `make test-rescue` | Alpine bundle builder and NFS work-storage helper with synthetic assets and mounts. |
 | `make test-frontend` | Real app.js with browser doubles: WHEP/HID, media, boot catalog and controls. |
 | `make test-scripts` | Bash syntax validation for installation and device scripts. |
 
