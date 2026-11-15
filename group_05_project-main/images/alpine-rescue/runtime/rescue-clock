@@ -1,0 +1,59 @@
+#!/bin/sh
+# Discover PTP clock devices in the rescue kernel without changing clocks.
+set -eu
+
+CONFIG=/etc/kvm-rescue.conf
+PTP_ROOT=/sys/class/ptp
+if [ "${RESCUE_CLOCK_TEST_MODE:-0}" = 1 ]; then
+    CONFIG=${RESCUE_CLOCK_TEST_CONFIG:?Missing test config}
+    PTP_ROOT=${RESCUE_CLOCK_TEST_ROOT:?Missing test root}
+fi
+
+[ -r "$CONFIG" ] || { echo 'rescue-clock: missing rescue config' >&2; exit 1; }
+target_id=
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in TARGET_ID=*) target_id=${line#TARGET_ID=} ;; esac
+done < "$CONFIG"
+printf '%s\n' "$target_id" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' || {
+    echo 'rescue-clock: invalid target id' >&2; exit 1;
+}
+
+number() {
+    value=
+    if [ -r "$1" ]; then IFS= read -r value < "$1" || :; fi
+    if printf '%s\n' "$value" | LC_ALL=C grep -Eq '^[0-9]{1,12}$'; then
+        printf '%s' "$value"
+    else
+        printf 'null'
+    fi
+}
+
+name() {
+    value=
+    if [ -r "$1" ]; then IFS= read -r value < "$1" || :; fi
+    if printf '%s\n' "$value" | LC_ALL=C grep -Eq '^[A-Za-z0-9 _./:()+-]{1,128}$'; then
+        printf '"%s"' "$value"
+    else
+        printf 'null'
+    fi
+}
+
+observed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+printf '{"machine_id":"%s","source":"linux_ptp_sysfs","observed_at":"%s","clocks":[' \
+    "$target_id" "$observed_at"
+first=1
+for clock in "$PTP_ROOT"/ptp[0-9]*; do
+    [ -d "$clock" ] || continue
+    id=${clock##*/}
+    printf '%s\n' "$id" | LC_ALL=C grep -Eq '^ptp[0-9]+$' || continue
+    [ "$first" -eq 1 ] || printf ','
+    first=0
+    printf '{"id":"%s","name":%s,"max_adjustment":%s,"pins":%s}' \
+        "$id" "$(name "$clock/clock_name")" \
+        "$(number "$clock/max_adjustment")" "$(number "$clock/n_pins")"
+done
+if [ "$first" -eq 1 ]; then
+    printf '],"status":"unavailable"}\n'
+else
+    printf '],"status":"discovered"}\n'
+fi

@@ -181,6 +181,9 @@ class BuilderTests(unittest.TestCase):
         inventory, inventory_member = contents["usr/local/sbin/rescue-inventory"]
         self.assertTrue(inventory_member.mode & 0o111, "rescue-inventory must be executable")
         self.assertTrue(inventory.startswith(b"#!/bin/sh\n"), "rescue-inventory needs an executable LF shebang")
+        clock, clock_member = contents["usr/local/sbin/rescue-clock"]
+        self.assertTrue(clock_member.mode & 0o111, "rescue-clock must be executable")
+        self.assertTrue(clock.startswith(b"#!/bin/sh\n"), "rescue-clock needs an executable LF shebang")
         self.assertNotIn("root/.ssh/id_rsa", contents)
         self.assertNotIn("root/.ssh/id_ed25519", contents)
         self.assertNotIn("etc/shadow", contents)
