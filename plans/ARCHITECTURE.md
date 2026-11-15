@@ -6,6 +6,8 @@
 
 Firmware on the isolated boot network has a separate read-only HTTP listener at `BOOT_IP:8001`. It serves `/boot/menu.ipxe`, `/boot-images/<filename>`, and a deployed `/rescue/alpine/*` bundle; it has no `/api/*`, WebSocket, login, or dashboard route. Management browsers use Caddy and the loopback `kvm-web` listener for catalog control. The boot listener is implemented by `kvm-boot-http.service`, not a catalog API sidecar.
 
+`PATCH /api/netboot` queues one asynchronous service-control job in kvm-web. The root-only helper atomically changes `/etc/pikvm/netboot.conf` and starts or stops the isolated netboot and boot HTTP services. `GET /api/netboot` exposes job progress and errors; the HTTP event loop does not wait for systemd.
+
 ```
 Engineer browser ──TLS──► Caddy :443
                             │

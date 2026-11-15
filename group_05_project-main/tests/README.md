@@ -83,3 +83,4 @@ features, and are not counted as tested functionality.
 # `make test-video-health` checks the FFmpeg frame-heartbeat health API.
 # `make test-memory-findings` checks structured finding validation and persistence.
 # `make test-netboot-control` checks isolated service toggling and rollback with fake systemd.
+# `make test-netboot-toggle` checks asynchronous API state and failure reporting.

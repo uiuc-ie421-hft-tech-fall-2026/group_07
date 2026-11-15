@@ -123,8 +123,8 @@ Agent tool `mount_media` → `/api/mount_file` / upload flows.
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/api/netboot` | — → `{enabled, iface, boot_iface, mode_summary}` |
-| PATCH | `/api/netboot` | `{enabled?: bool}` | Replaces old split `status`/`enable` |
+| GET | `/api/netboot` | — → `{enabled,status,controlStatus,controlError?,host,menuUrl,imageRoot,imageCount,current}`. `controlStatus` is `idle`, `applying`, `succeeded`, or `failed`. |
+| PATCH | `/api/netboot` | `{enabled: bool}` | Returns 202 while the isolated systemd service change runs; poll GET until completion. A concurrent change returns 409. Replaces old split `status`/`enable`. |
 | GET | `/api/boot-images` | Netboot/PXE catalog (not USB uploads) |
 | POST | `/api/boot-images/import` | `{source:"local"|"url"|"iscsi"|"ipxe", name, filename?|url?|target?}`. `ipxe` registers a plain HTTP(S) `.ipxe` URL and chains it at boot; reachability is unverified. |
 | DELETE | `/api/boot-images/:id` | |

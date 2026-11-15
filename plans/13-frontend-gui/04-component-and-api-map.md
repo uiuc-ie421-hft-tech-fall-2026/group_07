@@ -40,7 +40,7 @@
 | Catalog | `GET /api/boot-images` |
 | Select next | `POST /api/boot/select` |
 | Current | `GET /api/boot/current` |
-| Enable netboot | `GET/PATCH /api/netboot` |
+| Enable netboot | `GET/PATCH /api/netboot`; show `controlStatus`, poll after 202, and display `controlError` on failure. |
 | Netdisk | `GET /api/netdisk/status` |
 
 ## Media tab (USB gadget — prototype names)

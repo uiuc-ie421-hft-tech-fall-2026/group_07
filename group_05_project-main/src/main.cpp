@@ -281,7 +281,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (kvm_try_handle_http(c, hm, audit_user.c_str())) return;
         if (netboot_try_handle_http(c, hm)) {
             if (mg_strcasecmp(hm->method, mg_str("POST")) == 0 ||
-                mg_strcasecmp(hm->method, mg_str("DELETE")) == 0) {
+                mg_strcasecmp(hm->method, mg_str("DELETE")) == 0 ||
+                mg_strcasecmp(hm->method, mg_str("PATCH")) == 0) {
                 audit_log(audit_user, "netboot_request", std::string(hm->uri.buf, hm->uri.len),
                           "api", "submitted");
             }

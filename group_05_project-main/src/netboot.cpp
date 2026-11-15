@@ -7,6 +7,7 @@
 #include "vendor/cJSON.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cerrno>
 #include <cctype>
@@ -56,7 +57,10 @@ static std::string g_menu_path;
 static std::string g_catalog_path;
 static std::string g_selected_id;
 static uint64_t g_max_image_bytes = 8ULL * 1024 * 1024 * 1024;
-static bool g_enabled = false;
+static std::atomic<bool> g_enabled{false};
+static std::mutex g_control_mutex;
+static std::string g_control_status = "idle";
+static std::string g_control_error;
 static std::vector<BootImage> g_images;
 static bool g_initialized = false;
 
@@ -1073,8 +1077,13 @@ static bool route_select(struct mg_connection *c, struct mg_http_message *hm) {
 
 static bool route_netboot(struct mg_connection *c) {
     cJSON *body = cJSON_CreateObject();
-    cJSON_AddBoolToObject(body, "enabled", g_enabled);
-    add_string(body, "status", g_enabled ? "enabled" : "disabled");
+    cJSON_AddBoolToObject(body, "enabled", g_enabled.load());
+    add_string(body, "status", g_enabled.load() ? "enabled" : "disabled");
+    {
+        std::lock_guard<std::mutex> lock(g_control_mutex);
+        add_string(body, "controlStatus", g_control_status);
+        if (!g_control_error.empty()) add_string(body, "controlError", g_control_error);
+    }
     add_string(body, "host", g_http_host);
     add_string(body, "menuUrl", "http://" + g_http_host + "/boot/menu.ipxe");
     add_string(body, "imageRoot", g_image_root);
@@ -1085,6 +1094,50 @@ static bool route_netboot(struct mg_connection *c) {
     else current = cJSON_CreateNull();
     cJSON_AddItemToObject(body, "current", current);
     reply_json(c, 200, print_json(body));
+    return true;
+}
+
+static bool route_netboot_patch(struct mg_connection *c, struct mg_http_message *hm) {
+    if (hm->body.len == 0 || hm->body.len > 1024) { reply_error(c, 400, "A small JSON enabled flag is required"); return true; }
+    cJSON *body = cJSON_ParseWithLength(hm->body.buf, hm->body.len);
+    const cJSON *enabled = body ? cJSON_GetObjectItemCaseSensitive(body, "enabled") : nullptr;
+    bool valid = cJSON_IsObject(body) && cJSON_GetArraySize(body) == 1 && cJSON_IsBool(enabled);
+    bool desired = cJSON_IsTrue(enabled);
+    cJSON_Delete(body);
+    if (!valid) { reply_error(c, 400, "Expected only a boolean enabled field"); return true; }
+    bool unchanged = false;
+    {
+        std::lock_guard<std::mutex> lock(g_control_mutex);
+        if (g_control_status == "applying") { reply_error(c, 409, "A netboot change is already in progress"); return true; }
+        unchanged = g_enabled.load() == desired;
+        if (!unchanged) {
+            g_control_status = "applying";
+            g_control_error.clear();
+        }
+    }
+    if (unchanged) return route_netboot(c);
+    std::thread([desired]() {
+        const char *override = std::getenv("KVM_NETBOOT_CONTROL_SCRIPT");
+        const char *lab = std::getenv("KVM_AUTH_DISABLED");
+        const char *script = override && lab && std::strcmp(lab, "1") == 0
+                           ? override : "/opt/pikvm/scripts/netboot_control.py";
+        pid_t child = fork();
+        if (child == 0) {
+            int null_fd = open("/dev/null", O_WRONLY);
+            if (null_fd >= 0) { dup2(null_fd, STDOUT_FILENO); dup2(null_fd, STDERR_FILENO); close(null_fd); }
+            execl(script, script, desired ? "enable" : "disable", static_cast<char *>(nullptr));
+            _exit(127);
+        }
+        int status = 0;
+        bool okay = child > 0 && waitpid(child, &status, 0) == child &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        std::lock_guard<std::mutex> lock(g_control_mutex);
+        if (okay) g_enabled.store(desired);
+        g_control_status = okay ? "succeeded" : "failed";
+        g_control_error = okay ? "" : "Service control failed; inspect kvm-netboot and kvm-boot-http logs";
+    }).detach();
+    mg_http_reply(c, 202, "Content-Type: application/json\r\n", "{\"status\":\"applying\",\"enabled\":%s}\n",
+                  desired ? "true" : "false");
     return true;
 }
 
@@ -1258,8 +1311,9 @@ bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm
         return true;
     }
     if (uri == "/api/netboot") {
-        if (!method_is(hm, "GET")) { reply_error(c, 405, "Method not allowed"); return true; }
-        return route_netboot(c);
+        if (method_is(hm, "GET")) return route_netboot(c);
+        if (method_is(hm, "PATCH")) return route_netboot_patch(c, hm);
+        reply_error(c, 405, "Method not allowed"); return true;
     }
     if (uri == "/api/netdisk/status") {
         if (!method_is(hm, "GET")) { reply_error(c, 405, "Method not allowed"); return true; }
@@ -1279,9 +1333,10 @@ bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm
 
 bool netboot_handle_http_headers(struct mg_connection *c, struct mg_http_message *hm) {
     std::string uri = uri_string(hm);
-    if (!starts_with(uri, "/api/boot-images") && uri != "/api/boot/select") return false;
+    if (!starts_with(uri, "/api/boot-images") && uri != "/api/boot/select" && uri != "/api/netboot") return false;
 
-    uint64_t limit = uri == "/api/boot-images/upload/chunk" ? kUploadChunkBytes : 65536;
+    uint64_t limit = uri == "/api/boot-images/upload/chunk" ? kUploadChunkBytes :
+                     uri == "/api/netboot" ? 1024 : 65536;
     struct mg_str *transfer_encoding = mg_http_get_header(hm, "Transfer-Encoding");
     if (transfer_encoding && mg_strcasecmp(*transfer_encoding, mg_str("chunked")) == 0) {
         mg_http_reply(c, 413, "Connection: close\r\nContent-Type: application/json\r\n", "{\"error\":\"Chunked request bodies are not accepted for netboot APIs\"}");
