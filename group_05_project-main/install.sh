@@ -77,7 +77,7 @@ fi
 sudo chown root:root /etc/pikvm/netboot.conf
 sudo chmod 0600 /etc/pikvm/netboot.conf
 sudo install -d -m 0755 /var/lib/kvm/images /var/lib/kvm/http/boot /var/lib/kvm/tftp
-sudo chmod 0755 scripts/netboot_setup.sh
+sudo chmod 0755 scripts/netboot_setup.sh scripts/netboot_control.py
 
 echo "Installing HTTPS proxy and systemd services..."
 sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
