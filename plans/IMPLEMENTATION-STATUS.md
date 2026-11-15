@@ -1,0 +1,23 @@
+# Implementation status and integration order
+
+Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and all remote branch tips. This is a code and documentation inventory, not a claim of hardware acceptance. `main` remains the original prototype; feature branches have not been merged into it.
+
+| MVP | Code status | Remaining evidence or work |
+|---|---|---|
+| M1 TLS, login, audit, `/control` auth | Implemented on `integration/semester-mvp` through auth, Caddy, and upload integration. | Run on a Pi with trusted TLS, verify WHEP and all mutation paths through the proxy. |
+| M2 GPIO reset, LED state, CMOS interlock | Implemented on `feature/3-gpio-bios-control` and included in integration. | Confirm actual pinout, electrical isolation, LED polarity, and powered-on CMOS rejection on target hardware. |
+| M3 PXE/iPXE and boot catalog | Authenticated catalog and isolated firmware asset listener integrated on `codex/semester-platform`. | Verify DHCP isolation and BIOS/UEFI boots on target hardware; `PATCH /api/netboot` remains unimplemented. |
+| M4 Alpine rescue and NFS work storage | Builder, NFS tooling, iPXE chain entry, and asset serving integrated on `codex/semester-platform`. | Deploy bundle and NFS export on Pi, boot real target, verify marker after reboot. NVMe backing depends on hardware. |
+| M5 Dashboard | Existing console/media/boot UI, activity history, and session controls integrated on `codex/semester-platform`. | Vite/TypeScript dashboard shell, Control/Boot/Media tabs, unified capability handling, and full operator workflow remain. |
+| M6 BMC power, sensors, SEL | No adapter found on current branches. | Probe the actual server BMC first; implement a sidecar and normalized APIs only if present, otherwise report `bmc:false`. |
+| M7 Triage agent and supervised playbook | Plans only. | Build observations after reliable snapshot/telemetry, one non-destructive test/playbook, takeover and approval flow. |
+| M8 Evaluation | Plans define metrics; no hardware run data found. | Inject two faults, measure time to recovery and first-test correctness, retain reproducible evidence. |
+
+The alternate dashboard plan also calls for inventory, monitoring, clock diagnostics, JTAG feasibility, maintenance findings, and reports. These are not present as integrated features. Clock and JTAG need a specific target/probe capability matrix and API contract before implementation. The VGA PCB branches are hardware design work and do not satisfy the management dashboard or BMC items.
+
+## Integration sequence
+
+1. Deploy `codex/semester-platform` on the Pi and verify TLS, control, GPIO, DHCP isolation, BIOS/UEFI boot, and USB media on the target.
+2. Build and deploy the pinned Alpine bundle; register its `meta.json` boot URL, boot the target, then verify an NFS marker after reboot. Record hardware evidence before marking M3/M4 complete.
+3. Finish the dashboard shell, capability-driven panels, and remaining boot/NFS status APIs against the authenticated backend.
+4. Probe BMC and other hardware capabilities, then implement only supported adapters. Agent and evaluation work follows trusted observations and direct operator controls.
