@@ -245,6 +245,7 @@ Not a kvm-web JSON API, but part of the contract:
 | GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies |
 | GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
+| GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time; no BMC or memory inference. |
 
 Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces guessing from MediaMTX alone).
 
