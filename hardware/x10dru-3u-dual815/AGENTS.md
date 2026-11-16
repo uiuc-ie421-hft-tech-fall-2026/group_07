@@ -277,8 +277,10 @@ Next priorities:
 ## Workspace discipline
 
 Work locally in this directory and preserve unrelated repository changes. Do not
-clean, stage or commit other projects. Prior Git writes were blocked by read-only
-`.git` access; do not bypass that restriction or claim a commit/push succeeded
-without a successful result. Documentation edits do not require a Git push.
+clean, stage or commit other projects. Commit only when the user asks, and only
+this folder (`git add -- hardware/x10dru-3u-dual815` then `git commit -- <that path>`),
+because other projects often have staged work. Rev C.1 was first committed 2026-11-16
+(2769596, branch codex/vga16-modular). A repo pre-commit hook runs an unrelated
+KVM test suite (~1 min). Never claim a commit/push succeeded without a successful result. Documentation edits do not require a Git push.
 State what changed and what was actually checked, and keep unresolved interfaces
 explicit in every handoff.
