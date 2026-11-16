@@ -1,0 +1,12 @@
+{
+  "features": 145,
+  "lower_features": 30,
+  "all_apertures_inside_panel": true,
+  "overlapping_aperture_bounding_boxes": [],
+  "minimum_edge_margin_mm": 2.3,
+  "CAD_solid_engine_tested": false,
+  "hardware_fit_tested": false,
+  "backplane_pitch_estimate_mm": 108.007,
+  "grille_open_area_mm2": 1100,
+  "grille_previous_open_area_mm2": 972.0000000000001
+}

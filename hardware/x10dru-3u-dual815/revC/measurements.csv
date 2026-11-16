@@ -1,0 +1,18 @@
+id,item,what to measure,feeds params.py,status
+M01,Motherboard outline,"PCB polygon incl. PSU recess, from rear edge and left edge",purchased() recess; A08 position,HOLD
+M02,Motherboard holes,"15 hole x/y (#6 screws, manual p.2-5), plating lands",HAT_Y (each hole on a hat crown),HOLD
+M03,Board underside,"PCB thickness, tallest underside part, CPU backplate",PCB_T; STANDOFF,HOLD
+M04,CPU stack,"IHS height above PCB, socket centres, DIMM extents",IHS_ABOVE_PCB; COOLER_XY; BRIDGE_Y,HOLD
+M05,Drive mating,"drive-rear to PCB-face gap when fully mated; SATA connector centre above drive bottom",MATE_GAP; DRIVE_CONN_Z,HOLD
+M06,815TQ board,"PCB height/outline/notches, corner hole, rear component zones",BP_H; BP_POST_FV; ROW_P,HOLD
+M07,815TQ LEDs,"activity/fault LED x/z per lane",BP_LED_X; BP_LED_Z (sled pickup block),HOLD
+M08,FH riser RSC-R1UW-2E16,"PCB holes, card planes, bracket tails",A12 risers; rear FH apertures,HOLD
+M09,LP riser RSC-R1UW-E8R,"PCB holes, bracket",A12; rear LP aperture,HOLD
+M10,Ultra NIC + 3108 HBA,"mount holes, cable bend envelope",A12; cable route,HOLD
+M11,PSU PWS-751P-1R,"latch shape/position, connector seating stroke, guide height",S14 latch slot; S13 position,HOLD
+M12,Rear I/O,"port centres against cardboard S06",R1 features (rear_dimensions.json),HOLD
+M13,Sheet + bend,"actual thickness of 1/32 and 1/64 stock; T05/T06 coupon bend deductions",T; T_DIV; K_FACTOR,HOLD
+M14,Printed fit,"sled width vs divider gap; handle cam engagement",SLIDE_CLR; HOOK_WIN,HOLD
+M15,Storage power,"JPW19/21/22/23 pinout and rating; harness",BUILD.md wiring,HOLD
+M16,JF1 pinout,"pin numbers from manual figure p.2-21; meter 3.3 V pins",BUILD.md wiring,HOLD
+M17,Rack,"rail/shelf type and usable depth",ears; D,HOLD

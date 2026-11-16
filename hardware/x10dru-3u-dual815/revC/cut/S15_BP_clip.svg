@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32.00mm" height="49.80mm" viewBox="0 0 32.000 49.800">
+<g fill="none" stroke-width="0.2">
+<polygon stroke="#000000" points="10.000,29.800 22.000,29.800 22.000,10.000 10.000,10.000"/>
+<polygon stroke="#000" points="14.300,24.800 17.700,24.800 17.700,18.800 14.300,18.800"/>
+<line stroke="#008800" stroke-dasharray="3,2" x1="10.000" y1="15.800" x2="22.000" y2="15.800"/>
+<line stroke="#0044cc" stroke-dasharray="3,2" x1="10.000" y1="12.200" x2="22.000" y2="12.200"/>
+</g>
+<text x="2" y="45.8" font-size="4" font-family="Arial">S15_BP_clip  QTY 12  1/32 in steel  1:1 mm - print at 100%. Black=cut, red=lance, green=bend up, blue=bend down, orange/teal=tab</text>
+</svg>

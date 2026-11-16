@@ -1,0 +1,36 @@
+part,order,bend,direction,outside_flange_mm,clamp_edge_from_flange_edge_mm,check_after_bend
+S01_floor_pan,1,W flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S01_floor_pan,2,E flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S04_side_skin_L,1,N flange,UP,4.0,4.21 = base-side edge of the slot row,flange outside = 4.00 +/-0.3
+S04_side_skin_R,1,N flange,DOWN,4.0,4.21 = base-side edge of the slot row,flange outside = 4.00 +/-0.3
+S05_lid,1,S flange,DOWN,4.0,4.21 = base-side edge of the slot row,flange outside = 4.00 +/-0.3
+S05_lid,2,W flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S05_lid,3,E flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S06_rear_panel,1,W flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S06_rear_panel,2,E flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S07_front_band,1,N flange,DOWN,15.0,15.21 = base-side edge of the slot row,flange outside = 15.00 +/-0.3
+S07_front_band,2,S flange,DOWN,22.0,22.21 = base-side edge of the slot row,flange outside = 22.00 +/-0.3
+S08_cage_roof,1,W flange,UP,8.0,8.21 = base-side edge of the slot row,flange outside = 8.00 +/-0.3
+S08_cage_roof,2,E flange,UP,8.0,8.21 = base-side edge of the slot row,flange outside = 8.00 +/-0.3
+S08_cage_roof,3,N flange,UP,8.0,8.21 = base-side edge of the slot row,flange outside = 8.00 +/-0.3
+S10_divider_outer_L,0,lanced tabs (all),TAB_+N/-N layers,2.2,pliers on the uncut side,straightedge along each row
+S09_divider_inner_1,0,lanced tabs (all),TAB_+N/-N layers,2.2,pliers on the uncut side,straightedge along each row
+S09_divider_inner_2,0,lanced tabs (all),TAB_+N/-N layers,2.2,pliers on the uncut side,straightedge along each row
+S09_divider_inner_3,0,lanced tabs (all),TAB_+N/-N layers,2.2,pliers on the uncut side,straightedge along each row
+S11_divider_outer_R,0,lanced tabs (all),TAB_+N/-N layers,2.2,pliers on the uncut side,straightedge along each row
+S12_fan_wall,1,N flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S13_PSU_divider,99,top tongues,fold flat over S14 at assembly,,,
+S14_PSU_cage_top,1,E flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+S14_PSU_cage_top,2,W flange,DOWN,44.53,44.74 = base-side edge of the slot row,flange outside = 44.53 +/-0.3
+S15_BP_clip,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
+S15b_BP_seat,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
+S16_card_clamp_FH,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
+S16_card_clamp_LP,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
+FIT:T01_test_divider_left,0,lanced tabs (all),TAB_+N/-N layers,2.2,pliers on the uncut side,straightedge along each row
+FIT:T02_test_divider_right,0,lanced tabs (all),TAB_+N/-N layers,2.2,pliers on the uncut side,straightedge along each row
+FIT:T03_test_base,1,W flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T03_test_base,2,E flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T04_test_top_tie,1,W flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T04_test_top_tie,2,E flange,UP,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
+FIT:T05_bend_coupon_1-32,1,N flange,UP,15.0,15.21 = base-side edge of the slot row,flange outside = 15.00 +/-0.3
+FIT:T08_bend_coupon_4mm_lip,1,N flange,UP,4.0,4.21 = base-side edge of the slot row,flange outside = 4.00 +/-0.3

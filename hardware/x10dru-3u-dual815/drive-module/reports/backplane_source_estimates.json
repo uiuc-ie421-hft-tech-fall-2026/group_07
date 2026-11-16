@@ -1,0 +1,125 @@
+{
+  "status": "scaled manufacturer illustration; approximate, not a supplier mechanical drawing",
+  "view": "looking at drive-mating face, x right and z up, origin at lower-left PCB envelope",
+  "source": "https://www.supermicro.com/manuals/other/BPN-SAS-815TQ.pdf",
+  "pitch_reference": "https://www.te.com/en/product-1735284-1.html",
+  "front_page_1based": 7,
+  "rear_page_1based": 12,
+  "render_long_edge_px": 6000,
+  "front_crop_origin_px": [
+    1190,
+    1900
+  ],
+  "rear_crop_origin_px": [
+    1100,
+    1220
+  ],
+  "SATA_contact_picked_x_px": [
+    336,
+    343,
+    350,
+    356,
+    363,
+    370,
+    377
+  ],
+  "SATA_contact_pitch_mm": 1.27,
+  "front_mm_per_px": 0.1871578947368419,
+  "rear_mm_per_px": 0.18239211321354726,
+  "front_pcb_bounds_px": [
+    11,
+    7,
+    2269,
+    163
+  ],
+  "rear_pcb_bounds_px": [
+    20,
+    17,
+    2337,
+    177
+  ],
+  "PCB_envelope_mm": [
+    422.603,
+    29.183
+  ],
+  "outline_uncertainty_mm": 5.0,
+  "lane_pitch_uncertainty_mm": 1.5,
+  "local_LED_to_connector_uncertainty_mm": 1.0,
+  "lane_pitch_mm": 108.007,
+  "design_lane_pitch_retained_mm": 107.95,
+  "connector_housing_centres": [
+    {
+      "drive": 0,
+      "x": 64.567,
+      "z": 4.469
+    },
+    {
+      "drive": 1,
+      "x": 172.543,
+      "z": 4.469
+    },
+    {
+      "drive": 2,
+      "x": 280.61,
+      "z": 4.469
+    },
+    {
+      "drive": 3,
+      "x": 388.586,
+      "z": 4.469
+    }
+  ],
+  "leds": [
+    {
+      "drive": 0,
+      "label": "D12",
+      "x": 96.303,
+      "z": 19.334
+    },
+    {
+      "drive": 0,
+      "label": "D5",
+      "x": 96.303,
+      "z": 13.862
+    },
+    {
+      "drive": 1,
+      "label": "D13",
+      "x": 204.279,
+      "z": 19.334
+    },
+    {
+      "drive": 1,
+      "label": "D6",
+      "x": 204.279,
+      "z": 13.862
+    },
+    {
+      "drive": 2,
+      "label": "D14",
+      "x": 312.438,
+      "z": 19.334
+    },
+    {
+      "drive": 2,
+      "label": "D7",
+      "x": 312.438,
+      "z": 13.862
+    },
+    {
+      "drive": 3,
+      "label": "D15",
+      "x": 420.414,
+      "z": 19.334
+    },
+    {
+      "drive": 3,
+      "label": "D8",
+      "x": 420.414,
+      "z": 13.862
+    }
+  ],
+  "note": "The manual is a component-placement illustration. Raster scale can carry drawing simplification. Connector housing centres below are NOT the pin-1 or drive edge datum. Do not identify solder-pad pitch with contact pitch.",
+  "board_mount_holes": "not inferred from connector pads; only clearly identified PCB fixing holes may become mounts",
+  "optics_action": "LEDs are a vertical pair at a common x. Existing above-drive channels need offset rear pickups; straight rods are not aligned to these targets."
+}

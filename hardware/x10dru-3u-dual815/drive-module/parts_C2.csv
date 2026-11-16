@@ -1,0 +1,27 @@
+part,qty,process,nominal_mm,notes
+cassette,8,print,107.95 x 168 x 45.5,individual guide with front/rear bridges; countersunk rail fasteners
+sled,8,print,104.35 x 166; front 42 high,open carrier with optical troughs
+handle,8,print,source geometry,24 horizontal 10 x 4 vents; metal pivot and reaction pin
+latch,8,print,source geometry,replaceable flexure
+keeper,8,print,source geometry,cam reaction bracket; captive metal pin
+optical_cap,8,print,12 x 163 x 1,opaque cover; optical pickups still pending
+side_left,1,print,13 x 204 x 106.675 bounding box,side guard and upper/backplane support feet
+side_right,1,print,mirrored side_left,nut pockets on upper feet
+bp_support,6,print,20 x 39.4 x 44 bounding box,"slotted base, two lower PCB edge lips"
+bp_clip,6,print,20 x 15.4 x 10.4 bounding box,adjustable upper edge cap; insulating pad required
+guide_crossbar,4,metal flat stock,431.8 x 19.05 x 3.175,same drill pattern; two per row
+backplane_crossbar,2,metal flat stock,431.8 x 19.05 x 3.175,six bracket holes plus two end holes
+base_angle,2,metal angle,431.8 long; 19.05 x 19.05 x 3.175 section,flange directly supports lower guide crossbar; web below bay
+spacer_tube,6,metal,3 OD / 2.2 ID; 49.825 long,between guide rows at shared lane boundaries
+M2_tie_rod,6,metal,nominal 70 long; trim after nut/washer selection,"passes through base angle, lower bar, tube and upper bar; upper nut recessed"
+M2_tie_nut,12,hardware,select to fit 5.2 diameter pockets,"six at base, six beneath upper rail surface"
+M3_flat_head_cassette_screw,32,hardware,length by stack: nominal 12-16,heads MUST be flush with guide surface
+M3_BP_base_screw,12,hardware,nominal 12 plus nut/washer,two per adjustable support
+M3_BP_cap_screw,12,hardware,nominal 10 plus nut/washer,two per cap
+M3_BP_bar_end_screw,4,hardware,nominal 12 plus nut/washer,rear crossbars to side feet
+M4_chassis_mount,4,hardware,selected with chassis support stack,base-angle web mounting holes; surrounding chassis brackets not modeled
+PCB_edge_pad,12,insulating material,trim to actual component-free edge lands,six lower and six upper seats; validate temperature and creep
+drive_screws,32,hardware,"6-32, depth per selected drive",four side screws per drive
+M3_handle_pivot,8,metal pin,42 bearing span,retention hardware to be detailed
+3mm_cam_pin,8,metal pin,10 modeled length,retention hardware to be detailed
+M2_keeper_latch_screw,32,hardware,length after print fit,two keeper and two catch screws per carrier

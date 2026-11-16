@@ -1,0 +1,95 @@
+[
+  {
+    "part": "P01_sled_FIT_CHECK",
+    "triangles": 6840,
+    "nonmanifold_edges": 0,
+    "signed_volume_mm3": 36191.808
+  },
+  {
+    "part": "P02_empty_bay_blank",
+    "triangles": 152,
+    "nonmanifold_edges": 0,
+    "signed_volume_mm3": 11509.12
+  },
+  {
+    "part": "P03_cable_clip",
+    "triangles": 260,
+    "nonmanifold_edges": 0,
+    "signed_volume_mm3": 2293.32
+  },
+  {
+    "part": "P04_guide_fit_coupon",
+    "triangles": 36,
+    "nonmanifold_edges": 0,
+    "signed_volume_mm3": 1525.2
+  },
+  {
+    "check": "cooler assumed top",
+    "value_mm": 127.96563,
+    "lid_clearance_mm": 3.6375,
+    "status": "CONDITIONAL: measured IHS height and lid deflection required"
+  },
+  {
+    "check": "fan vertical clearance each side",
+    "value_mm": 5.60313,
+    "status": "PASS envelope; fan wall has no transverse angle obstruction"
+  },
+  {
+    "check": "fan to PCB front gap",
+    "value_mm": 37.48625,
+    "status": "PASS nominal"
+  },
+  {
+    "check": "board to inner vertical side angle gap per side",
+    "value_mm": 3.02812,
+    "status": "PASS nominal"
+  },
+  {
+    "check": "angle total excluding kerf",
+    "metres": 10.06
+  },
+  {
+    "check": "all sheets within 24x48 stock and no layout overlap",
+    "status": "PASS including all small parts; CAM lead-ins and stock tolerances still required"
+  },
+  {
+    "check": "angle pieces fit four 8 foot bars plus one 3 foot piece including 3 mm kerf each",
+    "stock_lengths_mm": [
+      2438.4,
+      2438.4,
+      2438.4,
+      2438.4,
+      914.4
+    ],
+    "used_lengths_mm": [
+      2415.6187499999996,
+      2403.6375,
+      2403.6375,
+      2100.2125,
+      914.3125
+    ],
+    "status": "PASS"
+  },
+  {
+    "check": "proprietary mating interfaces",
+    "status": "HOLD - measurements absent"
+  },
+  {
+    "check": "STEP validation",
+    "status": "Written faceted BREP; independent CAD-kernel import not available in this environment"
+  },
+  {
+    "check": "upper row crossbar to lower HDD clearance",
+    "value_mm": 2.04625,
+    "status": "PASS nominal"
+  },
+  {
+    "check": "guide keel to crossbar clearance",
+    "value_mm": 0.19375,
+    "status": "PASS nominal"
+  },
+  {
+    "check": "assembly collision test",
+    "status": "Envelope checks only; no exact-component collision verification or structural FEA"
+  }
+]

@@ -1,0 +1,38 @@
+item,qty,category,spec,note
+"steel sheet 1/32 in, 24x36 in",3,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (7.61 kg of chassis parts); see drawings/revC_sheet_nesting.png
+"angle 3/4 x 3/4 x 1/8 in, 8 ft",2,stock,steel or aluminium,4.09 m cut; see cut/angle_stock_layout.csv
+#6-32 x 3/16 in 82 deg flat-head screw,56,hardware/purchase (both versions),,drive side screws
+"M3 x 8 hex standoff F-F, steel",15,hardware/purchase (both versions),,motherboard (J17)
+M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),38,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
+M3 x 3 wafer / ultra-low-head screw,10,hardware/purchase (both versions),,"J18 PSU skids, from below"
+M3 low hex nut DIN 439 (1.8 mm),10,hardware/purchase (both versions),,J18 PSU skids (recessed)
+M3 x 6 pan screw,15,hardware/purchase (both versions),,motherboard to standoffs (#6 board holes)
+M3 x 16 screw + nyloc (handle pivot),12,hardware/purchase (both versions),,or 3 mm shoulder pin
+M2 x 6 self-tapping screw,60,hardware/purchase (both versions),,latch (2) + spine (3) per sled
+1.0 mm PMMA end-glow optical fibre,4.8,hardware/purchase (both versions),,metres; 2 per sled
+M3 x 6 button-head screw (into tapped angle),44,hardware/purchase (both versions),,"J03, J04, J07 top, J11, J12"
+M3 speed nut (U-clip) for 0.8 mm sheet,3,hardware/purchase (both versions),,"fan-wall top flange, lid screws"
+M3 x 8 screw + nut,12,hardware/purchase (both versions),,"J19: control bracket, card clamps"
+M4 x 10 screw + nyloc,12,hardware/purchase (both versions),,"J13 A04-end clips and post feet, J14 fan wall"
+M3 x 8 button screw + M3 nyloc,4,hardware/purchase (both versions),,J13 bridge-end clips to the skins
+M4 x 6 button screw,2,hardware/purchase (both versions),,J13 A03-end clips into the tapped rear rail
+M3 plain nut (for J13 post feet),4,hardware/purchase (both versions),,
+M5 x 10 screw,4,hardware/purchase (both versions),,J15 rack ears into the tapped rail
+M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill; M5 tap + 4.2 mm drill,1,hardware/purchase (both versions),,tapping the angle
+hand seamer (sheet-metal folding pliers) + smooth-jaw pliers,1,hardware/purchase (both versions),,"perforated folds, 4 mm lips, folding tabs"
+"insulating pad 2 mm (PCB to post), notched at the clips",12,hardware/purchase (both versions),,"e.g. silicone/Nomex, component-free land"
+"12 mm momentary pushbutton, metal, NO",1,hardware/purchase (both versions),,PWR (JF1 PWR_ON)
+"7 mm momentary pushbutton, NO",2,hardware/purchase (both versions),,"RST (recessed), UID"
+"3 mm LED + panel clip (green x4, amber/red x1, blue x1)",6,hardware/purchase (both versions),,JF1 LEDs; series resistor 330 ohm if JF1 pin is unbuffered
+dual USB-A panel jack to 2x5 2.54 mm header cable,1,hardware/purchase (both versions),,board header USB3/4 (USB 2.0 pinout)
+2x10 2.54 mm IDC/Dupont housing + wire,1,hardware/purchase (both versions),,JF1 front-panel harness
+BPN-SAS-815TQ backplane,1,hardware/purchase (both versions),,THIRD board for the new 4x3 bay (two already owned)
+4-pin peripheral power cable for backplane,1,hardware/purchase (both versions),,third JPW connector (JPW19/21/22/23 on board)
+SATA cables (4) or SFF-8643 to 4 x SATA forward breakout,1,hardware/purchase (both versions),,row 3; see BUILD.md wiring
+light machine oil / rust preventive,1,hardware/purchase (both versions),,waterjet-cut mild steel: dry and oil the same day
+M3 x 6 button-head screw (ISO 7380),28,hardware: SCREW version,,"J01, J09, J10 (+10%)"
+M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),4,hardware: SCREW version,,J07 bottom
+M3 plain hex nut,31,hardware: SCREW version,,through-joints
+"M3 flat washer, 7 mm OD",31,hardware: SCREW version,,over every flange slot (nut side)
+medium-strength threadlocker (blue),1,hardware: SCREW version,,on every plain nut
+2 mm hex key + 5.5 mm nut driver,1,hardware: SCREW version,,

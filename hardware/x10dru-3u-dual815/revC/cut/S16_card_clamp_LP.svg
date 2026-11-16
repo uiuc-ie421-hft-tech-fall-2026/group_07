@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="53.00mm" height="50.00mm" viewBox="0 0 53.000 50.000">
+<g fill="none" stroke-width="0.2">
+<polygon stroke="#000000" points="10.000,30.000 43.000,30.000 43.000,10.000 10.000,10.000"/>
+<circle stroke="#000" cx="14.000" cy="20.000" r="1.700"/>
+<circle stroke="#000" cx="39.000" cy="20.000" r="1.700"/>
+<line stroke="#008800" stroke-dasharray="3,2" x1="10.000" y1="25.000" x2="43.000" y2="25.000"/>
+<line stroke="#008800" stroke-dasharray="3,2" x1="10.000" y1="15.000" x2="43.000" y2="15.000"/>
+</g>
+<text x="2" y="46.0" font-size="4" font-family="Arial">S16_card_clamp_LP  QTY 1  1/32 in steel  1:1 mm - print at 100%. Black=cut, red=lance, green=bend up, blue=bend down, orange/teal=tab</text>
+</svg>

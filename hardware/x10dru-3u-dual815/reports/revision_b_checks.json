@@ -1,0 +1,9 @@
+{
+  "grille_openings": 72,
+  "aperture_mm": 3.6,
+  "rib_mm": 1.2,
+  "open_area_within_lattice_pitch_percent": 56.25,
+  "both_side_skins_and_lid_default_visible": true,
+  "support_design_complete": false,
+  "fabrication_release": false
+}

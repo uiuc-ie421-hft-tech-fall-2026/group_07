@@ -1,0 +1,8 @@
+part,qty,length_mm,notes
+A01_long_rail,4,729.20625,square; vertical webs against side skins; top rail flange up
+A02_end_rail,3,406.10625,square; front top/bottom and rear TOP only; no rear bottom angle across ports
+A03_cage_crossbar,6,406.10625,horizontal flange on top; y=20/94/150 each row; shelf z=20/70
+A04_PSU_guide,4,216,FIT: adjust to actual case and mating datum; webs outside PSU cases
+A05_adapter_foot,36,40,12 cage ends / 8 BP / 8 riser / 4 fan / 4 row bar; transfer drill
+A06_side_post_FIT,4,93.10625000000002,y=200 and 480; verify motherboard side-edge component keepout at y=480
+A07_roof_bridge_FIT,2,406.10625,y=300 and 440; outside assumed cooler footprint; reposition after socket measurement

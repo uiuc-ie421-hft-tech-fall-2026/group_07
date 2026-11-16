@@ -1,0 +1,5 @@
+part,rule,where,value,limit,info
+S15_BP_clip,micro_tab,part,19.8,60.0,True
+S15b_BP_seat,micro_tab,part,17.6,60.0,True
+S16_card_clamp_FH,micro_tab,part,51.0,60.0,True
+S16_card_clamp_LP,micro_tab,part,33.0,60.0,True

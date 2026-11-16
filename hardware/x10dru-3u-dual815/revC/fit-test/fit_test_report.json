@@ -1,0 +1,40 @@
+{
+ "lane": 1,
+ "divider_centrelines": [
+  113.55,
+  221.5
+ ],
+ "divider_inner_face_gap": 107.156,
+ "sled_width": 106.556,
+ "expected_side_clearance": 0.3,
+ "tab_top_above_base": [
+  0.0,
+  32.0
+ ],
+ "hold_down_gap_above_wall": 1.106,
+ "cam": {
+  "stroke_mm": 4.098,
+  "engages_below_deg": 25,
+  "handle_max_deg": 35.0
+ },
+ "interference_closed": [],
+ "interference_withdrawn_open": [],
+ "print": {
+  "P01T_bezel_coupon": {
+   "volume_cm3": 15.38,
+   "petg_g": 19.5
+  }
+ },
+ "bend_coupons": {
+  "1/32 in": {
+   "flat_length": 48.62,
+   "expected_legs": [
+    35.0,
+    15.0
+   ],
+   "assumed_bend_deduction": 1.38,
+   "K": 0.44,
+   "t": 0.79375
+  }
+ }
+}
