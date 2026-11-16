@@ -913,6 +913,10 @@ class UploadTests(unittest.TestCase):
                 if offset % (1024 * 1024) == 0:
                     peak = max(peak, rss_kib(self.server.process.pid))
             connection.sendall(part_suffix())
+            if mebibytes >= 1024:
+                # A multi-GiB upload can spend longer than the normal socket
+                # timeout in the server's final disk sync on a shared CI host.
+                connection.settimeout(300)
             self.assert_success(self.server.response(connection), filename, size)
         peak = max(peak, rss_kib(self.server.process.pid))
         self.assertEqual((self.directory / filename).stat().st_size, size)
