@@ -1,0 +1,120 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { element, text, documentDouble, settle } = require("./dom_double.cjs");
+
+const script = fs.readFileSync(path.join(__dirname, "../web/fan_control.js"), "utf8");
+
+function pure() {
+  const context = {};
+  vm.runInNewContext(script, context);
+  return context;
+}
+
+const advising = {
+  mode: "advise", profile: "balanced", control_enabled: true, engaged: false, bmc_mode: null,
+  fault: null, override: null, min_duty: 30, fan_power_pct: 9,
+  zones: [
+    { zone: 0, label: "CPU zone", duty: 45, reason: "CPU1 Temp 74 °C is 4 °C over its 70 °C target",
+      hottest: { name: "CPU1 Temp", value: 74, target: 70, limit: 85 } },
+    { zone: 1, label: "Peripheral zone", duty: 100, reason: "NVMe0 Temp is at 61 °C, at or over its 60 °C limit",
+      hottest: { name: "NVMe0 Temp", value: 61, target: 45, limit: 60 } },
+  ],
+  warnings: [{ fan: "fan3", text: "FAN3 jumped between low and full speed 6 times",
+               command: "ipmitool -I lanplus -H <bmc> -U <user> -E sensor thresh FAN3 lower 100 200 300" }],
+  decisions: [{ at: 1800000000, kind: "duty", text: "Would set cpu zone to 45 %: CPU1 Temp 74 °C …" }],
+};
+
+test("summary, zone rows and mode availability describe the controller", () => {
+  const { fanSummary, fanZoneRows, fanModeAvailability, describeFanError } = pure();
+  assert.deepEqual({ ...fanSummary(advising) },
+                   { text: "Advise only · balanced profile · fan power about 9 % of full speed", tone: "unknown" });
+  const engaged = { ...advising, mode: "auto", engaged: true, bmc_mode: "optimal" };
+  assert.match(fanSummary(engaged).text, /^Hub controls · balanced profile · BMC was in optimal mode/);
+  assert.equal(fanSummary(engaged).tone, "ok");
+  assert.equal(fanSummary({ ...advising, fault: "A fan command failed" }).tone, "fault");
+  assert.match(fanSummary({ ...advising, override: "FAN4 failed" }).text, /full speed: FAN4 failed$/);
+  assert.equal(fanSummary(null).text, "Fan control unavailable");
+
+  const rows = fanZoneRows(advising);
+  assert.deepEqual(rows.map((row) => [row.label, row.value, row.tone]),
+                   [["CPU zone", "Would set 45 %", "ok"], ["Peripheral zone", "Would set 100 %", "warn"]]);
+  assert.equal(fanZoneRows(engaged)[0].value, "45 %");
+  assert.equal(fanZoneRows({ ...advising, mode: "bmc" })[0].value, "Suggests 45 %");
+
+  assert.equal(fanModeAvailability(advising, "admin").auto.enabled, true);
+  assert.match(fanModeAvailability(advising, "operator").auto.reason, /admin/);
+  assert.match(fanModeAvailability({ ...advising, control_enabled: false }, "admin").auto.reason, /FAN_CONTROL=1/);
+  assert.equal(fanModeAvailability(advising, "operator").advise.enabled, true);
+  assert.match(describeFanError(403, { error: "fan_control_disabled" }), /switched off/);
+  assert.equal(describeFanError(500, null), "Request failed (HTTP 500).");
+});
+
+async function harness({ bmc = true, role = "admin", state = advising, postReply } = {}) {
+  const ids = ["fan-control", "fan-summary", "fan-mode-note", "fan-zones", "fan-warnings", "fan-decisions", "fan-profile"];
+  const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
+  nodes["fan-control"].hidden = true;
+  const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
+  const posts = [];
+  const document = documentDouble(nodes, { querySelectorAll: () => buttons });
+  const replies = { "/api/capabilities": { bmc }, "/api/auth/me": { role }, "/api/bmc/fans": state };
+  vm.runInNewContext(script, {
+    document, setInterval() {}, setTimeout() {}, confirm: () => true,
+    fetch: async (url, options = {}) => {
+      if (options.method === "POST") {
+        posts.push(JSON.parse(options.body));
+        const reply = postReply || { status: 200, body: { ...state, ...JSON.parse(options.body) } };
+        return { ok: reply.status === 200, status: reply.status, json: async () => reply.body };
+      }
+      const value = replies[url];
+      return value === undefined ? { ok: false, status: 503 } : { ok: true, json: async () => value };
+    },
+  });
+  await document.ready();
+  await settle();
+  return { nodes, buttons, posts };
+}
+
+test("fan control stays hidden without a verified BMC", async () => {
+  const h = await harness({ bmc: false });
+  assert.equal(h.nodes["fan-control"].hidden, true);
+});
+
+test("fan control renders zones, warnings and decisions as text", async () => {
+  const h = await harness();
+  assert.equal(h.nodes["fan-control"].hidden, false);
+  assert.match(h.nodes["fan-summary"].textContent, /Advise only/);
+  assert.match(text(h.nodes["fan-zones"].children[0]), /CPU zone .*Would set 45 %.*4 °C over/);
+  assert.equal(h.nodes["fan-zones"].children[1].dataset.tone, "warn");
+  assert.match(text(h.nodes["fan-warnings"].children[0]), /FAN3 jumped.*sensor thresh FAN3/);
+  assert.match(text(h.nodes["fan-decisions"].children[0]), /Would set cpu zone/);
+  assert.equal(h.buttons[1].attributes["aria-pressed"], "true");
+  assert.equal(h.buttons[2].disabled, false);
+  assert.equal(h.nodes["fan-profile"].value, "balanced");
+});
+
+test("operators cannot pick hub control; admins confirm and the change is posted", async () => {
+  const operator = await harness({ role: "operator" });
+  assert.equal(operator.buttons[2].disabled, true);
+  assert.match(operator.nodes["fan-mode-note"].textContent, /Only an admin/);
+
+  const admin = await harness();
+  await admin.buttons[2].listeners.click();
+  await settle();
+  assert.deepEqual(admin.posts, [{ mode: "auto" }]);
+  assert.equal(admin.buttons[2].attributes["aria-pressed"], "true");
+  admin.nodes["fan-profile"].value = "quiet";
+  admin.nodes["fan-profile"].listeners.change();
+  await settle();
+  assert.deepEqual(admin.posts[1], { profile: "quiet" });
+});
+
+test("a refused change is explained", async () => {
+  const h = await harness({ postReply: { status: 403, body: { error: "fan_control_disabled" } } });
+  await h.buttons[0].listeners.click();
+  await settle();
+  assert.match(h.nodes["fan-summary"].textContent, /switched off in the hub's BMC configuration/);
+  assert.equal(h.nodes["fan-summary"].dataset.tone, "fault");
+});

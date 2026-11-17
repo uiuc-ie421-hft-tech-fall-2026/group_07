@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Loopback-only cached, read-only BMC telemetry sidecar."""
+"""Loopback-only cached BMC telemetry sidecar, with opt-in power and fan control."""
 
 import argparse
 from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import signal
 import threading
 import time
 import urllib.error
 from urllib.parse import parse_qs, urlsplit
 
+from fans import FanController, FanError
 from probe import ProbeError, RESET_TYPES, RedfishClient, read_config
 
 
@@ -58,9 +60,11 @@ class SnapshotCache:
             with self.lock:
                 self.error = "BMC telemetry unavailable"
 
-    def run(self, stop):
+    def run(self, stop, fans=None):
         while not stop.is_set():
             self.poll_once()
+            if fans is not None and self.config["enabled"]:
+                fans.tick(self.snapshot())
             stop.wait(self.config.get("poll_interval_s", 3))
 
     def power(self, action):
@@ -102,10 +106,16 @@ class SnapshotCache:
                 "events": data.get("events", []) if data else []}
 
 
-def handler_for(cache):
+def handler_for(cache, fans=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urlsplit(self.path)
+            if parsed.path == "/fans" and not parsed.query:
+                if fans is None or not cache.config.get("enabled"):
+                    self.reply(503, {"error": "fans_unavailable"})
+                else:
+                    self.reply(200, fans.state())
+                return
             if parsed.path not in ("/health", "/sensors", "/events", "/history"):
                 self.send_error(404)
                 return
@@ -159,7 +169,10 @@ def handler_for(cache):
             self.wfile.write(body)
 
         def do_POST(self):
-            # The one write this sidecar offers, and only when the config opts in.
+            if urlsplit(self.path).path == "/fans":
+                self.post_fans()
+                return
+            # Power actions are written only when the config opts in.
             if urlsplit(self.path).path != "/power":
                 self.send_error(405)
                 return
@@ -181,6 +194,26 @@ def handler_for(cache):
             except (ProbeError, urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
                 self.reply(502, {"error": "bmc_power_failed"})
 
+        def post_fans(self):
+            if fans is None or not cache.config.get("enabled"):
+                self.reply(503, {"error": "fans_unavailable"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 256:
+                    raise ValueError("bad length")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or not set(body) <= {"mode", "profile"} or not body:
+                    raise ValueError("bad body")
+            except ValueError:
+                self.reply(400, {"error": "invalid_fan_settings"})
+                return
+            try:
+                self.reply(200, fans.configure(mode=body.get("mode"), profile=body.get("profile")))
+            except FanError as error:
+                code = str(error)
+                self.reply(403 if code == "fan_control_disabled" else 400, {"error": code})
+
         def log_message(self, _format, *_args):
             pass
 
@@ -194,15 +227,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     config = read_config(args.config)
     cache = SnapshotCache(config)
+    fans = FanController(config) if config["enabled"] else None
     stop = threading.Event()
-    thread = threading.Thread(target=cache.run, args=(stop,), daemon=True)
+    thread = threading.Thread(target=cache.run, args=(stop, fans), daemon=True)
     thread.start()
+
+    def terminate(_signal, _frame):
+        raise SystemExit(0)
+
+    # SIGTERM must unwind through `finally` so the fans are handed back.
+    signal.signal(signal.SIGTERM, terminate)
     try:
-        with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(cache)) as server:
+        with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(cache, fans)) as server:
             server.serve_forever()
     finally:
         stop.set()
-        thread.join(timeout=1)
+        thread.join(timeout=5)
+        if fans is not None:
+            fans.release("the BMC sidecar stopped")
 
 
 if __name__ == "__main__":

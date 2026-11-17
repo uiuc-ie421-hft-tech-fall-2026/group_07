@@ -9,3 +9,13 @@ POLL_INTERVAL_S=3
 # Set to 1 only after the probe shows this BMC's power control works on the
 # target. Until then the sidecar is read-only and the hub uses its own pins.
 POWER_ACTIONS=0
+# Fan control (docs/FANS.md). The console can always show what the hub would
+# set; FAN_CONTROL=1 also lets an admin hand the fans to the hub. Supermicro
+# boards are driven with ipmitool over LAN; dry-run only records the writes.
+FAN_CONTROL=0
+FAN_BACKEND=supermicro-ipmi
+# Lowest duty the hub will ever set, in percent (profiles may set a higher floor).
+FAN_MIN_DUTY=20
+# Zone number = sensor classes that drive it. Supermicro: 0 is the CPU/system
+# headers (FAN1..), 1 the peripheral headers (FANA..).
+FAN_ZONES=0=cpu,vrm,dimm,pch,system;1=peripheral,disk,pcie,system

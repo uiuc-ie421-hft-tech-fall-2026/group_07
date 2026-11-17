@@ -14,6 +14,9 @@ import sys
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fans import FanError, fan_config  # noqa: E402  (fans.py sits beside this file)
+
 
 class ProbeError(Exception):
     pass
@@ -62,9 +65,13 @@ def read_config(path):
     power_actions = values.get("POWER_ACTIONS", "0")
     if power_actions not in ("0", "1"):
         raise ProbeError("POWER_ACTIONS must be 0 or 1")
+    try:
+        fans = fan_config(values)
+    except FanError as error:
+        raise ProbeError(str(error)) from error
     return {"enabled": True, "host": host, "user": user, "password": password,
             "verify_tls": verify == "1", "poll_interval_s": int(interval),
-            "power_actions": power_actions == "1"}
+            "power_actions": power_actions == "1", **fans}
 
 
 def safe_redfish_path(link):
@@ -186,6 +193,48 @@ class RedfishClient:
     def short_string(value, limit=256):
         return value[:limit] if isinstance(value, str) else None
 
+    @staticmethod
+    def number(value):
+        if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+                abs(value) > 1e12 or (isinstance(value, float) and not math.isfinite(value))):
+            return None
+        return value
+
+    def thermal_sensors(self, chassis):
+        """Older BMCs (Supermicro X10/X11 among them) publish Chassis/Thermal instead of Sensors."""
+        link = chassis.get("Thermal") if isinstance(chassis, dict) else None
+        if not isinstance(link, dict) or not link.get("@odata.id"):
+            return []
+        thermal = self.get(link["@odata.id"])
+        sensors = []
+        for index, item in enumerate((thermal.get("Temperatures") or [])[:48]):
+            if not isinstance(item, dict):
+                continue
+            entry = {
+                "id": self.short_string(item.get("MemberId")) or f"temp{index}",
+                "name": self.short_string(item.get("Name")),
+                "value": self.number(item.get("ReadingCelsius")),
+                "unit": "Cel",
+                "status": self.health(item.get("Status")),
+                "locator": self.short_string(item.get("PhysicalContext"), 64),
+            }
+            critical = self.number(item.get("UpperThresholdCritical"))
+            if critical is not None:
+                entry["upper_critical"] = critical
+            sensors.append(entry)
+        for index, item in enumerate((thermal.get("Fans") or [])[:32]):
+            if not isinstance(item, dict):
+                continue
+            sensors.append({
+                "id": self.short_string(item.get("MemberId")) or f"fan{index}",
+                "name": self.short_string(item.get("Name") or item.get("FanName")),
+                "value": self.number(item.get("Reading")),
+                "unit": self.short_string(item.get("ReadingUnits"), 32) or "RPM",
+                "status": self.health(item.get("Status")),
+                "locator": self.short_string(item.get("PhysicalContext"), 64),
+            })
+        return sensors
+
     def snapshot(self):
         root = self.get("/redfish/v1/")
         system = self.first_member(root, "Systems")
@@ -193,18 +242,21 @@ class RedfishClient:
         manager = self.first_member(root, "Managers")
         sensors = []
         for item in self.members(chassis, "Sensors"):
-            reading = item.get("Reading")
-            if (isinstance(reading, bool) or not isinstance(reading, (int, float)) or
-                    abs(reading) > 1e12 or (isinstance(reading, float) and not math.isfinite(reading))):
-                reading = None
-            sensors.append({
+            entry = {
                 "id": self.short_string(item.get("Id")),
                 "name": self.short_string(item.get("Name")),
-                "value": reading,
+                "value": self.number(item.get("Reading")),
                 "unit": self.short_string(item.get("ReadingUnits"), 32),
                 "status": self.health(item.get("Status")),
                 "locator": self.short_string(item.get("PhysicalContext"), 64),
-            })
+            }
+            limits = item.get("Thresholds")
+            critical = limits.get("UpperCritical") if isinstance(limits, dict) else None
+            if isinstance(critical, dict) and self.number(critical.get("Reading")) is not None:
+                entry["upper_critical"] = critical["Reading"]
+            sensors.append(entry)
+        if not sensors:
+            sensors = self.thermal_sensors(chassis)
         events = []
         for owner in (manager, system, chassis):
             for log in self.members(owner, "LogServices", limit=8):

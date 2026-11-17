@@ -1,0 +1,581 @@
+#!/usr/bin/env python3
+"""Adaptive fan control for the managed server, through its BMC.
+
+The controller watches the BMC's temperature sensors on every telemetry poll
+and works out, per fan zone, the lowest duty that keeps every sensor in that
+zone at or below its target. It runs in one of three modes:
+
+  bmc     the BMC's own fan mode decides; the hub only reports
+  advise  the hub computes and shows what it would set, but writes nothing
+  auto    the hub sets the zone duties (needs FAN_CONTROL=1 in bmc.conf)
+
+In auto mode the BMC is first switched to its "full" fan mode so it does not
+fight the hub, and its previous mode is saved. Any of these hands control back
+to the saved BMC mode: leaving auto, stale telemetry, a failed write, the
+sidecar stopping, and (from the state file) the sidecar starting after a crash.
+A sensor at its limit, a critical sensor or a failed fan sends every zone to
+100 % before anything else is considered.
+
+`python3 fans.py --restore` hands control back from the state file; systemd
+runs it after kvm-bmc stops, however it stopped.
+"""
+
+import argparse
+from collections import deque
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+
+
+# Temperature sensor classes: (class, name pattern, target °C, limit °C). The
+# target is where the controller tries to hold the hottest sensor; the limit is
+# where it gives up modulating and runs the zone at 100 %. When the BMC reports
+# its own upper thresholds, the limit is kept at least 5 °C below the critical
+# one and the target at least 10 °C below the limit.
+SENSOR_CLASSES = (
+    ("cpu", r"cpu|processor|package|\bcore", 70, 85),
+    ("vrm", r"\bvr|vrm|vcore", 80, 100),
+    ("dimm", r"dimm|memory|\bmem\b", 60, 80),
+    ("pch", r"pch|chipset", 65, 85),
+    ("disk", r"nvme|ssd|hdd|disk|drive|m\.2", 45, 60),
+    ("pcie", r"gpu|pcie|aoc|add.?in|\bnic\b", 70, 85),
+    ("peripheral", r"periph", 55, 75),
+    ("system", r"system|inlet|ambient|board|\bmb\b", 45, 60),
+)
+CLASS_NAMES = tuple(name for name, *_ in SENSOR_CLASSES)
+
+# Profiles shift every target (°C) and set the lowest duty the hub will use.
+PROFILES = {
+    "quiet": {"offset": 5, "floor": 20},
+    "balanced": {"offset": 0, "floor": 30},
+    "cool": {"offset": -8, "floor": 40},
+}
+MODES = ("bmc", "advise", "auto")
+
+DEFAULT_ZONES = "0=cpu,vrm,dimm,pch,system;1=peripheral,disk,pcie,system"
+
+# Controller tuning, in duty percent. Proportional: per unit of "pressure"
+# (0 at target, 1 at the limit). Integral: per second per unit of pressure.
+KP = 60.0
+KI = 1.5
+MAX_STEP = 10       # most a zone's duty moves per tick, except overrides
+MIN_CHANGE = 3      # smaller moves are not written, to avoid hunting
+STALE_TICKS = 3     # consecutive stale polls before auto hands back to the BMC
+
+TEMP_UNITS = {"cel", "c", "°c", "degrees c", "celsius"}
+
+
+class FanError(Exception):
+    pass
+
+
+# --- configuration ---------------------------------------------------------
+
+def parse_zones(text):
+    """`0=cpu,vrm;1=disk` -> [(0, ("cpu", "vrm")), (1, ("disk",))]."""
+    zones = []
+    for part in (text or DEFAULT_ZONES).split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        number, _, classes = part.partition("=")
+        if not number.isdecimal() or not 0 <= int(number) <= 7:
+            raise FanError("FAN_ZONES zone numbers must be 0 to 7")
+        names = tuple(name.strip() for name in classes.split(",") if name.strip())
+        if not names or any(name not in CLASS_NAMES for name in names):
+            raise FanError("FAN_ZONES classes must be from: " + ", ".join(CLASS_NAMES))
+        if any(existing == int(number) for existing, _ in zones):
+            raise FanError("FAN_ZONES lists a zone twice")
+        zones.append((int(number), names))
+    if not zones:
+        raise FanError("FAN_ZONES is empty")
+    return zones
+
+
+def fan_config(values):
+    """Fan settings from the raw bmc.conf key/value pairs."""
+    control = values.get("FAN_CONTROL", "0")
+    if control not in ("0", "1"):
+        raise FanError("FAN_CONTROL must be 0 or 1")
+    backend = values.get("FAN_BACKEND", "supermicro-ipmi")
+    if backend not in ("supermicro-ipmi", "dry-run"):
+        raise FanError("FAN_BACKEND must be supermicro-ipmi or dry-run")
+    floor = values.get("FAN_MIN_DUTY", "20")
+    if not floor.isdecimal() or not 10 <= int(floor) <= 100:
+        raise FanError("FAN_MIN_DUTY must be 10 to 100")
+    return {"fan_control": control == "1", "fan_backend": backend, "fan_min_duty": int(floor),
+            "fan_zones": parse_zones(values.get("FAN_ZONES")),
+            "fan_state_path": values.get("FAN_STATE_PATH", "/var/lib/kvm/fans/state.json")}
+
+
+# --- backends --------------------------------------------------------------
+
+class DryRunBackend:
+    """Records what would be written. Used in tests, demos and before trusting a board."""
+
+    name = "dry-run"
+
+    def __init__(self):
+        self.mode = "standard"
+        self.duties = {}
+        self.writes = []
+
+    def read_mode(self):
+        return self.mode
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self.writes.append(("mode", mode))
+
+    def set_duty(self, zone, duty):
+        self.duties[zone] = duty
+        self.writes.append(("duty", zone, duty))
+
+
+class SupermicroIpmiBackend:
+    """Supermicro X9-X12 OEM IPMI fan commands, sent with ipmitool over LAN.
+
+    Mode: raw 0x30 0x45 0x00 reads it, 0x30 0x45 0x01 <mode> sets it.
+    Duty: raw 0x30 0x70 0x66 0x01 <zone> <0-100> (valid while the mode is full).
+    The password reaches ipmitool through its environment (-E), not argv.
+    """
+
+    name = "supermicro-ipmi"
+    MODES = {"standard": 0, "full": 1, "optimal": 2, "pue": 3, "heavy_io": 4}
+
+    def __init__(self, config, runner=subprocess.run):
+        self.config = config
+        self.runner = runner
+
+    def _raw(self, *arguments):
+        command = ["ipmitool", "-I", "lanplus", "-H", self.config["host"], "-U", self.config["user"], "-E",
+                   "raw", *arguments]
+        environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "IPMI_PASSWORD": self.config["password"]}
+        try:
+            result = self.runner(command, env=environment, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise FanError("ipmitool could not reach the BMC") from error
+        if result.returncode != 0:
+            raise FanError("the BMC refused the fan command")
+        return result.stdout.strip()
+
+    def read_mode(self):
+        output = self._raw("0x30", "0x45", "0x00")
+        try:
+            value = int(output.split()[-1], 16)
+        except (IndexError, ValueError) as error:
+            raise FanError("unexpected fan mode reply") from error
+        for name, number in self.MODES.items():
+            if number == value:
+                return name
+        return "standard"
+
+    def set_mode(self, mode):
+        self._raw("0x30", "0x45", "0x01", f"0x{self.MODES[mode]:02x}")
+
+    def set_duty(self, zone, duty):
+        self._raw("0x30", "0x70", "0x66", "0x01", f"0x{zone:02x}", f"0x{int(duty):02x}")
+
+
+def make_backend(config):
+    if config.get("fan_backend") == "dry-run":
+        return DryRunBackend()
+    return SupermicroIpmiBackend(config)
+
+
+# --- sensor handling -------------------------------------------------------
+
+def is_temperature(sensor):
+    unit = sensor.get("unit")
+    if isinstance(unit, str) and unit.strip().lower() in TEMP_UNITS:
+        return True
+    name = sensor.get("name") or sensor.get("id") or ""
+    return unit in (None, "") and "temp" in name.lower()
+
+
+def is_fan(sensor):
+    unit = sensor.get("unit") if isinstance(sensor.get("unit"), str) else ""
+    name = (sensor.get("name") or sensor.get("id") or "").lower()
+    return unit.lower() == "rpm" or ("fan" in name and unit.lower() in ("%", "percent"))
+
+
+def classify(sensor):
+    text = f"{sensor.get('name') or ''} {sensor.get('id') or ''}".lower()
+    for name, pattern, _, _ in SENSOR_CLASSES:
+        if re.search(pattern, text):
+            return name
+    return "system"
+
+
+def thresholds(sensor, sensor_class, offset):
+    """(target, limit) in °C for one sensor under the active profile."""
+    _, _, target, limit = next(item for item in SENSOR_CLASSES if item[0] == sensor_class)
+    critical = sensor.get("upper_critical")
+    if isinstance(critical, (int, float)) and not isinstance(critical, bool) and 20 < critical < 150:
+        limit = min(limit, critical - 5)
+        target = min(target, limit - 10)
+    target += offset
+    return target, max(limit, target + 5)
+
+
+def numeric(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+# --- controller ------------------------------------------------------------
+
+class ZoneState:
+    def __init__(self, zone, classes):
+        self.zone = zone
+        self.classes = classes
+        self.label = f"{classes[0].upper() if classes[0] in ('cpu', 'pch', 'vrm') else classes[0].capitalize()} zone"
+        self.integral = None   # learned base duty; starts at the floor
+        self.duty = None       # latest recommendation
+        self.written = None    # latest duty actually sent to the BMC
+
+
+class FanController:
+    DECISIONS = 40
+    FAN_WINDOW_S = 600
+
+    def __init__(self, config, backend=None, clock=time.monotonic, wall=time.time, state_path=None):
+        self.config = config
+        self.backend = backend if backend is not None else make_backend(config)
+        self.clock = clock
+        self.wall = wall
+        self.lock = threading.RLock()
+        self.zones = [ZoneState(zone, classes) for zone, classes in config.get("fan_zones") or parse_zones(None)]
+        path = state_path if state_path is not None else config.get("fan_state_path")
+        self.state_path = Path(path) if path else None
+        self.mode = "advise"
+        self.profile = "balanced"
+        self.engaged = False        # the BMC is in full mode under the hub's control
+        self.saved_mode = None      # the BMC's mode before the hub engaged
+        self.fault = None
+        self.last_tick = None
+        self.stale_ticks = 0
+        self.decisions = deque(maxlen=self.DECISIONS)
+        self.fan_samples = {}       # fan id -> deque of (time, rpm, status)
+        self.override = None
+        self.observed_at = None
+        self._load()
+
+    # Persistence keeps the chosen mode across restarts and lets a restart
+    # (or --restore) hand control back if the sidecar died while engaged.
+    def _load(self):
+        if not self.state_path or not self.state_path.exists():
+            return
+        try:
+            saved = json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            return
+        if saved.get("mode") in MODES:
+            self.mode = saved["mode"]
+        if saved.get("profile") in PROFILES:
+            self.profile = saved["profile"]
+        if saved.get("saved_mode") in SupermicroIpmiBackend.MODES:
+            self.saved_mode = saved["saved_mode"]
+        if saved.get("engaged"):
+            self.engaged = True
+            self.release("the sidecar restarted while it controlled the fans")
+
+    def _save(self):
+        if not self.state_path:
+            return
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.state_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps({"mode": self.mode, "profile": self.profile,
+                                             "engaged": self.engaged, "saved_mode": self.saved_mode}))
+            os.replace(temporary, self.state_path)
+        except OSError:
+            pass
+
+    def _record(self, kind, text, zone=None, duty=None):
+        self.decisions.appendleft({"at": int(self.wall()), "kind": kind, "zone": zone,
+                                   "duty": duty, "text": text})
+
+    # --- mode changes ------------------------------------------------------
+
+    def configure(self, mode=None, profile=None):
+        """Change mode and/or profile. Raises FanError with a code for the API."""
+        with self.lock:
+            if mode is not None and mode not in MODES:
+                raise FanError("invalid_mode")
+            if profile is not None and profile not in PROFILES:
+                raise FanError("invalid_profile")
+            if mode == "auto" and not self.config.get("fan_control"):
+                raise FanError("fan_control_disabled")
+            if profile is not None and profile != self.profile:
+                self.profile = profile
+                self._record("setting", f"Profile set to {profile}")
+            if mode is not None and mode != self.mode:
+                previous = self.mode
+                self.mode = mode
+                self.fault = None
+                if previous == "auto":
+                    self.release("fan control was switched away from the hub")
+                self._record("setting", {"bmc": "The BMC's own fan mode decides",
+                                         "advise": "Advising only; nothing is written to the BMC",
+                                         "auto": "The hub controls the fan zones"}[mode])
+            self._save()
+            return self.state()
+
+    def engage(self):
+        if self.engaged:
+            return
+        self.saved_mode = self.backend.read_mode()
+        if self.saved_mode == "full":
+            self.saved_mode = "standard"  # never "restore" to a mode the hub chose
+        self.backend.set_mode("full")
+        self.engaged = True
+        for zone in self.zones:
+            zone.written = None
+        self._save()
+        self._record("engage", f"Took over the fans (BMC mode was {self.saved_mode})")
+
+    def release(self, reason):
+        """Hand the fans back to the BMC's saved mode. Safe to call at any time."""
+        with self.lock:
+            if not self.engaged:
+                return True
+            target = self.saved_mode or "standard"
+            try:
+                self.backend.set_mode(target)
+            except FanError:
+                self.fault = "Could not hand the fans back to the BMC; check it directly"
+                self._record("fault", self.fault)
+                return False
+            self.engaged = False
+            for zone in self.zones:
+                zone.written = None
+            self._save()
+            self._record("release", f"Handed the fans back to the BMC ({target} mode): {reason}")
+            return True
+
+    # --- one control step --------------------------------------------------
+
+    def tick(self, snapshot):
+        """Run one step with the sidecar's current snapshot."""
+        with self.lock:
+            now = self.clock()
+            dt = 0 if self.last_tick is None else min(max(now - self.last_tick, 0), 30)
+            self.last_tick = now
+            if not snapshot.get("reachable") or snapshot.get("stale"):
+                self.stale_ticks += 1
+                if self.engaged and self.stale_ticks >= STALE_TICKS:
+                    self.release("BMC telemetry is stale")
+                    self.fault = "Telemetry went stale, so the BMC has the fans again"
+                return
+            self.stale_ticks = 0
+            self.observed_at = snapshot.get("observed_at")
+            sensors = [item for item in snapshot.get("sensors") or [] if isinstance(item, dict)]
+            self._watch_fans(sensors, now)
+            self.override = self._override(sensors)
+            floor = max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"])
+            offset = PROFILES[self.profile]["offset"]
+            for zone in self.zones:
+                self._step_zone(zone, sensors, dt, floor, offset)
+            if self.mode == "auto" and self.config.get("fan_control"):
+                self._apply()
+            elif self.engaged:
+                self.release("fan control is not in auto mode")
+
+    def _override(self, sensors):
+        for sensor in sensors:
+            name = sensor.get("name") or sensor.get("id") or "a sensor"
+            if sensor.get("status") == "crit":
+                if is_fan(sensor):
+                    return f"{name} reports a critical state (failed or stalled fan)"
+                if is_temperature(sensor):
+                    return f"{name} reports a critical temperature"
+        return None
+
+    def _step_zone(self, zone, sensors, dt, floor, offset):
+        hottest = None
+        pressure = -1.0
+        at_limit = None
+        for sensor in sensors:
+            if not is_temperature(sensor) or not numeric(sensor.get("value")):
+                continue
+            sensor_class = classify(sensor)
+            if sensor_class not in zone.classes:
+                continue
+            target, limit = thresholds(sensor, sensor_class, offset)
+            value = float(sensor["value"])
+            this = max(-1.0, (value - target) / (limit - target))
+            if value >= limit and at_limit is None:
+                at_limit = (sensor, value, limit)
+            if hottest is None or this > pressure:
+                pressure = this
+                hottest = {"id": sensor.get("id"), "name": sensor.get("name") or sensor.get("id"),
+                           "value": value, "target": target, "limit": limit, "class": sensor_class}
+        previous = zone.duty
+        if zone.integral is None:
+            zone.integral = float(floor)
+        if hottest is None:
+            # Nothing in this zone is readable: do not guess low.
+            duty, reason = 100, "no readable temperature sensor for this zone"
+        elif self.override or at_limit:
+            duty = 100
+            reason = self.override or (f"{at_limit[0].get('name') or at_limit[0].get('id')} is at "
+                                       f"{at_limit[1]:g} °C, at or over its {at_limit[2]:g} °C limit")
+            zone.integral = max(zone.integral, 70.0)  # come down gradually afterwards
+        else:
+            zone.integral = min(100.0, max(float(floor), zone.integral + KI * pressure * dt))
+            wanted = zone.integral + KP * max(pressure, -0.5)
+            wanted = min(100.0, max(float(floor), wanted))
+            limited = None
+            if previous is not None:
+                if wanted < previous - MAX_STEP:
+                    limited = "easing down"
+                elif wanted > previous + MAX_STEP:
+                    limited = "ramping up"
+                wanted = min(previous + MAX_STEP, max(previous - MAX_STEP, wanted))
+            duty = int(round(wanted))
+            gap = round(hottest["value"] - hottest["target"], 1)
+            reason = (f"{hottest['name']} {hottest['value']:g} °C is "
+                      + (f"{gap:g} °C over" if gap > 0 else f"{-gap:g} °C under" if gap < 0 else "at")
+                      + f" its {hottest['target']:g} °C target" + (f"; {limited}" if limited else ""))
+        zone.duty = duty
+        zone.hottest = hottest
+        zone.pressure = round(pressure, 3) if hottest else None
+        zone.reason = reason
+        if previous is not None and abs(duty - previous) >= MIN_CHANGE and self.mode != "bmc":
+            verb = "Set" if self.mode == "auto" and self.config.get("fan_control") else "Would set"
+            self._record("duty", f"{verb} {zone.label.lower()} to {duty} %: {reason}", zone.zone, duty)
+
+    def _apply(self):
+        try:
+            self.engage()
+            for zone in self.zones:
+                if zone.duty is None:
+                    continue
+                if zone.written is None or abs(zone.duty - zone.written) >= MIN_CHANGE or \
+                        (zone.duty == 100 and zone.written != 100):
+                    self.backend.set_duty(zone.zone, zone.duty)
+                    zone.written = zone.duty
+        except FanError as error:
+            self.mode = "advise"
+            self.release("a fan command failed")
+            self.fault = f"A fan command failed ({error}); switched to advise mode"
+            self._record("fault", self.fault)
+            self._save()
+
+    # --- fan oscillation -----------------------------------------------------
+
+    def _watch_fans(self, sensors, now):
+        for sensor in sensors:
+            if not is_fan(sensor) or not isinstance(sensor.get("id"), str):
+                continue
+            samples = self.fan_samples.setdefault(sensor["id"], deque(maxlen=400))
+            value = sensor.get("value") if numeric(sensor.get("value")) else None
+            samples.append((now, value, sensor.get("status"), sensor.get("name") or sensor["id"]))
+            while samples and now - samples[0][0] > self.FAN_WINDOW_S:
+                samples.popleft()
+
+    def fan_warnings(self):
+        """Fans whose speed keeps jumping between low and full.
+
+        Low-speed fans (Noctua and similar) can fall under a Supermicro BMC's
+        default lower thresholds; the BMC then treats them as failed, runs
+        everything at full speed, they recover, and the cycle repeats.
+        """
+        warnings = []
+        for fan_id, samples in self.fan_samples.items():
+            values = [(value, status) for _, value, status, _ in samples]
+            swings = 0
+            for (before, before_status), (after, after_status) in zip(values, values[1:]):
+                if before_status != after_status and "crit" in (before_status, after_status):
+                    swings += 1
+                elif before is not None and after is not None:
+                    low, high = sorted((before, after))
+                    if high - low >= 400 and high >= 1.8 * max(low, 1):
+                        swings += 1
+            if swings >= 4:
+                readings = [value for value, _ in values if value is not None]
+                name = samples[-1][3]
+                low = min(readings) if readings else None
+                warnings.append({
+                    "fan": fan_id, "name": name, "swings": swings,
+                    "low": low, "high": max(readings) if readings else None,
+                    "text": (f"{name} jumped between low and full speed {swings} times in the last "
+                             f"{self.FAN_WINDOW_S // 60} minutes. The BMC is probably treating its low speed as a "
+                             f"failure; lower that fan's thresholds below its slowest normal speed."),
+                    "command": f"ipmitool -I lanplus -H <bmc> -U <user> -E sensor thresh {name} lower 100 200 300",
+                })
+        return warnings
+
+    # --- reporting -------------------------------------------------------------
+
+    def state(self):
+        with self.lock:
+            zones = []
+            for zone in self.zones:
+                zones.append({
+                    "zone": zone.zone, "label": zone.label, "classes": list(zone.classes),
+                    "duty": zone.duty, "written": zone.written,
+                    "pressure": getattr(zone, "pressure", None),
+                    "hottest": getattr(zone, "hottest", None),
+                    "reason": getattr(zone, "reason", None),
+                })
+            duties = [zone["duty"] for zone in zones if zone["duty"] is not None]
+            # Fan power rises roughly with the cube of speed.
+            power = round(100 * sum((duty / 100) ** 3 for duty in duties) / len(duties)) if duties else None
+            return {
+                "mode": self.mode, "profile": self.profile, "profiles": list(PROFILES),
+                "control_enabled": bool(self.config.get("fan_control")),
+                "backend": getattr(self.backend, "name", None),
+                "engaged": self.engaged, "bmc_mode": self.saved_mode if self.engaged else None,
+                "fault": self.fault, "override": self.override, "observed_at": self.observed_at,
+                "min_duty": max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"]),
+                "zones": zones, "fan_power_pct": power,
+                "warnings": self.fan_warnings(),
+                "decisions": list(self.decisions)[:20],
+            }
+
+
+def restore_from_state(config):
+    """Hand the fans back if the state file says the hub still has them."""
+    path = Path(config.get("fan_state_path") or "")
+    if not path.is_file():
+        return 0
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return 1
+    if not saved.get("engaged"):
+        return 0
+    controller = FanController(config)  # loading an engaged state releases it
+    return 0 if not controller.engaged else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", default="/etc/kvm/bmc.conf")
+    parser.add_argument("--restore", action="store_true",
+                        help="hand fan control back to the BMC if the hub still holds it")
+    args = parser.parse_args(argv)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from probe import ProbeError, read_config
+    try:
+        config = read_config(args.config)
+    except (ProbeError, FanError) as error:
+        print(f"fans: {error}", file=sys.stderr)
+        return 2
+    if not config.get("enabled"):
+        return 0
+    if args.restore:
+        return restore_from_state(config)
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

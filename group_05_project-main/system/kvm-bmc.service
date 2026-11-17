@@ -1,5 +1,5 @@
 [Unit]
-Description=Read-only BMC telemetry cache
+Description=BMC telemetry cache, with opt-in power and fan control
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/kvm/bmc.conf
@@ -8,12 +8,15 @@ ConditionPathExists=/etc/kvm/bmc.conf
 Type=simple
 User=root
 ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-bmc/main.py
+# However the sidecar stopped, hand the fans back to the BMC if the hub still holds them.
+ExecStopPost=/usr/bin/python3 /opt/pikvm/services/kvm-bmc/fans.py --restore
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
+ReadWritePaths=/var/lib/kvm/fans
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 

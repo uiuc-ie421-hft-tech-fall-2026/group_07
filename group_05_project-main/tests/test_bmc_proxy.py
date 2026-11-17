@@ -51,7 +51,8 @@ class BmcProxyTest(unittest.TestCase):
         for path, upstream in (("/api/bmc/health", "/health"),
                                ("/api/bmc/sensors", "/sensors"),
                                ("/api/bmc/events", "/events"),
-                               ("/api/bmc/history", "/history")):
+                               ("/api/bmc/history", "/history"),
+                               ("/api/bmc/fans", "/fans")):
             status, _, body = server.request(path)
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["path"], upstream)
@@ -119,7 +120,29 @@ class BmcPowerProxyTest(unittest.TestCase):
         server = self.start(verified=False)
         status, reply = self.power(server, {"action": "off", "via": "bmc"})
         self.assertEqual((status, reply["error"]), (503, "bmc_unavailable"))
+        status, _, reply = server.request("/api/bmc/fans", "POST", {"mode": "advise"})
+        self.assertEqual((status, json.loads(reply)["error"]), (503, "bmc_unavailable"))
         self.assertEqual(SidecarHandler.posts, [])
+
+    def test_fan_settings_are_validated_forwarded_relayed_and_audited(self):
+        server = self.start(verified=True)
+
+        def fans(body):
+            status, _, reply = server.request("/api/bmc/fans", "POST", body)
+            return status, json.loads(reply)
+
+        self.assertEqual(fans({"mode": "auto", "profile": "quiet"}), (200, {"status": "ok"}))
+        self.assertEqual(fans({"profile": "cool"})[0], 200)
+        for bad in ({}, {"mode": "turbo"}, {"profile": "silent"}):
+            self.assertEqual(fans(bad)[0], 400, bad)
+        self.assertEqual(SidecarHandler.posts, [("/fans", {"mode": "auto", "profile": "quiet"}),
+                                                ("/fans", {"profile": "cool"})])
+        SidecarHandler.post_status = 403
+        self.assertEqual(fans({"mode": "auto"}), (403, {"error": "x"}))  # the sidecar's answer, as is
+        status, _, body = server.request("/api/audit?action=fan_control")
+        events = sorted((event["target"], event["via"], event["result"]) for event in json.loads(body))
+        self.assertEqual(events, sorted([("mode=auto profile=quiet", "bmc", "ok"),
+                                         ("profile=cool", "bmc", "ok"), ("mode=auto", "bmc", "denied")]))
 
 
 if __name__ == "__main__":
