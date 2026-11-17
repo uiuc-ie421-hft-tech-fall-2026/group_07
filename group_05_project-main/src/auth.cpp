@@ -1,7 +1,9 @@
 #include "auth.hpp"
+#include "audit.hpp"
 
 #include <argon2.h>
 
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +11,7 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -27,6 +30,71 @@ std::string g_auth_conf;
 std::string g_session_dir;
 int g_session_ttl = kDefaultTtlSec;
 bool g_auth_disabled = false;
+
+// Failed sign-ins per client address. Password checks are deliberately slow and
+// run on the control loop, so repeated guesses are refused before the check.
+struct LoginFailures {
+  int count = 0;
+  time_t window_start = 0;
+  time_t blocked_until = 0;
+};
+const int kLoginMaxFailures = 5;
+const int kLoginWindowSec = 60;
+int g_login_lockout_s = 60;
+std::map<std::string, LoginFailures> g_login_failures;
+
+// Caddy is the only remote entry point and reaches us over loopback, so its
+// X-Forwarded-For names the real client. Anything else is identified by peer.
+std::string login_client(struct mg_connection *c, const struct mg_http_message *hm) {
+  char peer[64];
+  mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
+  std::string address = peer;
+  bool loopback = address == "127.0.0.1" || address == "[::1]" || address == "::1";
+  struct mg_str *forwarded = mg_http_get_header((struct mg_http_message *)hm, "X-Forwarded-For");
+  if (loopback && forwarded && forwarded->len > 0) {
+    std::string value(forwarded->buf, forwarded->len);
+    size_t comma = value.find(',');
+    if (comma != std::string::npos) value.resize(comma);
+    size_t start = value.find_first_not_of(" \t");
+    size_t end = value.find_last_not_of(" \t");
+    if (start != std::string::npos) value = value.substr(start, end - start + 1);
+    bool plain = !value.empty() && value.size() <= 45;
+    for (unsigned char ch : value) {
+      if (!std::isxdigit(ch) && ch != '.' && ch != ':') plain = false;
+    }
+    if (plain) return value;
+  }
+  return address;
+}
+
+// Seconds the client must still wait, or 0 if it may try.
+int login_wait_seconds(const std::string &client) {
+  auto it = g_login_failures.find(client);
+  if (it == g_login_failures.end()) return 0;
+  time_t now = std::time(nullptr);
+  return it->second.blocked_until > now ? static_cast<int>(it->second.blocked_until - now) : 0;
+}
+
+void login_record_failure(const std::string &client) {
+  time_t now = std::time(nullptr);
+  if (g_login_failures.size() >= 1024) {
+    for (auto it = g_login_failures.begin(); it != g_login_failures.end();) {
+      bool stale = it->second.blocked_until <= now && now - it->second.window_start > kLoginWindowSec;
+      it = stale ? g_login_failures.erase(it) : std::next(it);
+    }
+    if (g_login_failures.size() >= 1024) g_login_failures.clear();
+  }
+  LoginFailures &entry = g_login_failures[client];
+  if (now - entry.window_start > kLoginWindowSec) {
+    entry.window_start = now;
+    entry.count = 0;
+  }
+  if (++entry.count >= kLoginMaxFailures) {
+    entry.blocked_until = now + g_login_lockout_s;
+    entry.count = 0;
+    entry.window_start = now;
+  }
+}
 
 struct ConfirmToken {
   std::string user;
@@ -299,6 +367,11 @@ void auth_init() {
   }
   mkdir_p(g_session_dir, 0700);
 
+  const char *lockout = std::getenv("KVM_LOGIN_LOCKOUT_S");
+  if (lockout && *lockout) {
+    int value = std::atoi(lockout);
+    if (value >= 1 && value <= 3600) g_login_lockout_s = value;
+  }
   const char *ttl = std::getenv("KVM_SESSION_TTL_S");
   if (ttl && ttl[0]) {
     try { g_session_ttl = std::stoi(ttl); } catch (...) { g_session_ttl = kDefaultTtlSec; }
@@ -393,12 +466,25 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
       return true;
     }
 
+    const std::string client = login_client(c, hm);
+    if (int wait = login_wait_seconds(client)) {
+      audit_log("anonymous", "login", client, "api", "throttled");
+      char retry[64];
+      std::snprintf(retry, sizeof(retry), "Content-Type: application/json\r\nRetry-After: %d\r\n", wait);
+      mg_http_reply(c, 429, retry,
+                    "{\"error\":\"too_many_attempts\",\"message\":\"too many failed sign-ins; try again later\"}\n");
+      return true;
+    }
     AuthUser u;
     if (user.empty() || pass.empty() || !lookup_credentials(user, pass, &u)) {
       // Do not echo username/password
+      login_record_failure(client);
+      audit_log("anonymous", "login", client, "api", "denied");
       json_error(c, 401, "invalid_credentials", "invalid username or password");
       return true;
     }
+    g_login_failures.erase(client);
+    audit_log(u.user, "login", client, "api", "ok");
     std::string token = random_token_hex(32);
     time_t exp = std::time(nullptr) + g_session_ttl;
     if (!write_session_file(token, u, exp)) {

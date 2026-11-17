@@ -8,7 +8,7 @@
 |---|---|
 | Top bar | Target identity from the latest reviewed inventory, status pills (attention count, power, video, netboot, and BMC when verified), signed-in user, sign out, console toggle. |
 | Stage | WHEP video, HID capture overlay, connection state, frame heartbeat, KVM address. |
-| Overview | "Needs attention" lists only observed problems (unreachable or stale BMC, flagged BMC sensors, missing video on a target that is not off, a failed netboot change, a confident memory finding) and is otherwise a single all-clear line. "Managed via" states whether the BMC or the IP-KVM fallback is in use. Then one row per subsystem with what was observed and its source, plus the suggested first test. Rows open the matching section. |
+| Overview | "Needs attention" lists only observed problems (unreachable or stale BMC, flagged BMC sensors, missing video on a target that is not off, a failed netboot change, unavailable keyboard and mouse output, a confident memory finding) and is otherwise a single all-clear line. "Managed via" states whether the BMC or the IP-KVM fallback is in use. Then one row per subsystem with what was observed and its source, plus the suggested first test. Rows open the matching section. |
 | Control | Power on, shut down, power cycle, reset, state-independent button press, CMOS clear, input settings. |
 | Boot | Netboot state and toggle, boot catalog, the five ways to add a boot source, rescue work-storage preparation checks. |
 | Media | USB virtual media and USB passthrough. |

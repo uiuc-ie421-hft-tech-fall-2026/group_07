@@ -29,6 +29,17 @@ function overviewRows(state) {
       : `Last frame ${age < 120 ? `${age.toFixed(1)} s` : `${Math.round(age / 60)} min`} ago`,
   });
 
+  const input = state.observation?.input;
+  rows.push({
+    id: "input", label: "Input", tab: "control",
+    tone: !input ? "unknown" : input.ready ? "ok" : "warn",
+    value: !input ? "Unknown" : input.ready ? "Ready" : "Unavailable",
+    detail: !input ? "Input status unavailable"
+      : input.transport === "uart"
+        ? `Input emulator over serial${input.ready ? "; its USB side is not reported yet" : " could not be opened"}`
+        : `USB gadget on the hub${input.ready ? "" : " is not open"}`,
+  });
+
   const netboot = state.netboot;
   const current = netboot?.current;
   const currentName = typeof current === "string" ? current

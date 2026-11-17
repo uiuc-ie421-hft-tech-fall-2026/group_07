@@ -51,7 +51,7 @@ These keep the peripherals replaceable and the hub the only authority.
 |---|---|---|---|
 | Capture node → hub | Video | The capture node encodes H.264 and publishes over RTSP to MediaMTX on the hub; browsers still receive WHEP from the hub only. The frame heartbeat and snapshot the server reads are produced on the hub from that stream. | To build. Today ffmpeg publishes to MediaMTX on the same board. |
 | Hub → capture node | Supervision | The hub can tell whether the capture node is up and restart its stream. | To design |
-| Hub → Pico | Input | Framed HID reports over UART. The Pico releases all keys and buttons if the link goes quiet. | To build. Today the server writes to `/dev/hidg0` on the same board. |
+| Hub → Pico | Input | Framed HID reports over UART. The Pico releases all keys and buttons if the link goes quiet. See `group_05_project-main/docs/HID-LINK.md`. | Hub side built and tested; firmware written, not yet run on hardware. |
 | Hub → pins | Power, reset, CMOS, LED sense | Depends on where the pins are wired ([BOM](BOM-AND-PORTS.md)). Whichever board holds them returns every output to released if the hub stops talking to it. | To decide. Today the server calls the Raspberry Pi `pinctrl` tool locally. |
 | Hub → BMC | Management | The `kvm-bmc` sidecar on a dedicated interface. Read-only today. | Partly built |
 

@@ -80,6 +80,7 @@ class ServerTests(unittest.TestCase):
             "KVM_SESSION_DIR": str(self.root / "sessions"),
             "KVM_AUDIT_PATH": str(self.root / "audit/actions.jsonl"),
             "KVM_SESSION_TTL_S": "3600",
+            "KVM_LOGIN_LOCKOUT_S": "1",
             "KVM_TEST_PIN_LOG": str(self.pin_log),
             "KVM_TEST_LED_STATE": str(self.led_file),
             "LOG_LEVEL": "error",
@@ -149,9 +150,11 @@ class ServerTests(unittest.TestCase):
         self.assertIn("SameSite=Strict", cookie)
         return cookie.split(";", 1)[0]
 
-    def audit(self):
-        return [json.loads(line) for line in
-                (self.root / "audit/actions.jsonl").read_text().splitlines() if line]
+    def audit(self, include_logins=False):
+        """Audit records; sign-ins are left out unless a test is about them."""
+        path = self.root / "audit/actions.jsonl"
+        records = [json.loads(line) for line in path.read_text().splitlines() if line]
+        return [record for record in records if include_logins or record["action"] != "login"]
 
     def pin_commands(self):
         return self.pin_log.read_text().splitlines()
@@ -237,6 +240,30 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/auth/logout", cookie=cookie)[0], 200)
         self.assertEqual(self.request("GET", "/api/files", cookie=cookie)[0], 401)
         self.assertEqual(self.request("GET", "/api/auth/verify", cookie=cookie)[0], 401)
+
+    def test_failed_sign_ins_are_throttled_per_client_and_audited(self):
+        wrong = {"username": "admin", "password": "not-the-password"}
+        right = {"username": "admin", "password": PASSWORD}
+        for _ in range(5):
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong)[0], 401)
+        # Further attempts are refused before the password is checked, even a correct one.
+        status, headers, _ = self.request("POST", "/api/auth/login", right)
+        self.assertEqual(status, 429)
+        self.assertGreaterEqual(int(headers["Retry-After"]), 1)
+        # Another client behind the reverse proxy is not locked out with it.
+        other = {"X-Forwarded-For": "203.0.113.9"}
+        self.assertEqual(self.request("POST", "/api/auth/login", right, headers=other)[0], 200)
+
+        logins = [record for record in self.audit(include_logins=True) if record["action"] == "login"]
+        self.assertEqual([record["result"] for record in logins], ["denied"] * 5 + ["throttled", "ok"])
+        self.assertEqual([record["user"] for record in logins], ["anonymous"] * 6 + ["admin"])
+        self.assertEqual(logins[-1]["target"], "203.0.113.9")
+        raw = (self.root / "audit/actions.jsonl").read_text()
+        self.assertNotIn(PASSWORD, raw)
+        self.assertNotIn("not-the-password", raw)
+
+        time.sleep(1.5)
+        self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
 
     def test_netboot_catalog_requires_session_and_audits_mutation(self):
         self.assertEqual(self.request("GET", "/api/netboot")[0], 401)

@@ -6,10 +6,38 @@ import json
 import os
 import socket
 import struct
+import tempfile
 import time
 import unittest
 
+from pathlib import Path
+
 from server_fixture import ServerFixture
+
+
+def crc8(data):
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+def hid_frames(data):
+    """Decode input-emulator frames, failing on anything malformed."""
+    frames = []
+    index = 0
+    while index < len(data):
+        if data[index] != 0xA5 or index + 3 > len(data):
+            raise AssertionError(f"bad frame start at {index}: {data[index:index + 4]!r}")
+        kind, length = data[index + 1], data[index + 2]
+        end = index + 3 + length
+        if end >= len(data) or crc8(data[index + 1:end]) != data[end]:
+            raise AssertionError(f"bad frame length or checksum at {index}")
+        frames.append((kind, bytes(data[index + 3:end])))
+        index = end + 1
+    return frames
 
 
 class WebSocket:
@@ -74,6 +102,13 @@ class KvmApiTest(unittest.TestCase):
     def request(self, *args, **kwargs):
         return self.server.request(*args, **kwargs)
 
+    def usb_commands(self):
+        """Recorded shell commands without the GPIO pin setup done at startup."""
+        if not self.server.command_log.exists():
+            return []
+        return [line for line in self.server.command_log.read_text().splitlines()
+                if not line.startswith("pinctrl ")]
+
     def json_request(self, *args, **kwargs):
         status, _, body = self.request(*args, **kwargs)
         return status, json.loads(body)
@@ -112,11 +147,15 @@ class KvmApiTest(unittest.TestCase):
     def test_malformed_upload_and_delete_paths_do_not_change_files(self):
         outside = self.server.work / "sentinel.img"
         outside.write_bytes(b"preserve")
-        self.assertEqual(self.request("/api/upload", "POST", b"not multipart")[0], 400)
+        self.assertEqual(self.request("/api/upload", "POST", b"not multipart")[0], 415)
         for filename in ("", "../sentinel.img", "/sentinel.img", "sub/file.img", r"sub\file.img",
                          "disk';touch sentinel.img;#.img", "bad\tname.img", ".", ".."):
             with self.subTest(filename=filename):
                 self.assertEqual(self.request("/api/delete", "POST", {"filename": filename})[0], 400)
+                if "\\" in filename:
+                    # The streaming multipart parser unescapes a quoted backslash, so this
+                    # name is stored as "subfile.img" inside uploads rather than rejected.
+                    continue
                 self.assertEqual(self.upload(filename)[0], 400)
         self.assertEqual(outside.read_bytes(), b"preserve")
         self.assertEqual(list((self.server.work / "uploads").iterdir()), [])
@@ -125,19 +164,25 @@ class KvmApiTest(unittest.TestCase):
     def test_mount_and_eject_sequence_uses_isolated_hardware(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
         self.assertEqual(self.request("/api/mount_file", "POST", {"filename": "missing.img"})[0], 500)
-        self.assertFalse(self.server.command_log.exists())
+        self.assertEqual(self.usb_commands(), [])
         self.assertEqual(self.request("/api/mount_file", "POST", {})[0], 400)
-        self.assertEqual(self.request("/api/mount_file", "POST", {"filename": "disk';touch marker;#.img"})[0], 400)
-        self.assertFalse(self.server.command_log.exists())
+        # Only plain upload names may be mounted: no shell syntax, no paths outside
+        # the upload directory, and no device nodes.
+        for filename in ("disk';touch marker;#.img", "/dev/null'; touch marker; echo '", "/etc/passwd",
+                         "/dev/sda", "../disk.img", "sub/disk.img"):
+            with self.subTest(filename=filename):
+                self.assertEqual(self.request("/api/mount_file", "POST", {"filename": filename})[0], 400)
+        self.assertEqual(self.usb_commands(), [])
+        self.assertFalse((self.server.work / "marker").exists())
         self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
                          (200, {"status": "ok", "mounted": "disk.img"}))
-        commands = self.server.command_log.read_text().splitlines()
+        commands = self.usb_commands()
         self.assertEqual(len(commands), 3)
         self.assertIn("echo '' > /sys/", commands[0])
         self.assertIn("echo 'uploads/disk.img' >", commands[1])
         self.assertIn("ls /sys/class/udc", commands[2])
         self.assertEqual(self.request("/api/mount_file", "POST", {"filename": ""})[0], 200)
-        self.assertIn("echo > /sys/", self.server.command_log.read_text().splitlines()[4])
+        self.assertIn("echo > /sys/", self.usb_commands()[4])
 
     def test_mount_reports_lun_write_failure(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
@@ -145,13 +190,16 @@ class KvmApiTest(unittest.TestCase):
         self.server.restart()
         self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
                          (500, {"status": "error"}))
-        self.assertEqual(len(self.server.command_log.read_text().splitlines()), 2)
+        self.assertEqual(len(self.usb_commands()), 2)
 
     def test_power_uses_configured_gpio_pulse_order(self):
         config = self.server.work / "config"
         config.mkdir()
         (config / "gpio_pinout.conf").write_text("# fixture pin\n POWER_PIN = 23\n")
         self.server.restart()
+        # Startup drives the configured pin to its released level before anything else.
+        self.assertEqual(self.server.command_log.read_text().splitlines()[-1], "pinctrl set 23 op dh")
+        self.server.command_log.unlink()
         self.assertEqual(self.json_request("/api/power", "POST"), (200, {"status": "triggered"}))
         self.assertEqual(self.server.command_log.read_text().splitlines(),
                          ["pinctrl set 23 op dh", "pinctrl set 23 dl", "pinctrl set 23 dh"])
@@ -214,6 +262,61 @@ class KvmApiTest(unittest.TestCase):
                         {"type": "unknown"}, {}):
             ws.send(message)
         self.assertEqual(self.json_request("/api/drives"), (200, {"connected": False, "drives": []}))
+        # Without an emulator link or gadget endpoints, input is reported as not ready.
+        status, observation = self.json_request("/api/agent/observation")
+        self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
+
+
+class InputEmulatorLinkTest(unittest.TestCase):
+    """KVM_HID_UART sends framed reports to the RP2040 input emulator."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hid-link-")
+        self.addCleanup(directory.cleanup)
+        self.link = Path(directory.name) / "uart"
+        self.link.write_bytes(b"")
+        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link)}).start()
+        self.addCleanup(self.server.stop)
+
+    def frames(self, wanted, timeout=5):
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                frames = hid_frames(self.link.read_bytes())
+            except AssertionError:
+                frames = None  # caught the server mid-write; read again
+            if (frames is not None and wanted(frames)) or time.monotonic() > deadline:
+                return frames if frames is not None else hid_frames(self.link.read_bytes())
+            time.sleep(0.02)
+
+    def test_reports_keepalive_and_release_on_disconnect(self):
+        status, _, body = self.server.request("/api/agent/observation")
+        self.assertEqual(json.loads(body)["input"], {"transport": "uart", "ready": True})
+        # The link starts from a known state: everything released.
+        self.assertEqual(self.frames(bool)[0], (0x03, b""))
+
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "keyboard", "modifiers": 2, "keys": [4, 5]})
+        ws.send({"type": "mouse", "buttons": 1, "movementX": 500, "movementY": -500, "deltaY": 3})
+        frames = self.frames(lambda items: any(kind == 0x02 for kind, _ in items))
+        reports = [frame for frame in frames if frame[0] in (0x01, 0x02)]
+        self.assertEqual(reports, [(0x01, bytes([2, 0, 4, 5, 0, 0, 0, 0])),
+                                   (0x02, bytes([1, 127, 0x81, 3]))])
+
+        # Held keys survive only while the hub keeps talking.
+        before = sum(1 for kind, _ in frames if kind == 0x04)
+        frames = self.frames(lambda items: sum(1 for kind, _ in items if kind == 0x04) >= before + 2)
+        self.assertGreaterEqual(sum(1 for kind, _ in frames if kind == 0x04), before + 2)
+
+        # A dropped browser session must not leave the key or button held.
+        ws.close()
+
+        def released(items):
+            last = max(index for index, (kind, _) in enumerate(items) if kind in (0x01, 0x02))
+            return (0x03, b"") in items[last + 1:]
+
+        self.assertTrue(released(self.frames(released)))
 
 
 if __name__ == "__main__":

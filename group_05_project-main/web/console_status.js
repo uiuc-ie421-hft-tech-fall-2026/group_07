@@ -90,6 +90,12 @@ function consoleAlerts(state) {
         power === "on" ? "The target reports power on but frames are not arriving."
           : "Frames are not arriving and the power state is unknown.");
   }
+  const input = state.observation?.input;
+  if (input && input.ready === false) {
+    add("warn", "Keyboard and mouse output unavailable",
+        input.transport === "uart" ? "The hub cannot open its link to the input emulator."
+          : "The USB gadget endpoints on the hub are not open.", "control");
+  }
   if (state.netboot?.controlStatus === "failed") {
     add("fault", "Netboot change failed", state.netboot.controlError || "See the Boot section.", "boot");
   }

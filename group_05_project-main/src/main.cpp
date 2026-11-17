@@ -9,6 +9,8 @@
 #include "memory_findings.hpp"
 #include "bmc_proxy.hpp"
 #include "inventory.hpp"
+#include "hid_link.hpp"
+#include "vendor/cJSON.h"
 
 #include <cstdint>
 #include <csignal>
@@ -21,6 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <set>
 #include <vector>
 #include <algorithm>
 #include <sstream> 
@@ -56,6 +59,30 @@ static bool body_is_json_object(const struct mg_str &body) {
         i++;
     }
     return i < body.len && body.buf[i] == '{';
+}
+
+// HTTP mount and delete requests only accept plain upload basenames, so a
+// request can never name a path outside the upload directory or reach the shell.
+// set_usb_image keeps its own /dev handling for the internal NBD path.
+static bool is_safe_upload_filename(const std::string &filename) {
+    if (filename.empty() || filename.size() > 180 || filename == "." || filename == "..") return false;
+    for (unsigned char ch : filename) {
+        const bool alphanumeric = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                  (ch >= '0' && ch <= '9');
+        if (!alphanumeric && ch != ' ' && ch != '.' && ch != '_' && ch != '-' &&
+            ch != '(' && ch != ')' && ch != '"') return false;
+    }
+    return true;
+}
+
+// A JSON string literal, quoted and escaped.
+static std::string json_string(const std::string &value) {
+    cJSON *item = cJSON_CreateString(value.c_str());
+    char *printed = item ? cJSON_PrintUnformatted(item) : nullptr;
+    std::string result = printed ? printed : "\"\"";
+    if (printed) cJSON_free(printed);
+    cJSON_Delete(item);
+    return result;
 }
 
 static void reply_json_error(struct mg_connection *c, int status, const char *err,
@@ -102,6 +129,11 @@ bool set_usb_image(const std::string& filename) {
         if (filename[0] == '/') full_path = filename;
         else full_path = std::string(s_upload_dir) + "/" + filename;
 
+        // The path is placed inside a single-quoted shell word below.
+        if (full_path.find('\'') != std::string::npos || full_path.find('\n') != std::string::npos) {
+            std::cerr << "Error: Refusing unsafe image path" << std::endl;
+            return false;
+        }
         if (full_path.find("/dev/") != 0 && access(full_path.c_str(), F_OK) == -1) {
             std::cerr << "Error: File does not exist: " << full_path << std::endl;
             return false;
@@ -140,12 +172,14 @@ bool set_usb_image(const std::string& filename) {
 
     usleep(1000000); // Wait for stabilization
     
-    std::cout << "Reopening HID devices..." << std::endl;
-    g_kybd_fd = open("/dev/hidg0", O_WRONLY);
-    if (g_kybd_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg0" << std::endl;
-    
-    g_mouse_fd = open("/dev/hidg1", O_WRONLY);
-    if (g_mouse_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg1" << std::endl;
+    if (!hid_uart_enabled()) {
+        std::cout << "Reopening HID devices..." << std::endl;
+        g_kybd_fd = open("/dev/hidg0", O_WRONLY);
+        if (g_kybd_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg0" << std::endl;
+
+        g_mouse_fd = open("/dev/hidg1", O_WRONLY);
+        if (g_mouse_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg1" << std::endl;
+    }
 
     if (full_path.empty()) std::cout << "Success: Drive Ejected.\n";
     else std::cout << "Success: Drive Mounted: " << full_path << "\n";
@@ -163,7 +197,7 @@ std::string get_file_list_json() {
         while ((ent = readdir(dir)) != NULL) {
             if (ent->d_name[0] == '.') continue;
             if (!first) json += ",";
-            json += "\"" + std::string(ent->d_name) + "\"";
+            json += json_string(ent->d_name);
             first = false;
         }
         closedir(dir);
@@ -173,7 +207,13 @@ std::string get_file_list_json() {
 }
 
 // --- HID Helper Functions ---
+// Reports go to the RP2040 input emulator when KVM_HID_UART selects it, and to
+// the USB gadget endpoints on this board otherwise.
 void send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
+    if (hid_uart_enabled()) {
+        hid_uart_mouse(buttons, dx, dy, wheel);
+        return;
+    }
     if (g_mouse_fd < 0) return;
     uint8_t report[4] = {buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel};
     
@@ -186,6 +226,10 @@ void send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
 }
 
 void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
+    if (hid_uart_enabled()) {
+        hid_uart_keyboard(modifiers, keys);
+        return;
+    }
     if (g_kybd_fd < 0) return;
     uint8_t report[8] = {0};
     report[0] = modifiers;
@@ -195,6 +239,26 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
         perror("Error writing to keyboard HID");
     }
 }
+
+// Browser HID sockets. When the last one closes, anything still held is
+// released so a dropped session cannot leave a key or button stuck down.
+static std::set<unsigned long> s_control_sockets;
+
+static void hid_release_all() {
+    if (hid_uart_enabled()) {
+        hid_uart_release_all();
+        return;
+    }
+    const uint8_t no_keys[6] = {0};
+    send_kybd_report(0, no_keys);
+    send_mouse_report(0, 0, 0, 0);
+}
+
+static bool hid_output_ready() {
+    return hid_uart_enabled() ? hid_uart_ready() : (g_kybd_fd >= 0 && g_mouse_fd >= 0);
+}
+
+static void hid_keepalive_timer(void *) { hid_uart_keepalive(); }
 
 static void reply_unauthorized(struct mg_connection *c) {
     mg_http_reply(c, 401, "Content-Type: application/json\r\n",
@@ -212,6 +276,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (netboot_handle_http_headers(c, hm)) return;
     }
     if (ev == MG_EV_CLOSE) {
+        if (s_control_sockets.erase(c->id) && s_control_sockets.empty()) hid_release_all();
         kvm_on_close(c);
         return;
     }
@@ -265,7 +330,16 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 reply_json_error(c, 405, "method_not_allowed", "GET required");
                 return;
             }
-            PowerStateResult power = gpio_read_power_state(g_gpio);
+            // Sampling the power LED blocks this loop for about 100 ms, and every open
+            // console polls this endpoint, so reuse a reading for up to a second.
+            // Interlocks (CMOS clear, power on/off) always take a fresh reading.
+            static PowerStateResult cached_power;
+            static uint64_t cached_power_ms = 0;
+            if (cached_power_ms == 0 || mg_millis() - cached_power_ms > 1000) {
+                cached_power = gpio_read_power_state(g_gpio);
+                cached_power_ms = mg_millis();
+            }
+            PowerStateResult power = cached_power;
             const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
             const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
             struct stat frame{};
@@ -291,8 +365,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 std::snprintf(video, sizeof(video),
                               "\"video_health\":{\"ok\":false,\"last_frame_age_s\":null},");
             }
-            std::string body = std::string(head) + video + "\"memory_finding\":" +
-                               memory_findings_latest_json() + "}\n";
+            std::string body = std::string(head) + video +
+                               "\"input\":{\"transport\":\"" + (hid_uart_enabled() ? "uart" : "gadget") +
+                               "\",\"ready\":" + (hid_output_ready() ? "true" : "false") + "}," +
+                               "\"memory_finding\":" + memory_findings_latest_json() + "}\n";
             mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
                           "%s", body.c_str());
             return;
@@ -361,16 +437,27 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         if (mg_match(hm->uri, mg_str("/control"), NULL)) {
             mg_ws_upgrade(c, hm, NULL);
+            if (c->is_websocket) s_control_sockets.insert(c->id);
         }
         else if (mg_match(hm->uri, mg_str("/api/mount_file"), NULL)) {
             struct mg_str json = hm->body;
             char *fname = mg_json_get_str(json, "$.filename");
-            std::string filename = (fname == NULL) ? "" : fname;
-            if (fname) mg_free(fname);
+            // An explicit empty filename ejects; a missing one is a malformed request.
+            if (fname == NULL) {
+                mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                return;
+            }
+            std::string filename = fname;
+            mg_free(fname);
+            if (!filename.empty() && !is_safe_upload_filename(filename)) {
+                audit_log(audit_user, "mount_file", "(rejected name)", "usb", "denied");
+                mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                return;
+            }
             std::string action = filename.empty() ? "unmount_file" : "mount_file";
             if (set_usb_image(filename)) {
                 audit_log(audit_user, action, filename.empty() ? "(eject)" : filename, "usb", "ok");
-                mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"mounted\":\"%s\"}\n", filename.c_str());
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\",\"mounted\":%s}\n", json_string(filename).c_str());
             } else {
                 audit_log(audit_user, action, filename.empty() ? "(eject)" : filename, "usb", "error");
                 mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
@@ -381,13 +468,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             char *fname = mg_json_get_str(json, "$.filename");
             std::string filename = (fname == NULL) ? "" : fname;
             if (fname) mg_free(fname);
-            if (filename.empty() || filename.find("..") != std::string::npos || filename.find("/") != std::string::npos) {
+            if (!is_safe_upload_filename(filename)) {
                  mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
             } else {
                 std::string full_path = std::string(s_upload_dir) + "/" + filename;
                 if (remove(full_path.c_str()) == 0) {
                     audit_log(audit_user, "delete", filename, "usb", "ok");
-                    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\", \"deleted\":\"%s\"}\n", filename.c_str());
+                    mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\",\"deleted\":%s}\n", json_string(filename).c_str());
                 } else {
                     audit_log(audit_user, "delete", filename, "usb", "error");
                     mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
@@ -402,7 +489,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             // Need to retrieve HOST but handle dynamic port
             struct mg_str *host_header = mg_http_get_header(hm, "Host");
             if (host_header) {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ws_url\":\"ws://%.*s/ws/client\"}\n", (int) host_header->len, host_header->buf);
+                std::string url = "ws://" + std::string(host_header->buf, host_header->len) + "/ws/client";
+                mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ws_url\":%s}\n", json_string(url).c_str());
             } else {
                  // Fallback if Host header is missing
                  std::string server_ip = get_server_ip();
@@ -685,11 +773,15 @@ int main(int argc, char *argv[]) {
     std::string http_addr = "http://" + listen + ":" + port;
 
     // Initial Open
-    g_kybd_fd = open("/dev/hidg0", O_WRONLY);
-    if (g_kybd_fd < 0) std::cerr << "Warning: Failed to open /dev/hidg0" << std::endl;
-    
-    g_mouse_fd = open("/dev/hidg1", O_WRONLY);
-    if (g_mouse_fd < 0) std::cerr << "Warning: Failed to open /dev/hidg1" << std::endl;
+    if (hid_uart_init()) {
+        std::cout << "HID output: input emulator over " << std::getenv("KVM_HID_UART") << std::endl;
+    } else {
+        g_kybd_fd = open("/dev/hidg0", O_WRONLY);
+        if (g_kybd_fd < 0) std::cerr << "Warning: Failed to open /dev/hidg0" << std::endl;
+
+        g_mouse_fd = open("/dev/hidg1", O_WRONLY);
+        if (g_mouse_fd < 0) std::cerr << "Warning: Failed to open /dev/hidg1" << std::endl;
+    }
 
     struct mg_mgr mgr;
     mg_mgr_init(&mgr);
@@ -698,6 +790,9 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     kvm_startup(); 
+    if (hid_uart_enabled()) {
+        mg_timer_add(&mgr, HID_KEEPALIVE_MS, MG_TIMER_REPEAT, hid_keepalive_timer, NULL);
+    }
 
     if (mg_http_listen(&mgr, http_addr.c_str(), ev_handler, NULL) == NULL) {
         std::cerr << "Failed to listen on " << http_addr << std::endl;
@@ -718,6 +813,7 @@ int main(int argc, char *argv[]) {
 
     mg_mgr_free(&mgr);
     upload_shutdown();
+    hid_uart_close();
     if (g_kybd_fd >= 0) close(g_kybd_fd);
     if (g_mouse_fd >= 0) close(g_mouse_fd);
     return 0;

@@ -45,6 +45,8 @@ KVM_AUTH_CONF=config/auth.conf KVM_SESSION_DIR=data/sessions \
 
 Open `http://127.0.0.1:8000/login.html` locally, or use an SSH tunnel. Browser video requires Caddy's `/whep` proxy. An explicit `LISTEN_ADDR=0.0.0.0` permits a trusted lab network to reach the HTTP backend; credentials and sessions then travel over HTTP. `KVM_AUTH_DISABLED=1` remains an explicit bring-up option and is not enabled by the installed service.
 
+Five failed sign-ins from one client address within a minute lock that address out for `KVM_LOGIN_LOCKOUT_S` seconds (default 60); further attempts get `429` with `Retry-After` and are refused before the password is checked. Behind Caddy the client address is taken from `X-Forwarded-For`; requests that do not arrive over loopback are identified by their peer address. Every sign-in is written to the audit log as `login` with result `ok`, `denied` or `throttled` and the client address; the attempted username and password are never logged for failures.
+
 The existing native `usb_client` needs TLS and session-cookie support before it can connect through the authenticated HTTPS entry point. Its generated `ws://...:8000` command is not usable with the default installed service. Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS.
 
 ## Endpoints

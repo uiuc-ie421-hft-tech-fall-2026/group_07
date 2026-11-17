@@ -29,7 +29,8 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/netboot.cpp \
 			$(SRC_DIR)/memory_findings.cpp \
 			$(SRC_DIR)/bmc_proxy.cpp \
-			$(SRC_DIR)/inventory.cpp
+			$(SRC_DIR)/inventory.cpp \
+			$(SRC_DIR)/hid_link.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c
@@ -39,7 +40,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-evaluation test-triage test-jtag-probe test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -113,6 +114,10 @@ $(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
 test-netboot: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
 
+# USB media, drive passthrough, GPIO pulse order and the input emulator link.
+test-kvm-api: $(BUILD_DIR)/kvm-web-test
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_kvm_api
+
 test-rescue:
 	$(PYTHON) -m unittest discover -s images/alpine-rescue/tests -v
 
@@ -152,6 +157,10 @@ test-evaluation:
 test-triage:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_triage
 
+# Input emulator firmware logic (frame parser, release on silence) on the host.
+test-pico-hid:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_pico_hid_protocol
+
 test-jtag-probe:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_jtag_probe
 
@@ -162,7 +171,7 @@ test-frontend:
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
 
-test: test-upload test-integration test-system test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-evaluation test-triage test-jtag-probe test-frontend test-scripts
+test: test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

@@ -21,7 +21,7 @@ The hardware is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node 
 
 | Code | Assumption | Needed |
 |---|---|---|
-| `src/main.cpp` keyboard and mouse handlers | Writes HID reports to `/dev/hidg0` and `/dev/hidg1` on the same board | A UART transport to the Pico, and Pico firmware |
+| `src/main.cpp` keyboard and mouse handlers | Writes HID reports to `/dev/hidg0` and `/dev/hidg1` on the same board | **Hub side done:** `KVM_HID_UART` selects a framed UART link (`docs/HID-LINK.md`). CircuitPython firmware is in `firmware/pico-hid/`, tested on the host only. Remaining: run it on a Pico and a target, pick the hub UART. |
 | `scripts/usb_gadget.sh`, USB media mount in `src/main.cpp` | ConfigFS gadget with HID and mass storage | Drop HID from the gadget; keep mass storage only if the hub supports device mode |
 | `src/gpio.cpp` | Raspberry Pi `pinctrl` on the same board | The hub's GPIO interface, or a client for wherever the pins are wired |
 | `scripts/stream_loop.sh`, `scripts/init_csi.sh` | Capture, encode and MediaMTX on one board, publishing to `127.0.0.1` | Run capture on the 3B+ and publish to the hub; produce the heartbeat and snapshot on the hub |

@@ -96,7 +96,7 @@ test("EDAC draft form fills the finding form but records nothing itself", async 
 
 const healthy = {
   observation: { power: { state: "on", source: "gpio_led" }, video_health: { ok: true, last_frame_age_s: 0.2 },
-                 memory_finding: null },
+                 input: { transport: "uart", ready: true }, memory_finding: null },
   netboot: { enabled: true, controlStatus: "idle", imageCount: 2, current: { id: "a1", name: "Alpine rescue" } },
   netdisk: { nfs: { bundlePresent: true, exportConfigured: true, status: "ready_for_validation" } },
   capabilities: { bmc: true },
@@ -136,6 +136,9 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
 
   let view = rows(healthy);
   assert.equal(view.power.value, "On");
+  assert.equal(view.input.value, "Ready");
+  assert.match(view.input.detail, /Input emulator over serial/);
+  assert.equal(rows({ observation: { input: { transport: "gadget", ready: false } } }).input.value, "Unavailable");
   assert.equal(view.path.value, "BMC + IP-KVM");
   assert.equal(view.netboot.value, "Alpine rescue");
   assert.match(view.netboot.detail, /2 catalog entries/);
@@ -316,7 +319,7 @@ test("overview renders rows as text and opens the matching section", async () =>
     inventory: { machines: [{ machine_id: "target-01", system: { product: "<img src=x>" } }] } };
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: state }));
   const table = nodes["overview-status"];
-  assert.equal(table.children.length, 9);
+  assert.equal(table.children.length, 10);
   assert.match(text(table), /<img src=x>/);
   assert.match(text(nodes["attention-list"]), /Nothing needs attention.*not a health guarantee/);
   assert.equal(nodes["attention-meta"].textContent, "All clear");
@@ -375,6 +378,10 @@ test("attention list raises only observed problems and stays quiet otherwise", (
   assert.deepEqual(titles({ ...healthy, bmc: { reachable: true, stale: true }, bmcSensors: { sensors } }),
                    ["warn:BMC readings are stale"]);
   assert.deepEqual(titles({ ...healthy, observation: null }), ["fault:Hub status unavailable"]);
+  for (const transport of ["uart", "gadget"]) {
+    assert.deepEqual(titles({ ...healthy, observation: { ...healthy.observation, input: { transport, ready: false } } }),
+                     ["warn:Keyboard and mouse output unavailable"]);
+  }
   const many = Array.from({ length: 8 }, (_, index) => ({ name: `FAN${index}`, value: 0, unit: "RPM", status: "critical" }));
   assert.equal(consoleAlerts({ ...healthy, bmcSensors: { sensors: many } }).length, 6);
 });

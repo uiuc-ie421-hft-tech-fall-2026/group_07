@@ -101,7 +101,9 @@ class AuthUploadIntegrationTests(unittest.TestCase):
 
     def events(self):
         path = self.root / "audit.jsonl"
-        return [json.loads(line) for line in path.read_text().splitlines()]
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        # Sign-ins are audited too; these tests are about upload events.
+        return [record for record in records if record["action"] != "login"]
 
     def assert_events(self, cookie, expected):
         # A real API read gives the event loop a further turn and verifies that
