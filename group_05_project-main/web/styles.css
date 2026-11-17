@@ -1,4 +1,4 @@
-/* OOB Recovery Console — ops/instrumentation theme (plans/13-frontend-gui/02-design-system.md) */
+/* Management Hub console — ops/instrumentation theme (plans/13-frontend-gui/02-design-system.md) */
 :root {
   --bg-stage: #0b0d10;
   --bg-panel: #14181e;
@@ -1017,6 +1017,8 @@ textarea.text-input {
   font-weight: 600;
 }
 
+.record-list > li[data-tab] { cursor: pointer; }
+.record-list > li[data-tab]:hover { background: rgba(255, 255, 255, 0.03); }
 .record-list > li[data-tone="warn"] { border-left-color: var(--warn); }
 .record-list > li[data-tone="fault"] { border-left-color: var(--fault); }
 .record-list > li[data-tone="ok"] { border-left-color: var(--ok); }

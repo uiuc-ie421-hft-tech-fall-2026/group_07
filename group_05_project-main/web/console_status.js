@@ -38,7 +38,90 @@ function consolePills(state) {
         : bmc.reachable && !bmc.stale ? "ok" : bmc.reachable ? "warn" : "fault",
     });
   }
+  const alerts = consoleAlerts(state);
+  pills.push({
+    id: "alerts",
+    value: alerts.length ? `${alerts.length} to review` : "All clear",
+    tone: alerts.some((alert) => alert.severity === "fault") ? "fault" : alerts.length ? "warn" : "ok",
+  });
   return pills;
+}
+
+// How the hub currently reaches the target. The BMC is preferred when it is
+// verified and answering; otherwise the hub works as an IP-KVM through its own
+// capture, emulated input and front-panel pins.
+function consoleControlPath(state) {
+  if (state.capabilities?.bmc !== true) {
+    return { id: "ipkvm", label: "IP-KVM", tone: "ok",
+             detail: "No verified BMC. Video capture, emulated input and front-panel pins are used." };
+  }
+  const bmc = state.bmc;
+  if (bmc === undefined) {
+    return { id: "pending", label: "Checking", tone: "unknown", detail: "Waiting for the BMC link" };
+  }
+  if (bmc && bmc.reachable === true && bmc.stale === false) {
+    return { id: "bmc", label: "BMC + IP-KVM", tone: "ok",
+             detail: "Telemetry comes from the BMC. Video, input and power still use the hub's capture and pins." };
+  }
+  return { id: "fallback", label: "IP-KVM fallback", tone: "warn",
+           detail: "The BMC is not answering, so only capture, emulated input and front-panel pins are available." };
+}
+
+function consoleSensorTone(status) {
+  const text = typeof status === "string" ? status.toLowerCase() : "";
+  if (text.includes("crit") || text.includes("fail") || text.includes("fatal") || text === "error") return "fault";
+  if (text.includes("warn") || text.includes("degrad")) return "warn";
+  return "ok";
+}
+
+// Only conditions that need a person. A quiet list means nothing was observed
+// to be wrong, not that the machine is proven healthy.
+function consoleAlerts(state) {
+  const alerts = [];
+  const add = (severity, title, detail, tab) => alerts.push({ severity, title, detail, tab });
+
+  if (state.observation === null) {
+    add("fault", "Hub status unavailable", "The hub did not return power and video status.");
+  }
+  const power = state.observation?.power?.state;
+  const video = state.observation?.video_health;
+  if (video && video.ok === false && power !== "off") {
+    add("warn", "No fresh video from the target",
+        power === "on" ? "The target reports power on but frames are not arriving."
+          : "Frames are not arriving and the power state is unknown.");
+  }
+  if (state.netboot?.controlStatus === "failed") {
+    add("fault", "Netboot change failed", state.netboot.controlError || "See the Boot section.", "boot");
+  }
+  if (state.capabilities?.bmc === true && state.bmc !== undefined) {
+    const bmc = state.bmc;
+    if (!bmc || bmc.reachable !== true) {
+      add("fault", "BMC unreachable", "Falling back to IP-KVM control only.", "monitoring");
+    } else if (bmc.stale !== false) {
+      add("warn", "BMC readings are stale", "The last successful poll is too old to trust.", "monitoring");
+    } else {
+      const sensors = Array.isArray(state.bmcSensors?.sensors) ? state.bmcSensors.sensors : [];
+      const flagged = sensors
+        .map((sensor) => ({ sensor, tone: consoleSensorTone(sensor?.status) }))
+        .filter((item) => item.tone !== "ok")
+        .sort((a, b) => (a.tone === "fault" ? 0 : 1) - (b.tone === "fault" ? 0 : 1));
+      for (const { sensor, tone } of flagged.slice(0, 5)) {
+        const reading = typeof sensor.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "no reading";
+        add(tone, `${sensor.name || sensor.id || "Sensor"} ${String(sensor.status).toLowerCase()}`,
+            `BMC reports ${reading}.`, "monitoring");
+      }
+      if (flagged.length > 5) {
+        add("warn", `${flagged.length - 5} more sensor(s) flagged`, "Open the BMC section for the full list.", "monitoring");
+      }
+    }
+  }
+  const finding = state.observation?.memory_finding;
+  if (finding && typeof finding.confidence === "number" && finding.confidence >= 0.7) {
+    add("fault", `Memory finding at ${finding.slot_label || "an unknown slot"}`,
+        `Recorded ${finding.recorded_at || "at an unknown time"} with confidence ${finding.confidence.toFixed(2)}.`,
+        "diagnose");
+  }
+  return alerts.sort((a, b) => (a.severity === "fault" ? 0 : 1) - (b.severity === "fault" ? 0 : 1));
 }
 
 function consoleMachineTitle(state) {
@@ -77,7 +160,7 @@ if (typeof document !== "undefined") {
     }
 
     const state = { observation: null, netboot: null, netdisk: null, capabilities: null,
-                    bmc: undefined, inventory: null, lastAudit: null, me: null, updatedAt: null };
+                    bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null };
 
     async function getJson(path) {
       const response = await fetch(path, { credentials: "same-origin" });
@@ -127,7 +210,9 @@ if (typeof document !== "undefined") {
           state.lastAudit = Array.isArray(entries) && entries.length ? entries[entries.length - 1] : null;
         }).catch(() => { state.lastAudit = null; }),
       ];
-      if (state.capabilities?.bmc === true) jobs.push(load("bmc", "/api/bmc/health"));
+      if (state.capabilities?.bmc === true) {
+        jobs.push(load("bmc", "/api/bmc/health"), load("bmcSensors", "/api/bmc/sensors"));
+      }
       await Promise.all(jobs);
       publish();
     }

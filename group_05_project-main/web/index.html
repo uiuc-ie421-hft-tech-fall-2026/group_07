@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>OOB Recovery Console</title>
+    <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
     <script src="triage_rules.js" defer></script>
@@ -30,11 +30,12 @@
             <line x1="6" y1="7" x2="6.01" y2="7"/>
             <line x1="6" y1="17" x2="6.01" y2="17"/>
           </svg>
-          <span class="brand-name">OOB Recovery</span>
+          <span class="brand-name">Management Hub</span>
           <span id="machine-title" class="machine-title" title="Target machine">Target</span>
         </div>
 
         <ul id="status-pills" class="status-pills" aria-label="Machine status">
+          <li class="pill" data-pill="alerts" data-tone="unknown"><span class="pill-label">Attention</span><span class="pill-value">…</span></li>
           <li class="pill" data-pill="power" data-tone="unknown"><span class="pill-label">Power</span><span class="pill-value">…</span></li>
           <li class="pill" data-pill="video" data-tone="unknown"><span class="pill-label">Video</span><span class="pill-value">…</span></li>
           <li class="pill" data-pill="netboot" data-tone="unknown"><span class="pill-label">Netboot</span><span class="pill-value">…</span></li>
@@ -109,6 +110,14 @@
           <div class="panel-content">
 
             <!-- ================= Overview ================= -->
+            <section class="panel-section" data-panel-tab="overview">
+              <div class="section-title">
+                <h3>Needs attention</h3>
+                <span id="attention-meta" class="section-meta">Checking…</span>
+              </div>
+              <ul id="attention-list" class="record-list" aria-live="polite" aria-label="Conditions that need attention"></ul>
+            </section>
+
             <section class="panel-section" data-panel-tab="overview">
               <div class="section-title">
                 <h3>Machine status</h3>

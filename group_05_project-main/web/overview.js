@@ -4,6 +4,9 @@
 
 function overviewRows(state) {
   const rows = [];
+  const path = consoleControlPath(state);
+  rows.push({ id: "path", label: "Managed via", tone: path.tone, value: path.label, detail: path.detail,
+              tab: path.id === "ipkvm" || path.id === "pending" ? undefined : "monitoring" });
   const power = state.observation?.power;
   const powerState = power?.state;
   rows.push({
@@ -130,6 +133,13 @@ if (typeof document !== "undefined") {
     const triageCard = document.getElementById("triage-card");
     const rescueBadge = document.getElementById("rescue-status");
     const rescueChecks = document.getElementById("rescue-checks");
+    const attention = document.getElementById("attention-list");
+    const attentionMeta = document.getElementById("attention-meta");
+
+    function openTab(tab) {
+      const button = document.querySelector(`[data-tab-button="${tab}"]`);
+      if (button && !button.hidden) button.click();
+    }
 
     function row(label, value, detail, tone, tab) {
       const wrap = document.createElement("div");
@@ -150,10 +160,7 @@ if (typeof document !== "undefined") {
       if (tab) {
         wrap.dataset.tab = tab;
         wrap.title = "Open this section";
-        wrap.addEventListener("click", () => {
-          const button = document.querySelector(`[data-tab-button="${tab}"]`);
-          if (button && !button.hidden) button.click();
-        });
+        wrap.addEventListener("click", () => openTab(tab));
       }
       return wrap;
     }
@@ -165,6 +172,29 @@ if (typeof document !== "undefined") {
           row(item.label, item.value, item.detail, item.tone, item.tab)));
       }
       if (updated) updated.textContent = `Updated ${new Date(state.updatedAt).toLocaleTimeString()}`;
+
+      if (attention) {
+        const alerts = consoleAlerts(state);
+        if (attentionMeta) attentionMeta.textContent = alerts.length ? `${alerts.length} to review` : "All clear";
+        attention.replaceChildren(...(alerts.length ? alerts : [{
+          severity: "ok", title: "Nothing needs attention",
+          detail: "No fault was observed. This is not a health guarantee.",
+        }]).map((alert) => {
+          const item = document.createElement("li");
+          item.dataset.tone = alert.severity;
+          const heading = document.createElement("span");
+          heading.className = "record-title";
+          heading.textContent = alert.title;
+          const detail = document.createElement("span");
+          detail.textContent = alert.detail;
+          item.append(heading, detail);
+          if (alert.tab) {
+            item.dataset.tab = alert.tab;
+            item.addEventListener("click", () => openTab(alert.tab));
+          }
+          return item;
+        }));
+      }
 
       if (triageCard) {
         try {

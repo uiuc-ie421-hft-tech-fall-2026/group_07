@@ -131,11 +131,12 @@ test("status pills and machine title reflect observed state without guessing", (
 });
 
 test("overview rows describe each subsystem and feed BMC and memory into triage", () => {
-  const { overviewRows, overviewTriage } = pure("triage_rules.js", "overview.js");
+  const { overviewRows, overviewTriage } = pure("triage_rules.js", "console_status.js", "overview.js");
   const rows = (state) => Object.fromEntries(overviewRows(state).map((row) => [row.id, row]));
 
   let view = rows(healthy);
   assert.equal(view.power.value, "On");
+  assert.equal(view.path.value, "BMC + IP-KVM");
   assert.equal(view.netboot.value, "Alpine rescue");
   assert.match(view.netboot.detail, /2 catalog entries/);
   assert.equal(view.rescue.value, "Prepared, not yet validated");
@@ -161,6 +162,8 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
   view = rows({ capabilities: { bmc: false } });
   assert.equal(view.bmc.value, "Not verified");
   assert.equal(view.bmc.tab, undefined);
+  assert.equal(view.path.value, "IP-KVM");
+  assert.equal(rows({ ...healthy, bmc: null }).path.value, "IP-KVM fallback");
   assert.equal(view.power.value, "Unknown");
   assert.equal(view.rescue.value, "Unknown");
   assert.equal(overviewTriage({ observation: { power: { state: "off" } } }).cause, "power_path");
@@ -301,19 +304,23 @@ test("overview renders rows as text and opens the matching section", async () =>
   const tabButton = Object.assign(element("button"), { clicked: 0, click() { this.clicked++; } });
   const nodes = { "overview-status": element("dl"), "overview-updated": element(), "triage-card": element(),
                   "triage-hypothesis": element(), "triage-test": element(), "triage-uncertainty": element(),
-                  "rescue-status": element(), "rescue-checks": element("dl") };
+                  "rescue-status": element(), "rescue-checks": element("dl"),
+                  "attention-list": element("ul"), "attention-meta": element() };
   const document = documentDouble(nodes, { querySelector: () => tabButton });
-  const context = vm.createContext({ document, Number, Array, Math, JSON, Date });
-  vm.runInContext(web("triage_rules.js"), context);
-  vm.runInContext(web("overview.js"), context);
+  const context = vm.createContext({ document, Number, Array, Math, JSON, Date, String,
+                                     fetch: async () => ({ ok: false, status: 503 }), setInterval() {},
+                                     CustomEvent: CustomEventDouble, location: { replace() {} } });
+  for (const name of ["triage_rules.js", "console_status.js", "overview.js"]) vm.runInContext(web(name), context);
   await document.ready();
   const state = { ...healthy, updatedAt: 0,
     inventory: { machines: [{ machine_id: "target-01", system: { product: "<img src=x>" } }] } };
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: state }));
   const table = nodes["overview-status"];
-  assert.equal(table.children.length, 8);
+  assert.equal(table.children.length, 9);
   assert.match(text(table), /<img src=x>/);
-  const power = table.children[0];
+  assert.match(text(nodes["attention-list"]), /Nothing needs attention.*not a health guarantee/);
+  assert.equal(nodes["attention-meta"].textContent, "All clear");
+  const power = table.children[1];
   assert.equal(power.dataset.tab, "control");
   power.listeners.click();
   assert.equal(tabButton.clicked, 1);
@@ -321,4 +328,53 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.equal(nodes["rescue-status"].textContent, "Ready to validate");
   assert.equal(nodes["rescue-checks"].children.length, 4);
   assert.match(text(nodes["rescue-checks"]), /Not confirmed from a booted target/);
+
+  document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
+    bmcSensors: { sensors: [{ name: "FAN4", value: 0, unit: "RPM", status: "critical" }] } } }));
+  const alert = nodes["attention-list"].children[0];
+  assert.match(text(alert), /FAN4 critical.*0 RPM/);
+  assert.equal(alert.dataset.tone, "fault");
+  alert.listeners.click();
+  assert.equal(tabButton.clicked, 2);
+});
+
+test("attention list raises only observed problems and stays quiet otherwise", () => {
+  const { consoleAlerts, consolePills, consoleControlPath } = pure("console_status.js");
+  const titles = (state) => [...consoleAlerts(state).map((alert) => `${alert.severity}:${alert.title}`)];
+  assert.deepEqual(titles(healthy), []);
+  assert.equal(consolePills(healthy).find((pill) => pill.id === "alerts").value, "All clear");
+  // Before the first poll nothing is known, which is not an alert either.
+  assert.deepEqual(titles({ capabilities: { bmc: true }, bmc: undefined }), []);
+  assert.equal(consoleControlPath({ capabilities: { bmc: true }, bmc: undefined }).id, "pending");
+
+  // A powered-off target is expected to have no video.
+  const noVideo = { ok: false, last_frame_age_s: 40 };
+  assert.deepEqual(titles({ ...healthy, observation: { power: { state: "off" }, video_health: noVideo } }), []);
+  assert.deepEqual(titles({ ...healthy, observation: { power: { state: "on" }, video_health: noVideo } }),
+                   ["warn:No fresh video from the target"]);
+
+  const sensors = [
+    { name: "P2-DIMME1 Temp", value: 78, unit: "C", status: "warning" },
+    { name: "CPU1 Temp", value: 54, unit: "C", status: "ok" },
+    { name: "FAN4", value: 0, unit: "RPM", status: "Critical" },
+  ];
+  const finding = { slot_label: "P2-DIMME1", confidence: 0.8, recorded_at: "2026-11-16T10:05:00Z" };
+  const busy = { ...healthy, bmcSensors: { sensors },
+                 netboot: { enabled: true, controlStatus: "failed", controlError: "systemctl failed" },
+                 observation: { ...healthy.observation, memory_finding: finding } };
+  assert.deepEqual(titles(busy), ["fault:Netboot change failed", "fault:FAN4 critical",
+                                  "fault:Memory finding at P2-DIMME1", "warn:P2-DIMME1 Temp warning"]);
+  const pill = consolePills(busy).find((item) => item.id === "alerts");
+  assert.deepEqual([pill.value, pill.tone], ["4 to review", "fault"]);
+  // A low-confidence finding is recorded evidence, not an alarm.
+  assert.deepEqual(titles({ ...healthy, observation: { ...healthy.observation,
+                            memory_finding: { ...finding, confidence: 0.5 } } }), []);
+
+  // Sensor rows are not trusted once the BMC stops answering.
+  assert.deepEqual(titles({ ...healthy, bmc: null, bmcSensors: { sensors } }), ["fault:BMC unreachable"]);
+  assert.deepEqual(titles({ ...healthy, bmc: { reachable: true, stale: true }, bmcSensors: { sensors } }),
+                   ["warn:BMC readings are stale"]);
+  assert.deepEqual(titles({ ...healthy, observation: null }), ["fault:Hub status unavailable"]);
+  const many = Array.from({ length: 8 }, (_, index) => ({ name: `FAN${index}`, value: 0, unit: "RPM", status: "critical" }));
+  assert.equal(consoleAlerts({ ...healthy, bmcSensors: { sensors: many } }).length, 6);
 });

@@ -1,14 +1,14 @@
 # Management console
 
-`web/index.html` is the operator console. It follows the layout in `plans/13-frontend-gui/`: a top bar with live status, the video stage on the left, and the console beside it. Below 1100 px the console becomes a drawer opened from the top-bar button. It is plain HTML, CSS and JavaScript served by kvm-web; there is no build step and no third-party dependency.
+`web/index.html` is the management console for the hub. The hub is meant for day-to-day management of a server, not only recovery: it prefers the BMC when one is verified and answering, and otherwise works as an IP-KVM through its own video capture, emulated input and front-panel pins. It follows the layout in `plans/13-frontend-gui/`: a top bar with live status, the video stage on the left, and the console beside it. Below 1100 px the console becomes a drawer opened from the top-bar button. It is plain HTML, CSS and JavaScript served by kvm-web; there is no build step and no third-party dependency.
 
 ## Layout
 
 | Area | Contents |
 |---|---|
-| Top bar | Target identity from the latest reviewed inventory, status pills (power, video, netboot, and BMC when verified), signed-in user, sign out, console toggle. |
+| Top bar | Target identity from the latest reviewed inventory, status pills (attention count, power, video, netboot, and BMC when verified), signed-in user, sign out, console toggle. |
 | Stage | WHEP video, HID capture overlay, connection state, frame heartbeat, KVM address. |
-| Overview | One row per subsystem with what was observed and its source, plus the suggested first test. Rows open the matching section. |
+| Overview | "Needs attention" lists only observed problems (unreachable or stale BMC, flagged BMC sensors, missing video on a target that is not off, a failed netboot change, a confident memory finding) and is otherwise a single all-clear line. "Managed via" states whether the BMC or the IP-KVM fallback is in use. Then one row per subsystem with what was observed and its source, plus the suggested first test. Rows open the matching section. |
 | Control | Power on, shut down, power cycle, reset, state-independent button press, CMOS clear, input settings. |
 | Boot | Netboot state and toggle, boot catalog, the five ways to add a boot source, rescue work-storage preparation checks. |
 | Media | USB virtual media and USB passthrough. |
@@ -37,6 +37,8 @@ CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, t
 
 ## What the console does not claim
 
+- An empty attention list means no fault was observed, not that the machine is healthy. Alerts are computed in the browser from the latest poll; nothing notifies an operator who does not have the console open, and a recorded memory finding stays listed until findings can be resolved.
+- With a live BMC the console still drives video, input and power through the hub. KVM and power over the BMC are not implemented.
 - Status rows report what an endpoint returned. Unknown stays unknown; a missing power LED line is not shown as "off".
 - The suggested first test is a deterministic rule result. Nothing is run automatically.
 - Rescue storage rows are preparation checks on the Pi. Target mount and persistence are never shown as verified by the console.
