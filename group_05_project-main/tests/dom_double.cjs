@@ -4,7 +4,7 @@
 function element(tag = "div") {
   return {
     tag, textContent: "", className: "", children: [], dataset: {}, listeners: {},
-    hidden: false, disabled: false, value: "", title: "",
+    hidden: false, disabled: false, value: "", title: "", style: {},
     append(...items) { this.children.push(...items); },
     appendChild(item) { this.children.push(item); return item; },
     replaceChildren(...items) { this.children = [...items]; },

@@ -1,0 +1,318 @@
+"""Adaptive fan control: decisions, hand-back failsafes, backends and the sidecar API."""
+
+from http.server import ThreadingHTTPServer
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+
+SERVICE = Path(__file__).resolve().parents[1] / "services/kvm-bmc"
+sys.path.insert(0, str(SERVICE))
+import fans  # noqa: E402
+import probe  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("bmc_sidecar_for_fans", SERVICE / "main.py")
+sidecar = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sidecar)
+
+
+def sensor(sensor_id, value, unit="Cel", status="ok", name=None, **extra):
+    return {"id": sensor_id, "name": name or sensor_id, "value": value, "unit": unit, "status": status, **extra}
+
+
+def snapshot(*sensors, stale=False):
+    return {"reachable": True, "stale": stale, "observed_at": "2026-11-17T12:00:00+00:00",
+            "sensors": list(sensors)}
+
+
+def cool_server(cpu=50.0, disk=35.0):
+    return snapshot(sensor("cpu1", cpu, name="CPU1 Temp"), sensor("cpu2", cpu - 2, name="CPU2 Temp"),
+                    sensor("nvme0", disk, name="NVMe0 Temp"), sensor("sys", 30, name="System Temp"),
+                    sensor("fan1", 900, unit="RPM", name="FAN1"))
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class Harness:
+    def __init__(self, control=True, state_path=None, backend=None):
+        self.clock = Clock()
+        self.backend = backend or fans.DryRunBackend()
+        config = {"enabled": True, "fan_control": control, "fan_min_duty": 20,
+                  "fan_zones": fans.parse_zones(None)}
+        self.controller = fans.FanController(config, backend=self.backend, clock=self.clock,
+                                             wall=lambda: 1_800_000_000, state_path=state_path or "")
+
+    def tick(self, data, seconds=3):
+        self.clock.now += seconds
+        self.controller.tick(data)
+        return self.controller.state()
+
+
+class ConfigTest(unittest.TestCase):
+    def test_zone_and_setting_validation(self):
+        self.assertEqual(fans.parse_zones("0=cpu,dimm;1=disk"), [(0, ("cpu", "dimm")), (1, ("disk",))])
+        for bad in ("x=cpu", "9=cpu", "0=", "0=gpu", "0=cpu;0=disk"):
+            with self.assertRaises(fans.FanError, msg=bad):
+                fans.parse_zones(bad)
+        config = fans.fan_config({})
+        self.assertFalse(config["fan_control"])
+        self.assertEqual(config["fan_backend"], "supermicro-ipmi")
+        self.assertEqual(config["fan_min_duty"], 20)
+        for key, value in (("FAN_CONTROL", "yes"), ("FAN_BACKEND", "magic"), ("FAN_MIN_DUTY", "5")):
+            with self.assertRaises(fans.FanError):
+                fans.fan_config({key: value})
+
+    def test_sensors_are_classified_with_bmc_thresholds(self):
+        self.assertEqual(fans.classify({"name": "CPU2 Temp"}), "cpu")
+        self.assertEqual(fans.classify({"name": "P1-DIMMA1 Temp"}), "dimm")
+        self.assertEqual(fans.classify({"name": "Peripheral Temp"}), "peripheral")
+        self.assertEqual(fans.classify({"name": "Temp 7"}), "system")
+        self.assertEqual(fans.thresholds({}, "cpu", 0), (70, 85))
+        self.assertEqual(fans.thresholds({}, "cpu", 5), (75, 85))
+        # The BMC's critical threshold pulls the limit (and the target) down.
+        self.assertEqual(fans.thresholds({"upper_critical": 80}, "cpu", 0), (65, 75))
+        self.assertTrue(fans.is_temperature(sensor("x", 1)))
+        self.assertTrue(fans.is_fan(sensor("FAN1", 900, unit="RPM")))
+        self.assertFalse(fans.is_temperature(sensor("12V", 12.1, unit="V")))
+
+
+class ControllerTest(unittest.TestCase):
+    def test_advise_mode_recommends_without_writing(self):
+        h = Harness(control=False)
+        state = h.tick(cool_server())
+        self.assertEqual(state["mode"], "advise")
+        cpu = state["zones"][0]
+        self.assertEqual(cpu["label"], "CPU zone")
+        self.assertEqual(cpu["duty"], 30)  # balanced floor while everything is under target
+        self.assertEqual(cpu["hottest"]["name"], "CPU1 Temp")
+        self.assertRegex(cpu["reason"], r"CPU1 Temp 50 °C is 20 °C under its 70 °C target")
+        for _ in range(12):
+            state = h.tick(cool_server(cpu=80))
+        self.assertGreater(state["zones"][0]["duty"], 60)
+        self.assertEqual(h.backend.writes, [])
+        self.assertTrue(any(item["text"].startswith("Would set cpu zone") for item in state["decisions"]))
+        with self.assertRaises(fans.FanError) as denied:
+            h.controller.configure(mode="auto")
+        self.assertEqual(str(denied.exception), "fan_control_disabled")
+
+    def test_duty_moves_gradually_and_settles_back_to_the_floor(self):
+        h = Harness()
+        first = h.tick(cool_server(cpu=78))["zones"][0]["duty"]
+        second = h.tick(cool_server(cpu=78))["zones"][0]["duty"]
+        self.assertLessEqual(second - first, fans.MAX_STEP)
+        for _ in range(60):
+            state = h.tick(cool_server(cpu=40))
+        self.assertEqual(state["zones"][0]["duty"], 30)
+        state = h.controller.configure(profile="quiet")
+        state = h.tick(cool_server(cpu=40))
+        self.assertEqual(state["min_duty"], 20)
+        self.assertLess(state["zones"][0]["duty"], 30)
+
+    def test_limits_critical_sensors_and_failed_fans_force_full_speed(self):
+        h = Harness()
+        h.tick(cool_server())
+        state = h.tick(cool_server(cpu=86))
+        self.assertEqual(state["zones"][0]["duty"], 100)
+        self.assertRegex(state["zones"][0]["reason"], "at or over its 85 °C limit")
+        self.assertLess(state["zones"][1]["duty"], 100)  # the peripheral zone does not watch CPUs
+        failed = cool_server()
+        failed["sensors"].append(sensor("fan4", 0, unit="RPM", status="crit", name="FAN4"))
+        state = h.tick(failed)
+        self.assertEqual([zone["duty"] for zone in state["zones"]], [100, 100])
+        self.assertRegex(state["override"], "FAN4 reports a critical state")
+        state = h.tick(cool_server())
+        self.assertEqual(state["zones"][0]["duty"], 90)  # comes down one step at a time
+
+    def test_zone_without_readable_sensors_runs_full(self):
+        h = Harness()
+        state = h.tick(snapshot(sensor("cpu1", 50, name="CPU1 Temp")))
+        self.assertEqual(state["zones"][1]["duty"], 100)
+        self.assertRegex(state["zones"][1]["reason"], "no readable temperature")
+
+    def test_auto_engages_saves_and_restores_the_bmc_mode(self):
+        h = Harness()
+        h.backend.mode = "optimal"
+        h.controller.configure(mode="auto")
+        state = h.tick(cool_server())
+        self.assertTrue(state["engaged"])
+        self.assertEqual(state["bmc_mode"], "optimal")
+        self.assertEqual(h.backend.writes[:3], [("mode", "full"), ("duty", 0, 30), ("duty", 1, 30)])
+        h.backend.writes.clear()
+        h.tick(cool_server(cpu=51))
+        self.assertEqual(h.backend.writes, [])  # under MIN_CHANGE: nothing written
+        h.controller.configure(mode="advise")
+        self.assertEqual(h.backend.mode, "optimal")
+        self.assertFalse(h.controller.state()["engaged"])
+
+    def test_stale_telemetry_hands_fans_back(self):
+        h = Harness()
+        h.controller.configure(mode="auto")
+        h.tick(cool_server())
+        for _ in range(fans.STALE_TICKS - 1):
+            h.tick({"reachable": False})
+        self.assertTrue(h.controller.engaged)  # one bad poll does not hand back
+        state = h.tick({"reachable": False})
+        self.assertFalse(state["engaged"])
+        self.assertEqual(h.backend.mode, "standard")
+        self.assertRegex(state["fault"], "stale")
+        # Fresh telemetry: still in auto, so the hub takes over again.
+        self.assertTrue(h.tick(cool_server())["engaged"])
+
+    def test_failed_write_falls_back_to_advise(self):
+        class Flaky(fans.DryRunBackend):
+            def set_duty(self, zone, duty):
+                raise fans.FanError("timeout")
+        h = Harness(backend=Flaky())
+        h.controller.configure(mode="auto")
+        state = h.tick(cool_server())
+        self.assertEqual(state["mode"], "advise")
+        self.assertFalse(state["engaged"])
+        self.assertEqual(h.backend.mode, "standard")
+        self.assertRegex(state["fault"], "switched to advise mode")
+
+    def test_state_survives_restart_and_a_crash_is_handed_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fans/state.json"
+            h = Harness(state_path=str(path))
+            h.backend.mode = "heavy_io"
+            h.controller.configure(mode="auto", profile="cool")
+            h.tick(cool_server())
+            saved = json.loads(path.read_text())
+            self.assertEqual((saved["mode"], saved["profile"], saved["engaged"], saved["saved_mode"]),
+                             ("auto", "cool", True, "heavy_io"))
+            # A new process finds the hub still engaged and hands back first.
+            backend = fans.DryRunBackend()
+            backend.mode = "full"
+            restarted = fans.FanController({"enabled": True, "fan_control": True}, backend=backend,
+                                           state_path=str(path))
+            self.assertEqual(backend.mode, "heavy_io")
+            self.assertFalse(restarted.engaged)
+            self.assertEqual((restarted.mode, restarted.profile), ("auto", "cool"))
+            self.assertFalse(json.loads(path.read_text())["engaged"])
+
+    def test_oscillating_fans_are_reported_with_the_threshold_fix(self):
+        h = Harness(control=False)
+        for index in range(10):
+            low = index % 2 == 0
+            data = cool_server()
+            data["sensors"][-1] = sensor("fan1", 300 if low else 1500, unit="RPM",
+                                         status="crit" if low else "ok", name="FAN1")
+            state = h.tick(data, 10)
+        warning = state["warnings"][0]
+        self.assertEqual((warning["fan"], warning["low"], warning["high"]), ("fan1", 300, 1500))
+        self.assertGreaterEqual(warning["swings"], 4)
+        self.assertIn("sensor thresh FAN1 lower", warning["command"])
+        steady = Harness(control=False)
+        for _ in range(10):
+            state = steady.tick(cool_server(), 10)
+        self.assertEqual(state["warnings"], [])
+
+    def test_fan_power_estimate_follows_the_cube_law(self):
+        h = Harness()
+        state = h.tick(cool_server())
+        self.assertEqual(state["fan_power_pct"], 3)  # 30 % speed is about 3 % of full power
+
+
+class SupermicroBackendTest(unittest.TestCase):
+    def test_commands_and_secret_handling(self):
+        calls = []
+
+        class Result:
+            def __init__(self, stdout="", returncode=0):
+                self.stdout, self.returncode = stdout, returncode
+
+        def runner(command, **options):
+            calls.append((command, options["env"]))
+            return Result(" 02\n" if command[-1] == "0x00" else "")
+
+        backend = fans.SupermicroIpmiBackend({"host": "192.168.67.10", "user": "ADMIN",
+                                              "password": "s3cret"}, runner=runner)
+        self.assertEqual(backend.read_mode(), "optimal")
+        backend.set_mode("full")
+        backend.set_duty(1, 45)
+        commands = [command for command, _ in calls]
+        self.assertEqual(commands[1][-4:], ["0x30", "0x45", "0x01", "0x01"])
+        self.assertEqual(commands[2][-6:], ["0x30", "0x70", "0x66", "0x01", "0x01", "0x2d"])
+        self.assertTrue(all("s3cret" not in " ".join(command) for command in commands))
+        self.assertTrue(all(env["IPMI_PASSWORD"] == "s3cret" for _, env in calls))
+        failing = fans.SupermicroIpmiBackend({"host": "h", "user": "u", "password": "p"},
+                                             runner=lambda *_a, **_k: Result("", 1))
+        with self.assertRaises(fans.FanError):
+            failing.set_mode("standard")
+
+
+class ThermalProbeTest(unittest.TestCase):
+    def test_thermal_resource_supplies_temperatures_fans_and_thresholds(self):
+        resources = {
+            "/redfish/v1/": {"Systems": {"@odata.id": "/redfish/v1/Systems"},
+                             "Chassis": {"@odata.id": "/redfish/v1/Chassis"}},
+            "/redfish/v1/Systems": {"Members": [{"@odata.id": "/redfish/v1/Systems/1"}]},
+            "/redfish/v1/Systems/1": {"PowerState": "On"},
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {"Thermal": {"@odata.id": "/redfish/v1/Chassis/1/Thermal"}},
+            "/redfish/v1/Chassis/1/Thermal": {
+                "Temperatures": [{"MemberId": "0", "Name": "CPU1 Temp", "ReadingCelsius": 61,
+                                  "UpperThresholdCritical": 90, "Status": {"Health": "OK"}}],
+                "Fans": [{"MemberId": "0", "FanName": "FAN1", "Reading": 1200, "ReadingUnits": "RPM",
+                          "Status": {"Health": "OK"}}],
+            },
+        }
+        client = probe.RedfishClient({"host": "192.0.2.1", "user": "u", "password": "p", "verify_tls": True},
+                                     transport=lambda path: resources[path])
+        sensors = client.snapshot()["sensors"]
+        self.assertEqual(sensors[0], {"id": "0", "name": "CPU1 Temp", "value": 61, "unit": "Cel",
+                                      "status": "ok", "locator": None, "upper_critical": 90})
+        self.assertEqual((sensors[1]["name"], sensors[1]["value"], sensors[1]["unit"]), ("FAN1", 1200, "RPM"))
+
+
+class SidecarFanApiTest(unittest.TestCase):
+    def serve(self, control):
+        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3})
+        controller = fans.FanController({"enabled": True, "fan_control": control},
+                                        backend=fans.DryRunBackend(), state_path="")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar.handler_for(cache, controller))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 1)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        def call(method, body=None):
+            data = json.dumps(body).encode() if body is not None else None
+            request = urllib.request.Request(base + "/fans", data=data, method=method,
+                                             headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(request, timeout=2) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as error:
+                return error.code, json.load(error)
+        return call
+
+    def test_settings_api(self):
+        call = self.serve(control=False)
+        status, state = call("GET")
+        self.assertEqual((status, state["mode"], state["control_enabled"]), (200, "advise", False))
+        self.assertEqual(call("POST", {"mode": "auto"}), (403, {"error": "fan_control_disabled"}))
+        self.assertEqual(call("POST", {"mode": "turbo"}), (400, {"error": "invalid_mode"}))
+        self.assertEqual(call("POST", {"speed": 100}), (400, {"error": "invalid_fan_settings"}))
+        status, state = call("POST", {"mode": "bmc", "profile": "quiet"})
+        self.assertEqual((status, state["mode"], state["profile"]), (200, "bmc", "quiet"))
+        call = self.serve(control=True)
+        self.assertEqual(call("POST", {"mode": "auto"})[1]["mode"], "auto")
+
+
+if __name__ == "__main__":
+    unittest.main()
