@@ -275,20 +275,26 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             double age = have_frame ? static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
                                       static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9 : 0.0;
             if (age < 0) have_frame = false;
+            // The latest recorded finding keeps its recorded_at/recorded_by provenance;
+            // it is stored evidence, not a live measurement.
+            char head[256];
+            std::snprintf(head, sizeof(head),
+                          "{\"observed_at_unix_ms\":%lld,\"power\":{\"state\":\"%s\",\"source\":\"%s\"},",
+                          have_time ? static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000 : 0LL,
+                          power_led_state_str(power.state), power.source);
+            char video[96];
             if (have_frame) {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
-                              "{\"observed_at_unix_ms\":%lld,\"power\":{\"state\":\"%s\",\"source\":\"%s\"},"
-                              "\"video_health\":{\"ok\":%s,\"last_frame_age_s\":%.3f}}\n",
-                              static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000,
-                              power_led_state_str(power.state), power.source,
+                std::snprintf(video, sizeof(video),
+                              "\"video_health\":{\"ok\":%s,\"last_frame_age_s\":%.3f},",
                               age <= 2.5 ? "true" : "false", age);
             } else {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
-                              "{\"observed_at_unix_ms\":%lld,\"power\":{\"state\":\"%s\",\"source\":\"%s\"},"
-                              "\"video_health\":{\"ok\":false,\"last_frame_age_s\":null}}\n",
-                              have_time ? static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000 : 0LL,
-                              power_led_state_str(power.state), power.source);
+                std::snprintf(video, sizeof(video),
+                              "\"video_health\":{\"ok\":false,\"last_frame_age_s\":null},");
             }
+            std::string body = std::string(head) + video + "\"memory_finding\":" +
+                               memory_findings_latest_json() + "}\n";
+            mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                          "%s", body.c_str());
             return;
         }
 

@@ -3,48 +3,73 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
 
 const script = fs.readFileSync(path.join(__dirname, "../web/memory_findings_ui.js"), "utf8");
 
-test("memory form submits attributed evidence and renders latest as text", async () => {
+function harness(values, findings) {
   const button = { disabled: false };
-  const form = {
-    elements: { machine_id: { value: "target-01" }, slot_label: { value: "A2" },
-                evidence: { value: "rescue-edac: mc0/dimm0 corrected=7" }, confidence: { value: "0.7" } },
-    handlers: {}, resetCalled: false,
-    addEventListener(name, handler) { this.handlers[name] = handler; },
+  const form = Object.assign(element("form"), {
+    elements: { machine_id: { value: values.machine_id }, slot_label: { value: values.slot_label },
+                evidence: { value: values.evidence }, confidence: { value: values.confidence } },
+    resetCalled: false,
     querySelector() { return button; },
     reset() { this.resetCalled = true; },
-  };
-  const status = { textContent: "" };
-  const latest = { textContent: "" };
-  const nodes = { "memory-finding-form": form, "memory-finding-status": status,
-                  "memory-finding-latest": latest };
-  let ready;
+  });
+  const nodes = { "memory-finding-form": form, "memory-finding-status": element(),
+                  "memory-finding-latest": element(), "memory-finding-history": element("ul") };
   const calls = [];
-  const document = { getElementById: (id) => nodes[id],
-                     addEventListener: (_name, handler) => { ready = handler; } };
-  const finding = { machine_id: "target-01", slot_label: "A2",
-                    evidence: ["<img src=x onerror=alert(1)>"] };
+  const document = documentDouble(nodes);
   vm.runInNewContext(script, {
-    document, Number,
+    document, Number, Array, CustomEvent: CustomEventDouble,
     fetch: async (url, options) => {
       calls.push([url, options]);
-      return { ok: true, json: async () => url.endsWith("/latest") ? finding : {} };
+      return { ok: true, json: async () => url.endsWith("/history") ? { findings } : {} };
     },
   });
-  ready();
-  await new Promise((resolve) => setImmediate(resolve));
+  return { button, form, nodes, calls, document };
+}
+
+test("memory form submits attributed evidence and renders history as text", async () => {
+  const findings = [
+    { machine_id: "target-01", slot_label: "A1", evidence: ["older"], confidence: 0.4,
+      recorded_at: "2026-11-15T10:00:00Z", recorded_by: "admin" },
+    { machine_id: "target-01", slot_label: "A2", evidence: ["<img src=x onerror=alert(1)>"], confidence: 0.8,
+      recorded_at: "2026-11-15T12:00:00Z", recorded_by: "admin" },
+  ];
+  const h = harness({ machine_id: "target-01", slot_label: "A2",
+                      evidence: "rescue-edac: mc0/dimm0 corrected=7", confidence: "0.7" }, findings);
+  await h.document.ready();
+  await settle();
+  assert.equal(h.calls[0][0], "/api/diagnostics/memory/history");
+  assert.match(h.nodes["memory-finding-latest"].textContent, /A2.*<img src=x/);
+  const history = h.nodes["memory-finding-history"];
+  assert.equal(history.children.length, 2);
+  assert.match(text(history.children[0]), /A2.*confidence 0\.80.*2026-11-15T12:00:00Z.*<img src=x/);
+  assert.equal(history.children[0].dataset.tone, "fault");
+  assert.equal(history.children[1].dataset.tone, "warn");
+
   let prevented = false;
-  await form.handlers.submit({ preventDefault() { prevented = true; } });
+  await h.form.listeners.submit({ preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
-  assert.equal(calls[1][0], "/api/diagnostics/memory");
-  assert.equal(calls[1][1].credentials, "same-origin");
-  const payload = JSON.parse(calls[1][1].body);
+  assert.equal(h.calls[1][0], "/api/diagnostics/memory");
+  assert.equal(h.calls[1][1].credentials, "same-origin");
+  const payload = JSON.parse(h.calls[1][1].body);
   assert.equal(payload.machine_id, "target-01");
   assert.deepEqual(payload.actionable, []);
   assert.equal(payload.confidence, 0.7);
-  assert.match(latest.textContent, /<img src=x/);
-  assert.equal(form.resetCalled, true);
-  assert.equal(button.disabled, false);
+  assert.equal(h.form.resetCalled, true);
+  assert.equal(h.button.disabled, false);
+  assert.equal(h.nodes["memory-finding-status"].dataset.tone, "ok");
+  assert.deepEqual(h.document.events.map((event) => event.type), ["console:refresh"]);
+});
+
+test("memory form refuses an out-of-range confidence without calling the API", async () => {
+  const h = harness({ machine_id: "target-01", slot_label: "A2", evidence: "note", confidence: "1.5" }, []);
+  await h.document.ready();
+  await settle();
+  assert.match(h.nodes["memory-finding-latest"].textContent, /none recorded/);
+  await h.form.listeners.submit({ preventDefault() {} });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.nodes["memory-finding-status"].dataset.tone, "fault");
 });

@@ -72,7 +72,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bootLocalFileSelect = document.getElementById("boot-local-filename");
    
   // --- System Elements ---
-  const powerBtn = document.getElementById("power-btn");
   const ipDisplay = document.getElementById("ip-display");
   const connectionStatus = document.getElementById("connection-status");
   const statusIndicator = document.querySelector(".status-indicator");
@@ -135,7 +134,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // ==========================================
-  // 2. SYSTEM / POWER Logic
+  // 2. SYSTEM Logic (power controls live in power_controls.js)
   // ==========================================
 
   async function fetchServerIp() {
@@ -189,32 +188,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (copyBtnLinux && clientCmdLinux) {
     copyBtnLinux.addEventListener("click", () => {
       copyToClipboard(clientCmdLinux.textContent, copyBtnLinux);
-    });
-  }
-
-  if (powerBtn) {
-    powerBtn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      if (!confirm("Are you sure you want to press the Power Button?")) return;
-      try {
-        powerBtn.disabled = true;
-        powerBtn.style.opacity = '0.5';
-        const res = await fetch("/api/power", { credentials: "same-origin" });
-        if (res.status === 401) {
-          location.replace("/login.html?next=/");
-          return;
-        }
-        if (res.ok) {
-          alert("Power Button Triggered!");
-        } else {
-          alert("Failed to trigger power.");
-        }
-      } catch (e) {
-        alert("Error: " + e);
-      } finally {
-        powerBtn.disabled = false;
-        powerBtn.style.opacity = '';
-      }
     });
   }
 

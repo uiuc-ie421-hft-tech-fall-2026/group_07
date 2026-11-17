@@ -2,9 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>PiKVM Control</title>
+    <title>OOB Recovery Console</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
+    <script src="triage_rules.js" defer></script>
+    <script src="edac_finding.js" defer></script>
+    <script src="console_status.js" defer></script>
+    <script src="overview.js" defer></script>
+    <script src="power_controls.js" defer></script>
     <script src="audit.js" defer></script>
     <script src="video_health.js" defer></script>
     <script src="panel_tabs.js" defer></script>
@@ -14,416 +19,514 @@
     <script src="app.js" defer></script>
   </head>
   <body>
-    
-    <!-- Fullscreen Video Container -->
-    <div class="video-container">
-      <video id="video" autoplay muted playsinline></video>
-      <div id="capture-area" class="cursor-overlay"></div>
-      
-      <!-- Bottom Control Bar -->
-      <div class="bottom-bar">
-        <div class="bottom-bar-left">
-          <button id="toggle-panel" class="icon-btn" title="Settings">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M12 1v6m0 6v10M3 12h6m6 0h10"/>
-            </svg>
-          </button>
-          
-          <div class="status-indicator">
-            <span class="status-dot"></span>
-            <span id="connection-status">Connecting...</span>
-          </div>
-          
-          <div class="server-info">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="2" y="3" width="20" height="8" rx="2"/>
-              <rect x="2" y="13" width="20" height="8" rx="2"/>
-              <line x1="6" y1="7" x2="6.01" y2="7"/>
-              <line x1="6" y1="17" x2="6.01" y2="17"/>
-            </svg>
-            <span id="ip-display">Loading...</span>
-          </div>
-        </div>
+    <div class="app-shell">
 
-        <div class="bottom-bar-center">
-          <div id="capture-status" class="capture-status">
-            <kbd>Click</kbd> to capture · <kbd>Ctrl+Alt+Shift+P</kbd> to exit
-          </div>
-        </div>
-
-        <div class="bottom-bar-right">
-          <button id="power-btn" class="icon-btn power-btn" title="Power / Wake">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 2v10m-4-6.5a7 7 0 1 0 8 0"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Sliding Control Panel -->
-    <div id="control-panel" class="control-panel">
-      <div class="panel-header">
-        <h2>Dashboard</h2>
-        <span id="session-user" class="session-user" aria-label="Signed in user"></span>
-        <button id="logout-btn" class="btn-text" type="button">Sign out</button>
-        <button id="close-panel" class="close-btn">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="18" y1="6" x2="6" y2="18"/>
-            <line x1="6" y1="6" x2="18" y2="18"/>
+      <!-- Top bar: identity, live status, session -->
+      <header class="topbar">
+        <div class="brand">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="8" rx="1.5"/>
+            <rect x="2" y="13" width="20" height="8" rx="1.5"/>
+            <line x1="6" y1="7" x2="6.01" y2="7"/>
+            <line x1="6" y1="17" x2="6.01" y2="17"/>
           </svg>
-        </button>
-      </div>
+          <span class="brand-name">OOB Recovery</span>
+          <span id="machine-title" class="machine-title" title="Target machine">Target</span>
+        </div>
 
-      <nav class="panel-tabs" aria-label="Dashboard sections">
-        <button type="button" data-tab-button="control" aria-current="page">Control</button>
-        <button type="button" data-tab-button="boot">Boot</button>
-        <button type="button" data-tab-button="media">Media</button>
-        <button type="button" data-tab-button="inventory">Inventory</button>
-        <button type="button" data-tab-button="monitoring" hidden>Monitoring</button>
-        <button type="button" data-tab-button="activity">Activity</button>
-      </nav>
+        <ul id="status-pills" class="status-pills" aria-label="Machine status">
+          <li class="pill" data-pill="power" data-tone="unknown"><span class="pill-label">Power</span><span class="pill-value">…</span></li>
+          <li class="pill" data-pill="video" data-tone="unknown"><span class="pill-label">Video</span><span class="pill-value">…</span></li>
+          <li class="pill" data-pill="netboot" data-tone="unknown"><span class="pill-label">Netboot</span><span class="pill-value">…</span></li>
+          <li class="pill" data-pill="bmc" data-tone="unknown" hidden><span class="pill-label">BMC</span><span class="pill-value">…</span></li>
+        </ul>
 
-      <div class="panel-content">
-        
-        <!-- Input Settings Section -->
-        <section class="panel-section" data-panel-tab="control">
-          <div class="section-title">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M20 14.66V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5.34"/>
-              <polygon points="18 2 22 6 12 16 8 16 8 12 18 2"/>
-            </svg>
-            <h3>Input Settings</h3>
-          </div>
-          
-          <div class="setting-item">
-            <label class="toggle-switch">
-              <input type="checkbox" id="invert-scroll" />
-              <span class="toggle-slider"></span>
-            </label>
-            <div class="setting-label">
-              <span>Invert Scroll Direction</span>
-              <small>Reverse scroll wheel behavior</small>
-            </div>
-          </div>
-
-          <div class="setting-item column">
-            <div class="setting-label-row">
-              <label>Scroll Sensitivity</label>
-              <span id="scroll-sensitivity-value" class="value-badge">100%</span>
-            </div>
-            <input type="range" id="scroll-sensitivity-slider" min="50" max="500" value="100" step="10" class="slider" />
-          </div>
-        </section>
-
-        <!-- USB Drive Manager Section -->
-        <section class="panel-section" data-panel-tab="media" hidden>
-          <div class="section-title">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/>
-              <path d="M12 6v6l4 2"/>
-            </svg>
-            <h3>Virtual Media</h3>
-          </div>
-          
-          <div class="upload-container">
-            <label for="fileInput" class="file-label">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="17 8 12 3 7 8"/>
-                <line x1="12" y1="3" x2="12" y2="15"/>
-              </svg>
-              <span>Choose ISO/IMG file</span>
-              <input type="file" id="fileInput" accept=".iso,.img" />
-            </label>
-            <button id="upload-btn" class="btn btn-primary">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="7 10 12 15 17 10"/>
-                <line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-              Upload
-            </button>
-          </div>
-          <div id="uploadStatus" class="status-message"></div>
-
-          <div class="section-header-row">
-            <span class="section-subtitle">Mounted Images</span>
-            <button id="eject-btn" class="btn-text btn-danger-text">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M9 13h6l-3-3-3 3z"/>
-                <rect x="4" y="16" width="16" height="2"/>
-              </svg>
-              Eject
-            </button>
-          </div>
-          
-          <ul id="fileList" class="media-list">
-            <li class="media-item loading">
-              <div class="spinner"></div>
-              Loading images...
-            </li>
-          </ul>
-        </section>
-
-        <!-- Network Boot image catalog (separate from USB virtual media) -->
-        <section class="panel-section" id="network-boot-section" data-panel-tab="boot" hidden>
-          <div class="section-title">
+        <div class="topbar-session">
+          <span id="session-user" class="session-user" aria-label="Signed in user"></span>
+          <button id="logout-btn" class="btn-text" type="button">Sign out</button>
+          <button id="toggle-panel" class="icon-btn" type="button" title="Show or hide the console" aria-label="Show or hide the console" aria-controls="control-panel">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="5" cy="12" r="3"/>
-              <circle cx="19" cy="5" r="3"/>
-              <circle cx="19" cy="19" r="3"/>
-              <path d="m7.7 10.7 8.6-4.4M7.7 13.3l8.6 4.4"/>
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <line x1="14" y1="4" x2="14" y2="20"/>
             </svg>
-            <h3>Network Boot (PXE/iPXE)</h3>
-          </div>
-          <p class="boot-intro">Choose a disk image for the next PXE/iPXE boot. This catalog is separate from USB Virtual Media.</p>
+          </button>
+        </div>
+      </header>
 
-          <div class="boot-state-card">
-            <div class="info-row boot-info-row">
-              <span class="boot-state-label">Netboot configuration</span>
-              <span id="netboot-service-status" class="status-badge">Loading…</span>
+      <main class="workspace">
+
+        <!-- Video stage -->
+        <div class="video-container">
+          <video id="video" autoplay muted playsinline></video>
+          <div id="capture-area" class="cursor-overlay"></div>
+
+          <div class="bottom-bar">
+            <div class="bottom-bar-left">
+              <div class="status-indicator">
+                <span class="status-dot"></span>
+                <span id="connection-status">Connecting...</span>
+              </div>
+              <span id="video-health-status" class="stage-note" role="status" aria-live="polite">Video frame health: checking…</span>
             </div>
-            <p id="netboot-service-details" class="boot-service-details">Checking network boot status…</p>
-            <button id="netboot-toggle" class="btn btn-secondary" type="button" disabled>Loading netboot control…</button>
-            <div class="boot-current-row">
-              <span class="boot-state-label">Next PXE boot</span>
-              <span id="boot-current-image" class="boot-current-image">Loading…</span>
+
+            <div class="bottom-bar-center">
+              <div id="capture-status" class="capture-status">
+                <kbd>Click</kbd> to capture · <kbd>Ctrl+Alt+Shift+P</kbd> to exit
+              </div>
             </div>
-            <button id="refresh-boot-images" class="btn-text boot-refresh-btn" type="button">Refresh status and catalog</button>
+
+            <div class="bottom-bar-right">
+              <div class="server-info" title="KVM address">
+                <span id="ip-display">Loading...</span>
+              </div>
+            </div>
           </div>
+        </div>
 
-          <div class="boot-source-list">
-            <form id="boot-upload-form" class="boot-source-form">
-              <h4>Upload disk image</h4>
-              <p>Upload an image from this computer into the network boot catalog.</p>
-              <label class="boot-field" for="boot-upload-file">
-                <span>Disk image file</span>
-                <input id="boot-upload-file" name="file" type="file" accept=".iso,.img,.raw,.bin" required />
-              </label>
-              <label class="boot-field" for="boot-upload-name">
-                <span>Catalog name <small>(optional)</small></span>
-                <input id="boot-upload-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Use the file name" />
-              </label>
-              <button class="btn btn-primary" type="submit">Upload to catalog</button>
-            </form>
-
-            <form id="boot-url-form" class="boot-source-form">
-              <h4>Online HTTP(S) image</h4>
-              <p>Import a disk image available from an HTTP or HTTPS URL.</p>
-              <label class="boot-field" for="boot-url">
-                <span>Image URL</span>
-                <input id="boot-url" name="url" class="text-input" type="url" inputmode="url" placeholder="https://example.com/disk.img" required />
-              </label>
-              <label class="boot-field" for="boot-url-name">
-                <span>Catalog name <small>(optional)</small></span>
-                <input id="boot-url-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Name this image" />
-              </label>
-              <button class="btn btn-secondary" type="submit">Import URL</button>
-            </form>
-
-            <form id="boot-iscsi-form" class="boot-source-form">
-              <h4>LAN iSCSI target</h4>
-              <p>Register an iPXE iSCSI target URI for SAN boot, such as <code>iscsi:192.168.1.20::::iqn.2026-01.example:disk</code>.</p>
-              <label class="boot-field" for="boot-iscsi-target">
-                <span>iPXE iSCSI target URI</span>
-                <input id="boot-iscsi-target" name="target" class="text-input" type="text" inputmode="url" placeholder="iscsi:host::::iqn.name:target" required />
-              </label>
-              <label class="boot-field" for="boot-iscsi-name">
-                <span>Catalog name <small>(optional)</small></span>
-                <input id="boot-iscsi-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Name this target" />
-              </label>
-              <button class="btn btn-secondary" type="submit">Add iSCSI target</button>
-            </form>
-
-            <form id="boot-ipxe-form" class="boot-source-form">
-              <h4>iPXE rescue script</h4>
-              <p>Chain a reviewed boot script served on the isolated boot network. The server does not verify that the script is reachable.</p>
-              <label class="boot-field" for="boot-ipxe-url">
-                <span>Script URL</span>
-                <input id="boot-ipxe-url" name="url" class="text-input" type="url" placeholder="http://192.168.66.1/rescue/alpine/boot.ipxe" required />
-              </label>
-              <label class="boot-field" for="boot-ipxe-name">
-                <span>Catalog name</span>
-                <input id="boot-ipxe-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Alpine rescue" required />
-              </label>
-              <button class="btn btn-secondary" type="submit">Add boot script</button>
-            </form>
-
-            <form id="boot-local-form" class="boot-source-form">
-              <h4>Image already on the Pi</h4>
-              <p>Choose an unregistered file directly inside the configured network boot image directory.</p>
-              <label class="boot-field" for="boot-local-filename">
-                <span>Available files on the Pi</span>
-                <select id="boot-local-filename" name="filename" class="select-input" required>
-                  <option value="">Loading files…</option>
-                </select>
-              </label>
-              <label class="boot-field" for="boot-local-name">
-                <span>Catalog name <small>(optional)</small></span>
-                <input id="boot-local-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Use the file name" />
-              </label>
-              <button class="btn btn-secondary" type="submit">Register local image</button>
-            </form>
-          </div>
-
-          <div id="boot-source-status" class="status-message" role="status" aria-live="polite"></div>
-
-          <div class="section-header-row boot-catalog-header">
-            <span class="section-subtitle">Network Boot Catalog</span>
-          </div>
-          <ul id="boot-image-list" class="media-list boot-image-list" aria-live="polite">
-            <li class="media-item loading">Loading network boot catalog…</li>
-          </ul>
-        </section>
-
-        <!-- Network Drive Section -->
-        <section class="panel-section" data-panel-tab="media" hidden>
-          <div class="section-title">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="2" y="7" width="20" height="14" rx="2"/>
-              <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
-            </svg>
-            <h3>USB Passthrough</h3>
-          </div>
-          
-          <div class="info-row">
-            <span id="drive-status" class="status-badge">Disconnected</span>
-            <button id="refresh-drives" class="btn-text">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="23 4 23 10 17 10"/>
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+        <!-- Management console -->
+        <aside id="control-panel" class="control-panel" aria-label="Management console">
+          <div class="panel-header">
+            <h2>Console</h2>
+            <button id="close-panel" class="close-btn" type="button" aria-label="Close console">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
               </svg>
-              Refresh
             </button>
           </div>
 
-          <div class="drive-control">
-            <select id="drive-select" class="select-input">
-              <option value="">Select a network drive...</option>
-            </select>
-            <div class="button-row">
-              <button id="mount-drive" class="btn btn-secondary">Mount</button>
-              <button id="unmount-drive" class="btn btn-secondary">Unmount</button>
-            </div>
-          </div>
+          <nav class="panel-tabs" aria-label="Console sections">
+            <button type="button" data-tab-button="overview" aria-current="page">Overview</button>
+            <button type="button" data-tab-button="control">Control</button>
+            <button type="button" data-tab-button="boot">Boot</button>
+            <button type="button" data-tab-button="media">Media</button>
+            <button type="button" data-tab-button="inventory">Inventory</button>
+            <button type="button" data-tab-button="monitoring" hidden>BMC</button>
+            <button type="button" data-tab-button="diagnose">Diagnose</button>
+            <button type="button" data-tab-button="activity">Activity</button>
+          </nav>
 
-          <details class="collapsible">
-            <summary>Client Setup Instructions</summary>
-            <div class="collapsible-content">
-              
-              <div class="client-block">
-                <div class="client-header">
-                  <span class="client-os">🪟 Windows</span>
-                  <a href="usb_client.exe" download class="btn btn-sm btn-download">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                      <polyline points="7 10 12 15 17 10"/>
-                      <line x1="12" y1="15" x2="12" y2="3"/>
-                    </svg>
-                    Download
-                  </a>
-                </div>
-                <div class="code-block">
-                  <code id="client-cmd-win"></code>
-                  <button id="copy-cmd-win" class="copy-btn" title="Copy command">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <rect x="9" y="9" width="13" height="13" rx="2"/>
-                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                    </svg>
-                  </button>
+          <div class="panel-content">
+
+            <!-- ================= Overview ================= -->
+            <section class="panel-section" data-panel-tab="overview">
+              <div class="section-title">
+                <h3>Machine status</h3>
+                <span id="overview-updated" class="section-meta">Checking…</span>
+              </div>
+              <dl id="overview-status" class="status-table" aria-live="polite">
+                <div class="status-row" data-tone="unknown"><dt>Status</dt><dd>Loading…</dd></div>
+              </dl>
+            </section>
+
+            <section class="panel-section" data-panel-tab="overview">
+              <div class="section-title">
+                <h3>Suggested first test</h3>
+                <span class="section-meta">Read-only rules</span>
+              </div>
+              <div id="triage-card" class="triage" data-cause="unknown">
+                <p id="triage-hypothesis" class="triage-hypothesis">Waiting for observations…</p>
+                <p id="triage-test" class="triage-test"></p>
+                <p id="triage-uncertainty" class="note"></p>
+              </div>
+              <p class="note">A recommendation is not a diagnosis. Nothing is run or actuated automatically; destructive actions always need an operator.</p>
+            </section>
+
+            <!-- ================= Control ================= -->
+            <section class="panel-section" data-panel-tab="control" hidden>
+              <div class="section-title">
+                <h3>Power</h3>
+                <span id="power-state" class="status-badge" data-tone="unknown">Checking…</span>
+              </div>
+              <p id="power-state-note" class="note">Reading the power LED sense line…</p>
+
+              <div class="action-grid" id="power-actions">
+                <button class="btn" type="button" data-power-action="on">Power on</button>
+                <button class="btn" type="button" data-power-action="off">Shut down</button>
+                <button class="btn" type="button" data-power-action="cycle">Power cycle</button>
+                <button class="btn" type="button" data-power-action="reset">Reset</button>
+              </div>
+              <button class="btn btn-quiet btn-block" type="button" data-power-action="pulse">Press power button (state-independent)</button>
+              <p id="power-status" class="status-message" role="status" aria-live="polite"></p>
+              <p class="note">Power on, shut down and cycle are short presses of the front-panel button over GPIO. They need the power LED sense line; a soft shutdown depends on the running OS.</p>
+
+              <div class="danger-zone">
+                <h4>Clear CMOS</h4>
+                <p class="note">Resets firmware settings to defaults. Refused unless the power LED shows the target is off. Administrators only.</p>
+                <button id="cmos-clear-btn" class="btn btn-danger" type="button">Clear CMOS…</button>
+              </div>
+            </section>
+
+            <section class="panel-section" data-panel-tab="control" hidden>
+              <div class="section-title">
+                <h3>Input</h3>
+              </div>
+
+              <div class="setting-item">
+                <label class="toggle-switch">
+                  <input type="checkbox" id="invert-scroll" />
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-label">
+                  <span>Invert scroll direction</span>
+                  <small>Reverse scroll wheel behavior</small>
                 </div>
               </div>
 
-              <div class="client-block">
-                <div class="client-header">
-                  <span class="client-os">🐧 Linux</span>
-                  <a href="usb_client" download class="btn btn-sm btn-download">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                      <polyline points="7 10 12 15 17 10"/>
-                      <line x1="12" y1="15" x2="12" y2="3"/>
-                    </svg>
-                    Download
-                  </a>
+              <div class="setting-item column">
+                <div class="setting-label-row">
+                  <label for="scroll-sensitivity-slider">Scroll sensitivity</label>
+                  <span id="scroll-sensitivity-value" class="value-badge">100%</span>
                 </div>
-                <div class="code-block">
-                  <code id="client-cmd-linux"></code>
-                  <button id="copy-cmd-linux" class="copy-btn" title="Copy command">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <rect x="9" y="9" width="13" height="13" rx="2"/>
-                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                    </svg>
-                  </button>
+                <input type="range" id="scroll-sensitivity-slider" min="50" max="500" value="100" step="10" class="slider" />
+              </div>
+            </section>
+
+            <!-- ================= Boot ================= -->
+            <section class="panel-section" id="network-boot-section" data-panel-tab="boot" hidden>
+              <div class="section-title">
+                <h3>Network boot (PXE/iPXE)</h3>
+                <span id="netboot-service-status" class="status-badge">Loading…</span>
+              </div>
+              <p class="note">Choose what the target loads on its next PXE/iPXE boot. This catalog is separate from USB virtual media.</p>
+
+              <div class="boot-state">
+                <div class="boot-current-row">
+                  <span class="field-label">Next PXE boot</span>
+                  <span id="boot-current-image" class="boot-current-image">Loading…</span>
+                </div>
+                <p id="netboot-service-details" class="boot-service-details">Checking network boot status…</p>
+                <div class="button-row">
+                  <button id="netboot-toggle" class="btn" type="button" disabled>Loading netboot control…</button>
+                  <button id="refresh-boot-images" class="btn-text" type="button">Refresh</button>
                 </div>
               </div>
 
-            </div>
-          </details>
-        </section>
+              <div id="boot-source-status" class="status-message" role="status" aria-live="polite"></div>
 
-        <section class="panel-section" data-panel-tab="inventory" hidden>
-          <h3>Machine inventory</h3>
-          <p class="audit-note">Review the JSON from <code>rescue-inventory</code> on the target before importing it. Firmware identity may be incomplete or inaccurate.</p>
-          <form id="inventory-import-form">
-            <label class="boot-field" for="inventory-json">Reviewed DMI snapshot JSON
-              <textarea id="inventory-json" name="snapshot" class="text-input" maxlength="8192" required></textarea>
-            </label>
-            <button class="btn btn-secondary" type="submit">Import snapshot</button>
-          </form>
-          <p id="inventory-status" class="status-message" role="status" aria-live="polite"></p>
-          <ul id="inventory-machines" class="audit-list" aria-label="Recorded machines"></ul>
-        </section>
+              <div class="section-header-row">
+                <span class="section-subtitle">Boot catalog</span>
+              </div>
+              <ul id="boot-image-list" class="media-list boot-image-list" aria-live="polite">
+                <li class="media-item loading">Loading network boot catalog…</li>
+              </ul>
 
-        <section class="panel-section" data-panel-tab="monitoring" hidden>
-          <h3>BMC monitoring</h3>
-          <p id="bmc-health" class="status-message" role="status" aria-live="polite">Checking BMC…</p>
-          <h4>Sensors</h4>
-          <ul id="bmc-sensors" class="audit-list" aria-label="BMC sensors"></ul>
-          <h4>Recent events</h4>
-          <ul id="bmc-events" class="audit-list" aria-label="BMC events"></ul>
-        </section>
+              <div class="section-header-row">
+                <span class="section-subtitle">Add a boot source</span>
+              </div>
+              <div class="boot-source-list">
+                <details class="collapsible">
+                  <summary>Upload a disk image</summary>
+                  <form id="boot-upload-form" class="boot-source-form">
+                    <p>Upload an image from this computer into the network boot catalog.</p>
+                    <label class="boot-field" for="boot-upload-file">
+                      <span>Disk image file</span>
+                      <input id="boot-upload-file" name="file" type="file" accept=".iso,.img,.raw,.bin" required />
+                    </label>
+                    <label class="boot-field" for="boot-upload-name">
+                      <span>Catalog name <small>(optional)</small></span>
+                      <input id="boot-upload-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Use the file name" />
+                    </label>
+                    <button class="btn btn-primary" type="submit">Upload to catalog</button>
+                  </form>
+                </details>
 
-        <section class="panel-section" aria-labelledby="audit-heading" data-panel-tab="activity" hidden>
-          <div class="section-header-row">
-            <h3 id="audit-heading">Activity history</h3>
-            <button id="refresh-audit" class="btn-text" type="button">Refresh</button>
+                <details class="collapsible">
+                  <summary>Import from an HTTP(S) URL</summary>
+                  <form id="boot-url-form" class="boot-source-form">
+                    <p>Import a disk image available from an HTTP or HTTPS URL.</p>
+                    <label class="boot-field" for="boot-url">
+                      <span>Image URL</span>
+                      <input id="boot-url" name="url" class="text-input" type="url" inputmode="url" placeholder="https://example.com/disk.img" required />
+                    </label>
+                    <label class="boot-field" for="boot-url-name">
+                      <span>Catalog name <small>(optional)</small></span>
+                      <input id="boot-url-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Name this image" />
+                    </label>
+                    <button class="btn" type="submit">Import URL</button>
+                  </form>
+                </details>
+
+                <details class="collapsible">
+                  <summary>Register a LAN iSCSI target</summary>
+                  <form id="boot-iscsi-form" class="boot-source-form">
+                    <p>Register an iPXE iSCSI target URI for SAN boot, such as <code>iscsi:192.168.1.20::::iqn.2026-01.example:disk</code>.</p>
+                    <label class="boot-field" for="boot-iscsi-target">
+                      <span>iPXE iSCSI target URI</span>
+                      <input id="boot-iscsi-target" name="target" class="text-input" type="text" inputmode="url" placeholder="iscsi:host::::iqn.name:target" required />
+                    </label>
+                    <label class="boot-field" for="boot-iscsi-name">
+                      <span>Catalog name <small>(optional)</small></span>
+                      <input id="boot-iscsi-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Name this target" />
+                    </label>
+                    <button class="btn" type="submit">Add iSCSI target</button>
+                  </form>
+                </details>
+
+                <details class="collapsible">
+                  <summary>Chain an iPXE rescue script</summary>
+                  <form id="boot-ipxe-form" class="boot-source-form">
+                    <p>Chain a reviewed boot script served on the isolated boot network. The server does not verify that the script is reachable.</p>
+                    <label class="boot-field" for="boot-ipxe-url">
+                      <span>Script URL</span>
+                      <input id="boot-ipxe-url" name="url" class="text-input" type="url" placeholder="http://192.168.66.1/rescue/alpine/boot.ipxe" required />
+                    </label>
+                    <label class="boot-field" for="boot-ipxe-name">
+                      <span>Catalog name</span>
+                      <input id="boot-ipxe-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Alpine rescue" required />
+                    </label>
+                    <button class="btn" type="submit">Add boot script</button>
+                  </form>
+                </details>
+
+                <details class="collapsible">
+                  <summary>Register an image already on the Pi</summary>
+                  <form id="boot-local-form" class="boot-source-form">
+                    <p>Choose an unregistered file directly inside the configured network boot image directory.</p>
+                    <label class="boot-field" for="boot-local-filename">
+                      <span>Available files on the Pi</span>
+                      <select id="boot-local-filename" name="filename" class="select-input" required>
+                        <option value="">Loading files…</option>
+                      </select>
+                    </label>
+                    <label class="boot-field" for="boot-local-name">
+                      <span>Catalog name <small>(optional)</small></span>
+                      <input id="boot-local-name" name="name" class="text-input" type="text" maxlength="120" placeholder="Use the file name" />
+                    </label>
+                    <button class="btn" type="submit">Register local image</button>
+                  </form>
+                </details>
+              </div>
+            </section>
+
+            <section class="panel-section" data-panel-tab="boot" hidden>
+              <div class="section-title">
+                <h3>Rescue work storage</h3>
+                <span id="rescue-status" class="status-badge" data-tone="unknown">Checking…</span>
+              </div>
+              <dl id="rescue-checks" class="status-table"></dl>
+              <p class="note">These are preparation checks on the Pi. A target mount and persistence across a reboot still have to be confirmed on real hardware.</p>
+            </section>
+
+            <!-- ================= Media ================= -->
+            <section class="panel-section" data-panel-tab="media" hidden>
+              <div class="section-title">
+                <h3>Virtual media (USB)</h3>
+              </div>
+
+              <div class="upload-container">
+                <label for="fileInput" class="file-label">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                  </svg>
+                  <span>Choose ISO/IMG file</span>
+                  <input type="file" id="fileInput" accept=".iso,.img" />
+                </label>
+                <button id="upload-btn" class="btn btn-primary" type="button">Upload</button>
+              </div>
+              <div id="uploadStatus" class="status-message"></div>
+
+              <div class="section-header-row">
+                <span class="section-subtitle">Images on the Pi</span>
+                <button id="eject-btn" class="btn-text btn-danger-text" type="button">Eject</button>
+              </div>
+
+              <ul id="fileList" class="media-list">
+                <li class="media-item loading">
+                  <div class="spinner"></div>
+                  Loading images...
+                </li>
+              </ul>
+            </section>
+
+            <section class="panel-section" data-panel-tab="media" hidden>
+              <div class="section-title">
+                <h3>USB passthrough</h3>
+                <span id="drive-status" class="status-badge">Disconnected</span>
+              </div>
+
+              <div class="drive-control">
+                <select id="drive-select" class="select-input" aria-label="Network drive">
+                  <option value="">Select a network drive...</option>
+                </select>
+                <div class="button-row">
+                  <button id="mount-drive" class="btn" type="button">Mount</button>
+                  <button id="unmount-drive" class="btn" type="button">Unmount</button>
+                  <button id="refresh-drives" class="btn-text" type="button">Refresh</button>
+                </div>
+              </div>
+
+              <details class="collapsible">
+                <summary>Client setup instructions</summary>
+                <div class="collapsible-content">
+
+                  <div class="client-block">
+                    <div class="client-header">
+                      <span class="client-os">Windows</span>
+                      <a href="usb_client.exe" download class="btn btn-sm">Download</a>
+                    </div>
+                    <div class="code-block">
+                      <code id="client-cmd-win"></code>
+                      <button id="copy-cmd-win" class="copy-btn" type="button" title="Copy command" aria-label="Copy Windows command">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                          <rect x="9" y="9" width="13" height="13" rx="2"/>
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="client-block">
+                    <div class="client-header">
+                      <span class="client-os">Linux</span>
+                      <a href="usb_client" download class="btn btn-sm">Download</a>
+                    </div>
+                    <div class="code-block">
+                      <code id="client-cmd-linux"></code>
+                      <button id="copy-cmd-linux" class="copy-btn" type="button" title="Copy command" aria-label="Copy Linux command">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                          <rect x="9" y="9" width="13" height="13" rx="2"/>
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                </div>
+              </details>
+            </section>
+
+            <!-- ================= Inventory ================= -->
+            <section class="panel-section" data-panel-tab="inventory" hidden>
+              <div class="section-title">
+                <h3>Machine inventory</h3>
+              </div>
+              <p id="inventory-status" class="status-message" role="status" aria-live="polite"></p>
+              <ul id="inventory-machines" class="record-list" aria-label="Recorded machines"></ul>
+
+              <details class="collapsible">
+                <summary>Import a reviewed DMI snapshot</summary>
+                <form id="inventory-import-form" class="boot-source-form">
+                  <p>Run <code>rescue-inventory</code> on the target, review the JSON, then paste it here. Firmware identity may be incomplete or inaccurate.</p>
+                  <label class="boot-field" for="inventory-json">
+                    <span>Reviewed DMI snapshot JSON</span>
+                    <textarea id="inventory-json" name="snapshot" class="text-input code-input" maxlength="8192" required></textarea>
+                  </label>
+                  <button class="btn" type="submit">Import snapshot</button>
+                </form>
+              </details>
+            </section>
+
+            <!-- ================= BMC ================= -->
+            <section class="panel-section" data-panel-tab="monitoring" hidden>
+              <div class="section-title">
+                <h3>BMC monitoring</h3>
+                <span class="section-meta">Read-only</span>
+              </div>
+              <p id="bmc-health" class="status-message" role="status" aria-live="polite">Checking BMC…</p>
+              <div class="section-header-row">
+                <span class="section-subtitle">Sensors</span>
+              </div>
+              <ul id="bmc-sensors" class="sensor-list" aria-label="BMC sensors"></ul>
+              <div class="section-header-row">
+                <span class="section-subtitle">Recent events</span>
+              </div>
+              <ul id="bmc-events" class="record-list" aria-label="BMC events"></ul>
+            </section>
+
+            <!-- ================= Diagnose ================= -->
+            <section class="panel-section" data-panel-tab="diagnose" hidden>
+              <div class="section-title">
+                <h3>Memory findings</h3>
+              </div>
+              <p id="memory-finding-latest" class="note">Latest finding: loading…</p>
+
+              <details class="collapsible" id="edac-import">
+                <summary>Draft from a rescue-edac snapshot</summary>
+                <form id="edac-draft-form" class="boot-source-form">
+                  <p>Run <code>rescue-edac</code> on the target, review the JSON, then paste it here. The DIMM with the most serious counters is copied into the form below for you to check and record.</p>
+                  <label class="boot-field" for="edac-json">
+                    <span>Reviewed EDAC snapshot JSON</span>
+                    <textarea id="edac-json" name="snapshot" class="text-input code-input" maxlength="16384" required></textarea>
+                  </label>
+                  <button class="btn" type="submit">Draft finding</button>
+                </form>
+              </details>
+              <p id="edac-draft-status" class="status-message" role="status" aria-live="polite"></p>
+
+              <form id="memory-finding-form" class="stacked-form">
+                <div class="field-pair">
+                  <label class="boot-field" for="finding-machine">
+                    <span>Target ID</span>
+                    <input id="finding-machine" class="text-input" name="machine_id" maxlength="64" required placeholder="target-01" />
+                  </label>
+                  <label class="boot-field" for="finding-slot">
+                    <span>Slot label</span>
+                    <input id="finding-slot" class="text-input" name="slot_label" maxlength="64" required placeholder="A2 or unknown" />
+                  </label>
+                </div>
+                <label class="boot-field" for="finding-evidence">
+                  <span>Evidence and source</span>
+                  <textarea id="finding-evidence" class="text-input" name="evidence" maxlength="512" required placeholder="rescue-edac: mc0/dimm0 corrected=7; label CPU0_DIMM_A2"></textarea>
+                </label>
+                <label class="boot-field" for="finding-confidence">
+                  <span>Confidence (0 to 1)</span>
+                  <input id="finding-confidence" class="text-input" name="confidence" type="number" min="0" max="1" step="0.01" value="0.5" required />
+                </label>
+                <button class="btn btn-primary" type="submit">Record finding</button>
+              </form>
+              <p id="memory-finding-status" class="status-message" role="status" aria-live="polite"></p>
+              <p class="note">Recorded findings are supplied evidence. EDAC counters alone do not prove a DIMM is faulty.</p>
+
+              <div class="section-header-row">
+                <span class="section-subtitle">Recorded findings</span>
+              </div>
+              <ul id="memory-finding-history" class="record-list" aria-label="Recorded memory findings"></ul>
+            </section>
+
+            <section class="panel-section" data-panel-tab="diagnose" hidden>
+              <div class="section-title">
+                <h3>Maintenance report</h3>
+              </div>
+              <p class="note">Inventory, memory findings and recent actions as one JSON file. It records evidence; it does not certify hardware health.</p>
+              <a class="btn" href="/api/diagnostics/report" download="maintenance-report.json">Download maintenance report</a>
+            </section>
+
+            <!-- ================= Activity ================= -->
+            <section class="panel-section" aria-labelledby="audit-heading" data-panel-tab="activity" hidden>
+              <div class="section-title">
+                <h3 id="audit-heading">Activity history</h3>
+                <button id="refresh-audit" class="btn-text" type="button">Refresh</button>
+              </div>
+              <div id="audit-status" class="note" role="status" aria-live="polite"></div>
+              <ol id="audit-list" class="record-list" aria-label="Recent control actions"></ol>
+            </section>
+
           </div>
-          <p class="audit-note">Recent control actions on this Pi.</p>
-          <p id="video-health-status" class="audit-note" role="status" aria-live="polite">Video frame health: checking…</p>
-          <div class="finding-card">
-            <h4>Memory finding</h4>
-            <p class="audit-note">Record a reviewed observation. EDAC counters alone do not prove a DIMM is faulty.</p>
-            <form id="memory-finding-form">
-              <label class="boot-field" for="finding-machine">Target ID
-                <input id="finding-machine" class="text-input" name="machine_id" maxlength="64" required placeholder="target-01" />
-              </label>
-              <label class="boot-field" for="finding-slot">Slot label
-                <input id="finding-slot" class="text-input" name="slot_label" maxlength="64" required placeholder="A2 or unknown" />
-              </label>
-              <label class="boot-field" for="finding-evidence">Evidence and source
-                <textarea id="finding-evidence" class="text-input" name="evidence" maxlength="512" required placeholder="rescue-edac: mc0/dimm0 corrected=7; label CPU0_DIMM_A2"></textarea>
-              </label>
-              <label class="boot-field" for="finding-confidence">Confidence (0 to 1)
-                <input id="finding-confidence" class="text-input" name="confidence" type="number" min="0" max="1" step="0.01" value="0.5" required />
-              </label>
-              <button class="btn btn-secondary" type="submit">Record finding</button>
-            </form>
-            <p id="memory-finding-status" class="status-message" role="status" aria-live="polite"></p>
-            <p id="memory-finding-latest" class="audit-note">Latest finding: loading…</p>
-          </div>
-          <a class="btn btn-secondary" href="/api/diagnostics/report" download="maintenance-report.json">Download maintenance report</a>
-          <p class="audit-note">The report contains recorded findings and actions; it does not certify hardware health.</p>
-          <div id="audit-status" class="status-message" role="status" aria-live="polite"></div>
-          <ol id="audit-list" class="audit-list" aria-label="Recent control actions"></ol>
-        </section>
-
-      </div>
+        </aside>
+      </main>
     </div>
 
-    <!-- Click blocker when panel is open -->
+    <!-- Click blocker when the console is open as a drawer -->
     <div id="panel-overlay" class="panel-overlay"></div>
+
+    <!-- Shared confirmation dialog -->
+    <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+      <form method="dialog" id="confirm-form">
+        <h3 id="confirm-title">Confirm</h3>
+        <p id="confirm-body"></p>
+        <label id="confirm-text-field" class="boot-field" for="confirm-text" hidden>
+          <span id="confirm-text-label"></span>
+          <input id="confirm-text" class="text-input" type="text" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="button-row dialog-actions">
+          <button id="confirm-cancel" class="btn" type="button" value="cancel">Cancel</button>
+          <button id="confirm-accept" class="btn btn-primary" type="submit" value="accept">Confirm</button>
+        </div>
+      </form>
+    </dialog>
 
   </body>
 </html>

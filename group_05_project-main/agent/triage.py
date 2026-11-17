@@ -60,10 +60,11 @@ def recommend(observation):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("observation", type=Path)
+    parser.add_argument("observation", help="observation JSON file, or - to read standard input")
     args = parser.parse_args(argv)
     try:
-        result = recommend(json.loads(args.observation.read_text()))
+        text = sys.stdin.read() if args.observation == "-" else Path(args.observation).read_text()
+        result = recommend(json.loads(text))
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
     except (TriageError, ValueError, OSError) as error:

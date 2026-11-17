@@ -1,5 +1,7 @@
 # Read-only triage prototype
 
-`python3 agent/triage.py agent/example-observation.json` returns a hypothesis, its evidence and uncertainty, and one low-risk first test. The input is an explicitly supplied observation bundle. The example is a fixture, not a live target reading. The rules never execute a tool, actuate power, clear CMOS, or claim a diagnosis from a stale video frame or an unverified memory finding.
+`python3 agent/triage.py agent/example-observation.json` (or `-` to read an observation from standard input) returns a hypothesis, its evidence and uncertainty, and one low-risk first test. The input is an explicitly supplied observation bundle. The example is a fixture, not a live target reading. The rules never execute a tool, actuate power, clear CMOS, or claim a diagnosis from a stale video frame or an unverified memory finding.
 
 This is a foundation for the supervised agent workflow. Live observation collection, test execution through authenticated APIs, session state, human takeover, approval tokens for sensitive actions, and outcome verification remain to be integrated. Keep `AUTO_REMEDIATE_AFTER_TRIAGE=0` and `AUTO_DESTRUCTIVE=0` until those gates exist.
+
+`triage-cases.json` lists observations with the expected cause and first test. `tests/test_triage.py` and the console copy of the rules in `web/triage_rules.js` are both checked against it, so change the rules in both places and extend the cases together.

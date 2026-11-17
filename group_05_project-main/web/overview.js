@@ -1,0 +1,200 @@
+// Overview: one row per subsystem, built from the shared console status.
+// Every row states what was observed and where it came from; nothing here
+// infers hardware health beyond what the endpoints report.
+
+function overviewRows(state) {
+  const rows = [];
+  const power = state.observation?.power;
+  const powerState = power?.state;
+  rows.push({
+    id: "power", label: "Power", tab: "control",
+    tone: powerState === "on" ? "ok" : "unknown",
+    value: powerState === "on" ? "On" : powerState === "off" ? "Off" : "Unknown",
+    detail: !power ? "Power state unavailable"
+      : power.source === "none" || powerState === "unknown" ? "Power LED sense is not configured or unreadable"
+      : `Source: ${power.source}`,
+  });
+
+  const video = state.observation?.video_health;
+  const age = typeof video?.last_frame_age_s === "number" ? video.last_frame_age_s : null;
+  rows.push({
+    id: "video", label: "Video",
+    tone: !video ? "unknown" : video.ok ? "ok" : "warn",
+    value: !video ? "Unknown" : video.ok ? "Frames arriving" : age === null ? "No frame observed" : "Stale",
+    detail: !video ? "Video health unavailable"
+      : age === null ? "The capture pipeline has not written a frame"
+      : `Last frame ${age < 120 ? `${age.toFixed(1)} s` : `${Math.round(age / 60)} min`} ago`,
+  });
+
+  const netboot = state.netboot;
+  const current = netboot?.current;
+  const currentName = typeof current === "string" ? current
+    : current && typeof current === "object" ? (current.name || current.id || null) : null;
+  rows.push({
+    id: "netboot", label: "Next boot", tab: "boot",
+    tone: !netboot ? "unknown" : netboot.controlStatus === "failed" ? "fault" : netboot.enabled ? "ok" : "unknown",
+    value: !netboot ? "Unknown" : !netboot.enabled ? "Netboot disabled" : currentName || "No image selected",
+    detail: !netboot ? "Netboot status unavailable"
+      : netboot.controlStatus === "failed" ? `Last change failed: ${netboot.controlError || "see Boot"}`
+      : `${typeof netboot.imageCount === "number" ? netboot.imageCount : 0} catalog entr${netboot.imageCount === 1 ? "y" : "ies"}`,
+  });
+
+  const nfs = state.netdisk?.nfs;
+  const nfsStatus = nfs?.status;
+  rows.push({
+    id: "rescue", label: "Rescue", tab: "boot",
+    tone: nfsStatus === "ready_for_validation" ? "ok" : nfsStatus === "incomplete" ? "warn" : "unknown",
+    value: nfsStatus === "ready_for_validation" ? "Prepared, not yet validated"
+      : nfsStatus === "incomplete" ? "Partly prepared" : nfsStatus === "not_configured" ? "Not configured" : "Unknown",
+    detail: !nfs ? "Rescue storage status unavailable"
+      : `Bundle ${nfs.bundlePresent ? "present" : "missing"} · NFS export ${nfs.exportConfigured ? "configured" : "missing"}`,
+  });
+
+  if (state.capabilities?.bmc === true) {
+    const bmc = state.bmc;
+    const live = bmc?.reachable === true && bmc?.stale === false;
+    rows.push({
+      id: "bmc", label: "BMC", tab: "monitoring",
+      tone: bmc === undefined ? "unknown" : live ? "ok" : bmc?.reachable ? "warn" : "fault",
+      value: bmc === undefined ? "Checking…" : !bmc ? "Unavailable" : live ? "Reachable" : bmc.reachable ? "Stale" : "Unreachable",
+      detail: bmc === undefined ? "Waiting for the telemetry sidecar" : !bmc ? "The telemetry sidecar did not answer"
+        : `Observed ${typeof bmc.observed_at === "string" ? bmc.observed_at : "never"}` +
+          (typeof bmc.power?.state === "string" ? ` · reports power ${bmc.power.state}` : ""),
+    });
+  } else {
+    rows.push({ id: "bmc", label: "BMC", tone: "unknown", value: "Not verified",
+                detail: "Monitoring stays hidden until the BMC is verified on this target" });
+  }
+
+  const machines = Array.isArray(state.inventory?.machines) ? state.inventory.machines : [];
+  const machine = machines[machines.length - 1];
+  rows.push({
+    id: "inventory", label: "Inventory", tab: "inventory",
+    tone: machine ? "ok" : "unknown",
+    value: machine ? (machine.system?.product || machine.board?.name || machine.machine_id || "Recorded") : "None recorded",
+    detail: machine ? `Reviewed snapshot observed ${machine.observed_at || "at an unknown time"}`
+      : "Import a reviewed rescue-inventory snapshot",
+  });
+
+  const finding = state.observation?.memory_finding;
+  const confidence = typeof finding?.confidence === "number" ? finding.confidence : null;
+  rows.push({
+    id: "memory", label: "Memory", tab: "diagnose",
+    tone: !finding ? "unknown" : confidence !== null && confidence >= 0.7 ? "fault" : "warn",
+    value: !finding ? "No finding recorded"
+      : `${finding.slot_label || "Unknown slot"}${confidence === null ? "" : ` · confidence ${confidence.toFixed(2)}`}`,
+    detail: !finding ? "Recorded findings appear here"
+      : `Recorded ${finding.recorded_at || "at an unknown time"} by ${finding.recorded_by || "unknown"}`,
+  });
+
+  const audit = state.lastAudit;
+  rows.push({
+    id: "activity", label: "Last action", tab: "activity",
+    tone: "unknown",
+    value: audit && typeof audit.action === "string"
+      ? `${audit.action}${typeof audit.result === "string" && audit.result ? ` · ${audit.result}` : ""}`
+      : "None recorded",
+    detail: audit ? `${audit.user || "unknown"} · ${audit.ts || "time unavailable"}` : "Control actions are logged here",
+  });
+  return rows;
+}
+
+function overviewTriage(state) {
+  const observation = { ...(state.observation || {}) };
+  if (state.capabilities?.bmc === true && state.bmc) {
+    observation.bmc_health = { reachable: state.bmc.reachable === true, stale: state.bmc.stale !== false };
+  }
+  const causes = {
+    power_path: "Target appears to be powered off",
+    no_signal_capture: "No fresh video from the target",
+    dimm_ecc: "A recorded memory finding points at a DIMM",
+    unknown: "Nothing observed distinguishes a fault",
+  };
+  const result = triageRecommend(observation);
+  const hypothesis = result.hypotheses[0];
+  const test = result.next_test;
+  return {
+    cause: hypothesis.cause,
+    hypothesis: causes[hypothesis.cause] || hypothesis.cause,
+    test: test.method === "manual" ? `Run ${test.command} from the rescue console`
+      : `${test.method} ${test.path}`,
+    testId: test.id,
+    uncertainty: hypothesis.uncertainty,
+  };
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", () => {
+    const table = document.getElementById("overview-status");
+    const updated = document.getElementById("overview-updated");
+    const triageCard = document.getElementById("triage-card");
+    const rescueBadge = document.getElementById("rescue-status");
+    const rescueChecks = document.getElementById("rescue-checks");
+
+    function row(label, value, detail, tone, tab) {
+      const wrap = document.createElement("div");
+      wrap.className = "status-row";
+      wrap.dataset.tone = tone;
+      const term = document.createElement("dt");
+      term.textContent = label;
+      const data = document.createElement("dd");
+      const strong = document.createElement("strong");
+      strong.textContent = value;
+      data.appendChild(strong);
+      if (detail) {
+        const small = document.createElement("small");
+        small.textContent = detail;
+        data.appendChild(small);
+      }
+      wrap.append(term, data);
+      if (tab) {
+        wrap.dataset.tab = tab;
+        wrap.title = "Open this section";
+        wrap.addEventListener("click", () => {
+          const button = document.querySelector(`[data-tab-button="${tab}"]`);
+          if (button && !button.hidden) button.click();
+        });
+      }
+      return wrap;
+    }
+
+    document.addEventListener("console:status", (event) => {
+      const state = event.detail;
+      if (table) {
+        table.replaceChildren(...overviewRows(state).map((item) =>
+          row(item.label, item.value, item.detail, item.tone, item.tab)));
+      }
+      if (updated) updated.textContent = `Updated ${new Date(state.updatedAt).toLocaleTimeString()}`;
+
+      if (triageCard) {
+        try {
+          const triage = overviewTriage(state);
+          triageCard.dataset.cause = triage.cause;
+          document.getElementById("triage-hypothesis").textContent = triage.hypothesis;
+          document.getElementById("triage-test").textContent = `${triage.testId} → ${triage.test}`;
+          document.getElementById("triage-uncertainty").textContent = triage.uncertainty;
+        } catch (error) {
+          document.getElementById("triage-hypothesis").textContent = `Recommendation unavailable: ${error.message}`;
+          document.getElementById("triage-test").textContent = "";
+          document.getElementById("triage-uncertainty").textContent = "";
+        }
+      }
+
+      if (rescueBadge && rescueChecks) {
+        const nfs = state.netdisk?.nfs;
+        const status = nfs?.status;
+        rescueBadge.dataset.tone = status === "ready_for_validation" ? "ok" : status === "incomplete" ? "warn" : "unknown";
+        rescueBadge.textContent = status === "ready_for_validation" ? "Ready to validate"
+          : status === "incomplete" ? "Incomplete" : status === "not_configured" ? "Not configured" : "Unavailable";
+        const check = (label, done, pending) =>
+          row(label, done ? "Yes" : "No", done ? "" : pending, done ? "ok" : "unknown");
+        rescueChecks.replaceChildren(...(nfs ? [
+          check("Bundle", nfs.bundlePresent === true, "Deploy the Alpine rescue bundle to the Pi"),
+          check("NFS export", nfs.exportConfigured === true, "Run the NFS work-storage setup on the Pi"),
+          check("Target mount", nfs.targetMountVerified === true, "Not confirmed from a booted target"),
+          check("Persistence", nfs.persistenceVerified === true, "No marker verified after a reboot"),
+        ] : [row("Status", "Unavailable", "The server did not report rescue storage status", "unknown")]));
+      }
+    });
+  });
+}

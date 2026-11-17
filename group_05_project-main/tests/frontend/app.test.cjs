@@ -135,7 +135,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
     "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
     "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
-    "power-btn", "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
+    "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
     "drive-select", "drive-status", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
     "boot-upload-file",
   ];
@@ -379,29 +379,6 @@ test("WHEP errors expose failed connection state and schedule a retry", async ()
   assert.equal(h.document.statusIndicator.classList.contains("connected"), false);
   assert.equal(h.calls.filter((call) => call.url === "/whep/hdmi/whep").length, 1);
   assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [1000]);
-});
-
-test("power action confirms before requesting and always restores the control", async () => {
-  let releasePower;
-  const h = createHarness((url) => url === "/api/power"
-    ? new Promise((resolve) => { releasePower = resolve; })
-    : Promise.resolve(response({})));
-  await h.settle();
-  const power = h.byId("power-btn");
-  const clickPromise = power.fire("click");
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.equal(power.disabled, true);
-  assert.equal(requestCalls(h, "/api/power").length, 1);
-  releasePower(response({}));
-  await clickPromise;
-  assert.equal(power.disabled, false);
-  assert.equal(h.alerts.at(-1), "Power Button Triggered!");
-
-  h.context.confirm = () => false;
-  const before = requestCalls(h, "/api/power").length;
-  await power.fire("click");
-  assert.equal(requestCalls(h, "/api/power").length, before);
 });
 
 test("USB file controls upload, mount, eject, and delete with their expected payloads", async () => {

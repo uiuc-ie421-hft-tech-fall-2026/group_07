@@ -17,16 +17,18 @@ spec.loader.exec_module(evaluation)
 
 def run(scenario, start, end, first, mode="hardware"):
     return {"scenario_id": scenario, "mode": mode, "fault_injected_at": start,
-            "recovered_at": end, "expected_first_tests": ["read-edac", "read-sel"],
+            "recovered_at": end, "expected_first_tests": ["collect_edac", "read_bmc_events"],
             "agent_first_test": first, "evidence": ["audit/actions.jsonl:line-10"]}
 
 
 class EvaluationTest(unittest.TestCase):
     def test_two_hardware_faults_and_first_test_rate(self):
         report = evaluation.score({"runs": [
-            run("memory-fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "read-edac"),
-            run("boot-fault", "2026-11-15T13:00:00Z", "2026-11-15T13:02:00Z", "check-power"),
+            run("memory-fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "collect_edac"),
+            run("boot-fault", "2026-11-15T13:00:00Z", "2026-11-15T13:02:00Z", "check_power_state"),
         ]})
+        self.assertEqual(report["summary"]["hardware_median_time_to_recovery_s"], 195)
+        self.assertEqual(report["summary"]["unrecognized_test_ids"], [])
         self.assertEqual([item["time_to_recovery_s"] for item in report["runs"]], [270, 120])
         self.assertEqual(report["summary"]["agent_first_test_correct_rate"], 0.5)
         self.assertTrue(report["summary"]["minimum_hardware_runs_recorded"])
@@ -37,9 +39,19 @@ class EvaluationTest(unittest.TestCase):
                                                    "2026-11-15T12:00:10Z", None, "replay")]})
         self.assertFalse(report["summary"]["minimum_hardware_runs_recorded"])
         self.assertIsNone(report["summary"]["agent_first_test_correct_rate"])
+        self.assertIsNone(report["summary"]["hardware_median_time_to_recovery_s"])
+
+    def test_ids_outside_the_agent_catalog_are_reported_not_hidden(self):
+        record = run("typo", "2026-11-15T12:00:00Z", "2026-11-15T12:01:00Z", "read-edac")
+        record["expected_first_tests"] = ["collect_edac", "read-sel"]
+        report = evaluation.score({"runs": [record]})
+        self.assertEqual(report["summary"]["unrecognized_test_ids"], ["read-edac", "read-sel"])
+        self.assertFalse(report["runs"][0]["first_test_correct"])
+        example = json.loads((SCRIPT.parent / "example.json").read_text())
+        self.assertEqual(evaluation.score(example)["summary"]["unrecognized_test_ids"], [])
 
     def test_invalid_timestamps_duplicate_ids_and_missing_evidence(self):
-        base = run("fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "read-edac")
+        base = run("fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "collect_edac")
         with self.assertRaises(evaluation.EvaluationError):
             evaluation.score({"runs": [base, base]})
         base["recovered_at"] = "2026-11-15T11:59:59Z"

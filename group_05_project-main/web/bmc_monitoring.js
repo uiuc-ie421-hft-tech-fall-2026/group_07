@@ -19,7 +19,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
 
-  function renderList(list, entries, format, empty) {
+  function toneFor(value) {
+    const text = typeof value === "string" ? value.toLowerCase() : "";
+    if (text === "ok" || text === "enabled" || text === "normal") return "ok";
+    if (text.includes("crit") || text.includes("fail") || text.includes("fatal") || text === "error") return "fault";
+    if (text.includes("warn") || text.includes("degrad")) return "warn";
+    return "unknown";
+  }
+
+  function part(className, text) {
+    const node = document.createElement("span");
+    node.className = className;
+    node.textContent = text;
+    return node;
+  }
+
+  function renderList(list, entries, build, empty) {
     list.replaceChildren();
     if (!Array.isArray(entries) || entries.length === 0) {
       const item = document.createElement("li");
@@ -29,7 +44,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     for (const entry of entries) {
       const item = document.createElement("li");
-      item.textContent = format(entry);
+      build(item, entry);
       list.appendChild(item);
     }
   }
@@ -42,17 +57,25 @@ document.addEventListener("DOMContentLoaded", async () => {
       const freshness = health.stale ? "stale" : "current";
       const observed = typeof health.observed_at === "string" ? health.observed_at : "never";
       const power = typeof health.power?.state === "string" ? health.power.state : "unknown";
-      healthText.textContent = `BMC ${health.reachable ? "reachable" : "unavailable"} · ${freshness} · observed ${observed} · power ${power}`;
-      renderList(sensorsList, sensors.sensors, (sensor) => {
+      const firmware = typeof health.firmwareVersion === "string" ? ` · firmware ${health.firmwareVersion}` : "";
+      healthText.textContent = `BMC ${health.reachable ? "reachable" : "unavailable"} · ${freshness} · observed ${observed} · power ${power}${firmware}`;
+      healthText.dataset.tone = health.reachable && !health.stale ? "ok" : health.reachable ? "warn" : "fault";
+      renderList(sensorsList, sensors.sensors, (item, sensor) => {
         const name = sensor?.name || sensor?.id || "Unknown sensor";
-        const value = typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}` : "value unavailable";
-        return `${name}: ${value} · ${sensor?.status || "unknown"}`;
+        const value = typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
+        const state = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
+        item.dataset.tone = toneFor(state);
+        item.append(part("sensor-name", name), part("sensor-value", value), part("sensor-state", state));
       }, "No sensor readings available.");
-      renderList(eventsList, events.events, (event) =>
-        `${event?.ts || "Time unavailable"} · ${event?.severity || "unknown"} · ${event?.message || "No message"}`,
-      "No events available.");
+      renderList(eventsList, events.events, (item, event) => {
+        const severity = typeof event?.severity === "string" && event.severity ? event.severity : "unknown";
+        item.dataset.tone = toneFor(severity);
+        item.append(part("record-meta", `${event?.ts || "Time unavailable"} · ${severity}`),
+                    part("record-title", event?.message || "No message"));
+      }, "No events available.");
     } catch (error) {
       healthText.textContent = `BMC monitoring unavailable: ${error.message}`;
+      healthText.dataset.tone = "fault";
       sensorsList.replaceChildren();
       eventsList.replaceChildren();
     }

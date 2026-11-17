@@ -39,7 +39,7 @@ The [semester MVP cut line](plans/SEMESTER-MVP.md), [API catalog](plans/API-CATA
 | Existing browser KVM | Video/HID interface retained; hardware behavior remains to be checked. |
 | M3: PXE/iPXE catalog | Integrated in the authenticated server with a separate boot asset listener; real DHCP/BIOS/UEFI boot remains to be verified. |
 | M4: Alpine/NFS rescue | Builder and file serving are integrated; bundle deployment, target boot, and NFS reboot persistence remain unverified. |
-| M5: dashboard | Console, media, boot controls, session identity, sign out, and activity history are present; the planned dashboard shell and tabs remain. |
+| M5: dashboard | Management console with status bar, overview, power/reset/CMOS controls, boot, media, inventory, diagnostics and activity views ([guide](group_05_project-main/docs/CONSOLE.md)); needs a check against the Pi with live video. |
 | M6–M8 | BMC, agent workflows and fault evaluation remain separate work. |
 
 ## Build and test

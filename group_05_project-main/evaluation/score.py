@@ -2,6 +2,7 @@
 """Score recorded fault runs without manufacturing hardware evidence."""
 
 import argparse
+import importlib.util
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -11,6 +12,18 @@ import sys
 
 class EvaluationError(Exception):
     pass
+
+
+def known_test_ids():
+    """Test IDs the triage agent can emit, or None if its catalog cannot be read."""
+    source = Path(__file__).resolve().parents[1] / "agent" / "triage.py"
+    try:
+        spec = importlib.util.spec_from_file_location("kvm_triage_catalog", source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return sorted(module.TESTS)
+    except (OSError, AttributeError, ImportError, SyntaxError):
+        return None
 
 
 def timestamp(value, field):
@@ -53,7 +66,7 @@ def score_run(run):
             not isinstance(item, str) or not 1 <= len(item) <= 256 for item in evidence):
         raise EvaluationError("evidence must contain 1 to 32 nonempty references")
     return {"scenario_id": scenario, "mode": mode, "time_to_recovery_s": int(elapsed),
-            "agent_first_test": first,
+            "expected_first_tests": expected, "agent_first_test": first,
             "first_test_correct": first in expected if first is not None else None,
             "evidence": evidence}
 
@@ -67,7 +80,18 @@ def score(document):
         raise EvaluationError("scenario IDs must be unique")
     attempted = [run for run in runs if run["first_test_correct"] is not None]
     hardware = [run for run in runs if run["mode"] == "hardware"]
+    recovery = sorted(run["time_to_recovery_s"] for run in hardware)
+    middle = len(recovery) // 2
+    median = None if not recovery else (
+        recovery[middle] if len(recovery) % 2 else (recovery[middle - 1] + recovery[middle]) / 2)
+    # An expected or recorded ID the agent cannot emit usually means a typo or an
+    # older vocabulary; it would silently count as a wrong first test.
+    catalog = known_test_ids()
+    used = {test for run in runs for test in run["expected_first_tests"]}
+    used.update(run["agent_first_test"] for run in runs if run["agent_first_test"] is not None)
     return {"runs": runs, "summary": {
+        "hardware_median_time_to_recovery_s": median,
+        "unrecognized_test_ids": None if catalog is None else sorted(used - set(catalog)),
         "run_count": len(runs), "hardware_run_count": len(hardware),
         "minimum_hardware_runs_recorded": len(hardware) >= 2,
         "agent_first_tests_recorded_for_hardware": len(hardware) >= 2 and all(

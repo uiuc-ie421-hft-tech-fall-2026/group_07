@@ -25,5 +25,7 @@ document.addEventListener("DOMContentLoaded", () => {
       selectTab(visible[next].dataset.tabButton, true);
     });
   });
-  selectTab("control");
+  // Open on the first section the operator can see.
+  const first = buttons.find((button) => !button.hidden) || buttons[0];
+  selectTab(first.dataset.tabButton);
 });

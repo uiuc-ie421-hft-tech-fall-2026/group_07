@@ -1,0 +1,324 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
+
+const web = (name) => fs.readFileSync(path.join(__dirname, "../web", name), "utf8");
+
+// Load scripts into one context without a document so only their pure
+// functions are defined, the way the browser shares globals between them.
+function pure(...names) {
+  const context = vm.createContext({ Number, Array, Math, JSON });
+  for (const name of names) vm.runInContext(web(name), context);
+  return context;
+}
+
+test("console triage rules agree with the shared agent cases", () => {
+  const { triageRecommend } = pure("triage_rules.js");
+  const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, "../agent/triage-cases.json"), "utf8"));
+  assert.ok(cases.length >= 8);
+  for (const item of cases) {
+    const result = triageRecommend(item.observation);
+    assert.equal(result.hypotheses[0].cause, item.cause, item.name);
+    assert.equal(result.next_test.id, item.next_test, item.name);
+    assert.equal(result.automatic_actions.length, 0, item.name);
+    assert.equal(result.destructive_actions_enabled, false, item.name);
+    assert.equal(result.next_test.approval_required, false, item.name);
+  }
+  assert.throws(() => triageRecommend({ power: "off" }), /power must be an object/);
+  assert.throws(() => triageRecommend([]), /observation must be an object/);
+});
+
+test("EDAC snapshot drafts the worst DIMM and never overstates confidence", () => {
+  const { draftFindingsFromEdac } = pure("edac_finding.js");
+  const snapshot = { machine_id: "target-01", source: "linux_edac", observed_at: "2026-11-16T10:02:00Z",
+    status: "observed", controllers: [
+      { id: "mc0", corrected: 0, uncorrected: 0, dimms: [{ id: "dimm0", label: "A1", corrected: 0, uncorrected: 0 }] },
+      { id: "mc1", corrected: 40, uncorrected: 1, dimms: [
+        { id: "dimm5", label: null, corrected: 2, uncorrected: 0 },
+        { id: "dimm4", label: "P2-DIMME1", corrected: 37, uncorrected: 1 },
+        { id: "dimm6", label: "P2-DIMMF1", corrected: null, uncorrected: null },
+      ] },
+    ] };
+  const result = draftFindingsFromEdac(snapshot);
+  assert.deepEqual([...result.drafts.map((draft) => draft.locator)], ["mc1/dimm4", "mc1/dimm5"]);
+  assert.equal(result.drafts[0].slot_label, "P2-DIMME1");
+  assert.equal(result.drafts[0].confidence, 0.8);
+  assert.match(result.drafts[0].evidence, /^rescue-edac 2026-11-16T10:02:00Z: mc1\/dimm4 corrected=37 uncorrected=1; label P2-DIMME1$/);
+  assert.ok(result.drafts[0].evidence.length <= 512);
+  assert.equal(result.drafts[1].slot_label, "unknown");
+  assert.equal(result.drafts[1].confidence, 0.3);
+  assert.equal(result.unattributed, 1);
+  assert.match(result.summary, /Drafted mc1\/dimm4.*mc1\/dimm5.*1 further error/);
+  assert.ok(result.drafts.every((draft) => draft.confidence < 1));
+
+  const clean = draftFindingsFromEdac({ ...snapshot, controllers: [snapshot.controllers[0]] });
+  assert.equal(clean.drafts.length, 0);
+  assert.match(clean.summary, /No corrected or uncorrected errors/);
+  const unavailable = draftFindingsFromEdac({ machine_id: "target-01", source: "linux_edac",
+                                              status: "unavailable", controllers: [] });
+  assert.match(unavailable.summary, /says nothing about memory health/);
+
+  assert.throws(() => draftFindingsFromEdac({ source: "linux_dmi", machine_id: "target-01" }), /rescue-edac/);
+  assert.throws(() => draftFindingsFromEdac({ source: "linux_edac", machine_id: "Bad Id", controllers: [] }), /target ID/);
+  assert.throws(() => draftFindingsFromEdac({ source: "linux_edac", machine_id: "target-01" }), /controllers/);
+});
+
+test("EDAC draft form fills the finding form but records nothing itself", async () => {
+  const form = Object.assign(element("form"), { elements: { snapshot: { value: "" } } });
+  const target = Object.assign(element("form"), { elements: {
+    machine_id: element("input"), slot_label: element("input"),
+    evidence: element("textarea"), confidence: element("input") } });
+  const nodes = { "edac-draft-form": form, "edac-draft-status": element(), "memory-finding-form": target };
+  const document = documentDouble(nodes);
+  let fetched = 0;
+  vm.runInNewContext(web("edac_finding.js"), { document, JSON, Number, Array, Math, fetch: () => { fetched++; } });
+  await document.ready();
+
+  form.elements.snapshot.value = "{not json";
+  form.listeners.submit({ preventDefault() {} });
+  assert.match(nodes["edac-draft-status"].textContent, /Invalid snapshot/);
+  assert.equal(target.elements.machine_id.value, "");
+
+  form.elements.snapshot.value = JSON.stringify({ machine_id: "target-01", source: "linux_edac",
+    observed_at: "2026-11-16T10:02:00Z", status: "observed",
+    controllers: [{ id: "mc0", corrected: 3, uncorrected: 0,
+                    dimms: [{ id: "dimm2", label: "A2", corrected: 3, uncorrected: 0 }] }] });
+  form.listeners.submit({ preventDefault() {} });
+  assert.equal(target.elements.machine_id.value, "target-01");
+  assert.equal(target.elements.slot_label.value, "A2");
+  assert.equal(target.elements.confidence.value, "0.5");
+  assert.match(target.elements.evidence.value, /mc0\/dimm2 corrected=3/);
+  assert.equal(fetched, 0);
+});
+
+const healthy = {
+  observation: { power: { state: "on", source: "gpio_led" }, video_health: { ok: true, last_frame_age_s: 0.2 },
+                 memory_finding: null },
+  netboot: { enabled: true, controlStatus: "idle", imageCount: 2, current: { id: "a1", name: "Alpine rescue" } },
+  netdisk: { nfs: { bundlePresent: true, exportConfigured: true, status: "ready_for_validation" } },
+  capabilities: { bmc: true },
+  bmc: { reachable: true, stale: false, observed_at: "2026-11-16T10:00:00+00:00", power: { state: "on" } },
+  inventory: { machines: [{ machine_id: "target-01", observed_at: "2026-11-16T09:30:00Z",
+                            system: { product: "X10DRU-i+" } }] },
+  lastAudit: { action: "reset", result: "ok", user: "admin", ts: "2026-11-16T10:01:00Z" },
+};
+
+test("status pills and machine title reflect observed state without guessing", () => {
+  const { consolePills, consoleMachineTitle } = pure("console_status.js");
+  const byId = (state) => Object.fromEntries(consolePills(state).map((pill) => [pill.id, pill]));
+
+  let pills = byId(healthy);
+  assert.deepEqual([pills.power.value, pills.video.value, pills.netboot.value, pills.bmc.value],
+                   ["On", "Live", "Enabled", "Reachable"]);
+  assert.ok(Object.values(pills).every((pill) => pill.tone === "ok"));
+  assert.equal(consoleMachineTitle(healthy), "target-01 · X10DRU-i+");
+
+  pills = byId({ capabilities: { bmc: false } });
+  assert.deepEqual([pills.power.value, pills.video.value, pills.netboot.value], ["Unknown", "Unknown", "Unknown"]);
+  assert.equal(pills.bmc, undefined);
+  assert.equal(consoleMachineTitle({}), "Target not inventoried");
+
+  pills = byId({ ...healthy,
+    observation: { power: { state: "off" }, video_health: { ok: false, last_frame_age_s: null } },
+    netboot: { enabled: true, controlStatus: "failed" }, bmc: null });
+  assert.deepEqual([pills.power.tone, pills.video.value, pills.netboot.tone, pills.bmc.value],
+                   ["off", "No signal", "fault", "Unavailable"]);
+  assert.equal(byId({ ...healthy, bmc: undefined }).bmc.tone, "unknown");
+  assert.equal(byId({ ...healthy, bmc: { reachable: true, stale: true } }).bmc.tone, "warn");
+});
+
+test("overview rows describe each subsystem and feed BMC and memory into triage", () => {
+  const { overviewRows, overviewTriage } = pure("triage_rules.js", "overview.js");
+  const rows = (state) => Object.fromEntries(overviewRows(state).map((row) => [row.id, row]));
+
+  let view = rows(healthy);
+  assert.equal(view.power.value, "On");
+  assert.equal(view.netboot.value, "Alpine rescue");
+  assert.match(view.netboot.detail, /2 catalog entries/);
+  assert.equal(view.rescue.value, "Prepared, not yet validated");
+  assert.equal(view.bmc.tab, "monitoring");
+  assert.equal(view.inventory.value, "X10DRU-i+");
+  assert.equal(view.memory.value, "No finding recorded");
+  assert.match(view.activity.value, /reset · ok/);
+  assert.equal(overviewTriage(healthy).cause, "unknown");
+
+  const finding = { slot_label: "P2-DIMME1", confidence: 0.8, evidence: ["rescue-edac: uncorrected=1"],
+                    recorded_at: "2026-11-16T10:05:00Z", recorded_by: "admin" };
+  const faulted = { ...healthy, observation: { ...healthy.observation, memory_finding: finding } };
+  view = rows(faulted);
+  assert.equal(view.memory.tone, "fault");
+  assert.match(view.memory.value, /P2-DIMME1 · confidence 0\.80/);
+  assert.match(view.memory.detail, /admin/);
+  // A live BMC makes the event log the first test; without one it falls back to EDAC.
+  assert.equal(overviewTriage(faulted).testId, "read_bmc_events");
+  assert.equal(overviewTriage({ ...faulted, bmc: { reachable: true, stale: true } }).testId, "collect_edac");
+  assert.equal(overviewTriage({ ...faulted, capabilities: { bmc: false } }).testId, "collect_edac");
+  assert.match(overviewTriage({ ...faulted, capabilities: { bmc: false } }).test, /rescue-edac/);
+
+  view = rows({ capabilities: { bmc: false } });
+  assert.equal(view.bmc.value, "Not verified");
+  assert.equal(view.bmc.tab, undefined);
+  assert.equal(view.power.value, "Unknown");
+  assert.equal(view.rescue.value, "Unknown");
+  assert.equal(overviewTriage({ observation: { power: { state: "off" } } }).cause, "power_path");
+});
+
+test("power availability and API errors are explained to the operator", () => {
+  const context = pure("power_controls.js");
+  const { powerActionAvailability, describeApiError } = context;
+  assert.deepEqual({ ...powerActionAvailability("on") },
+                   { on: false, off: true, cycle: true, reset: true, pulse: true, cmos: false });
+  assert.deepEqual({ ...powerActionAvailability("off") },
+                   { on: true, off: false, cycle: true, reset: true, pulse: true, cmos: true });
+  assert.deepEqual({ ...powerActionAvailability("unknown") },
+                   { on: false, off: false, cycle: false, reset: true, pulse: true, cmos: false });
+  assert.match(describeApiError(409, { error: "power_led_on" }), /target is on/);
+  assert.match(describeApiError(503, { error: "not_configured", message: "RESET_PIN not set" }), /not configured/);
+  assert.equal(describeApiError(500, { error: "novel", message: "server text" }), "server text");
+  assert.equal(describeApiError(502, null), "Request failed (HTTP 502).");
+  assert.deepEqual([...vm.runInContext("Object.keys(POWER_ACTIONS).sort()", context)],
+                   ["cycle", "off", "on", "pulse", "reset"]);
+});
+
+// Drive the Control tab with doubles: a dialog that the test accepts or cancels.
+function powerHarness({ role = "admin", respond }) {
+  const dialog = Object.assign(element("dialog"), {
+    returnValue: "", open: false,
+    showModal() { this.open = true; },
+    close(value) { this.returnValue = value; this.open = false; this.listeners.close?.(); },
+  });
+  const buttons = ["on", "off", "cycle", "reset", "pulse"].map((name) =>
+    Object.assign(element("button"), { dataset: { powerAction: name } }));
+  const nodes = {
+    "confirm-dialog": dialog, "power-status": element(), "power-state": element(), "power-state-note": element(),
+    "cmos-clear-btn": element("button"), "confirm-accept": element("button"), "confirm-cancel": element("button"),
+    "confirm-text-field": element(), "confirm-text": element("input"), "confirm-title": element(),
+    "confirm-body": element(), "confirm-text-label": element(),
+  };
+  const document = documentDouble(nodes, { querySelectorAll: () => buttons });
+  const calls = [];
+  vm.runInNewContext(web("power_controls.js"), {
+    document, JSON, CustomEvent: CustomEventDouble, setTimeout: () => {}, Boolean,
+    location: { replace() {} },
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      const reply = respond(url, JSON.parse(options.body));
+      return { ok: reply.status < 400, status: reply.status, json: async () => reply.body };
+    },
+  });
+  const setPower = (state) => document.dispatchEvent(new CustomEventDouble("console:status", {
+    detail: { observation: { power: { state, source: "gpio_led" } }, me: { role } } }));
+  const button = (name) => buttons.find((item) => item.dataset.powerAction === name);
+  const accept = (typed) => {
+    if (typed !== undefined) { nodes["confirm-text"].value = typed; nodes["confirm-text"].listeners.input?.(); }
+    if (nodes["confirm-accept"].disabled) return false;
+    dialog.close("accept");
+    return true;
+  };
+  return { document, dialog, nodes, calls, setPower, button, accept };
+}
+
+test("power actions require confirmation and only offer what the state allows", async () => {
+  const h = powerHarness({ respond: () => ({ status: 200, body: { status: "ok" } }) });
+  await h.document.ready();
+  h.setPower("on");
+  assert.equal(h.button("on").disabled, true);
+  assert.equal(h.button("off").disabled, false);
+  assert.equal(h.nodes["power-state"].textContent, "On");
+
+  const cancelled = h.button("off").listeners.click();
+  await settle();
+  assert.equal(h.dialog.open, true);
+  assert.equal(h.dialog.dataset.danger, "true");
+  h.nodes["confirm-cancel"].listeners.click();
+  await cancelled;
+  assert.equal(h.calls.length, 0);
+
+  const pressed = h.button("off").listeners.click();
+  await settle();
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0][0], "/api/power");
+  assert.equal(h.calls[0][1].method, "POST");
+  assert.equal(h.calls[0][1].credentials, "same-origin");
+  assert.deepEqual(JSON.parse(h.calls[0][1].body), { action: "off" });
+  assert.equal(h.nodes["power-status"].dataset.tone, "ok");
+  assert.equal(h.button("off").disabled, false);
+  assert.ok(h.document.events.some((event) => event.type === "console:refresh"));
+
+  h.setPower("unknown");
+  assert.deepEqual(["on", "off", "cycle", "reset", "pulse"].map((name) => h.button(name).disabled),
+                   [true, true, true, false, false]);
+  assert.match(h.nodes["power-state-note"].textContent, /not configured or unreadable/);
+});
+
+test("a refused reset shows the server reason and restores the controls", async () => {
+  const h = powerHarness({ respond: () => ({ status: 503, body: { error: "not_configured", message: "RESET_PIN not set" } }) });
+  await h.document.ready();
+  h.setPower("on");
+  const pressed = h.button("reset").listeners.click();
+  await settle();
+  h.accept();
+  await pressed;
+  assert.equal(h.calls[0][0], "/api/reset");
+  assert.match(h.nodes["power-status"].textContent, /not configured/);
+  assert.equal(h.nodes["power-status"].dataset.tone, "fault");
+  assert.equal(h.button("reset").disabled, false);
+});
+
+test("CMOS clear needs an admin, the typed phrase and a one-time server token", async () => {
+  const respond = (url, body) => url === "/api/auth/confirm"
+    ? { status: 200, body: { confirm_token: "one-time", expires_in: 60 } }
+    : { status: body.confirm_token === "one-time" ? 200 : 403, body: { status: "ok" } };
+  const h = powerHarness({ respond });
+  await h.document.ready();
+  h.setPower("off");
+  const cmos = h.nodes["cmos-clear-btn"];
+  assert.equal(cmos.disabled, false);
+
+  const attempt = cmos.listeners.click();
+  await settle();
+  assert.equal(h.nodes["confirm-text-field"].hidden, false);
+  assert.equal(h.accept("clear cmos"), false, "wrong phrase keeps the confirm button disabled");
+  assert.equal(h.accept("CLEAR CMOS"), true);
+  await attempt;
+  assert.deepEqual(h.calls.map(([url]) => url), ["/api/auth/confirm", "/api/cmos-clear"]);
+  assert.deepEqual(JSON.parse(h.calls[0][1].body), { action: "cmos_clear" });
+  assert.deepEqual(JSON.parse(h.calls[1][1].body), { confirm_token: "one-time" });
+  assert.equal(h.nodes["power-status"].dataset.tone, "ok");
+
+  const viewer = powerHarness({ role: "operator", respond });
+  await viewer.document.ready();
+  viewer.setPower("off");
+  assert.equal(viewer.nodes["cmos-clear-btn"].disabled, true);
+});
+
+test("overview renders rows as text and opens the matching section", async () => {
+  const tabButton = Object.assign(element("button"), { clicked: 0, click() { this.clicked++; } });
+  const nodes = { "overview-status": element("dl"), "overview-updated": element(), "triage-card": element(),
+                  "triage-hypothesis": element(), "triage-test": element(), "triage-uncertainty": element(),
+                  "rescue-status": element(), "rescue-checks": element("dl") };
+  const document = documentDouble(nodes, { querySelector: () => tabButton });
+  const context = vm.createContext({ document, Number, Array, Math, JSON, Date });
+  vm.runInContext(web("triage_rules.js"), context);
+  vm.runInContext(web("overview.js"), context);
+  await document.ready();
+  const state = { ...healthy, updatedAt: 0,
+    inventory: { machines: [{ machine_id: "target-01", system: { product: "<img src=x>" } }] } };
+  document.dispatchEvent(new CustomEventDouble("console:status", { detail: state }));
+  const table = nodes["overview-status"];
+  assert.equal(table.children.length, 8);
+  assert.match(text(table), /<img src=x>/);
+  const power = table.children[0];
+  assert.equal(power.dataset.tab, "control");
+  power.listeners.click();
+  assert.equal(tabButton.clicked, 1);
+  assert.match(nodes["triage-test"].textContent, /check_power_state/);
+  assert.equal(nodes["rescue-status"].textContent, "Ready to validate");
+  assert.equal(nodes["rescue-checks"].children.length, 4);
+  assert.match(text(nodes["rescue-checks"]), /Not confirmed from a booted target/);
+});

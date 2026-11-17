@@ -50,6 +50,7 @@ curl -s -b $CK -H 'Content-Type: application/json' \
 
 ## Deferred
 
-- Feature 13 Control-tab UI (power menu / CMOS modal)
 - BMC `via=bmc` path (Feature 2)
 - Full hardware photos in `docs/hardware/`
+
+The Control tab in the console drives these APIs with a confirmation dialog for every action and a typed confirmation for CMOS clear; see `docs/CONSOLE.md`.

@@ -64,6 +64,9 @@ $(BUILD_DIR)/%.o: %.c
 # Its shorter timeout keeps failure-path tests fast; production stays at 30s.
 PYTHON ?= python3
 STRESS_MIB ?= 0
+# Server-backed Python tests default to build/kvm-web-test; point them at the
+# binary this invocation built so a custom BUILD_DIR works for every target.
+export KVM_TEST_BINARY ?= $(abspath $(BUILD_DIR)/kvm-web-test)
 UPLOAD_TEST_BIN := $(BUILD_DIR)/tests/upload-server
 UPLOAD_LIMIT_TEST_BIN := $(BUILD_DIR)/tests/upload-server-small-limit
 
@@ -108,7 +111,7 @@ $(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
 	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=system,--wrap=ioctl,--wrap=usleep
 
 test-netboot: $(BUILD_DIR)/kvm-web-test
-	KVM_TEST_BINARY=$(abspath $(BUILD_DIR)/kvm-web-test) PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
 
 test-rescue:
 	$(PYTHON) -m unittest discover -s images/alpine-rescue/tests -v
@@ -154,7 +157,7 @@ test-jtag-probe:
 
 NODE ?= node
 test-frontend:
-	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/inventory_ui.test.cjs
+	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/inventory_ui.test.cjs tests/console_ui.test.cjs
 
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done

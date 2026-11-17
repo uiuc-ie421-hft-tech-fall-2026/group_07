@@ -19,7 +19,7 @@ or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
 | `make test-netboot` | Netboot catalog, iPXE script entries, DHCP setup, and the isolated boot asset listener. |
 | `make test-rescue` | Alpine bundle builder and NFS work-storage helper with synthetic assets and mounts. |
 | `make test-bmc` | Read-only Redfish capability discovery with synthetic BMC resources and link validation. |
-| `make test-frontend` | Real app.js with browser doubles: WHEP/HID, media, boot catalog and controls. |
+| `make test-frontend` | Real app.js with browser doubles: WHEP/HID, media, boot catalog and controls. Console views with DOM doubles: status pills, overview, triage parity with the agent, power/reset/CMOS confirmation, EDAC drafting, inventory, memory findings, BMC. |
 | `make test-scripts` | Bash syntax validation for installation and device scripts. |
 
 The API fixture starts `build/kvm-web-test`, which links the production server

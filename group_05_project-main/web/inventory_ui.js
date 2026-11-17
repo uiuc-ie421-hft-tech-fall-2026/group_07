@@ -14,7 +14,31 @@ document.addEventListener("DOMContentLoaded", () => {
       for (const machine of machines) {
         const item = document.createElement("li");
         const product = machine?.system?.product || machine?.board?.name || "Unknown model";
-        item.textContent = `${machine?.machine_id || "Unknown target"} · ${product} · observed ${machine?.observed_at || "time unavailable"}`;
+        const heading = document.createElement("span");
+        heading.className = "record-title";
+        heading.textContent = `${machine?.machine_id || "Unknown target"} · ${product}`;
+        const meta = document.createElement("span");
+        meta.className = "record-meta";
+        meta.textContent = `observed ${machine?.observed_at || "time unavailable"}` +
+          (machine?.recorded_by ? ` · imported by ${machine.recorded_by}` : "") +
+          (machine?.status && machine.status !== "observed" ? ` · ${machine.status}` : "");
+        const fields = document.createElement("dl");
+        fields.className = "record-fields";
+        const rows = [
+          ["Vendor", machine?.system?.vendor], ["Serial", machine?.system?.serial],
+          ["UUID", machine?.system?.uuid],
+          ["Board", [machine?.board?.vendor, machine?.board?.name].filter(Boolean).join(" ")],
+          ["Board serial", machine?.board?.serial], ["BIOS", machine?.bios?.version],
+        ];
+        for (const [label, value] of rows) {
+          if (typeof value !== "string" || !value) continue;
+          const term = document.createElement("dt");
+          term.textContent = label;
+          const data = document.createElement("dd");
+          data.textContent = value;
+          fields.append(term, data);
+        }
+        item.append(heading, meta, fields);
         list.appendChild(item);
       }
       if (!machines.length) {
@@ -54,6 +78,7 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "Inventory snapshot recorded. Confirm identity against the physical machine.";
       form.reset();
       await loadInventory();
+      document.dispatchEvent(new CustomEvent("console:refresh"));
     } catch (error) {
       status.textContent = `Could not import inventory: ${error.message}`;
     } finally {

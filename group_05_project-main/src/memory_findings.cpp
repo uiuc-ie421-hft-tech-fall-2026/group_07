@@ -92,6 +92,11 @@ std::vector<std::string> read_records() {
 }
 }  // namespace
 
+std::string memory_findings_latest_json() {
+    auto records = read_records();
+    return records.empty() ? "null" : records.back();
+}
+
 bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                                  const std::string &user) {
     std::string uri(hm->uri.buf, hm->uri.len);

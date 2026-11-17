@@ -40,6 +40,27 @@ class TriageTest(unittest.TestCase):
             self.assertEqual(result["next_test"]["id"], "check_power_state")
             self.assertNotIn("cmos", json.dumps(result))
 
+    def test_shared_cases_match_the_console_rules(self):
+        # web/triage_rules.js is checked against the same file by the frontend tests.
+        cases = json.loads((SCRIPT.parent / "triage-cases.json").read_text())["cases"]
+        self.assertGreaterEqual(len(cases), 8)
+        for case in cases:
+            with self.subTest(case["name"]):
+                result = triage.recommend(case["observation"])
+                self.assertEqual(result["hypotheses"][0]["cause"], case["cause"])
+                self.assertEqual(result["next_test"]["id"], case["next_test"])
+                self.assertEqual(result["automatic_actions"], [])
+                self.assertFalse(result["destructive_actions_enabled"])
+
+    def test_cli_reads_a_piped_observation(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), "-"], text=True, capture_output=True, timeout=5,
+                                input=json.dumps({"power": {"state": "off", "source": "gpio_led"}}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["hypotheses"][0]["cause"], "power_path")
+        result = subprocess.run([sys.executable, str(SCRIPT), "-"], text=True, capture_output=True, timeout=5,
+                                input="not json")
+        self.assertEqual(result.returncode, 1)
+
     def test_fixture_cli_and_malformed_input(self):
         fixture = SCRIPT.parent / "example-observation.json"
         result = subprocess.run([sys.executable, str(SCRIPT), str(fixture)],

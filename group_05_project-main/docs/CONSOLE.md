@@ -1,0 +1,47 @@
+# Management console
+
+`web/index.html` is the operator console. It follows the layout in `plans/13-frontend-gui/`: a top bar with live status, the video stage on the left, and the console beside it. Below 1100 px the console becomes a drawer opened from the top-bar button. It is plain HTML, CSS and JavaScript served by kvm-web; there is no build step and no third-party dependency.
+
+## Layout
+
+| Area | Contents |
+|---|---|
+| Top bar | Target identity from the latest reviewed inventory, status pills (power, video, netboot, and BMC when verified), signed-in user, sign out, console toggle. |
+| Stage | WHEP video, HID capture overlay, connection state, frame heartbeat, KVM address. |
+| Overview | One row per subsystem with what was observed and its source, plus the suggested first test. Rows open the matching section. |
+| Control | Power on, shut down, power cycle, reset, state-independent button press, CMOS clear, input settings. |
+| Boot | Netboot state and toggle, boot catalog, the five ways to add a boot source, rescue work-storage preparation checks. |
+| Media | USB virtual media and USB passthrough. |
+| Inventory | Reviewed DMI snapshots with their identity fields; import form. |
+| BMC | Cached sensors and events. Hidden until `KVM_BMC_VERIFIED=1`. |
+| Diagnose | Memory findings (EDAC draft, record form, history) and the maintenance report download. |
+| Activity | Audit history. |
+
+## Scripts
+
+| File | Role |
+|---|---|
+| `console_status.js` | The one status poller. Reads `/api/agent/observation` every 3 s and `/api/netboot`, `/api/netdisk/status`, `/api/inventory`, `/api/audit?limit=1` and (when verified) `/api/bmc/health` every 15 s, then publishes a `console:status` event. Other views request an immediate refresh with a `console:refresh` event. |
+| `overview.js` | Renders the Overview rows, the triage card and the rescue storage checks from `console:status`. |
+| `triage_rules.js` | The console copy of `agent/triage.py`. Both are tested against `agent/triage-cases.json`. |
+| `power_controls.js` | Control tab actions and the shared confirmation dialog. |
+| `edac_finding.js` | Turns a pasted `rescue-edac` snapshot into a draft memory finding. |
+| `memory_findings_ui.js`, `inventory_ui.js`, `bmc_monitoring.js`, `audit.js`, `video_health.js`, `panel_tabs.js` | One view each. |
+| `app.js` | Video, HID capture, USB media and the boot catalog (the original KVM client). |
+
+## Power and CMOS
+
+Every action opens a confirmation dialog before any request is sent. Power on, shut down and cycle are enabled only for the power state that makes sense, and all three are disabled while the power LED sense line is unknown; "Press power button" and reset stay available. Server refusals such as `already_on`, `state_unknown` or `not_configured` are shown in plain language.
+
+CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, the console requests a one-time token from `POST /api/auth/confirm`, and sends it to `POST /api/cmos-clear`. The server remains the authority: it checks the role, the token and that the power LED reads off.
+
+## What the console does not claim
+
+- Status rows report what an endpoint returned. Unknown stays unknown; a missing power LED line is not shown as "off".
+- The suggested first test is a deterministic rule result. Nothing is run automatically.
+- Rescue storage rows are preparation checks on the Pi. Target mount and persistence are never shown as verified by the console.
+- A memory finding is recorded evidence. An EDAC draft is capped below certainty and is only recorded when the operator submits the form.
+
+## Testing
+
+`make test-frontend` runs every view against DOM doubles (`tests/dom_double.cjs`), including the confirmation and CMOS flows in `tests/console_ui.test.cjs`. These do not replace a look in a real browser at 1280 px and at phone width after layout changes.
