@@ -176,17 +176,34 @@ test("power availability and API errors are explained to the operator", () => {
   const context = pure("power_controls.js");
   const { powerActionAvailability, describeApiError } = context;
   assert.deepEqual({ ...powerActionAvailability("on") },
-                   { on: false, off: true, cycle: true, reset: true, pulse: true, cmos: false });
+                   { on: false, off: true, force_off: false, cycle: true, reset: true, pulse: true, cmos: false });
   assert.deepEqual({ ...powerActionAvailability("off") },
-                   { on: true, off: false, cycle: true, reset: true, pulse: true, cmos: true });
+                   { on: true, off: false, force_off: false, cycle: true, reset: true, pulse: true, cmos: true });
   assert.deepEqual({ ...powerActionAvailability("unknown") },
-                   { on: false, off: false, cycle: false, reset: true, pulse: true, cmos: false });
+                   { on: false, off: false, force_off: false, cycle: false, reset: true, pulse: true, cmos: false });
+  // Through the BMC nothing is offered that would act on an off or unknown machine.
+  assert.deepEqual({ ...powerActionAvailability("on", true) },
+                   { on: false, off: true, force_off: true, cycle: true, reset: true, pulse: true, cmos: false });
+  assert.deepEqual({ ...powerActionAvailability("off", true) },
+                   { on: true, off: false, force_off: false, cycle: false, reset: false, pulse: true, cmos: true });
+  const { powerViaBmc, powerRequest } = context;
+  const live = { capabilities: { bmc: true }, bmc: { reachable: true, stale: false, powerControl: true } };
+  assert.equal(powerViaBmc(live), true);
+  assert.equal(powerViaBmc({ ...live, bmc: { ...live.bmc, powerControl: false } }), false);
+  assert.equal(powerViaBmc({ ...live, bmc: { ...live.bmc, stale: true } }), false);
+  assert.equal(powerViaBmc({ ...live, capabilities: { bmc: false } }), false);
+  assert.equal(powerViaBmc({}), false);
+  assert.deepEqual({ ...powerRequest("reset", true).body }, { action: "reset", via: "bmc" });
+  assert.equal(powerRequest("reset", false).path, "/api/reset");
+  assert.deepEqual({ ...powerRequest("pulse", true).body }, { action: "pulse" });
+  assert.equal(powerRequest("force_off", false), null);
+  assert.match(describeApiError(503, { error: "bmc_power_disabled" }), /switched off/);
   assert.match(describeApiError(409, { error: "power_led_on" }), /target is on/);
   assert.match(describeApiError(503, { error: "not_configured", message: "RESET_PIN not set" }), /not configured/);
   assert.equal(describeApiError(500, { error: "novel", message: "server text" }), "server text");
   assert.equal(describeApiError(502, null), "Request failed (HTTP 502).");
   assert.deepEqual([...vm.runInContext("Object.keys(POWER_ACTIONS).sort()", context)],
-                   ["cycle", "off", "on", "pulse", "reset"]);
+                   ["cycle", "force_off", "off", "on", "pulse", "reset"]);
 });
 
 // Drive the Control tab with doubles: a dialog that the test accepts or cancels.
@@ -196,7 +213,7 @@ function powerHarness({ role = "admin", respond }) {
     showModal() { this.open = true; },
     close(value) { this.returnValue = value; this.open = false; this.listeners.close?.(); },
   });
-  const buttons = ["on", "off", "cycle", "reset", "pulse"].map((name) =>
+  const buttons = ["on", "off", "cycle", "reset", "pulse", "force_off"].map((name) =>
     Object.assign(element("button"), { dataset: { powerAction: name } }));
   const nodes = {
     "confirm-dialog": dialog, "power-status": element(), "power-state": element(), "power-state-note": element(),
@@ -215,8 +232,8 @@ function powerHarness({ role = "admin", respond }) {
       return { ok: reply.status < 400, status: reply.status, json: async () => reply.body };
     },
   });
-  const setPower = (state) => document.dispatchEvent(new CustomEventDouble("console:status", {
-    detail: { observation: { power: { state, source: "gpio_led" } }, me: { role } } }));
+  const setPower = (state, extra = {}) => document.dispatchEvent(new CustomEventDouble("console:status", {
+    detail: { observation: { power: { state, source: "gpio_led" } }, me: { role }, ...extra } }));
   const button = (name) => buttons.find((item) => item.dataset.powerAction === name);
   const accept = (typed) => {
     if (typed !== undefined) { nodes["confirm-text"].value = typed; nodes["confirm-text"].listeners.input?.(); }
@@ -260,6 +277,43 @@ test("power actions require confirmation and only offer what the state allows", 
   assert.deepEqual(["on", "off", "cycle", "reset", "pulse"].map((name) => h.button(name).disabled),
                    [true, true, true, false, false]);
   assert.match(h.nodes["power-state-note"].textContent, /not configured or unreadable/);
+});
+
+test("with BMC power control, actions go through the BMC and follow its power state", async () => {
+  const h = powerHarness({ respond: () => ({ status: 200, body: { status: "ok" } }) });
+  await h.document.ready();
+  h.setPower("unknown");
+  assert.equal(h.button("force_off").hidden, true);
+
+  // The LED sense line is unknown, but the BMC says the target is on.
+  h.setPower("unknown", { capabilities: { bmc: true },
+                          bmc: { reachable: true, stale: false, powerControl: true, power: { state: "on" } } });
+  assert.equal(h.button("force_off").hidden, false);
+  assert.deepEqual(["on", "off", "cycle", "reset", "force_off"].map((name) => h.button(name).disabled),
+                   [true, false, false, false, false]);
+  assert.match(h.nodes["power-state-note"].textContent, /through the BMC.*is on/);
+  assert.equal(h.nodes["power-state"].textContent, "On");
+
+  for (const name of ["reset", "force_off", "pulse"]) {
+    const pressed = h.button(name).listeners.click();
+    await settle();
+    h.accept();
+    await pressed;
+  }
+  assert.deepEqual(h.calls.map(([url, options]) => [url, JSON.parse(options.body)]), [
+    ["/api/power", { action: "reset", via: "bmc" }],
+    ["/api/power", { action: "force_off", via: "bmc" }],
+    ["/api/power", { action: "pulse" }],            // the raw button press stays on the pins
+  ]);
+
+  // If the BMC stops answering, the controls fall back to the pins.
+  h.setPower("on", { capabilities: { bmc: true }, bmc: { reachable: false, stale: true, powerControl: true } });
+  assert.equal(h.button("force_off").hidden, true);
+  const pressed = h.button("reset").listeners.click();
+  await settle();
+  h.accept();
+  await pressed;
+  assert.equal(h.calls.at(-1)[0], "/api/reset");
 });
 
 test("a refused reset shows the server reason and restores the controls", async () => {

@@ -157,6 +157,7 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | GET | `/api/bmc/health` | Loopback sidecar cache via authenticated kvm-web proxy; includes `configured`, `reachable`, `stale`, `observed_at`, power and firmware. |
 | GET | `/api/bmc/sensors` | `{reachable,stale,observed_at,sensors[]}`; values may be null. |
 | GET | `/api/bmc/events` | `{reachable,stale,observed_at,events[]}`; optional `?since=YYYY-MM-DDTHH:MM:SSZ`. |
+| GET | `/api/bmc/history` | `{reachable,stale,observed_at,interval_s,times[],series[{id,name,unit,values[]}]}`; numeric sensor readings for the last hour. (**exists**) |
 | POST | `/api/bmc/dump` | zip |
 | GET/POST | `/api/bmc/thermal-policy` | admin for non-`max` under load policies |
 | GET | `/api/inventory` | `{machines:[...]}` latest reviewed DMI snapshot per machine. |
@@ -173,7 +174,8 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 |---|---|---|
 | POST | `/api/diagnostics/memory` | MemoryFinding |
 | GET | `/api/diagnostics/memory/latest` | |
-| GET | `/api/diagnostics/memory/history` | |
+| GET | `/api/diagnostics/memory/history` | Findings carry `resolved:{note,resolved_at,resolved_by}` once closed. |
+| POST | `/api/diagnostics/memory/resolve` | `{machine_id,slot_label,note}` closes the open finding for that slot; 404 if none. (**exists**) |
 | GET | `/api/diagnostics/report` | Downloadable JSON snapshot of reviewed inventory, the last 100 memory findings and audit events; `verification:recorded-evidence-only`, no hardware-health claim. |
 
 ---

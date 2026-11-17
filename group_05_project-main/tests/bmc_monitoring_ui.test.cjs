@@ -7,11 +7,11 @@ const { element, text, documentDouble, settle } = require("./dom_double.cjs");
 
 const script = fs.readFileSync(path.join(__dirname, "../web/bmc_monitoring.js"), "utf8");
 
-async function harness(enabled, overrides = {}) {
+async function harness(enabled, overrides = {}, documentExtra = {}) {
   const tab = { hidden: true };
   const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"), "bmc-events": element("ul") };
   const calls = [];
-  const document = documentDouble(nodes, { querySelector: () => tab });
+  const document = documentDouble(nodes, { querySelector: () => tab, ...documentExtra });
   const values = {
     "/api/capabilities": { bmc: enabled },
     "/api/bmc/health": { reachable: true, stale: false, observed_at: "2026-11-15T12:00:00Z", power: { state: "on" } },
@@ -55,6 +55,35 @@ test("BMC view renders cached readings and events as text", async () => {
   assert.match(text(h.events.children[0]), /<img src=x>/);
   assert.equal(h.events.children[0].dataset.tone, "warn");
   assert.ok(h.calls.every(([, options]) => options.credentials === "same-origin"));
+});
+
+test("sensor trends draw from history, skip gaps and tolerate missing history", async () => {
+  const context = vm.createContext({ Number, Math, Array });
+  vm.runInContext(script, context);
+  const { sparklinePoints, trendSummary } = context;
+  assert.equal(sparklinePoints([10, 20, 30], 72, 18), "0.0,17.0 36.0,9.0 72.0,1.0");
+  assert.equal(sparklinePoints([5, null, 5], 72, 18), "0.0,9.0 72.0,9.0");   // flat: through the middle
+  assert.equal(sparklinePoints([7], 72, 18), "");
+  assert.equal(sparklinePoints([null, 3, null], 72, 18), "");
+  assert.equal(sparklinePoints(undefined, 72, 18), "");
+  assert.equal(trendSummary({ unit: "C", values: [41, null, 78, 60] }, 30), "41–78 C over 2 min");
+  assert.equal(trendSummary({ values: [1] }, 30), "");
+
+  // With history the row gains an SVG trend; without it the row still renders.
+  const svgNodes = [];
+  const history = { interval_s: 30, times: [1, 2, 3],
+                    series: [{ id: "inlet", name: "Inlet", unit: "C", values: [22, 23, 24.1] }] };
+  const h = await harness(true, {
+    "/api/bmc/sensors": { sensors: [{ id: "inlet", name: "Inlet", value: 24.1, unit: "C", status: "ok" },
+                                    { id: "fan1", name: "FAN1", value: 4200, unit: "RPM", status: "ok" }] },
+    "/api/bmc/history": history,
+  }, { createElementNS: (_namespace, tag) => { const node = element(tag); svgNodes.push(node); return node; } });
+  const inlet = h.sensors.children[0];
+  assert.equal(inlet.children[1].tag, "svg");
+  assert.equal(inlet.children[1].attributes["aria-label"], "22–24.1 C over 1 min");
+  assert.equal(svgNodes.find((node) => node.tag === "polyline").attributes.points, "0.0,17.0 36.0,9.4 72.0,1.0");
+  assert.equal(h.sensors.children[1].children[1].tag, "span");   // no history for this sensor
+  assert.match(text(h.sensors.children[1]), /FAN1.*4200 RPM/);
 });
 
 test("BMC view reports an unreachable sidecar instead of stale rows", async () => {

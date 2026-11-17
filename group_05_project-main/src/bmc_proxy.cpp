@@ -1,4 +1,5 @@
 #include "bmc_proxy.hpp"
+#include "audit.hpp"
 
 #include <cctype>
 #include <cstdio>
@@ -12,7 +13,44 @@ struct Request {
     uint64_t started_ms;
     bool answered = false;
     std::string path;
+    std::string body;         // non-empty for the power action POST
+    std::string audit_user;
+    std::string audit_action;
+    uint64_t timeout_ms = 1500;
 };
+
+mg_connection *browser_for(mg_mgr *mgr, unsigned long id);
+
+unsigned sidecar_port() {
+    unsigned port = 8002;
+    const char *lab = std::getenv("KVM_AUTH_DISABLED");
+    const char *override = std::getenv("KVM_BMC_TEST_PORT");
+    if (lab && std::strcmp(lab, "1") == 0 && override && *override) {
+        char *end = nullptr;
+        unsigned long parsed = std::strtoul(override, &end, 10);
+        if (end && *end == 0 && parsed >= 1 && parsed <= 65535) port = static_cast<unsigned>(parsed);
+    }
+    return port;
+}
+
+void power_result(mg_connection *upstream, Request *request, int status) {
+    if (request->answered) return;
+    request->answered = true;
+    const bool ok = status == 200;
+    audit_log(request->audit_user, "power", request->audit_action, "bmc", ok ? "ok" : "error");
+    mg_connection *browser = browser_for(upstream->mgr, request->browser_id);
+    if (!browser) return;
+    if (ok) {
+        mg_http_reply(browser, 200, "Content-Type: application/json\r\n",
+                      "{\"status\":\"ok\",\"action\":\"%s\",\"via\":\"bmc\"}\n", request->audit_action.c_str());
+    } else if (status == 403) {
+        mg_http_reply(browser, 503, "Content-Type: application/json\r\n",
+                      "{\"error\":\"bmc_power_disabled\",\"message\":\"BMC power actions are not enabled\"}\n");
+    } else {
+        mg_http_reply(browser, 502, "Content-Type: application/json\r\n",
+                      "{\"error\":\"bmc_power_failed\",\"message\":\"the BMC did not accept the power action\"}\n");
+    }
+}
 
 mg_connection *browser_for(mg_mgr *mgr, unsigned long id) {
     for (mg_connection *item = mgr->conns; item; item = item->next)
@@ -21,6 +59,7 @@ mg_connection *browser_for(mg_mgr *mgr, unsigned long id) {
 }
 
 void unavailable(mg_connection *upstream, Request *request) {
+    if (!request->body.empty()) { power_result(upstream, request, 0); return; }
     if (request->answered) return;
     request->answered = true;
     if (mg_connection *browser = browser_for(upstream->mgr, request->browser_id)) {
@@ -32,10 +71,18 @@ void unavailable(mg_connection *upstream, Request *request) {
 void upstream_handler(mg_connection *upstream, int event, void *event_data) {
     auto *request = static_cast<Request *>(upstream->fn_data);
     if (event == MG_EV_CONNECT) {
-        mg_printf(upstream, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", request->path.c_str());
+        if (request->body.empty()) {
+            mg_printf(upstream, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", request->path.c_str());
+        } else {
+            mg_printf(upstream, "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+                                "Content-Type: application/json\r\nContent-Length: %lu\r\n\r\n%s",
+                      request->path.c_str(), static_cast<unsigned long>(request->body.size()), request->body.c_str());
+        }
     } else if (event == MG_EV_HTTP_MSG) {
         auto *message = static_cast<mg_http_message *>(event_data);
-        if (mg_http_status(message) != 200 || message->body.len > 200000) {
+        if (!request->body.empty()) {
+            power_result(upstream, request, mg_http_status(message));
+        } else if (mg_http_status(message) != 200 || message->body.len > 200000) {
             unavailable(upstream, request);
         } else if (!request->answered) {
             request->answered = true;
@@ -46,7 +93,7 @@ void upstream_handler(mg_connection *upstream, int event, void *event_data) {
         }
         upstream->is_closing = 1;
     } else if (event == MG_EV_POLL) {
-        if (mg_millis() - request->started_ms > 1500) {
+        if (mg_millis() - request->started_ms > request->timeout_ms) {
             unavailable(upstream, request);
             upstream->is_closing = 1;
         }
@@ -66,6 +113,7 @@ bool bmc_proxy_handle_http(mg_connection *c, mg_http_message *hm) {
     if (uri == "/api/bmc/health") path = "/health";
     else if (uri == "/api/bmc/sensors") path = "/sensors";
     else if (uri == "/api/bmc/events") path = "/events";
+    else if (uri == "/api/bmc/history") path = "/history";
     else return false;
     if (mg_strcmp(hm->method, mg_str("GET")) != 0) {
         mg_http_reply(c, 405, "Content-Type: application/json\r\n", "{\"error\":\"method_not_allowed\"}\n");
@@ -88,16 +136,8 @@ bool bmc_proxy_handle_http(mg_connection *c, mg_http_message *hm) {
         upstream_path += "?since=";
         upstream_path += since;
     }
-    unsigned port = 8002;
-    const char *lab = std::getenv("KVM_AUTH_DISABLED");
-    const char *override = std::getenv("KVM_BMC_TEST_PORT");
-    if (lab && std::strcmp(lab, "1") == 0 && override && *override) {
-        char *end = nullptr;
-        unsigned long parsed = std::strtoul(override, &end, 10);
-        if (end && *end == 0 && parsed >= 1 && parsed <= 65535) port = static_cast<unsigned>(parsed);
-    }
     char url[64];
-    std::snprintf(url, sizeof(url), "http://127.0.0.1:%u", port);
+    std::snprintf(url, sizeof(url), "http://127.0.0.1:%u", sidecar_port());
     auto *request = new Request{c->id, mg_millis(), false, upstream_path};
     mg_connection *upstream = mg_http_connect(c->mgr, url, upstream_handler, request);
     if (!upstream) {
@@ -106,4 +146,20 @@ bool bmc_proxy_handle_http(mg_connection *c, mg_http_message *hm) {
         return true;
     }
     return true;
+}
+
+void bmc_proxy_power(mg_connection *c, const std::string &action, const std::string &user) {
+    char url[64];
+    std::snprintf(url, sizeof(url), "http://127.0.0.1:%u", sidecar_port());
+    auto *request = new Request{c->id, mg_millis(), false, "/power"};
+    request->body = "{\"action\":\"" + action + "\"}";
+    request->audit_user = user;
+    request->audit_action = action;
+    request->timeout_ms = 20000;  // the sidecar makes several BMC round trips
+    if (!mg_http_connect(c->mgr, url, upstream_handler, request)) {
+        delete request;
+        audit_log(user, "power", action, "bmc", "error");
+        mg_http_reply(c, 502, "Content-Type: application/json\r\n",
+                      "{\"error\":\"bmc_power_failed\",\"message\":\"the BMC sidecar is not reachable\"}\n");
+    }
 }

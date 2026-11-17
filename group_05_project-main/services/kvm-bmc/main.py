@@ -2,6 +2,7 @@
 """Loopback-only cached, read-only BMC telemetry sidecar."""
 
 import argparse
+from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -10,14 +11,21 @@ import time
 import urllib.error
 from urllib.parse import parse_qs, urlsplit
 
-from probe import ProbeError, RedfishClient, read_config
+from probe import ProbeError, RESET_TYPES, RedfishClient, read_config
 
 
 class SnapshotCache:
-    def __init__(self, config, client_factory=RedfishClient, clock=time.monotonic):
+    HISTORY_POINTS = 120  # an hour at the default 30 s spacing
+
+    def __init__(self, config, client_factory=RedfishClient, clock=time.monotonic, wall=time.time):
         self.config = config
         self.client_factory = client_factory
         self.clock = clock
+        self.wall = wall
+        # Numeric sensor readings over time, sampled together so they share one time axis.
+        self.history_interval = config.get("history_interval_s", 30)
+        self.history = deque(maxlen=self.HISTORY_POINTS)
+        self.history_at = None
         self.lock = threading.Lock()
         self.data = None
         self.observed_at = None
@@ -36,6 +44,16 @@ class SnapshotCache:
                 self.observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 self.updated_at = self.clock()
                 self.error = None
+                if self.history_at is None or self.updated_at - self.history_at >= self.history_interval:
+                    self.history_at = self.updated_at
+                    readings = {}
+                    for sensor in data.get("sensors", [])[:64]:
+                        if not isinstance(sensor, dict) or not isinstance(sensor.get("id"), str):
+                            continue
+                        value = sensor.get("value")
+                        if isinstance(value, (int, float)) and not isinstance(value, bool):
+                            readings[sensor["id"]] = value
+                    self.history.append((int(self.wall()), readings))
         except (ProbeError, urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
             with self.lock:
                 self.error = "BMC telemetry unavailable"
@@ -44,6 +62,28 @@ class SnapshotCache:
         while not stop.is_set():
             self.poll_once()
             stop.wait(self.config.get("poll_interval_s", 3))
+
+    def power(self, action):
+        """Run one power action. Raises ProbeError (or a network error) if it could not be sent."""
+        result = self.client_factory(self.config).power_action(action)
+        with self.lock:
+            self.updated_at = None  # the cached power state is out of date until the next poll
+        return result
+
+    def trends(self):
+        """Recent numeric readings: one shared list of times and a value list per sensor."""
+        with self.lock:
+            data = self.data
+            rows = list(self.history)
+        series = []
+        for sensor in (data.get("sensors", []) if data else [])[:64]:
+            if not isinstance(sensor, dict) or not isinstance(sensor.get("id"), str):
+                continue
+            values = [readings.get(sensor["id"]) for _, readings in rows]
+            if any(value is not None for value in values):
+                series.append({"id": sensor["id"], "name": sensor.get("name"),
+                               "unit": sensor.get("unit"), "values": values})
+        return {"interval_s": self.history_interval, "times": [stamp for stamp, _ in rows], "series": series}
 
     def snapshot(self):
         with self.lock:
@@ -66,7 +106,7 @@ def handler_for(cache):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urlsplit(self.path)
-            if parsed.path not in ("/health", "/sensors", "/events"):
+            if parsed.path not in ("/health", "/sensors", "/events", "/history"):
                 self.send_error(404)
                 return
             try:
@@ -90,6 +130,11 @@ def handler_for(cache):
                 result = {key: snapshot[key] for key in (
                     "configured", "reachable", "stale", "observed_at", "error", "protocol",
                     "power", "firmwareVersion")}
+                # Whether this sidecar will accept power actions (POWER_ACTIONS=1 in the config).
+                result["powerControl"] = bool(cache.config.get("power_actions"))
+            elif parsed.path == "/history":
+                result = {"reachable": snapshot["reachable"], "stale": snapshot["stale"],
+                          "observed_at": snapshot["observed_at"], **cache.trends()}
             else:
                 key = parsed.path[1:]
                 result = {"reachable": snapshot["reachable"], "stale": snapshot["stale"],
@@ -104,8 +149,37 @@ def handler_for(cache):
             self.end_headers()
             self.wfile.write(body)
 
+        def reply(self, status, result):
+            body = json.dumps(result, separators=(",", ":")).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
-            self.send_error(405)
+            # The one write this sidecar offers, and only when the config opts in.
+            if urlsplit(self.path).path != "/power":
+                self.send_error(405)
+                return
+            if not cache.config.get("enabled") or not cache.config.get("power_actions"):
+                self.reply(403, {"error": "power_actions_disabled"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 256:
+                    raise ValueError("bad length")
+                action = json.loads(self.rfile.read(length)).get("action")
+                if action not in RESET_TYPES:
+                    raise ValueError("bad action")
+            except (ValueError, AttributeError):
+                self.reply(400, {"error": "invalid_power_action"})
+                return
+            try:
+                self.reply(200, {"status": "ok", **cache.power(action)})
+            except (ProbeError, urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
+                self.reply(502, {"error": "bmc_power_failed"})
 
         def log_message(self, _format, *_args):
             pass

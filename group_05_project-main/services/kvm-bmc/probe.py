@@ -59,8 +59,12 @@ def read_config(path):
     interval = values.get("POLL_INTERVAL_S", "3")
     if not interval.isascii() or not interval.isdecimal() or not 1 <= int(interval) <= 60:
         raise ProbeError("POLL_INTERVAL_S must be 1 to 60 seconds")
+    power_actions = values.get("POWER_ACTIONS", "0")
+    if power_actions not in ("0", "1"):
+        raise ProbeError("POWER_ACTIONS must be 0 or 1")
     return {"enabled": True, "host": host, "user": user, "password": password,
-            "verify_tls": verify == "1", "poll_interval_s": int(interval)}
+            "verify_tls": verify == "1", "poll_interval_s": int(interval),
+            "power_actions": power_actions == "1"}
 
 
 def safe_redfish_path(link):
@@ -71,10 +75,57 @@ def safe_redfish_path(link):
     return link
 
 
+# Console action -> Redfish ResetType values to try, in order of preference.
+RESET_TYPES = {
+    "on": ("On",),
+    "off": ("GracefulShutdown",),
+    "force_off": ("ForceOff",),
+    "cycle": ("PowerCycle", "ForceRestart"),
+    "reset": ("ForceRestart", "GracefulRestart"),
+}
+
+
 class RedfishClient:
-    def __init__(self, config, transport=None):
+    def __init__(self, config, transport=None, post_transport=None):
         self.config = config
         self.transport = transport or self._request
+        self.post_transport = post_transport or self._post
+
+    def _opener(self):
+        context = ssl.create_default_context() if self.config["verify_tls"] else ssl._create_unverified_context()
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                           urllib.request.HTTPSHandler(context=context), NoRedirect())
+
+    def _post(self, path, body):
+        token = base64.b64encode((self.config["user"] + ":" + self.config["password"]).encode()).decode()
+        request = urllib.request.Request(
+            "https://" + self.config["host"] + path, data=json.dumps(body).encode(), method="POST",
+            headers={"Accept": "application/json", "Content-Type": "application/json",
+                     "Authorization": "Basic " + token},
+        )
+        with self._opener().open(request, timeout=10) as response:
+            if response.status not in (200, 202, 204):
+                raise ProbeError(f"BMC returned HTTP {response.status}")
+            response.read(64 * 1024)
+
+    def power_action(self, action):
+        """Ask the BMC to change the first system's power state. The only write this client makes."""
+        if action not in RESET_TYPES:
+            raise ProbeError("unsupported power action")
+        system = self.first_member(self.get("/redfish/v1/"), "Systems")
+        actions = system.get("Actions") if system else None
+        reset = actions.get("#ComputerSystem.Reset") if isinstance(actions, dict) else None
+        if not isinstance(reset, dict) or not reset.get("target"):
+            raise ProbeError("BMC does not offer power control")
+        target = safe_redfish_path(reset["target"])
+        choices = RESET_TYPES[action]
+        allowed = reset.get("ResetType@Redfish.AllowableValues")
+        if isinstance(allowed, list):
+            choices = [choice for choice in choices if choice in allowed]
+            if not choices:
+                raise ProbeError("BMC does not offer that power action")
+        self.post_transport(target, {"ResetType": choices[0]})
+        return {"action": action, "reset_type": choices[0]}
 
     def _request(self, path):
         token = base64.b64encode((self.config["user"] + ":" + self.config["password"]).encode()).decode()

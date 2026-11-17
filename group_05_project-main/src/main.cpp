@@ -596,9 +596,19 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             }
             if (via.empty()) via = "auto";
 
-            // BMC path not built yet — refuse explicit bmc, treat auto as gpio
+            // The BMC is used only when asked for by name and verified on this target;
+            // "auto" stays on the hub's own pins.
             if (via == "bmc") {
-                reply_json_error(c, 503, "bmc_unavailable", "BMC not enabled");
+                const char *verified = std::getenv("KVM_BMC_VERIFIED");
+                if (!verified || std::strcmp(verified, "1") != 0) {
+                    reply_json_error(c, 503, "bmc_unavailable", "BMC not enabled");
+                    return;
+                }
+                if (act != "on" && act != "off" && act != "force_off" && act != "cycle" && act != "reset") {
+                    reply_json_error(c, 400, "invalid_action", "unknown power action");
+                    return;
+                }
+                bmc_proxy_power(c, act, audit_user);
                 return;
             }
             if (via != "auto" && via != "gpio") {

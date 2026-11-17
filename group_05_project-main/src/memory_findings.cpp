@@ -62,7 +62,8 @@ bool append_record(const std::string &data) {
     return okay;
 }
 
-std::vector<std::string> read_records() {
+// Every stored line: findings and the resolutions recorded against them.
+std::vector<std::string> read_raw_records() {
     std::vector<std::string> result;
     std::string path = store_path();
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -79,7 +80,7 @@ std::vector<std::string> read_records() {
                     cJSON *parsed = cJSON_ParseWithLength(line.data(), line.size());
                     if (cJSON_IsObject(parsed)) {
                         result.push_back(line);
-                        if (result.size() > 100) result.erase(result.begin());
+                        if (result.size() > 400) result.erase(result.begin());
                     }
                     cJSON_Delete(parsed);
                 }
@@ -90,17 +91,85 @@ std::vector<std::string> read_records() {
     close(fd);
     return result;
 }
+
+std::string text_field(const cJSON *object, const char *key) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+    return cJSON_IsString(item) && item->valuestring ? item->valuestring : "";
+}
+
+bool is_resolution(const cJSON *record) {
+    return text_field(record, "type") == "resolution";
+}
+
+struct Finding {
+    std::string json;   // the finding, with a "resolved" object once it has been closed
+    bool resolved = false;
+};
+
+// The last 100 findings in file order. A finding is resolved by a later
+// resolution record for the same machine and slot; a newer finding for that
+// slot is open again.
+std::vector<Finding> read_findings() {
+    std::vector<cJSON *> records;
+    for (const auto &line : read_raw_records()) {
+        if (cJSON *parsed = cJSON_ParseWithLength(line.data(), line.size())) records.push_back(parsed);
+    }
+    std::vector<Finding> findings;
+    for (size_t i = 0; i < records.size(); ++i) {
+        cJSON *record = records[i];
+        if (is_resolution(record)) continue;
+        const std::string machine = text_field(record, "machine_id");
+        const std::string slot = text_field(record, "slot_label");
+        const cJSON *resolution = nullptr;
+        for (size_t later = i + 1; later < records.size() && !resolution; ++later) {
+            if (is_resolution(records[later]) && text_field(records[later], "machine_id") == machine &&
+                text_field(records[later], "slot_label") == slot) resolution = records[later];
+        }
+        Finding finding;
+        if (resolution) {
+            cJSON *resolved = cJSON_CreateObject();
+            cJSON_AddStringToObject(resolved, "note", text_field(resolution, "note").c_str());
+            cJSON_AddStringToObject(resolved, "resolved_at", text_field(resolution, "recorded_at").c_str());
+            cJSON_AddStringToObject(resolved, "resolved_by", text_field(resolution, "recorded_by").c_str());
+            cJSON_DeleteItemFromObjectCaseSensitive(record, "resolved");
+            cJSON_AddItemToObject(record, "resolved", resolved);
+            finding.resolved = true;
+        } else {
+            cJSON_DeleteItemFromObjectCaseSensitive(record, "resolved");
+        }
+        char *printed = cJSON_PrintUnformatted(record);
+        if (printed) {
+            finding.json = printed;
+            cJSON_free(printed);
+            findings.push_back(finding);
+        }
+    }
+    for (cJSON *record : records) cJSON_Delete(record);
+    if (findings.size() > 100) findings.erase(findings.begin(), findings.end() - 100);
+    return findings;
+}
+
+std::vector<std::string> read_records() {
+    std::vector<std::string> result;
+    for (const auto &finding : read_findings()) result.push_back(finding.json);
+    return result;
+}
 }  // namespace
 
+// The most recent finding that has not been resolved, or "null".
 std::string memory_findings_latest_json() {
-    auto records = read_records();
-    return records.empty() ? "null" : records.back();
+    auto findings = read_findings();
+    for (auto it = findings.rbegin(); it != findings.rend(); ++it) {
+        if (!it->resolved) return it->json;
+    }
+    return "null";
 }
 
 bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                                  const std::string &user) {
     std::string uri(hm->uri.buf, hm->uri.len);
     if (uri != "/api/diagnostics/memory" && uri != "/api/diagnostics/memory/latest" &&
+        uri != "/api/diagnostics/memory/resolve" &&
         uri != "/api/diagnostics/memory/history" && uri != "/api/diagnostics/report") return false;
     bool post = mg_strcmp(hm->method, mg_str("POST")) == 0;
     bool get = mg_strcmp(hm->method, mg_str("GET")) == 0;
@@ -117,6 +186,8 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
                      string_array(body, "evidence", 16) && string_array(body, "actionable", 8) &&
                      cJSON_IsNumber(confidence) && confidence->valuedouble >= 0 && confidence->valuedouble <= 1;
         if (!valid) { cJSON_Delete(body); error(c, 400, "invalid_memory_finding"); return true; }
+        cJSON_DeleteItemFromObjectCaseSensitive(body, "type");
+        cJSON_DeleteItemFromObjectCaseSensitive(body, "resolved");
         cJSON_DeleteItemFromObjectCaseSensitive(body, "recorded_at");
         cJSON_DeleteItemFromObjectCaseSensitive(body, "recorded_by");
         cJSON_AddStringToObject(body, "recorded_at", now_utc().c_str());
@@ -127,6 +198,40 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
         cJSON_Delete(body);
         if (data.empty() || !append_record(data)) { error(c, 503, "finding_store_unavailable"); return true; }
         audit_log(user, "memory_finding_create", "memory", "api", "ok");
+        mg_http_reply(c, 201, "Content-Type: application/json\r\n", "%s\n", data.c_str());
+        return true;
+    }
+    if (uri == "/api/diagnostics/memory/resolve") {
+        if (!post) { error(c, 405, "method_not_allowed"); return true; }
+        if (hm->body.len == 0 || hm->body.len > 2048) { error(c, 413, "invalid_resolution_size"); return true; }
+        cJSON *body = cJSON_ParseWithLength(hm->body.buf, hm->body.len);
+        bool valid = cJSON_IsObject(body) && short_string(body, "machine_id", 64, true) &&
+                     short_string(body, "slot_label", 64, true) && short_string(body, "note", 512, true);
+        if (!valid) { cJSON_Delete(body); error(c, 400, "invalid_resolution"); return true; }
+        const std::string machine = text_field(body, "machine_id");
+        const std::string slot = text_field(body, "slot_label");
+        bool open_finding = false;
+        for (const auto &finding : read_findings()) {
+            cJSON *parsed = cJSON_ParseWithLength(finding.json.data(), finding.json.size());
+            if (!finding.resolved && text_field(parsed, "machine_id") == machine &&
+                text_field(parsed, "slot_label") == slot) open_finding = true;
+            cJSON_Delete(parsed);
+        }
+        if (!open_finding) { cJSON_Delete(body); error(c, 404, "no_open_finding"); return true; }
+        cJSON *record = cJSON_CreateObject();
+        cJSON_AddStringToObject(record, "type", "resolution");
+        cJSON_AddStringToObject(record, "machine_id", machine.c_str());
+        cJSON_AddStringToObject(record, "slot_label", slot.c_str());
+        cJSON_AddStringToObject(record, "note", text_field(body, "note").c_str());
+        cJSON_AddStringToObject(record, "recorded_at", now_utc().c_str());
+        cJSON_AddStringToObject(record, "recorded_by", user.c_str());
+        cJSON_Delete(body);
+        char *printed = cJSON_PrintUnformatted(record);
+        std::string data = printed ? printed : "";
+        cJSON_free(printed);
+        cJSON_Delete(record);
+        if (data.empty() || !append_record(data)) { error(c, 503, "finding_store_unavailable"); return true; }
+        audit_log(user, "memory_finding_resolve", machine + "/" + slot, "api", "ok");
         mg_http_reply(c, 201, "Content-Type: application/json\r\n", "%s\n", data.c_str());
         return true;
     }

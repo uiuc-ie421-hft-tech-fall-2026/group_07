@@ -10,6 +10,9 @@ function element(tag = "div") {
     replaceChildren(...items) { this.children = [...items]; },
     addEventListener(name, handler) { this.listeners[name] = handler; },
     removeEventListener(name) { delete this.listeners[name]; },
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name]; },
     querySelector() { return null; },
     focus() { this.focused = true; },
   };

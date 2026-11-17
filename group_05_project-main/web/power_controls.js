@@ -1,4 +1,5 @@
-// Control tab: GPIO power, reset and the confirmed CMOS-clear flow.
+// Control tab: power and reset through the BMC when it offers power control,
+// otherwise through the hub's own pins; and the confirmed CMOS-clear flow.
 // Every action is confirmed in a dialog first, and the server remains the
 // authority: it re-checks role, confirm token and power LED state.
 
@@ -14,22 +15,41 @@ const POWER_ACTIONS = {
   reset: { title: "Reset the target?", label: "Reset", request: { path: "/api/reset", body: {} },
            body: "Pulses the reset line. The target restarts immediately without a clean shutdown.",
            done: "Reset pulse sent.", danger: true },
+  force_off: { title: "Force the target off?", label: "Force off", request: null,
+               body: "Cuts power immediately through the BMC, like holding the power button down. Unsaved work on the target is lost.",
+               done: "Force-off sent.", danger: true },
   pulse: { title: "Press the power button?", label: "Press button", request: { path: "/api/power", body: { action: "pulse" } },
            body: "Sends one short press regardless of the current power state. Use this when the power LED sense line is not available.",
            done: "Power button press sent." },
 };
 
-// Which state-dependent buttons make sense for an observed power state.
-function powerActionAvailability(powerState) {
+// Which buttons make sense for an observed power state. Through the BMC every
+// action targets a known state; through the pins, reset and the raw button
+// press are always possible and "force off" does not exist.
+function powerActionAvailability(powerState, viaBmc = false) {
   const known = powerState === "on" || powerState === "off";
   return {
     on: powerState === "off",
     off: powerState === "on",
-    cycle: known,
-    reset: true,
+    force_off: viaBmc && powerState === "on",
+    cycle: viaBmc ? powerState === "on" : known,
+    reset: viaBmc ? powerState === "on" : true,
     pulse: true,
     cmos: powerState === "off",
   };
+}
+
+// Whether the BMC should carry power actions right now.
+function powerViaBmc(state) {
+  const bmc = state?.bmc;
+  return state?.capabilities?.bmc === true && Boolean(bmc) && bmc.reachable === true &&
+         bmc.stale === false && bmc.powerControl === true;
+}
+
+// The request for an action. The raw button press always uses the pins.
+function powerRequest(name, viaBmc) {
+  if (viaBmc && name !== "pulse") return { path: "/api/power", body: { action: name, via: "bmc" } };
+  return POWER_ACTIONS[name]?.request || null;
 }
 
 function describeApiError(status, payload) {
@@ -44,6 +64,8 @@ function describeApiError(status, payload) {
     forbidden: "Your account does not have permission for this action.",
     gpio_error: "The GPIO pulse failed. Check the Pi journal and wiring before retrying.",
     bmc_unavailable: "The BMC path is not enabled.",
+    bmc_power_disabled: "Power actions are switched off in the BMC configuration on the hub.",
+    bmc_power_failed: "The BMC did not accept the power action. Check the BMC section and try again.",
   };
   const code = payload && typeof payload.error === "string" ? payload.error : "";
   if (known[code]) return known[code];
@@ -62,6 +84,7 @@ if (typeof document !== "undefined") {
     if (!status || !buttons.length) return;
 
     let busy = false;
+    let viaBmc = false;
     let powerState = "unknown";
     let role = null;
 
@@ -102,9 +125,10 @@ if (typeof document !== "undefined") {
     }
 
     function render() {
-      const available = powerActionAvailability(powerState);
+      const available = powerActionAvailability(powerState, viaBmc);
       for (const button of buttons) {
         button.disabled = busy || !available[button.dataset.powerAction];
+        if (button.dataset.powerAction === "force_off") button.hidden = !viaBmc;
       }
       if (cmosButton) cmosButton.disabled = busy || role !== "admin";
       if (badge) {
@@ -158,11 +182,12 @@ if (typeof document !== "undefined") {
     for (const button of buttons) {
       button.addEventListener("click", async () => {
         const action = POWER_ACTIONS[button.dataset.powerAction];
-        if (!action || busy) return;
+        const request = powerRequest(button.dataset.powerAction, viaBmc);
+        if (!action || !request || busy) return;
         const accepted = await confirmAction({ title: action.title, body: action.body,
                                                confirmLabel: action.label, danger: action.danger });
         if (!accepted) return;
-        await run(action.label, () => post(action.request.path, action.request.body), action.done);
+        await run(action.label, () => post(request.path, request.body), action.done);
       });
     }
 
@@ -185,11 +210,14 @@ if (typeof document !== "undefined") {
 
     document.addEventListener("console:status", (event) => {
       const state = event.detail;
-      const power = state.observation?.power;
+      viaBmc = powerViaBmc(state);
+      const power = viaBmc ? state.bmc.power : state.observation?.power;
       powerState = power?.state === "on" || power?.state === "off" ? power.state : "unknown";
       role = state.me?.role || null;
       if (note) {
-        note.textContent = !power ? "Power state is unavailable."
+        note.textContent = viaBmc
+          ? `Power actions go through the BMC, which reports the target is ${powerState}. The power button press and CMOS clear still use the hub's pins.`
+          : !power ? "Power state is unavailable."
           : powerState === "unknown"
             ? "The power LED sense line is not configured or unreadable, so state-dependent actions are disabled."
             : `Read from the power LED sense line (${power.source}).`;

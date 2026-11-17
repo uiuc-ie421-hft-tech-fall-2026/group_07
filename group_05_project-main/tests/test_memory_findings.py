@@ -42,6 +42,62 @@ class MemoryFindingsTest(unittest.TestCase):
             status, _, _ = server.request("/api/diagnostics/memory", "POST", finding)
             self.assertEqual(status, 400)
 
+    def test_resolving_a_finding_closes_it_until_a_new_one_is_recorded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / "memory.jsonl"
+            server = ServerFixture(extra_env={"KVM_MEMORY_FINDINGS_PATH": str(store)}).start()
+            self.addCleanup(server.stop)
+
+            def finding(slot, confidence=0.8, **extra):
+                return {"machine_id": "target-01", "slot_label": slot, "evidence": ["rescue-edac: uncorrected=1"],
+                        "actionable": [], "confidence": confidence, **extra}
+
+            def get(path):
+                status, _, body = server.request(path)
+                self.assertEqual(status, 200)
+                return json.loads(body)
+
+            # A client cannot store a finding that already looks resolved.
+            status, _, body = server.request("/api/diagnostics/memory", "POST",
+                                             finding("A2", resolved={"note": "fake"}, type="resolution"))
+            self.assertEqual(status, 201)
+            self.assertNotIn("resolved", json.loads(body))
+            self.assertEqual(server.request("/api/diagnostics/memory", "POST", finding("B1", 0.4))[0], 201)
+            self.assertEqual(get("/api/agent/observation")["memory_finding"]["slot_label"], "B1")
+
+            resolve = {"machine_id": "target-01", "slot_label": "B1", "note": "Reseated; no errors after retest"}
+            for bad in ({}, {**resolve, "note": ""}, {**resolve, "slot_label": 5}):
+                self.assertEqual(server.request("/api/diagnostics/memory/resolve", "POST", bad)[0], 400)
+            self.assertEqual(server.request("/api/diagnostics/memory/resolve", "POST",
+                                            {**resolve, "slot_label": "Z9"})[0], 404)
+            self.assertEqual(server.request("/api/diagnostics/memory/resolve")[0], 405)
+            status, _, body = server.request("/api/diagnostics/memory/resolve", "POST", resolve)
+            self.assertEqual(status, 201)
+            self.assertEqual(json.loads(body)["type"], "resolution")
+            # Already closed: nothing left to resolve for that slot.
+            self.assertEqual(server.request("/api/diagnostics/memory/resolve", "POST", resolve)[0], 404)
+
+            history = get("/api/diagnostics/memory/history")["findings"]
+            self.assertEqual([item["slot_label"] for item in history], ["A2", "B1"])
+            self.assertNotIn("resolved", history[0])
+            self.assertEqual(history[1]["resolved"]["note"], "Reseated; no errors after retest")
+            self.assertIn("resolved_at", history[1]["resolved"])
+            # The open finding drives triage again; the resolved one no longer does.
+            self.assertEqual(get("/api/agent/observation")["memory_finding"]["slot_label"], "A2")
+            self.assertEqual(get("/api/diagnostics/memory/latest")["slot_label"], "B1")
+            report = get("/api/diagnostics/report")
+            self.assertEqual(len(report["memory_findings"]), 2)
+            self.assertTrue(any(event["action"] == "memory_finding_resolve" for event in report["audit_events"]))
+
+            server.request("/api/diagnostics/memory/resolve", "POST", {**resolve, "slot_label": "A2"})
+            self.assertIsNone(get("/api/agent/observation")["memory_finding"])
+            # A new finding for the same slot is open even though an older one was resolved.
+            self.assertEqual(server.request("/api/diagnostics/memory", "POST", finding("B1"))[0], 201)
+            server.restart()
+            self.assertEqual(get("/api/agent/observation")["memory_finding"]["slot_label"], "B1")
+            history = get("/api/diagnostics/memory/history")["findings"]
+            self.assertEqual([("resolved" in item) for item in history], [True, True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

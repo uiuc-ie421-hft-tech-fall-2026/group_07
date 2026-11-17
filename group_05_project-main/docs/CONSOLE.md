@@ -9,12 +9,12 @@
 | Top bar | Target identity from the latest reviewed inventory, status pills (attention count, power, video, netboot, and BMC when verified), signed-in user, sign out, console toggle. |
 | Stage | WHEP video, HID capture overlay, connection state, frame heartbeat, KVM address. |
 | Overview | "Needs attention" lists only observed problems (unreachable or stale BMC, flagged BMC sensors, missing video on a target that is not off, a failed netboot change, unavailable keyboard and mouse output, a confident memory finding) and is otherwise a single all-clear line. "Managed via" states whether the BMC or the IP-KVM fallback is in use. Then one row per subsystem with what was observed and its source, plus the suggested first test. Rows open the matching section. |
-| Control | Power on, shut down, power cycle, reset, state-independent button press, CMOS clear, input settings. |
+| Control | Power on, shut down, power cycle, reset, state-independent button press, CMOS clear, input settings. When the BMC offers power control these go through it, follow its power state, and add Force off. |
 | Boot | Netboot state and toggle, boot catalog, the five ways to add a boot source, rescue work-storage preparation checks. |
 | Media | USB virtual media and USB passthrough. |
 | Inventory | Reviewed DMI snapshots with their identity fields; import form. |
-| BMC | Cached sensors and events. Hidden until `KVM_BMC_VERIFIED=1`. |
-| Diagnose | Memory findings (EDAC draft, record form, history) and the maintenance report download. |
+| BMC | Cached sensors with a one-hour trend line each, and events. Hidden until `KVM_BMC_VERIFIED=1`. |
+| Diagnose | Memory findings (EDAC draft, record form, history with a Resolve action) and the maintenance report download. |
 | Activity | Audit history. |
 
 ## Scripts
@@ -31,14 +31,16 @@
 
 ## Power and CMOS
 
+Power actions use the BMC when it is verified, answering, fresh and reports `powerControl`; the Control tab then shows the BMC's power state and offers Force off. Otherwise, and always for the raw button press and CMOS clear, they use the hub's pins. If the BMC stops answering the controls fall back to the pins on the next status update.
+
 Every action opens a confirmation dialog before any request is sent. Power on, shut down and cycle are enabled only for the power state that makes sense, and all three are disabled while the power LED sense line is unknown; "Press power button" and reset stay available. Server refusals such as `already_on`, `state_unknown` or `not_configured` are shown in plain language.
 
 CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, the console requests a one-time token from `POST /api/auth/confirm`, and sends it to `POST /api/cmos-clear`. The server remains the authority: it checks the role, the token and that the power LED reads off.
 
 ## What the console does not claim
 
-- An empty attention list means no fault was observed, not that the machine is healthy. Alerts are computed in the browser from the latest poll; nothing notifies an operator who does not have the console open, and a recorded memory finding stays listed until findings can be resolved.
-- With a live BMC the console still drives video, input and power through the hub. KVM and power over the BMC are not implemented.
+- An empty attention list means no fault was observed, not that the machine is healthy. Alerts are computed in the browser from the latest poll; nothing notifies an operator who does not have the console open, and a confident memory finding stays listed until it is resolved on the Diagnose tab.
+- With a live BMC the console still drives video and input through the hub; a remote console over the BMC is not implemented. Power goes through the BMC only when its sidecar has power actions enabled.
 - Status rows report what an endpoint returned. Unknown stays unknown; a missing power LED line is not shown as "off".
 - The suggested first test is a deterministic rule result. Nothing is run automatically.
 - Rescue storage rows are preparation checks on the Pi. Target mount and persistence are never shown as verified by the console.

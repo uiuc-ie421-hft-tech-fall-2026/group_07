@@ -60,8 +60,11 @@ function consoleControlPath(state) {
     return { id: "pending", label: "Checking", tone: "unknown", detail: "Waiting for the BMC link" };
   }
   if (bmc && bmc.reachable === true && bmc.stale === false) {
-    return { id: "bmc", label: "BMC + IP-KVM", tone: "ok",
-             detail: "Telemetry comes from the BMC. Video, input and power still use the hub's capture and pins." };
+    return bmc.powerControl === true
+      ? { id: "bmc", label: "BMC + IP-KVM", tone: "ok",
+          detail: "Power and telemetry go through the BMC. Video and input use the hub's capture and input emulator." }
+      : { id: "bmc", label: "BMC + IP-KVM", tone: "ok",
+          detail: "Telemetry comes from the BMC. Video, input and power still use the hub's capture and pins." };
   }
   return { id: "fallback", label: "IP-KVM fallback", tone: "warn",
            detail: "The BMC is not answering, so only capture, emulated input and front-panel pins are available." };

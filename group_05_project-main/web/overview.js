@@ -117,11 +117,15 @@ function overviewTriage(state) {
   const observation = { ...(state.observation || {}) };
   if (state.capabilities?.bmc === true && state.bmc) {
     observation.bmc_health = { reachable: state.bmc.reachable === true, stale: state.bmc.stale !== false };
+    if (Array.isArray(state.bmcSensors?.sensors)) observation.bmc_sensors = state.bmcSensors.sensors;
   }
   const causes = {
     power_path: "Target appears to be powered off",
     no_signal_capture: "No fresh video from the target",
     dimm_ecc: "A recorded memory finding points at a DIMM",
+    fan_failure: "The BMC flags a fan",
+    overtemp: "The BMC flags a temperature",
+    power_supply: "The BMC flags a supply or voltage rail",
     unknown: "Nothing observed distinguishes a fault",
   };
   const result = triageRecommend(observation);
@@ -130,6 +134,7 @@ function overviewTriage(state) {
   return {
     cause: hypothesis.cause,
     hypothesis: causes[hypothesis.cause] || hypothesis.cause,
+    evidence: hypothesis.evidence.join("; "),
     test: test.method === "manual" ? `Run ${test.command} from the rescue console`
       : `${test.method} ${test.path}`,
     testId: test.id,
@@ -213,7 +218,8 @@ if (typeof document !== "undefined") {
           triageCard.dataset.cause = triage.cause;
           document.getElementById("triage-hypothesis").textContent = triage.hypothesis;
           document.getElementById("triage-test").textContent = `${triage.testId} → ${triage.test}`;
-          document.getElementById("triage-uncertainty").textContent = triage.uncertainty;
+          document.getElementById("triage-uncertainty").textContent =
+            (triage.evidence ? `${triage.evidence}. ` : "") + triage.uncertainty;
         } catch (error) {
           document.getElementById("triage-hypothesis").textContent = `Recommendation unavailable: ${error.message}`;
           document.getElementById("triage-test").textContent = "";

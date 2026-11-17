@@ -33,7 +33,8 @@ function harness(values, findings) {
 test("memory form submits attributed evidence and renders history as text", async () => {
   const findings = [
     { machine_id: "target-01", slot_label: "A1", evidence: ["older"], confidence: 0.4,
-      recorded_at: "2026-11-15T10:00:00Z", recorded_by: "admin" },
+      recorded_at: "2026-11-15T10:00:00Z", recorded_by: "admin",
+      resolved: { note: "Reseated <b>", resolved_at: "2026-11-15T11:00:00Z", resolved_by: "admin" } },
     { machine_id: "target-01", slot_label: "A2", evidence: ["<img src=x onerror=alert(1)>"], confidence: 0.8,
       recorded_at: "2026-11-15T12:00:00Z", recorded_by: "admin" },
   ];
@@ -47,7 +48,26 @@ test("memory form submits attributed evidence and renders history as text", asyn
   assert.equal(history.children.length, 2);
   assert.match(text(history.children[0]), /A2.*confidence 0\.80.*2026-11-15T12:00:00Z.*<img src=x/);
   assert.equal(history.children[0].dataset.tone, "fault");
-  assert.equal(history.children[1].dataset.tone, "warn");
+  // The resolved finding shows who closed it and why, and offers nothing to do.
+  assert.equal(history.children[1].dataset.tone, "ok");
+  assert.match(text(history.children[1]), /Resolved 2026-11-15T11:00:00Z by admin: Reseated <b>/);
+  assert.equal(history.children[1].children.some((child) => child.tag === "form"), false);
+  assert.match(h.nodes["memory-finding-latest"].textContent, /1 open of 2 recorded/);
+
+  // The open one can be closed with a note.
+  const resolve = history.children[0].children.find((child) => child.tag === "form");
+  const [note, button] = resolve.children;
+  await resolve.listeners.submit({ preventDefault() {} });
+  assert.equal(h.calls.length, 1, "an empty note sends nothing");
+  note.value = "  Replaced DIMM  ";
+  await resolve.listeners.submit({ preventDefault() {} });
+  assert.equal(h.calls[1][0], "/api/diagnostics/memory/resolve");
+  assert.deepEqual(JSON.parse(h.calls[1][1].body),
+                   { machine_id: "target-01", slot_label: "A2", note: "Replaced DIMM" });
+  assert.equal(button.disabled, true);
+  assert.equal(h.calls[2][0], "/api/diagnostics/memory/history");
+  h.calls.length = 1;
+  h.document.events.length = 0;
 
   let prevented = false;
   await h.form.listeners.submit({ preventDefault() { prevented = true; } });

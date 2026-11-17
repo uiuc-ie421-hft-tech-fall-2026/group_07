@@ -25,7 +25,7 @@ idle state and failure behavior on the board before relying on it.
 | Call | Behavior |
 |------|----------|
 | empty `/api/power` | Legacy GPIO pulse → `{"status":"triggered"}` |
-| `POST /api/power` `{action,via?}` | `pulse` / `on` / `off` / `cycle` (GPIO; `via=bmc` → 503 until BMC) |
+| `POST /api/power` `{action,via?}` | `pulse` / `on` / `off` / `cycle` over GPIO. `via=bmc` forwards `on` / `off` / `force_off` / `cycle` / `reset` to the BMC sidecar when `KVM_BMC_VERIFIED=1`, else 503. `auto` always uses GPIO. |
 | `GET /api/power/state` | `{state,source}` from LED samples |
 | `POST /api/reset` | Reset pulse |
 | `POST /api/auth/confirm` `{action:"cmos_clear"}` | one-time `confirm_token` (admin) |
@@ -50,7 +50,6 @@ curl -s -b $CK -H 'Content-Type: application/json' \
 
 ## Deferred
 
-- BMC `via=bmc` path (Feature 2)
 - Full hardware photos in `docs/hardware/`
 
 The Control tab in the console drives these APIs with a confirmation dialog for every action and a typed confirmation for CMOS clear; see `docs/CONSOLE.md`.

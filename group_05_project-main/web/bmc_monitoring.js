@@ -1,4 +1,32 @@
-document.addEventListener("DOMContentLoaded", async () => {
+// Polyline points for a small trend chart. Gaps (null) are skipped; a flat
+// series is drawn through the middle rather than along an edge.
+function sparklinePoints(values, width, height) {
+  if (!Array.isArray(values) || values.length < 2) return "";
+  const numeric = values.filter((value) => typeof value === "number" && Number.isFinite(value));
+  if (numeric.length < 2) return "";
+  const low = Math.min(...numeric);
+  const high = Math.max(...numeric);
+  const step = width / (values.length - 1);
+  const points = [];
+  values.forEach((value, index) => {
+    if (typeof value !== "number" || !Number.isFinite(value)) return;
+    const y = high === low ? height / 2 : height - 1 - ((value - low) / (high - low)) * (height - 2);
+    points.push(`${(index * step).toFixed(1)},${y.toFixed(1)}`);
+  });
+  return points.join(" ");
+}
+
+// "41–78 C over 60 min" for a sensor's recent readings, or "" without enough data.
+function trendSummary(series, intervalSeconds) {
+  const values = Array.isArray(series?.values)
+    ? series.values.filter((value) => typeof value === "number" && Number.isFinite(value)) : [];
+  if (values.length < 2) return "";
+  const minutes = Math.max(1, Math.round((series.values.length - 1) * (intervalSeconds || 30) / 60));
+  const unit = typeof series.unit === "string" && series.unit ? ` ${series.unit}` : "";
+  return `${Math.min(...values)}–${Math.max(...values)}${unit} over ${minutes} min`;
+}
+
+if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", async () => {
   const tab = document.querySelector('[data-tab-button="monitoring"]');
   const healthText = document.getElementById("bmc-health");
   const sensorsList = document.getElementById("bmc-sensors");
@@ -34,6 +62,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     return node;
   }
 
+  // Always returns a node so the row keeps its columns when there is no trend yet.
+  function trendNode(series, intervalSeconds) {
+    const points = sparklinePoints(series?.values, 72, 18);
+    if (!points || typeof document.createElementNS !== "function") return part("sensor-trend", "");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "sensor-trend");
+    svg.setAttribute("viewBox", "0 0 72 18");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", trendSummary(series, intervalSeconds));
+    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    title.textContent = trendSummary(series, intervalSeconds);
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    line.setAttribute("points", points);
+    svg.append(title, line);
+    return svg;
+  }
+
   function renderList(list, entries, build, empty) {
     list.replaceChildren();
     if (!Array.isArray(entries) || entries.length === 0) {
@@ -51,9 +96,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   async function refresh() {
     try {
-      const [health, sensors, events] = await Promise.all([
+      const [health, sensors, events, history] = await Promise.all([
         getJson("/api/bmc/health"), getJson("/api/bmc/sensors"), getJson("/api/bmc/events"),
+        getJson("/api/bmc/history").catch(() => null),  // trends are optional
       ]);
+      const trends = new Map((Array.isArray(history?.series) ? history.series : [])
+        .filter((series) => series && typeof series.id === "string").map((series) => [series.id, series]));
       const freshness = health.stale ? "stale" : "current";
       const observed = typeof health.observed_at === "string" ? health.observed_at : "never";
       const power = typeof health.power?.state === "string" ? health.power.state : "unknown";
@@ -65,7 +113,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         const value = typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
         const state = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
         item.dataset.tone = toneFor(state);
-        item.append(part("sensor-name", name), part("sensor-value", value), part("sensor-state", state));
+        item.append(part("sensor-name", name), trendNode(trends.get(sensor?.id), history?.interval_s),
+                    part("sensor-value", value), part("sensor-state", state));
       }, "No sensor readings available.");
       renderList(eventsList, events.events, (item, event) => {
         const severity = typeof event?.severity === "string" && event.severity ? event.severity : "unknown";

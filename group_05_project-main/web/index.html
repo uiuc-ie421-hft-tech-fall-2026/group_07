@@ -154,10 +154,11 @@
                 <button class="btn" type="button" data-power-action="off">Shut down</button>
                 <button class="btn" type="button" data-power-action="cycle">Power cycle</button>
                 <button class="btn" type="button" data-power-action="reset">Reset</button>
+                <button class="btn btn-danger" type="button" data-power-action="force_off" hidden>Force off</button>
               </div>
               <button class="btn btn-quiet btn-block" type="button" data-power-action="pulse">Press power button (state-independent)</button>
               <p id="power-status" class="status-message" role="status" aria-live="polite"></p>
-              <p class="note">Power on, shut down and cycle are short presses of the front-panel button over GPIO. They need the power LED sense line; a soft shutdown depends on the running OS.</p>
+              <p class="note">Without BMC power control, power on, shut down and cycle are short presses of the front-panel button over GPIO. They need the power LED sense line, and a soft shutdown depends on the running OS.</p>
 
               <div class="danger-zone">
                 <h4>Clear CMOS</h4>

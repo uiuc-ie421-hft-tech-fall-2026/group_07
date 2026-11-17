@@ -14,8 +14,56 @@ class TriageError(Exception):
 TESTS = {
     "check_power_state": {"method": "GET", "path": "/api/power/state", "risk": "low"},
     "read_bmc_events": {"method": "GET", "path": "/api/bmc/events", "risk": "low"},
+    "read_bmc_sensors": {"method": "GET", "path": "/api/bmc/sensors", "risk": "low"},
     "collect_edac": {"method": "manual", "command": "rescue-edac", "risk": "low"},
 }
+
+
+def sensor_faults(sensors):
+    """Flagged BMC sensors as (level, kind, name, status), most serious kinds first."""
+    if sensors is None:
+        return []
+    if not isinstance(sensors, list):
+        raise TriageError("bmc_sensors must be a list or null")
+    faults = []
+    for sensor in sensors[:256]:
+        if not isinstance(sensor, dict) or not isinstance(sensor.get("status"), str):
+            continue
+        status = sensor["status"].lower()
+        if "crit" in status or "fail" in status or "fatal" in status or status == "error":
+            level = "fault"
+        elif "warn" in status or "degrad" in status:
+            level = "warn"
+        else:
+            continue
+        name = sensor.get("name") if isinstance(sensor.get("name"), str) and sensor.get("name") else "sensor"
+        unit = sensor.get("unit").lower() if isinstance(sensor.get("unit"), str) else ""
+        label = name.lower()
+        if unit == "rpm" or "fan" in label:
+            kind = "fan"
+        elif unit in ("cel", "c", "degc") or "temp" in label:
+            kind = "temperature"
+        elif unit in ("v", "w", "a") or "psu" in label or "volt" in label or "vbat" in label:
+            kind = "power"
+        else:
+            kind = "other"
+        faults.append((level, kind, name, sensor["status"]))
+    return faults
+
+
+SENSOR_RULES = (
+    # (level, kind, cause, first test, uncertainty)
+    ("fault", "fan", "fan_failure", "read_bmc_events",
+     "A stopped tachometer can also be a failed sensor or an unpopulated header."),
+    ("fault", "temperature", "overtemp", "read_bmc_sensors",
+     "One hot sensor does not identify the cause; compare fans and neighbouring sensors."),
+    ("fault", "power", "power_supply", "read_bmc_events",
+     "A rail or supply reading can be a sensor fault; confirm against the event log."),
+    ("warn", "temperature", "overtemp", "read_bmc_sensors",
+     "One hot sensor does not identify the cause; compare fans and neighbouring sensors."),
+    ("warn", "fan", "fan_failure", "read_bmc_events",
+     "A stopped tachometer can also be a failed sensor or an unpopulated header."),
+)
 
 
 def recommend(observation):
@@ -34,11 +82,25 @@ def recommend(observation):
     if bmc is not None and not isinstance(bmc, dict):
         raise TriageError("bmc_health must be an object or null")
 
+    # Sensor readings are only trusted while the BMC is answering with fresh data.
+    bmc_live = bool(bmc) and bmc.get("reachable") is True and bmc.get("stale") is False
+    faults = sensor_faults(observation.get("bmc_sensors")) if bmc_live else []
+    sensor_match = None
+    for level, kind, cause, test, uncertainty in SENSOR_RULES:
+        found = [fault for fault in faults if fault[0] == level and fault[1] == kind]
+        if found:
+            sensor_match = (cause, test, uncertainty, found[0])
+            break
+
     hypotheses = []
     if power and power.get("state") == "off":
         hypotheses.append({"cause": "power_path", "evidence": ["power state reported off"],
                            "uncertainty": "The source may be stale or miswired."})
         first = "check_power_state"
+    elif sensor_match:
+        cause, first, uncertainty, (_, _, name, status) = sensor_match
+        hypotheses.append({"cause": cause, "evidence": [f"BMC sensor {name} reports {status}"],
+                           "uncertainty": uncertainty})
     elif video and video.get("ok") is False:
         hypotheses.append({"cause": "no_signal_capture", "evidence": ["video frame heartbeat stale"],
                            "uncertainty": "A stale capture does not establish target power state."})

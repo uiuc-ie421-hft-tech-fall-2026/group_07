@@ -3,62 +3,160 @@
   "cases": [
     {
       "name": "power reported off",
-      "observation": {"power": {"state": "off", "source": "gpio_led"}, "video_health": {"ok": false, "last_frame_age_s": null}},
+      "observation": {
+        "power": {
+          "state": "off",
+          "source": "gpio_led"
+        },
+        "video_health": {
+          "ok": false,
+          "last_frame_age_s": null
+        }
+      },
       "cause": "power_path",
       "next_test": "check_power_state"
     },
     {
       "name": "stale video with unknown power",
-      "observation": {"power": {"state": "unknown", "source": "none"}, "video_health": {"ok": false, "last_frame_age_s": 12.5}},
+      "observation": {
+        "power": {
+          "state": "unknown",
+          "source": "none"
+        },
+        "video_health": {
+          "ok": false,
+          "last_frame_age_s": 12.5
+        }
+      },
       "cause": "no_signal_capture",
       "next_test": "check_power_state"
     },
     {
       "name": "confident memory finding without BMC",
-      "observation": {"power": {"state": "on"}, "video_health": {"ok": true, "last_frame_age_s": 0.2},
-                      "memory_finding": {"confidence": 0.8, "evidence": ["rescue-edac: mc0/dimm0 uncorrected=1"]}},
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true,
+          "last_frame_age_s": 0.2
+        },
+        "memory_finding": {
+          "confidence": 0.8,
+          "evidence": [
+            "rescue-edac: mc0/dimm0 uncorrected=1"
+          ]
+        }
+      },
       "cause": "dimm_ecc",
       "next_test": "collect_edac"
     },
     {
       "name": "confident memory finding with live BMC",
-      "observation": {"power": {"state": "on"}, "video_health": {"ok": true},
-                      "memory_finding": {"confidence": 0.7, "evidence": ["operator: memtest errors"]},
-                      "bmc_health": {"reachable": true, "stale": false}},
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "memory_finding": {
+          "confidence": 0.7,
+          "evidence": [
+            "operator: memtest errors"
+          ]
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        }
+      },
       "cause": "dimm_ecc",
       "next_test": "read_bmc_events"
     },
     {
       "name": "confident memory finding with stale BMC",
-      "observation": {"video_health": {"ok": true},
-                      "memory_finding": {"confidence": 0.9, "evidence": ["operator: memtest errors"]},
-                      "bmc_health": {"reachable": true, "stale": true}},
+      "observation": {
+        "video_health": {
+          "ok": true
+        },
+        "memory_finding": {
+          "confidence": 0.9,
+          "evidence": [
+            "operator: memtest errors"
+          ]
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": true
+        }
+      },
       "cause": "dimm_ecc",
       "next_test": "collect_edac"
     },
     {
       "name": "low-confidence memory finding is not acted on",
-      "observation": {"power": {"state": "on"}, "video_health": {"ok": true},
-                      "memory_finding": {"confidence": 0.5, "evidence": ["rescue-edac: mc0/dimm0 corrected=3"]}},
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "memory_finding": {
+          "confidence": 0.5,
+          "evidence": [
+            "rescue-edac: mc0/dimm0 corrected=3"
+          ]
+        }
+      },
       "cause": "unknown",
       "next_test": "check_power_state"
     },
     {
       "name": "memory finding without evidence is not acted on",
-      "observation": {"video_health": {"ok": true}, "memory_finding": {"confidence": 0.95, "evidence": []}},
+      "observation": {
+        "video_health": {
+          "ok": true
+        },
+        "memory_finding": {
+          "confidence": 0.95,
+          "evidence": []
+        }
+      },
       "cause": "unknown",
       "next_test": "check_power_state"
     },
     {
       "name": "boolean confidence is not a number",
-      "observation": {"video_health": {"ok": true}, "memory_finding": {"confidence": true, "evidence": ["x"]}},
+      "observation": {
+        "video_health": {
+          "ok": true
+        },
+        "memory_finding": {
+          "confidence": true,
+          "evidence": [
+            "x"
+          ]
+        }
+      },
       "cause": "unknown",
       "next_test": "check_power_state"
     },
     {
       "name": "healthy observation",
-      "observation": {"observed_at_unix_ms": 1794873600000, "power": {"state": "on", "source": "gpio_led"},
-                      "video_health": {"ok": true, "last_frame_age_s": 0.1}, "memory_finding": null},
+      "observation": {
+        "observed_at_unix_ms": 1794873600000,
+        "power": {
+          "state": "on",
+          "source": "gpio_led"
+        },
+        "video_health": {
+          "ok": true,
+          "last_frame_age_s": 0.1
+        },
+        "memory_finding": null
+      },
       "cause": "unknown",
       "next_test": "check_power_state"
     },
@@ -67,6 +165,241 @@
       "observation": {},
       "cause": "unknown",
       "next_test": "check_power_state"
+    },
+    {
+      "name": "critical fan on a live BMC",
+      "cause": "fan_failure",
+      "next_test": "read_bmc_events",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "CPU1 Temp",
+            "value": 54,
+            "unit": "Cel",
+            "status": "ok"
+          },
+          {
+            "name": "P2-DIMME1 Temp",
+            "value": 78,
+            "unit": "Cel",
+            "status": "warn"
+          },
+          {
+            "name": "FAN4",
+            "value": 0,
+            "unit": "RPM",
+            "status": "crit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "temperature warning on a live BMC",
+      "cause": "overtemp",
+      "next_test": "read_bmc_sensors",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "CPU1 Temp",
+            "value": 54,
+            "unit": "Cel",
+            "status": "ok"
+          },
+          {
+            "name": "P2-DIMME1 Temp",
+            "value": 78,
+            "unit": "Cel",
+            "status": "warn"
+          }
+        ]
+      }
+    },
+    {
+      "name": "critical voltage rail",
+      "cause": "power_supply",
+      "next_test": "read_bmc_events",
+      "observation": {
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "12V",
+            "value": 10.1,
+            "unit": "V",
+            "status": "Critical"
+          }
+        ]
+      }
+    },
+    {
+      "name": "critical temperature outranks a fan warning",
+      "cause": "overtemp",
+      "next_test": "read_bmc_sensors",
+      "observation": {
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "FAN2",
+            "value": 900,
+            "unit": "RPM",
+            "status": "warn"
+          },
+          {
+            "name": "CPU1 Temp",
+            "value": 99,
+            "unit": "Cel",
+            "status": "crit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "flagged sensors from a stale BMC are not trusted",
+      "cause": "unknown",
+      "next_test": "check_power_state",
+      "observation": {
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": true
+        },
+        "bmc_sensors": [
+          {
+            "name": "FAN4",
+            "value": 0,
+            "unit": "RPM",
+            "status": "crit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "flagged sensors without BMC health are not trusted",
+      "cause": "unknown",
+      "next_test": "check_power_state",
+      "observation": {
+        "video_health": {
+          "ok": true
+        },
+        "bmc_sensors": [
+          {
+            "name": "FAN4",
+            "value": 0,
+            "unit": "RPM",
+            "status": "crit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "stopped fans are expected when power is off",
+      "cause": "power_path",
+      "next_test": "check_power_state",
+      "observation": {
+        "power": {
+          "state": "off"
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "FAN4",
+            "value": 0,
+            "unit": "RPM",
+            "status": "crit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "sensor evidence outranks stale video",
+      "cause": "fan_failure",
+      "next_test": "read_bmc_events",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": false,
+          "last_frame_age_s": 30
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "FAN4",
+            "value": 0,
+            "unit": "RPM",
+            "status": "crit"
+          }
+        ]
+      }
+    },
+    {
+      "name": "healthy sensors change nothing",
+      "cause": "unknown",
+      "next_test": "check_power_state",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "CPU1 Temp",
+            "value": 54,
+            "unit": "Cel",
+            "status": "ok"
+          },
+          {
+            "name": "PS1 Status",
+            "value": null,
+            "status": "ok"
+          },
+          "junk",
+          null
+        ]
+      }
     }
   ]
 }

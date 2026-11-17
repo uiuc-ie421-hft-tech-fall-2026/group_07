@@ -6,3 +6,6 @@ PASSWORD=
 PREFER=redfish
 VERIFY_TLS=1
 POLL_INTERVAL_S=3
+# Set to 1 only after the probe shows this BMC's power control works on the
+# target. Until then the sidecar is read-only and the hub uses its own pins.
+POWER_ACTIONS=0

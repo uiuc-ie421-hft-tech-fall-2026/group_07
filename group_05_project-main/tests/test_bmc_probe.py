@@ -22,6 +22,50 @@ class BmcProbeTest(unittest.TestCase):
         self.config.write_text("ENABLED=1\nHOST=192.168.67.10\nUSER=Admin\nPASSWORD=secret\nVERIFY_TLS=1\n")
         self.config.chmod(0o600)
 
+    def test_power_action_posts_one_supported_reset_type(self):
+        target = "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"
+        resources = {
+            "/redfish/v1/": {"Systems": {"@odata.id": "/redfish/v1/Systems"}},
+            "/redfish/v1/Systems": {"Members": [{"@odata.id": "/redfish/v1/Systems/1"}]},
+            "/redfish/v1/Systems/1": {"Id": "1", "Actions": {"#ComputerSystem.Reset": {
+                "target": target,
+                "ResetType@Redfish.AllowableValues": ["On", "ForceOff", "GracefulShutdown", "ForceRestart"]}}},
+        }
+        posts = []
+        client = probe.RedfishClient({"enabled": True}, resources.__getitem__,
+                                     lambda path, body: posts.append((path, body)))
+        self.assertEqual(client.power_action("off"), {"action": "off", "reset_type": "GracefulShutdown"})
+        self.assertEqual(client.power_action("force_off")["reset_type"], "ForceOff")
+        # This BMC has no PowerCycle, so a cycle falls back to a forced restart.
+        self.assertEqual(client.power_action("cycle")["reset_type"], "ForceRestart")
+        self.assertEqual(posts, [(target, {"ResetType": "GracefulShutdown"}),
+                                 (target, {"ResetType": "ForceOff"}),
+                                 (target, {"ResetType": "ForceRestart"})])
+
+        for action in ("wipe", "", None):
+            with self.assertRaises(probe.ProbeError):
+                client.power_action(action)
+        resources["/redfish/v1/Systems/1"]["Actions"]["#ComputerSystem.Reset"][
+            "ResetType@Redfish.AllowableValues"] = ["On"]
+        with self.assertRaises(probe.ProbeError):
+            client.power_action("off")
+        resources["/redfish/v1/Systems/1"]["Actions"]["#ComputerSystem.Reset"]["target"] = "https://evil/x"
+        with self.assertRaises(probe.ProbeError):
+            client.power_action("on")
+        resources["/redfish/v1/Systems/1"]["Actions"] = {}
+        with self.assertRaises(probe.ProbeError):
+            client.power_action("on")
+        self.assertEqual(len(posts), 3)
+
+    @unittest.skipIf(sys.platform == "win32", "config file modes are POSIX only")
+    def test_power_actions_are_off_unless_the_config_opts_in(self):
+        self.assertFalse(probe.read_config(self.config)["power_actions"])
+        self.config.write_text(self.config.read_text() + "POWER_ACTIONS=1\n")
+        self.assertTrue(probe.read_config(self.config)["power_actions"])
+        self.config.write_text(self.config.read_text().replace("POWER_ACTIONS=1", "POWER_ACTIONS=yes"))
+        with self.assertRaises(probe.ProbeError):
+            probe.read_config(self.config)
+
     def test_discovers_power_sensors_events_and_firmware_without_mutations(self):
         resources = {
             "/redfish/v1/": {"Systems": {"@odata.id": "/redfish/v1/Systems"},

@@ -17,6 +17,19 @@ class SidecarHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    posts = []
+    post_status = 200
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        type(self).posts.append((self.path, json.loads(body)))
+        reply = json.dumps({"status": "ok"} if self.post_status == 200 else {"error": "x"}).encode()
+        self.send_response(self.post_status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
     def log_message(self, *_args):
         pass
 
@@ -37,7 +50,8 @@ class BmcProxyTest(unittest.TestCase):
         self.assertTrue(json.loads(body)["bmc"])
         for path, upstream in (("/api/bmc/health", "/health"),
                                ("/api/bmc/sensors", "/sensors"),
-                               ("/api/bmc/events", "/events")):
+                               ("/api/bmc/events", "/events"),
+                               ("/api/bmc/history", "/history")):
             status, _, body = server.request(path)
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["path"], upstream)
@@ -52,6 +66,60 @@ class BmcProxyTest(unittest.TestCase):
         status, _, body = server.request("/api/bmc/health")
         self.assertEqual(status, 503)
         self.assertEqual(json.loads(body)["error"], "bmc_unavailable")
+
+
+class BmcPowerProxyTest(unittest.TestCase):
+    def start(self, verified):
+        SidecarHandler.posts = []
+        SidecarHandler.post_status = 200
+        sidecar = ThreadingHTTPServer(("127.0.0.1", 0), SidecarHandler)
+        thread = threading.Thread(target=sidecar.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 1)
+        self.addCleanup(sidecar.server_close)
+        self.addCleanup(sidecar.shutdown)
+        server = ServerFixture(extra_env={"KVM_BMC_TEST_PORT": str(sidecar.server_port),
+                                          "KVM_BMC_VERIFIED": "1" if verified else "0"}).start()
+        self.addCleanup(server.stop)
+        return server
+
+    def power(self, server, body):
+        status, _, reply = server.request("/api/power", "POST", body)
+        return status, json.loads(reply)
+
+    def test_power_via_bmc_is_forwarded_audited_and_leaves_the_pins_alone(self):
+        server = self.start(verified=True)
+        gpio_before = server.command_log.read_text() if server.command_log.exists() else ""
+        self.assertEqual(self.power(server, {"action": "off", "via": "bmc"}),
+                         (200, {"status": "ok", "action": "off", "via": "bmc"}))
+        self.assertEqual(self.power(server, {"action": "reset", "via": "bmc"})[0], 200)
+        self.assertEqual(self.power(server, {"action": "force_off", "via": "bmc"})[0], 200)
+        self.assertEqual(SidecarHandler.posts, [("/power", {"action": "off"}), ("/power", {"action": "reset"}),
+                                                ("/power", {"action": "force_off"})])
+        self.assertEqual(self.power(server, {"action": "wipe", "via": "bmc"})[0], 400)
+        self.assertEqual(self.power(server, {"action": "pulse", "via": "bmc"})[0], 400)
+        self.assertEqual(len(SidecarHandler.posts), 3)
+
+        SidecarHandler.post_status = 403
+        self.assertEqual(self.power(server, {"action": "on", "via": "bmc"})[1]["error"], "bmc_power_disabled")
+        SidecarHandler.post_status = 502
+        status, reply = self.power(server, {"action": "on", "via": "bmc"})
+        self.assertEqual((status, reply["error"]), (502, "bmc_power_failed"))
+
+        # None of this touched the hub's own power pins.
+        gpio_after = server.command_log.read_text() if server.command_log.exists() else ""
+        self.assertEqual(gpio_after, gpio_before)
+        status, _, body = server.request("/api/audit?action=power")
+        events = [(event["target"], event["via"], event["result"]) for event in json.loads(body)]
+        self.assertEqual(sorted(events), sorted([("off", "bmc", "ok"), ("reset", "bmc", "ok"),
+                                                 ("force_off", "bmc", "ok"), ("on", "bmc", "error"),
+                                                 ("on", "bmc", "error")]))
+
+    def test_power_via_bmc_is_refused_until_the_bmc_is_verified(self):
+        server = self.start(verified=False)
+        status, reply = self.power(server, {"action": "off", "via": "bmc"})
+        self.assertEqual((status, reply["error"]), (503, "bmc_unavailable"))
+        self.assertEqual(SidecarHandler.posts, [])
 
 
 if __name__ == "__main__":
