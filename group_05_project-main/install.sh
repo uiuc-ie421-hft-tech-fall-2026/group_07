@@ -17,7 +17,13 @@ sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsma
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
-sudo install -d -m 700 /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory
+sudo install -d -m 700 /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory /var/lib/kvm/alerts
+sudo install -d -m 755 /run/kvm
+if ! sudo test -f /etc/kvm/monitor.conf; then
+    sudo install -m 0600 config/monitor.conf.example /etc/kvm/monitor.conf
+fi
+sudo chown root:root /etc/kvm/monitor.conf
+sudo chmod 0600 /etc/kvm/monitor.conf
 if ! sudo test -f /etc/kvm/bmc.conf; then
     sudo install -m 0600 config/bmc.conf.example /etc/kvm/bmc.conf
 fi
@@ -110,7 +116,7 @@ sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
 sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
     system/kvm-web.service system/kvm-nbd.service system/kvm-netboot.service \
     system/kvm-boot-http.service system/kvm-bmc.service system/kvm-hub.service \
-    system/kvm-hub-net.service /etc/systemd/system/
+    system/kvm-hub-net.service system/kvm-monitor.service /etc/systemd/system/
 # Advertise the hub as <hostname>.local with an HTTPS service record.
 sudo install -D -m 644 system/avahi/kvm-hub.service /etc/avahi/services/kvm-hub.service
 sudo systemctl daemon-reload
@@ -134,6 +140,12 @@ for service in kvm-hub-net kvm-hub avahi-daemon; do
     sudo systemctl enable "$service"
     sudo systemctl restart "$service" || echo "Warning: $service did not start; see journalctl -u $service" >&2
 done
+if sudo grep -Eq '^ENABLED=1$' /etc/kvm/monitor.conf; then
+    sudo systemctl enable kvm-monitor
+    sudo systemctl restart kvm-monitor
+else
+    sudo systemctl disable --now kvm-monitor 2>/dev/null || true
+fi
 sudo systemctl enable caddy
 sudo systemctl restart caddy
 

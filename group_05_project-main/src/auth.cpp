@@ -6,6 +6,7 @@
 
 #include <cctype>
 #include <cerrno>
+#include <fcntl.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,7 @@ std::string g_auth_conf;
 std::string g_session_dir;
 int g_session_ttl = kDefaultTtlSec;
 bool g_auth_disabled = false;
+std::string g_monitor_token;  // empty: the monitor token is disabled
 
 // Failed sign-ins per client address. Password checks are deliberately slow and
 // run on the control loop, so repeated guesses are refused before the check.
@@ -381,6 +383,27 @@ void auth_init() {
     if (g_session_ttl < 60) g_session_ttl = 60;
   }
 
+  // A fresh read-only token for the hub monitor on every start. It is only
+  // readable by this service's user and is never sent to browsers.
+  const std::string monitor_path = env_or("KVM_MONITOR_TOKEN_PATH", "/run/kvm/monitor.token");
+  g_monitor_token.clear();
+  if (monitor_path != "off") {
+    std::string token = random_token_hex(32);
+    size_t slash = monitor_path.rfind('/');
+    if (slash != std::string::npos && slash > 0) mkdir_p(monitor_path.substr(0, slash), 0755);
+    std::string temporary = monitor_path + ".tmp";
+    int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    bool written = fd >= 0 && fchmod(fd, 0600) == 0 &&
+                   write(fd, token.data(), token.size()) == static_cast<ssize_t>(token.size());
+    if (fd >= 0) close(fd);
+    if (written && rename(temporary.c_str(), monitor_path.c_str()) == 0) {
+      g_monitor_token = token;
+    } else {
+      unlink(temporary.c_str());
+      std::cerr << "Warning: could not write the monitor token to " << monitor_path << std::endl;
+    }
+  }
+
   std::cout << "Auth: conf=" << g_auth_conf
             << " sessions=" << g_session_dir
             << " disabled=" << (g_auth_disabled ? "yes" : "no") << std::endl;
@@ -426,6 +449,29 @@ bool auth_is_public(const struct mg_http_message *hm) {
 }
 
 bool auth_check(const struct mg_http_message *hm, AuthUser *out) {
+  // The hub monitor may read status, and nothing else. GET /api/power presses
+  // the power button, so this is an allowlist rather than "any GET".
+  struct mg_str *monitor = mg_http_get_header((struct mg_http_message *)hm, "X-KVM-Monitor-Token");
+  if (monitor) {
+    static const char *const readable[] = {
+      "/api/capabilities", "/api/agent/observation", "/api/netboot", "/api/netdisk/status",
+      "/api/inventory", "/api/bmc/health", "/api/bmc/sensors", "/api/alerts", "/api/video/health",
+    };
+    bool path_ok = false;
+    for (const char *path : readable) path_ok = path_ok || mg_match(hm->uri, mg_str(path), NULL);
+    if (!path_ok || g_monitor_token.empty() || mg_strcasecmp(hm->method, mg_str("GET")) != 0 ||
+        monitor->len != g_monitor_token.size()) {
+      return false;
+    }
+    unsigned char difference = 0;
+    for (size_t i = 0; i < monitor->len; ++i) difference |= monitor->buf[i] ^ g_monitor_token[i];
+    if (difference != 0) return false;
+    if (out) {
+      out->user = "monitor";
+      out->role = "monitor";
+    }
+    return true;
+  }
   if (g_auth_disabled) {
     if (out) {
       out->user = "lab";

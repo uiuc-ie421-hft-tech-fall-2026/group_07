@@ -28,6 +28,9 @@ for service in kvm-hub kvm-hub-net; do
 done
 sudo rm -f /etc/avahi/services/kvm-hub.service
 
+sudo systemctl stop kvm-monitor 2>/dev/null || true
+sudo systemctl disable kvm-monitor 2>/dev/null || true
+sudo rm -f /etc/systemd/system/kvm-monitor.service
 sudo systemctl daemon-reload
 
 sudo rm -rf /opt/pikvm

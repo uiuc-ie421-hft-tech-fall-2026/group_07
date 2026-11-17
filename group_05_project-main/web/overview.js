@@ -104,6 +104,10 @@ function overviewRows(state) {
       : `Recorded ${finding.recorded_at || "at an unknown time"} by ${finding.recorded_by || "unknown"}`,
   });
 
+  const monitor = consoleMonitorStatus(state.alerts, Date.now());
+  rows.push({ id: "monitor", label: "Monitor", tab: "activity", tone: monitor.tone,
+              value: monitor.label, detail: monitor.detail });
+
   const audit = state.lastAudit;
   rows.push({
     id: "activity", label: "Last action", tab: "activity",
@@ -203,7 +207,11 @@ if (typeof document !== "undefined") {
       if (updated) updated.textContent = `Updated ${new Date(state.updatedAt).toLocaleTimeString()}`;
 
       if (attention) {
-        const alerts = consoleAlerts(state);
+        // The monitor knows how long each alert has been open; the console does not.
+        const since = new Map((Array.isArray(state.alerts?.active) ? state.alerts.active : [])
+          .filter((item) => item && typeof item.id === "string").map((item) => [item.id, item.since]));
+        const alerts = consoleAlerts(state).map((alert) => since.get(alert.id)
+          ? { ...alert, detail: `${alert.detail} Open since ${since.get(alert.id)}.` } : alert);
         if (attentionMeta) attentionMeta.textContent = alerts.length ? `${alerts.length} to review` : "All clear";
         if (changed("alerts", alerts)) attention.replaceChildren(...(alerts.length ? alerts : [{
           severity: "ok", title: "Nothing needs attention",

@@ -1,0 +1,277 @@
+"""Hub monitor: alert rules, debouncing, notifications and an end-to-end run against kvm-web."""
+
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import urllib.error
+
+from server_fixture import ServerFixture
+
+
+SERVICE = Path(__file__).resolve().parents[1] / "services/kvm-monitor"
+spec = importlib.util.spec_from_file_location("kvm_monitor", SERVICE / "monitor.py")
+monitor = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(monitor)
+
+
+def alert(alert_id, severity="fault", title=None):
+    return {"id": alert_id, "severity": severity, "title": title or alert_id, "detail": "detail", "tab": None}
+
+
+class Response(io.BytesIO):
+    def __init__(self, status=200):
+        super().__init__(b"ok")
+        self.status = status
+
+
+class Opener:
+    """Records requests instead of sending them."""
+
+    def __init__(self, status=200, fail=False):
+        self.requests = []
+        self.status = status
+        self.fail = fail
+
+    def open(self, request, timeout):
+        self.requests.append(request)
+        if self.fail:
+            raise urllib.error.URLError("unreachable")
+        return Response(self.status)
+
+
+class AlertRuleTest(unittest.TestCase):
+    def test_rules_match_the_shared_cases(self):
+        cases = json.loads((SERVICE / "alert-cases.json").read_text())["cases"]
+        self.assertGreaterEqual(len(cases), 12)
+        for case in cases:
+            with self.subTest(case["name"]):
+                got = [[item["id"], item["severity"], item["title"], item["detail"]]
+                       for item in monitor.evaluate(case["state"])]
+                self.assertEqual(got, case["expected"])
+
+
+class TrackerTest(unittest.TestCase):
+    def test_debounces_escalates_reminds_and_clears(self):
+        tracker = monitor.Tracker(raise_after=2, clear_after=2, remind_s=600)
+        kinds = lambda events: [(event["event"], event["id"]) for event in events]
+
+        # One bad sample is not enough.
+        self.assertEqual(tracker.update([alert("fan", "warn")], 0), [])
+        self.assertEqual(tracker.update([], 15), [])
+        self.assertEqual(tracker.update([alert("fan", "warn")], 30), [])
+        raised = tracker.update([alert("fan", "warn")], 45)
+        self.assertEqual(kinds(raised), [("raised", "fan")])
+        self.assertEqual(raised[0]["since"], "1970-01-01T00:00:30Z")  # when the run that raised it began
+
+        # Warn to fault is news; staying a fault is a reminder only after remind_s.
+        self.assertEqual(kinds(tracker.update([alert("fan", "fault")], 60)), [("escalated", "fan")])
+        self.assertEqual(tracker.update([alert("fan", "fault")], 600), [])
+        self.assertEqual(kinds(tracker.update([alert("fan", "fault")], 660)), [("reminder", "fan")])
+        self.assertEqual(tracker.update([alert("fan", "fault")], 700), [])
+
+        # One clear sample is not enough either.
+        self.assertEqual(tracker.update([], 715), [])
+        self.assertEqual(tracker.update([alert("fan", "fault")], 730), [])
+        self.assertEqual(tracker.update([], 745), [])
+        cleared = tracker.update([], 760)
+        self.assertEqual(kinds(cleared), [("cleared", "fan")])
+        self.assertEqual(tracker.snapshot(), [])
+
+    def test_warnings_do_not_remind_and_raise_after_one_is_immediate(self):
+        tracker = monitor.Tracker(raise_after=1, clear_after=1, remind_s=60)
+        self.assertEqual([event["event"] for event in tracker.update([alert("a", "warn"), alert("b")], 0)],
+                         ["raised", "raised"])
+        self.assertEqual([event["id"] for event in tracker.update([alert("a", "warn"), alert("b")], 3600)], ["b"])
+        snapshot = tracker.snapshot()
+        self.assertEqual([item["id"] for item in snapshot], ["b", "a"])  # faults first
+        self.assertEqual(snapshot[0]["since"], "1970-01-01T00:00:00Z")
+
+
+EVENT = {"event": "raised", "id": "sensor:fan4", "severity": "fault", "title": "FAN4 critical",
+         "detail": "BMC reports 0 RPM.", "at": "2026-11-17T09:00:00Z", "since": "2026-11-17T08:59:30Z"}
+CLEARED = {**EVENT, "event": "cleared", "at": "2026-11-17T10:00:00Z"}
+
+
+class NotifierTest(unittest.TestCase):
+    def notifier(self, opener, **config):
+        return monitor.Notifier({"hub_name": "rack-a", "webhook_url": "https://hooks.example/x", **config}, opener)
+
+    def test_webhook_formats(self):
+        for kind, check in (
+            ("json", lambda body: self.assertEqual((json.loads(body)["subject"], json.loads(body)["events"][0]["id"]),
+                                                   ("[rack-a] FAN4 critical (+1 more)", "sensor:fan4"))),
+            ("slack", lambda body: self.assertTrue(json.loads(body)["text"].startswith("*[rack-a] FAN4 critical"))),
+            ("discord", lambda body: self.assertIn("FAULT FAN4 critical: BMC reports 0 RPM.", json.loads(body)["content"])),
+            ("ntfy", lambda body: self.assertIn(b"OK    cleared: FAN4 critical", body)),
+        ):
+            with self.subTest(kind):
+                opener = Opener()
+                results = self.notifier(opener, webhook_format=kind).send([EVENT, CLEARED])
+                self.assertEqual(results, {"webhook": "ok"})
+                request = opener.requests[0]
+                self.assertEqual((request.full_url, request.get_method()), ("https://hooks.example/x", "POST"))
+                check(request.data)
+        opener = Opener()
+        self.notifier(opener, webhook_format="ntfy").send([EVENT])
+        self.assertEqual(opener.requests[0].get_header("Priority"), "high")
+        opener = Opener()
+        self.notifier(opener, webhook_format="ntfy").send([CLEARED])
+        self.assertEqual(opener.requests[0].get_header("Priority"), "default")
+        self.assertEqual(monitor.summarize("rack-a", [CLEARED])[0], "[rack-a] 1 alert(s) cleared")
+
+    def test_failures_are_reported_not_raised(self):
+        self.assertEqual(self.notifier(Opener(fail=True)).send([EVENT]), {"webhook": "failed: URLError"})
+        self.assertEqual(self.notifier(Opener(status=500)).send([EVENT])["webhook"], "failed: ValueError")
+
+    def test_email(self):
+        sent = []
+
+        class Smtp:
+            def __init__(self, host, port, timeout):
+                sent.append(("connect", host, port))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def starttls(self):
+                sent.append(("starttls",))
+
+            def login(self, user, password):
+                sent.append(("login", user))
+
+            def send_message(self, message):
+                sent.append(("send", message["Subject"], message["To"], message.get_content()))
+
+        notifier = monitor.Notifier({"hub_name": "rack-a", "smtp_host": "mail.example", "smtp_port": 587,
+                                     "smtp_user": "hub", "smtp_password": "pw", "smtp_to": "ops@example.com"},
+                                    Opener(), smtp_factory=Smtp)
+        self.assertEqual(notifier.channels(), ["email"])
+        self.assertEqual(notifier.send([EVENT]), {"email": "ok"})
+        self.assertEqual(sent[:3], [("connect", "mail.example", 587), ("starttls",), ("login", "hub")])
+        self.assertEqual(sent[3][1:3], ("[rack-a] FAN4 critical", "ops@example.com"))
+        self.assertIn("BMC reports 0 RPM.", sent[3][3])
+
+
+class FakeClient:
+    def __init__(self):
+        self.state = {}
+
+    def collect(self):
+        return self.state
+
+
+class FakeNotifier:
+    def __init__(self, ok=True):
+        self.ok = ok
+        self.batches = []
+
+    def channels(self):
+        return ["webhook:json"]
+
+    def send(self, events):
+        self.batches.append([event["event"] for event in events])
+        return {"webhook": "ok" if self.ok else "failed: URLError"}
+
+
+class MonitorServiceTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-monitor-test-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = {"state_path": str(self.root / "alerts.json"), "history_path": str(self.root / "h/history.jsonl"),
+                       "poll_s": 15, "raise_after": 1, "clear_after": 1, "remind_s": 0, "hub_name": "rack-a"}
+
+    def test_poll_writes_state_and_history_and_retries_delivery(self):
+        client, notifier = FakeClient(), FakeNotifier(ok=False)
+        ticks = [1000.0]
+        service = monitor.Monitor(self.config, client, notifier, clock=lambda: ticks[0])
+        client.state = {"observation": None}
+        service.poll_once()
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertTrue(state["running"])
+        self.assertEqual(state["updated_at_unix_ms"], 1000000)
+        self.assertEqual([item["id"] for item in state["active"]], ["hub_status"])
+        self.assertFalse(state["last_check_ok"])
+        self.assertEqual(state["undelivered_batches"], 1)
+        self.assertEqual(state["last_delivery"]["results"], {"webhook": "failed: URLError"})
+
+        notifier.ok = True
+        ticks[0] += 15
+        client.state = {"observation": {"power": {"state": "on"}}}
+        service.poll_once()
+        # The failed batch is retried, then the clear goes out.
+        self.assertEqual(notifier.batches, [["raised"], ["raised"], ["cleared"]])
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual(state["undelivered_batches"], 0)
+        self.assertEqual([event["event"] for event in state["recent"]], ["cleared", "raised"])
+        history = (self.root / "h/history.jsonl").read_text().splitlines()
+        self.assertEqual([json.loads(line)["event"] for line in history], ["raised", "cleared"])
+
+    def test_clears_can_be_kept_quiet_and_retries_are_bounded(self):
+        notifier = FakeNotifier(ok=False)
+        client = FakeClient()
+        service = monitor.Monitor({**self.config, "notify_cleared": False}, client, notifier, clock=lambda: 0.0)
+        client.state = {"observation": None}
+        for _ in range(8):
+            service.poll_once()
+        self.assertEqual(len(notifier.batches), 5)   # one batch, tried five times, then dropped
+        client.state = {}
+        service.poll_once()
+        self.assertEqual(len(notifier.batches), 5)   # the clear is recorded but not sent
+        self.assertEqual(service.recent[-1]["event"], "cleared")
+
+    def test_config(self):
+        path = self.root / "monitor.conf"
+        self.assertFalse(monitor.read_config(path)["enabled"])
+        path.write_text("# hub\nENABLED=1\nHUB_NAME=rack-a\nPOLL_S=30\nWEBHOOK_URL=https://ntfy.sh/x\n"
+                        "WEBHOOK_FORMAT=ntfy\nNOTIFY_CLEARED=0\n")
+        config = monitor.read_config(path)
+        self.assertEqual((config["enabled"], config["poll_s"], config["webhook_format"], config["notify_cleared"]),
+                         (True, 30, "ntfy", False))
+        for bad in ("WEBHOOK_FORMAT=teams\n", "POLL_S=1\n", "POLL_S=abc\n", "ENABLED=yes\n", "NOPE=1\n", "junk\n"):
+            with self.subTest(bad):
+                path.write_text(bad)
+                with self.assertRaises(monitor.MonitorError):
+                    monitor.read_config(path)
+
+
+class EndToEndTest(unittest.TestCase):
+    def test_monitor_reads_the_real_server_and_publishes_alerts(self):
+        server = ServerFixture().start()
+        self.addCleanup(server.stop)
+        token = Path(server.env["KVM_MONITOR_TOKEN_PATH"])
+        alerts_path = Path(server.env["KVM_ALERTS_PATH"])
+        client = monitor.HubClient(server.base, token)
+        state = client.collect()
+        self.assertIsInstance(state["observation"], dict)
+        self.assertIn("bmc", state["capabilities"])
+
+        notifier = FakeNotifier()
+        service = monitor.Monitor({"state_path": str(alerts_path), "history_path": "", "raise_after": 2,
+                                   "clear_after": 2, "remind_s": 0, "poll_s": 15}, client, notifier)
+        service.poll_once()
+        self.assertEqual(notifier.batches, [])
+        service.poll_once()
+        # No frames and no HID output on the test server: both are raised once.
+        self.assertEqual(notifier.batches, [["raised", "raised"]])
+        status, _, body = server.request("/api/alerts")
+        published = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertTrue(published["running"])
+        self.assertEqual(sorted(item["id"] for item in published["active"]), ["input_unavailable", "video_stale"])
+
+        # A stale token after a restart is read again from the file.
+        server.restart()
+        self.assertIsInstance(client.collect()["observation"], dict)
+        token.unlink()
+        self.assertIsNone(client.collect()["observation"])
+
+
+if __name__ == "__main__":
+    unittest.main()

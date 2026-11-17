@@ -19,7 +19,7 @@ If half the backlog dies, **this** still ships for evaluation. Everything else i
 | ID | Deliverable | Notes |
 |---|---|---|
 | D1 | BMC as the preferred control path: power, then remote console and virtual media where the vendor allows | Extends M6, which is read-only telemetry today |
-| D2 | Hub-side monitor and notification channel so alerts reach someone without the console open | Needed for "alert only when issues arise" |
+| D2 | Hub-side monitor and notification channel so alerts reach someone without the console open | Built: `kvm-monitor` with webhook (JSON, Slack, Discord, ntfy) and email; see `group_05_project-main/docs/MONITOR.md` |
 | D3 | Agent performs routine, reversible tasks unattended; destructive ones stay gated | Extends M7 |
 | D4 | Fan policy and tuning over the BMC with thermal protection preserved | Was stretch S2 |
 

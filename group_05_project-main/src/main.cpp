@@ -452,6 +452,31 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (bmc_proxy_handle_http(c, hm)) return;
         if (inventory_handle_http(c, hm, audit_user)) return;
 
+        // Alert state written by the hub monitor on every poll (services/kvm-monitor).
+        if (mg_match(hm->uri, mg_str("/api/alerts"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("GET")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "GET required");
+                return;
+            }
+            const char *configured = std::getenv("KVM_ALERTS_PATH");
+            const std::string path = configured && *configured ? configured : "/run/kvm/alerts.json";
+            std::string data;
+            if (FILE *file = std::fopen(path.c_str(), "rb")) {
+                char buffer[8192];
+                size_t count;
+                while ((count = std::fread(buffer, 1, sizeof(buffer), file)) > 0 && data.size() <= 256 * 1024) {
+                    data.append(buffer, count);
+                }
+                std::fclose(file);
+            }
+            cJSON *parsed = data.size() <= 256 * 1024 ? cJSON_ParseWithLength(data.data(), data.size()) : nullptr;
+            const bool valid = cJSON_IsObject(parsed);
+            cJSON_Delete(parsed);
+            mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s\n",
+                          valid ? data.c_str() : "{\"running\":false}");
+            return;
+        }
+
         if (mg_match(hm->uri, mg_str("/api/capabilities"), NULL)) {
             // BMC support is advertised only after explicit hardware verification.
             const char *bmc_verified = std::getenv("KVM_BMC_VERIFIED");

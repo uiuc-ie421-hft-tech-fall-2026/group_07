@@ -1,0 +1,29 @@
+# Hub monitor (services/kvm-monitor). Installed to /etc/kvm/monitor.conf, mode 0600.
+# The service only runs with ENABLED=1. Test a channel with:
+#   sudo python3 /opt/pikvm/services/kvm-monitor/monitor.py --test-notify
+ENABLED=0
+
+# Name used in notification subjects, e.g. the rack and server it watches.
+HUB_NAME=hub
+
+# How often to check, and how many checks in a row an alert must persist before
+# anyone is notified or told it cleared. REMIND_S repeats unresolved faults
+# (0 turns reminders off).
+POLL_S=15
+RAISE_AFTER=2
+CLEAR_AFTER=2
+REMIND_S=3600
+NOTIFY_CLEARED=1
+
+# Webhook: json (generic), slack, discord or ntfy. Leave WEBHOOK_URL empty to skip.
+WEBHOOK_URL=
+WEBHOOK_FORMAT=json
+
+# Email over SMTP. Leave SMTP_HOST empty to skip.
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_STARTTLS=1
+SMTP_USER=
+SMTP_PASSWORD=
+SMTP_FROM=
+SMTP_TO=

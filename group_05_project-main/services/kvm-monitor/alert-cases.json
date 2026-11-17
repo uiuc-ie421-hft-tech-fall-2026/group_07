@@ -1,0 +1,128 @@
+{
+  "comment": "Shared expectations for evaluate() in services/kvm-monitor/monitor.py and consoleAlerts() in web/console_status.js. Each expected alert is [id, severity, title, detail].",
+  "cases": [
+    {
+      "name": "healthy target with a live BMC",
+      "state": {
+        "capabilities": {"bmc": true},
+        "observation": {"power": {"state": "on"}, "video_health": {"ok": true}, "input": {"transport": "uart", "ready": true}, "memory_finding": null},
+        "netboot": {"enabled": true, "controlStatus": "idle"},
+        "bmc": {"reachable": true, "stale": false},
+        "bmcSensors": {"sensors": [{"id": "cpu1", "name": "CPU1 Temp", "value": 54, "unit": "C", "status": "ok"}]}
+      },
+      "expected": []
+    },
+    {
+      "name": "nothing loaded yet",
+      "state": {},
+      "expected": []
+    },
+    {
+      "name": "hub did not answer",
+      "state": {"capabilities": null, "observation": null, "netboot": null},
+      "expected": [["hub_status", "fault", "Hub status unavailable", "The hub did not return power and video status."]]
+    },
+    {
+      "name": "no video while powered on, and no input",
+      "state": {"observation": {"power": {"state": "on"}, "video_health": {"ok": false, "last_frame_age_s": 40}, "input": {"transport": "uart", "ready": false}}},
+      "expected": [
+        ["video_stale", "warn", "No fresh video from the target", "The target reports power on but frames are not arriving."],
+        ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The hub cannot open its link to the input emulator."]
+      ]
+    },
+    {
+      "name": "no video with unknown power, gadget input missing",
+      "state": {"observation": {"power": {"state": "unknown"}, "video_health": {"ok": false, "last_frame_age_s": null}, "input": {"transport": "gadget", "ready": false}}},
+      "expected": [
+        ["video_stale", "warn", "No fresh video from the target", "Frames are not arriving and the power state is unknown."],
+        ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The USB gadget endpoints on the hub are not open."]
+      ]
+    },
+    {
+      "name": "no video is expected while the target is off",
+      "state": {"observation": {"power": {"state": "off"}, "video_health": {"ok": false, "last_frame_age_s": null}}},
+      "expected": []
+    },
+    {
+      "name": "failed netboot change, with and without an error text",
+      "state": {"netboot": {"enabled": true, "controlStatus": "failed", "controlError": "systemctl failed"}},
+      "expected": [["netboot_failed", "fault", "Netboot change failed", "systemctl failed"]]
+    },
+    {
+      "name": "failed netboot change without an error text",
+      "state": {"netboot": {"controlStatus": "failed"}},
+      "expected": [["netboot_failed", "fault", "Netboot change failed", "See the Boot section."]]
+    },
+    {
+      "name": "BMC not answering",
+      "state": {"capabilities": {"bmc": true}, "bmc": null, "bmcSensors": {"sensors": [{"name": "FAN4", "status": "critical"}]}},
+      "expected": [["bmc_unreachable", "fault", "BMC unreachable", "Falling back to IP-KVM control only."]]
+    },
+    {
+      "name": "BMC stale",
+      "state": {"capabilities": {"bmc": true}, "bmc": {"reachable": true, "stale": true}},
+      "expected": [["bmc_stale", "warn", "BMC readings are stale", "The last successful poll is too old to trust."]]
+    },
+    {
+      "name": "BMC not verified is ignored",
+      "state": {"capabilities": {"bmc": false}, "bmc": null},
+      "expected": []
+    },
+    {
+      "name": "flagged sensors, faults first, integer readings and missing values",
+      "state": {
+        "capabilities": {"bmc": true},
+        "bmc": {"reachable": true, "stale": false},
+        "bmcSensors": {"sensors": [
+          {"id": "dimme1", "name": "P2-DIMME1 Temp", "value": 78.0, "unit": "C", "status": "warning"},
+          {"id": "cpu1", "name": "CPU1 Temp", "value": 54, "unit": "C", "status": "ok"},
+          {"id": "fan4", "name": "FAN4", "value": 0, "unit": "RPM", "status": "Critical"},
+          {"id": "ps1", "name": "PS1 Status", "value": null, "status": "Degraded"},
+          {"name": "12V", "value": 10.85, "unit": "V", "status": "fail"},
+          null,
+          {"id": "nostatus", "name": "X"}
+        ]}
+      },
+      "expected": [
+        ["sensor:fan4", "fault", "FAN4 critical", "BMC reports 0 RPM."],
+        ["sensor:12V", "fault", "12V fail", "BMC reports 10.85 V."],
+        ["sensor:dimme1", "warn", "P2-DIMME1 Temp warning", "BMC reports 78 C."],
+        ["sensor:ps1", "warn", "PS1 Status degraded", "BMC reports no reading."]
+      ]
+    },
+    {
+      "name": "more than five flagged sensors",
+      "state": {
+        "capabilities": {"bmc": true},
+        "bmc": {"reachable": true, "stale": false},
+        "bmcSensors": {"sensors": [
+          {"id": "f1", "name": "FAN1", "value": 0, "unit": "RPM", "status": "crit"},
+          {"id": "f2", "name": "FAN2", "value": 0, "unit": "RPM", "status": "crit"},
+          {"id": "f3", "name": "FAN3", "value": 0, "unit": "RPM", "status": "crit"},
+          {"id": "f4", "name": "FAN4", "value": 0, "unit": "RPM", "status": "crit"},
+          {"id": "f5", "name": "FAN5", "value": 0, "unit": "RPM", "status": "crit"},
+          {"id": "f6", "name": "FAN6", "value": 0, "unit": "RPM", "status": "crit"},
+          {"id": "f7", "name": "FAN7", "value": 0, "unit": "RPM", "status": "warn"}
+        ]}
+      },
+      "expected": [
+        ["sensor:f1", "fault", "FAN1 crit", "BMC reports 0 RPM."],
+        ["sensor:f2", "fault", "FAN2 crit", "BMC reports 0 RPM."],
+        ["sensor:f3", "fault", "FAN3 crit", "BMC reports 0 RPM."],
+        ["sensor:f4", "fault", "FAN4 crit", "BMC reports 0 RPM."],
+        ["sensor:f5", "fault", "FAN5 crit", "BMC reports 0 RPM."],
+        ["sensors_more", "warn", "2 more sensor(s) flagged", "Open the BMC section for the full list."]
+      ]
+    },
+    {
+      "name": "confident memory finding, but not a low-confidence one",
+      "state": {"observation": {"memory_finding": {"slot_label": "P2-DIMME1", "confidence": 0.8, "recorded_at": "2026-11-16T10:05:00Z"}}},
+      "expected": [["memory_finding", "fault", "Memory finding at P2-DIMME1", "Recorded 2026-11-16T10:05:00Z with confidence 0.80."]]
+    },
+    {
+      "name": "low-confidence memory finding",
+      "state": {"observation": {"memory_finding": {"slot_label": "A1", "confidence": 0.5}}},
+      "expected": []
+    }
+  ]
+}
