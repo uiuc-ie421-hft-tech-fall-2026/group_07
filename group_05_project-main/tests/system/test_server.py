@@ -79,6 +79,8 @@ class ServerTests(unittest.TestCase):
             "KVM_AUTH_CONF": str(self.root / "config/auth.conf"),
             "KVM_SESSION_DIR": str(self.root / "sessions"),
             "KVM_AUDIT_PATH": str(self.root / "audit/actions.jsonl"),
+            "KVM_MONITOR_TOKEN_PATH": str(self.root / "run/monitor.token"),
+            "KVM_ALERTS_PATH": str(self.root / "run/alerts.json"),
             "KVM_SESSION_TTL_S": "3600",
             "KVM_LOGIN_LOCKOUT_S": "1",
             "KVM_TEST_PIN_LOG": str(self.pin_log),
@@ -240,6 +242,47 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/auth/logout", cookie=cookie)[0], 200)
         self.assertEqual(self.request("GET", "/api/files", cookie=cookie)[0], 401)
         self.assertEqual(self.request("GET", "/api/auth/verify", cookie=cookie)[0], 401)
+
+    def test_monitor_token_reads_status_and_nothing_else(self):
+        token_file = self.root / "run/monitor.token"
+        self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
+        token = token_file.read_text().strip()
+        self.assertEqual(len(token), 64)
+        monitor = {"X-KVM-Monitor-Token": token}
+        status, _, body = self.request("GET", "/api/agent/observation", headers=monitor)
+        self.assertEqual(status, 200, body)
+        self.assertIn("power", json.loads(body))
+        self.assertEqual(self.request("GET", "/api/capabilities", headers=monitor)[0], 200)
+
+        # GET /api/power presses the power button; the token must not reach it,
+        # nor anything that changes state, nor the audit log or files.
+        pins = self.pin_commands()
+        for method, path in (("GET", "/api/power"), ("POST", "/api/power"), ("POST", "/api/reset"),
+                             ("GET", "/api/audit"), ("GET", "/api/files"),
+                             ("POST", "/api/agent/observation"), ("GET", "/app.js")):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.request(method, path, b"", headers=monitor)[0], 401)
+        # The dashboard page itself redirects to sign-in, as for any signed-out request.
+        self.assertEqual(self.request("GET", "/", headers=monitor)[0], 302)
+        self.assertEqual(self.pin_commands(), pins)
+        self.assertEqual(self.request("GET", "/api/agent/observation",
+                                      headers={"X-KVM-Monitor-Token": "0" * 64})[0], 401)
+        self.assertEqual(self.request("GET", "/api/agent/observation",
+                                      headers={"X-KVM-Monitor-Token": token[:-1]})[0], 401)
+        # A valid session cookie does not rescue a bad monitor token.
+        cookie = self.login()
+        self.assertEqual(self.request("GET", "/api/capabilities", cookie=cookie,
+                                      headers={"X-KVM-Monitor-Token": "bad"})[0], 401)
+
+        # /api/alerts serves the monitor's state file, or says it is not running.
+        status, _, body = self.request("GET", "/api/alerts", headers=monitor)
+        self.assertEqual((status, json.loads(body)), (200, {"running": False}))
+        (self.root / "run/alerts.json").write_text(json.dumps({"running": True, "active": []}))
+        status, _, body = self.request("GET", "/api/alerts", cookie=cookie)
+        self.assertEqual(json.loads(body), {"running": True, "active": []})
+        (self.root / "run/alerts.json").write_text("{not json")
+        self.assertEqual(json.loads(self.request("GET", "/api/alerts", cookie=cookie)[2]), {"running": False})
+        self.assertEqual(self.request("POST", "/api/alerts", {}, cookie)[0], 405)
 
     def test_failed_sign_ins_are_throttled_per_client_and_audited(self):
         wrong = {"username": "admin", "password": "not-the-password"}

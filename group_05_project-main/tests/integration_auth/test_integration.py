@@ -33,7 +33,8 @@ class AuthServer(UploadServer):
             env.pop(name, None)
         env.update(KVM_AUTH_CONF=str(root / "auth.conf"),
                    KVM_SESSION_DIR=str(root / "sessions"),
-                   KVM_AUDIT_PATH=str(root / "audit.jsonl"))
+                   KVM_AUDIT_PATH=str(root / "audit.jsonl"),
+                   KVM_MONITOR_TOKEN_PATH=str(root / "monitor.token"))
         self.log = tempfile.TemporaryFile(mode="w+b")
         self.process = subprocess.Popen(
             [str(SERVER_BINARY), str(root / "uploads")],

@@ -59,7 +59,7 @@ Peripherals never accept requests from the uplink, the boot network or the BMC s
 
 ### Agent and alerting
 
-The agent runs on the hub and uses the same authenticated APIs as an operator. Routine, reversible work is in scope for it to do unattended; destructive actions (CMOS clear, wiping, firmware changes) keep an approval gate. "Alert only when something is wrong" requires a monitor on the hub that evaluates status continuously and a notification channel. Neither exists yet: the console computes its attention list in the browser. Fan tuning belongs to the BMC path and must never disable thermal protection (see [10-bmc-deep-dive](10-bmc-deep-dive/)).
+The agent runs on the hub and uses the same authenticated APIs as an operator. Routine, reversible work is in scope for it to do unattended; destructive actions (CMOS clear, wiping, firmware changes) keep an approval gate. "Alert only when something is wrong" is handled by `kvm-monitor` on the hub: it polls kvm-web with a read-only token limited to status paths, applies the console's alert rules, and notifies by webhook or email when an alert is raised, escalates, persists or clears. kvm-web serves its state as `/api/alerts` for the console. Fan tuning belongs to the BMC path and must never disable thermal protection (see [10-bmc-deep-dive](10-bmc-deep-dive/)).
 
 ## Edge architecture (auth & proxy) — locked
 

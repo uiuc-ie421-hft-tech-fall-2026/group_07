@@ -23,6 +23,9 @@ sudo rm -f /etc/systemd/system/kvm-nbd.service
 sudo rm -f /etc/systemd/system/kvm-netboot.service
 sudo rm -f /etc/systemd/system/kvm-boot-http.service
 
+sudo systemctl stop kvm-monitor 2>/dev/null || true
+sudo systemctl disable kvm-monitor 2>/dev/null || true
+sudo rm -f /etc/systemd/system/kvm-monitor.service
 sudo systemctl daemon-reload
 
 sudo rm -rf /opt/pikvm

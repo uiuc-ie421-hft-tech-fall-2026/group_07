@@ -48,3 +48,39 @@ test("activity view renders audit data as text and reports fetch failures", asyn
   assert.equal(nodes.get("audit-list").children.length, 0);
   assert.equal(nodes.get("refresh-audit").disabled, false);
 });
+
+test("activity view lists the monitor's alert history as text", async () => {
+  const ids = ["audit-list", "audit-status", "refresh-audit", "alert-history", "alert-history-status"];
+  const withData = () => ({ ...element(), dataset: {} });
+  const nodes = new Map(ids.map((id) => [id, withData()]));
+  let ready;
+  let alerts = { running: true, recent: [
+    { event: "cleared", severity: "fault", title: "FAN4 critical", at: "2026-11-17T10:00:00Z" },
+    { event: "raised", severity: "fault", title: "<b>FAN4</b> critical", detail: "BMC reports 0 RPM.", at: "2026-11-17T09:00:00Z" },
+  ] };
+  const document = {
+    hidden: false,
+    getElementById: (id) => nodes.get(id),
+    createElement: () => withData(),
+    addEventListener: (_name, handler) => { ready = handler; },
+  };
+  vm.runInNewContext(script, {
+    document, Date, setInterval: () => {},
+    fetch: async (url) => url === "/api/alerts"
+      ? { ok: true, json: async () => alerts }
+      : { ok: true, json: async () => [] },
+  });
+  ready();
+  await new Promise((resolve) => setImmediate(resolve));
+  const history = nodes.get("alert-history");
+  assert.equal(history.children.length, 2);
+  assert.equal(history.children[0].dataset.tone, "ok");
+  assert.match(history.children[0].children[1].textContent, /^Cleared: FAN4 critical$/);
+  assert.match(history.children[1].children[1].textContent, /Raised: <b>FAN4<\/b> critical · BMC reports 0 RPM\./);
+  assert.equal(nodes.get("alert-history-status").textContent, "2 recent alert event(s)");
+
+  alerts = { running: false };
+  await nodes.get("refresh-audit").listeners.click();
+  assert.equal(history.children.length, 0);
+  assert.equal(nodes.get("alert-history-status").textContent, "The hub monitor is not running.");
+});

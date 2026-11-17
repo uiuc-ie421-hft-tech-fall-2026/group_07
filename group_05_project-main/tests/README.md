@@ -17,6 +17,7 @@ or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
 | `make test-integration` | Real sessions and audit records around uploads. |
 | `make test-system` | Authenticated production routes with mocked Pi hardware, including netboot access control. |
 | `make test-kvm-api` | USB media listing, mount and delete name validation, drive passthrough sockets, GPIO pulse order, and the input emulator link (framing, keepalive, release on disconnect). |
+| `make test-monitor` | Hub monitor: alert rules against the shared cases, debounce/escalation/reminders, webhook and email formats, delivery retries, and a run against the real server with its monitor token. |
 | `make test-pico-hid` | Input emulator firmware logic on the host: frame parsing, resynchronisation, release on silence. |
 | `make test-netboot` | Netboot catalog, iPXE script entries, DHCP setup, and the isolated boot asset listener. |
 | `make test-rescue` | Alpine bundle builder and NFS work-storage helper with synthetic assets and mounts. |

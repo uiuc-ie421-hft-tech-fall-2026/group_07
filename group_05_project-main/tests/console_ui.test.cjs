@@ -373,7 +373,7 @@ test("overview renders rows as text and opens the matching section", async () =>
     inventory: { machines: [{ machine_id: "target-01", system: { product: "<img src=x>" } }] } };
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: state }));
   const table = nodes["overview-status"];
-  assert.equal(table.children.length, 10);
+  assert.equal(table.children.length, 11);
   assert.match(text(table), /<img src=x>/);
   assert.match(text(nodes["attention-list"]), /Nothing needs attention.*not a health guarantee/);
   assert.equal(nodes["attention-meta"].textContent, "All clear");
@@ -387,12 +387,43 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.match(text(nodes["rescue-checks"]), /Not confirmed from a booted target/);
 
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
-    bmcSensors: { sensors: [{ name: "FAN4", value: 0, unit: "RPM", status: "critical" }] } } }));
+    bmcSensors: { sensors: [{ name: "FAN4", value: 0, unit: "RPM", status: "critical" }] },
+    alerts: { running: true, updated_at_unix_ms: Date.now(), channels: ["email"],
+              active: [{ id: "sensor:FAN4", since: "2026-11-17T09:00:00Z" }] } } }));
   const alert = nodes["attention-list"].children[0];
-  assert.match(text(alert), /FAN4 critical.*0 RPM/);
+  assert.match(text(alert), /FAN4 critical.*0 RPM\. Open since 2026-11-17T09:00:00Z\./);
+  assert.match(text(nodes["overview-status"]), /Monitor \| Watching/);
   assert.equal(alert.dataset.tone, "fault");
   alert.listeners.click();
   assert.equal(tabButton.clicked, 2);
+});
+
+test("console alerts agree with the hub monitor's shared cases", () => {
+  const { consoleAlerts } = pure("console_status.js");
+  const file = path.join(__dirname, "../services/kvm-monitor/alert-cases.json");
+  const { cases } = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.ok(cases.length >= 12);
+  for (const item of cases) {
+    const got = consoleAlerts(item.state).map((alert) => [alert.id, alert.severity, alert.title, alert.detail]);
+    assert.deepEqual(JSON.parse(JSON.stringify(got)), item.expected, item.name);
+  }
+});
+
+test("monitor status says whether anyone will be told", () => {
+  const { consoleMonitorStatus } = pure("console_status.js");
+  const now = 1_800_000_000_000;
+  const fresh = { running: true, updated_at_unix_ms: now - 5000, poll_s: 15, channels: ["webhook:discord", "email"],
+                  last_delivery: { results: { webhook: "ok", email: "ok" } } };
+  const label = (state) => consoleMonitorStatus(state, now).label;
+  assert.equal(label(null), "Not running");
+  assert.equal(label({ running: false }), "Not running");
+  assert.equal(label(fresh), "Watching");
+  assert.match(consoleMonitorStatus(fresh, now).detail, /discord, email; checks every 15 s/);
+  assert.equal(label({ ...fresh, updated_at_unix_ms: now - 10 * 60 * 1000 }), "Stopped");
+  assert.equal(label({ ...fresh, channels: [] }), "Watching, no one notified");
+  const failing = consoleMonitorStatus({ ...fresh, last_delivery: { results: { webhook: "failed: URLError", email: "ok" } } }, now);
+  assert.deepEqual([failing.label, failing.tone], ["Notifications failing", "fault"]);
+  assert.match(failing.detail, /webhook/);
 });
 
 test("attention list raises only observed problems and stays quiet otherwise", () => {

@@ -42,7 +42,41 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  refresh.addEventListener("click", loadAudit);
+  // Alerts the hub monitor raised and cleared, newest first.
+  const alertHistory = document.getElementById("alert-history");
+  const alertStatus = document.getElementById("alert-history-status");
+  async function loadAlertHistory() {
+    if (!alertHistory || !alertStatus) return;
+    try {
+      const response = await fetch("/api/alerts", { credentials: "same-origin" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const recent = Array.isArray(data?.recent) ? data.recent : [];
+      alertHistory.replaceChildren();
+      for (const event of recent.slice(0, 25)) {
+        const item = document.createElement("li");
+        item.dataset.tone = event?.event === "cleared" ? "ok" : event?.severity === "fault" ? "fault" : "warn";
+        const time = document.createElement("time");
+        time.textContent = typeof event?.at === "string" ? event.at : "Time unavailable";
+        const detail = document.createElement("span");
+        const verb = { raised: "Raised", escalated: "Escalated", reminder: "Reminder", cleared: "Cleared" }[event?.event] || "Event";
+        detail.textContent = `${verb}: ${event?.title || "alert"}${event?.event === "cleared" ? "" : ` · ${event?.detail || ""}`}`;
+        item.append(time, detail);
+        alertHistory.appendChild(item);
+      }
+      alertStatus.textContent = data?.running !== true ? "The hub monitor is not running."
+        : recent.length ? `${recent.length} recent alert event(s)` : "No alerts raised since the monitor started.";
+    } catch (error) {
+      alertHistory.replaceChildren();
+      alertStatus.textContent = `Alert history unavailable: ${error.message}`;
+    }
+  }
+
+  refresh.addEventListener("click", () => Promise.all([loadAudit(), loadAlertHistory()]));
+  loadAlertHistory();
+  setInterval(() => {
+    if (!document.hidden) loadAlertHistory();
+  }, 15000);
   loadAudit();
   setInterval(() => {
     if (!document.hidden) loadAudit();

@@ -1,0 +1,56 @@
+# Hub monitor
+
+The console only shows problems while someone has it open. The hub monitor (`services/kvm-monitor/monitor.py`, `kvm-monitor.service`) runs on the hub, checks the target on its own, and tells someone when a condition needs attention and again when it clears.
+
+## What it checks
+
+It polls the same read-only status the console uses: `/api/capabilities`, `/api/agent/observation`, `/api/netboot`, and `/api/bmc/health` and `/api/bmc/sensors` when the BMC is verified. It applies the same alert rules as the console's "Needs attention" list:
+
+| Alert | Severity |
+|---|---|
+| Hub status unavailable (kvm-web did not answer) | fault |
+| No fresh video while the target is not known to be off | warn |
+| Keyboard and mouse output unavailable | warn |
+| Netboot change failed | fault |
+| BMC unreachable / BMC readings stale | fault / warn |
+| A BMC sensor flagged warning or critical (up to five, then a count) | warn or fault |
+| An unresolved memory finding with confidence 0.7 or more | fault |
+
+The Python rules and `consoleAlerts()` in `web/console_status.js` are both tested against `services/kvm-monitor/alert-cases.json`; change them together.
+
+## When it notifies
+
+- **Raised:** after an alert has been seen on `RAISE_AFTER` consecutive checks (default 2), so one bad sample does not page anyone.
+- **Escalated:** when a warning becomes a fault.
+- **Reminder:** every `REMIND_S` seconds (default one hour) while a fault stays open. Warnings are not repeated.
+- **Cleared:** after `CLEAR_AFTER` checks without it (default 2), unless `NOTIFY_CLEARED=0`.
+
+Events from one check go out as one message. A failed delivery is retried on the next checks, up to five attempts.
+
+## Channels
+
+Configured in `/etc/kvm/monitor.conf` (from `config/monitor.conf.example`):
+
+| Channel | Settings |
+|---|---|
+| Generic JSON webhook | `WEBHOOK_URL`, `WEBHOOK_FORMAT=json`: posts `{hub, subject, text, events[]}` |
+| Slack incoming webhook | `WEBHOOK_FORMAT=slack` |
+| Discord webhook | `WEBHOOK_FORMAT=discord` |
+| ntfy topic | `WEBHOOK_FORMAT=ntfy`: plain text with a title, and high priority for open faults |
+| Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_STARTTLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TO` |
+
+Check a channel with `sudo python3 /opt/pikvm/services/kvm-monitor/monitor.py --test-notify`, and print the current alerts once with `--once`. The service starts only with `ENABLED=1`; rerun the installer after enabling it.
+
+## How it reaches kvm-web
+
+kvm-web writes a fresh random token to `/run/kvm/monitor.token` (mode 0600) every time it starts (`KVM_MONITOR_TOKEN_PATH`, or `off` to disable). A request carrying it in `X-KVM-Monitor-Token` may `GET` a fixed list of status paths and nothing else; any other path or method is refused even with a valid session. The monitor rereads the file on every request, so a kvm-web restart needs no action.
+
+## What the console shows
+
+The monitor rewrites `/run/kvm/alerts.json` on every check and kvm-web serves it as `GET /api/alerts` (`KVM_ALERTS_PATH`). The Overview's Monitor row says whether it is running, which channels it uses and whether the last delivery failed; alerts on the attention list show when they opened; and the Activity tab lists recent raised and cleared events. Events are also appended to `/var/lib/kvm/alerts/history.jsonl`, rotated at 1 MB.
+
+## Limits
+
+- It notices only what the status endpoints report. If the hub itself loses power or its uplink, nothing is sent; a watchdog outside the hub would be needed for that.
+- Checks run every `POLL_S` seconds (default 15), so with the default debounce an alert takes about 30 seconds to go out.
+- Alert state lives in memory: after a monitor restart, open alerts are raised again.

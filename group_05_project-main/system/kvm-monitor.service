@@ -1,0 +1,22 @@
+[Unit]
+Description=Hub monitor: alerts and notifications for the managed server
+After=kvm-web.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/kvm/monitor.conf
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-monitor/monitor.py --config /etc/kvm/monitor.conf
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run/kvm /var/lib/kvm/alerts
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

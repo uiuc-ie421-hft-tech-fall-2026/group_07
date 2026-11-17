@@ -1,0 +1,472 @@
+#!/usr/bin/env python3
+"""Hub monitor: watch the target through kvm-web and notify people when something needs attention.
+
+The console only shows problems while someone has it open. This service runs on
+the hub, polls the same read-only status the console uses, applies the same
+alert rules (web/console_status.js, checked against alert-cases.json), and
+sends a notification when an alert is raised, escalates, stays unresolved, or
+clears. Its state is written to a file that kvm-web serves as /api/alerts.
+"""
+
+import argparse
+from datetime import datetime, timezone
+from email.message import EmailMessage
+import json
+import os
+from pathlib import Path
+import smtplib
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+class MonitorError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- alert rules
+# Mirrors consoleAlerts() in web/console_status.js. Both are checked against
+# alert-cases.json, so change them together.
+
+def sensor_tone(status):
+    text = status.lower() if isinstance(status, str) else ""
+    if "crit" in text or "fail" in text or "fatal" in text or text == "error":
+        return "fault"
+    if "warn" in text or "degrad" in text:
+        return "warn"
+    return "ok"
+
+
+def number_text(value):
+    """Format a reading the way JavaScript does: 78.0 -> "78"."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def evaluate(state):
+    """Return the alerts for one status snapshot, faults first."""
+    alerts = []
+
+    def add(alert_id, severity, title, detail, tab=None):
+        alerts.append({"id": alert_id, "severity": severity, "title": title, "detail": detail, "tab": tab})
+
+    if "observation" in state and state["observation"] is None:
+        add("hub_status", "fault", "Hub status unavailable", "The hub did not return power and video status.")
+    observation = state.get("observation") if isinstance(state.get("observation"), dict) else {}
+    power = observation.get("power", {}).get("state") if isinstance(observation.get("power"), dict) else None
+    video = observation.get("video_health")
+    if isinstance(video, dict) and video.get("ok") is False and power != "off":
+        add("video_stale", "warn", "No fresh video from the target",
+            "The target reports power on but frames are not arriving." if power == "on"
+            else "Frames are not arriving and the power state is unknown.")
+    link = observation.get("input")
+    if isinstance(link, dict) and link.get("ready") is False:
+        add("input_unavailable", "warn", "Keyboard and mouse output unavailable",
+            "The hub cannot open its link to the input emulator." if link.get("transport") == "uart"
+            else "The USB gadget endpoints on the hub are not open.", "control")
+    netboot = state.get("netboot")
+    if isinstance(netboot, dict) and netboot.get("controlStatus") == "failed":
+        add("netboot_failed", "fault", "Netboot change failed",
+            netboot.get("controlError") or "See the Boot section.", "boot")
+    capabilities = state.get("capabilities")
+    if isinstance(capabilities, dict) and capabilities.get("bmc") is True and "bmc" in state:
+        bmc = state["bmc"]
+        if not isinstance(bmc, dict) or bmc.get("reachable") is not True:
+            add("bmc_unreachable", "fault", "BMC unreachable", "Falling back to IP-KVM control only.", "monitoring")
+        elif bmc.get("stale") is not False:
+            add("bmc_stale", "warn", "BMC readings are stale",
+                "The last successful poll is too old to trust.", "monitoring")
+        else:
+            readings = state.get("bmcSensors")
+            sensors = readings.get("sensors") if isinstance(readings, dict) else None
+            sensors = sensors if isinstance(sensors, list) else []
+            flagged = [(sensor, sensor_tone(sensor.get("status") if isinstance(sensor, dict) else None))
+                       for sensor in sensors]
+            flagged = sorted([item for item in flagged if item[1] != "ok"], key=lambda item: item[1] != "fault")
+            for sensor, tone in flagged[:5]:
+                value = sensor.get("value")
+                reading = f"{number_text(value)} {sensor.get('unit') or ''}".strip() if is_number(value) else "no reading"
+                name = sensor.get("name") or sensor.get("id") or "Sensor"
+                add(f"sensor:{sensor.get('id') or name}", tone, f"{name} {str(sensor.get('status')).lower()}",
+                    f"BMC reports {reading}.", "monitoring")
+            if len(flagged) > 5:
+                add("sensors_more", "warn", f"{len(flagged) - 5} more sensor(s) flagged",
+                    "Open the BMC section for the full list.", "monitoring")
+    finding = observation.get("memory_finding")
+    if isinstance(finding, dict) and is_number(finding.get("confidence")) and finding["confidence"] >= 0.7:
+        add("memory_finding", "fault", f"Memory finding at {finding.get('slot_label') or 'an unknown slot'}",
+            f"Recorded {finding.get('recorded_at') or 'at an unknown time'} with confidence {finding['confidence']:.2f}.",
+            "diagnose")
+    return sorted(alerts, key=lambda alert: alert["severity"] != "fault")
+
+
+# ---------------------------------------------------------------- tracking
+
+class Tracker:
+    """Turns per-poll alerts into raised / escalated / reminder / cleared events.
+
+    An alert is raised only after it has been seen on `raise_after` consecutive
+    polls and cleared after `clear_after` polls without it, so one bad sample
+    does not page anyone. Unresolved faults are repeated every `remind_s`.
+    """
+
+    def __init__(self, raise_after=2, clear_after=2, remind_s=3600):
+        self.raise_after = max(1, raise_after)
+        self.clear_after = max(1, clear_after)
+        self.remind_s = remind_s
+        self.seen = {}      # id -> consecutive polls present (not yet raised)
+        self.first = {}     # id -> when the current run started
+        self.missing = {}   # id -> consecutive polls absent (raised)
+        self.active = {}    # id -> alert with since / raised_at / notified_at
+
+    def update(self, alerts, now):
+        events = []
+        current = {alert["id"]: alert for alert in alerts}
+        for alert_id, alert in current.items():
+            if alert_id in self.active:
+                record = self.active[alert_id]
+                self.missing.pop(alert_id, None)
+                escalated = record["severity"] == "warn" and alert["severity"] == "fault"
+                record.update(severity=alert["severity"], title=alert["title"], detail=alert["detail"], tab=alert["tab"])
+                if escalated:
+                    record["notified_at"] = now
+                    events.append(self._event("escalated", record, now))
+                elif (record["severity"] == "fault" and self.remind_s > 0 and
+                      now - record["notified_at"] >= self.remind_s):
+                    record["notified_at"] = now
+                    events.append(self._event("reminder", record, now))
+                continue
+            self.seen[alert_id] = self.seen.get(alert_id, 0) + 1
+            self.first.setdefault(alert_id, now)
+            if self.seen[alert_id] >= self.raise_after:
+                record = {**alert, "since": self.first.pop(alert_id), "raised_at": now, "notified_at": now}
+                self.seen.pop(alert_id)
+                self.active[alert_id] = record
+                events.append(self._event("raised", record, now))
+        for alert_id in list(self.seen):
+            if alert_id not in current:
+                self.seen.pop(alert_id)
+                self.first.pop(alert_id, None)
+        for alert_id in list(self.active):
+            if alert_id in current:
+                continue
+            self.missing[alert_id] = self.missing.get(alert_id, 0) + 1
+            if self.missing[alert_id] >= self.clear_after:
+                record = self.active.pop(alert_id)
+                self.missing.pop(alert_id)
+                events.append(self._event("cleared", record, now))
+        return events
+
+    @staticmethod
+    def _event(kind, record, now):
+        return {"event": kind, "id": record["id"], "severity": record["severity"], "title": record["title"],
+                "detail": record["detail"], "at": iso(now), "since": iso(record["since"])}
+
+    def snapshot(self):
+        return [{key: (iso(value) if key in ("since", "raised_at", "notified_at") else value)
+                 for key, value in record.items()}
+                for record in sorted(self.active.values(), key=lambda item: (item["severity"] != "fault", item["since"]))]
+
+
+def iso(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---------------------------------------------------------------- notifications
+
+def summarize(hub, events):
+    """One subject line and a plain-text body for a batch of events."""
+    words = {"raised": "", "escalated": "now ", "reminder": "still ", "cleared": "cleared: "}
+    lines = []
+    for event in events:
+        state = "FAULT" if event["severity"] == "fault" else "WARN"
+        if event["event"] == "cleared":
+            lines.append(f"OK    cleared: {event['title']} (since {event['since']})")
+        else:
+            lines.append(f"{state:5} {words[event['event']]}{event['title']}: {event['detail']}")
+    open_faults = [event for event in events if event["event"] != "cleared" and event["severity"] == "fault"]
+    if open_faults:
+        subject = f"[{hub}] {open_faults[0]['title']}" + (f" (+{len(events) - 1} more)" if len(events) > 1 else "")
+    elif all(event["event"] == "cleared" for event in events):
+        subject = f"[{hub}] {len(events)} alert(s) cleared"
+    else:
+        subject = f"[{hub}] {events[0]['title']}" + (f" (+{len(events) - 1} more)" if len(events) > 1 else "")
+    return subject, "\n".join(lines)
+
+
+class Notifier:
+    def __init__(self, config, opener=None, smtp_factory=smtplib.SMTP):
+        self.config = config
+        self.opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.smtp_factory = smtp_factory
+
+    def channels(self):
+        names = []
+        if self.config.get("webhook_url"):
+            names.append(f"webhook:{self.config.get('webhook_format', 'json')}")
+        if self.config.get("smtp_host") and self.config.get("smtp_to"):
+            names.append("email")
+        return names
+
+    def send(self, events):
+        """Deliver one batch to every channel. Returns {channel: "ok" | error text}."""
+        hub = self.config.get("hub_name", "hub")
+        subject, body = summarize(hub, events)
+        results = {}
+        if self.config.get("webhook_url"):
+            try:
+                self._webhook(subject, body, events)
+                results["webhook"] = "ok"
+            except (OSError, urllib.error.URLError, ValueError) as error:
+                results["webhook"] = f"failed: {error.__class__.__name__}"
+        if self.config.get("smtp_host") and self.config.get("smtp_to"):
+            try:
+                self._email(subject, body)
+                results["email"] = "ok"
+            except (OSError, smtplib.SMTPException) as error:
+                results["email"] = f"failed: {error.__class__.__name__}"
+        return results
+
+    def _webhook(self, subject, body, events):
+        url = self.config["webhook_url"]
+        kind = self.config.get("webhook_format", "json")
+        headers = {"Content-Type": "application/json"}
+        if kind == "slack":
+            data = json.dumps({"text": f"*{subject}*\n{body}"}).encode()
+        elif kind == "discord":
+            data = json.dumps({"content": f"**{subject}**\n{body}"[:2000]}).encode()
+        elif kind == "ntfy":
+            urgent = any(event["severity"] == "fault" and event["event"] != "cleared" for event in events)
+            headers = {"Content-Type": "text/plain; charset=utf-8", "Title": subject.encode("ascii", "replace").decode(),
+                       "Priority": "high" if urgent else "default",
+                       "Tags": "rotating_light" if urgent else "white_check_mark"}
+            data = body.encode()
+        else:
+            data = json.dumps({"hub": self.config.get("hub_name", "hub"), "subject": subject,
+                               "text": body, "events": events}).encode()
+        request = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        with self.opener.open(request, timeout=10) as response:
+            if not 200 <= response.status < 300:
+                raise ValueError(f"HTTP {response.status}")
+
+    def _email(self, subject, body):
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = self.config.get("smtp_from") or self.config.get("smtp_user") or "hub@localhost"
+        message["To"] = self.config["smtp_to"]
+        message.set_content(body + "\n\nOpen the hub console for details.\n")
+        port = int(self.config.get("smtp_port", 587))
+        with self.smtp_factory(self.config["smtp_host"], port, timeout=15) as smtp:
+            if self.config.get("smtp_starttls", True):
+                smtp.starttls()
+            if self.config.get("smtp_user"):
+                smtp.login(self.config["smtp_user"], self.config.get("smtp_password", ""))
+            smtp.send_message(message)
+
+
+# ---------------------------------------------------------------- hub client
+
+class HubClient:
+    """Read-only access to kvm-web with the token it writes for this service."""
+
+    def __init__(self, base_url, token_path, opener=None):
+        self.base_url = base_url.rstrip("/")
+        self.token_path = Path(token_path)
+        self.opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def get(self, path):
+        try:
+            token = self.token_path.read_text().strip()  # re-read: kvm-web makes a new one on restart
+        except OSError as error:
+            raise MonitorError("monitor token unavailable") from error
+        request = urllib.request.Request(self.base_url + path,
+                                         headers={"Accept": "application/json", "X-KVM-Monitor-Token": token})
+        with self.opener.open(request, timeout=5) as response:
+            data = response.read(512 * 1024 + 1)
+        if len(data) > 512 * 1024:
+            raise MonitorError("response too large")
+        return json.loads(data)
+
+    def collect(self):
+        """The same status the console polls, with None where a request failed."""
+        def fetch(path):
+            try:
+                return self.get(path)
+            except (MonitorError, OSError, urllib.error.URLError, ValueError):
+                return None
+        state = {"capabilities": fetch("/api/capabilities"), "observation": fetch("/api/agent/observation"),
+                 "netboot": fetch("/api/netboot")}
+        if isinstance(state["capabilities"], dict) and state["capabilities"].get("bmc") is True:
+            state["bmc"] = fetch("/api/bmc/health")
+            state["bmcSensors"] = fetch("/api/bmc/sensors")
+        return state
+
+
+# ---------------------------------------------------------------- service
+
+class Monitor:
+    RECENT = 50
+
+    def __init__(self, config, client, notifier, clock=time.time):
+        self.config = config
+        self.client = client
+        self.notifier = notifier
+        self.clock = clock
+        self.tracker = Tracker(config.get("raise_after", 2), config.get("clear_after", 2), config.get("remind_s", 3600))
+        self.recent = []
+        self.outbox = []   # batches waiting for delivery: [events, attempts]
+        self.last_delivery = None
+        self.last_check_ok = None
+
+    def poll_once(self):
+        now = self.clock()
+        state = self.client.collect()
+        self.last_check_ok = isinstance(state.get("observation"), dict)
+        events = self.tracker.update(evaluate(state), now)
+        if not self.config.get("notify_cleared", True):
+            notify = [event for event in events if event["event"] != "cleared"]
+        else:
+            notify = events
+        for event in events:
+            self.recent.append(event)
+            self._history(event)
+        self.recent = self.recent[-self.RECENT:]
+        if notify and self.notifier.channels():
+            self.outbox.append([notify, 0])
+        self._deliver(now)
+        self._write_state(now)
+        return events
+
+    def _deliver(self, now):
+        remaining = []
+        for batch in self.outbox[-20:]:
+            events, attempts = batch
+            results = self.notifier.send(events)
+            delivered = all(result == "ok" for result in results.values())
+            self.last_delivery = {"at": iso(now), "results": results}
+            if not delivered and attempts + 1 < 5:
+                remaining.append([events, attempts + 1])
+        self.outbox = remaining
+
+    def _history(self, event):
+        path = self.config.get("history_path")
+        if not path:
+            return
+        path = Path(path)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and path.stat().st_size > 1024 * 1024:
+                path.replace(path.with_suffix(path.suffix + ".1"))
+            with path.open("a") as stream:
+                stream.write(json.dumps(event, sort_keys=True) + "\n")
+        except OSError:
+            pass
+
+    def _write_state(self, now):
+        path = Path(self.config.get("state_path", "/run/kvm/alerts.json"))
+        state = {
+            "running": True,
+            "updated_at_unix_ms": int(now * 1000),
+            "poll_s": self.config.get("poll_s", 15),
+            "hub": self.config.get("hub_name", "hub"),
+            "channels": self.notifier.channels(),
+            "last_check_ok": self.last_check_ok,
+            "active": self.tracker.snapshot(),
+            "recent": list(reversed(self.recent)),
+            "last_delivery": self.last_delivery,
+            "undelivered_batches": len(self.outbox),
+        }
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(state, separators=(",", ":")))
+            os.replace(temporary, path)
+        except OSError as error:
+            print(f"monitor: cannot write {path}: {error}", file=sys.stderr)
+
+
+def read_config(path):
+    defaults = {"enabled": False, "base_url": "http://127.0.0.1:8000", "token_path": "/run/kvm/monitor.token",
+                "state_path": "/run/kvm/alerts.json", "history_path": "/var/lib/kvm/alerts/history.jsonl",
+                "poll_s": 15, "raise_after": 2, "clear_after": 2, "remind_s": 3600, "notify_cleared": True,
+                "hub_name": "hub", "webhook_url": "", "webhook_format": "json", "smtp_host": "", "smtp_port": 587,
+                "smtp_user": "", "smtp_password": "", "smtp_from": "", "smtp_to": "", "smtp_starttls": True}
+    path = Path(path)
+    if not path.exists():
+        return defaults
+    keys = {key.upper(): key for key in defaults}
+    config = dict(defaults)
+    for number, raw in enumerate(path.read_text().splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise MonitorError(f"line {number}: expected KEY=VALUE")
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key not in keys:
+            raise MonitorError(f"line {number}: unknown key {key}")
+        name = keys[key]
+        default = defaults[name]
+        if isinstance(default, bool):
+            if value not in ("0", "1"):
+                raise MonitorError(f"{key} must be 0 or 1")
+            config[name] = value == "1"
+        elif isinstance(default, int):
+            if not value.isdecimal():
+                raise MonitorError(f"{key} must be a whole number")
+            config[name] = int(value)
+        else:
+            config[name] = value
+    if config["webhook_format"] not in ("json", "slack", "discord", "ntfy"):
+        raise MonitorError("WEBHOOK_FORMAT must be json, slack, discord or ntfy")
+    if not 5 <= config["poll_s"] <= 3600:
+        raise MonitorError("POLL_S must be 5 to 3600 seconds")
+    return config
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", default="/etc/kvm/monitor.conf")
+    parser.add_argument("--once", action="store_true", help="check once, print the alerts and exit")
+    parser.add_argument("--test-notify", action="store_true", help="send a test notification and exit")
+    args = parser.parse_args(argv)
+    try:
+        config = read_config(args.config)
+    except (MonitorError, OSError) as error:
+        print(f"monitor: {error}", file=sys.stderr)
+        return 2
+    notifier = Notifier(config)
+    if args.test_notify:
+        if not notifier.channels():
+            print("monitor: no notification channel is configured", file=sys.stderr)
+            return 1
+        now = iso(time.time())
+        results = notifier.send([{"event": "raised", "id": "test", "severity": "warn",
+                                  "title": "Test notification", "detail": "Sent with --test-notify.",
+                                  "at": now, "since": now}])
+        print(json.dumps(results))
+        return 0 if all(result == "ok" for result in results.values()) else 1
+    client = HubClient(config["base_url"], config["token_path"])
+    if args.once:
+        print(json.dumps(evaluate(client.collect()), indent=2))
+        return 0
+    if not config["enabled"]:
+        print("monitor: ENABLED=0 in the config; nothing to do", file=sys.stderr)
+        return 0
+    monitor = Monitor(config, client, notifier)
+    while True:
+        try:
+            monitor.poll_once()
+        except Exception as error:  # keep watching; one bad poll must not stop the service
+            print(f"monitor: poll failed: {error.__class__.__name__}: {error}", file=sys.stderr)
+        time.sleep(config["poll_s"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
