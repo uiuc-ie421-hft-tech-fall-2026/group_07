@@ -62,6 +62,8 @@ The portable upload and authentication suites can run on macOS with a POSIX C++ 
 
 ## Deploy on the Pi
 
+> **Platform note (2026-11-16):** these steps describe the single Raspberry Pi layout the code was written for. The target platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [plans/ARCHITECTURE.md](plans/ARCHITECTURE.md) and the platform change table in [plans/IMPLEMENTATION-STATUS.md](plans/IMPLEMENTATION-STATUS.md) for what has to change first.
+
 Follow [authentication and HTTPS setup](group_05_project-main/docs/AUTH.md) and [GPIO configuration](group_05_project-main/docs/GPIO.md). From the application directory on the Pi:
 
 ```bash

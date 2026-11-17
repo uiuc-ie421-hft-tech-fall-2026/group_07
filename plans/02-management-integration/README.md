@@ -1,5 +1,7 @@
 # Feature 2 — Management Integration (BMC)
 
+> **Platform note (2026-11-16):** written for a single Raspberry Pi 4. The platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [ARCHITECTURE.md](../ARCHITECTURE.md) and [BOM-AND-PORTS.md](../BOM-AND-PORTS.md). The BMC is now the preferred control path when present, not an optional extra.
+
 **Proposal goal:** Connect a second isolated link to the BMC for power state, sensor telemetry, event logs, serial/virtual console, and SMBIOS inventory. Use BMC virtual console as backup display/input if HDMI capture fails.
 
 **Baseline gap:** Prototype power control is GPIO-only (`POWER_PIN` + `pinctrl`). No IPMI/Redfish client, no sensor ingestion, no serial console path.

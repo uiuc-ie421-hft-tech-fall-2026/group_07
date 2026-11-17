@@ -15,8 +15,24 @@ Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and
 
 The alternate dashboard plan also calls for inventory, monitoring, clock diagnostics, JTAG feasibility, maintenance findings, and reports. Rescue EDAC and DMI collectors can emit read-only snapshots, a PTP sysfs probe lists visible clock devices, and a Pi USB allowlist probe detects unverified JTAG adapter candidates. An operator can review and import DMI inventory, draft a memory finding from a reviewed EDAC snapshot, or record one by hand; an authenticated JSON report exports these records with recent audit events. There is no automatic collector-to-API bridge, boot-net inventory ingestion, BMC/SMBIOS merge, component map, diagnostic runner, offset/drift measurement, or verified JTAG operation. Clock and JTAG still need a target/probe capability matrix and API contracts. The VGA PCB branches are hardware design work and do not satisfy the management dashboard or BMC items.
 
+## Platform change (2026-11-16)
+
+The hardware is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator ([ARCHITECTURE.md](ARCHITECTURE.md)). The code above was written for one Raspberry Pi doing everything, so the "implemented" entries hold for that layout only. These parts assume it and need work before anything runs on the new platform:
+
+| Code | Assumption | Needed |
+|---|---|---|
+| `src/main.cpp` keyboard and mouse handlers | Writes HID reports to `/dev/hidg0` and `/dev/hidg1` on the same board | A UART transport to the Pico, and Pico firmware |
+| `scripts/usb_gadget.sh`, USB media mount in `src/main.cpp` | ConfigFS gadget with HID and mass storage | Drop HID from the gadget; keep mass storage only if the hub supports device mode |
+| `src/gpio.cpp` | Raspberry Pi `pinctrl` on the same board | The hub's GPIO interface, or a client for wherever the pins are wired |
+| `scripts/stream_loop.sh`, `scripts/init_csi.sh` | Capture, encode and MediaMTX on one board, publishing to `127.0.0.1` | Run capture on the 3B+ and publish to the hub; produce the heartbeat and snapshot on the hub |
+| `install.sh`, service units | One Raspberry Pi | Separate hub and capture-node installs |
+| `/api/agent/observation`, `/api/video/health` | Local frame heartbeat file | Unchanged if the hub derives the file from the incoming stream |
+
+Auth, audit, the netboot catalog, the BMC sidecar and proxy, inventory, memory findings, the agent rules and the console do not depend on which board hosts them. None of the new platform has been brought up.
+
 ## Integration sequence
 
+0. Bring up the platform (P1–P5 in `SEMESTER-MVP.md`). The steps below were written for the single-Pi layout and say "the Pi"; on the new platform that is the hub.
 1. Deploy `codex/semester-platform` on the Pi and verify TLS, control, GPIO, DHCP isolation, BIOS/UEFI boot, and USB media on the target.
 2. Build and deploy the pinned Alpine bundle; register its `meta.json` boot URL, boot the target, then verify an NFS marker after reboot. Record hardware evidence before marking M3/M4 complete.
 3. Finish the dashboard shell, capability-driven panels, and remaining boot/NFS status APIs against the authenticated backend.

@@ -1,4 +1,67 @@
-# Edge Architecture (Auth & Proxy) — Locked
+# Architecture
+
+Revised 2026-11-16. The product is a **server management hub**: day-to-day monitoring, control and maintenance of a server, with out-of-band recovery as one of its jobs. An agent on the hub is meant to handle routine work itself and involve a person only when something needs attention. Two parts follow: the system topology (new in this revision) and the edge auth/proxy design (unchanged and still locked).
+
+## System topology
+
+```
+                      PoE+ switch / site LAN
+                               │ uplink + power
+                    ┌──────────┴──────────┐
+                    │  Hub: Orange Pi 4 Pro│  Caddy, kvm-web, MediaMTX,
+                    │                      │  kvm-bmc, netboot, agent, NVMe
+                    └─┬───────┬───────┬───┬┘
+              BMC link│  boot │capture│   │UART
+                      │   net │  link │   │
+                      ▼       ▼       ▼   ▼
+                    BMC    target   Capture node     Pico (RP2040)
+                    port    NIC     Raspberry Pi 3B+   │ USB keyboard + mouse
+                                      ▲                ▼
+                             VGA→HDMI→CSI          target USB
+                                      │
+                                 target VGA
+```
+
+| Component | Responsibility | Does not do |
+|---|---|---|
+| **Hub** (Orange Pi 4 Pro) | Everything an operator or the agent talks to: TLS, login, audit, APIs, console, video relay, BMC client, netboot, storage, agent. Owns and supervises both peripherals. | Capture video or emulate USB input itself. |
+| **Capture node** (Raspberry Pi 3B+) | Capture the target's video and publish it to the hub. Optionally drive the motherboard pins. | Serve users, hold credentials, make decisions. |
+| **Input emulator** (Pico) | Present a USB keyboard and mouse to the target and replay the reports the hub sends. | Anything else, unless pins are placed here. |
+
+### Control paths
+
+The hub prefers the BMC and falls back to its own hardware. Both paths stay connected so a BMC failure does not strand the target.
+
+| Function | BMC path (preferred when verified and answering) | IP-KVM path (fallback, and the only path without a BMC) |
+|---|---|---|
+| Power, reset | Redfish/IPMI | Motherboard pins through the opto board |
+| Sensors, event log, inventory | Redfish/IPMI | Rescue-image collectors (EDAC, DMI); none while the OS is down |
+| Fans | Vendor Redfish/IPMI controls | None |
+| Screen and input | BMC remote console, where the vendor exposes one the hub can relay | Capture node video + Pico input |
+| Boot media | BMC virtual media | Netboot; USB mass storage only if the hub supports device mode |
+| CMOS clear | Usually unavailable | Motherboard pin, with the power-off interlock |
+
+`GET /api/capabilities` reports which path is usable. The console shows the active path and raises an alert when a verified BMC stops answering.
+
+### Peripheral contracts
+
+These keep the peripherals replaceable and the hub the only authority.
+
+| Link | Direction | Contract | Status |
+|---|---|---|---|
+| Capture node → hub | Video | The capture node encodes H.264 and publishes over RTSP to MediaMTX on the hub; browsers still receive WHEP from the hub only. The frame heartbeat and snapshot the server reads are produced on the hub from that stream. | To build. Today ffmpeg publishes to MediaMTX on the same board. |
+| Hub → capture node | Supervision | The hub can tell whether the capture node is up and restart its stream. | To design |
+| Hub → Pico | Input | Framed HID reports over UART. The Pico releases all keys and buttons if the link goes quiet. | To build. Today the server writes to `/dev/hidg0` on the same board. |
+| Hub → pins | Power, reset, CMOS, LED sense | Depends on where the pins are wired ([BOM](BOM-AND-PORTS.md)). Whichever board holds them returns every output to released if the hub stops talking to it. | To decide. Today the server calls the Raspberry Pi `pinctrl` tool locally. |
+| Hub → BMC | Management | The `kvm-bmc` sidecar on a dedicated interface. Read-only today. | Partly built |
+
+Peripherals never accept requests from the uplink, the boot network or the BMC segment. A pin service on the capture node, if chosen, accepts only the hub.
+
+### Agent and alerting
+
+The agent runs on the hub and uses the same authenticated APIs as an operator. Routine, reversible work is in scope for it to do unattended; destructive actions (CMOS clear, wiping, firmware changes) keep an approval gate. "Alert only when something is wrong" requires a monitor on the hub that evaluates status continuously and a notification channel. Neither exists yet: the console computes its attention list in the browser. Fan tuning belongs to the BMC path and must never disable thermal protection (see [10-bmc-deep-dive](10-bmc-deep-dive/)).
+
+## Edge architecture (auth & proxy) — locked
 
 **Rule:** Browsers never talk to sidecars directly. All `/api/*` and control WebSockets terminate on **kvm-web** after Caddy TLS (except static files and WHEP, which still require auth).
 
@@ -27,7 +90,7 @@ Engineer browser ──TLS──► Caddy :443
          ┌──────────────────┼──────────────────┬─────────────────┐
          │                  │                  │                 │
          ▼                  ▼                  ▼                 ▼
-   GPIO/HID/USB        proxy /api/bmc/*   proxy catalog     agent calls
+   pins / Pico HID     proxy /api/bmc/*   proxy catalog     agent calls
    media/power         → kvm-bmc :8002    if in-process     kvm-web REST
    /control WS                              OR embed in
    /ws/*                                    kvm-web
@@ -45,14 +108,17 @@ Engineer browser ──TLS──► Caddy :443
 | Boot catalog HTTP blobs | Dedicated `kvm-boot-http` static listener on the isolated boot address. Only menu and image bytes are public there; control APIs stay on authenticated `kvm-web`. |
 | Catalog “FastAPI on :8001” | **Rejected for MVP.** Implement catalog in kvm-web **or** a localhost sidecar **only if** kvm-web proxies it under `/api/boot-images/*` with auth. No direct Caddy→:8001. |
 | HID WS | **`/control`** (unchanged from prototype) |
-| Agent snapshots | ffmpeg tee → `/run/kvm/last_frame.jpg` (see API catalog) |
+| Agent snapshots | ffmpeg tee → `/run/kvm/last_frame.jpg` (see API catalog), produced on the hub from the capture node's stream |
+| Peripherals | The hub is the only client of the capture node and the Pico. Neither is reachable from the uplink. |
 
-## Network zones on the Pi
+## Network zones on the hub
 
-| Zone | Ifaces | Exposed to browser? |
+| Zone | Interface | Exposed to browser? |
 |---|---|---|
-| Uplink | eth0 and/or wwan0 + wg0 | Yes (via Caddy) |
-| Target boot | eth-boot **or** usb0 (NCM) — pick one `BOOT_IFACE` | No |
-| BMC | eth-bmc | No |
+| Uplink | Onboard Ethernet (PoE+), optionally wwan0 + wg0 | Yes (via Caddy) |
+| Target boot | eth-boot (USB adapter), `BOOT_IFACE` | No |
+| BMC | eth-bmc (USB adapter) | No |
+| Capture | eth-cap (USB adapter) to the capture node | No |
+| Input | UART to the Pico | No |
 
-IP forward between zones: **off**.
+IP forward between zones: **off**. MediaMTX accepts published streams only on the capture interface.

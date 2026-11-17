@@ -2,6 +2,27 @@
 
 If half the backlog dies, **this** still ships for evaluation. Everything else is Stretch or Research-only.
 
+**Scope note (2026-11-16).** The product is a general server management hub, not only recovery, and the platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator ([ARCHITECTURE.md](ARCHITECTURE.md), [BOM-AND-PORTS.md](BOM-AND-PORTS.md)). The MVP rows below are unchanged; the platform rows that follow are what they now depend on. Whether those are inside the evaluation cut line is a team decision that this file does not yet record.
+
+## Platform bring-up (prerequisite for demonstrating the MVP on the new hardware)
+
+| ID | Deliverable | Blocks |
+|---|---|---|
+| P1 | Hub runs kvm-web, Caddy, MediaMTX and netboot on the Orange Pi 4 Pro; installer and service units no longer assume a Raspberry Pi | All |
+| P2 | Capture node publishes VGA→HDMI→CSI video to the hub; heartbeat and snapshot derived on the hub | M5, M7 |
+| P3 | Pico firmware and the hub's UART HID transport replace `/dev/hidg0` | M5 |
+| P4 | Motherboard pins on the chosen board, with release-on-silence | M2 |
+| P5 | Dedicated hub interfaces for BMC, boot network and capture node, with forwarding off | M3, M6 |
+
+## Direction beyond the MVP
+
+| ID | Deliverable | Notes |
+|---|---|---|
+| D1 | BMC as the preferred control path: power, then remote console and virtual media where the vendor allows | Extends M6, which is read-only telemetry today |
+| D2 | Hub-side monitor and notification channel so alerts reach someone without the console open | Needed for "alert only when issues arise" |
+| D3 | Agent performs routine, reversible tasks unattended; destructive ones stay gated | Extends M7 |
+| D4 | Fan policy and tuning over the BMC with thermal protection preserved | Was stretch S2 |
+
 ## MVP (must ship)
 
 | ID | Deliverable | Plans |

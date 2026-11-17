@@ -1,16 +1,16 @@
 # IE 421 FA26 — Master Implementation Plans
 
-Implementation guides for the **Out-of-Band Remote Recovery Platform**, extending `group_05_project-main/`.
+Implementation guides for the **server management hub**, extending `group_05_project-main/`. It began as the Out-of-Band Remote Recovery Platform; recovery is now one job of a hub meant for everyday management, with an agent that handles routine work and alerts on exceptions. The platform is an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator. Feature folders written before 2026-11-16 still say "the Pi" and assume one Raspberry Pi 4 with a USB gadget; read them with [ARCHITECTURE.md](ARCHITECTURE.md) and [BOM-AND-PORTS.md](BOM-AND-PORTS.md), which win on hardware questions.
 
 ## Read first (contracts)
 
 | Doc | Role |
 |---|---|
 | **[API-CATALOG.md](API-CATALOG.md)** | Frozen REST/WS contracts — wins on conflict |
-| **[ARCHITECTURE.md](ARCHITECTURE.md)** | Caddy + kvm-web auth/proxy — locked |
+| **[ARCHITECTURE.md](ARCHITECTURE.md)** | Hub and peripheral topology, control paths; Caddy + kvm-web auth/proxy (locked) |
 | **[SEMESTER-MVP.md](SEMESTER-MVP.md)** | What must ship vs stretch/research |
 | [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) | Current branch inventory, missing MVP features, and integration order |
-| **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Pi port math / reduced cabling |
+| **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Hub, capture node and Pico ports; port math; open hardware decisions |
 | [ADVERSARIAL-AUDIT.md](ADVERSARIAL-AUDIT.md) | Review findings + remediation status |
 | [ALTERNATE-PARALLEL-DASHBOARD-PLAN.md](ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) | Alternate dashboard scope, dependency order, and parallel delivery waves |
 
