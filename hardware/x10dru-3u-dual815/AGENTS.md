@@ -1,6 +1,6 @@
 # X10DRU-XLL 3U chassis: working instructions and handoff
 
-Status snapshot: 2026-11-16 (see the handoff section below). Update this document when the component revisions,
+Status snapshot: 2026-11-17 (see the handoff section below). Update this document when the component revisions,
 integration state, or validation results change. This file applies to this chassis
 directory; the surrounding IE421 FA26 repository contains unrelated work.
 
@@ -96,6 +96,22 @@ sleds P01–P04 and light pipes, regenerate fit-test T01–T04 in 1/64 and add a
 `measurements.csv` for: real rail thickness, hook catch height/setback, drive-bottom vs
 tray-front datum, and the **815TQ connector pitch (now critical: 107.95 is an estimate,
 ±1.5)**. Do not cut T01–T04 until this is decided.
+
+**Review 2026-11-17: 9 design issues and 5 build-script issues found, none fixed.** The full
+list with evidence and fix directions is `revC/REVIEW_2026-11-17.md`; read it before changing
+geometry. The ones that change cut parts:
+
+- V01 (high): the bay floor's front edge is unsupported and `bay_box_deflection` models a beam
+  that does not exist.
+- V02 (high): lanced ledge tabs come out 0.3-0.8 mm above `ROW_BASE` (no bend setback on lances).
+- V03: divider slots allow +/-0.40 mm, more than the sled clearance.
+- V04: backplanes are held at the top edge only (all rows, not just row 0).
+- V05: lid screw heads put the chassis over 3U (134.65 vs 133.35).
+- V06 / V07: rack ears held by 2 x M5 at the top only; rear panel top edge not fastened to A03.
+- S01: the fit-test block asserts a single gauge, so 1/64 dividers stop the build.
+
+Fix V02 and V03 before cutting RUN 1 (they change T01-T04). The design choices in V01-V07 are
+the user's: ask first. Mark each ID fixed in the review file as it is done.
 
 **Still open from before:** kerf and K-factor from the fit test, HOLD items M01–M17, row-0
 backplane retention check.
