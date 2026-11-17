@@ -1,5 +1,6 @@
 #include "auth.hpp"
 #include "audit.hpp"
+#include "deferred.hpp"
 
 #include <argon2.h>
 
@@ -12,7 +13,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <algorithm>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -475,26 +478,53 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
                     "{\"error\":\"too_many_attempts\",\"message\":\"too many failed sign-ins; try again later\"}\n");
       return true;
     }
-    AuthUser u;
-    if (user.empty() || pass.empty() || !lookup_credentials(user, pass, &u)) {
-      // Do not echo username/password
-      login_record_failure(client);
-      audit_log("anonymous", "login", client, "api", "denied");
-      json_error(c, 401, "invalid_credentials", "invalid username or password");
-      return true;
+    // Argon2 verification takes long enough on the hub to stall keyboard and
+    // mouse traffic, so it runs on a worker thread. Failures are recorded on
+    // the loop afterwards even if the client hung up while waiting.
+    struct LoginAttempt {
+      std::string user;
+      std::string pass;
+      AuthUser found;
+      bool ok = false;
+    };
+    auto attempt = std::make_shared<LoginAttempt>();
+    attempt->user = user;
+    attempt->pass = pass;
+    std::fill(pass.begin(), pass.end(), '\0');
+    DeferredStart started = deferred_background(
+        c,
+        [attempt] {
+          attempt->ok = !attempt->user.empty() && !attempt->pass.empty() &&
+                        lookup_credentials(attempt->user, attempt->pass, &attempt->found);
+          std::fill(attempt->pass.begin(), attempt->pass.end(), '\0');
+        },
+        [attempt, client, secure](struct mg_connection *conn) {
+          if (!attempt->ok) {
+            // Do not echo username/password
+            login_record_failure(client);
+            audit_log("anonymous", "login", client, "api", "denied");
+            if (conn) json_error(conn, 401, "invalid_credentials", "invalid username or password");
+            return;
+          }
+          const AuthUser &u = attempt->found;
+          g_login_failures.erase(client);
+          audit_log(u.user, "login", client, "api", "ok");
+          std::string token = random_token_hex(32);
+          time_t exp = std::time(nullptr) + g_session_ttl;
+          if (!write_session_file(token, u, exp)) {
+            if (conn) json_error(conn, 500, "session_error", "failed to create session");
+            return;
+          }
+          if (!conn) return;  // The session expires unused.
+          std::string hdr = "Content-Type: application/json\r\n" + auth_set_cookie_header(token, secure);
+          mg_http_reply(conn, 200, hdr.c_str(),
+                        "{\"status\":\"ok\",\"user\":\"%s\",\"role\":\"%s\"}\n",
+                        u.user.c_str(), u.role.c_str());
+        });
+    if (started != DeferredStart::Started) {
+      mg_http_reply(c, 503, "Content-Type: application/json\r\nRetry-After: 1\r\n",
+                    "{\"error\":\"busy\",\"message\":\"other sign-ins are being checked; try again\"}\n");
     }
-    g_login_failures.erase(client);
-    audit_log(u.user, "login", client, "api", "ok");
-    std::string token = random_token_hex(32);
-    time_t exp = std::time(nullptr) + g_session_ttl;
-    if (!write_session_file(token, u, exp)) {
-      json_error(c, 500, "session_error", "failed to create session");
-      return true;
-    }
-    std::string hdr = "Content-Type: application/json\r\n" + auth_set_cookie_header(token, secure);
-    mg_http_reply(c, 200, hdr.c_str(),
-                  "{\"status\":\"ok\",\"user\":\"%s\",\"role\":\"%s\"}\n",
-                  u.user.c_str(), u.role.c_str());
     return true;
   }
 

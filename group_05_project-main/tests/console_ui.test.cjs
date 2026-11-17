@@ -139,6 +139,8 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
   assert.equal(view.input.value, "Ready");
   assert.match(view.input.detail, /Input emulator over serial/);
   assert.equal(rows({ observation: { input: { transport: "gadget", ready: false } } }).input.value, "Unavailable");
+  const busy = rows({ observation: { ...healthy.observation, action_in_progress: "power cycle" } });
+  assert.equal(busy.power.detail, "Power cycle in progress");
   assert.equal(view.path.value, "BMC + IP-KVM");
   assert.equal(view.netboot.value, "Alpine rescue");
   assert.match(view.netboot.detail, /2 catalog entries/);
@@ -202,6 +204,9 @@ test("power availability and API errors are explained to the operator", () => {
   assert.match(describeApiError(503, { error: "not_configured", message: "RESET_PIN not set" }), /not configured/);
   assert.equal(describeApiError(500, { error: "novel", message: "server text" }), "server text");
   assert.equal(describeApiError(502, null), "Request failed (HTTP 502).");
+  assert.equal(describeApiError(409, { error: "busy", running: "image mount" }),
+               "Not sent: image mount is still in progress. Try again when it finishes.");
+  assert.match(describeApiError(409, { error: "busy" }), /another action is still in progress/);
   assert.deepEqual([...vm.runInContext("Object.keys(POWER_ACTIONS).sort()", context)],
                    ["cycle", "force_off", "off", "on", "pulse", "reset"]);
 });

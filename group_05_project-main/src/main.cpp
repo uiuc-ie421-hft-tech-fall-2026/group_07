@@ -10,9 +10,16 @@
 #include "bmc_proxy.hpp"
 #include "inventory.hpp"
 #include "hid_link.hpp"
+#include "deferred.hpp"
 #include "vendor/cJSON.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -45,9 +52,13 @@ static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functio
 static volatile std::sig_atomic_t s_running = 1;
 static void stop_server(int) { s_running = 0; }
 
-// Global HID file descriptors
+// Global HID file descriptors. set_usb_image closes and reopens them on a
+// worker thread while the event loop writes reports, so both sides hold this.
 int g_kybd_fd = -1;
 int g_mouse_fd = -1;
+static std::mutex s_hid_fd_mutex;
+// One gadget rebind at a time: mounts from the API worker and the NBD threads.
+static std::mutex s_usb_mutex;
 
 // Global GPIO Config
 GpioConfig g_gpio;
@@ -97,6 +108,124 @@ static bool gpio_power_pulse(const char *audit_user) {
     return ok;
 }
 
+// --- Power LED sampling ---
+// One reading takes five samples over about 100 ms. Status polls must not stall
+// keyboard and mouse traffic for that long, so while anyone has asked in the
+// last 10 s a background thread refreshes the reading every second. A request
+// that finds no reading from the last 3 s samples inline once, as before.
+// Interlocks (CMOS clear, power on/off/cycle) always take their own fresh reading.
+static std::mutex s_led_mutex;
+static std::condition_variable s_led_wake;
+static PowerStateResult s_led_latest;
+static uint64_t s_led_sampled_ms = 0;
+static uint64_t s_led_demand_ms = 0;
+static bool s_led_refresh = false;
+static bool s_led_stop = false;
+static std::thread s_led_thread;
+
+static bool power_led_demand_recent(uint64_t now) {
+    return s_led_demand_ms != 0 && now - s_led_demand_ms < 10000;
+}
+
+static PowerStateResult power_led_current() {
+    {
+        std::lock_guard<std::mutex> lock(s_led_mutex);
+        const uint64_t now = mg_millis();
+        s_led_demand_ms = now;
+        if (s_led_sampled_ms != 0 && now - s_led_sampled_ms <= 3000) return s_led_latest;
+    }
+    PowerStateResult fresh = gpio_read_power_state(g_gpio);
+    std::lock_guard<std::mutex> lock(s_led_mutex);
+    s_led_latest = fresh;
+    s_led_sampled_ms = mg_millis();
+    return fresh;
+}
+
+// After a power action: refresh soon if someone is watching, else forget the
+// old reading so the next request samples fresh.
+static void power_led_changed() {
+    std::lock_guard<std::mutex> lock(s_led_mutex);
+    if (s_led_thread.joinable() && power_led_demand_recent(mg_millis())) {
+        s_led_refresh = true;
+        s_led_wake.notify_all();
+    } else {
+        s_led_sampled_ms = 0;
+    }
+}
+
+static void power_led_sampler() {
+    std::unique_lock<std::mutex> lock(s_led_mutex);
+    while (!s_led_stop) {
+        s_led_wake.wait_for(lock, std::chrono::seconds(1),
+                            [] { return s_led_stop || s_led_refresh; });
+        if (s_led_stop) break;
+        const bool wanted = s_led_refresh || power_led_demand_recent(mg_millis());
+        s_led_refresh = false;
+        if (!wanted) continue;
+        lock.unlock();
+        PowerStateResult reading = gpio_read_power_state(g_gpio);
+        lock.lock();
+        s_led_latest = reading;
+        s_led_sampled_ms = mg_millis();
+    }
+}
+
+static void power_led_start() {
+    if (g_gpio.power_led_pin < 0) return;  // Readings are immediate "unknown".
+    s_led_thread = std::thread(power_led_sampler);
+}
+
+static void power_led_stop() {
+    if (!s_led_thread.joinable()) return;
+    {
+        std::lock_guard<std::mutex> lock(s_led_mutex);
+        s_led_stop = true;
+    }
+    s_led_wake.notify_all();
+    s_led_thread.join();
+}
+
+// --- Slow hardware actions ---
+// Pulses, the power-cycle settle and USB rebinding run on a worker thread (see
+// deferred.hpp), one at a time. A second action while one runs gets 409 busy.
+struct ActionReply {
+    int status = 200;
+    std::string body;
+};
+
+static ActionReply action_ok(const std::string &json) { return {200, json + "\n"}; }
+
+static ActionReply action_error(int status, const char *err, const char *msg) {
+    return {status, std::string("{\"error\":\"") + err + "\",\"message\":\"" + msg + "\"}\n"};
+}
+
+static void run_hardware_action(struct mg_connection *c, const std::string &label,
+                                std::function<ActionReply()> action) {
+    auto reply = std::make_shared<ActionReply>();
+    DeferredStart started = deferred_hardware(
+        c, label, [reply, action] { *reply = action(); },
+        [reply](struct mg_connection *conn) {
+            if (conn) {
+                mg_http_reply(conn, reply->status, "Content-Type: application/json\r\n",
+                              "%s", reply->body.c_str());
+            }
+        });
+    if (started != DeferredStart::Started) {
+        const std::string running = deferred_hardware_label();
+        const std::string message = (running.empty() ? std::string("another action") : running) +
+                                    " is still in progress";
+        mg_http_reply(c, 409, "Content-Type: application/json\r\n",
+                      "{\"error\":\"busy\",\"message\":%s,\"running\":%s}\n",
+                      json_string(message).c_str(), json_string(running).c_str());
+    }
+}
+
+static ActionReply power_pulse_reply(const std::string &user, const char *ok_json) {
+    if (!gpio_power_pulse(user.c_str())) return action_error(500, "gpio_error", "power pulse failed");
+    power_led_changed();
+    return action_ok(ok_json);
+}
+
 // --- Helper: Get Local IP Address ---
 std::string get_server_ip() {
     struct ifaddrs *ifAddrStruct = NULL;
@@ -140,11 +269,15 @@ bool set_usb_image(const std::string& filename) {
         }
     }
 
+    std::lock_guard<std::mutex> usb_lock(s_usb_mutex);
     std::cout << "Initiating USB Cycle..." << std::endl;
 
     // 1. Close FDs only once
-    if (g_kybd_fd >= 0) { close(g_kybd_fd); g_kybd_fd = -1; }
-    if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
+    {
+        std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+        if (g_kybd_fd >= 0) { close(g_kybd_fd); g_kybd_fd = -1; }
+        if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
+    }
 
     // 2. Unbind UDC
     int ret = system("echo '' > /sys/kernel/config/usb_gadget/pikvm/UDC");
@@ -174,6 +307,7 @@ bool set_usb_image(const std::string& filename) {
     
     if (!hid_uart_enabled()) {
         std::cout << "Reopening HID devices..." << std::endl;
+        std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
         g_kybd_fd = open("/dev/hidg0", O_WRONLY);
         if (g_kybd_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg0" << std::endl;
 
@@ -214,6 +348,7 @@ void send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
         hid_uart_mouse(buttons, dx, dy, wheel);
         return;
     }
+    std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
     if (g_mouse_fd < 0) return;
     uint8_t report[4] = {buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel};
     
@@ -230,6 +365,7 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
         hid_uart_keyboard(modifiers, keys);
         return;
     }
+    std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
     if (g_kybd_fd < 0) return;
     uint8_t report[8] = {0};
     report[0] = modifiers;
@@ -255,7 +391,9 @@ static void hid_release_all() {
 }
 
 static bool hid_output_ready() {
-    return hid_uart_enabled() ? hid_uart_ready() : (g_kybd_fd >= 0 && g_mouse_fd >= 0);
+    if (hid_uart_enabled()) return hid_uart_ready();
+    std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+    return g_kybd_fd >= 0 && g_mouse_fd >= 0;
 }
 
 static void hid_keepalive_timer(void *) { hid_uart_keepalive(); }
@@ -270,6 +408,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
     // Authenticate streaming uploads before HTTP_MSG routing can run, using
     // the same session and audit modules as the remaining application routes.
     static const UploadHooks upload_hooks = upload_access_hooks();
+    if (deferred_handle_event(c, ev, ev_data)) return;
     if (upload_handle_event(c, ev, ev_data, s_upload_dir, upload_hooks)) return;
     if (ev == MG_EV_HTTP_HDRS) {
         struct mg_http_message *hm = (struct mg_http_message *) ev_data;
@@ -330,16 +469,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 reply_json_error(c, 405, "method_not_allowed", "GET required");
                 return;
             }
-            // Sampling the power LED blocks this loop for about 100 ms, and every open
-            // console polls this endpoint, so reuse a reading for up to a second.
-            // Interlocks (CMOS clear, power on/off) always take a fresh reading.
-            static PowerStateResult cached_power;
-            static uint64_t cached_power_ms = 0;
-            if (cached_power_ms == 0 || mg_millis() - cached_power_ms > 1000) {
-                cached_power = gpio_read_power_state(g_gpio);
-                cached_power_ms = mg_millis();
-            }
-            PowerStateResult power = cached_power;
+            PowerStateResult power = power_led_current();
+            const std::string running_action = deferred_hardware_label();
             const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
             const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
             struct stat frame{};
@@ -368,6 +499,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             std::string body = std::string(head) + video +
                                "\"input\":{\"transport\":\"" + (hid_uart_enabled() ? "uart" : "gadget") +
                                "\",\"ready\":" + (hid_output_ready() ? "true" : "false") + "}," +
+                               "\"action_in_progress\":" +
+                               (running_action.empty() ? std::string("null") : json_string(running_action)) + "," +
                                "\"memory_finding\":" + memory_findings_latest_json() + "}\n";
             mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
                           "%s", body.c_str());
@@ -454,14 +587,18 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
                 return;
             }
-            std::string action = filename.empty() ? "unmount_file" : "mount_file";
-            if (set_usb_image(filename)) {
-                audit_log(audit_user, action, filename.empty() ? "(eject)" : filename, "usb", "ok");
-                mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\",\"mounted\":%s}\n", json_string(filename).c_str());
-            } else {
-                audit_log(audit_user, action, filename.empty() ? "(eject)" : filename, "usb", "error");
-                mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
-            }
+            const std::string action = filename.empty() ? "unmount_file" : "mount_file";
+            const std::string user = audit_user;
+            run_hardware_action(c, filename.empty() ? "image eject" : "image mount",
+                                [filename, action, user] {
+                const std::string target = filename.empty() ? "(eject)" : filename;
+                if (!set_usb_image(filename)) {
+                    audit_log(user, action, target, "usb", "error");
+                    return ActionReply{500, "{\"status\":\"error\"}\n"};
+                }
+                audit_log(user, action, target, "usb", "ok");
+                return action_ok("{\"status\":\"ok\",\"mounted\":" + json_string(filename) + "}");
+            });
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {
             struct mg_str json = hm->body;
@@ -502,7 +639,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
              mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ip\": \"%s\"}", ip.c_str());
         }
         else if (mg_match(hm->uri, mg_str("/api/power/state"), NULL)) {
-            PowerStateResult st = gpio_read_power_state(g_gpio);
+            PowerStateResult st = power_led_current();
             mg_http_reply(c, 200, "Content-Type: application/json\r\n",
                           "{\"state\":\"%s\",\"source\":\"%s\"}\n",
                           power_led_state_str(st.state), st.source);
@@ -516,14 +653,14 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 reply_json_error(c, 503, "not_configured", "RESET_PIN not set");
                 return;
             }
-            bool ok = gpio_pulse_low(g_gpio.reset_pin, g_gpio.reset_pulse_ms);
-            audit_log(audit_user, "reset", "", "gpio", ok ? "ok" : "error");
-            if (ok) {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                              "{\"status\":\"ok\",\"action\":\"reset\"}\n");
-            } else {
-                reply_json_error(c, 500, "gpio_error", "reset pulse failed");
-            }
+            const std::string user = audit_user;
+            run_hardware_action(c, "reset", [user] {
+                bool ok = gpio_pulse_low(g_gpio.reset_pin, g_gpio.reset_pulse_ms);
+                audit_log(user, "reset", "", "gpio", ok ? "ok" : "error");
+                if (!ok) return action_error(500, "gpio_error", "reset pulse failed");
+                power_led_changed();
+                return action_ok("{\"status\":\"ok\",\"action\":\"reset\"}");
+            });
         }
         else if (mg_match(hm->uri, mg_str("/api/cmos-clear"), NULL)) {
             if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
@@ -550,37 +687,32 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                                  "valid confirm_token required");
                 return;
             }
-            PowerStateResult st = gpio_read_power_state(g_gpio);
-            if (st.state == PowerLedState::On) {
-                audit_log(audit_user, "cmos_clear", "", "gpio", "denied_power_on");
-                reply_json_error(c, 409, "power_led_on",
-                                 "CMOS clear refused while powered on");
-                return;
-            }
-            if (st.state == PowerLedState::Unknown) {
-                audit_log(audit_user, "cmos_clear", "", "gpio", "denied_state_unknown");
-                reply_json_error(c, 409, "power_state_unknown",
-                                 "CMOS clear refused while power state unknown");
-                return;
-            }
-            bool ok = gpio_pulse_low(g_gpio.cmos_pin, g_gpio.cmos_pulse_ms);
-            audit_log(audit_user, "cmos_clear", "", "gpio", ok ? "ok" : "error");
-            if (ok) {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                              "{\"status\":\"ok\",\"action\":\"cmos_clear\"}\n");
-            } else {
-                reply_json_error(c, 500, "gpio_error", "CMOS pulse failed");
-            }
+            const std::string user = audit_user;
+            run_hardware_action(c, "CMOS clear", [user] {
+                // The interlock reads the LED fresh, right before the pulse.
+                PowerStateResult st = gpio_read_power_state(g_gpio);
+                if (st.state == PowerLedState::On) {
+                    audit_log(user, "cmos_clear", "", "gpio", "denied_power_on");
+                    return action_error(409, "power_led_on", "CMOS clear refused while powered on");
+                }
+                if (st.state == PowerLedState::Unknown) {
+                    audit_log(user, "cmos_clear", "", "gpio", "denied_state_unknown");
+                    return action_error(409, "power_state_unknown",
+                                        "CMOS clear refused while power state unknown");
+                }
+                bool ok = gpio_pulse_low(g_gpio.cmos_pin, g_gpio.cmos_pulse_ms);
+                audit_log(user, "cmos_clear", "", "gpio", ok ? "ok" : "error");
+                if (!ok) return action_error(500, "gpio_error", "CMOS pulse failed");
+                return action_ok("{\"status\":\"ok\",\"action\":\"cmos_clear\"}");
+            });
         }
         else if (mg_match(hm->uri, mg_str("/api/power"), NULL)) {
             // Legacy: empty / non-JSON body → GPIO short-press pulse
             if (!body_is_json_object(hm->body)) {
-                if (gpio_power_pulse(audit_user.c_str())) {
-                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                                  "{\"status\": \"triggered\"}");
-                } else {
-                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
-                }
+                const std::string user = audit_user;
+                run_hardware_action(c, "power button press", [user] {
+                    return power_pulse_reply(user, "{\"status\": \"triggered\"}");
+                });
                 return;
             }
 
@@ -621,81 +753,54 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 return;
             }
 
+            if (act != "pulse" && act != "on" && act != "off" && act != "cycle") {
+                reply_json_error(c, 400, "invalid_action", "unknown power action");
+                return;
+            }
+
+            const std::string user = audit_user;
             if (act == "pulse") {
-                if (gpio_power_pulse(audit_user.c_str())) {
-                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                                  "{\"status\":\"ok\",\"action\":\"pulse\",\"via\":\"gpio\"}\n");
-                } else {
-                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
-                }
+                run_hardware_action(c, "power button press", [user] {
+                    return power_pulse_reply(user, "{\"status\":\"ok\",\"action\":\"pulse\",\"via\":\"gpio\"}");
+                });
                 return;
             }
 
-            PowerStateResult st = gpio_read_power_state(g_gpio);
+            if (act == "on" || act == "off") {
+                const bool want_on = act == "on";
+                run_hardware_action(c, want_on ? "power on" : "power off", [user, want_on] {
+                    // The pin only toggles, so on/off needs a fresh LED reading first.
+                    PowerStateResult st = gpio_read_power_state(g_gpio);
+                    if (st.state == PowerLedState::Unknown) {
+                        return action_error(409, "state_unknown", want_on
+                                            ? "cannot on via gpio without power LED state"
+                                            : "cannot off via gpio without power LED state");
+                    }
+                    if (want_on && st.state == PowerLedState::On)
+                        return action_error(409, "already_on", "target already powered on");
+                    if (!want_on && st.state == PowerLedState::Off)
+                        return action_error(409, "already_off", "target already powered off");
+                    return power_pulse_reply(user, want_on
+                                             ? "{\"status\":\"ok\",\"action\":\"on\",\"via\":\"gpio\"}"
+                                             : "{\"status\":\"ok\",\"action\":\"off\",\"via\":\"gpio\"}");
+                });
+                return;
+            }
 
-            if (act == "on") {
-                if (st.state == PowerLedState::Unknown) {
-                    reply_json_error(c, 409, "state_unknown",
-                                     "cannot on via gpio without power LED state");
-                    return;
-                }
+            // cycle. GPIO honesty: the pulse toggles, so when on it is pressed
+            // twice with a settle between; when off or unknown, once (best effort).
+            run_hardware_action(c, "power cycle", [user] {
+                PowerStateResult st = gpio_read_power_state(g_gpio);
+                if (!gpio_power_pulse(user.c_str()))
+                    return action_error(500, "gpio_error", "power pulse failed");
                 if (st.state == PowerLedState::On) {
-                    reply_json_error(c, 409, "already_on", "target already powered on");
-                    return;
+                    usleep(2000000);  // settle before the second press
+                    if (!gpio_power_pulse(user.c_str()))
+                        return action_error(500, "gpio_error", "power pulse failed");
                 }
-                if (gpio_power_pulse(audit_user.c_str())) {
-                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                                  "{\"status\":\"ok\",\"action\":\"on\",\"via\":\"gpio\"}\n");
-                } else {
-                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
-                }
-                return;
-            }
-
-            if (act == "off") {
-                if (st.state == PowerLedState::Unknown) {
-                    reply_json_error(c, 409, "state_unknown",
-                                     "cannot off via gpio without power LED state");
-                    return;
-                }
-                if (st.state == PowerLedState::Off) {
-                    reply_json_error(c, 409, "already_off", "target already powered off");
-                    return;
-                }
-                if (gpio_power_pulse(audit_user.c_str())) {
-                    mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                                  "{\"status\":\"ok\",\"action\":\"off\",\"via\":\"gpio\"}\n");
-                } else {
-                    reply_json_error(c, 500, "gpio_error", "power pulse failed");
-                }
-                return;
-            }
-
-            if (act == "cycle") {
-                // GPIO honesty: pulse toggles; if on, one pulse → off then pulse → on
-                if (st.state == PowerLedState::On) {
-                    if (!gpio_power_pulse(audit_user.c_str())) {
-                        reply_json_error(c, 500, "gpio_error", "power pulse failed");
-                        return;
-                    }
-                    usleep(2000000);  // brief settle before second press
-                    if (!gpio_power_pulse(audit_user.c_str())) {
-                        reply_json_error(c, 500, "gpio_error", "power pulse failed");
-                        return;
-                    }
-                } else {
-                    // off or unknown: single pulse (best-effort cycle)
-                    if (!gpio_power_pulse(audit_user.c_str())) {
-                        reply_json_error(c, 500, "gpio_error", "power pulse failed");
-                        return;
-                    }
-                }
-                mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                              "{\"status\":\"ok\",\"action\":\"cycle\",\"via\":\"gpio\"}\n");
-                return;
-            }
-
-            reply_json_error(c, 400, "invalid_action", "unknown power action");
+                power_led_changed();
+                return action_ok("{\"status\":\"ok\",\"action\":\"cycle\",\"via\":\"gpio\"}");
+            });
         }
         else {
             mg_http_serve_dir(c, hm, &opts);
@@ -804,10 +909,13 @@ int main(int argc, char *argv[]) {
         mg_timer_add(&mgr, HID_KEEPALIVE_MS, MG_TIMER_REPEAT, hid_keepalive_timer, NULL);
     }
 
-    if (mg_http_listen(&mgr, http_addr.c_str(), ev_handler, NULL) == NULL) {
+    struct mg_connection *listener = mg_http_listen(&mgr, http_addr.c_str(), ev_handler, NULL);
+    if (listener == NULL) {
         std::cerr << "Failed to listen on " << http_addr << std::endl;
         return 1;
     }
+    deferred_init(&mgr, listener->id);
+    power_led_start();
 
     std::cout << "PiKVM Server Started on " << http_addr << std::endl;
     if (listen != "127.0.0.1" && !auth_disabled()) {
@@ -821,6 +929,9 @@ int main(int argc, char *argv[]) {
 
     while (s_running) mg_mgr_poll(&mgr, upload_poll_timeout_ms());
 
+    // Let a running pulse or rebind finish so no pin is left driven low.
+    deferred_shutdown();
+    power_led_stop();
     mg_mgr_free(&mgr);
     upload_shutdown();
     hid_uart_close();

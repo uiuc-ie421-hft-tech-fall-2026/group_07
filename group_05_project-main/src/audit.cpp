@@ -8,6 +8,7 @@
 #include <deque>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
@@ -17,6 +18,8 @@
 namespace {
 
 std::string g_audit_path;
+// Hardware actions finish on worker threads and audit from there.
+std::mutex g_audit_write_mutex;
 
 bool mkdir_p(const std::string &path, mode_t mode = 0755) {
   if (path.empty()) return false;
@@ -115,6 +118,7 @@ void audit_log(const std::string &user, const std::string &action,
        << "\"meta\":" << meta
        << "}\n";
 
+  std::lock_guard<std::mutex> lock(g_audit_write_mutex);
   std::ofstream out(g_audit_path, std::ios::app);
   if (!out.is_open()) {
     std::cerr << "audit: failed to open " << g_audit_path << std::endl;

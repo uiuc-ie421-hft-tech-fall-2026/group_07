@@ -106,7 +106,7 @@ If `via=auto`: prefer BMC when `capabilities.bmc` and health OK; else GPIO rules
 |---|---|---|
 | GET | `/api/files` | List uploaded ISO/IMG |
 | POST | `/api/upload` | Multipart upload |
-| POST | `/api/mount_file` | `{filename}` or empty to eject |
+| POST | `/api/mount_file` | `{filename}` or empty to eject. Runs off the event loop like GPIO actions; **409** `busy` while another hardware action runs. |
 | POST | `/api/delete` | `{filename}` |
 | GET | `/api/drives` | NBD |
 | POST | `/api/mount` | NBD mount |
@@ -247,7 +247,7 @@ Not a kvm-web JSON API, but part of the contract:
 | GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies |
 | GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
-| GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time; no BMC or memory inference. |
+| GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |
 
 Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces guessing from MediaMTX alone).
 

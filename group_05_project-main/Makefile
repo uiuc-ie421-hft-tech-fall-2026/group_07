@@ -30,7 +30,8 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/memory_findings.cpp \
 			$(SRC_DIR)/bmc_proxy.cpp \
 			$(SRC_DIR)/inventory.cpp \
-			$(SRC_DIR)/hid_link.cpp
+			$(SRC_DIR)/hid_link.cpp \
+			$(SRC_DIR)/deferred.cpp
 
 SRCS_C   := $(SRC_DIR)/vendor/mongoose.c \
             $(SRC_DIR)/vendor/cJSON.c
@@ -88,7 +89,7 @@ test-upload: $(UPLOAD_TEST_BIN) $(UPLOAD_LIMIT_TEST_BIN)
 
 # Real sessions and audit records connected to the streaming upload handler.
 INTEGRATION_TEST_BIN := $(BUILD_DIR)/tests/integration-auth
-INTEGRATION_TEST_SOURCES := tests/integration_auth/server.cpp src/auth.cpp src/audit.cpp src/upload_handler.cpp src/upload_worker.cpp src/upload_storage.cpp
+INTEGRATION_TEST_SOURCES := tests/integration_auth/server.cpp src/auth.cpp src/audit.cpp src/deferred.cpp src/upload_handler.cpp src/upload_worker.cpp src/upload_storage.cpp
 INTEGRATION_TEST_HEADERS := $(UPLOAD_TEST_HEADERS) src/upload_access.hpp src/auth.hpp src/audit.hpp
 
 $(INTEGRATION_TEST_BIN): $(INTEGRATION_TEST_SOURCES) $(INTEGRATION_TEST_HEADERS) $(BUILD_DIR)/src/vendor/mongoose.o $(BUILD_DIR)/src/vendor/cJSON.o Makefile

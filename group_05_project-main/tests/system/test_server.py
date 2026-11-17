@@ -18,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -124,14 +125,14 @@ class ServerTests(unittest.TestCase):
                 self.fail("Server did not shut down gracefully:\n" + self.server_log())
         self.assertEqual(self.process.returncode, 0, self.server_log())
 
-    def request(self, method, path, body=None, cookie=None, headers=None):
+    def request(self, method, path, body=None, cookie=None, headers=None, timeout=2):
         request_headers = dict(headers or {})
         if cookie:
             request_headers["Cookie"] = cookie
         if isinstance(body, dict):
             body = json.dumps(body).encode()
             request_headers["Content-Type"] = "application/json"
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             conn.request(method, path, body=body, headers=request_headers)
             response = conn.getresponse()
@@ -319,6 +320,49 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertEqual((records[0]["user"], records[0]["action"], records[0]["result"]),
                          ("operator", "reset", "ok"))
+
+    def test_slow_actions_leave_the_server_responsive_and_run_one_at_a_time(self):
+        cookie = self.login("operator")
+        self.led_file.write_text("hi\n")  # On, so a cycle presses twice with a 2 s settle.
+        result = {}
+
+        def cycle():
+            result["cycle"] = self.request("POST", "/api/power", {"action": "cycle"},
+                                           cookie, timeout=8)
+
+        worker = threading.Thread(target=cycle)
+        worker.start()
+        self.addCleanup(worker.join, 8)
+        deadline = time.monotonic() + 3
+        observation = {}
+        while time.monotonic() < deadline:
+            status, _, body = self.request("GET", "/api/agent/observation", cookie=cookie)
+            self.assertEqual(status, 200, body)
+            observation = json.loads(body)
+            if observation["action_in_progress"] == "power cycle":
+                break
+            time.sleep(0.02)
+        self.assertEqual(observation.get("action_in_progress"), "power cycle")
+
+        started = time.monotonic()
+        self.assertEqual(self.request("GET", "/api/capabilities", cookie=cookie)[0], 200)
+        self.assertLess(time.monotonic() - started, 0.5)
+
+        status, _, body = self.request("POST", "/api/reset", {}, cookie)
+        self.assertEqual(status, 409, body)
+        self.assertEqual({key: json.loads(body)[key] for key in ("error", "running")},
+                         {"error": "busy", "running": "power cycle"})
+
+        worker.join(8)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(result["cycle"][0], 200, result["cycle"][2])
+        self.assertEqual(json.loads(result["cycle"][2])["action"], "cycle")
+        presses = [command for command in self.pin_commands() if command.startswith("set ")]
+        self.assertEqual(presses, ["set 17 op dh", "set 17 dl", "set 17 dh"] * 2)
+        self.assertEqual([(r["action"], r["result"]) for r in self.audit()],
+                         [("power", "ok"), ("power", "ok")])
+        status, _, body = self.request("GET", "/api/agent/observation", cookie=cookie)
+        self.assertIsNone(json.loads(body)["action_in_progress"])
 
     def test_cmos_requires_admin_and_a_token_for_the_right_action(self):
         operator = self.login("operator")

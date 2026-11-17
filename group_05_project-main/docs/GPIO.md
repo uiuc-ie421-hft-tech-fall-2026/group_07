@@ -31,6 +31,14 @@ idle state and failure behavior on the board before relying on it.
 | `POST /api/auth/confirm` `{action:"cmos_clear"}` | one-time `confirm_token` (admin) |
 | `POST /api/cmos-clear` `{confirm_token}` | admin; **409** if LED on or unknown |
 
+### Actions run off the event loop
+
+Pulses, the power-cycle settle (2 s), USB image mount and eject (about 1.5 s of gadget rebinding) and the LED reads that guard on/off/cycle/CMOS clear run on a worker thread (`src/deferred.cpp`). The HTTP reply is sent when the action finishes, but keyboard, mouse, the input emulator's keepalive and status polls keep being served meanwhile. Only one such action runs at a time: another one while it runs gets **409** `{"error":"busy","running":"power cycle"}` and nothing is actuated. `GET /api/agent/observation` reports the running one as `action_in_progress` (`null` when idle), and the Overview shows it on the Power row. The action still completes and is audited if the browser disconnects. On shutdown kvm-web waits up to 15 s for a running action so no pin is left driven low.
+
+`GET /api/power/state` and the observation share one LED reading. While anyone has asked in the last 10 s, a background thread refreshes it every second; otherwise the first request samples inline.
+
+Sign-in password verification (Argon2) also runs on worker threads, at most two at a time; a third concurrent sign-in gets **503** `busy` with `Retry-After: 1`.
+
 ## Smoke test (on Pi, logged in)
 
 ```bash

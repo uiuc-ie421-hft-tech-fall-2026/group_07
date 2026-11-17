@@ -68,6 +68,10 @@ function describeApiError(status, payload) {
     bmc_power_failed: "The BMC did not accept the power action. Check the BMC section and try again.",
   };
   const code = payload && typeof payload.error === "string" ? payload.error : "";
+  if (code === "busy") {
+    const running = typeof payload.running === "string" && payload.running ? payload.running : "another action";
+    return `Not sent: ${running} is still in progress. Try again when it finishes.`;
+  }
   if (known[code]) return known[code];
   if (payload && typeof payload.message === "string" && payload.message) return payload.message;
   return `Request failed (HTTP ${status}).`;

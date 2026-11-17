@@ -9,11 +9,14 @@ function overviewRows(state) {
               tab: path.id === "ipkvm" || path.id === "pending" ? undefined : "monitoring" });
   const power = state.observation?.power;
   const powerState = power?.state;
+  const running = state.observation?.action_in_progress;
   rows.push({
     id: "power", label: "Power", tab: "control",
     tone: powerState === "on" ? "ok" : "unknown",
     value: powerState === "on" ? "On" : powerState === "off" ? "Off" : "Unknown",
-    detail: !power ? "Power state unavailable"
+    detail: typeof running === "string" && running
+      ? `${running.charAt(0).toUpperCase()}${running.slice(1)} in progress`
+      : !power ? "Power state unavailable"
       : power.source === "none" || powerState === "unknown" ? "Power LED sense is not configured or unreadable"
       : `Source: ${power.source}`,
   });

@@ -278,6 +278,23 @@ void kvm_startup() {
     // Startup logic now in main
 }
 
+// Unmount, second half: disconnecting the device makes NBD_DO_IT return, and
+// nbd_thread_func then clears the device and ejects the USB image.
+static void nbd_disconnect_device(void *) {
+    MG_INFO(("Unmount: Disconnecting NBD device..."));
+    int fd = open(NBD_DEV, O_RDWR);
+    if (fd >= 0) {
+        if (ioctl(fd, NBD_DISCONNECT) < 0) {
+            MG_ERROR(("Unmount: IOCTL DISCONNECT failed: %s", strerror(errno)));
+        } else {
+            MG_INFO(("Unmount: NBD_DISCONNECT successful"));
+        }
+        close(fd);
+    } else {
+        MG_ERROR(("Unmount: Failed to open device for disconnect: %s", strerror(errno)));
+    }
+}
+
 bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                          const char *audit_user) {
   const char *auser = (audit_user && audit_user[0]) ? audit_user : "anonymous";
@@ -331,23 +348,12 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
         mg_ws_send(g_client_ws, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
     }
     
-    // Step 2: Wait a moment for client to close NBD server
-    usleep(200000); // 200ms
-    
-    // Step 3: Send disconnect to NBD device (this will cause NBD_DO_IT to exit)
-    MG_INFO(("Unmount: Disconnecting NBD device..."));
-    int fd = open(NBD_DEV, O_RDWR);
-    if (fd >= 0) { 
-        if (ioctl(fd, NBD_DISCONNECT) < 0) {
-            MG_ERROR(("Unmount: IOCTL DISCONNECT failed: %s", strerror(errno)));
-        } else {
-            MG_INFO(("Unmount: NBD_DISCONNECT successful"));
-        }
-        close(fd); 
-    } else {
-        MG_ERROR(("Unmount: Failed to open device for disconnect: %s", strerror(errno)));
-    }
-    
+    // Step 2: Give the client 200 ms to close its NBD server, then disconnect
+    // the device (which makes NBD_DO_IT exit). A timer rather than a sleep:
+    // sleeping here would hold the stop command in the send buffer and stall
+    // every other connection.
+    mg_timer_add(c->mgr, 200, MG_TIMER_ONCE, nbd_disconnect_device, nullptr);
+
     // Note: The actual USB gadget eject will happen in nbd_thread_func cleanup
     // This ensures proper ordering: disconnect NBD, clear device, THEN eject USB
     
