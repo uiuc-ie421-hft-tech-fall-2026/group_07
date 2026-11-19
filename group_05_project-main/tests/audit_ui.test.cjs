@@ -48,3 +48,38 @@ test("activity view renders audit data as text and reports fetch failures", asyn
   assert.equal(nodes.get("audit-list").children.length, 0);
   assert.equal(nodes.get("refresh-audit").disabled, false);
 });
+
+test("activity polls only while its tab is shown and keeps an unchanged list", async () => {
+  const nodes = new Map(["audit-list", "audit-status", "refresh-audit"].map((id) => [id, element()]));
+  const panel = { hidden: true };
+  const listeners = {};
+  const document = {
+    hidden: false,
+    getElementById: (id) => nodes.get(id),
+    createElement: () => element(),
+    querySelector: () => panel,
+    addEventListener: (name, handler) => { listeners[name] = handler; },
+  };
+  const requests = [];
+  let tick;
+  const entries = [{ ts: "2026-11-15T12:00:00Z", action: "pulse", user: "admin", result: "ok" }];
+  vm.runInNewContext(script, {
+    document, Date, setInterval: (handler) => { tick = handler; },
+    fetch: async (url) => { requests.push(url); return { ok: true, json: async () => entries }; },
+  });
+  listeners.DOMContentLoaded();
+  tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 0);
+
+  panel.hidden = false;
+  listeners["console:tab"]({ detail: "activity" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  const first = nodes.get("audit-list").children[0];
+  tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 2);
+  assert.equal(nodes.get("audit-list").children[0], first);
+  assert.equal(nodes.get("audit-status").textContent, "1 recent actions");
+});

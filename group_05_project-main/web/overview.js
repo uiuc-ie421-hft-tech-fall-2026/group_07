@@ -155,6 +155,15 @@ if (typeof document !== "undefined") {
     const attention = document.getElementById("attention-list");
     const attentionMeta = document.getElementById("attention-meta");
 
+    // Status arrives every few seconds; rebuild a block only when its content changed.
+    const rendered = {};
+    function changed(key, value) {
+      const signature = JSON.stringify(value) ?? "";
+      if (rendered[key] === signature) return false;
+      rendered[key] = signature;
+      return true;
+    }
+
     function openTab(tab) {
       const button = document.querySelector(`[data-tab-button="${tab}"]`);
       if (button && !button.hidden) button.click();
@@ -186,8 +195,9 @@ if (typeof document !== "undefined") {
 
     document.addEventListener("console:status", (event) => {
       const state = event.detail;
-      if (table) {
-        table.replaceChildren(...overviewRows(state).map((item) =>
+      const rows = table ? overviewRows(state) : null;
+      if (table && changed("rows", rows)) {
+        table.replaceChildren(...rows.map((item) =>
           row(item.label, item.value, item.detail, item.tone, item.tab)));
       }
       if (updated) updated.textContent = `Updated ${new Date(state.updatedAt).toLocaleTimeString()}`;
@@ -195,7 +205,7 @@ if (typeof document !== "undefined") {
       if (attention) {
         const alerts = consoleAlerts(state);
         if (attentionMeta) attentionMeta.textContent = alerts.length ? `${alerts.length} to review` : "All clear";
-        attention.replaceChildren(...(alerts.length ? alerts : [{
+        if (changed("alerts", alerts)) attention.replaceChildren(...(alerts.length ? alerts : [{
           severity: "ok", title: "Nothing needs attention",
           detail: "No fault was observed. This is not a health guarantee.",
         }]).map((alert) => {
@@ -230,7 +240,7 @@ if (typeof document !== "undefined") {
         }
       }
 
-      if (rescueBadge && rescueChecks) {
+      if (rescueBadge && rescueChecks && changed("rescue", state.netdisk?.nfs ?? null)) {
         const nfs = state.netdisk?.nfs;
         const status = nfs?.status;
         rescueBadge.dataset.tone = status === "ready_for_validation" ? "ok" : status === "incomplete" ? "warn" : "unknown";

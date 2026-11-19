@@ -379,6 +379,17 @@ test("WHEP errors expose failed connection state and schedule a retry", async ()
   assert.equal(h.document.statusIndicator.classList.contains("connected"), false);
   assert.equal(h.calls.filter((call) => call.url === "/whep/hdmi/whep").length, 1);
   assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [1000]);
+
+  // Each further failure waits twice as long, and the address is not looked up again.
+  for (const expected of [2000, 4000]) {
+    const [id, timer] = [...h.timers.entries()][0];
+    h.timers.delete(id);
+    timer.callback();
+    await h.settle();
+    assert.deepEqual([...h.timers.values()].map((pending) => pending.delay), [expected]);
+  }
+  assert.equal(h.calls.filter((call) => call.url === "/whep/hdmi/whep").length, 3);
+  assert.equal(h.calls.filter((call) => call.url === "/api/ip").length, 1);
 });
 
 test("USB file controls upload, mount, eject, and delete with their expected payloads", async () => {

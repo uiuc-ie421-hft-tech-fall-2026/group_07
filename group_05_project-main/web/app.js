@@ -146,10 +146,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         serverIp = data.ip;
         console.log("Discovered Server IP:", serverIp);
         updateClientCommands(serverIp);
+        return true;
       }
     } catch (e) {
       console.error("Could not fetch IP:", e);
     }
+    return false;
   }
 
   function updateClientCommands(ip) {
@@ -196,6 +198,28 @@ document.addEventListener("DOMContentLoaded", async () => {
   // ==========================================
   let whepRetryTimer = null;
   let currentPeerConnection = null;
+  let whepFailures = 0;
+  let whepWaitingForVisible = false;
+  let serverIpKnown = false;
+
+  // Retry a lost stream at 1 s, 2 s, 4 s … up to 30 s, and not at all while the
+  // browser tab is hidden, so a target that is off costs almost nothing.
+  function scheduleWhepRetry() {
+    if (whepRetryTimer) return;  // "disconnected" then "failed" is one loss, not two
+    const delay = Math.min(1000 * 2 ** whepFailures, 30000);
+    whepFailures += 1;
+    whepRetryTimer = setTimeout(() => {
+      whepRetryTimer = null;
+      if (document.hidden) whepWaitingForVisible = true;
+      else startWhep();
+    }, delay);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !whepWaitingForVisible) return;
+    whepWaitingForVisible = false;
+    startWhep();
+  });
 
   async function startWhep() {
     // Clear any existing retry timer
@@ -212,8 +236,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     try {
       if (connectionStatus) connectionStatus.innerText = "Connecting...";
-       
-      await fetchServerIp();
+
+      // The hub's address does not change between retries; look it up once.
+      if (!serverIpKnown) serverIpKnown = await fetchServerIp();
 
       const pc = new RTCPeerConnection();
       currentPeerConnection = pc;
@@ -229,6 +254,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (pc.connectionState === "connected") {
           if (connectionStatus) connectionStatus.innerText = "Connected";
           if (statusIndicator) statusIndicator.classList.add("connected");
+          whepFailures = 0;
           // Clear retry timer on successful connection
           if (whepRetryTimer) {
             clearTimeout(whepRetryTimer);
@@ -237,9 +263,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         } else if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
           if (connectionStatus) connectionStatus.innerText = "Disconnected";
           if (statusIndicator) statusIndicator.classList.remove("connected");
-          // Schedule retry
-          console.log("Connection lost, retrying in 1 second...");
-          whepRetryTimer = setTimeout(() => startWhep(), 1000);
+          scheduleWhepRetry();
         }
       };
        
@@ -266,9 +290,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       console.error("WHEP failed:", err);
       if (connectionStatus) connectionStatus.innerText = "Connection failed";
       if (statusIndicator) statusIndicator.classList.remove("connected");
-      // Schedule retry on error
-      console.log("Connection failed, retrying in 1 second...");
-      whepRetryTimer = setTimeout(() => startWhep(), 1000);
+      scheduleWhepRetry();
     }
   }
 

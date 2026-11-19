@@ -11,6 +11,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (active && focus) button.focus();
     }
     for (const panel of panels) panel.hidden = panel.dataset.panelTab !== name;
+    // Views that only poll while shown refresh as soon as they are opened.
+    if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("console:tab", { detail: name }));
+    }
   }
 
   buttons.forEach((button, index) => {

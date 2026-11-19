@@ -94,12 +94,36 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     }
   }
 
+  // Poll only while the BMC tab is on screen, refetch trends no faster than the
+  // sidecar records them, and leave lists alone when their data is unchanged.
+  const HISTORY_EVERY_MS = 30000;
+  let history = null;
+  let historyAt = 0;
+  let rendered = {};
+  let busy = false;
+
+  function shown() {
+    const panel = document.querySelector('[data-panel-tab="monitoring"]');
+    return !document.hidden && (!panel || !panel.hidden);
+  }
+
+  function changed(key, value) {
+    const signature = JSON.stringify(value) ?? "";
+    if (rendered[key] === signature) return false;
+    rendered[key] = signature;
+    return true;
+  }
+
   async function refresh() {
+    if (busy || !shown()) return;
+    busy = true;
     try {
-      const [health, sensors, events, history] = await Promise.all([
+      const wantHistory = Date.now() - historyAt >= HISTORY_EVERY_MS;
+      const [health, sensors, events, freshHistory] = await Promise.all([
         getJson("/api/bmc/health"), getJson("/api/bmc/sensors"), getJson("/api/bmc/events"),
-        getJson("/api/bmc/history").catch(() => null),  // trends are optional
+        wantHistory ? getJson("/api/bmc/history").catch(() => null) : history,  // trends are optional
       ]);
+      if (wantHistory) { history = freshHistory; historyAt = Date.now(); }
       const trends = new Map((Array.isArray(history?.series) ? history.series : [])
         .filter((series) => series && typeof series.id === "string").map((series) => [series.id, series]));
       const freshness = health.stale ? "stale" : "current";
@@ -108,7 +132,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       const firmware = typeof health.firmwareVersion === "string" ? ` · firmware ${health.firmwareVersion}` : "";
       healthText.textContent = `BMC ${health.reachable ? "reachable" : "unavailable"} · ${freshness} · observed ${observed} · power ${power}${firmware}`;
       healthText.dataset.tone = health.reachable && !health.stale ? "ok" : health.reachable ? "warn" : "fault";
-      renderList(sensorsList, sensors.sensors, (item, sensor) => {
+      if (changed("sensors", [sensors.sensors, history])) renderList(sensorsList, sensors.sensors, (item, sensor) => {
         const name = sensor?.name || sensor?.id || "Unknown sensor";
         const value = typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
         const state = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
@@ -116,7 +140,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
         item.append(part("sensor-name", name), trendNode(trends.get(sensor?.id), history?.interval_s),
                     part("sensor-value", value), part("sensor-state", state));
       }, "No sensor readings available.");
-      renderList(eventsList, events.events, (item, event) => {
+      if (changed("events", events.events)) renderList(eventsList, events.events, (item, event) => {
         const severity = typeof event?.severity === "string" && event.severity ? event.severity : "unknown";
         item.dataset.tone = toneFor(severity);
         item.append(part("record-meta", `${event?.ts || "Time unavailable"} · ${severity}`),
@@ -127,9 +151,14 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       healthText.dataset.tone = "fault";
       sensorsList.replaceChildren();
       eventsList.replaceChildren();
+      rendered = {};
+    } finally {
+      busy = false;
     }
   }
 
+  document.addEventListener("console:tab", (event) => { if (event.detail === "monitoring") refresh(); });
+  document.addEventListener("visibilitychange", refresh);
   refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  setInterval(refresh, 5000);
 });

@@ -391,6 +391,13 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.equal(nodes["rescue-checks"].children.length, 4);
   assert.match(text(nodes["rescue-checks"]), /Not confirmed from a booted target/);
 
+  // An identical status tick keeps the existing rows instead of rebuilding them.
+  const firstRows = [...table.children];
+  const firstCheck = nodes["rescue-checks"].children[0];
+  document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state, updatedAt: 3000 } }));
+  assert.deepEqual(table.children, firstRows);
+  assert.equal(nodes["rescue-checks"].children[0], firstCheck);
+
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
     bmcSensors: { sensors: [{ name: "FAN4", value: 0, unit: "RPM", status: "critical" }] } } }));
   const alert = nodes["attention-list"].children[0];

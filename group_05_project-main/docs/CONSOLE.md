@@ -29,6 +29,17 @@
 | `memory_findings_ui.js`, `inventory_ui.js`, `bmc_monitoring.js`, `audit.js`, `video_health.js`, `panel_tabs.js` | One view each. |
 | `app.js` | Video, HID capture, USB media and the boot catalog (the original KVM client). |
 
+## Keeping it light
+
+The console is meant to run all day on a modest laptop or next to the video stream, so it stays cheap:
+
+- Flat styling: solid colours, no blur, translucent "glass" panels, drop shadows or transitions. The only animation is the loading spinner, which is off under reduced motion.
+- One background poller (`console_status.js`). Video frame health comes from the observation it already reads rather than its own request.
+- The BMC and Activity tabs poll only while they are on screen and refresh the moment they are opened. BMC trends are refetched at most every 30 s, the rate the sidecar records them. Nothing polls while the browser tab is hidden.
+- Lists and Overview rows are rebuilt only when their data changed, so an idle console mostly updates a timestamp.
+
+With the console idle on Overview this is about 44 requests a minute, down from about 116 (the BMC view used to poll its four endpoints every 5 s from any tab, and video health had its own 3 s poll).
+
 ## Power and CMOS
 
 Power actions use the BMC when it is verified, answering, fresh and reports `powerControl`; the Control tab then shows the BMC's power state and offers Force off. Otherwise, and always for the raw button press and CMOS clear, they use the hub's pins. If the BMC stops answering the controls fall back to the pins on the next status update.

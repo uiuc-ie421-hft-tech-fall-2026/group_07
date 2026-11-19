@@ -6,36 +6,28 @@ const vm = require("node:vm");
 
 const script = fs.readFileSync(path.join(__dirname, "../web/video_health.js"), "utf8");
 
-test("video health distinguishes fresh, stale, and unavailable frames", async () => {
+test("video health reads the shared observation and makes no requests", () => {
   const status = { textContent: "", dataset: {} };
-  let ready;
-  let poll;
-  let response = { ok: true, json: async () => ({ ok: true, last_frame_age_s: 0.5 }) };
-  const requests = [];
+  const listeners = {};
   const document = {
-    hidden: false,
     getElementById: (id) => id === "video-health-status" ? status : null,
-    addEventListener: (_event, handler) => { ready = handler; },
+    addEventListener: (name, handler) => { listeners[name] = handler; },
   };
-  vm.runInNewContext(script, {
-    document,
-    fetch: async (url, options) => { requests.push([url, options]); return response; },
-    setInterval: (handler) => { poll = handler; },
-    Number,
-  });
-  ready();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(requests[0][0], "/api/video/health");
-  assert.equal(requests[0][1].credentials, "same-origin");
-  assert.match(status.textContent, /active/);
+  const requests = [];
+  vm.runInNewContext(script, { document, Number, fetch: (url) => { requests.push(url); }, setInterval() {} });
+  listeners.DOMContentLoaded();
+  const publish = (observation) => listeners["console:status"]({ detail: { observation } });
 
-  response = { ok: true, json: async () => ({ ok: false, last_frame_age_s: null }) };
-  poll();
-  await new Promise((resolve) => setImmediate(resolve));
+  publish({ video_health: { ok: true, last_frame_age_s: 0.5 } });
+  assert.match(status.textContent, /active.*0\.5s ago/);
+  assert.equal(status.dataset.health, "active");
+
+  publish({ video_health: { ok: false, last_frame_age_s: null } });
   assert.match(status.textContent, /stale.*no frame observed/);
+  assert.equal(status.dataset.health, "stale");
 
-  response = { ok: false, status: 503 };
-  poll();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.match(status.textContent, /unavailable.*503/);
+  publish(null);
+  assert.match(status.textContent, /unavailable/);
+  assert.equal(status.dataset.health, "unknown");
+  assert.deepEqual(requests, []);
 });

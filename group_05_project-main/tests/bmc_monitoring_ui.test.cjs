@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { element, text, documentDouble, settle } = require("./dom_double.cjs");
+const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
 
 const script = fs.readFileSync(path.join(__dirname, "../web/bmc_monitoring.js"), "utf8");
 
@@ -92,4 +92,61 @@ test("BMC view reports an unreachable sidecar instead of stale rows", async () =
   assert.equal(h.health.dataset.tone, "fault");
   assert.equal(h.sensors.children.length, 0);
   assert.equal(h.events.children.length, 0);
+});
+
+test("BMC view polls only while its tab is shown and leaves unchanged lists alone", async () => {
+  const tab = { hidden: true };
+  const panel = { hidden: true };
+  const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"), "bmc-events": element("ul") };
+  const document = documentDouble(nodes, {
+    querySelector: (selector) => selector.includes("data-panel-tab") ? panel : tab,
+  });
+  const calls = [];
+  let tick;
+  let now = 1000000;
+  const values = {
+    "/api/capabilities": { bmc: true },
+    "/api/bmc/health": { reachable: true, stale: false, observed_at: "2026-11-15T12:00:00Z" },
+    "/api/bmc/sensors": { sensors: [{ id: "inlet", name: "Inlet", value: 24, unit: "C", status: "ok" }] },
+    "/api/bmc/events": { events: [] },
+    "/api/bmc/history": { interval_s: 30, series: [] },
+  };
+  vm.runInNewContext(script, {
+    document, CustomEvent: CustomEventDouble,
+    Date: { now: () => now },
+    setInterval: (handler) => { tick = handler; },
+    fetch: async (url) => { calls.push(url); return { ok: true, json: async () => values[url] }; },
+  });
+  await document.ready();
+  await settle();
+  assert.deepEqual(calls, ["/api/capabilities"]);   // tab not open: nothing polled
+
+  tick();
+  await settle();
+  assert.equal(calls.length, 1);
+
+  panel.hidden = false;
+  document.dispatchEvent(new CustomEventDouble("console:tab", { detail: "monitoring" }));
+  await settle();
+  assert.deepEqual(calls.slice(1).sort(),
+    ["/api/bmc/events", "/api/bmc/health", "/api/bmc/history", "/api/bmc/sensors"]);
+  const firstRow = nodes["bmc-sensors"].children[0];
+
+  // Same data five seconds later: rows are kept, history is not refetched.
+  calls.length = 0;
+  now += 5000;
+  tick();
+  await settle();
+  assert.deepEqual(calls.sort(), ["/api/bmc/events", "/api/bmc/health", "/api/bmc/sensors"]);
+  assert.equal(nodes["bmc-sensors"].children[0], firstRow);
+
+  // A changed reading rebuilds the list; history comes back after 30 s.
+  values["/api/bmc/sensors"] = { sensors: [{ id: "inlet", name: "Inlet", value: 31, unit: "C", status: "ok" }] };
+  calls.length = 0;
+  now += 30000;
+  tick();
+  await settle();
+  assert.ok(calls.includes("/api/bmc/history"));
+  assert.notEqual(nodes["bmc-sensors"].children[0], firstRow);
+  assert.match(text(nodes["bmc-sensors"].children[0]), /31 C/);
 });
