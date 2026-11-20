@@ -70,6 +70,7 @@ Cookie: `kvm_session`; HttpOnly, SameSite=Strict, and Secure for the installed s
 | `KVM_AUTH_CONF` | `/etc/kvm/auth.conf` or `config/auth.conf` | password file |
 | `KVM_SESSION_DIR` | `/var/lib/kvm/sessions` or `data/sessions` | session files |
 | `KVM_AUDIT_PATH` | `/var/lib/kvm/audit/actions.jsonl` or `data/audit/actions.jsonl` | JSONL log |
+| `KVM_AUDIT_MAX_BYTES` | `16777216` (16 MiB) | rotate the log to `<path>.1` before it passes this size, replacing the previous `.1`; `0` never rotates. `/api/audit` reads from the end of the current file only |
 | `KVM_SESSION_TTL_S` | `86400` | session lifetime |
 | `KVM_AUTH_DISABLED` | unset; installed service sets `0` | `1` disables auth for lab bring-up |
 | `KVM_COOKIE_SECURE` | unset; installed service sets `1` | force Secure cookie |

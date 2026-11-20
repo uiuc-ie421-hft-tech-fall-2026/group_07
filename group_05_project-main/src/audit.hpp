@@ -1,7 +1,9 @@
 #pragma once
 
 #include "vendor/mongoose.h"
+#include <functional>
 #include <string>
+#include <vector>
 
 // Create audit directory / open path. Call once at startup.
 void audit_init();
@@ -17,3 +19,8 @@ bool audit_handle_http(struct mg_connection *c, struct mg_http_message *hm);
 
 // Recent audit events as a JSON array, newest first, for report snapshots.
 std::string audit_recent_json(size_t limit);
+
+// Up to `want` non-empty lines of a JSONL file that pass `keep`, newest first,
+// read backwards from the end so the cost does not grow with the file.
+std::vector<std::string> audit_tail_lines(const std::string &path, size_t want,
+                                          const std::function<bool(const std::string &)> &keep);

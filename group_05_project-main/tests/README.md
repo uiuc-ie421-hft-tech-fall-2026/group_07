@@ -90,4 +90,5 @@ features, and are not counted as tested functionality.
 # `make test-evaluation` checks fault-run scoring and evidence-label validation.
 # `make test-triage` checks read-only, non-destructive first-test recommendations.
 # `make test-jtag-probe` checks allowlisted USB candidate detection without claiming verified JTAG operations.
-# `make test-inventory` checks reviewed DMI import, private persistence, lookup, and report export.
+# `make test-inventory` checks reviewed DMI import, private persistence, lookup, report export, and that the cached snapshot notices outside changes.
+# `make test-audit` checks that /api/audit reads the newest entries and filters from the end of a large log, and that the log rotates at KVM_AUDIT_MAX_BYTES.

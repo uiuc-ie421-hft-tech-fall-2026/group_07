@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <deque>
+#include <algorithm>
+#include <fcntl.h>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -76,7 +78,69 @@ std::string json_escape(const std::string &s) {
   return out;
 }
 
+// The log is appended to forever, so readers walk it backwards from the end and
+// stop once they have enough lines: a request for the newest entry costs one
+// small read however long the log has grown.
+constexpr size_t kTailBlock = 64 * 1024;
+constexpr size_t kTailMaxLine = 1024 * 1024;
+
+std::string join_array(const std::vector<std::string> &lines) {
+  std::string body = "[";
+  for (size_t i = 0; i < lines.size(); ++i) {
+    if (i) body += ',';
+    body += lines[i];
+  }
+  body += ']';
+  return body;
+}
+
+// Rotate before the log passes KVM_AUDIT_MAX_BYTES (default 16 MiB, 0 = never),
+// keeping one previous file as <path>.1.
+off_t audit_max_bytes() {
+  const char *env = std::getenv("KVM_AUDIT_MAX_BYTES");
+  if (!env || !env[0]) return 16 * 1024 * 1024;
+  char *end = nullptr;
+  long long value = std::strtoll(env, &end, 10);
+  return (end && *end == '\0' && value >= 0) ? static_cast<off_t>(value) : 16 * 1024 * 1024;
+}
+
 }  // namespace
+
+std::vector<std::string> audit_tail_lines(const std::string &path, size_t want,
+                                          const std::function<bool(const std::string &)> &keep) {
+  std::vector<std::string> out;
+  if (want == 0) return out;
+  int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return out;
+  struct stat st{};
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    close(fd);
+    return out;
+  }
+  off_t pos = st.st_size;
+  std::string tail;  // text between the read position and the oldest line handled so far
+  std::vector<char> block(kTailBlock);
+  while (pos > 0 && out.size() < want) {
+    size_t n = static_cast<size_t>(std::min<off_t>(pos, static_cast<off_t>(kTailBlock)));
+    pos -= static_cast<off_t>(n);
+    if (pread(fd, block.data(), n, pos) != static_cast<ssize_t>(n)) break;
+    tail.insert(0, block.data(), n);
+    size_t end = tail.size();
+    while (out.size() < want && end > 0) {
+      size_t newline = tail.rfind('\n', end - 1);
+      if (newline == std::string::npos) break;
+      std::string line = tail.substr(newline + 1, end - newline - 1);
+      end = newline;
+      if (!line.empty() && keep(line)) out.push_back(std::move(line));
+    }
+    tail.resize(end);
+    if (tail.size() > kTailMaxLine) break;  // not a JSONL log; stop rather than buffer it all
+  }
+  if (pos == 0 && out.size() < want && !tail.empty() && tail.size() <= kTailMaxLine && keep(tail))
+    out.push_back(tail);
+  close(fd);
+  return out;
+}
 
 void audit_init() {
   const char *env = std::getenv("KVM_AUDIT_PATH");
@@ -119,6 +183,14 @@ void audit_log(const std::string &user, const std::string &action,
        << "}\n";
 
   std::lock_guard<std::mutex> lock(g_audit_write_mutex);
+  off_t max_bytes = audit_max_bytes();
+  struct stat st{};
+  if (max_bytes > 0 && stat(g_audit_path.c_str(), &st) == 0 &&
+      st.st_size > 0 && st.st_size + static_cast<off_t>(line.str().size()) > max_bytes) {
+    std::string previous = g_audit_path + ".1";
+    if (std::rename(g_audit_path.c_str(), previous.c_str()) != 0)
+      std::cerr << "audit: failed to rotate " << g_audit_path << std::endl;
+  }
   std::ofstream out(g_audit_path, std::ios::app);
   if (!out.is_open()) {
     std::cerr << "audit: failed to open " << g_audit_path << std::endl;
@@ -153,59 +225,23 @@ bool audit_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
   bool filter_action = mg_http_get_var(&hm->query, "action", actbuf, sizeof(actbuf)) > 0;
   std::string action_filter = filter_action ? actbuf : "";
 
-  std::ifstream in(g_audit_path);
-  std::deque<std::string> lines;
-  if (in.is_open()) {
-    std::string line;
-    while (std::getline(in, line)) {
-      if (line.empty()) continue;
-      if (filter_action) {
-        std::string needle = "\"action\":\"" + action_filter + "\"";
-        if (line.find(needle) == std::string::npos) continue;
-      }
-      lines.push_back(line);
-      if ((int)lines.size() > limit) lines.pop_front();
-    }
-  }
+  // Newest first, for UI convenience.
+  std::string needle = "\"action\":\"" + action_filter + "\"";
+  std::vector<std::string> lines = audit_tail_lines(g_audit_path, static_cast<size_t>(limit),
+      [&](const std::string &line) { return !filter_action || line.find(needle) != std::string::npos; });
 
-  // Keep last `limit` entries; return newest-last (file order) as array
-  // Prefer newest-first for UI convenience
-  std::ostringstream body;
-  body << "[";
-  bool first = true;
-  for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
-    if (!first) body << ",";
-    body << *it;
-    first = false;
-  }
-  body << "]";
-
-  mg_http_reply(c, 200, "Content-Type: application/json\r\n", "%s", body.str().c_str());
+  mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s",
+                join_array(lines).c_str());
   return true;
 }
 
 std::string audit_recent_json(size_t limit) {
   if (limit > 100) limit = 100;
-  std::ifstream in(g_audit_path);
-  std::deque<std::string> lines;
-  std::string line;
-  while (in.is_open() && std::getline(in, line)) {
-    if (line.empty() || line.size() > 16384) continue;
+  return join_array(audit_tail_lines(g_audit_path, limit, [](const std::string &line) {
+    if (line.size() > 16384) return false;
     cJSON *record = cJSON_ParseWithLength(line.data(), line.size());
-    if (cJSON_IsObject(record)) {
-      lines.push_back(line);
-      if (lines.size() > limit) lines.pop_front();
-    }
+    bool object = cJSON_IsObject(record);
     cJSON_Delete(record);
-  }
-  std::ostringstream result;
-  result << '[';
-  bool first = true;
-  for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
-    if (!first) result << ',';
-    result << *it;
-    first = false;
-  }
-  result << ']';
-  return result.str();
+    return object;
+  }));
 }

@@ -311,9 +311,23 @@ test("HID capture gates keyboard and mouse input, maps reports, scales scroll, a
 
   await h.document.fire("mousedown", { button: 2 });
   assert.equal(socket.sent.at(-1).buttons, 2);
+  // Motion is summed and sent on the next 8 ms flush, split into ±127 steps.
+  const beforeMotion = socket.sent.length;
   await h.document.fire("mousemove", { movementX: 7, movementY: -3 });
-  assert.equal(socket.sent.at(-1).movementX, 7);
-  assert.equal(socket.sent.at(-1).movementY, -3);
+  await h.document.fire("mousemove", { movementX: 300, movementY: 0.6 });
+  assert.equal(socket.sent.length, beforeMotion);
+  const flush = [...h.timers.entries()].find(([, timer]) => timer.delay === 8);
+  h.timers.delete(flush[0]);
+  flush[1].callback();
+  assert.deepEqual(socket.sent.slice(beforeMotion).map((sent) => [sent.movementX, sent.movementY, sent.buttons]),
+                   [[127, -2, 2], [127, 0, 2], [53, 0, 2]]);
+  // A button change sends pending motion first.
+  await h.document.fire("mousemove", { movementX: 5, movementY: 0.4 });
+  await h.document.fire("mouseup", { button: 2 });
+  assert.deepEqual(socket.sent.slice(-2).map((sent) => [sent.eventType, sent.movementX, sent.buttons]),
+                   [["mousemove", 5, 2], ["mouseup", undefined, 0]]);
+  assert.equal([...h.timers.values()].some((timer) => timer.delay === 8), false);
+  await h.document.fire("mousedown", { button: 2 });
   h.byId("scroll-sensitivity-slider").value = "250";
   await h.byId("scroll-sensitivity-slider").fire("input", { target: h.byId("scroll-sensitivity-slider") });
   await h.document.fire("wheel", { deltaX: 4, deltaY: -8, deltaZ: 2 });

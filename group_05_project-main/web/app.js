@@ -1053,10 +1053,46 @@ document.addEventListener("DOMContentLoaded", async () => {
         captureStatus.innerHTML = '<kbd>Click</kbd> to capture · <kbd>Ctrl+Alt+Shift+P</kbd> to exit';
     }
 
+    discardMouseMotion();
     if (mouseButtons !== 0) {
       mouseButtons = 0;
       sendHidEvent({ type: "mouse", buttons: 0, eventType: "mouseup" });
     }
+  }
+
+  // Mouse motion is summed and sent at most every 8 ms (the 125 Hz a USB mouse
+  // reports at) instead of one message per browser event, and split into steps
+  // the hub's HID report can carry (±127), so fast moves are not cut short.
+  const MOUSE_FLUSH_MS = 8;
+  const HID_MAX_STEP = 127;
+  let pendingMoveX = 0;
+  let pendingMoveY = 0;
+  let mouseFlushTimer = null;
+
+  function flushMouseMotion() {
+    if (mouseFlushTimer) {
+      clearTimeout(mouseFlushTimer);
+      mouseFlushTimer = null;
+    }
+    // Whole counts go now; a fractional remainder (high-DPI screens) waits for more motion.
+    let dx = Math.trunc(pendingMoveX);
+    let dy = Math.trunc(pendingMoveY);
+    pendingMoveX -= dx;
+    pendingMoveY -= dy;
+    while (dx !== 0 || dy !== 0) {
+      const stepX = Math.max(-HID_MAX_STEP, Math.min(HID_MAX_STEP, dx));
+      const stepY = Math.max(-HID_MAX_STEP, Math.min(HID_MAX_STEP, dy));
+      dx -= stepX;
+      dy -= stepY;
+      sendHidEvent({ type: "mouse", buttons: mouseButtons, eventType: "mousemove", movementX: stepX, movementY: stepY });
+    }
+  }
+
+  function discardMouseMotion() {
+    if (mouseFlushTimer) clearTimeout(mouseFlushTimer);
+    mouseFlushTimer = null;
+    pendingMoveX = 0;
+    pendingMoveY = 0;
   }
 
   function isExitCombo(e) {
@@ -1175,6 +1211,15 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     e.preventDefault();
 
+    if (e.type === "mousemove") {
+      pendingMoveX += Number(e.movementX) || 0;
+      pendingMoveY += Number(e.movementY) || 0;
+      if (!mouseFlushTimer) mouseFlushTimer = setTimeout(flushMouseMotion, MOUSE_FLUSH_MS);
+      return;
+    }
+    // Buttons and wheel go at once, after any motion that came before them.
+    flushMouseMotion();
+
     if (e.type === "mousedown") {
       if (e.button === 0) mouseButtons |= 0x01;
       else if (e.button === 1) mouseButtons |= 0x04;
@@ -1187,10 +1232,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const payload = { type: "mouse", buttons: mouseButtons, eventType: e.type };
 
-    if (e.type === "mousemove") {
-      payload.movementX = e.movementX;
-      payload.movementY = e.movementY;
-    } else if (e.type === "wheel") {
+    if (e.type === "wheel") {
       let dx = e.deltaX * scrollSensitivity;
       let dy = e.deltaY * scrollSensitivity;
       let dz = e.deltaZ * scrollSensitivity;

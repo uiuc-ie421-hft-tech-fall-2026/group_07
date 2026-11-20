@@ -8,6 +8,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <map>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -73,12 +74,34 @@ bool append(const std::string &data) {
     return okay;
 }
 
+// The console asks for the inventory every 15 s but it only changes on import,
+// so the parsed snapshot is reused until the file's identity, size or mtime moves.
+struct LatestCache {
+    std::string path;
+    dev_t dev = 0;
+    ino_t ino = 0;
+    off_t size = -1;
+    struct timespec mtime{};
+    std::map<std::string, std::string> records;
+};
+LatestCache g_latest_cache;
+std::mutex g_latest_mutex;
+
+bool same_file(const LatestCache &cache, const std::string &file, const struct stat &st) {
+    return cache.path == file && cache.dev == st.st_dev && cache.ino == st.st_ino &&
+           cache.size == st.st_size && cache.mtime.tv_sec == st.st_mtim.tv_sec &&
+           cache.mtime.tv_nsec == st.st_mtim.tv_nsec;
+}
+
 std::map<std::string, std::string> latest() {
     std::map<std::string, std::string> result;
-    int fd = open(path().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    std::string file = path();
+    int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return result;
     struct stat st{};
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return result; }
+    std::lock_guard<std::mutex> lock(g_latest_mutex);
+    if (same_file(g_latest_cache, file, st)) { close(fd); return g_latest_cache.records; }
     char buffer[4096];
     std::string line;
     ssize_t count;
@@ -95,6 +118,7 @@ std::map<std::string, std::string> latest() {
         }
     }
     close(fd);
+    g_latest_cache = LatestCache{file, st.st_dev, st.st_ino, st.st_size, st.st_mtim, result};
     return result;
 }
 }  // namespace

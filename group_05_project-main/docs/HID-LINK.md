@@ -35,6 +35,7 @@ A frame with an unknown type, a length that does not match its type, or a bad ch
 ## Behaviour
 
 - **Hub.** Sends `release all` when it starts and when it shuts down, a `keepalive` every 250 ms, and `release all` when the last browser control socket closes. Writes never block the control loop: if the serial buffer is full the frame is dropped, and after a write error the device is reopened on the next send.
+- **Browser.** Sums mouse motion and sends it at most every 8 ms (125 Hz, a USB mouse's report rate), split into steps of at most ±127 so a fast flick is not cut short by the report's range. Button and wheel events go at once, after any motion that preceded them. This keeps the serial line from filling up, so moves are rarely dropped.
 - **Pico.** Releases every key and button at start-up and whenever it has seen no valid frame for one second while something is held. A key held on purpose, such as Delete during POST, stays down because the hub keeps sending keepalives.
 
 The release rule is the safety property: a crashed hub, a pulled cable or a closed browser tab cannot leave a key held on the target.
