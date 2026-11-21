@@ -1,0 +1,558 @@
+"""BMC MCP server: detection, the Supermicro X9 driver, and the MCP protocol, against fake BMCs.
+
+The fake BMC is three pieces: a UDP responder for the unauthenticated RMCP/IPMI
+probes, a fake ipmitool that answers like an X9DRi-LN4+ (and refuses cipher
+suite 17 as a real X9 does), and an HTTP server that imitates the ATEN web CGI.
+"""
+
+import http.server
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICE = ROOT / "services/kvm-mcp"
+FAKE_IPMITOOL = Path(__file__).resolve().parent / "fixtures/fake_ipmitool.py"
+sys.path.insert(0, str(SERVICE))
+
+import detect  # noqa: E402
+import ipmi  # noqa: E402
+import server  # noqa: E402
+import sol  # noqa: E402
+import supermicro  # noqa: E402
+import targets  # noqa: E402
+
+
+def _checksum(data):
+    return (-sum(data)) & 0xFF
+
+
+class FakeUdpBmc:
+    """Answers RMCP presence pings and Get Channel Authentication Capabilities like an X9."""
+
+    def __init__(self, anonymous=False):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.anonymous = anonymous
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        while True:
+            try:
+                data, peer = self.sock.recvfrom(1024)
+            except OSError:
+                return
+            if data[3] == 0x06 and data[8] == 0x80:
+                reply = bytes([0x06, 0x00, 0xFF, 0x06, 0x00, 0x00, 0x11, 0xBE, 0x40, data[9], 0x00, 0x10,
+                               0x00, 0x00, 0x11, 0xBE, 0, 0, 0, 0, 0x81, 0x00, 0, 0, 0, 0, 0, 0])
+            elif data[3] == 0x07 and data[19] == 0x38:
+                header = [0x81, 0x1C]
+                body = [0x20, data[18], 0x38, 0x00, 0x01, 0x97, 0x05 if self.anonymous else 0x04, 0x03,
+                        0x00, 0x00, 0x00, 0x00]
+                message = header + [_checksum(header)] + body + [_checksum(body)]
+                reply = bytes([0x06, 0x00, 0xFF, 0x07, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, len(message)] + message)
+            else:
+                continue
+            self.sock.sendto(reply, peer)
+
+    def close(self):
+        self.sock.close()
+
+
+def make_bmp(width=4, height=2):
+    """A 24-bit bottom-up BMP whose top-left pixel is red and the rest blue."""
+    stride = (width * 3 + 3) & ~3
+    rows = []
+    for y in range(height - 1, -1, -1):
+        row = bytearray()
+        for x in range(width):
+            row += bytes((0, 0, 255)) if (x, y) == (0, 0) else bytes((255, 0, 0))
+        rows.append(bytes(row) + b"\0" * (stride - len(row)))
+    pixels = b"".join(rows)
+    header = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    return header + info + pixels
+
+
+class FakeAtenWeb(http.server.ThreadingHTTPServer):
+    """The bits of the X9 ATEN web CGI the driver uses."""
+
+    def __init__(self):
+        self.requests = []
+        self.preview_requested = False
+        super().__init__(("127.0.0.1", 0), self.Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.shutdown()
+        self.server_close()
+
+    @property
+    def base(self):
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body=b"", headers=None):
+            self.send_response(status)
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def authed(self):
+            return "SID=goodsid" in (self.headers.get("Cookie") or "")
+
+        def do_GET(self):
+            self.server.requests.append(("GET", self.path))
+            if self.path == "/":
+                self.reply(200, b"<html><head><title>  </title></head><body>ATEN International Co Ltd."
+                                b"<form action='/cgi/login.cgi'></form></body></html>",
+                           {"Server": "ATEN HTTP Server(V1.0)"})
+            elif self.path.startswith("/cgi/CapturePreview.cgi") and self.authed():
+                self.server.preview_requested = True
+                self.reply(200, b"<?xml version='1.0'?><IPMI></IPMI>")
+            elif self.path.startswith("/cgi/url_redirect.cgi?url_name=Snapshot") and self.authed():
+                if self.server.preview_requested:
+                    self.reply(200, make_bmp(), {"Content-Type": "image/bmp"})
+                else:
+                    self.reply(200, b"")
+            elif self.path == "/cgi/logout.cgi":
+                self.reply(200, b"bye")
+            else:
+                self.reply(404)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length).decode()
+            self.server.requests.append(("POST", self.path, body))
+            if self.path == "/cgi/login.cgi":
+                if body == "name=ADMIN&pwd=ADMIN":
+                    self.reply(200, b"<script>self.location='../cgi/url_redirect.cgi?url_name=mainmenu'</script>",
+                               {"Set-Cookie": "SID=goodsid; path=/"})
+                else:
+                    self.reply(200, b"<html>login failed</html>")
+            else:
+                self.reply(404)
+
+
+class Workspace:
+    """Temp dir with a fake ipmitool wrapper and its state file."""
+
+    def __init__(self, test, password="ADMIN"):
+        self.temp = tempfile.TemporaryDirectory(prefix="bmc-mcp-test-")
+        test.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        self.state = self.dir / "state.json"
+        self.state.write_text(json.dumps({"power": "on", "fan_mode": 0, "password": password}))
+        self.ipmitool = self.dir / "ipmitool"
+        self.ipmitool.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{FAKE_IPMITOOL}' --state '{self.state}' \"$@\"\n")
+        self.ipmitool.chmod(0o755)
+        self.audit = self.dir / "audit.jsonl"
+
+    def read_state(self):
+        return json.loads(self.state.read_text())
+
+    def target(self, **overrides):
+        values = {"host": "127.0.0.1", "user": "ADMIN", "password": "ADMIN", "access": "control", "web": "off"}
+        values.update({key: str(value) for key, value in overrides.items()})
+        return targets.make_target("x9", values)
+
+
+class ParserTest(unittest.TestCase):
+    def fixture(self, name):
+        source = FAKE_IPMITOOL.read_text()
+        namespace = {}
+        exec(compile(source.split("def fail")[0], "fixture", "exec"), namespace)
+        return namespace[name]
+
+    def test_sensor_rows_keep_status_units_and_thresholds(self):
+        sensors = {s["name"]: s for s in ipmi.parse_sensor_list(self.fixture("SENSOR"))}
+        self.assertEqual(sensors["CPU1 Temp"]["value"], 38)
+        self.assertEqual(sensors["CPU1 Temp"]["kind"], "temperature")
+        self.assertEqual(sensors["CPU1 Temp"]["thresholds"]["upper_critical"], 88)
+        self.assertEqual(sensors["FANA"]["status"], "critical")
+        self.assertEqual(sensors["FAN2"]["status"], "unavailable")
+        self.assertIsNone(sensors["FAN2"]["value"])
+        self.assertEqual(sensors["PS1 Status"]["kind"], "discrete")
+        self.assertEqual(sensors["PS1 Status"]["status"], "ok")
+        self.assertEqual(sensors["12V"]["value"], 12.137)
+
+    def test_sdr_elist_rows(self):
+        sensors = {s["name"]: s for s in ipmi.parse_sdr_elist(self.fixture("SDR"))}
+        self.assertEqual(sensors["FAN1"]["value"], 3375)
+        self.assertEqual(sensors["FANA"]["status"], "critical")
+        self.assertEqual(sensors["FAN2"]["status"], "unavailable")
+        self.assertEqual(sensors["PS1 Status"]["state"], "Presence detected")
+
+    def test_colon_blocks_handle_continuations(self):
+        info = ipmi.parse_colon_block(self.fixture("MC_INFO"))
+        self.assertEqual(info["Manufacturer ID"], "10876")
+        self.assertIn("Chassis Device", info["Additional Device Support"])
+        lan = ipmi.parse_colon_block(self.fixture("LAN"))
+        self.assertEqual(lan["MAC Address"], "00:25:90:4c:1a:2b")
+        self.assertEqual(len(lan["Auth Type Enable"]), 3)
+        fru = ipmi.parse_colon_block(self.fixture("FRU"))
+        self.assertEqual(fru["Board Product"], "X9DRi-LN4+/X9DR3-LN4+")
+        self.assertEqual(fru["Board Mfg Date"], "Mon Jan  1 00:00:00 1996")
+
+    def test_sel_and_users(self):
+        events = ipmi.parse_sel(self.fixture("SEL"))
+        self.assertEqual(events[1]["sensor"], "Fan #0x45")
+        self.assertEqual(events[1]["direction"], "Asserted")
+        users = ipmi.parse_user_list(self.fixture("USERS"))
+        self.assertEqual(users[0], {"id": 1, "name": "", "callin": True, "link_auth": False,
+                                    "ipmi_messaging": False, "privilege": "Unknown (0x00)"})
+        self.assertEqual(users[1]["name"], "ADMIN")
+
+    def test_stderr_classification(self):
+        self.assertEqual(ipmi.classify_stderr("Error: Unable to establish IPMI v2 / RMCP+ session")[0], "session")
+        self.assertEqual(ipmi.classify_stderr("RAKP 2 message indicates an error : unauthorized name\n"
+                                              "Error: Unable to establish IPMI v2 / RMCP+ session")[0], "auth")
+        self.assertEqual(ipmi.classify_stderr("Get Auth Capabilities error")[0], "unreachable")
+
+
+class UnauthenticatedProbeTest(unittest.TestCase):
+    def setUp(self):
+        self.bmc = FakeUdpBmc(anonymous=True)
+        self.addCleanup(self.bmc.close)
+
+    def test_channel_auth_packet_checksums(self):
+        packet = detect.channel_auth_packet()
+        message = packet[14:]
+        self.assertEqual(packet[13], len(message))
+        self.assertEqual(sum(message[:3]) & 0xFF, 0)
+        self.assertEqual(sum(message[3:]) & 0xFF, 0)
+
+    def test_ping_and_channel_auth_over_udp(self):
+        pong = detect.rmcp_ping("127.0.0.1", self.bmc.port, timeout=1)
+        self.assertTrue(pong["ipmi_supported"])
+        self.assertEqual(pong["iana"], 4542)
+        auth = detect.channel_auth("127.0.0.1", self.bmc.port, timeout=1)
+        self.assertTrue(auth["ipmi_v2"])
+        self.assertTrue(auth["anonymous_login"])
+        self.assertIn("md5", auth["auth_types"])
+
+    def test_silent_host_reports_nothing(self):
+        quiet = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        quiet.bind(("127.0.0.1", 0))
+        self.addCleanup(quiet.close)
+        self.assertIsNone(detect.rmcp_ping("127.0.0.1", quiet.getsockname()[1], timeout=0.2))
+
+    def test_sweep_rejects_huge_networks(self):
+        with self.assertRaises(ValueError):
+            detect.sweep("10.0.0.0/16")
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_x9_board_from_fru_is_high_confidence(self):
+        result = detect.classify({"ipmi": {"ipmi_supported": True}, "web": None, "redfish": None,
+                                  "identity": {"bmc": {"manufacturer_id": 10876}, "board": "X9DRi-LN4+/X9DR3-LN4+"}})
+        self.assertEqual((result["family"], result["confidence"], result["generation"]), ("supermicro-x9", "high", 9))
+
+    def test_aten_web_without_redfish_suggests_x9(self):
+        result = detect.classify({"ipmi": {"ipmi_supported": True}, "redfish": None,
+                                  "web": {"vendor": "supermicro", "firmware": "aten"}})
+        self.assertEqual((result["family"], result["confidence"]), ("supermicro-x9", "medium"))
+
+    def test_x11_board_uses_newer_supermicro_driver(self):
+        result = detect.classify({"ipmi": {"ipmi_supported": True}, "redfish": {"version": "1.0.1", "oem": []},
+                                  "identity": {"bmc": {"manufacturer_id": 10876}, "board": "X11SPi-TF"}})
+        self.assertEqual(result["family"], "supermicro")
+
+    def test_other_vendors_fall_back_to_generic_ipmi(self):
+        result = detect.classify({"ipmi": {"ipmi_supported": True}, "redfish": None,
+                                  "identity": {"bmc": {"manufacturer_id": 674}, "board": "0X3D66"}})
+        self.assertEqual((result["vendor"], result["family"]), ("dell", "ipmi"))
+
+    def test_nothing_answering_has_no_driver(self):
+        self.assertIsNone(detect.classify({"ipmi": None, "redfish": None})["family"])
+
+
+class X9DriverTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Workspace(self)
+        os.environ["KVM_IPMITOOL"] = str(self.work.ipmitool)
+        self.addCleanup(os.environ.pop, "KVM_IPMITOOL", None)
+        self.driver = supermicro.SupermicroX9Driver(self.work.target())
+
+    def test_pins_cipher_suite_3_and_keeps_password_out_of_argv(self):
+        self.assertEqual(self.driver.power_state(), "on")
+        call = self.work.read_state()["calls"][-1]
+        argv = call["argv"]
+        self.assertEqual(argv[argv.index("-C") + 1], "3")
+        self.assertIn("-E", argv)
+        self.assertNotIn("ADMIN", [a for i, a in enumerate(argv) if argv[i - 1] != "-U"])
+        self.assertEqual(call["password_env"], "ADMIN")
+
+    def test_generic_cipher_17_fails_on_x9_then_detection_finds_3(self):
+        generic = ipmi.IpmiDriver(self.work.target())
+        generic.ipmi.default_cipher = 17
+        generic.ipmi.interface = "lanplus"
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            generic.power_state()
+        self.assertEqual(caught.exception.kind, "session")
+        identity = detect.identify(self.work.target())
+        self.assertEqual(identity["cipher_suite"], 3)
+        self.assertEqual(identity["board"], "X9DRi-LN4+/X9DR3-LN4+")
+        self.assertEqual(identity["bmc"]["firmware"], "3.48")
+
+    def test_wrong_password_is_reported_as_auth(self):
+        driver = supermicro.SupermicroX9Driver(self.work.target(password="nope"))
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            driver.power_state()
+        self.assertEqual(caught.exception.kind, "auth")
+
+    def test_fan_duty_needs_full_mode_and_respects_floor(self):
+        with self.assertRaises(ipmi.IpmiError):
+            self.driver.set_fan_duty(0, 50)  # BMC still in standard mode
+        self.assertEqual(self.driver.set_fan_mode("full"), {"mode": "full", "mode_before": "standard"})
+        with self.assertRaises(ipmi.IpmiError):
+            self.driver.set_fan_duty(0, 10)  # below min_fan_duty 25
+        result = self.driver.set_fan_duty(1, 50)
+        self.assertEqual((result["register"], result["raw_duty"]), ("0x11", 128))
+        self.assertEqual(self.work.read_state()["duty"], {"17": 128})
+        self.assertEqual(self.driver.fan_duty(1)["percent"], 50)
+        self.driver.set_fan_duty(0, 10, force_low=True)
+        self.assertEqual(self.work.read_state()["duty"]["16"], 26)
+
+    def test_x9_rejects_pue_fan_mode(self):
+        with self.assertRaises(ipmi.IpmiError):
+            self.driver.set_fan_mode("pue")
+
+    def test_boot_device_and_power(self):
+        self.assertEqual(self.driver.boot_device()["device"], "Force PXE")
+        self.driver.set_boot_device("pxe", persistent=True, efi=True)
+        self.assertEqual(self.work.read_state()["bootdev"], ["pxe", "options=persistent,efiboot"])
+        result = self.driver.power("soft")
+        self.assertEqual(result["power_before"], "on")
+        self.assertEqual(self.driver.power_state(), "off")
+
+    def test_interface_falls_back_to_ipmi_15_when_rmcp_plus_fails(self):
+        target = self.work.target(cipher_suite=17)
+        tool = ipmi.Ipmitool(target)
+        self.assertIn("Chassis Power is on", tool.run("chassis", "power", "status"))
+        self.assertEqual(tool.interface, "lan")
+
+    def test_lan_interface_mode(self):
+        self.assertEqual(self.driver.lan_interface_mode()["mode"], "shared (onboard LAN1)")
+
+
+class ScreenshotTest(unittest.TestCase):
+    def test_bmp_to_png_keeps_pixels(self):
+        png = supermicro.bmp_to_png(make_bmp(4, 2))
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        width, height = struct.unpack(">II", png[16:24])
+        self.assertEqual((width, height), (4, 2))
+        idat = png.index(b"IDAT")
+        length = struct.unpack(">I", png[idat - 4:idat])[0]
+        raw = zlib.decompress(png[idat + 4:idat + 4 + length])
+        self.assertEqual(raw[:7], b"\x00\xff\x00\x00\x00\x00\xff")  # filter byte, red, then blue
+
+    def test_preview_through_aten_cgi(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        target = targets.make_target("x9", {"host": "127.0.0.1", "user": "ADMIN", "password": "ADMIN",
+                                            "web": web.base})
+        image, mime = supermicro.SupermicroX9Driver(target).screenshot(wait=3)
+        self.assertEqual(mime, "image/png")
+        self.assertTrue(image.startswith(b"\x89PNG"))
+        paths = [request[1] for request in web.requests]
+        self.assertEqual(paths[0], "/cgi/login.cgi")
+        self.assertEqual(paths[-1], "/cgi/logout.cgi")
+
+    def test_bad_web_login(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        target = targets.make_target("x9", {"host": "127.0.0.1", "user": "ADMIN", "password": "wrong",
+                                            "web": web.base})
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            supermicro.SupermicroX9Driver(target).screenshot(wait=1)
+        self.assertEqual(caught.exception.kind, "auth")
+
+    def test_web_fingerprint_spots_aten(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        result = detect.web_fingerprint("127.0.0.1", base=web.base)
+        self.assertEqual((result["vendor"], result["firmware"]), ("supermicro", "aten"))
+
+
+class ScreenTest(unittest.TestCase):
+    def test_cursor_addressed_bios_screen(self):
+        screen = sol.Screen()
+        screen.feed("\x1b[2J\x1b[1;1H\x1b[0;37;44mAptio Setup Utility\x1b[0m\x1b[3;3HMain  Advanced"
+                    "\x1b[25;1HF10: Save & Exit\x1b[3;9H\x1b[K")
+        lines = screen.text().splitlines()
+        self.assertEqual(lines[0], "Aptio Setup Utility")
+        self.assertEqual(lines[2], "  Main")
+        self.assertEqual(lines[24], "F10: Save & Exit")
+
+    def test_scrolling_text(self):
+        screen = sol.Screen(columns=20, rows=3)
+        screen.feed("one\r\ntwo\r\nthree\r\nfour")
+        self.assertEqual(screen.text(), "two\nthree\nfour")
+
+    def test_unknown_key_is_refused(self):
+        with self.assertRaises(ipmi.IpmiError):
+            sol.encode_input(["hyper"])
+
+
+class TargetsTest(unittest.TestCase):
+    def test_ini_with_hub_section_and_password_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "secret").write_text("s3cret\n")
+            path = Path(temp, "targets.ini")
+            path.write_text("[hub]\naudit_log = /tmp/a.jsonl\n\n[x9-lab]\nhost = 192.168.67.10\nuser = ADMIN\n"
+                            "password_file = secret\naccess = control ; agent may power-cycle\n")
+            path.chmod(0o600)
+            config = targets.load_ini(path)
+        target = config["targets"]["x9-lab"]
+        self.assertEqual((target["password"], target["access"], target["driver"]), ("s3cret", "control", "auto"))
+        self.assertNotIn("password", targets.public(target))
+
+    def test_rejects_option_like_hosts_and_bad_access(self):
+        with self.assertRaises(targets.ConfigError):
+            targets.make_target("a", {"host": "-oProxyCommand=x"})
+        with self.assertRaises(targets.ConfigError):
+            targets.make_target("a", {"host": "10.0.0.1", "access": "root"})
+
+    def test_legacy_sidecar_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "bmc.conf")
+            path.write_text("ENABLED=1\nHOST=192.168.67.10\nUSER=ADMIN\nPASSWORD=ADMIN\nPOWER_ACTIONS=1\n")
+            path.chmod(0o600)
+            config = targets.load_legacy(path)
+        self.assertEqual(config["targets"]["default"]["access"], "control")
+
+
+class McpProtocolTest(unittest.TestCase):
+    """The real server.py over stdio, detecting and driving the fake X9."""
+
+    def setUp(self):
+        self.work = Workspace(self)
+        self.udp = FakeUdpBmc()
+        self.addCleanup(self.udp.close)
+        self.web = FakeAtenWeb()
+        self.addCleanup(self.web.close)
+        config = self.work.dir / "targets.ini"
+        config.write_text(
+            f"[hub]\naudit_log = {self.work.audit}\n\n"
+            f"[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\npassword = ADMIN\naccess = control\n"
+            f"ipmi_port = {self.udp.port}\nweb = {self.web.base}\n\n"
+            f"[ro]\nhost = 127.0.0.1\nuser = ADMIN\npassword = ADMIN\naccess = read\ndriver = supermicro-x9\n"
+            f"web = off\n")
+        config.chmod(0o600)
+        env = dict(os.environ, KVM_IPMITOOL=str(self.work.ipmitool), KVM_BMC_TARGETS=str(config))
+        self.proc = subprocess.Popen([sys.executable, str(SERVICE / "server.py")], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(self.stop)
+        self.next_id = 0
+
+    def stop(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=10)
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+
+    def rpc(self, method, params=None, notify=False):
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
+        if not notify:
+            self.next_id += 1
+            message["id"] = self.next_id
+        self.proc.stdin.write(json.dumps(message) + "\n")
+        self.proc.stdin.flush()
+        if notify:
+            return None
+        response = json.loads(self.proc.stdout.readline())
+        self.assertEqual(response["id"], self.next_id)
+        return response
+
+    def call(self, name, **arguments):
+        return self.rpc("tools/call", {"name": name, "arguments": arguments})["result"]
+
+    def test_session(self):
+        init = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                       "clientInfo": {"name": "test", "version": "1"}})["result"]
+        self.assertEqual(init["protocolVersion"], "2025-06-18")
+        self.assertIn("tools", init["capabilities"])
+        self.rpc("notifications/initialized", notify=True)
+        tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
+        self.assertTrue(tools["power"]["annotations"]["destructiveHint"])
+        self.assertTrue(tools["get_sensors"]["annotations"]["readOnlyHint"])
+
+        detected = self.call("detect_bmc", server="x9-lab")["structuredContent"]
+        self.assertEqual(detected["family"], "supermicro-x9")
+        self.assertEqual(detected["confidence"], "high")
+        self.assertEqual(detected["active_driver"], "supermicro-x9")
+        self.assertEqual(detected["web"]["firmware"], "aten")
+        self.assertIsNone(detected["redfish"])
+        self.assertTrue(detected["capabilities"]["screenshot"])
+
+        overview = self.call("server_overview", server="x9-lab")
+        self.assertFalse(overview["isError"])
+        content = overview["structuredContent"]
+        self.assertEqual(content["chassis"]["power"], "on")
+        self.assertIn("FANA is critical", content["attention"])
+        self.assertEqual(content["sensors"]["hottest"], {"name": "CPU2 Temp", "value": 41})
+        self.assertEqual(len(content["recent_events"]["events"]), 2)
+
+        power = self.call("power", server="x9-lab", action="cycle")
+        self.assertFalse(power["isError"])
+        audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual((audit[-1]["tool"], audit[-1]["ok"]), ("power", True))
+
+        denied = self.call("power", server="ro", action="off")
+        self.assertTrue(denied["isError"])
+        self.assertEqual(denied["structuredContent"]["kind"], "denied")
+        self.assertEqual(self.call("get_inventory", server="ro")["structuredContent"]["fru"]["Board Mfg"],
+                         "Supermicro")
+
+        bad = self.call("power", server="x9-lab", action="explode")
+        self.assertTrue(bad["isError"])
+        unknown = self.rpc("tools/call", {"name": "nope", "arguments": {}})
+        self.assertEqual(unknown["error"]["code"], -32602)
+        self.assertEqual(self.rpc("bogus/method")["error"]["code"], -32601)
+
+        shot = self.call("console_screenshot", server="x9-lab")
+        self.assertFalse(shot["isError"], shot)
+        image = [item for item in shot["content"] if item["type"] == "image"][0]
+        self.assertEqual(image["mimeType"], "image/png")
+
+        fans = self.call("set_fan_mode", server="x9-lab", mode="full")["structuredContent"]
+        self.assertEqual(fans["mode_before"], "standard")
+        status = self.call("get_fan_status", server="x9-lab")["structuredContent"]
+        self.assertEqual(status["mode"], "full")
+        self.assertEqual(len(status["fans"]), 3)
+
+        console = self.call("serial_console", server="x9-lab", keys=["down"], seconds=1)
+        self.assertFalse(console["isError"], console)
+        screen = console["structuredContent"]["screen"].splitlines()
+        self.assertEqual(screen[0], "Aptio Setup Utility")
+        self.assertIn("> Advanced selected", screen[6])
+        state = self.work.read_state()
+        self.assertEqual(state["sol_input"], ["\x1b[B"])
+        self.assertGreaterEqual(state["sol_deactivations"], 1)
+
+        listed = self.call("list_servers")["structuredContent"]["servers"]
+        self.assertEqual(listed[1]["board"], "X9DRi-LN4+/X9DR3-LN4+")
+        self.assertNotIn("password", json.dumps(listed))
+        self.assertEqual(self.call("recent_actions")["structuredContent"]["actions"][-1]["tool"], "serial_console")
+
+
+if __name__ == "__main__":
+    unittest.main()

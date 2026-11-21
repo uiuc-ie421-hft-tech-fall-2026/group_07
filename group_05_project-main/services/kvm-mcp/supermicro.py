@@ -1,0 +1,261 @@
+"""Supermicro BMC drivers: X10 and later, and the X9 generation.
+
+X9 boards carry a Nuvoton WPCM450 BMC running ATEN firmware. It has no Redfish
+API, so everything goes over IPMI-over-LAN plus the ATEN web CGI. Its quirks:
+
+- It accepts RMCP+ cipher suites 0-3 only. ipmitool 1.8.19 and later default
+  to suite 17 and then fail with "Unable to establish IPMI v2 / RMCP+ session",
+  so the X9 driver pins suite 3 (HMAC-SHA1 + AES-128) unless the target sets one.
+- Fan duty uses the OEM command 0x30 0x91 0x5A 0x03 <zone register> <0-255>,
+  not the X10+ 0x30 0x70 0x66 command. Zone 0 (FAN1-FANn, CPU) is register
+  0x10 and zone 1 (FANA-, peripheral) is 0x11. Duty only sticks in Full mode.
+- The web server speaks plain HTTP or TLS 1.0 and serves a console preview
+  image through /cgi/CapturePreview.cgi, which gives the agent a screenshot
+  without the hub's capture hardware.
+- The web UI and iKVM hang after long uptimes; `mc reset cold` restarts the
+  BMC without touching the host.
+"""
+
+import re
+import struct
+import time
+import zlib
+
+from ipmi import IpmiDriver, IpmiError
+import web
+
+FAN_MODES = {"standard": 0x00, "full": 0x01, "optimal": 0x02, "pue": 0x03, "heavy_io": 0x04}
+LAN_MODES = {0x00: "dedicated", 0x01: "shared (onboard LAN1)", 0x02: "failover"}
+
+
+class SupermicroDriver(IpmiDriver):
+    """Supermicro X10/X11/H11/H12 boards (ASPEED BMC, ATEN or later firmware)."""
+
+    family = "supermicro"
+    description = "Supermicro BMC (X10 and later)"
+    fan_modes = FAN_MODES
+    fan_zones = (0, 1)
+
+    def capabilities(self):
+        caps = super().capabilities()
+        caps.update({"fan_mode": True, "fan_duty": True, "lan_interface_mode": True})
+        return caps
+
+    # --- fans ----------------------------------------------------------------
+
+    def fan_mode(self):
+        data = self.ipmi.raw(0x30, 0x45, 0x00)
+        if not data:
+            raise IpmiError("the BMC returned no fan mode", "invalid")
+        names = {number: name for name, number in self.fan_modes.items()}
+        return {"mode": names.get(data[-1], f"unknown (0x{data[-1]:02x})"), "code": data[-1],
+                "modes": list(self.fan_modes)}
+
+    def set_fan_mode(self, mode):
+        if mode not in self.fan_modes:
+            raise IpmiError(f"fan mode must be one of {', '.join(self.fan_modes)}", "invalid")
+        before = self.fan_mode()["mode"]
+        self.ipmi.raw(0x30, 0x45, 0x01, self.fan_modes[mode])
+        return {"mode": mode, "mode_before": before}
+
+    def _check_duty(self, zone, percent, force_low):
+        if zone not in self.fan_zones:
+            raise IpmiError(f"fan zone must be one of {', '.join(map(str, self.fan_zones))}", "invalid")
+        if not 0 <= percent <= 100:
+            raise IpmiError("fan duty must be 0 to 100 percent", "invalid")
+        floor = self.target.get("min_fan_duty", 25)
+        if percent < floor and not force_low:
+            raise IpmiError(f"refusing {percent}% (below this target's min_fan_duty of {floor}%); "
+                            "pass force_low to override", "invalid")
+        mode = self.fan_mode()["mode"]
+        if mode != "full":
+            raise IpmiError(f"the BMC fan mode is {mode}; set it to full first or the BMC overrides the duty",
+                            "invalid")
+
+    def fan_duty(self, zone):
+        data = self.ipmi.raw(0x30, 0x70, 0x66, 0x00, zone)
+        return {"zone": zone, "percent": data[-1] if data else None}
+
+    def set_fan_duty(self, zone, percent, force_low=False):
+        self._check_duty(zone, percent, force_low)
+        self.ipmi.raw(0x30, 0x70, 0x66, 0x01, zone, int(percent))
+        return {"zone": zone, "percent": int(percent)}
+
+    # --- network -------------------------------------------------------------
+
+    def lan_interface_mode(self):
+        data = self.ipmi.raw(0x30, 0x70, 0x0C, 0x00)
+        code = data[-1] if data else None
+        return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
+
+
+class SupermicroX9Driver(SupermicroDriver):
+    """Supermicro X9 boards: WPCM450 BMC, ATEN firmware, IPMI + web CGI only."""
+
+    family = "supermicro-x9"
+    description = "Supermicro X9 BMC (Nuvoton WPCM450, ATEN firmware, no Redfish)"
+    default_cipher = 3
+    fan_modes = {"standard": 0x00, "full": 0x01, "optimal": 0x02, "heavy_io": 0x04}
+    ZONE_REGISTERS = {0: 0x10, 1: 0x11}
+
+    def __init__(self, target, runner=None, ipmitool=None, http=None, web_base=None):
+        super().__init__(target, runner=runner, ipmitool=ipmitool, http=http)
+        self.web_base = web_base
+        self.last_duty = {}
+
+    def capabilities(self):
+        caps = super().capabilities()
+        caps["screenshot"] = self.target.get("web") != "off"
+        return caps
+
+    def fan_duty(self, zone):
+        # X9 firmware has no documented duty read-back; report what this hub last set.
+        if zone not in self.fan_zones:
+            raise IpmiError("fan zone must be 0 or 1", "invalid")
+        return {"zone": zone, "percent": self.last_duty.get(zone),
+                "note": "X9 BMCs cannot report the duty; this is the last value this hub set, if any"}
+
+    def set_fan_duty(self, zone, percent, force_low=False):
+        self._check_duty(zone, percent, force_low)
+        raw_duty = round(percent * 255 / 100)
+        self.ipmi.raw(0x30, 0x91, 0x5A, 0x03, self.ZONE_REGISTERS[zone], raw_duty)
+        self.last_duty[zone] = int(percent)
+        return {"zone": zone, "percent": int(percent), "register": f"0x{self.ZONE_REGISTERS[zone]:02x}",
+                "raw_duty": raw_duty}
+
+    # --- web console preview -------------------------------------------------
+
+    def _web_session(self):
+        base = self.target.get("web")
+        if base in (None, "", "auto"):
+            base = self.web_base or f"http://{self.target['host']}"
+        if base == "off":
+            raise IpmiError("the web interface is disabled for this target (web = off)", "unsupported")
+        session = web.Session(base, verify_tls=self.target.get("verify_tls", False), timeout=15)
+        try:
+            status, _, body = session.request("/cgi/login.cgi",
+                                              {"name": self.target["user"], "pwd": self.target["password"]})
+        except web.WebError as error:
+            raise IpmiError(str(error), "unreachable") from error
+        sid = session.cookie("SID")
+        if status != 200 or not sid:
+            raise IpmiError("the BMC web interface rejected the login (or allows too few sessions; "
+                            "a BMC cold reset clears stuck sessions)", "auth",
+                            body[:200].decode("latin-1", "replace"))
+        return session
+
+    def screenshot(self, wait=6.0):
+        """Ask the BMC to capture the host's screen and return (image bytes, mime type, notes)."""
+        session = self._web_session()
+        try:
+            stamp = str(int(time.time() * 1000))
+            # ATEN firmware variants: X9 uses CapturePreview.cgi; later ones use op.cgi sys_preview.
+            triggers = (("/cgi/CapturePreview.cgi?IKVM_PREVIEW_XML=(0,0)&time_stamp=" + stamp, None),
+                        ("/cgi/op.cgi", {"op": "sys_preview", "_": ""}))
+            fetch = "/cgi/url_redirect.cgi?url_name=Snapshot&url_type=img&time_stamp="
+            deadline = time.monotonic() + wait
+            for trigger, data in triggers:
+                status, _, _ = session.request(trigger, data)
+                if status != 200:
+                    continue
+                while True:
+                    time.sleep(0.5)
+                    status, headers, body = session.request(fetch + str(int(time.time() * 1000)))
+                    image = _image_type(body)
+                    if status == 200 and image:
+                        return _to_png(body, image), "image/png" if image != "jpeg" else "image/jpeg"
+                    if time.monotonic() > deadline:
+                        break
+            raise IpmiError("the BMC did not produce a console preview (the host may have no video "
+                            "signal, or another iKVM session holds the console)", "unsupported")
+        except web.WebError as error:
+            raise IpmiError(str(error), "unreachable") from error
+        finally:
+            try:
+                session.request("/cgi/logout.cgi", timeout=5)
+            except web.WebError:
+                pass
+
+
+# --- image helpers -----------------------------------------------------------
+
+def _image_type(data):
+    if data.startswith(b"BM"):
+        return "bmp"
+    if data.startswith(b"\x89PNG"):
+        return "png"
+    if data.startswith(b"\xff\xd8"):
+        return "jpeg"
+    return None
+
+
+def _to_png(data, kind):
+    if kind == "bmp":
+        return bmp_to_png(data)
+    return data
+
+
+def bmp_to_png(data):
+    """Convert an uncompressed 8/16/24/32-bit BMP to PNG with only the standard library."""
+    if data[:2] != b"BM" or len(data) < 54:
+        raise ValueError("not a BMP image")
+    offset = struct.unpack_from("<I", data, 10)[0]
+    header_size, width, height, _, bpp, compression = struct.unpack_from("<IiiHHI", data, 14)
+    top_down = height < 0
+    height = abs(height)
+    if width <= 0 or height <= 0 or width * height > 16_000_000:
+        raise ValueError("unreasonable BMP size")
+    masks = None
+    if compression == 3:  # BI_BITFIELDS
+        masks = struct.unpack_from("<III", data, 54)  # right after a 40-byte header, or inside a V4/V5 one
+    elif compression != 0:
+        raise ValueError("compressed BMP is not supported")
+    palette = []
+    if bpp <= 8:
+        colors = struct.unpack_from("<I", data, 46)[0] or (1 << bpp)
+        start = 14 + header_size
+        palette = [(data[start + 4 * i + 2], data[start + 4 * i + 1], data[start + 4 * i])
+                   for i in range(colors)]
+    stride = ((width * bpp + 31) // 32) * 4
+    if bpp == 16 and masks is None:
+        masks = (0x7C00, 0x03E0, 0x001F)
+
+    def channel(value, mask):
+        shift = (mask & -mask).bit_length() - 1
+        top = mask >> shift
+        return ((value & mask) >> shift) * 255 // top if top else 0
+
+    rows = []
+    for y in range(height):
+        source_row = y if top_down else height - 1 - y
+        base = offset + source_row * stride
+        out = bytearray(b"\x00")  # PNG filter type: none
+        if bpp == 24 or bpp == 32:
+            step = bpp // 8
+            row = data[base:base + width * step]
+            for x in range(0, width * step, step):
+                out += bytes((row[x + 2], row[x + 1], row[x]))
+        elif bpp == 16:
+            for x in range(width):
+                value = struct.unpack_from("<H", data, base + 2 * x)[0]
+                out += bytes((channel(value, masks[0]), channel(value, masks[1]), channel(value, masks[2])))
+        elif bpp == 8:
+            for x in range(width):
+                out += bytes(palette[data[base + x]])
+        else:
+            raise ValueError(f"{bpp}-bit BMP is not supported")
+        rows.append(bytes(out))
+
+    def chunk(kind, payload):
+        return (struct.pack(">I", len(payload)) + kind + payload
+                + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(b"".join(rows), 6)) + chunk(b"IEND", b""))
+
+
+def board_generation(board):
+    """'X9DRi-LN4+' -> ('X', 9). Supermicro boards are X<gen>, H<gen> (AMD) or B<gen> (blade)."""
+    match = re.match(r"\s*([XHBMA])(\d{1,2})[A-Z]", board or "", re.IGNORECASE)
+    return (match.group(1).upper(), int(match.group(2))) if match else (None, None)

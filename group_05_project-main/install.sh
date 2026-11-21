@@ -12,7 +12,7 @@ fi
 
 echo "Installing build, password hashing, and HTTPS dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 ipmitool
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.

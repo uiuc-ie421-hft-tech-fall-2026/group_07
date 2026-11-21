@@ -41,7 +41,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-mcp test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -128,6 +128,9 @@ test-bmc:
 test-bmc-sidecar:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar
 
+test-bmc-mcp:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp
+
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy
 
@@ -175,7 +178,7 @@ test-frontend:
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
 
-test: test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
+test: test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-mcp test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

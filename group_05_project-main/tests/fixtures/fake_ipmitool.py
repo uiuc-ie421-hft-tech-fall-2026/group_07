@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""A stand-in for ipmitool that answers like a Supermicro X9 BMC (X9DRi-LN4+, firmware 3.48).
+
+Usage: fake_ipmitool.py --state STATE.json [ipmitool options] COMMAND...
+The state file holds power, fan mode and the call log, so tests can inspect it.
+Like a real X9 it refuses RMCP+ cipher suites above 3.
+"""
+
+import json
+import os
+import sys
+import time
+
+MC_INFO = """Device ID                 : 32
+Device Revision           : 1
+Firmware Revision         : 3.48
+IPMI Version              : 2.0
+Manufacturer ID           : 10876
+Manufacturer Name         : Supermicro
+Product ID                : 1572 (0x0624)
+Product Name              : Unknown (0x624)
+Device Available          : yes
+Provides Device SDRs      : no
+Additional Device Support :
+    Sensor Device
+    SDR Repository Device
+    SEL Device
+    FRU Inventory Device
+    IPMB Event Receiver
+    IPMB Event Generator
+    Chassis Device
+Aux Firmware Rev Info     :
+    0x00
+    0x00
+    0x00
+    0x00
+"""
+
+MC_GUID = "System GUID  : 00000000-0000-0000-0000-0025904c1a2b\nTimestamp    : 01/01/1970 00:00:00\n"
+
+FRU = """FRU Device Description : Builtin FRU Device (ID 0)
+ Chassis Type          : Other
+ Chassis Part Number   : CSE-826BE16-R920LPB
+ Chassis Serial        : C8260LF26AB0123
+ Board Mfg Date        : Mon Jan  1 00:00:00 1996
+ Board Mfg             : Supermicro
+ Board Product         : X9DRi-LN4+/X9DR3-LN4+
+ Board Serial          : VM13CS012345
+ Board Part Number     : X9DRi-LN4+/X9DR3-LN4+
+ Product Manufacturer  : Supermicro
+ Product Name          :
+ Product Part Number   : SYS-6027R-TRF
+"""
+
+SENSOR = """CPU1 Temp        | 38.000     | degrees C  | ok    | 0.000     | 0.000     | 0.000     | 83.000    | 88.000    | 88.000
+CPU2 Temp        | 41.000     | degrees C  | ok    | 0.000     | 0.000     | 0.000     | 83.000    | 88.000    | 88.000
+System Temp      | 30.000     | degrees C  | ok    | -9.000    | -7.000    | -5.000    | 80.000    | 85.000    | 90.000
+Peripheral Temp  | 36.000     | degrees C  | ok    | -9.000    | -7.000    | -5.000    | 80.000    | 85.000    | 90.000
+FAN1             | 3375.000   | RPM        | ok    | 300.000   | 450.000   | 600.000   | 18975.000 | 19050.000 | 19125.000
+FAN2             | na         |            | na    | na        | na        | na        | na        | na        | na
+FANA             | 375.000    | RPM        | cr    | 300.000   | 450.000   | 600.000   | 18975.000 | 19050.000 | 19125.000
+12V              | 12.137     | Volts      | ok    | 10.144    | 10.272    | 10.784    | 12.960    | 13.280    | 13.408
+PS1 Status       | 0x1        | discrete   | 0x0100| na        | na        | na        | na        | na        | na
+Chassis Intru    | 0x0        | discrete   | 0x0000| na        | na        | na        | na        | na        | na
+"""
+
+SDR = """CPU1 Temp        | 01h | ok  |  3.1 | 38 degrees C
+CPU2 Temp        | 02h | ok  |  3.2 | 41 degrees C
+System Temp      | 11h | ok  |  7.1 | 30 degrees C
+Peripheral Temp  | 12h | ok  |  7.2 | 36 degrees C
+FAN1             | 41h | ok  | 29.1 | 3375 RPM
+FAN2             | 42h | ns  | 29.2 | No Reading
+FANA             | 45h | cr  | 29.5 | 375 RPM
+12V              | 30h | ok  |  7.17 | 12.14 Volts
+PS1 Status       | C8h | ok  | 10.1 | Presence detected
+"""
+
+SEL_INFO = """SEL Information
+Version          : 1.5 (v1.5, v2 compliant)
+Entries          : 2
+Free Space       : 10208 bytes
+Percent Used     : 0%
+Last Add Time    : 11/18/2026 09:12:44
+Last Del Time    : Not Available
+Overflow         : false
+Supported Cmds   : 'Reserve' 'Get Alloc Info'
+"""
+
+SEL = """   1 | 11/02/2026 | 14:05:31 | Power Supply #0xc8 | Failure detected | Asserted
+   2 | 11/18/2026 | 09:12:44 | Fan #0x45 | Lower Critical going low  | Asserted
+"""
+
+LAN = """Set in Progress         : Set Complete
+Auth Type Support       : NONE MD2 MD5 PASSWORD
+Auth Type Enable        : Callback : MD2 MD5 PASSWORD
+                        : User     : MD2 MD5 PASSWORD
+                        : Operator : MD2 MD5 PASSWORD
+IP Address Source       : Static Address
+IP Address              : 192.168.67.10
+Subnet Mask             : 255.255.255.0
+MAC Address             : 00:25:90:4c:1a:2b
+Default Gateway IP      : 192.168.67.1
+802.1q VLAN ID          : Disabled
+RMCP+ Cipher Suites     : 1,2,3,6,7,8,11,12
+Cipher Suite Priv Max   : aaaaXXaaaXXaaXX
+"""
+
+USERS = """ID  Name	     Callin  Link Auth	IPMI Msg   Channel Priv Limit
+1                    true    false      false      Unknown (0x00)
+2   ADMIN            false   false      true       ADMINISTRATOR
+"""
+
+
+def fail(message, code=1):
+    sys.stderr.write(message + "\n")
+    sys.exit(code)
+
+
+def main():
+    args = sys.argv[1:]
+    assert args[0] == "--state"
+    state_path = args[1]
+    args = args[2:]
+    with open(state_path) as handle:
+        state = json.load(handle)
+    options, command = {}, []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("-I", "-H", "-p", "-U", "-N", "-R", "-C", "-L"):
+            options[arg] = args[index + 1]
+            index += 2
+        elif arg == "-E":
+            options[arg] = True
+            index += 1
+        else:
+            command = args[index:]
+            break
+    state.setdefault("calls", []).append({"argv": sys.argv[3:], "password_env": os.environ.get("IPMI_PASSWORD")})
+
+    def save():
+        with open(state_path, "w") as handle:
+            json.dump(state, handle)
+
+    save()
+    if os.environ.get("IPMI_PASSWORD") != state.get("password", "ADMIN"):
+        fail("Error: Unable to establish IPMI v2 / RMCP+ session\nRAKP 2 message indicates an error : unauthorized name")
+    if options.get("-I") == "lanplus" and int(options.get("-C", "17")) > 3:
+        fail("Error in open session response message : no matching cipher suite\n"
+             "Error: Unable to establish IPMI v2 / RMCP+ session")
+    words = " ".join(command)
+    out = None
+    if words == "mc info":
+        out = MC_INFO
+    elif words == "mc guid":
+        out = MC_GUID
+    elif words == "fru print 0":
+        out = FRU
+    elif words == "sensor":
+        out = SENSOR
+    elif words == "sdr elist full":
+        out = SDR
+    elif words == "sel info":
+        out = SEL_INFO
+    elif words.startswith("sel elist"):
+        out = SEL
+    elif words == "sel clear":
+        out = "Clearing SEL.  Please allow a few seconds to erase.\n"
+    elif words == "lan print 1":
+        out = LAN
+    elif words == "user list 1":
+        out = USERS
+    elif words == "chassis power status":
+        out = f"Chassis Power is {state['power']}\n"
+    elif words == "chassis status":
+        out = (f"System Power         : {state['power']}\nPower Overload       : false\nPower Interlock      : inactive\n"
+               "Main Power Fault     : false\nPower Control Fault  : false\nPower Restore Policy : always-off\n"
+               "Last Power Event     : \nChassis Intrusion    : inactive\nFront-Panel Lockout  : inactive\n"
+               "Drive Fault          : false\nCooling/Fan Fault    : false\n")
+    elif command[:2] == ["chassis", "power"]:
+        action = command[2]
+        state["power"] = {"on": "on", "off": "off", "soft": "off", "cycle": "on", "reset": "on"}.get(action, state["power"])
+        out = {"on": "Chassis Power Control: Up/On", "off": "Chassis Power Control: Down/Off",
+               "soft": "Chassis Power Control: Soft", "cycle": "Chassis Power Control: Cycle",
+               "reset": "Chassis Power Control: Reset", "diag": "Chassis Power Control: Diag"}[action] + "\n"
+    elif command[:2] == ["chassis", "bootdev"]:
+        state["bootdev"] = command[2:]
+        out = f"Set Boot Device to {command[2]}\n"
+    elif words == "chassis bootparam get 5":
+        out = ("Boot parameter version: 1\nBoot parameter 5 is valid/unlocked\nBoot parameter data: 8004000000\n"
+               " Boot Flags :\n   - Boot Flag Valid\n   - Options apply to only next boot\n   - BIOS PC Compatible (legacy) boot \n"
+               "   - Boot Device Selector : Force PXE\n")
+    elif command[:2] == ["chassis", "identify"]:
+        out = "Chassis identify interval: %s\n" % command[2]
+    elif command[:2] == ["mc", "reset"]:
+        out = f"Sent {command[2]} reset command to MC\n"
+    elif command[:2] == ["sol", "deactivate"]:
+        state["sol_deactivations"] = state.get("sol_deactivations", 0) + 1
+        out = ""
+    elif command[:2] == ["sol", "activate"]:
+        save()
+        import tty
+        tty.setraw(sys.stdin.fileno())  # real ipmitool puts the terminal in raw mode too
+        # A BIOS-like screen drawn with cursor moves, then echo what arrives on stdin.
+        sys.stdout.write("[SOL Session operational.  Use ~? for help]\r\n")
+        sys.stdout.write("\x1b[2J\x1b[1;1H\x1b[0;37;44mAptio Setup Utility\x1b[0m\x1b[3;3HMain  Advanced  Boot"
+                         "\x1b[5;3HBIOS Version   3.2\x1b[25;1HF10: Save & Exit")
+        sys.stdout.flush()
+        end = time.time() + 30
+        import select
+        while time.time() < end:
+            ready, _, _ = select.select([sys.stdin], [], [], 0.2)
+            if ready:
+                data = os.read(sys.stdin.fileno(), 64)
+                if not data:
+                    break
+                state = json.load(open(state_path))
+                state.setdefault("sol_input", []).append(data.decode("latin-1"))
+                with open(state_path, "w") as handle:
+                    json.dump(state, handle)
+                if data == b"\x1b[B":
+                    sys.stdout.write("\x1b[7;3H> Advanced selected")
+                    sys.stdout.flush()
+        return
+    elif command[:1] == ["raw"]:
+        request = [int(value, 16) for value in command[1:]]
+        if request[:3] == [0x30, 0x45, 0x00]:
+            out = " %02x\n" % state.get("fan_mode", 0)
+        elif request[:3] == [0x30, 0x45, 0x01]:
+            state["fan_mode"] = request[3]
+            out = "\n"
+        elif request[:4] == [0x30, 0x91, 0x5A, 0x03]:
+            state.setdefault("duty", {})[str(request[4])] = request[5]
+            out = "\n"
+        elif request[:4] == [0x30, 0x70, 0x0C, 0x00]:
+            out = " 01\n"
+        elif request[:2] == [0x06, 0x01]:
+            out = " 20 01 03 48 02 9f 7c 2a 00 24 06 00 00 00 00\n"
+        else:
+            fail("Unable to send RAW command (channel=0x0 netfn=0x%x lun=0x0 cmd=0x%x rsp=0xc1): Invalid command"
+                 % (request[0], request[1]))
+    if out is None:
+        fail(f"Invalid command: {words}")
+    save()
+    sys.stdout.write(out)
+
+
+if __name__ == "__main__":
+    main()

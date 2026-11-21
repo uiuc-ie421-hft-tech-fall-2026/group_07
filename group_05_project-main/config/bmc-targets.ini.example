@@ -1,0 +1,43 @@
+# BMC targets for the hub's MCP server (services/kvm-mcp).
+# Install as /etc/kvm/bmc-targets.ini, owner root, mode 0600:
+#   sudo install -D -m 0600 config/bmc-targets.ini.example /etc/kvm/bmc-targets.ini
+# One section per managed server. Names are what the agent passes as "server".
+
+[hub]
+# Every action above read access is appended here as one JSON line.
+audit_log = /var/log/kvm/bmc-mcp.jsonl
+
+[x9-lab]
+description = Supermicro X9 test box on the management switch
+host = 192.168.67.10
+user = ADMIN
+password = ADMIN
+# Or keep the password in its own 0600 file (relative to this file's folder):
+; password_file = secrets/x9-lab
+#
+# read    - sensors, event log, inventory, network settings, screenshots, serial output
+# control - also power, boot device, identify LED, fan mode/duty, serial input
+# full    - also BMC reset, clearing the event log, and raw IPMI commands
+access = control
+#
+# auto detects the BMC on first use. Force one of: supermicro-x9, supermicro, ipmi
+driver = auto
+#
+# The BMC web interface, used for detection and the console screenshot.
+# auto tries http:// then https:// on the host; off skips the web entirely.
+web = auto
+verify_tls = 0
+#
+# Leave these alone unless detection gets them wrong:
+; interface = auto        ; lanplus (IPMI 2.0) or lan (IPMI 1.5)
+; cipher_suite = 3        ; X9 BMCs accept 0-3 only; ipmitool >= 1.8.19 defaults to 17
+; ipmi_port = 623
+#
+# set_fan_duty refuses lower duties unless the agent passes force_low.
+min_fan_duty = 25
+
+; [second-server]
+; host = 192.168.67.11
+; user = ADMIN
+; password = ...
+; access = read

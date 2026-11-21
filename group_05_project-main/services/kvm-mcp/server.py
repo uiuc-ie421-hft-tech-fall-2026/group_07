@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""MCP server that gives an agent control of the BMCs on the hub's management switch.
+
+Speaks the Model Context Protocol over stdio (newline-delimited JSON-RPC 2.0)
+with no dependencies beyond Python 3.10 and ipmitool. Run it on the hub and
+point an MCP client at it, for example over SSH:
+
+    claude mcp add bmc -- ssh hub python3 /opt/pikvm/services/kvm-mcp/server.py
+
+Or exercise it by hand:
+
+    server.py --detect x9-lab
+    server.py --call server_overview '{"server": "x9-lab"}'
+
+Every target has an access level (read, control, full); each tool needs one.
+Actions above `read` are appended to the audit log.
+"""
+
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+import traceback
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import detect  # noqa: E402
+from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
+import sol  # noqa: E402
+import targets as target_config  # noqa: E402
+
+SERVER_NAME = "kvm-hub-bmc"
+SERVER_VERSION = "0.1.0"
+PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+INSTRUCTIONS = """\
+Controls the servers on this hub's management network through their BMCs.
+Start with list_servers, then server_overview for a one-call health check.
+detect_bmc shows what kind of BMC a server has and which tools work on it.
+Reading sensors with thresholds is slow on old BMCs (X9: 20-60 s); pass
+thresholds=false for a quick read. Prefer power action "soft" (ACPI shutdown)
+before "off". serial_console shows the host's serial output and BIOS screens
+when serial redirection is enabled; console_screenshot (Supermicro X9) shows
+the VGA screen. Tell the user before power-cycling, resetting the BMC, or
+running fans below the configured floor."""
+
+
+class ToolError(Exception):
+    def __init__(self, message, kind="invalid", detail=""):
+        super().__init__(message)
+        self.kind = kind
+        self.detail = detail
+
+
+# --- tool table --------------------------------------------------------------
+
+SERVER_ARG = {"type": "string", "description": "Server name from list_servers"}
+
+
+def tool(name, title, description, properties=None, required=("server",), level="read", capability=None,
+         destructive=False, idempotent=True, per_target=True):
+    properties = dict(properties or {})
+    if per_target:
+        properties = {"server": SERVER_ARG, **properties}
+    return {"name": name, "title": title, "description": description, "level": level, "capability": capability,
+            "per_target": per_target,
+            "inputSchema": {"type": "object", "properties": properties, "required": list(required),
+                            "additionalProperties": False},
+            "annotations": {"title": title, "readOnlyHint": level == "read" and not destructive,
+                            "destructiveHint": destructive, "idempotentHint": idempotent, "openWorldHint": False}}
+
+
+TOOLS = [
+    tool("list_servers", "List managed servers",
+         "Servers configured on this hub, their BMC addresses, access level and detected BMC type (if detected).",
+         required=(), per_target=False),
+    tool("discover_bmcs", "Find BMCs on the network",
+         "RMCP-ping every address in an IPv4 network (at most /22) and list the BMCs that answer. "
+         "With fingerprint=true also reads each one's web page to guess the vendor. Unauthenticated.",
+         {"network": {"type": "string", "description": "CIDR, e.g. 192.168.67.0/24"},
+          "fingerprint": {"type": "boolean", "default": False}},
+         required=("network",), per_target=False),
+    tool("detect_bmc", "Detect BMC type",
+         "Identify a server's BMC (vendor, generation, firmware, board, protocols) and the driver in use, "
+         "with the evidence. Cached; refresh=true probes again.",
+         {"refresh": {"type": "boolean", "default": False}}),
+    tool("server_overview", "Server health overview",
+         "One-call health check: power state, chassis faults, sensors that are not ok, recent BMC events, "
+         "and fan mode where supported.",
+         {"events": {"type": "integer", "minimum": 0, "maximum": 100, "default": 10}}),
+    tool("get_sensors", "Read sensors",
+         "Sensor readings with status (ok/warning/critical). thresholds=true adds limits but is slow on old BMCs.",
+         {"kind": {"type": "string", "enum": ["temperature", "fan", "voltage", "power", "current", "discrete", "other"]},
+          "thresholds": {"type": "boolean", "default": True},
+          "only_problems": {"type": "boolean", "default": False},
+          "max_age_s": {"type": "integer", "minimum": 0, "maximum": 600, "default": 0,
+                        "description": "Reuse a reading up to this old"}},
+         capability="sensors"),
+    tool("get_event_log", "Read BMC event log",
+         "The newest entries of the BMC's System Event Log (SEL), plus its fill level.",
+         {"last": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}, capability="event_log"),
+    tool("get_inventory", "Read hardware inventory",
+         "BMC firmware and manufacturer, and FRU data: board model, serials, product name.",
+         capability="inventory"),
+    tool("get_bmc_network", "Read BMC network settings",
+         "The BMC's LAN settings, IPMI users on channel 1, and (Supermicro) dedicated/shared LAN mode.",
+         capability="lan_config"),
+    tool("get_boot_device", "Read next boot device", "The boot device override the BMC will apply.",
+         capability="boot_device"),
+    tool("power", "Power control",
+         "Change host power. on; soft = ACPI shutdown request; off = hard off; cycle = off then on; "
+         "reset = hard reset; diag = NMI. Returns the state before the action.",
+         {"action": {"type": "string", "enum": list(POWER_ACTIONS)}},
+         required=("server", "action"), level="control", capability="power", destructive=True, idempotent=False),
+    tool("set_boot_device", "Set next boot device",
+         "Override the boot device for the next boot (or every boot with persistent=true).",
+         {"device": {"type": "string", "enum": list(BOOT_DEVICES)},
+          "persistent": {"type": "boolean", "default": False},
+          "efi": {"type": "boolean", "default": False, "description": "Request UEFI boot"}},
+         required=("server", "device"), level="control", capability="boot_device"),
+    tool("identify_led", "Chassis identify LED",
+         "Blink the chassis identify LED for some seconds, force it on, or turn it off (seconds=0).",
+         {"seconds": {"type": "integer", "minimum": 0, "maximum": 255, "default": 15},
+          "force": {"type": "boolean", "default": False}},
+         level="control", capability="identify"),
+    tool("get_fan_status", "Read fan status",
+         "BMC fan mode, zone duties where readable, and fan speed sensors.", capability="fan_mode"),
+    tool("set_fan_mode", "Set BMC fan mode",
+         "Set the BMC's fan mode (Supermicro: standard, full, optimal, heavy_io; X10+ also pue). "
+         "Use full before set_fan_duty.",
+         {"mode": {"type": "string", "enum": ["standard", "full", "optimal", "pue", "heavy_io"]}},
+         required=("server", "mode"), level="control", capability="fan_mode"),
+    tool("set_fan_duty", "Set fan zone duty",
+         "Set a fan zone's duty cycle in percent while the fan mode is full. Zone 0 = CPU/system fans "
+         "(FAN1..), zone 1 = peripheral fans (FANA..). Refuses values below the target's min_fan_duty "
+         "unless force_low=true.",
+         {"zone": {"type": "integer", "minimum": 0, "maximum": 1},
+          "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+          "force_low": {"type": "boolean", "default": False}},
+         required=("server", "zone", "percent"), level="control", capability="fan_duty", idempotent=True),
+    tool("serial_console", "Serial console (SOL)",
+         "Open serial-over-LAN briefly: optionally send keys/text, collect output for some seconds, and "
+         "return the rendered 80x25 screen plus scrolled text. Needs serial redirection enabled in BIOS. "
+         "Keys: enter, esc, tab, up, down, left, right, f1-f12, delete, pageup, pagedown, ctrl-c, ami-f2, ...",
+         {"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
+          "text": {"type": "string", "maxLength": 1024},
+          "seconds": {"type": "number", "minimum": 0.5, "maximum": 60, "default": 5},
+          "takeover": {"type": "boolean", "default": False,
+                       "description": "End an existing SOL session (possibly a person's) first"}},
+         capability="serial_console", idempotent=False),
+    tool("console_screenshot", "Screenshot of the host's screen",
+         "Capture the host's VGA screen through the BMC's console preview (Supermicro X9 web interface).",
+         capability="screenshot"),
+    tool("reset_bmc", "Restart the BMC",
+         "Cold or warm reset of the BMC itself (not the host). Fixes hung web/iKVM; BMC is gone 1-3 minutes.",
+         {"kind": {"type": "string", "enum": ["cold", "warm"], "default": "cold"}},
+         level="full", capability="bmc_reset", destructive=True, idempotent=False),
+    tool("clear_event_log", "Clear BMC event log", "Erase the BMC's System Event Log.",
+         level="full", capability="event_log", destructive=True),
+    tool("ipmi_raw", "Raw IPMI command",
+         "Send a raw IPMI request (netfn, command, data bytes) and return the response bytes.",
+         {"netfn": {"type": "integer", "minimum": 0, "maximum": 63},
+          "command": {"type": "integer", "minimum": 0, "maximum": 255},
+          "data": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255}, "maxItems": 64,
+                   "default": []}},
+         required=("server", "netfn", "command"), level="full", capability="raw", destructive=True,
+         idempotent=False),
+    tool("recent_actions", "Recent agent actions",
+         "The latest control actions taken through this server, from the hub's audit log.",
+         {"last": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20}},
+         required=(), per_target=False),
+]
+TOOLS_BY_NAME = {entry["name"]: entry for entry in TOOLS}
+
+
+def validate(schema, arguments):
+    """Check arguments against the small JSON Schema subset used above; fill defaults."""
+    if not isinstance(arguments, dict):
+        raise ToolError("arguments must be an object")
+    properties = schema["properties"]
+    for key in arguments:
+        if key not in properties:
+            raise ToolError(f"unknown argument {key!r}")
+    for key in schema["required"]:
+        if key not in arguments:
+            raise ToolError(f"missing argument {key!r}")
+    result = {}
+    for key, spec in properties.items():
+        if key not in arguments:
+            if "default" in spec:
+                result[key] = spec["default"]
+            continue
+        value = arguments[key]
+        expected = spec["type"]
+        ok = {"string": isinstance(value, str), "boolean": isinstance(value, bool),
+              "integer": isinstance(value, int) and not isinstance(value, bool),
+              "number": isinstance(value, (int, float)) and not isinstance(value, bool),
+              "array": isinstance(value, list)}[expected]
+        if not ok:
+            raise ToolError(f"{key} must be a{'n' if expected[0] in 'aeiou' else ''} {expected}")
+        if "enum" in spec and value not in spec["enum"]:
+            raise ToolError(f"{key} must be one of {', '.join(map(str, spec['enum']))}")
+        if "minimum" in spec and value < spec["minimum"] or "maximum" in spec and value > spec["maximum"]:
+            raise ToolError(f"{key} must be {spec.get('minimum')} to {spec.get('maximum')}")
+        if "maxLength" in spec and len(value) > spec["maxLength"]:
+            raise ToolError(f"{key} is too long")
+        if expected == "array":
+            if len(value) > spec.get("maxItems", 1000):
+                raise ToolError(f"{key} has too many items")
+            for item in value:
+                validate({"properties": {"item": spec["items"]}, "required": ["item"]}, {"item": item})
+        result[key] = value
+    return result
+
+
+# --- the hub -----------------------------------------------------------------
+
+class Hub:
+    def __init__(self, config, runner=None, probes=None, sol_spawn=None):
+        self.config = config
+        self.targets = config["targets"]
+        self.runner = runner
+        self.probes = probes
+        self.sol_spawn = sol_spawn
+        self.detections = {}
+        self.drivers = {}
+        self.lock = threading.Lock()
+        hub = config.get("hub", {})
+        self.audit_path = Path(hub.get("audit_log") or os.environ.get("KVM_BMC_AUDIT")
+                               or "/var/log/kvm/bmc-mcp.jsonl")
+
+    # Targets, detection and drivers
+
+    def target(self, name):
+        if name not in self.targets:
+            known = ", ".join(sorted(self.targets)) or "none configured"
+            raise ToolError(f"unknown server {name!r} (known: {known})")
+        return self.targets[name]
+
+    def detection(self, name, refresh=False):
+        if refresh or name not in self.detections:
+            self.detections[name] = detect.detect(self.target(name), runner=self.runner, probes=self.probes)
+            self.drivers.pop(name, None)
+        return self.detections[name]
+
+    def driver(self, name):
+        if name not in self.drivers:
+            target = self.target(name)
+            found = self.detection(name) if target["driver"] == "auto" else self.detections.get(name)
+            if target["driver"] == "auto" and not found.get("driver"):
+                raise ToolError(f"no IPMI BMC detected at {target['host']}; check the address, cabling and "
+                                "that IPMI-over-LAN is enabled", "unreachable")
+            self.drivers[name] = detect.make_driver(target, found, runner=self.runner)
+        return self.drivers[name]
+
+    # Audit
+
+    def audit(self, entry):
+        entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **entry}
+        try:
+            self.audit_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.audit_path.open("a") as handle:
+                handle.write(json.dumps(entry, sort_keys=True) + "\n")
+        except OSError as error:
+            print(f"warning: cannot write audit log {self.audit_path}: {error}", file=sys.stderr)
+
+    # Dispatch
+
+    def call(self, name, arguments):
+        """Run one tool. Returns (structured result, extra MCP content items)."""
+        spec = TOOLS_BY_NAME.get(name)
+        if spec is None:
+            raise KeyError(name)
+        args = validate(spec["inputSchema"], arguments or {})
+        level = spec["level"]
+        if name == "serial_console" and (args.get("keys") or args.get("text") or args.get("takeover")):
+            level = "control"
+        driver = None
+        if spec["per_target"]:
+            target = self.target(args["server"])
+            if not target_config.allows(target, level):
+                raise ToolError(f"{name} needs access={level} but server {args['server']!r} is configured with "
+                                f"access={target['access']} (edit the hub's bmc-targets.ini)", "denied")
+            if name not in ("detect_bmc",):
+                driver = self.driver(args["server"])
+                if spec["capability"] and not driver.capabilities().get(spec["capability"]):
+                    raise ToolError(f"{name} is not supported by the {driver.family} driver", "unsupported")
+        handler = getattr(self, "tool_" + name)
+        audited = level != "read"
+        try:
+            result = handler(driver, **args) if spec["per_target"] else handler(**args)
+        except (IpmiError, ToolError) as error:
+            if audited:
+                self.audit({"tool": name, "arguments": args, "ok": False, "error": str(error)})
+            raise
+        if audited:
+            summary = result[0] if isinstance(result, tuple) else result
+            self.audit({"tool": name, "arguments": args, "ok": True,
+                        "result": {k: v for k, v in summary.items() if k in ("action", "power_before", "mode",
+                                   "mode_before", "percent", "device", "kind", "response", "bmc_reply")}})
+        return result if isinstance(result, tuple) else (result, [])
+
+    # Tools
+
+    def tool_list_servers(self):
+        servers = []
+        for name, target in sorted(self.targets.items()):
+            entry = {"name": name, "host": target["host"], "access": target["access"],
+                     "description": target["description"], "driver": target["driver"]}
+            found = self.detections.get(name)
+            if found:
+                entry.update({"detected": found.get("family"), "vendor": found.get("vendor"),
+                              "board": (found.get("identity") or {}).get("board")})
+            servers.append(entry)
+        return {"servers": servers, "config": self.config.get("source")}
+
+    def tool_discover_bmcs(self, network, fingerprint):
+        try:
+            found = detect.sweep(network)
+        except ValueError as error:
+            raise ToolError(str(error)) from error
+        configured = {target["host"]: name for name, target in self.targets.items()}
+        for entry in found:
+            entry["configured_as"] = configured.get(entry["host"])
+            if fingerprint:
+                fp = detect.web_fingerprint(entry["host"])
+                entry["web"] = fp and {key: fp[key] for key in ("vendor", "firmware", "title", "base")}
+        return {"network": network, "found": found}
+
+    def tool_detect_bmc(self, driver, server, refresh):
+        found = dict(self.detection(server, refresh))
+        active = self.driver(server) if found.get("driver") or self.target(server)["driver"] != "auto" else None
+        if active:
+            found["active_driver"] = active.family
+            found["capabilities"] = active.capabilities()
+            if self.target(server)["driver"] != "auto":
+                found["driver_forced_by_config"] = True
+        return found
+
+    def tool_server_overview(self, driver, server, events):
+        result = {"server": server, "bmc": driver.family}
+        def section(key, function):
+            try:
+                result[key] = function()
+            except IpmiError as error:
+                result[key] = {"error": str(error), "kind": error.kind}
+        section("chassis", driver.chassis_status)
+        def problem_sensors():
+            sensors = driver.sensors(thresholds=False, max_age=30)
+            bad = [sensor for sensor in sensors if sensor["status"] not in ("ok", "unavailable")]
+            temps = [s for s in sensors if s["kind"] == "temperature" and isinstance(s["value"], (int, float))]
+            hottest = max(temps, key=lambda s: s["value"]) if temps else None
+            return {"count": len(sensors), "problems": bad,
+                    "hottest": hottest and {"name": hottest["name"], "value": hottest["value"]}}
+        section("sensors", problem_sensors)
+        if events:
+            section("recent_events", lambda: driver.event_log(events))
+        if driver.capabilities().get("fan_mode"):
+            section("fan_mode", lambda: driver.fan_mode()["mode"])
+        attention = []
+        chassis = result.get("chassis") or {}
+        for key in ("main_power_fault", "power_control_fault", "power_overload", "drive_fault", "cooling_fault",
+                    "chassis_intrusion"):
+            if chassis.get(key):
+                attention.append(key.replace("_", " "))
+        for sensor in (result.get("sensors") or {}).get("problems", []):
+            attention.append(f"{sensor['name']} is {sensor['status']}")
+        result["attention"] = attention
+        return result
+
+    def tool_get_sensors(self, driver, server, kind=None, thresholds=True, only_problems=False, max_age_s=0):
+        sensors = driver.sensors(kind=kind, thresholds=thresholds, max_age=max_age_s)
+        if only_problems:
+            sensors = [s for s in sensors if s["status"] not in ("ok", "unavailable")]
+        return {"server": server, "sensors": sensors}
+
+    def tool_get_event_log(self, driver, server, last):
+        return {"server": server, **driver.event_log(last)}
+
+    def tool_get_inventory(self, driver, server):
+        return {"server": server, **driver.inventory()}
+
+    def tool_get_bmc_network(self, driver, server):
+        result = {"server": server, "lan": driver.lan_config()}
+        try:
+            result["users"] = driver.users()
+        except IpmiError as error:
+            result["users"] = {"error": str(error)}
+        if driver.capabilities().get("lan_interface_mode"):
+            try:
+                result["interface_mode"] = driver.lan_interface_mode()
+            except IpmiError as error:
+                result["interface_mode"] = {"error": str(error)}
+        return result
+
+    def tool_get_boot_device(self, driver, server):
+        return {"server": server, **driver.boot_device()}
+
+    def tool_power(self, driver, server, action):
+        return {"server": server, **driver.power(action)}
+
+    def tool_set_boot_device(self, driver, server, device, persistent, efi):
+        return {"server": server, **driver.set_boot_device(device, persistent, efi)}
+
+    def tool_identify_led(self, driver, server, seconds, force):
+        return {"server": server, **driver.identify(seconds, force)}
+
+    def tool_get_fan_status(self, driver, server):
+        result = {"server": server, **driver.fan_mode()}
+        duties = []
+        for zone in driver.fan_zones:
+            try:
+                duties.append(driver.fan_duty(zone))
+            except IpmiError as error:
+                duties.append({"zone": zone, "error": str(error)})
+        result["zones"] = duties
+        try:
+            result["fans"] = driver.sensors(kind="fan", thresholds=False, max_age=30)
+        except IpmiError as error:
+            result["fans"] = {"error": str(error)}
+        return result
+
+    def tool_set_fan_mode(self, driver, server, mode):
+        return {"server": server, **driver.set_fan_mode(mode)}
+
+    def tool_set_fan_duty(self, driver, server, zone, percent, force_low):
+        return {"server": server, **driver.set_fan_duty(zone, percent, force_low)}
+
+    def tool_serial_console(self, driver, server, keys=None, text=None, seconds=5, takeover=False):
+        return {"server": server, **sol.session(driver.ipmi, keys=keys, text=text, seconds=seconds,
+                                                takeover=takeover, spawn=self.sol_spawn)}
+
+    def tool_console_screenshot(self, driver, server):
+        image, mime = driver.screenshot()
+        content = [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": mime}]
+        return {"server": server, "mime_type": mime, "bytes": len(image)}, content
+
+    def tool_reset_bmc(self, driver, server, kind):
+        result = {"server": server, **driver.bmc_reset(kind)}
+        self.detections.pop(server, None)
+        self.drivers.pop(server, None)
+        return result
+
+    def tool_clear_event_log(self, driver, server):
+        return {"server": server, **driver.clear_event_log()}
+
+    def tool_ipmi_raw(self, driver, server, netfn, command, data):
+        return {"server": server, **driver.raw(netfn, command, data)}
+
+    def tool_recent_actions(self, last):
+        try:
+            lines = self.audit_path.read_text().splitlines()[-last:]
+        except OSError:
+            return {"actions": []}
+        actions = []
+        for line in lines:
+            try:
+                actions.append(json.loads(line))
+            except ValueError:
+                continue
+        return {"actions": actions}
+
+
+# --- MCP protocol --------------------------------------------------------------
+
+def public_tool(spec):
+    level = spec["level"]
+    description = spec["description"]
+    if level != "read":
+        description += f" Needs access={level} on the server."
+    return {"name": spec["name"], "title": spec["title"], "description": description,
+            "inputSchema": spec["inputSchema"], "annotations": spec["annotations"]}
+
+
+class McpServer:
+    def __init__(self, hub, output=sys.stdout):
+        self.hub = hub
+        self.output = output
+        self.write_lock = threading.Lock()
+
+    def send(self, message):
+        with self.write_lock:
+            self.output.write(json.dumps(message, separators=(",", ":")) + "\n")
+            self.output.flush()
+
+    def handle(self, message):
+        """Handle one decoded JSON-RPC message; returns the response (or None for notifications)."""
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
+        method = message.get("method")
+        if "id" not in message:
+            return None  # notifications: initialized, cancelled, ...
+        request_id = message["id"]
+        if method is None:
+            return None  # a response to something we never send
+        params = message.get("params") or {}
+        try:
+            result = self.dispatch(method, params)
+        except KeyError as error:
+            code = -32602 if method == "tools/call" else -32601
+            text = f"unknown tool {error.args[0]!r}" if method == "tools/call" else f"method not found: {method}"
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": text}}
+        except Exception as error:  # never let one request kill the server
+            traceback.print_exc(file=sys.stderr)
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": str(error)}}
+        return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+    def dispatch(self, method, params):
+        if method == "initialize":
+            requested = params.get("protocolVersion")
+            version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
+            return {"protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": SERVER_NAME, "title": "Hub BMC control", "version": SERVER_VERSION},
+                    "instructions": INSTRUCTIONS}
+        if method == "ping":
+            return {}
+        if method == "tools/list":
+            return {"tools": [public_tool(spec) for spec in TOOLS]}
+        if method == "tools/call":
+            return self.call_tool(params.get("name"), params.get("arguments") or {})
+        if method in ("resources/list", "prompts/list"):
+            return {method.split("/")[0]: []}
+        raise KeyError(method)
+
+    def call_tool(self, name, arguments):
+        if name not in TOOLS_BY_NAME:
+            raise KeyError(name)
+        try:
+            structured, extra = self.hub.call(name, arguments)
+        except (IpmiError, ToolError) as error:
+            payload = {"error": str(error), "kind": getattr(error, "kind", "failed")}
+            if getattr(error, "detail", ""):
+                payload["detail"] = error.detail
+            return {"content": [{"type": "text", "text": json.dumps(payload, indent=1)}],
+                    "structuredContent": payload, "isError": True}
+        return {"content": [{"type": "text", "text": json.dumps(structured, indent=1, default=str)}, *extra],
+                "structuredContent": structured, "isError": False}
+
+    def serve(self, stream=sys.stdin):
+        for line in stream:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+                continue
+            batch = message if isinstance(message, list) else [message]
+            for item in batch:
+                response = self.handle(item)
+                if response is not None:
+                    self.send(response)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--config", help="targets file (default $KVM_BMC_TARGETS, /etc/kvm/bmc-targets.ini, "
+                                         "then /etc/kvm/bmc.conf)")
+    parser.add_argument("--detect", metavar="SERVER", help="detect one server's BMC, print JSON and exit")
+    parser.add_argument("--call", nargs=2, metavar=("TOOL", "JSON"), help="run one tool, print JSON and exit")
+    parser.add_argument("--list-tools", action="store_true", help="print the tool list and exit")
+    options = parser.parse_args(argv)
+    if options.list_tools:
+        for spec in TOOLS:
+            print(f"{spec['name']:20} {spec['level']:8} {spec['title']}")
+        return 0
+    try:
+        config = target_config.load(options.config)
+    except target_config.ConfigError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    hub = Hub(config)
+    if options.detect or options.call:
+        name, arguments = ("detect_bmc", {"server": options.detect, "refresh": True}) if options.detect else \
+            (options.call[0], json.loads(options.call[1]))
+        result = McpServer(hub).call_tool(name, arguments)
+        for item in result["content"]:
+            if item["type"] == "text":
+                print(item["text"])
+            elif item["type"] == "image":
+                path = Path(f"{arguments.get('server', 'screen')}-screenshot.png" if item["mimeType"] == "image/png"
+                            else f"{arguments.get('server', 'screen')}-screenshot.jpg")
+                path.write_bytes(base64.b64decode(item["data"]))
+                print(f"(image saved to {path})")
+        return 1 if result["isError"] else 0
+    if not config["targets"]:
+        print("warning: no BMC targets configured; see config/bmc-targets.ini.example", file=sys.stderr)
+    McpServer(hub).serve()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
