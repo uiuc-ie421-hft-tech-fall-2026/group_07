@@ -1,0 +1,418 @@
+// Hub page: connect PCs, issue agent tokens, run the hosted agent, show the hub's network.
+// Talks to kvm-hub under /hub/api (proxied by Caddy behind the console sign-in).
+(function (root) {
+  "use strict";
+
+  const EFFORT_DEFAULT = "medium";
+
+  // ---- pure helpers (exported for tests) --------------------------------------------------
+
+  function snippetFor(snippets, os, token) {
+    const text = (snippets && snippets[os]) || "";
+    return token ? text.split("<TOKEN>").join(token) : text;
+  }
+
+  function describeEvent(event) {
+    switch (event.type) {
+      case "user": return { cls: "chat-msg chat-user", text: event.text };
+      case "assistant": return { cls: "chat-msg chat-assistant", text: event.text };
+      case "tool": {
+        const args = event.arguments ? JSON.stringify(event.arguments) : "";
+        return { cls: "chat-tool" + (event.ok ? "" : " chat-error"),
+          text: (event.ok ? "✓ " : "✗ ") + event.name + "(" + args + ")" + (event.summary ? " → " + event.summary : ""),
+          image: event.images && event.images[0] };
+      }
+      case "approval": return { cls: "chat-tool hub-warn", text: "Waiting for approval: " + event.title };
+      case "approved": return { cls: "chat-tool hub-ok", text: event.user + " approved " + event.name };
+      case "declined": return { cls: "chat-tool hub-warn", text: event.user + " declined " + event.name };
+      case "error": return { cls: "chat-msg chat-error", text: event.text };
+      default: return { cls: "chat-tool", text: JSON.stringify(event) };
+    }
+  }
+
+  function providerHints(provider) {
+    if (provider === "anthropic") {
+      return { base: false, key: true, effort: true, modelPlaceholder: "claude-opus-5-5",
+        keyPlaceholder: "sk-ant-…" };
+    }
+    if (provider === "openai") {
+      return { base: true, key: true, effort: false, modelPlaceholder: "first model the endpoint lists",
+        keyPlaceholder: "only if the endpoint needs one" };
+    }
+    return { base: false, key: false, effort: false, modelPlaceholder: "", keyPlaceholder: "" };
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { snippetFor, describeEvent, providerHints };
+  }
+  if (typeof document === "undefined" || !document.addEventListener) return;
+
+  // ---- page -----------------------------------------------------------------------------
+
+  const state = { connect: null, os: "windows", token: null, agent: null, conversation: null, poll: null };
+  const $ = (id) => document.getElementById(id);
+
+  async function api(path, options) {
+    const response = await fetch("/hub/api/" + path, Object.assign({
+      credentials: "same-origin", headers: { "Content-Type": "application/json" } }, options || {}));
+    if (response.status === 401) {
+      location.href = "/login.html?next=" + encodeURIComponent("/hub.html");
+      throw new Error("signed out");
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    return data;
+  }
+
+  function showError(error) {
+    const box = $("hub-error");
+    box.textContent = error ? String(error.message || error) : "";
+    box.hidden = !error;
+  }
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([key, value]) => {
+      if (key === "class") node.className = value; else node.setAttribute(key, value);
+    });
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // Connect --------------------------------------------------------------------------------
+
+  function renderSetup() {
+    if (!state.connect) return;
+    const host = $("connect-host").value || state.connect.primary;
+    const snippets = state.token && state.token.host === host ? state.token.snippets :
+      rewriteHost(state.connect.snippets, state.connect.primary, host);
+    $("setup-snippet").textContent = snippetFor(snippets, state.os, state.token && state.token.value);
+    $("mcp-url").textContent = "https://" + host + "/mcp";
+  }
+
+  function rewriteHost(snippets, from, to) {
+    const out = {};
+    Object.keys(snippets).forEach((key) => { out[key] = snippets[key].split(from).join(to); });
+    return out;
+  }
+
+  async function loadConnect() {
+    state.connect = await api("connect");
+    const select = $("connect-host");
+    select.textContent = "";
+    state.connect.hosts.forEach((host) => select.appendChild(el("option", { value: host }, host)));
+    const ca = state.connect.ca || {};
+    $("ca-fingerprint").textContent = ca.available ? "Certificate SHA-256: " + ca.sha256 :
+      "The hub has no certificate authority yet (Caddy creates it on first start).";
+    $("ca-download").hidden = !ca.available;
+    renderSetup();
+  }
+
+  // Tokens ----------------------------------------------------------------------------------
+
+  async function loadTokens() {
+    const body = $("token-table").querySelector("tbody");
+    body.textContent = "";
+    let data;
+    try {
+      data = await api("tokens");
+    } catch (error) {
+      $("token-admin-note").hidden = false;
+      $("token-form").hidden = true;
+      return;
+    }
+    data.tokens.forEach((token) => {
+      const row = el("tr");
+      row.appendChild(el("td", { class: "hub-mono" }, token.name));
+      row.appendChild(el("td", {}, token.access));
+      row.appendChild(el("td", {}, token.created ? new Date(token.created * 1000).toLocaleDateString() : ""));
+      const cell = el("td");
+      const revoke = el("button", { class: "btn btn-danger", type: "button" }, "Revoke");
+      revoke.addEventListener("click", async () => {
+        if (!confirm("Revoke token " + token.name + "? Agents using it lose access immediately.")) return;
+        await api("tokens/" + encodeURIComponent(token.name), { method: "DELETE" }).catch(showError);
+        loadTokens();
+      });
+      cell.appendChild(revoke);
+      row.appendChild(cell);
+      body.appendChild(row);
+    });
+    if (!data.tokens.length) {
+      const row = el("tr");
+      row.appendChild(el("td", { colspan: "4", class: "hub-note" }, "No tokens yet."));
+      body.appendChild(row);
+    }
+  }
+
+  async function createToken(event) {
+    event.preventDefault();
+    showError(null);
+    const host = $("connect-host").value;
+    try {
+      const data = await api("tokens", { method: "POST", body: JSON.stringify({
+        name: $("token-name").value.trim(), access: $("token-access").value, host }) });
+      state.token = { value: data.token, snippets: data.snippets, host };
+      $("token-value").textContent = data.token;
+      $("token-new").hidden = false;
+      renderSetup();
+      loadTokens();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  // Hosted agent ------------------------------------------------------------------------------
+
+  function applyProviderHints() {
+    const hints = providerHints($("agent-provider").value);
+    $("agent-base-field").hidden = !hints.base;
+    $("agent-key-field").hidden = !hints.key;
+    $("agent-effort-field").hidden = !hints.effort;
+    $("agent-model").placeholder = hints.modelPlaceholder;
+    const config = (state.agent && state.agent.config) || {};
+    $("agent-key").placeholder = config.API_KEY_SET ? "saved (" + (config.API_KEY_HINT || "set") + "); leave empty to keep" :
+      hints.keyPlaceholder;
+    $("agent-sdk-note").hidden = !($("agent-provider").value === "anthropic" && state.agent && !state.agent.sdk_available);
+  }
+
+  async function loadAgent() {
+    state.agent = await api("agent");
+    const config = state.agent.config;
+    const effort = $("agent-effort");
+    if (!effort.options.length) {
+      state.agent.efforts.forEach((value) => effort.appendChild(el("option", { value }, value)));
+    }
+    $("agent-provider").value = config.PROVIDER;
+    $("agent-base").value = config.BASE_URL;
+    $("agent-model").value = config.MODEL;
+    $("agent-access").value = config.ACCESS;
+    $("agent-confirm").value = config.CONFIRM;
+    effort.value = config.EFFORT || EFFORT_DEFAULT;
+    $("agent-watch").value = config.WATCH_INTERVAL_MIN;
+    $("agent-key").value = "";
+    const admin = state.agent.role === "admin";
+    $("agent-form").querySelectorAll("input, select, button").forEach((node) => {
+      if (node.id !== "agent-watch-now") node.disabled = !admin;
+    });
+    applyProviderHints();
+    renderAlerts();
+    renderConversationList();
+  }
+
+  function renderAlerts() {
+    const box = $("agent-alerts");
+    box.textContent = "";
+    const watch = state.agent.watch || {};
+    if (watch.last_result) {
+      box.appendChild(el("div", { class: watch.last_result.status === "ok" ? "hub-ok" : "hub-warn" },
+        "Last health check " + (watch.last_result.time || "") + ": " + watch.last_result.status));
+    }
+    if (!state.agent.alerts.length) {
+      box.appendChild(el("div", {}, "No alerts."));
+      return;
+    }
+    state.agent.alerts.slice(0, 10).forEach((alert) => {
+      box.appendChild(el("div", { class: alert.status === "alert" ? "hub-bad" : "hub-warn" },
+        alert.time + "  " + alert.text));
+    });
+  }
+
+  async function saveAgent(event) {
+    event.preventDefault();
+    showError(null);
+    const body = {
+      PROVIDER: $("agent-provider").value, BASE_URL: $("agent-base").value.trim(), MODEL: $("agent-model").value.trim(),
+      ACCESS: $("agent-access").value, CONFIRM: $("agent-confirm").value, EFFORT: $("agent-effort").value,
+      WATCH_INTERVAL_MIN: $("agent-watch").value || "0", API_KEY: $("agent-key").value,
+    };
+    try {
+      await api("agent", { method: "PUT", body: JSON.stringify(body) });
+      $("agent-status").textContent = "Saved.";
+      await loadAgent();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function testAgent() {
+    $("agent-status").textContent = "Testing…";
+    try {
+      const result = await api("agent/test", { method: "POST" });
+      $("agent-status").textContent = "Connected. Model: " + (result.model || "?") +
+        (result.models.length ? " (" + result.models.length + " available)" : "");
+    } catch (error) {
+      $("agent-status").textContent = "";
+      showError(error);
+    }
+  }
+
+  // Chat -------------------------------------------------------------------------------------
+
+  function renderConversationList() {
+    const select = $("chat-conversation");
+    select.textContent = "";
+    select.appendChild(el("option", { value: "" }, "New conversation"));
+    state.agent.conversations.forEach((conversation) => {
+      const label = (conversation.kind === "watch" ? "[check] " : "") + (conversation.title || conversation.id);
+      select.appendChild(el("option", { value: conversation.id }, label));
+    });
+    select.value = state.conversation ? state.conversation.id : "";
+  }
+
+  function renderConversation() {
+    const log = $("chat-log");
+    log.textContent = "";
+    const conversation = state.conversation;
+    if (!conversation) return;
+    conversation.events.forEach((event) => {
+      const view = describeEvent(event);
+      const node = el("div", { class: view.cls }, view.text);
+      if (view.image) node.appendChild(el("img", { src: view.image, alt: "Screenshot" }));
+      log.appendChild(node);
+    });
+    if (conversation.awaiting) {
+      const box = el("div", { class: "chat-approval" });
+      box.appendChild(el("strong", {}, "The agent wants to: " + conversation.awaiting.title));
+      box.appendChild(el("pre", { class: "hub-mono" }, JSON.stringify(conversation.awaiting.arguments, null, 1)));
+      const row = el("div", { class: "hub-row" });
+      const yes = el("button", { class: "btn btn-primary", type: "button" }, "Approve");
+      const no = el("button", { class: "btn", type: "button" }, "Decline");
+      yes.addEventListener("click", () => decide(true));
+      no.addEventListener("click", () => decide(false));
+      row.appendChild(yes);
+      row.appendChild(no);
+      box.appendChild(row);
+      log.appendChild(box);
+    }
+    if (conversation.busy) log.appendChild(el("div", { class: "hub-note" }, "Working…"));
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function pollConversation() {
+    clearTimeout(state.poll);
+    if (!state.conversation || !state.conversation.busy) return;
+    state.poll = setTimeout(async () => {
+      try {
+        state.conversation = await api("agent/conversations/" + state.conversation.id);
+        renderConversation();
+        if (!state.conversation.busy) loadAgent().catch(() => {});
+      } catch (error) {
+        showError(error);
+        return;
+      }
+      pollConversation();
+    }, 1200);
+  }
+
+  async function sendChat(event) {
+    event.preventDefault();
+    showError(null);
+    const input = $("chat-input");
+    const message = input.value.trim();
+    if (!message) return;
+    try {
+      state.conversation = await api("agent/chat", { method: "POST", body: JSON.stringify({
+        message, conversation: state.conversation ? state.conversation.id : null }) });
+      input.value = "";
+      renderConversation();
+      pollConversation();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function decide(approve) {
+    try {
+      state.conversation = await api("agent/decide", { method: "POST", body: JSON.stringify({
+        conversation: state.conversation.id, approve }) });
+      renderConversation();
+      pollConversation();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  // Network ----------------------------------------------------------------------------------
+
+  async function loadNetwork() {
+    const data = await api("network");
+    const summary = $("network-summary");
+    summary.textContent = "";
+    const add = (label, value) => {
+      const box = el("div", { class: "hub-field" });
+      box.appendChild(el("span", {}, label));
+      box.appendChild(el("strong", { class: "hub-mono" }, value || "-"));
+      summary.appendChild(box);
+    };
+    if (data.error) {
+      add("Configuration", data.error);
+    } else {
+      add("Mode", data.mode === "dual" ? "two ports (private BMC switch)" : "one port (shared LAN)");
+      add("Uplink", (data.uplink.interface || "?") + " " + (data.uplink.ipv4 || []).join(", "));
+      add("Servers / BMCs", (data.management.interface || "?") + " " + (data.management.network || ""));
+      add("Hostname", data.hostname ? data.hostname + ".local" : "");
+    }
+    const warnings = $("network-warnings");
+    warnings.textContent = "";
+    (data.warnings || []).forEach((text) => warnings.appendChild(el("p", { class: "hub-warn" }, text)));
+    const body = $("lease-table").querySelector("tbody");
+    body.textContent = "";
+    const leases = (data.management && data.management.leases) || [];
+    leases.forEach((lease) => {
+      const row = el("tr");
+      [lease.ip, lease.mac, lease.hostname || ""].forEach((value) => row.appendChild(el("td", { class: "hub-mono" }, value)));
+      body.appendChild(row);
+    });
+    if (!leases.length) {
+      const row = el("tr");
+      row.appendChild(el("td", { colspan: "3", class: "hub-note" },
+        data.mode === "dual" ? "No BMC has asked for an address yet." :
+          "One-port mode: the LAN's router hands out addresses; use discover_bmcs to find BMCs."));
+      body.appendChild(row);
+    }
+  }
+
+  // Wiring ------------------------------------------------------------------------------------
+
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll("[data-os]").forEach((button) => button.addEventListener("click", () => {
+      state.os = button.dataset.os;
+      document.querySelectorAll("[data-os]").forEach((other) =>
+        other.setAttribute("aria-pressed", String(other === button)));
+      renderSetup();
+    }));
+    document.querySelectorAll("[data-copy]").forEach((button) => button.addEventListener("click", async () => {
+      const text = $(button.dataset.copy).textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 1500);
+      } catch (error) {
+        showError("Copy failed; select the text instead.");
+      }
+    }));
+    $("connect-host").addEventListener("change", renderSetup);
+    $("token-form").addEventListener("submit", createToken);
+    $("agent-provider").addEventListener("change", applyProviderHints);
+    $("agent-form").addEventListener("submit", saveAgent);
+    $("agent-test").addEventListener("click", testAgent);
+    $("agent-watch-now").addEventListener("click", async () => {
+      await api("agent/watch", { method: "POST" }).catch(showError);
+      $("agent-status").textContent = "Health check started; its conversation appears in the list.";
+      setTimeout(() => loadAgent().catch(() => {}), 3000);
+    });
+    $("chat-form").addEventListener("submit", sendChat);
+    $("chat-new").addEventListener("click", () => {
+      state.conversation = null;
+      renderConversation();
+      renderConversationList();
+    });
+    $("chat-conversation").addEventListener("change", async (event) => {
+      const id = event.target.value;
+      state.conversation = id ? await api("agent/conversations/" + id).catch(showError) : null;
+      renderConversation();
+      pollConversation();
+    });
+    Promise.all([loadConnect(), loadTokens(), loadAgent(), loadNetwork()]).catch(showError);
+  });
+})(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,546 @@
+"""The hub gateway: network roles, tokens, MCP over HTTP, the Hub page API, and the hosted agent.
+
+BMCs are the fake X9 from test_bmc_mcp (a fake ipmitool); the console's sign-in
+is a stub kvm-web; model providers are a fake Anthropic client and a fake
+OpenAI-compatible endpoint. No hardware, network or API key is needed.
+"""
+
+import base64
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import threading
+import types
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
+sys.path.insert(0, str(ROOT / "services/kvm-hub"))
+
+import agent as hosted  # noqa: E402
+import hub  # noqa: E402
+import hub_network  # noqa: E402
+import server as mcp  # noqa: E402
+import targets  # noqa: E402
+from test_bmc_mcp import Workspace  # noqa: E402
+import tokens  # noqa: E402
+
+IP_ADDR = [
+    {"ifname": "lo", "address": "00:00:00:00:00:00", "operstate": "UNKNOWN", "flags": ["LOOPBACK", "UP"],
+     "addr_info": [{"family": "inet", "local": "127.0.0.1", "prefixlen": 8}]},
+    {"ifname": "eth0", "address": "02:00:00:00:00:01", "operstate": "UP", "flags": ["UP", "LOWER_UP"],
+     "addr_info": [{"family": "inet", "local": "192.168.1.20", "prefixlen": 24},
+                   {"family": "inet6", "local": "fe80::1", "prefixlen": 64}]},
+    {"ifname": "enx00e04c680001", "address": "00:e0:4c:68:00:01", "operstate": "UP", "flags": ["UP", "LOWER_UP"],
+     "addr_info": []},
+    {"ifname": "wlan0", "address": "02:00:00:00:00:02", "operstate": "DOWN", "flags": ["UP"], "addr_info": []},
+    {"ifname": "docker0", "address": "02:42:00:00:00:00", "operstate": "DOWN", "flags": ["UP"],
+     "addr_info": [{"family": "inet", "local": "172.17.0.1", "prefixlen": 16}]},
+]
+ROUTES = [{"dst": "default", "gateway": "192.168.1.1", "dev": "eth0"}]
+
+
+def fake_runner(argv):
+    if argv[:3] == ["ip", "-j", "addr"]:
+        return json.dumps(IP_ADDR)
+    if argv[:4] == ["ip", "-j", "-4", "route"]:
+        return json.dumps(ROUTES)
+    return ""
+
+
+def make_sysfs(test):
+    temp = tempfile.TemporaryDirectory()
+    test.addCleanup(temp.cleanup)
+    base = Path(temp.name)
+    for name in ("eth0", "enx00e04c680001", "wlan0"):
+        (base / name / "device").mkdir(parents=True)
+    (base / "wlan0" / "wireless").mkdir()
+    (base / "docker0").mkdir()
+    return base
+
+
+class HubNetworkTest(unittest.TestCase):
+    def setUp(self):
+        self.sysfs = make_sysfs(self)
+
+    def layout(self, **overrides):
+        config = dict(hub_network.DEFAULTS, **overrides)
+        found = hub_network.interfaces(fake_runner, self.sysfs)
+        return config, hub_network.plan(config, found, hub_network.default_route_interfaces(fake_runner))
+
+    def test_interfaces_are_classified_without_knowing_the_board(self):
+        kinds = {entry["name"]: entry["kind"] for entry in hub_network.interfaces(fake_runner, self.sysfs)}
+        self.assertEqual(kinds, {"eth0": "wired", "enx00e04c680001": "wired", "wlan0": "wifi", "docker0": "virtual"})
+
+    def test_single_port_finds_bmcs_on_the_uplink_lan(self):
+        _, layout = self.layout()
+        self.assertEqual(layout["mode"], "single")
+        self.assertEqual(layout["uplink"], "eth0")
+        self.assertEqual(layout["management_network"], "192.168.1.0/24")
+
+    def test_two_ports_pick_the_usb_adapter_and_a_private_subnet(self):
+        config, layout = self.layout(MODE="dual", MGMT_IF="auto")
+        self.assertEqual(layout["management_interface"], "enx00e04c680001")
+        self.assertEqual(layout["management_network"], "10.67.0.0/24")
+        conf = hub_network.dnsmasq_config(dict(config, MGMT_RESERVATIONS="0c:c4:7a:00:00:01=10.67.0.10=x9-lab"),
+                                          layout)
+        for line in ("port=0", "interface=enx00e04c680001", "bind-interfaces",
+                     "dhcp-range=10.67.0.100,10.67.0.199,255.255.255.0,12h",
+                     "dhcp-host=0c:c4:7a:00:00:01,10.67.0.10,x9-lab"):
+            self.assertIn(line, conf.splitlines())
+
+    def test_setting_mgmt_if_alone_means_two_ports(self):
+        _, layout = self.layout(MGMT_IF="enx00e04c680001")
+        self.assertEqual(layout["mode"], "dual")
+
+    def test_refuses_dhcp_towards_the_uplink_or_an_overlapping_subnet(self):
+        with self.assertRaisesRegex(hub_network.NetworkError, "also the uplink"):
+            self.layout(MODE="dual", MGMT_IF="eth0")
+        with self.assertRaisesRegex(hub_network.NetworkError, "overlaps"):
+            self.layout(MODE="dual", MGMT_IF="enx00e04c680001", MGMT_ADDR="192.168.1.5/24")
+        config, layout = self.layout(MODE="dual", MGMT_IF="auto", MGMT_DHCP_RANGE="10.67.0.1,10.67.0.50")
+        with self.assertRaisesRegex(hub_network.NetworkError, "must not include"):
+            hub_network.dnsmasq_config(config, layout)
+
+    def test_netboot_on_the_same_port_is_a_conflict(self):
+        _, layout = self.layout(MODE="dual", MGMT_IF="enx00e04c680001")
+        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as handle:
+            handle.write("ENABLE=1\nIFACE=enx00e04c680001\n")
+        self.addCleanup(os.unlink, handle.name)
+        self.assertIn("netboot", hub_network.netboot_conflict(layout, handle.name))
+
+    def test_leases_and_certificate_names(self):
+        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+            handle.write("1764000000 0c:c4:7a:00:00:01 10.67.0.101 ATEN-X9 01:0c:c4:7a:00:00:01\n"
+                         "1764000000 0c:c4:7a:00:00:02 10.67.0.102 * *\ngarbage\n")
+        self.addCleanup(os.unlink, handle.name)
+        leases = hub_network.read_leases(handle.name)
+        self.assertEqual([lease["ip"] for lease in leases], ["10.67.0.101", "10.67.0.102"])
+        self.assertIsNone(leases[1]["hostname"])
+        report = {"hostname": "opi4", "uplink": {"ipv4": ["192.168.1.20/24"]},
+                  "management": {"ipv4": ["10.67.0.1/24"]}}
+        names = hub_network.sites("kvm.lab", {"EXTRA_HOSTS": "hub.example.com kvm.lab bad/name"}, report,
+                                  runner=lambda argv: "")
+        self.assertEqual(names[:4], ["kvm.lab", "opi4.local", "192.168.1.20", "10.67.0.1"])
+        self.assertIn("hub.example.com", names)
+        self.assertNotIn("bad/name", names)
+        self.assertEqual(names.count("kvm.lab"), 1)
+
+
+class TokenStoreTest(unittest.TestCase):
+    def test_tokens_are_stored_hashed_and_verified(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = tokens.TokenStore(Path(temp) / "tokens")
+            token = store.add("laptop", "read")
+            self.assertTrue(token.startswith("khub_"))
+            self.assertNotIn(token, store.path.read_text())
+            self.assertEqual(stat.S_IMODE(store.path.stat().st_mode), 0o600)
+            self.assertEqual(store.verify(token), {"name": "laptop", "access": "read"})
+            self.assertIsNone(store.verify(token + "x"))
+            self.assertIsNone(store.verify(""))
+            replaced = store.add("laptop", "control")
+            self.assertIsNone(store.verify(token))
+            self.assertEqual(store.verify(replaced)["access"], "control")
+            self.assertTrue(store.remove("laptop"))
+            self.assertIsNone(store.verify(replaced))
+            with self.assertRaises(tokens.TokenError):
+                store.add("bad name", "read")
+            with self.assertRaises(tokens.TokenError):
+                store.add("ok", "root")
+
+
+# --- the HTTP service ------------------------------------------------------------------
+
+class FakeConsole:
+    """Stands in for kvm-web's /api/auth/me."""
+
+    USERS = {"session=admin": {"user": "alice", "role": "admin"},
+             "session=op": {"user": "bob", "role": "operator"}}
+
+    def __init__(self):
+        users = self.USERS
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                user = users.get(self.headers.get("Cookie", ""))
+                body = json.dumps(user or {"error": "unauthorized"}).encode()
+                self.send_response(200 if user else 401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class FakeStream:
+    def __init__(self, message):
+        self.message = message
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self.message
+
+
+def block(kind, **fields):
+    return types.SimpleNamespace(type=kind, **fields)
+
+
+def message(*content, stop="end_turn"):
+    return types.SimpleNamespace(content=list(content), stop_reason=stop, stop_details=None)
+
+
+class FakeAnthropic:
+    """Scripted replies; records every request."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.requests = []
+        self.beta = types.SimpleNamespace(messages=types.SimpleNamespace(stream=self.stream))
+        self.models = types.SimpleNamespace(list=lambda: [types.SimpleNamespace(id="claude-opus-5-5")])
+
+    def stream(self, **params):
+        self.requests.append({**params, "messages": list(params["messages"])})
+        return FakeStream(self.replies.pop(0))
+
+
+class GatewayCase(unittest.TestCase):
+    """A running kvm-hub with the fake X9, a stub console and temp state."""
+
+    def setUp(self):
+        self.work = Workspace(self)
+        self.temp = Path(self.work.dir)
+        old_env = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old_env)))
+        os.environ["KVM_IPMITOOL"] = str(self.work.ipmitool)
+        os.environ["KVM_HUB_ENV"] = str(self.temp / "hub.env")
+        (self.temp / "hub.env").write_text("KVM_HOST=hub.test\n")
+        net_conf = self.temp / "hub-network.conf"
+        net_conf.write_text("MODE=single\n")
+        os.environ["KVM_HUB_NETWORK_CONF"] = str(net_conf)
+        config = self.temp / "targets.ini"
+        config.write_text(f"[hub]\naudit_log = {self.work.audit}\n\n"
+                          "[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\npassword = ADMIN\naccess = control\n"
+                          "driver = supermicro-x9\nweb = off\n")
+        config.chmod(0o600)
+        self.ca = self.temp / "root.crt"
+        self.ca_der = b"fake-der-bytes-for-a-root-certificate"
+        self.ca.write_text("-----BEGIN CERTIFICATE-----\n" + base64.b64encode(self.ca_der).decode()
+                           + "\n-----END CERTIFICATE-----\n")
+        self.console = FakeConsole()
+        self.addCleanup(self.console.close)
+        self.anthropic = FakeAnthropic([])
+        self.service = hub.build_service(str(config), tokens_path=self.temp / "tokens",
+                                         agent_conf=self.temp / "agent.conf", state_dir=self.temp / "agent",
+                                         provider_factory=lambda values: hosted.make_provider(
+                                             values, anthropic_client=self.anthropic))
+        self.service.auth_url = self.console.url
+        self.service.ca_path = str(self.ca)
+        self.httpd = hub.HubHTTPServer(("127.0.0.1", 0), self.service)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def request(self, method, path, body=None, headers=None):
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.base + path, data=data, method=method,
+                                         headers={"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                raw = response.read()
+                return response.status, dict(response.headers), raw
+        except urllib.error.HTTPError as error:
+            raw = error.read()
+            return error.code, dict(error.headers), raw
+
+    def json_request(self, method, path, body=None, headers=None):
+        status, _, raw = self.request(method, path, body, headers)
+        return status, (json.loads(raw) if raw else None)
+
+    def mcp(self, token, message, **headers):
+        return self.json_request("POST", "/mcp", message, {"Authorization": f"Bearer {token}", **headers})
+
+
+class McpHttpTest(GatewayCase):
+    def test_tokens_gate_mcp_and_cap_access(self):
+        status, headers, _ = self.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        self.assertEqual(status, 401)
+        self.assertIn("Bearer", headers.get("WWW-Authenticate", ""))
+        reader = self.service.tokens.add("dashboard", "read")
+        operator = self.service.tokens.add("laptop", "control")
+
+        status, reply = self.mcp(reader, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                          "params": {"protocolVersion": "2025-06-18"}})
+        self.assertEqual((status, reply["result"]["protocolVersion"]), (200, "2025-06-18"))
+        _, reply = self.mcp(reader, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        names = {tool["name"] for tool in reply["result"]["tools"]}
+        self.assertIn("server_overview", names)
+        self.assertNotIn("power", names)
+        _, reply = self.mcp(reader, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                     "params": {"name": "power", "arguments": {"server": "x9-lab", "action": "soft"}}})
+        self.assertTrue(reply["result"]["isError"])
+        self.assertEqual(reply["result"]["structuredContent"]["kind"], "denied")
+        self.assertEqual(self.work.read_state()["power"], "on")
+
+        _, reply = self.mcp(operator, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                       "params": {"name": "power", "arguments": {"server": "x9-lab", "action": "soft"}}})
+        self.assertFalse(reply["result"]["isError"], reply)
+        self.assertEqual(self.work.read_state()["power"], "off")
+        audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual(audit[-1]["actor"], "token:laptop")
+
+    def test_transport_details(self):
+        token = self.service.tokens.add("laptop", "read")
+        status, _ = self.mcp(token, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertEqual(status, 202)
+        status, headers, _ = self.request("GET", "/mcp", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual((status, headers.get("Allow")), (405, "POST"))
+        status, _ = self.mcp(token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, Origin="http://evil.example")
+        self.assertEqual(status, 403)
+        status, _ = self.mcp(token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, **{"MCP-Protocol-Version": "1999-01-01"})
+        self.assertEqual(status, 400)
+        status, reply = self.mcp(token, [{"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                                         {"jsonrpc": "2.0", "method": "notifications/initialized"}])
+        self.assertEqual((status, reply), (200, [{"jsonrpc": "2.0", "id": 1, "result": {}}]))
+
+
+class HubApiTest(GatewayCase):
+    ADMIN = {"Cookie": "session=admin"}
+    OPERATOR = {"Cookie": "session=op"}
+
+    def test_ca_download_and_connect_details(self):
+        status, headers, raw = self.request("GET", "/ca.crt")
+        self.assertEqual(status, 200)
+        self.assertIn("x509", headers["Content-Type"])
+        self.assertEqual(raw, self.ca.read_bytes())
+        status, _ = self.json_request("GET", "/hub/api/connect")
+        self.assertEqual(status, 401)
+        status, info = self.json_request("GET", "/hub/api/connect", headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertEqual(info["primary"], "hub.test")
+        expected = hashlib.sha256(self.ca_der).hexdigest().upper()
+        self.assertEqual(info["ca"]["sha256"].replace(":", ""), expected)
+        self.assertIn("https://hub.test/mcp", info["snippets"]["windows"])
+        self.assertIn("Import-Certificate", info["snippets"]["windows"])
+        self.assertIn("NODE_EXTRA_CA_CERTS", info["snippets"]["linux"])
+
+    def test_admins_issue_tokens_that_work_on_mcp(self):
+        status, _ = self.json_request("POST", "/hub/api/tokens", {"name": "laptop"}, self.OPERATOR)
+        self.assertEqual(status, 403)
+        status, created = self.json_request("POST", "/hub/api/tokens", {"name": "laptop", "access": "read",
+                                                                         "host": "opi4.local"}, self.ADMIN)
+        self.assertEqual(status, 201)
+        self.assertIn(created["token"], created["snippets"]["macos"])
+        self.assertIn("https://opi4.local/mcp", created["snippets"]["macos"])
+        status, reply = self.mcp(created["token"], {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                    "params": {"name": "list_servers", "arguments": {}}})
+        self.assertEqual(reply["result"]["structuredContent"]["servers"][0]["name"], "x9-lab")
+        _, listed = self.json_request("GET", "/hub/api/tokens", headers=self.ADMIN)
+        self.assertEqual([t["name"] for t in listed["tokens"]], ["laptop"])
+        status, _ = self.json_request("DELETE", "/hub/api/tokens/laptop", headers=self.ADMIN)
+        self.assertEqual(status, 200)
+        status, _ = self.mcp(created["token"], {"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        self.assertEqual(status, 401)
+
+    def test_network_status(self):
+        status, report = self.json_request("GET", "/hub/api/network", headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertEqual(report.get("mode"), "single", report)
+
+    def test_agent_settings_keep_the_key_private(self):
+        status, _ = self.json_request("PUT", "/hub/api/agent", {"PROVIDER": "anthropic"}, self.OPERATOR)
+        self.assertEqual(status, 403)
+        status, reply = self.json_request("PUT", "/hub/api/agent", {"PROVIDER": "anthropic", "API_KEY": "sk-ant-secret-1234",
+                                                                     "ACCESS": "control"}, self.ADMIN)
+        self.assertEqual(status, 200)
+        self.assertNotIn("API_KEY", reply["config"])
+        self.assertEqual(reply["config"]["API_KEY_HINT"], "…1234")
+        self.json_request("PUT", "/hub/api/agent", {"MODEL": "claude-sonnet-5-5", "API_KEY": ""}, self.ADMIN)
+        saved = hosted.parse_conf((self.temp / "agent.conf").read_text())
+        self.assertEqual((saved["API_KEY"], saved["MODEL"]), ("sk-ant-secret-1234", "claude-sonnet-5-5"))
+        self.assertEqual(stat.S_IMODE((self.temp / "agent.conf").stat().st_mode), 0o600)
+        status, reply = self.json_request("PUT", "/hub/api/agent", {"PROVIDER": "openai", "BASE_URL": ""}, self.ADMIN)
+        self.assertEqual(status, 400)
+        _, state = self.json_request("GET", "/hub/api/agent", headers=self.OPERATOR)
+        self.assertNotIn("sk-ant-secret", json.dumps(state))
+
+
+class HostedAgentTest(GatewayCase):
+    def configure(self, **values):
+        self.service.agents.config.update({"PROVIDER": "anthropic", "API_KEY": "sk-ant-test", **values})
+
+    def chat(self, text, conversation=None):
+        return self.service.agents.chat(text, conversation, user="bob", wait=True)
+
+    def test_claude_runs_read_tools_and_answers(self):
+        self.configure()
+        self.anthropic.replies = [
+            message(block("text", text="Checking."),
+                    block("tool_use", id="t1", name="list_servers", input={}), stop="tool_use"),
+            message(block("text", text="One server: x9-lab.")),
+        ]
+        result = self.chat("What servers are there?")
+        self.assertEqual([e["type"] for e in result["events"]], ["user", "assistant", "tool", "assistant"])
+        first, second = self.anthropic.requests
+        self.assertEqual(first["model"], "claude-opus-5-5")
+        self.assertEqual((first["fallbacks"], first["betas"]), ("default", [hosted.FALLBACK_BETA]))
+        self.assertEqual(first["output_config"], {"effort": "medium"})
+        self.assertTrue(all(tool["eager_input_streaming"] for tool in first["tools"]))
+        self.assertNotIn("power", {tool["name"] for tool in first["tools"]})  # ACCESS=read
+        tool_result = second["messages"][-1]["content"][0]
+        self.assertEqual((tool_result["type"], tool_result["tool_use_id"]), ("tool_result", "t1"))
+        self.assertIn("x9-lab", tool_result["content"][0]["text"])
+
+    def test_changes_wait_for_a_person(self):
+        self.configure(ACCESS="control", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="power", input={"server": "x9-lab", "action": "soft"}),
+                    stop="tool_use"),
+            message(block("text", text="Shut down x9-lab.")),
+        ]
+        waiting = self.chat("Shut down x9-lab")
+        self.assertEqual(waiting["awaiting"]["name"], "power")
+        self.assertEqual(self.work.read_state()["power"], "on")
+        with self.assertRaises(hosted.AgentError):
+            self.chat("hello?", waiting["id"])
+        done = self.service.agents.decide(waiting["id"], True, user="alice", wait=True)
+        self.assertIsNone(done["awaiting"])
+        self.assertEqual(self.work.read_state()["power"], "off")
+        audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual(audit[-1]["actor"], "hosted-agent (approved by alice)")
+        self.assertEqual((done["events"][-1]["type"], done["events"][-1]["text"]), ("assistant", "Shut down x9-lab."))
+
+    def test_declined_and_over_cap_calls_go_back_to_the_model_as_errors(self):
+        self.configure(ACCESS="control", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="power", input={"server": "x9-lab", "action": "off"}),
+                    block("tool_use", id="t2", name="reset_bmc", input={"server": "x9-lab"}), stop="tool_use"),
+            message(block("text", text="Understood.")),
+        ]
+        waiting = self.chat("Turn it off and reset the BMC")
+        done = self.service.agents.decide(waiting["id"], False, user="alice", wait=True)
+        results = self.anthropic.requests[1]["messages"][-1]["content"]
+        self.assertIn("declined", results[0]["content"][0]["text"])
+        self.assertIn("needs access=full", results[1]["content"][0]["text"])
+        self.assertTrue(all(result["is_error"] for result in results))
+        self.assertEqual(self.work.read_state()["power"], "on")
+        self.assertEqual(done["events"][-1]["text"], "Understood.")
+
+    def test_watch_records_alerts_only(self):
+        self.configure(ACCESS="full", CONFIRM="never")
+        self.anthropic.replies = [message(block("text", text="ALERT: x9-lab FAN2 reads 0 RPM."))]
+        record = self.service.agents.watch_once()
+        self.assertEqual(record["status"], "alert")
+        self.assertNotIn("power", {tool["name"] for tool in self.anthropic.requests[0]["tools"]})
+        self.anthropic.replies = [message(block("text", text="OK all healthy"))]
+        self.assertEqual(self.service.agents.watch_once()["status"], "ok")
+        alerts = self.service.agents.alerts()
+        self.assertEqual([a["status"] for a in alerts], ["alert"])
+
+    def test_refusals_and_provider_errors_reach_the_person(self):
+        self.configure()
+        refused = message(block("text", text=""), stop="refusal")
+        refused.stop_details = types.SimpleNamespace(category="cyber", explanation="")
+        self.anthropic.replies = [refused]
+        result = self.chat("something")
+        self.assertIn("declined", result["events"][-1]["text"])
+        self.anthropic.replies = []
+        result = self.chat("again", result["id"])
+        self.assertEqual(result["events"][-1]["type"], "error")
+
+
+class LocalEndpointTest(unittest.TestCase):
+    """The OpenAI-compatible provider against a fake Ollama-style server."""
+
+    def setUp(self):
+        self.requests = []
+        replies = [
+            {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None,
+                          "tool_calls": [{"id": "c1", "type": "function", "function": {
+                              "name": "list_servers", "arguments": "{}"}}]}}]},
+            {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "x9-lab is there."}}]},
+        ]
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, payload):
+                body = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                outer.requests.append(("GET", self.path, self.headers.get("Authorization"), None))
+                self.reply({"data": [{"id": "qwen3:14b"}, {"id": "llama3.1"}]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append(("POST", self.path, self.headers.get("Authorization"), body))
+                self.reply(replies.pop(0))
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.address = f"127.0.0.1:{self.httpd.server_address[1]}"
+
+    def test_base_urls_from_a_bare_address(self):
+        self.assertEqual(hosted.normalize_base_url("192.168.1.50:11434"), "http://192.168.1.50:11434/v1")
+        self.assertEqual(hosted.normalize_base_url("https://llm.lan/api/v1/"), "https://llm.lan/api/v1")
+        with self.assertRaises(hosted.AgentError):
+            hosted.normalize_base_url("ftp://x")
+
+    def test_tool_loop_over_chat_completions(self):
+        work = Workspace(self)
+        old = os.environ.get("KVM_IPMITOOL")
+        os.environ["KVM_IPMITOOL"] = str(work.ipmitool)
+        self.addCleanup(lambda: os.environ.pop("KVM_IPMITOOL") if old is None else os.environ.update(KVM_IPMITOOL=old))
+        config_path = work.dir / "targets.ini"
+        config_path.write_text("[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\npassword = ADMIN\ndriver = supermicro-x9\n"
+                               f"web = off\n\n[hub]\naudit_log = {work.audit}\n")
+        config_path.chmod(0o600)
+        bmc_hub = mcp.Hub(targets.load_ini(str(config_path)))
+        config = hosted.AgentConfig(work.dir / "agent.conf")
+        config.update({"PROVIDER": "openai", "BASE_URL": self.address, "API_KEY": "local-key"})
+        host = hosted.AgentHost(bmc_hub, config, state_dir=work.dir / "agent")
+        self.assertEqual(host.test()["models"], ["qwen3:14b", "llama3.1"])
+        result = host.chat("Which servers?", wait=True)
+        self.assertEqual(result["events"][-1]["text"], "x9-lab is there.")
+        self.assertEqual(result["model"], "qwen3:14b")
+        posts = [r for r in self.requests if r[0] == "POST"]
+        self.assertEqual(posts[0][1], "/v1/chat/completions")
+        self.assertEqual(posts[0][2], "Bearer local-key")
+        self.assertEqual(posts[0][3]["model"], "qwen3:14b")
+        self.assertEqual(posts[0][3]["tools"][0]["type"], "function")
+        tool_message = posts[1][3]["messages"][-1]
+        self.assertEqual((tool_message["role"], tool_message["tool_call_id"]), ("tool", "c1"))
+        self.assertIn("x9-lab", tool_message["content"])
+
+
+if __name__ == "__main__":
+    unittest.main()

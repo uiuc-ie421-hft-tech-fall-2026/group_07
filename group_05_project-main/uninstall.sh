@@ -22,6 +22,11 @@ sudo rm -f /etc/systemd/system/kvm-web.service
 sudo rm -f /etc/systemd/system/kvm-nbd.service
 sudo rm -f /etc/systemd/system/kvm-netboot.service
 sudo rm -f /etc/systemd/system/kvm-boot-http.service
+for service in kvm-hub kvm-hub-net; do
+    sudo systemctl disable --now "$service" 2>/dev/null || true
+    sudo rm -f "/etc/systemd/system/$service.service"
+done
+sudo rm -f /etc/avahi/services/kvm-hub.service
 
 sudo systemctl daemon-reload
 

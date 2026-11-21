@@ -1,0 +1,23 @@
+[Unit]
+Description=Hub gateway: MCP for remote agents, hosted agent, Hub page API
+After=network-online.target kvm-web.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# hub-venv carries the anthropic SDK (with system site packages); install.sh creates it.
+ExecStart=/var/lib/kvm/hub-venv/bin/python3 /opt/pikvm/services/kvm-hub/hub.py serve --listen 127.0.0.1:8003
+WorkingDirectory=/opt/pikvm
+# root: reads /etc/kvm (BMC passwords, tokens, agent key) and runs ipmitool.
+User=root
+Environment=PYTHONUNBUFFERED=1
+Environment=KVM_WEB_URL=http://127.0.0.1:8000
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

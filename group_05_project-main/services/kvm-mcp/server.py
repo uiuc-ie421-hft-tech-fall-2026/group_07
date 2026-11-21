@@ -2,10 +2,11 @@
 """MCP server that gives an agent control of the BMCs on the hub's management switch.
 
 Speaks the Model Context Protocol over stdio (newline-delimited JSON-RPC 2.0)
-with no dependencies beyond Python 3.10 and ipmitool. Run it on the hub and
-point an MCP client at it, for example over SSH:
+with no dependencies beyond Python 3.10 and ipmitool. The hub's kvm-hub
+service serves the same tools over HTTPS at /mcp (services/kvm-hub); this
+stdio form is for SSH:
 
-    claude mcp add bmc -- ssh hub python3 /opt/pikvm/services/kvm-mcp/server.py
+    claude mcp add bmc -- ssh hub sudo python3 /opt/pikvm/services/kvm-mcp/server.py
 
 Or exercise it by hand:
 
@@ -18,6 +19,7 @@ Actions above `read` are appended to the audit log.
 
 import argparse
 import base64
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import detect  # noqa: E402
+import hub_network  # noqa: E402
 from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
 import sol  # noqa: E402
 import targets as target_config  # noqa: E402
@@ -81,11 +84,17 @@ TOOLS = [
          "Servers configured on this hub, their BMC addresses, access level and detected BMC type (if detected).",
          required=(), per_target=False),
     tool("discover_bmcs", "Find BMCs on the network",
-         "RMCP-ping every address in an IPv4 network (at most /22) and list the BMCs that answer. "
-         "With fingerprint=true also reads each one's web page to guess the vendor. Unauthenticated.",
-         {"network": {"type": "string", "description": "CIDR, e.g. 192.168.67.0/24"},
+         "RMCP-ping every address in an IPv4 network (at most /22) and list the BMCs that answer, with the "
+         "hub's DHCP leases for them. Without network, sweeps the hub's management network (or its LAN when "
+         "the hub has a single port). With fingerprint=true also reads each one's web page to guess the "
+         "vendor. Unauthenticated.",
+         {"network": {"type": "string", "description": "CIDR, e.g. 192.168.67.0/24 (default: management network)"},
           "fingerprint": {"type": "boolean", "default": False}},
-         required=("network",), per_target=False),
+         required=(), per_target=False),
+    tool("hub_network", "Hub network",
+         "The hub's own network: single-port or two-port mode, the uplink and management interfaces and "
+         "addresses, DHCP leases handed to BMCs on the management switch, and configuration warnings.",
+         required=(), per_target=False),
     tool("detect_bmc", "Detect BMC type",
          "Identify a server's BMC (vendor, generation, firmware, board, protocols) and the driver in use, "
          "with the evidence. Cached; refresh=true probes again.",
@@ -230,7 +239,8 @@ class Hub:
         self.sol_spawn = sol_spawn
         self.detections = {}
         self.drivers = {}
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.network_config_path = os.environ.get("KVM_HUB_NETWORK_CONF")
         hub = config.get("hub", {})
         self.audit_path = Path(hub.get("audit_log") or os.environ.get("KVM_BMC_AUDIT")
                                or "/var/log/kvm/bmc-mcp.jsonl")
@@ -244,12 +254,17 @@ class Hub:
         return self.targets[name]
 
     def detection(self, name, refresh=False):
-        if refresh or name not in self.detections:
-            self.detections[name] = detect.detect(self.target(name), runner=self.runner, probes=self.probes)
-            self.drivers.pop(name, None)
-        return self.detections[name]
+        with self.lock:
+            if refresh or name not in self.detections:
+                self.detections[name] = detect.detect(self.target(name), runner=self.runner, probes=self.probes)
+                self.drivers.pop(name, None)
+            return self.detections[name]
 
     def driver(self, name):
+        with self.lock:
+            return self._driver(name)
+
+    def _driver(self, name):
         if name not in self.drivers:
             target = self.target(name)
             found = self.detection(name) if target["driver"] == "auto" else self.detections.get(name)
@@ -272,15 +287,20 @@ class Hub:
 
     # Dispatch
 
-    def call(self, name, arguments):
-        """Run one tool. Returns (structured result, extra MCP content items)."""
+    def call(self, name, arguments, caller=None):
+        """Run one tool. Returns (structured result, extra MCP content items).
+
+        `caller` names who is asking ({"name": ..., "access": cap}); its access caps what the
+        target's own access level allows. Without one (stdio, --call) the target's level applies."""
         spec = TOOLS_BY_NAME.get(name)
         if spec is None:
             raise KeyError(name)
         args = validate(spec["inputSchema"], arguments or {})
-        level = spec["level"]
-        if name == "serial_console" and (args.get("keys") or args.get("text") or args.get("takeover")):
-            level = "control"
+        level = required_level(name, args)
+        caller = caller or {"name": "local", "access": "full"}
+        if target_config.ACCESS_LEVELS.index(caller["access"]) < target_config.ACCESS_LEVELS.index(level):
+            raise ToolError(f"{name} needs access={level} but {caller['name']!r} is limited to "
+                            f"access={caller['access']}", "denied")
         driver = None
         if spec["per_target"]:
             target = self.target(args["server"])
@@ -297,11 +317,12 @@ class Hub:
             result = handler(driver, **args) if spec["per_target"] else handler(**args)
         except (IpmiError, ToolError) as error:
             if audited:
-                self.audit({"tool": name, "arguments": args, "ok": False, "error": str(error)})
+                self.audit({"tool": name, "actor": caller["name"], "arguments": args, "ok": False,
+                            "error": str(error)})
             raise
         if audited:
             summary = result[0] if isinstance(result, tuple) else result
-            self.audit({"tool": name, "arguments": args, "ok": True,
+            self.audit({"tool": name, "actor": caller["name"], "arguments": args, "ok": True,
                         "result": {k: v for k, v in summary.items() if k in ("action", "power_before", "mode",
                                    "mode_before", "percent", "device", "kind", "response", "bmc_reply")}})
         return result if isinstance(result, tuple) else (result, [])
@@ -320,18 +341,39 @@ class Hub:
             servers.append(entry)
         return {"servers": servers, "config": self.config.get("source")}
 
-    def tool_discover_bmcs(self, network, fingerprint):
+    def network_status(self):
+        return hub_network.status(hub_network.load(self.network_config_path))
+
+    def tool_hub_network(self):
+        return self.network_status()
+
+    def tool_discover_bmcs(self, fingerprint, network=None):
+        status = self.network_status()
+        if not network:
+            management = status.get("management") or {}
+            network = management.get("network")
+            if not network:
+                raise ToolError("the hub has no management network yet (no address on the uplink or the "
+                                "management port); pass network explicitly", "unavailable")
+            if ipaddress.ip_network(network).prefixlen < 22 and management.get("ipv4"):
+                # A big shared LAN: sweep the /24 around the hub, where a small lab's BMCs usually are.
+                network = str(ipaddress.ip_interface(management["ipv4"][0].split("/")[0] + "/24").network)
         try:
             found = detect.sweep(network)
         except ValueError as error:
             raise ToolError(str(error)) from error
+        leases = {lease["ip"]: lease for lease in (status.get("management") or {}).get("leases", [])}
         configured = {target["host"]: name for name, target in self.targets.items()}
         for entry in found:
             entry["configured_as"] = configured.get(entry["host"])
+            lease = leases.pop(entry["host"], None)
+            if lease:
+                entry["mac"], entry["dhcp_hostname"] = lease["mac"], lease["hostname"]
             if fingerprint:
                 fp = detect.web_fingerprint(entry["host"])
                 entry["web"] = fp and {key: fp[key] for key in ("vendor", "firmware", "title", "base")}
-        return {"network": network, "found": found}
+        return {"network": network, "found": found,
+                "other_dhcp_clients": [leases[ip] for ip in sorted(leases)]}
 
     def tool_detect_bmc(self, driver, server, refresh):
         found = dict(self.detection(server, refresh))
@@ -469,6 +511,14 @@ class Hub:
 
 # --- MCP protocol --------------------------------------------------------------
 
+def required_level(name, args):
+    """The access level one call needs: the tool's, raised for serial input."""
+    level = TOOLS_BY_NAME[name]["level"]
+    if name == "serial_console" and (args.get("keys") or args.get("text") or args.get("takeover")):
+        level = "control"
+    return level
+
+
 def public_tool(spec):
     level = spec["level"]
     description = spec["description"]
@@ -479,9 +529,10 @@ def public_tool(spec):
 
 
 class McpServer:
-    def __init__(self, hub, output=sys.stdout):
+    def __init__(self, hub, output=sys.stdout, caller=None):
         self.hub = hub
         self.output = output
+        self.caller = caller  # {"name", "access"} for token-authenticated HTTP clients
         self.write_lock = threading.Lock()
 
     def send(self, message):
@@ -521,7 +572,9 @@ class McpServer:
         if method == "ping":
             return {}
         if method == "tools/list":
-            return {"tools": [public_tool(spec) for spec in TOOLS]}
+            cap = target_config.ACCESS_LEVELS.index((self.caller or {}).get("access", "full"))
+            return {"tools": [public_tool(spec) for spec in TOOLS
+                              if target_config.ACCESS_LEVELS.index(spec["level"]) <= cap]}
         if method == "tools/call":
             return self.call_tool(params.get("name"), params.get("arguments") or {})
         if method in ("resources/list", "prompts/list"):
@@ -532,7 +585,7 @@ class McpServer:
         if name not in TOOLS_BY_NAME:
             raise KeyError(name)
         try:
-            structured, extra = self.hub.call(name, arguments)
+            structured, extra = self.hub.call(name, arguments, caller=self.caller)
         except (IpmiError, ToolError) as error:
             payload = {"error": str(error), "kind": getattr(error, "kind", "failed")}
             if getattr(error, "detail", ""):

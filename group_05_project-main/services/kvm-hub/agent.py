@@ -1,0 +1,609 @@
+"""Agents hosted on the hub itself.
+
+The hub runs the agent loop next to the BMC tools, so the agent works even
+when no PC is connected. Its model is one of:
+
+anthropic  Claude through the Anthropic API with your own API key
+           (official `anthropic` Python SDK, installed by install.sh).
+openai     Any OpenAI-compatible chat endpoint you point it at, usually a
+           local model on the LAN: Ollama, llama.cpp server, vLLM, LM Studio.
+           Give its address (e.g. 192.168.1.50:11434) and, if it wants one,
+           a key.
+
+The agent calls the same tools as MCP clients, capped by ACCESS, and asks a
+person in the console before running tools that CONFIRM covers. An optional
+watch loop runs a read-only health check every WATCH_INTERVAL_MIN minutes and
+records an alert only when something needs a person.
+"""
+
+import json
+import os
+from pathlib import Path
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+import server as mcp  # services/kvm-mcp/server.py
+from ipmi import IpmiError
+
+AGENT_CONF = "/etc/kvm/agent.conf"
+STATE_DIR = "/var/lib/kvm/agent"
+PROVIDERS = ("off", "anthropic", "openai")
+ACCESS_LEVELS = ("read", "control", "full")
+CONFIRM_POLICIES = ("control", "destructive", "never")
+EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
+DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": ""}
+# Models that take the server-side refusal fallback ("default" routes by refusal category).
+FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+WATCH_PROMPT = (
+    "Routine check. Look at every configured server with server_overview (and anything else read-only you "
+    "need). If everything is healthy, reply with a first line of exactly OK followed by a one-line summary. "
+    "If anything needs a person - a critical or failed sensor, a failed fan, a server off that should be on, "
+    "new critical BMC events, an unreachable BMC - reply with a first line starting ALERT: that says what is "
+    "wrong and on which server, then what you would do next.")
+DEFAULTS = {"PROVIDER": "off", "MODEL": "", "API_KEY": "", "BASE_URL": "", "ACCESS": "read",
+            "CONFIRM": "control", "EFFORT": "medium", "MAX_STEPS": "16", "WATCH_INTERVAL_MIN": "0",
+            "WATCH_PROMPT": ""}
+
+SYSTEM_PROMPT = """\
+You are the management agent running on a server-management hub. The hub sits on the same switch as the
+servers and reaches each server's BMC (IPMI): sensors, event logs, power, boot device, fans, the serial
+console and, on some boards, a screenshot of the screen. People reach you through the hub's web console.
+
+How to work:
+- Start from list_servers and server_overview; read before you act.
+- Keep answers short and concrete: which server, which reading, what you did, what changed.
+- Before any action that changes a server (power, boot device, fans, BMC reset), say what you are about to do
+  and why in one sentence. The hub may pause and ask a person to approve it; if they decline, accept that
+  and suggest an alternative.
+- Prefer the gentlest action: soft power-off before hard off; standard fan mode over manual duty.
+- If a tool is refused for access reasons, say what access it needs instead of retrying.
+
+Notes on the tools:
+""" + mcp.INSTRUCTIONS
+
+
+class AgentError(Exception):
+    pass
+
+
+# --- configuration ---------------------------------------------------------------
+
+def parse_conf(text):
+    values = {}
+    for line in text.splitlines():
+        if line.strip().startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+def normalize_base_url(url):
+    """`192.168.1.50:11434` -> `http://192.168.1.50:11434/v1`; full URLs are kept."""
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if "://" not in url:
+        url = "http://" + url
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise AgentError("endpoint must look like 192.168.1.50:11434 or http://host:port/v1")
+    path = parts.path or "/v1"
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path.rstrip("/"), "", ""))
+
+
+class AgentConfig:
+    def __init__(self, path=None):
+        self.path = Path(path or os.environ.get("KVM_AGENT_CONF") or AGENT_CONF)
+
+    def load(self):
+        values = dict(DEFAULTS)
+        try:
+            values.update(parse_conf(self.path.read_text()))
+        except OSError:
+            pass
+        return values
+
+    def public(self, values=None):
+        values = values or self.load()
+        shown = {key: value for key, value in values.items() if key != "API_KEY"}
+        key = values.get("API_KEY", "")
+        shown["API_KEY_SET"] = bool(key)
+        shown["API_KEY_HINT"] = ("…" + key[-4:]) if len(key) > 8 else ""
+        shown["MODEL_EFFECTIVE"] = values.get("MODEL") or DEFAULT_MODELS.get(values.get("PROVIDER"), "")
+        return shown
+
+    def update(self, changes):
+        values = self.load()
+        for key, value in changes.items():
+            key = key.upper()
+            if key not in DEFAULTS:
+                raise AgentError(f"unknown setting {key}")
+            value = str(value).strip()
+            if "\n" in value or "\r" in value:
+                raise AgentError(f"{key} must be one line")
+            if key == "API_KEY" and value == "":
+                continue  # empty means "keep the saved key"; CLEAR_API_KEY removes it
+            values[key] = value
+        if changes.get("CLEAR_API_KEY") or changes.get("clear_api_key"):
+            values["API_KEY"] = ""
+        self.validate(values)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_suffix(".tmp")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write("# Hosted agent settings (kvm-hub). Edited from the console's Hub page.\n")
+            for key in DEFAULTS:
+                handle.write(f"{key}={values[key]}\n")
+        os.replace(temp, self.path)
+        return values
+
+    @staticmethod
+    def validate(values):
+        checks = {"PROVIDER": PROVIDERS, "ACCESS": ACCESS_LEVELS, "CONFIRM": CONFIRM_POLICIES, "EFFORT": EFFORTS}
+        for key, allowed in checks.items():
+            if values[key] not in allowed:
+                raise AgentError(f"{key} must be one of {', '.join(allowed)}")
+        for key, low, high in (("MAX_STEPS", 1, 64), ("WATCH_INTERVAL_MIN", 0, 1440)):
+            if not values[key].isdigit() or not low <= int(values[key]) <= high:
+                raise AgentError(f"{key} must be a whole number from {low} to {high}")
+        if values["PROVIDER"] == "openai":
+            normalize_base_url(values["BASE_URL"])
+            if not values["BASE_URL"]:
+                raise AgentError("a local endpoint needs BASE_URL, e.g. 192.168.1.50:11434")
+
+
+# --- providers -----------------------------------------------------------------------
+
+class Reply:
+    def __init__(self, history, text, calls, stop):
+        self.history = history      # provider-native assistant message(s) to append, unchanged
+        self.text = text
+        self.calls = calls          # [(id, name, input dict or None if unparsable)]
+        self.stop = stop
+
+
+def tool_specs(access):
+    """The tools the agent may see: everything its access level could ever run."""
+    cap = ACCESS_LEVELS.index(access)
+    return [spec for spec in mcp.TOOLS if ACCESS_LEVELS.index(spec["level"]) <= cap]
+
+
+class AnthropicProvider:
+    name = "anthropic"
+
+    def __init__(self, config, client=None):
+        self.model = config.get("MODEL") or DEFAULT_MODELS["anthropic"]
+        self.effort = config.get("EFFORT", "medium")
+        if client is None:
+            try:
+                import anthropic
+            except ImportError as error:
+                raise AgentError("the anthropic package is not installed on the hub; re-run install.sh "
+                                 "(it creates /var/lib/kvm/hub-venv) or pip install anthropic") from error
+            if not config.get("API_KEY"):
+                raise AgentError("no Anthropic API key saved; add one on the Hub page")
+            client = anthropic.Anthropic(api_key=config["API_KEY"], base_url=config.get("BASE_URL") or None)
+        self.client = client
+
+    def tools(self, specs):
+        return [{"name": spec["name"], "description": spec["description"], "input_schema": spec["inputSchema"],
+                 "eager_input_streaming": True} for spec in specs]
+
+    def complete(self, system, messages, tools):
+        params = {"model": self.model, "max_tokens": 64000, "system": system, "messages": messages,
+                  "tools": tools, "cache_control": {"type": "ephemeral"}}
+        if self.effort != "off":
+            params["output_config"] = {"effort": self.effort}
+        if self.model in FALLBACK_MODELS:
+            params["betas"] = [FALLBACK_BETA]
+            params["fallbacks"] = "default"
+        with self.client.beta.messages.stream(**params) as stream:
+            message = stream.get_final_message()
+        text = "\n".join(block.text for block in message.content if block.type == "text").strip()
+        calls = [(block.id, block.name, block.input if isinstance(block.input, dict) else None)
+                 for block in message.content if block.type == "tool_use"]
+        if message.stop_reason == "refusal":
+            details = getattr(message, "stop_details", None)
+            text = (text + "\n" if text else "") + "(The model declined this request" + \
+                (f": {details.category}" if details is not None and getattr(details, "category", None) else "") + ")"
+        return Reply([{"role": "assistant", "content": message.content}], text, calls, message.stop_reason)
+
+    def user(self, text):
+        return {"role": "user", "content": text}
+
+    def tool_results(self, results):
+        blocks = []
+        for result in results:
+            content = [{"type": "text", "text": result["text"]}]
+            for image in result.get("images", []):
+                content.append({"type": "image", "source": {"type": "base64", "media_type": image["mimeType"],
+                                                            "data": image["data"]}})
+            blocks.append({"type": "tool_result", "tool_use_id": result["id"], "content": content,
+                           "is_error": result["error"]})
+        return [{"role": "user", "content": blocks}]
+
+    def list_models(self):
+        return [model.id for model in self.client.models.list()]
+
+
+class OpenAICompatProvider:
+    """Chat completions with function calling, as served by Ollama, llama.cpp, vLLM and LM Studio."""
+    name = "openai"
+
+    def __init__(self, config, opener=None):
+        self.base = normalize_base_url(config.get("BASE_URL"))
+        self.key = config.get("API_KEY", "")
+        self.model = config.get("MODEL") or ""
+        self.opener = opener or urllib.request.urlopen
+
+    def _request(self, path, body=None, timeout=600):
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self.key:
+            headers["Authorization"] = f"Bearer {self.key}"
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.base + path, data=data, headers=headers,
+                                         method="POST" if data else "GET")
+        try:
+            with self.opener(request, timeout=timeout) as response:
+                return json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            detail = error.read()[:300].decode(errors="replace")
+            raise AgentError(f"{self.base}{path} answered HTTP {error.code}: {detail}") from error
+        except (urllib.error.URLError, OSError) as error:
+            raise AgentError(f"cannot reach {self.base}: {getattr(error, 'reason', error)}") from error
+        except ValueError as error:
+            raise AgentError(f"{self.base}{path} did not return JSON") from error
+
+    def list_models(self):
+        return [entry.get("id") for entry in self._request("/models", timeout=15).get("data", [])]
+
+    def tools(self, specs):
+        return [{"type": "function", "function": {"name": spec["name"], "description": spec["description"],
+                                                  "parameters": spec["inputSchema"]}} for spec in specs]
+
+    def complete(self, system, messages, tools):
+        if not self.model:
+            models = self.list_models()
+            if not models:
+                raise AgentError(f"{self.base} lists no models; set MODEL on the Hub page")
+            self.model = models[0]
+        body = {"model": self.model, "messages": [{"role": "system", "content": system}, *messages],
+                "tools": tools, "tool_choice": "auto", "stream": False}
+        data = self._request("/chat/completions", body)
+        try:
+            choice = data["choices"][0]
+            message = choice["message"]
+        except (KeyError, IndexError, TypeError) as error:
+            raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}") from error
+        calls = []
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            arguments = function.get("arguments") or "{}"
+            try:
+                parsed = arguments if isinstance(arguments, dict) else json.loads(arguments)
+            except ValueError:
+                parsed = None
+            calls.append((call.get("id") or f"call_{uuid.uuid4().hex[:8]}", function.get("name"), parsed))
+        history = {"role": "assistant", "content": message.get("content") or ""}
+        if message.get("tool_calls"):
+            history["tool_calls"] = [dict(call, id=call_id) for call, (call_id, _, _) in
+                                     zip(message["tool_calls"], calls)]
+        return Reply([history], (message.get("content") or "").strip(), calls, choice.get("finish_reason"))
+
+    def user(self, text):
+        return {"role": "user", "content": text}
+
+    def tool_results(self, results):
+        messages = []
+        for result in results:
+            text = result["text"]
+            if result.get("images"):
+                text += f"\n({len(result['images'])} image(s) captured; this model endpoint cannot view images)"
+            messages.append({"role": "tool", "tool_call_id": result["id"], "content": text})
+        return messages
+
+
+def make_provider(config, anthropic_client=None, opener=None):
+    provider = config.get("PROVIDER", "off")
+    if provider == "anthropic":
+        return AnthropicProvider(config, client=anthropic_client)
+    if provider == "openai":
+        return OpenAICompatProvider(config, opener=opener)
+    raise AgentError("the hosted agent is off; pick a model provider on the Hub page")
+
+
+def sdk_available():
+    try:
+        import anthropic  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+# --- conversations --------------------------------------------------------------------
+
+class Conversation:
+    def __init__(self, kind, provider, model, access):
+        self.id = uuid.uuid4().hex[:12]
+        self.kind = kind
+        self.provider_name = provider
+        self.model = model
+        self.access = access
+        self.messages = []
+        self.events = []
+        self.pending = None       # {"calls": [...], "results": [...], "decisions": {id: bool}}
+        self.awaiting = None      # the call waiting for a person
+        self.busy = False
+        self.created = self.updated = time.time()
+        self.lock = threading.Lock()
+        self.result_text = ""
+
+    def event(self, kind, **fields):
+        self.events.append({"type": kind, "time": time.time(), **fields})
+        self.updated = time.time()
+
+    def public(self):
+        title = next((e["text"] for e in self.events if e["type"] == "user"), "")[:80]
+        return {"id": self.id, "kind": self.kind, "provider": self.provider_name, "model": self.model,
+                "access": self.access, "title": title, "busy": self.busy, "awaiting": self.awaiting,
+                "events": self.events, "created": self.created, "updated": self.updated}
+
+
+def summarize(structured, limit=300):
+    text = json.dumps(structured, default=str)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+class AgentHost:
+    MAX_CONVERSATIONS = 40
+
+    def __init__(self, hub, config=None, state_dir=None, provider_factory=None):
+        self.hub = hub
+        self.config = config or AgentConfig()
+        self.state_dir = Path(state_dir or os.environ.get("KVM_AGENT_STATE") or STATE_DIR)
+        self.provider_factory = provider_factory or make_provider
+        self.conversations = {}
+        self.lock = threading.Lock()
+        self.watch_state = {"last_run": None, "last_result": None, "next_run": None}
+        self._stop = threading.Event()
+
+    # Public API (called from HTTP handlers) ---------------------------------------
+
+    def list(self):
+        with self.lock:
+            items = sorted(self.conversations.values(), key=lambda c: c.updated, reverse=True)
+        return [{key: value for key, value in c.public().items() if key != "events"} for c in items]
+
+    def get(self, conversation_id):
+        conversation = self.conversations.get(conversation_id)
+        if conversation is None:
+            raise AgentError("no such conversation (the hub may have restarted)")
+        return conversation
+
+    def chat(self, text, conversation_id=None, user="console", wait=False, kind="chat"):
+        text = (text or "").strip()
+        if not text:
+            raise AgentError("say something")
+        values = self.config.load()
+        if conversation_id:
+            conversation = self.get(conversation_id)
+        else:
+            provider = self.provider_factory(values)
+            conversation = Conversation(kind, provider.name, getattr(provider, "model", ""), values["ACCESS"])
+            conversation.provider = provider
+            self._remember(conversation)
+        with conversation.lock:
+            if conversation.busy:
+                raise AgentError("the agent is still working on this conversation")
+            if conversation.awaiting:
+                raise AgentError("approve or decline the pending action first")
+            conversation.busy = True
+            conversation.event("user", text=text, user=user)
+            conversation.messages.append(conversation.provider.user(text))
+        return self._start(conversation, values, wait)
+
+    def decide(self, conversation_id, approve, user="console", wait=False):
+        conversation = self.get(conversation_id)
+        values = self.config.load()
+        with conversation.lock:
+            if not conversation.awaiting:
+                raise AgentError("nothing is waiting for approval")
+            call_id = conversation.awaiting["id"]
+            conversation.pending["decisions"][call_id] = (bool(approve), user)
+            conversation.event("approved" if approve else "declined", name=conversation.awaiting["name"],
+                               user=user)
+            self.hub.audit({"tool": "agent_approval", "actor": user, "ok": True,
+                            "arguments": {"call": conversation.awaiting["name"], "approve": bool(approve),
+                                          "conversation": conversation.id}})
+            conversation.awaiting = None
+            conversation.busy = True
+        return self._start(conversation, values, wait)
+
+    def test(self):
+        values = self.config.load()
+        provider = self.provider_factory(values)
+        models = provider.list_models()
+        return {"ok": True, "provider": provider.name, "models": models[:50],
+                "model": getattr(provider, "model", "") or (models[0] if models else "")}
+
+    def alerts(self, last=20):
+        try:
+            lines = (self.state_dir / "alerts.jsonl").read_text().splitlines()[-last:]
+        except OSError:
+            return []
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return list(reversed(out))
+
+    # The loop ---------------------------------------------------------------------
+
+    def _remember(self, conversation):
+        with self.lock:
+            self.conversations[conversation.id] = conversation
+            if len(self.conversations) > self.MAX_CONVERSATIONS:
+                oldest = min(self.conversations.values(), key=lambda c: c.updated)
+                self.conversations.pop(oldest.id, None)
+
+    def _start(self, conversation, values, wait):
+        if wait:
+            self._run(conversation, values)
+        else:
+            threading.Thread(target=self._run, args=(conversation, values), daemon=True).start()
+        return conversation.public()
+
+    def _run(self, conversation, values):
+        provider = conversation.provider
+        tools = provider.tools(tool_specs(conversation.access))
+        steps = int(values["MAX_STEPS"])
+        try:
+            while True:
+                if conversation.pending and not self._process_calls(conversation, values):
+                    return  # waiting for a person
+                if steps <= 0:
+                    conversation.event("error", text=f"stopped after {values['MAX_STEPS']} model turns (MAX_STEPS)")
+                    return
+                steps -= 1
+                reply = provider.complete(SYSTEM_PROMPT, conversation.messages, tools)
+                conversation.model = getattr(provider, "model", "") or conversation.model
+                conversation.messages.extend(reply.history)
+                if reply.text:
+                    conversation.event("assistant", text=reply.text)
+                    conversation.result_text = reply.text
+                if reply.stop == "refusal" or not reply.calls:
+                    return
+                truncated = reply.stop in ("max_tokens", "length")
+                conversation.pending = {"calls": [{"id": call_id, "name": name, "arguments": args,
+                                                   "truncated": truncated} for call_id, name, args in reply.calls],
+                                        "results": [], "decisions": {}}
+        except Exception as error:  # provider failures must reach the person, not kill the thread
+            message = getattr(error, "message", None) or str(error) or type(error).__name__
+            conversation.event("error", text=message)
+        finally:
+            conversation.busy = False
+
+    def _gate(self, call, values):
+        """run, ask, or a refusal message."""
+        name, args = call["name"], call["arguments"]
+        if name not in mcp.TOOLS_BY_NAME:
+            return f"unknown tool {name!r}"
+        if call["truncated"] or args is None:
+            return "the tool input was cut off or was not valid JSON; call the tool again with complete input"
+        try:
+            level = mcp.required_level(name, args)
+        except Exception:
+            level = mcp.TOOLS_BY_NAME[name]["level"]
+        if ACCESS_LEVELS.index(level) > ACCESS_LEVELS.index(values["ACCESS"]):
+            return (f"{name} needs access={level}; the hosted agent is limited to access={values['ACCESS']} "
+                    "(an admin can raise it on the Hub page)")
+        policy = values["CONFIRM"]
+        destructive = mcp.TOOLS_BY_NAME[name]["annotations"]["destructiveHint"]
+        if policy == "control" and level != "read" or policy == "destructive" and destructive:
+            return "ask"
+        return "run"
+
+    def _process_calls(self, conversation, values):
+        pending = conversation.pending
+        while len(pending["results"]) < len(pending["calls"]):
+            call = pending["calls"][len(pending["results"])]
+            decision = self._gate(call, values)
+            approver = None
+            if decision == "ask":
+                if call["id"] not in pending["decisions"]:
+                    level = mcp.required_level(call["name"], call["arguments"])
+                    conversation.awaiting = {"id": call["id"], "name": call["name"],
+                                             "arguments": call["arguments"], "level": level,
+                                             "title": mcp.TOOLS_BY_NAME[call["name"]]["title"]}
+                    conversation.event("approval", **conversation.awaiting)
+                    return False
+                approved, approver = pending["decisions"][call["id"]]
+                decision = "run" if approved else f"a person ({approver}) declined this action"
+            pending["results"].append(self._execute(conversation, call, values, decision, approver))
+        conversation.messages.extend(conversation.provider.tool_results(pending["results"]))
+        conversation.pending = None
+        return True
+
+    def _execute(self, conversation, call, values, decision, approver):
+        if decision != "run":
+            conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=False, summary=decision)
+            return {"id": call["id"], "text": json.dumps({"error": decision}), "error": True}
+        actor = "hosted-agent" + (f" (approved by {approver})" if approver else "")
+        try:
+            structured, extra = self.hub.call(call["name"], call["arguments"],
+                                              caller={"name": actor, "access": values["ACCESS"]})
+        except (IpmiError, mcp.ToolError) as error:
+            payload = {"error": str(error), "kind": getattr(error, "kind", "failed")}
+            conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=False,
+                               summary=str(error))
+            return {"id": call["id"], "text": json.dumps(payload), "error": True}
+        except Exception as error:
+            conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=False, summary=str(error))
+            return {"id": call["id"], "text": json.dumps({"error": str(error)}), "error": True}
+        images = [item for item in extra if item.get("type") == "image"]
+        text = json.dumps(structured, default=str)
+        if len(text) > 60000:
+            text = text[:60000] + " …(truncated)"
+        conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=True,
+                           summary=summarize(structured), images=[
+                               f"data:{image['mimeType']};base64,{image['data']}" for image in images][:1])
+        return {"id": call["id"], "text": text, "error": False, "images": images}
+
+    # Watch loop ---------------------------------------------------------------------
+
+    def watch_once(self):
+        values = self.config.load()
+        if values["PROVIDER"] == "off":
+            return None
+        watch_values = dict(values, ACCESS="read", CONFIRM="never")
+        provider = self.provider_factory(values)
+        conversation = Conversation("watch", provider.name, getattr(provider, "model", ""), "read")
+        conversation.provider = provider
+        self._remember(conversation)
+        conversation.busy = True
+        prompt = values["WATCH_PROMPT"] or WATCH_PROMPT
+        conversation.event("user", text=prompt, user="watch")
+        conversation.messages.append(provider.user(prompt))
+        self._run(conversation, watch_values)
+        text = conversation.result_text.strip()
+        errors = [e["text"] for e in conversation.events if e["type"] == "error"]
+        status = "alert" if text.upper().startswith("ALERT") else "ok" if text.upper().startswith("OK") else \
+            "error" if errors else "unclear"
+        record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "status": status,
+                  "text": text or (errors[-1] if errors else ""), "conversation": conversation.id}
+        self.watch_state.update(last_run=record["time"], last_result=record)
+        if status in ("alert", "error"):
+            try:
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                with (self.state_dir / "alerts.jsonl").open("a") as handle:
+                    handle.write(json.dumps(record) + "\n")
+            except OSError:
+                pass
+        return record
+
+    def watch_forever(self):
+        while not self._stop.is_set():
+            minutes = int(self.config.load().get("WATCH_INTERVAL_MIN") or 0)
+            if minutes <= 0:
+                self.watch_state["next_run"] = None
+                self._stop.wait(60)
+                continue
+            self.watch_state["next_run"] = time.time() + minutes * 60
+            if self._stop.wait(minutes * 60):
+                return
+            try:
+                self.watch_once()
+            except Exception as error:
+                self.watch_state["last_result"] = {"status": "error", "text": str(error),
+                                                   "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+
+    def stop(self):
+        self._stop.set()

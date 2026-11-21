@@ -1,6 +1,8 @@
 [Unit]
 Description=USB Gadget
 After=network.target
+# Only boards with a USB device controller (Pi 4 OTG) can be a USB gadget; other hubs skip it.
+ConditionPathExistsGlob=/sys/class/udc/*
 
 [Service]
 Type=oneshot

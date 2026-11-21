@@ -3,7 +3,8 @@ set -euo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-# Set KVM_HOST to a DNS name (or Pi IP) reachable by your browser.
+# KVM_HOST is the hub's primary name. The certificate also covers <hostname>.local,
+# the hub's own IP addresses and a Tailscale name, so other PCs can use any of them.
 KVM_HOST="${KVM_HOST:-kvm.lab}"
 if [[ ! "$KVM_HOST" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]]; then
     echo "KVM_HOST must be a hostname or IPv4 address, without a scheme or port." >&2
@@ -12,7 +13,7 @@ fi
 
 echo "Installing build, password hashing, and HTTPS dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 ipmitool
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv ipmitool avahi-daemon
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
@@ -61,13 +62,22 @@ if [[ "$ROTATE_AUTH" == 1 ]]; then
 fi
 sudo chmod 600 /etc/kvm/auth.conf
 
-# Validate the intended proxy config before replacing the active one.
+# Hub network roles (one port, or uplink + private BMC switch) and the primary name.
+if ! sudo test -f /etc/kvm/hub-network.conf; then
+    sudo install -m 0644 config/hub-network.conf.example /etc/kvm/hub-network.conf
+fi
+printf 'KVM_HOST=%s\n' "$KVM_HOST" | sudo tee /etc/kvm/hub.env >/dev/null
+
+# Validate the intended proxy config before replacing the active one. The site
+# lists every name and address the hub answers to (scripts/hub_refresh.sh redoes this).
 CADDY_TMP="$(mktemp)"
-sed "s/^kvm.lab {/$KVM_HOST {/" config/Caddyfile > "$CADDY_TMP"
+SITES="$(python3 services/kvm-mcp/hub_network.py --config /etc/kvm/hub-network.conf sites --host "$KVM_HOST" 2>/dev/null || true)"
+SITES="${SITES:-$KVM_HOST}"
+sed "s/^kvm.lab {/$SITES {/" config/Caddyfile > "$CADDY_TMP"
 sudo caddy validate --config "$CADDY_TMP" --adapter caddyfile
 
 echo "Stopping services for update..."
-sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot kvm-boot-http 2>/dev/null || true
+sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot kvm-boot-http kvm-hub 2>/dev/null || true
 echo "Building project..."
 make clean
 make
@@ -84,11 +94,25 @@ sudo chmod 0600 /etc/pikvm/netboot.conf
 sudo install -d -m 0755 /var/lib/kvm/images /var/lib/kvm/http/boot /var/lib/kvm/tftp
 sudo chmod 0755 scripts/netboot_setup.sh scripts/netboot_control.py
 
+echo "Preparing the hub gateway (Python environment with the Anthropic SDK)..."
+if [[ ! -x /var/lib/kvm/hub-venv/bin/python3 ]]; then
+    sudo python3 -m venv --system-site-packages /var/lib/kvm/hub-venv
+fi
+# The hosted agent's Claude provider needs the SDK; local-model endpoints and MCP work without it.
+if ! sudo /var/lib/kvm/hub-venv/bin/pip install --quiet --upgrade anthropic; then
+    echo "Warning: could not install the anthropic package (offline?). Claude as the hub agent's model" >&2
+    echo "         stays unavailable until: sudo /var/lib/kvm/hub-venv/bin/pip install anthropic" >&2
+fi
+sudo install -d -m 0700 /var/lib/kvm/agent
+
 echo "Installing HTTPS proxy and systemd services..."
 sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
 sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
     system/kvm-web.service system/kvm-nbd.service system/kvm-netboot.service \
-    system/kvm-boot-http.service system/kvm-bmc.service /etc/systemd/system/
+    system/kvm-boot-http.service system/kvm-bmc.service system/kvm-hub.service \
+    system/kvm-hub-net.service /etc/systemd/system/
+# Advertise the hub as <hostname>.local with an HTTPS service record.
+sudo install -D -m 644 system/avahi/kvm-hub.service /etc/avahi/services/kvm-hub.service
 sudo systemctl daemon-reload
 for service in kvm-stream kvm-usb kvm-web kvm-nbd; do
     sudo systemctl enable "$service"
@@ -106,13 +130,18 @@ if sudo grep -Eq '^ENABLED=1$' /etc/kvm/bmc.conf; then
 else
     sudo systemctl disable --now kvm-bmc 2>/dev/null || true
 fi
+for service in kvm-hub-net kvm-hub avahi-daemon; do
+    sudo systemctl enable "$service"
+    sudo systemctl restart "$service" || echo "Warning: $service did not start; see journalctl -u $service" >&2
+done
 sudo systemctl enable caddy
 sudo systemctl restart caddy
 
 echo "------------------------------------------------"
 echo "Installation complete!"
-echo " Access at https://$KVM_HOST/login.html"
-echo " Sign in as admin using the password you configured."
-echo " Resolve $KVM_HOST to this Pi and trust Caddy's local CA on your client."
-echo " See docs/AUTH.md for certificate setup and local development."
+echo " The hub answers on: $SITES"
+echo " Open https://$(hostname).local/ from any PC on this network and sign in as admin."
+echo " The Hub page (top bar) gives each PC a one-paste setup: trust the certificate,"
+echo " connect an AI agent with a token, or run an agent on the hub itself."
+echo " Hub certificate: https://$(hostname).local/ca.crt (docs/HUB-NETWORK.md, docs/AUTH.md)"
 echo "------------------------------------------------"

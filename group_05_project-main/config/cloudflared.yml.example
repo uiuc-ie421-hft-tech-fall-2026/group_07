@@ -1,0 +1,18 @@
+# Optional: reach the hub from anywhere through a Cloudflare Tunnel, no port forwarding.
+#   cloudflared tunnel login && cloudflared tunnel create hub
+#   cloudflared tunnel route dns hub hub.example.com
+#   sudo install -D -m 0600 config/cloudflared.yml.example /etc/cloudflared/config.yml   # then edit
+#   sudo cloudflared service install
+# Put Cloudflare Access in front of hub.example.com for people, with a bypass (or a
+# service token) for the /mcp path so agents can send their hub bearer token.
+tunnel: <TUNNEL-ID>
+credentials-file: /etc/cloudflared/<TUNNEL-ID>.json
+ingress:
+  - hostname: hub.example.com
+    service: https://localhost:443
+    originRequest:
+      # Caddy's site is named after KVM_HOST and uses its own local CA.
+      originServerName: kvm.lab
+      httpHostHeader: kvm.lab
+      noTLSVerify: true
+  - service: http_status:404

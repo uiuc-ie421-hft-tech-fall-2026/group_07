@@ -1,0 +1,469 @@
+#!/usr/bin/env python3
+"""kvm-hub: the hub's front door for agents and other PCs.
+
+Runs behind Caddy on 127.0.0.1:8003 and serves:
+
+/mcp            MCP over HTTP (streamable HTTP, JSON responses) for agents on other
+                machines, authenticated with hub-issued bearer tokens.
+/ca.crt         the hub's HTTPS root certificate, so a new PC can trust the hub.
+/hub/api/...    the console's Hub page: connection details and setup commands,
+                tokens, network status, and the hosted agent (settings, chat,
+                approvals, alerts). Uses the console's own sign-in.
+
+    hub.py serve [--listen 127.0.0.1:8003]
+    hub.py token add NAME [--access read|control|full] [--host HOST]
+    hub.py token list | token rm NAME
+    hub.py connect [--host HOST]           print how to connect a PC
+"""
+
+import argparse
+import base64
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+MCP_DIR = HERE.parent / "kvm-mcp"
+for path in (str(HERE), str(MCP_DIR)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import agent as hosted  # noqa: E402
+import hub_network  # noqa: E402
+import server as mcp  # noqa: E402
+import targets as target_config  # noqa: E402
+from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
+
+DEFAULT_LISTEN = "127.0.0.1:8003"
+CADDY_CA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+HUB_ENV = "/etc/kvm/hub.env"
+MAX_BODY = 1 << 20
+ROLE_RANK = {"viewer": 0, "operator": 1, "admin": 2}
+
+
+# --- connection details ---------------------------------------------------------------
+
+def hub_host():
+    """The primary name from install time (KVM_HOST in /etc/kvm/hub.env)."""
+    host = os.environ.get("KVM_HOST")
+    if not host:
+        try:
+            host = hub_network.parse_conf(Path(os.environ.get("KVM_HUB_ENV", HUB_ENV)).read_text()).get("KVM_HOST")
+        except OSError:
+            host = None
+    return host or "kvm.lab"
+
+
+def ca_info(path):
+    try:
+        pem = Path(path).read_text()
+    except OSError:
+        return {"available": False}
+    body = "".join(line for line in pem.splitlines() if line and not line.startswith("-----"))
+    try:
+        der = base64.b64decode(body)
+    except ValueError:
+        return {"available": False}
+    digest = hashlib.sha256(der).hexdigest().upper()
+    return {"available": True, "path": "/ca.crt",
+            "sha256": ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))}
+
+
+def snippets(host, token="<TOKEN>", name="hub"):
+    """Copy-paste setup for a PC: trust the hub's certificate and add it as an MCP server."""
+    url = f"https://{host}/mcp"
+    auth = f"Authorization: Bearer {token}"
+    add = f'claude mcp add --transport http --scope user {name} {url} --header "{auth}"'
+    return {
+        "mcp_url": url,
+        "console_url": f"https://{host}/",
+        "windows": "\n".join([
+            f'curl.exe -fsSk -o "$HOME\\hub-ca.crt" https://{host}/ca.crt',
+            'Import-Certificate -FilePath "$HOME\\hub-ca.crt" -CertStoreLocation Cert:\\CurrentUser\\Root',
+            '[Environment]::SetEnvironmentVariable("NODE_EXTRA_CA_CERTS", "$HOME\\hub-ca.crt", "User")',
+            '$env:NODE_EXTRA_CA_CERTS = "$HOME\\hub-ca.crt"',
+            add]),
+        "macos": "\n".join([
+            f"curl -fsSko ~/hub-ca.crt https://{host}/ca.crt",
+            "security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db ~/hub-ca.crt",
+            "echo 'export NODE_EXTRA_CA_CERTS=\"$HOME/hub-ca.crt\"' >> ~/.zshrc",
+            'export NODE_EXTRA_CA_CERTS="$HOME/hub-ca.crt"',
+            add]),
+        "linux": "\n".join([
+            f"curl -fsSko ~/hub-ca.crt https://{host}/ca.crt",
+            "sudo cp ~/hub-ca.crt /usr/local/share/ca-certificates/kvm-hub.crt && sudo update-ca-certificates",
+            "echo 'export NODE_EXTRA_CA_CERTS=\"$HOME/hub-ca.crt\"' >> ~/.bashrc",
+            'export NODE_EXTRA_CA_CERTS="$HOME/hub-ca.crt"',
+            add]),
+        "mcp_json": json.dumps({"mcpServers": {name: {"type": "http", "url": url,
+                                                      "headers": {"Authorization": f"Bearer {token}"}}}}, indent=2),
+        "curl_test": (f"curl -s {url} -H \"{auth}\" -H 'Content-Type: application/json' "
+                      "-H 'Accept: application/json, text/event-stream' "
+                      "-d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}'"),
+    }
+
+
+# --- the service ---------------------------------------------------------------------------
+
+class HubService:
+    def __init__(self, hub, tokens, agents, auth_url=None, ca_path=None, network_conf=None):
+        self.hub = hub
+        self.tokens = tokens
+        self.agents = agents
+        self.auth_url = (auth_url or os.environ.get("KVM_WEB_URL") or "http://127.0.0.1:8000").rstrip("/")
+        self.ca_path = ca_path or os.environ.get("KVM_CADDY_CA") or CADDY_CA
+        self.network_conf = network_conf
+        self.session_cache = {}
+        self.cache_lock = threading.Lock()
+
+    def console_user(self, cookie):
+        """Ask kvm-web who owns this session cookie; cached briefly."""
+        if not cookie:
+            return None
+        key = hashlib.sha256(cookie.encode()).hexdigest()
+        now = time.monotonic()
+        with self.cache_lock:
+            hit = self.session_cache.get(key)
+            if hit and hit[0] > now:
+                return hit[1]
+        request = urllib.request.Request(self.auth_url + "/api/auth/me", headers={"Cookie": cookie})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                user = json.loads(response.read())
+        except (urllib.error.URLError, OSError, ValueError):
+            user = None
+        if user and user.get("role") not in ROLE_RANK:
+            user = None
+        with self.cache_lock:
+            self.session_cache[key] = (now + 15, user)
+            if len(self.session_cache) > 256:
+                self.session_cache.clear()
+        return user
+
+    def connect_info(self):
+        config = hub_network.load(self.network_conf)
+        report = hub_network.status(config)
+        hosts = hub_network.sites(hub_host(), config, report)
+        return {"hosts": hosts, "primary": hosts[0] if hosts else hub_host(), "ca": ca_info(self.ca_path),
+                "tools": {"tailscale": bool(shutil.which("tailscale")), "cloudflared": bool(shutil.which("cloudflared"))},
+                "snippets": snippets(hosts[0] if hosts else hub_host())}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "kvm-hub"
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def service(self):
+        return self.server.service
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("KVM_HUB_ACCESS_LOG") == "1":
+            sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
+
+    # helpers
+
+    def send_json(self, status, payload, headers=None):
+        body = json.dumps(payload, default=str).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_empty(self, status, headers=None):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+
+    def read_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            raise ValueError("request body too large")
+        return self.rfile.read(length) if length else b""
+
+    def read_json(self):
+        raw = self.read_body()
+        if not raw:
+            return {}
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        return data
+
+    def path_only(self):
+        return urllib.parse.urlsplit(self.path).path
+
+    # routing
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
+
+    def route(self, method):
+        path = self.path_only()
+        try:
+            if path == "/mcp":
+                return self.mcp(method)
+            if path == "/ca.crt" and method == "GET":
+                return self.ca()
+            if path == "/hub/health":
+                return self.send_json(200, {"ok": True})
+            if path.startswith("/hub/api/"):
+                return self.console_api(method, path[len("/hub/api/"):])
+            self.send_json(404, {"error": "not found"})
+        except Exception as error:  # keep the service up; report the failure
+            import traceback
+            traceback.print_exc()
+            try:
+                self.send_json(500, {"error": str(error)})
+            except OSError:
+                pass
+
+    # /ca.crt
+
+    def ca(self):
+        try:
+            data = Path(self.service.ca_path).read_bytes()
+        except OSError:
+            return self.send_json(404, {"error": "the hub has no local certificate authority yet (is Caddy running "
+                                                 "with tls internal?)"})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-x509-ca-cert")
+        self.send_header("Content-Disposition", 'attachment; filename="hub-ca.crt"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    # /mcp
+
+    def mcp(self, method):
+        if method != "POST":
+            # No server-initiated stream and no sessions: everything is request/response.
+            return self.send_empty(405, {"Allow": "POST"})
+        origin = self.headers.get("Origin")
+        if origin:
+            origin_host = urllib.parse.urlsplit(origin).hostname
+            host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").rsplit(":", 1)[0]
+            if origin_host != host.strip("[]"):
+                return self.send_json(403, {"error": "cross-origin request refused"})
+        header = self.headers.get("Authorization", "")
+        token = header[7:].strip() if header[:7].lower() == "bearer " else ""
+        caller = self.service.tokens.verify(token)
+        if caller is None:
+            return self.send_json(401, {"error": "missing or unknown bearer token; create one on the console's "
+                                                 "Hub page or with: hub.py token add NAME"},
+                                  {"WWW-Authenticate": 'Bearer realm="kvm-hub"'})
+        version = self.headers.get("MCP-Protocol-Version")
+        if version and version not in mcp.PROTOCOL_VERSIONS:
+            return self.send_json(400, {"error": f"unsupported MCP-Protocol-Version {version}"})
+        try:
+            message = json.loads(self.read_body() or b"null")
+        except ValueError:
+            return self.send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+        server = mcp.McpServer(self.service.hub, output=None,
+                               caller={"name": "token:" + caller["name"], "access": caller["access"]})
+        batch = message if isinstance(message, list) else [message]
+        responses = [response for response in (server.handle(item) for item in batch) if response is not None]
+        if not responses:
+            return self.send_empty(202)
+        self.send_json(200, responses if isinstance(message, list) else responses[0])
+
+    # /hub/api
+
+    def console_api(self, method, path):
+        user = self.service.console_user(self.headers.get("Cookie", ""))
+        if user is None:
+            return self.send_json(401, {"error": "sign in to the console first"})
+        rank = ROLE_RANK[user["role"]]
+        name = user.get("user", "console")
+        service = self.service
+
+        def need(role):
+            if rank < ROLE_RANK[role]:
+                self.send_json(403, {"error": f"{role} role required"})
+                return False
+            return True
+
+        try:
+            if path == "connect" and method == "GET":
+                return self.send_json(200, service.connect_info())
+            if path == "network" and method == "GET":
+                return self.send_json(200, service.hub.network_status())
+            if path == "servers" and method == "GET":
+                return self.send_json(200, service.hub.tool_list_servers())
+            if path == "tokens":
+                if not need("admin"):
+                    return
+                if method == "GET":
+                    return self.send_json(200, {"tokens": service.tokens.list()})
+                if method == "POST":
+                    body = self.read_json()
+                    token = service.tokens.add(body.get("name", ""), body.get("access", "control"))
+                    host = body.get("host") or service.connect_info()["primary"]
+                    service.hub.audit({"tool": "hub_token_add", "actor": name, "ok": True,
+                                       "arguments": {"name": body.get("name"), "access": body.get("access", "control")}})
+                    return self.send_json(201, {"token": token, "name": body.get("name"),
+                                                "snippets": snippets(host, token)})
+            match = re.fullmatch(r"tokens/([A-Za-z0-9_.-]+)", path)
+            if match and method == "DELETE":
+                if not need("admin"):
+                    return
+                removed = service.tokens.remove(match.group(1))
+                service.hub.audit({"tool": "hub_token_remove", "actor": name, "ok": removed,
+                                   "arguments": {"name": match.group(1)}})
+                return self.send_json(200 if removed else 404, {"removed": removed})
+            if path == "agent" and method == "GET":
+                return self.send_json(200, {"config": service.agents.config.public(),
+                                            "providers": hosted.PROVIDERS, "access_levels": ACCESS_LEVELS,
+                                            "confirm_policies": hosted.CONFIRM_POLICIES, "efforts": hosted.EFFORTS,
+                                            "sdk_available": hosted.sdk_available(),
+                                            "conversations": service.agents.list(),
+                                            "watch": service.agents.watch_state,
+                                            "alerts": service.agents.alerts(), "role": user["role"]})
+            if path == "agent" and method == "PUT":
+                if not need("admin"):
+                    return
+                values = service.agents.config.update(self.read_json())
+                service.hub.audit({"tool": "hub_agent_settings", "actor": name, "ok": True,
+                                   "arguments": {k: v for k, v in values.items() if k != "API_KEY"}})
+                return self.send_json(200, {"config": service.agents.config.public(values)})
+            if path == "agent/test" and method == "POST":
+                if not need("admin"):
+                    return
+                return self.send_json(200, service.agents.test())
+            if path == "agent/watch" and method == "POST":
+                if not need("operator"):
+                    return
+                threading.Thread(target=service.agents.watch_once, daemon=True).start()
+                return self.send_json(202, {"started": True})
+            if path == "agent/chat" and method == "POST":
+                if not need("operator"):
+                    return
+                body = self.read_json()
+                return self.send_json(200, service.agents.chat(body.get("message"), body.get("conversation"),
+                                                               user=name))
+            if path == "agent/decide" and method == "POST":
+                if not need("operator"):
+                    return
+                body = self.read_json()
+                return self.send_json(200, service.agents.decide(body.get("conversation"), body.get("approve"),
+                                                                 user=name))
+            match = re.fullmatch(r"agent/conversations/([0-9a-f]{12})", path)
+            if match and method == "GET":
+                return self.send_json(200, service.agents.get(match.group(1)).public())
+            return self.send_json(404, {"error": "not found"})
+        except (TokenError, hosted.AgentError, ValueError) as error:
+            return self.send_json(400, {"error": str(error)})
+
+
+class HubHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, service):
+        super().__init__(address, Handler)
+        self.service = service
+
+
+def build_service(config_path=None, tokens_path=None, agent_conf=None, state_dir=None, provider_factory=None):
+    config = target_config.load(config_path)
+    hub = mcp.Hub(config)
+    agents = hosted.AgentHost(hub, hosted.AgentConfig(agent_conf), state_dir=state_dir,
+                              provider_factory=provider_factory)
+    return HubService(hub, TokenStore(tokens_path), agents)
+
+
+def parse_listen(value):
+    host, _, port = value.rpartition(":")
+    return host or "127.0.0.1", int(port)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--config", help="BMC targets file (default as for kvm-mcp)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    serve = sub.add_parser("serve")
+    serve.add_argument("--listen", default=os.environ.get("KVM_HUB_LISTEN", DEFAULT_LISTEN))
+    token = sub.add_parser("token")
+    token_sub = token.add_subparsers(dest="action", required=True)
+    add = token_sub.add_parser("add")
+    add.add_argument("name")
+    add.add_argument("--access", choices=ACCESS_LEVELS, default="control")
+    add.add_argument("--host", help="name or address the PC will use (default: the hub's primary name)")
+    token_sub.add_parser("list")
+    remove = token_sub.add_parser("rm")
+    remove.add_argument("name")
+    connect = sub.add_parser("connect")
+    connect.add_argument("--host")
+    options = parser.parse_args(argv)
+
+    if options.command == "token":
+        store = TokenStore()
+        if options.action == "list":
+            for entry in store.list():
+                created = time.strftime("%Y-%m-%d", time.localtime(entry["created"])) if entry["created"] else "?"
+                print(f"{entry['name']:24} {entry['access']:8} {created}")
+            return 0
+        if options.action == "rm":
+            return 0 if store.remove(options.name) else 1
+        try:
+            value = store.add(options.name, options.access)
+        except TokenError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        host = options.host or hub_host()
+        print(f"Token for {options.name} (access={options.access}); shown once:\n\n  {value}\n")
+        print_setup(snippets(host, value), ca_info(os.environ.get("KVM_CADDY_CA") or CADDY_CA))
+        return 0
+    if options.command == "connect":
+        config = hub_network.load()
+        hosts = hub_network.sites(options.host or hub_host(), config, hub_network.status(config))
+        print("The hub answers on:", ", ".join(f"https://{host}/" for host in hosts))
+        print_setup(snippets(hosts[0]), ca_info(os.environ.get("KVM_CADDY_CA") or CADDY_CA))
+        return 0
+
+    service = build_service(options.config)
+    host, port = parse_listen(options.listen)
+    httpd = HubHTTPServer((host, port), service)
+    threading.Thread(target=service.agents.watch_forever, daemon=True).start()
+    print(f"kvm-hub listening on {host}:{port}", file=sys.stderr, flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def print_setup(snips, ca):
+    if ca.get("available"):
+        print(f"Hub certificate SHA-256 (check it matches after downloading):\n  {ca['sha256']}\n")
+    for label, key in (("Windows (PowerShell)", "windows"), ("macOS", "macos"), ("Linux", "linux")):
+        print(f"{label}:\n" + "\n".join("  " + line for line in snips[key].splitlines()) + "\n")
+    print("Other MCP clients (.mcp.json):\n" + snips["mcp_json"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,16 @@
+[Unit]
+Description=Hub management port: address and DHCP for BMCs (two-port mode)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/kvm/hub-network.conf
+
+[Service]
+Type=simple
+# In single-port mode this exits at once; in two-port mode it addresses the
+# management port and runs dnsmasq (DHCP only) there in the foreground.
+ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-mcp/hub_network.py apply
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

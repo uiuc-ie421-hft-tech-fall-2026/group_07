@@ -1,0 +1,30 @@
+# How the hub sits on the network. Installed as /etc/kvm/hub-network.conf.
+# Works on any Linux mini PC; interface names are whatever `ip link` shows.
+#
+# single: one port. Hub, servers and BMCs share one switch/LAN; the LAN's router
+#         hands out addresses and BMCs are found on the hub's subnet.
+# dual:   two ports. UPLINK faces people and the web; MGMT_IF goes to a private
+#         switch with the BMCs, where the hub runs DHCP. Nothing is routed between
+#         them, so BMCs are reachable only through the hub.
+# auto:   dual when MGMT_IF is set, otherwise single.
+MODE=auto
+
+# auto = the interface with the default route (often the PoE port).
+UPLINK_IF=auto
+
+# Two-port mode: the port wired to the BMC switch (e.g. a USB adapter, enx00e04c...).
+# auto picks the first wired port that is not the uplink.
+MGMT_IF=
+
+# The hub's address on the management switch and the pool it hands to BMCs.
+MGMT_ADDR=10.67.0.1/24
+MGMT_DHCP=1
+MGMT_DHCP_RANGE=10.67.0.100,10.67.0.199
+# Fixed addresses for known BMCs: mac=ip or mac=ip=name, space separated.
+MGMT_RESERVATIONS=
+LEASE_FILE=/var/lib/kvm/mgmt-dhcp.leases
+
+# More names or addresses for the hub's HTTPS certificate (a DNS name, a
+# port-forwarded address). <hostname>.local, the hub's IPs and a Tailscale name
+# are added automatically.
+EXTRA_HOSTS=

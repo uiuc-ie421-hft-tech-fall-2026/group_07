@@ -33,14 +33,15 @@ firmware with no Redfish is taken to be an X9 at medium confidence. The result n
 | `ipmi` | anything else that speaks IPMI | power, boot device, sensors, SEL, FRU, identify, SOL, BMC reset, users, LAN settings, raw |
 
 `discover_bmcs` RMCP-pings a whole subnet (up to /22) to find BMCs on the switch before they are
-configured.
+configured. Without a network it uses the hub's management network from `docs/HUB-NETWORK.md`.
 
 ## Tools
 
 | Tool | Access | What it does |
 | --- | --- | --- |
 | `list_servers` | read | configured servers and what was detected |
-| `discover_bmcs` | read | find BMCs on a subnet |
+| `discover_bmcs` | read | find BMCs on a subnet (default: the hub's management network), with DHCP leases |
+| `hub_network` | read | the hub's mode (one or two ports), interfaces, addresses, BMC leases, warnings |
 | `detect_bmc` | read | BMC type, evidence, active driver and capabilities |
 | `server_overview` | read | power, chassis faults, problem sensors, hottest sensor, recent events, fan mode, and an `attention` list |
 | `get_sensors` | read | readings with status and, by default, thresholds |
@@ -77,8 +78,10 @@ If `/etc/kvm/bmc-targets.ini` is absent the server falls back to the sidecar's
 `/etc/kvm/bmc.conf` as one target named `default`. `KVM_BMC_TARGETS` or `--config` point
 elsewhere.
 
-Connect an MCP client over SSH (the hub user needs to read the targets file and write the audit
-log; root, or a `kvm` group owning both):
+Agents on other machines normally connect over HTTPS to the hub's `/mcp` with a token from the
+console's Hub page (`services/kvm-hub`, `docs/HUB-NETWORK.md`), which also gives each PC a one-paste
+setup. Over SSH instead (the hub user needs to read the targets file and write the audit log; root, or
+a `kvm` group owning both):
 
 ```sh
 claude mcp add bmc -- ssh -T admin@hub sudo python3 /opt/pikvm/services/kvm-mcp/server.py

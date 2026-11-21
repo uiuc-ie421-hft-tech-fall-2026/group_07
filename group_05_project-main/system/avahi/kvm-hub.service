@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- Advertises the hub on the LAN so other PCs find it as <hostname>.local. -->
+<service-group>
+  <name replace-wildcards="yes">Management Hub on %h</name>
+  <service>
+    <type>_https._tcp</type>
+    <port>443</port>
+    <txt-record>path=/</txt-record>
+    <txt-record>mcp=/mcp</txt-record>
+  </service>
+</service-group>

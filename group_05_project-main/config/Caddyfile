@@ -1,7 +1,20 @@
-# install.sh replaces kvm.lab with KVM_HOST (default: kvm.lab).
-# Trust Caddy's local CA on every client; see docs/AUTH.md.
+# install.sh replaces kvm.lab with every name and address the hub answers to
+# (KVM_HOST, <hostname>.local, its IPs, a Tailscale name); see scripts/hub_refresh.sh.
+# Trust Caddy's local CA on every client: the Hub page and /ca.crt make that one paste.
 kvm.lab {
 	tls internal
+
+	# Public: the CA certificate (not a secret) so a new PC can trust this hub.
+	handle /ca.crt {
+		reverse_proxy 127.0.0.1:8003
+	}
+
+	# Agents on other machines: kvm-hub checks its own bearer tokens here.
+	handle /mcp {
+		reverse_proxy 127.0.0.1:8003 {
+			flush_interval -1
+		}
+	}
 
 	# Only the login document, its stylesheet, and login API are public.
 	@public path /login.html /styles.css /api/auth/login
@@ -26,6 +39,11 @@ kvm.lab {
 				reverse_proxy 127.0.0.1:8889 {
 					header_down Location ^/ /whep/
 				}
+			}
+
+			# The Hub page's API; kvm-hub asks kvm-web who the session belongs to.
+			handle /hub/api/* {
+				reverse_proxy 127.0.0.1:8003
 			}
 
 			@backend path /api/* /control /ws*

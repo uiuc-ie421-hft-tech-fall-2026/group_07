@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hub · Management Hub</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="hub.js" defer></script>
+    <style>
+      body.hub-page { overflow: auto; height: auto; min-height: 100vh; }
+      .hub-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-5); }
+      .hub-section { background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); display: grid; gap: var(--space-3); }
+      .hub-section h2 { font-size: 15px; font-weight: 600; }
+      .hub-section h3 { font-size: 13px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
+      .hub-lede { color: var(--text-dim); max-width: 70ch; }
+      .hub-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+      .hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+      .hub-field { display: grid; gap: var(--space-1); color: var(--text-dim); }
+      .hub-field input, .hub-field select, .hub-field textarea, .hub-input {
+        height: var(--control-h); padding: 0 var(--space-2); background: var(--bg-input); color: var(--text);
+        border: 1px solid var(--border); border-radius: var(--radius); font: inherit; min-width: 0; }
+      .hub-field textarea { height: auto; padding: var(--space-2); resize: vertical; }
+      .hub-code { position: relative; }
+      .hub-code pre { background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius);
+        padding: var(--space-3); padding-right: 72px; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+      .hub-code .btn { position: absolute; top: 6px; right: 6px; height: 26px; padding: 0 10px; }
+      .hub-tabs { display: flex; gap: var(--space-1); }
+      .hub-tabs button { background: none; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-dim); padding: 4px 10px; cursor: pointer; }
+      .hub-tabs button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
+      .hub-note { color: var(--text-faint); font-size: 12px; }
+      .hub-warn { color: var(--warn); }
+      .hub-bad { color: var(--fault); }
+      .hub-ok { color: var(--ok); }
+      .hub-mono { font-family: var(--font-mono); }
+      .hub-table { width: 100%; border-collapse: collapse; }
+      .hub-table th, .hub-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); }
+      .hub-table th { color: var(--text-faint); font-weight: 500; }
+      .hub-token { background: var(--bg-elevated); border: 1px solid var(--accent); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-2); }
+      .chat-log { display: grid; gap: var(--space-2); max-height: 520px; overflow: auto; padding: var(--space-2); background: var(--bg-input); border-radius: var(--radius); border: 1px solid var(--border-subtle); min-height: 120px; }
+      .chat-msg { padding: var(--space-2) var(--space-3); border-radius: var(--radius); white-space: pre-wrap; max-width: 90%; }
+      .chat-user { background: var(--bg-elevated); justify-self: end; }
+      .chat-assistant { background: #18222b; border: 1px solid var(--border-subtle); }
+      .chat-tool { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); }
+      .chat-tool img { display: block; max-width: 480px; margin-top: 6px; border: 1px solid var(--border); }
+      .chat-error { color: var(--fault); }
+      .chat-approval { border: 1px solid var(--warn); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-2); }
+      .hub-topbar-link { color: var(--text-dim); text-decoration: none; }
+      .hub-topbar-link:hover { color: var(--text); }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body class="hub-page">
+    <header class="topbar">
+      <div class="brand">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="8" rx="1.5"/>
+          <rect x="2" y="13" width="20" height="8" rx="1.5"/>
+          <line x1="6" y1="7" x2="6.01" y2="7"/>
+          <line x1="6" y1="17" x2="6.01" y2="17"/>
+        </svg>
+        <span class="brand-name">Management Hub</span>
+        <span class="machine-title">Hub</span>
+      </div>
+      <div class="topbar-session">
+        <a class="hub-topbar-link" href="/">Back to console</a>
+      </div>
+    </header>
+
+    <main class="hub-main">
+      <div id="hub-error" class="hub-bad" role="alert" hidden></div>
+
+      <!-- Connect a PC -->
+      <section class="hub-section" aria-labelledby="connect-title">
+        <h2 id="connect-title">Connect a PC</h2>
+        <p class="hub-lede">Any computer on the same network can use this hub. Pick the address it should use, trust the hub's certificate once, then open the console or add the hub to an AI agent.</p>
+        <div class="hub-row">
+          <label class="hub-field">Address
+            <select id="connect-host"></select>
+          </label>
+          <a id="ca-download" class="btn" href="/ca.crt" download="hub-ca.crt">Download certificate</a>
+        </div>
+        <p id="ca-fingerprint" class="hub-note hub-mono"></p>
+        <div class="hub-tabs" role="group" aria-label="Operating system">
+          <button type="button" data-os="windows" aria-pressed="true">Windows</button>
+          <button type="button" data-os="macos" aria-pressed="false">macOS</button>
+          <button type="button" data-os="linux" aria-pressed="false">Linux</button>
+          <button type="button" data-os="mcp_json" aria-pressed="false">Other MCP clients</button>
+        </div>
+        <p class="hub-note">Paste into a terminal on the PC. It downloads and trusts the certificate, lets Node-based agents (Claude Code) trust it too, and adds the hub as an MCP server. Create a token below to fill in &lt;TOKEN&gt;.</p>
+        <div class="hub-code"><pre id="setup-snippet"></pre><button type="button" class="btn" data-copy="setup-snippet">Copy</button></div>
+        <p class="hub-note">Away from this network? See docs/HUB-NETWORK.md for Tailscale or a Cloudflare Tunnel; the hub adds a Tailscale name to its certificate automatically.</p>
+      </section>
+
+      <!-- Agent tokens -->
+      <section class="hub-section" aria-labelledby="tokens-title">
+        <h2 id="tokens-title">Agent tokens</h2>
+        <p class="hub-lede">Agents on other machines (Claude Code, Claude Desktop, your own scripts) connect to <span class="hub-mono" id="mcp-url">/mcp</span> with a token. Each token's access caps what its agent may do, on top of each server's own limit.</p>
+        <form id="token-form" class="hub-row">
+          <label class="hub-field">Name <input id="token-name" placeholder="laptop" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,47}" /></label>
+          <label class="hub-field">Access
+            <select id="token-access">
+              <option value="read">read: look only</option>
+              <option value="control" selected>control: power, boot, fans</option>
+              <option value="full">full: also BMC reset, raw IPMI</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" type="submit">Create token</button>
+        </form>
+        <div id="token-new" class="hub-token" hidden>
+          <strong>New token: copy it now, it is shown only once.</strong>
+          <div class="hub-code"><pre id="token-value"></pre><button type="button" class="btn" data-copy="token-value">Copy</button></div>
+          <p class="hub-note">The setup commands above now include this token.</p>
+        </div>
+        <table class="hub-table" id="token-table">
+          <thead><tr><th>Name</th><th>Access</th><th>Created</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="token-admin-note" class="hub-note" hidden>Only admins can create or revoke tokens.</p>
+      </section>
+
+      <!-- Hosted agent -->
+      <section class="hub-section" aria-labelledby="agent-title">
+        <h2 id="agent-title">Hub agent</h2>
+        <p class="hub-lede">The hub can run its own agent that uses the same tools, so it keeps working when no PC is connected. Use Claude with your own API key, or a model you host yourself on this network (Ollama, llama.cpp, vLLM, LM Studio).</p>
+        <form id="agent-form" class="hub-grid">
+          <label class="hub-field">Model provider
+            <select id="agent-provider">
+              <option value="off">Off</option>
+              <option value="anthropic">Claude (your Anthropic API key)</option>
+              <option value="openai">Local endpoint (OpenAI-compatible)</option>
+            </select>
+          </label>
+          <label class="hub-field" id="agent-base-field">Endpoint address
+            <input id="agent-base" placeholder="192.168.1.50:11434" />
+          </label>
+          <label class="hub-field">Model
+            <input id="agent-model" placeholder="claude-opus-5-5" />
+          </label>
+          <label class="hub-field" id="agent-key-field">API key
+            <input id="agent-key" type="password" autocomplete="off" placeholder="" />
+          </label>
+          <label class="hub-field">Agent access
+            <select id="agent-access">
+              <option value="read">read: look only</option>
+              <option value="control">control: power, boot, fans</option>
+              <option value="full">full: also BMC reset, raw IPMI</option>
+            </select>
+          </label>
+          <label class="hub-field">Ask a person before
+            <select id="agent-confirm">
+              <option value="control">any change (recommended)</option>
+              <option value="destructive">power-offs, resets and other destructive actions</option>
+              <option value="never">nothing (fully autonomous)</option>
+            </select>
+          </label>
+          <label class="hub-field" id="agent-effort-field">Effort
+            <select id="agent-effort"></select>
+          </label>
+          <label class="hub-field">Health check every (minutes, 0 = off)
+            <input id="agent-watch" type="number" min="0" max="1440" />
+          </label>
+          <div class="hub-row" style="grid-column: 1 / -1">
+            <button class="btn btn-primary" type="submit">Save</button>
+            <button class="btn" type="button" id="agent-test">Test connection</button>
+            <button class="btn" type="button" id="agent-watch-now">Run health check now</button>
+            <span id="agent-status" class="hub-note"></span>
+          </div>
+        </form>
+        <p id="agent-sdk-note" class="hub-note hub-warn" hidden>The Anthropic Python package is missing on the hub; re-run install.sh to add it.</p>
+
+        <h3>Alerts</h3>
+        <div id="agent-alerts" class="hub-note">No alerts.</div>
+
+        <h3>Chat</h3>
+        <div class="hub-row">
+          <select id="chat-conversation" class="hub-input" aria-label="Conversation"></select>
+          <button class="btn" type="button" id="chat-new">New conversation</button>
+        </div>
+        <div id="chat-log" class="chat-log" aria-live="polite"></div>
+        <form id="chat-form" class="hub-row">
+          <input id="chat-input" class="hub-input" style="flex: 1" placeholder="e.g. Are all servers healthy? Why is x9-lab's fan loud?" autocomplete="off" />
+          <button class="btn btn-primary" type="submit">Send</button>
+        </form>
+      </section>
+
+      <!-- Network -->
+      <section class="hub-section" aria-labelledby="network-title">
+        <h2 id="network-title">Network</h2>
+        <p class="hub-lede">How this hub sits between people and servers. Edit /etc/kvm/hub-network.conf to switch between one port (shared LAN) and two ports (uplink plus a private BMC switch).</p>
+        <div id="network-summary" class="hub-grid"></div>
+        <div id="network-warnings"></div>
+        <h3>BMC addresses handed out by the hub</h3>
+        <table class="hub-table" id="lease-table">
+          <thead><tr><th>Address</th><th>MAC</th><th>Name</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </main>
+  </body>
+</html>
