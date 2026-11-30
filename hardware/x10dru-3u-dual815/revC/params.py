@@ -51,7 +51,7 @@ NEST_GAP_MIN = 6.0              # [DES] required part-to-part gap: kerf + lead-i
                                 #       stiff enough that 0.8 mm sheet does not flutter
 NEST_GAP_MAX = 20.0             # [DES] after choosing the purchase, parts are spread up to this
 NEST_GAP = NEST_GAP_MIN
-BEND_TOL = 0.4                  # [EST] +/- bend-line position on the angle-clamp brake
+BEND_TOL = 0.4                  # [EST] +/- bend-line position of a perforated fold
 SLOT_FLOAT = 2 * BEND_TOL       # [DES] flange holes are slotted this much along the bend normal;
                                 #       the mating flat hole is round and locates the joint
 RELIEF_W = 1.5                  # [DES] bend-relief notch width (>= kerf, >= t, >= WJ_MIN_HOLE)
@@ -73,7 +73,7 @@ SHEET_STOCK = (609.6, 1219.2)   # [DES] nominal 24 x 48 in sheet, verify on purc
 ANGLE_STOCK_LEN = 2438.4        # [DES] 8 ft angle lengths
 KERF = 3.0                      # [DES] saw kerf allowance
 
-# Bend allowance for hand-brake bends: inside radius ~= t, K = 0.44 (calibrate with the
+# Bend allowance for the perforated folds: inside radius ~= t, K = 0.44 (calibrate with the
 # fit-test coupons, one per gauge)
 K_FACTOR = 0.44
 
@@ -116,7 +116,7 @@ ROW_P = 32.0            # [DES] row pitch; >= 815TQ PCB height 29.2 [EST] + clip
 X0 = (W - NL * PITCH) / 2               # 5.6: centreline of left outer divider
 DIV_X = [X0 + k * PITCH for k in range(NL + 1)]
 SLIDE_CLR = 0.30        # [DES] per side, sled wall to divider face (1/32 dividers)
-SW = PITCH - T_DIV - 2 * SLIDE_CLR      # sled width 106.853
+SW = PITCH - T_DIV - 2 * SLIDE_CLR      # sled width 106.556
 SLED_X_OFF = T_DIV / 2 + SLIDE_CLR      # sled left edge from its left divider centreline
 BEZEL_CLR = 0.45        # [DES] extra per-side clearance at the bezel (divider hem)
 BEZEL_W = SW - 2 * BEZEL_CLR
@@ -125,7 +125,7 @@ DRIVE_W, DRIVE_L, DRIVE_H = 101.85, 147.0, 26.11   # [PUB] max envelope (Seagate
 DRIVE_SIDE_HOLES_Y = (28.5, 130.1)      # [PUB] SFF-8301 side holes from drive front
 DRIVE_SIDE_HOLE_Z = 6.35                # [PUB] above drive bottom
 DRIVE_INNER = 102.1                     # [DES] sled pocket width
-WALL_T = (SW - DRIVE_INNER) / 2         # 2.376 sled wall
+WALL_T = (SW - DRIVE_INNER) / 2         # 2.228 sled wall
 
 SLED_FLOOR = 1.2        # [DES] bottom cross-rib thickness under the drive
 SLED_WALL_H = 30.1      # [DES] wall top (fibre spine sits on the right wall)
@@ -135,9 +135,9 @@ DRIVE_FRONT_Y = 10.0    # [DES] drive front face, sled-local y
 SLED_LEN = 163.0        # [DES] incl. rear light-pickup block
 
 ROW_BASE = [DECK_TOP + k * ROW_P for k in range(NR)]   # row 0 slides on the floor itself
-ROOF_Z = ROW_BASE[-1] + BEZEL_H + 1.0   # 103.5: underside of cage roof
+ROOF_Z = ROW_BASE[-1] + BEZEL_H + 1.0   # 96.79: underside of cage roof
 DIV_Y0, DIV_Y1 = 0.5, 163.5             # divider front/rear edge (rear: 2 mm ahead of the PCB face)
-DIV_HEM = 0.0                           # [DES] no hem: a hem would eat the 0.35 slide clearance
+DIV_HEM = 0.0                           # [DES] no hem: a hem would eat the 0.30 slide clearance
 LEDGE_PROTRUDE = 2.2                    # [DES] lanced ledge tab width into lane
 LEDGE_LEN = 14.0
 LEDGE_Y_RIGHT = [16, 74, 128]           # tabs bent toward +x (lane on right)
@@ -153,7 +153,7 @@ BP_LED_X = [96.303, 204.279, 312.438, 420.414]
 BP_LED_Z = (13.862, 19.334)                         # fault (D5..), activity (D12..)
 DRIVE_CONN_Z = 4.5      # [HOLD] SATA connector centreline above drive bottom (M05)
 MATE_GAP = 8.5          # [HOLD] drive rear face to PCB front face when mated (M05)
-BP_Y = DRIVE_FRONT_Y + DRIVE_L + MATE_GAP   # 165.5 PCB front face (slotted +/-3)
+BP_Y = DRIVE_FRONT_Y + DRIVE_L + MATE_GAP   # 165.5 PCB front face (not slotted in y; only the clip slot, +/-1.3 in z)
 BP_PAD = 2.0            # [DES] insulating pad between PCB and post
 # rear-side (cable side) clear zones read off the manual's placement drawing [EST]
 BP_POST_FV = [72.0, 185.0, 296.0, 374.5]   # post centres, from PCB left (front view)

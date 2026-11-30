@@ -207,7 +207,7 @@ def write_sheet(path, label, Wd, Ht, placements, flats, keepout=None):
 
 
 # ------------------------------------------------------------------ bend table
-def bend_rows(name, spec=None, fl=None, t=None, hat=None):
+def bend_rows(name, spec=None, fl=None, t=None):
     """Clamp-edge positions for the angle-clamp brake (BUILD.md section 2).  The clamp edge goes on
     the BASE side of the bend: clamp_from_flange_edge = L - OSB + BA (outside flange length L)."""
     rows = []
@@ -232,11 +232,4 @@ def bend_rows(name, spec=None, fl=None, t=None, hat=None):
                 rows.append(dict(part=name, order=99, bend="top tongues", direction="fold flat over S14 at assembly",
                                  outside_flange_mm="", clamp_edge_from_flange_edge_mm="", check_after_bend=""))
                 break
-    elif hat is not None:
-        t = hat["t"]
-        osb, ba = outside_setback(t), bend_allow(t)
-        for k, (seg, d) in enumerate(hat["segs"]):
-            rows.append(dict(part=name, order=k + 1, bend=seg, direction=d, outside_flange_mm=hat["L"][k],
-                             clamp_edge_from_flange_edge_mm=round(hat["clamp"][k], 2),
-                             check_after_bend=hat["check"][k]))
     return rows

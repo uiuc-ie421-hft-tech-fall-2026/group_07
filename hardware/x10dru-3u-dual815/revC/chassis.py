@@ -487,7 +487,7 @@ def angle_parts():
         vert = box(xa, xb, y, y + hdir * AT, LID_IN - A, LID_IN - AT)
         vert = vert + box(T + A, W - T - A, y, y + hdir * AT, LID_IN - AT, LID_IN)
         hori = box(T + A, W - T - A, y, y + hdir * A, LID_IN - AT, LID_IN)
-        add(name, vert + hori, note, xb - xa, "end clips A10 x2; lid M3 holes x3")
+        add(name, vert + hori, note, xb - xa, "end clips A11 x2; lid M3 holes x3")
 
     for i, yb_ in enumerate(BRIDGE_Y):
         xa, xb = T + SKIN_LIP + 0.4, W - T - SKIN_LIP - 0.4      # clear the skin lips as the lid drops

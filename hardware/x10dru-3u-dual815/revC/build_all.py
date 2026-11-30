@@ -709,4 +709,14 @@ report = dict(revision="C", generated_by="build_all.py", fabrication_release=Fal
                           steel_kg=sheet_mass, catalog=SHEET_CATALOG, parts=len(flat_rows)),
               angle=dict(pieces=len(cuts), total_m=round(total_angle / 1000, 2), bars_8ft=len(bars)))
 json.dump(report, open(os.path.join(OUT["reports"], "checks.json"), "w"), indent=1, default=str)
-log("done")
+failed = [f"arithmetic: {k}" for k, v in checks.items() if not v["ok"]]
+failed += [f"waterjet DFM: {r['part']} {r['rule']}" for r in dfm_fail]
+failed += [f"interference: {i['a']} x {i['b']}" for i in inter if not i["expected"]]
+if isinstance(assembly, dict) and not assembly["ok"]:
+    failed.append("assembly: fastener conflicts or a blocked insertion step")
+if failed:
+    log(f"FAIL: {len(failed)} check(s) failed, see reports/checks.json")
+    for f_ in failed:
+        log(f"  {f_}")
+    sys.exit(1)
+log("done: all checks pass")
