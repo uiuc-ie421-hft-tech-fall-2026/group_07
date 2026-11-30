@@ -1,4 +1,4 @@
-"""The hub gateway: network roles, tokens, MCP over HTTP, the Hub page API, and the hosted agent.
+"""The hub gateway: network roles, tokens, MCP over HTTP, the Hub page API, the hosted agent, and the fleet view.
 
 BMCs are the fake X9 from test_bmc_mcp (a fake ipmitool); the console's sign-in
 is a stub kvm-web; model providers are a fake Anthropic client and a fake
@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
 sys.path.insert(0, str(ROOT / "services/kvm-hub"))
 
 import agent as hosted  # noqa: E402
+import fleet as fleet_module  # noqa: E402
 import hub  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
@@ -468,6 +469,132 @@ class HostedAgentTest(GatewayCase):
         self.anthropic.replies = []
         result = self.chat("again", result["id"])
         self.assertEqual(result["events"][-1]["type"], "error")
+
+
+class FleetTest(GatewayCase):
+    OPERATOR = {"Cookie": "session=op"}
+    REPLY = ("HEADLINE: 1 of 2 servers is up; x9-lab has a failed fan and x9-spare's BMC rejects the hub's login.\n"
+             "x9-lab: on, FANA reads critical; check the fan header.\n"
+             "x9-spare: unreachable, wrong IPMI password in bmc-targets.ini.\n"
+             "NEXT: Replace or reseat FANA on x9-lab.\n"
+             "NEXT: Fix x9-spare's password.\n")
+
+    def setUp(self):
+        super().setUp()
+        config = self.temp / "targets.ini"
+        config.write_text(config.read_text() + "\n[x9-spare]\nhost = 127.0.0.1\nuser = ADMIN\npassword = wrong\n"
+                          "access = read\ndriver = supermicro-x9\nweb = off\ndescription = Rack 2 spare\n")
+        self.service.hub.targets = targets.load(str(config))["targets"]
+        self.fleet = self.service.fleet
+        self.now = [1_800_000_000.0]
+        self.fleet.clock = lambda: self.now[0]
+
+    def check_all(self):
+        # One at a time: both targets share the fake BMC's state file.
+        for name in sorted(self.service.hub.targets):
+            self.fleet.check(name)
+
+    def configure(self, **values):
+        self.service.agents.config.update({"PROVIDER": "anthropic", "API_KEY": "sk-ant-test", **values})
+
+    def test_snapshots_rank_servers_worst_first(self):
+        self.check_all()
+        status = self.fleet.status()
+        self.assertEqual([s["name"] for s in status["servers"]], ["x9-spare", "x9-lab"])
+        spare, lab = status["servers"]
+        self.assertEqual(spare["state"], "unreachable")
+        self.assertTrue(spare["error"])
+        self.assertEqual(spare["description"], "Rack 2 spare")
+        self.assertEqual(spare["attention"], [])  # the error says it all; no echo per section
+        self.assertEqual((lab["state"], lab["power"], lab["bmc"]), ("attention", "on", "supermicro-x9"))
+        self.assertIn("FANA is critical", lab["attention"])
+        self.assertRegex(lab["hottest"]["name"], r"^CPU\d Temp$")
+        self.assertEqual((status["counts"]["unreachable"], status["counts"]["attention"], status["total"]), (1, 1, 2))
+        self.assertIsNone(status["summary"])
+        self.assertFalse(self.work.audit.exists())  # read-only checks are not audited
+
+    def test_parallel_refresh_and_http(self):
+        self.service.hub.targets.pop("x9-spare")
+        status, reply = self.json_request("POST", "/hub/api/fleet/refresh", {}, self.OPERATOR)
+        self.assertEqual((status, reply["checking"]), (202, ["x9-lab"]))
+        for _ in range(100):
+            _, fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)
+            if fleet["servers"][0]["checked"] and not fleet["servers"][0]["checking"]:
+                break
+            threading.Event().wait(0.1)
+        self.assertEqual(fleet["servers"][0]["state"], "attention")
+        status, reply = self.json_request("POST", "/hub/api/fleet/summary", {}, self.OPERATOR)
+        self.assertEqual(status, 400)  # the agent is off
+        self.assertIn("agent is off", reply["error"])
+        status, _ = self.json_request("GET", "/hub/api/fleet")
+        self.assertEqual(status, 401)
+
+    def test_agent_writes_a_parsed_summary_that_persists(self):
+        self.configure()
+        self.check_all()
+        self.anthropic.replies = [message(block("text", text=self.REPLY))]
+        self.assertTrue(self.fleet.start_summary("bob", wait=True))
+        summary = self.fleet.status()["summary"]
+        self.assertEqual(summary["status"], "ok")
+        self.assertTrue(summary["headline"].startswith("1 of 2 servers is up"))
+        self.assertEqual(summary["servers"]["x9-spare"], "unreachable, wrong IPMI password in bmc-targets.ini.")
+        self.assertEqual(len(summary["next"]), 2)
+        self.assertFalse(summary["stale"])
+        self.assertEqual((summary["model"], summary["requested_by"]), ("claude-opus-5-5", "bob"))
+        request = self.anthropic.requests[0]
+        prompt = request["messages"][0]["content"]
+        self.assertIn('"name": "x9-spare"', prompt)
+        self.assertIn("FANA is critical", prompt)
+        self.assertNotIn("power", {tool["name"] for tool in request["tools"]})
+        conversation = self.service.agents.get(summary["conversation"]).public()
+        self.assertEqual(conversation["kind"], "summary")
+        self.assertNotIn("x9-spare", conversation["events"][0]["text"])  # the label, not the data dump
+        reloaded = hub.Fleet(self.service.hub, self.service.agents, state_dir=self.temp / "agent")
+        self.assertEqual(reloaded.summary["headline"], summary["headline"])
+
+    def test_auto_summary_only_after_a_change_and_not_too_often(self):
+        self.configure()
+        self.assertFalse(self.fleet.maybe_summarize(wait=True))  # nothing checked yet
+        self.check_all()
+        self.anthropic.replies = [message(block("text", text=self.REPLY))]
+        self.assertTrue(self.fleet.maybe_summarize(wait=True))
+        self.assertEqual(self.fleet.summary["requested_by"], "fleet change")
+        self.assertFalse(self.fleet.maybe_summarize(wait=True))  # nothing changed
+        state = self.work.read_state()
+        state["password"] = "wrong"  # now x9-lab is unreachable too
+        self.work.state.write_text(json.dumps(state))
+        self.service.hub.drivers.clear()
+        self.check_all()
+        self.assertTrue(self.fleet.status()["summary"]["stale"])
+        self.assertFalse(self.fleet.maybe_summarize(wait=True))  # within MIN_SUMMARY_GAP_S
+        self.now[0] += fleet_module.MIN_SUMMARY_GAP_S + 1
+        self.configure(SUMMARY_AUTO="0")
+        self.assertFalse(self.fleet.maybe_summarize(wait=True))
+        self.configure(SUMMARY_AUTO="1")
+        self.anthropic.replies = [message(block("text", text="HEADLINE: Both BMCs reject the hub's login."))]
+        self.assertTrue(self.fleet.maybe_summarize(wait=True))
+        self.assertEqual(self.fleet.status()["summary"]["headline"], "Both BMCs reject the hub's login.")
+
+    def test_a_failed_rewrite_keeps_the_last_good_summary(self):
+        self.configure()
+        self.check_all()
+        self.anthropic.replies = [message(block("text", text=self.REPLY))]
+        self.fleet.start_summary("bob", wait=True)
+        self.anthropic.replies = []  # the next call fails
+        self.fleet.start_summary("bob", wait=True)
+        summary = self.fleet.status()["summary"]
+        self.assertEqual(summary["status"], "ok")
+        self.assertTrue(summary["headline"].startswith("1 of 2"))
+        self.assertTrue(summary["error"])
+
+    def test_summary_parsing_tolerates_markdown_and_prose(self):
+        parsed = fleet_module.parse_summary("**HEADLINE:** All good.\n- **X9-LAB**: fine\nnext: nothing\nstray line",
+                                            ["x9-lab"])
+        self.assertEqual(parsed["headline"], "All good.")
+        self.assertEqual(parsed["servers"], {"x9-lab": "fine"})
+        self.assertEqual(parsed["next"], ["nothing"])
+        self.assertEqual(parsed["other"], ["stray line"])
+        self.assertEqual(fleet_module.parse_summary("Just prose.", [])["headline"], "Just prose.")
 
 
 class LocalEndpointTest(unittest.TestCase):

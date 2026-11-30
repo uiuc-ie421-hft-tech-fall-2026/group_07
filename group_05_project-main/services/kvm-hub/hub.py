@@ -8,7 +8,9 @@ Runs behind Caddy on 127.0.0.1:8003 and serves:
 /ca.crt         the hub's HTTPS root certificate, so a new PC can trust the hub.
 /hub/api/...    the console's Hub page: connection details and setup commands,
                 tokens, network status, and the hosted agent (settings, chat,
-                approvals, alerts). Uses the console's own sign-in.
+                approvals, alerts); and the fleet view (every server's latest
+                health and the agent's summary, fleet.py). Uses the console's
+                own sign-in.
 
     hub.py serve [--listen 127.0.0.1:8003]
     hub.py token add NAME [--access read|control|full] [--host HOST]
@@ -39,6 +41,7 @@ for path in (str(HERE), str(MCP_DIR)):
         sys.path.insert(0, path)
 
 import agent as hosted  # noqa: E402
+from fleet import Fleet  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
 import targets as target_config  # noqa: E402
@@ -116,10 +119,11 @@ def snippets(host, token="<TOKEN>", name="hub"):
 # --- the service ---------------------------------------------------------------------------
 
 class HubService:
-    def __init__(self, hub, tokens, agents, auth_url=None, ca_path=None, network_conf=None):
+    def __init__(self, hub, tokens, agents, auth_url=None, ca_path=None, network_conf=None, fleet=None):
         self.hub = hub
         self.tokens = tokens
         self.agents = agents
+        self.fleet = fleet or Fleet(hub, agents)
         self.auth_url = (auth_url or os.environ.get("KVM_WEB_URL") or "http://127.0.0.1:8000").rstrip("/")
         self.ca_path = ca_path or os.environ.get("KVM_CADDY_CA") or CADDY_CA
         self.network_conf = network_conf
@@ -315,6 +319,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.network_status())
             if path == "servers" and method == "GET":
                 return self.send_json(200, service.hub.tool_list_servers())
+            if path == "fleet" and method == "GET":
+                return self.send_json(200, service.fleet.status())
+            if path == "fleet/refresh" and method == "POST":
+                body = self.read_json()
+                names = [body["server"]] if body.get("server") else None
+                return self.send_json(202, {"checking": service.fleet.refresh(names, wait=False)})
+            if path == "fleet/summary" and method == "POST":
+                if not need("operator"):
+                    return
+                started = service.fleet.start_summary(requested_by=name)
+                return self.send_json(202, {"started": started, "running": True})
             if path == "tokens":
                 if not need("admin"):
                     return
@@ -393,7 +408,7 @@ def build_service(config_path=None, tokens_path=None, agent_conf=None, state_dir
     hub = mcp.Hub(config)
     agents = hosted.AgentHost(hub, hosted.AgentConfig(agent_conf), state_dir=state_dir,
                               provider_factory=provider_factory)
-    return HubService(hub, TokenStore(tokens_path), agents)
+    return HubService(hub, TokenStore(tokens_path), agents, fleet=Fleet(hub, agents, state_dir=state_dir))
 
 
 def parse_listen(value):
@@ -449,6 +464,7 @@ def main(argv=None):
     host, port = parse_listen(options.listen)
     httpd = HubHTTPServer((host, port), service)
     threading.Thread(target=service.agents.watch_forever, daemon=True).start()
+    threading.Thread(target=service.fleet.poll_forever, daemon=True).start()
     print(f"kvm-hub listening on {host}:{port}", file=sys.stderr, flush=True)
     try:
         httpd.serve_forever()

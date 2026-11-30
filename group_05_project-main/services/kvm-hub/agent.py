@@ -13,7 +13,9 @@ openai     Any OpenAI-compatible chat endpoint you point it at, usually a
 The agent calls the same tools as MCP clients, capped by ACCESS, and asks a
 person in the console before running tools that CONFIRM covers. An optional
 watch loop runs a read-only health check every WATCH_INTERVAL_MIN minutes and
-records an alert only when something needs a person.
+records an alert only when something needs a person. With SUMMARY_AUTO=1 it
+also rewrites the Servers page's fleet summary when a server's state changes
+(services/kvm-hub/fleet.py).
 """
 
 import json
@@ -47,7 +49,7 @@ WATCH_PROMPT = (
     "wrong and on which server, then what you would do next.")
 DEFAULTS = {"PROVIDER": "off", "MODEL": "", "API_KEY": "", "BASE_URL": "", "ACCESS": "read",
             "CONFIRM": "control", "EFFORT": "medium", "MAX_STEPS": "16", "WATCH_INTERVAL_MIN": "0",
-            "WATCH_PROMPT": ""}
+            "WATCH_PROMPT": "", "SUMMARY_AUTO": "1"}
 
 SYSTEM_PROMPT = """\
 You are the management agent running on a server-management hub. The hub sits on the same switch as the
@@ -152,6 +154,8 @@ class AgentConfig:
         for key, low, high in (("MAX_STEPS", 1, 64), ("WATCH_INTERVAL_MIN", 0, 1440)):
             if not values[key].isdigit() or not low <= int(values[key]) <= high:
                 raise AgentError(f"{key} must be a whole number from {low} to {high}")
+        if values["SUMMARY_AUTO"] not in ("0", "1"):
+            raise AgentError("SUMMARY_AUTO must be 0 or 1")
         if values["PROVIDER"] == "openai":
             normalize_base_url(values["BASE_URL"])
             if not values["BASE_URL"]:
@@ -559,20 +563,32 @@ class AgentHost:
 
     # Watch loop ---------------------------------------------------------------------
 
-    def watch_once(self):
+    def run_once(self, kind, prompt, label=None, max_steps=None):
+        """One unattended, read-only run (health checks, the fleet summary). None when the agent is off.
+
+        The model sees `prompt`; the conversation shows `label` in its place, so a long data dump does
+        not fill the Hub page's chat."""
         values = self.config.load()
         if values["PROVIDER"] == "off":
             return None
-        watch_values = dict(values, ACCESS="read", CONFIRM="never")
+        run_values = dict(values, ACCESS="read", CONFIRM="never")
+        if max_steps:
+            run_values["MAX_STEPS"] = str(min(int(values["MAX_STEPS"]), max_steps))
         provider = self.provider_factory(values)
-        conversation = Conversation("watch", provider.name, getattr(provider, "model", ""), "read")
+        conversation = Conversation(kind, provider.name, getattr(provider, "model", ""), "read")
         conversation.provider = provider
         self._remember(conversation)
         conversation.busy = True
-        prompt = values["WATCH_PROMPT"] or WATCH_PROMPT
-        conversation.event("user", text=prompt, user="watch")
+        conversation.event("user", text=label or prompt, user=kind)
         conversation.messages.append(provider.user(prompt))
-        self._run(conversation, watch_values)
+        self._run(conversation, run_values)
+        return conversation
+
+    def watch_once(self):
+        values = self.config.load()
+        conversation = self.run_once("watch", values["WATCH_PROMPT"] or WATCH_PROMPT)
+        if conversation is None:
+            return None
         text = conversation.result_text.strip()
         errors = [e["text"] for e in conversation.events if e["type"] == "error"]
         status = "alert" if text.upper().startswith("ALERT") else "ok" if text.upper().startswith("OK") else \

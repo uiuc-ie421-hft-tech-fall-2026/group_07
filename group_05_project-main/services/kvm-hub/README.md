@@ -11,7 +11,8 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
 - `/ca.crt`: Caddy's local root certificate, for trusting the hub from a new PC.
 - `/hub/api/*`: the Hub page (`web/hub.html`). kvm-hub forwards the request's cookie to kvm-web's
   `/api/auth/me` to learn the user and role: operators can chat with the hub agent and approve its
-  actions; admins also manage tokens and the agent's settings.
+  actions; admins also manage tokens and the agent's settings. `/hub/api/fleet` feeds the Servers page
+  (`web/servers.html`) and the console's "All servers" block.
 
 `agent.py` is the hub's own agent. Its model is Claude through the Anthropic API with the owner's key
 (official `anthropic` SDK, installed into `/var/lib/kvm/hub-venv` by `install.sh`; defaults to
@@ -22,6 +23,16 @@ approves or declines on the Hub page; the decision and the call are both audited
 runs a read-only health check on a timer and records alerts in `/var/lib/kvm/agent/alerts.jsonl`.
 Conversations are kept in memory (the last 40) and start empty after a restart.
 
+`fleet.py` is the fleet view. A poller runs `server_overview` on every server in `bmc-targets.ini`, in
+parallel and read-only, every `poll_seconds` (the `[hub]` section; default 120), and keeps each server's
+latest snapshot: state (unreachable, attention, off, ok), power, what needs attention, the hottest
+sensor, fan mode, the last few BMC events. The hub agent turns the snapshots into a summary: a
+headline, one line per server and up to three next steps. It runs read-only, may look closer with a
+few tool calls, and is saved to `/var/lib/kvm/agent/fleet-summary.json`. A person can ask for a new one
+(operator role); with `SUMMARY_AUTO=1` (the default, a checkbox on the Hub page) the hub also rewrites it
+when a server's state or attention list changes, at most once every 5 minutes. A failed rewrite keeps
+the last good summary on screen with the error beside it.
+
 ```sh
 sudo hub.py token add laptop --access control   # prints the token once, plus per-OS setup
 sudo hub.py token list
@@ -30,4 +41,4 @@ sudo hub.py connect                             # addresses and setup without a 
 ```
 
 Tests: `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
-OpenAI-compatible server) and `tests/hub_ui.test.cjs` in `make test-frontend`.
+OpenAI-compatible server) and `tests/hub_ui.test.cjs`, `tests/servers_ui.test.cjs` in `make test-frontend`.

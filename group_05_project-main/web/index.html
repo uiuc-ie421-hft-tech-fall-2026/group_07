@@ -16,6 +16,7 @@
     <script src="memory_findings_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
     <script src="inventory_ui.js" defer></script>
+    <script src="servers.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -44,6 +45,7 @@
 
         <div class="topbar-session">
           <span id="session-user" class="session-user" aria-label="Signed in user"></span>
+          <a class="btn-text" href="/servers.html" title="Every server's health and the agent's summary">Servers</a>
           <a class="btn-text" href="/hub.html" title="Connect PCs and agents, hub agent, network">Hub</a>
           <button id="logout-btn" class="btn-text" type="button">Sign out</button>
           <button id="toggle-panel" class="icon-btn" type="button" title="Show or hide the console" aria-label="Show or hide the console" aria-controls="control-panel">
@@ -111,6 +113,15 @@
           <div class="panel-content">
 
             <!-- ================= Overview ================= -->
+            <section class="panel-section" id="fleet-section" data-panel-tab="overview" hidden>
+              <div class="section-title">
+                <h3>All servers</h3>
+                <a id="fleet-meta" class="section-meta fleet-meta-link" href="/servers.html">Open Servers</a>
+              </div>
+              <p id="fleet-headline" class="fleet-headline" hidden></p>
+              <ul id="fleet-list" class="record-list fleet-compact" aria-live="polite" aria-label="Every server on this hub"></ul>
+            </section>
+
             <section class="panel-section" data-panel-tab="overview">
               <div class="section-title">
                 <h3>Needs attention</h3>

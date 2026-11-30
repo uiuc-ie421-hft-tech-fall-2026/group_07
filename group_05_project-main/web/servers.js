@@ -1,0 +1,338 @@
+// Every server on the hub at a glance: the Servers page (servers.html) and the console's
+// "All servers" block on the Overview tab. Reads kvm-hub's /hub/api/fleet, which holds the
+// latest health snapshot of each server and the hub agent's written summary.
+(function (root) {
+  "use strict";
+
+  const LABELS = { unreachable: "Unreachable", attention: "Needs attention", off: "Powered off", ok: "Healthy",
+    unknown: "Not checked yet" };
+
+  // ---- pure helpers (exported for tests) --------------------------------------------------
+
+  function toneFor(server) {
+    if (server.state === "unreachable") return "fault";
+    if (server.state === "attention") {
+      return (server.attention || []).some((item) => /critical|fault|non-recoverable/i.test(item)) ? "fault" : "warn";
+    }
+    if (server.state === "ok") return "ok";
+    if (server.state === "off") return "off";
+    return "unknown";
+  }
+
+  function stateLabel(server) {
+    if (server.checking && !server.checked) return "Checking…";
+    return LABELS[server.state] || server.state || "Unknown";
+  }
+
+  function ago(epoch, now) {
+    if (!epoch) return "never";
+    const seconds = Math.max(0, Math.round(now - epoch));
+    if (seconds < 45) return "just now";
+    if (seconds < 3600) return Math.round(seconds / 60) + " min ago";
+    if (seconds < 86400) return Math.round(seconds / 3600) + " h ago";
+    return Math.round(seconds / 86400) + " d ago";
+  }
+
+  function countsLine(counts, total) {
+    if (!total) return "No servers configured";
+    const parts = [];
+    [["attention", "need attention", "needs attention"], ["unreachable", "unreachable", "unreachable"],
+      ["off", "off", "off"], ["ok", "healthy", "healthy"], ["unknown", "not checked yet", "not checked yet"]]
+      .forEach(([key, many, one]) => {
+        const n = (counts || {})[key] || 0;
+        if (n) parts.push(n + " " + (n === 1 ? one : many));
+      });
+    return total + (total === 1 ? " server" : " servers") + (parts.length ? ": " + parts.join(", ") : "");
+  }
+
+  function factsFor(server) {
+    const facts = [];
+    if (server.power) facts.push(["Power", server.power]);
+    if (server.hottest && server.hottest.value !== undefined) {
+      facts.push(["Hottest", server.hottest.name + " " + server.hottest.value + " °C"]);
+    }
+    if (server.fan_mode) facts.push(["Fans", server.fan_mode]);
+    if (server.bmc) facts.push(["BMC", server.bmc + (server.board ? " · " + server.board : "")]);
+    if (server.sel_percent_used) facts.push(["Event log", server.sel_percent_used + " full"]);
+    return facts;
+  }
+
+  // One line for the console's compact list: the agent's note, else what is wrong, else the facts.
+  function compactLine(server, note) {
+    if (note) return note;
+    if (server.error) return server.error;
+    if ((server.attention || []).length) return server.attention.join("; ");
+    const facts = factsFor(server).filter(([label]) => label !== "BMC").map(([label, value]) => label + " " + value);
+    return facts.join(" · ") || stateLabel(server);
+  }
+
+  function askQuestion(server) {
+    if (server.state === "unreachable") {
+      return "Why can't the hub reach " + server.name + "'s BMC, and how do I fix it?";
+    }
+    if (server.state === "attention") {
+      return "Look into " + server.name + ": " + (server.attention || []).join("; ") + ". What is wrong and what should I do?";
+    }
+    return "Give me a health report for " + server.name + ".";
+  }
+
+  function hubLink(params) {
+    return "/hub.html?" + new URLSearchParams(params).toString();
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink };
+  }
+  if (typeof document === "undefined" || !document.addEventListener) return;
+
+  // ---- shared -------------------------------------------------------------------------------
+
+  const $ = (id) => document.getElementById(id);
+  const nowSeconds = () => Date.now() / 1000;
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([key, value]) => {
+      if (value === undefined || value === null) return;
+      if (key === "class") node.className = value; else node.setAttribute(key, value);
+    });
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  async function api(path, options) {
+    const response = await fetch("/hub/api/" + path, Object.assign({
+      credentials: "same-origin", headers: { "Content-Type": "application/json" } }, options || {}));
+    if (response.status === 401) {
+      const error = new Error("signed out");
+      error.status = 401;
+      throw error;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || "HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function noteFor(data, name) {
+    const summary = data.summary;
+    return summary && summary.servers ? summary.servers[name] : undefined;
+  }
+
+  // ---- console Overview: compact list -------------------------------------------------------
+
+  function renderCompact(data) {
+    const section = $("fleet-section");
+    const list = $("fleet-list");
+    section.hidden = !data.total;
+    if (!data.total) return;
+    $("fleet-meta").textContent = countsLine(data.counts, data.total);
+    const headline = data.summary && data.summary.status === "ok" ? data.summary.headline : "";
+    $("fleet-headline").textContent = headline || "";
+    $("fleet-headline").hidden = !headline;
+    list.textContent = "";
+    data.servers.forEach((server) => {
+      const item = el("li", { "data-tone": toneFor(server) });
+      const title = el("a", { class: "record-title fleet-name", href: "/servers.html#server-" + server.name },
+        server.name);
+      const head = el("div", { class: "fleet-row-head" });
+      head.appendChild(title);
+      head.appendChild(el("span", { class: "status-badge", "data-tone": toneFor(server) }, stateLabel(server)));
+      item.appendChild(head);
+      item.appendChild(el("span", { class: "fleet-line" }, compactLine(server, noteFor(data, server.name))));
+      list.appendChild(item);
+    });
+  }
+
+  function startCompact() {
+    let timer = null;
+    const tick = async () => {
+      clearTimeout(timer);
+      try {
+        renderCompact(await api("fleet"));
+      } catch (error) {
+        // No kvm-hub (or signed out): keep the console as it was.
+        if (error.status === 404 || error.status === 401 || error.status === 502) return;
+      }
+      timer = setTimeout(tick, document.hidden ? 60000 : 15000);
+    };
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+    tick();
+  }
+
+  // ---- Servers page ---------------------------------------------------------------------------
+
+  const page = { data: null, timer: null, role: null };
+
+  function showError(error) {
+    const box = $("fleet-error");
+    box.textContent = error ? String(error.message || error) : "";
+    box.hidden = !error;
+  }
+
+  function renderSummary(data) {
+    const summary = data.summary;
+    const agentOn = data.agent && data.agent.provider !== "off";
+    const card = $("summary-card");
+    card.dataset.state = data.summary_running ? "running" : summary && summary.status === "ok" ? "ok" : "empty";
+    $("summary-headline").textContent = summary && summary.status === "ok" ? summary.headline :
+      agentOn ? (data.summary_running ? "The agent is reading the latest checks…" : "No summary yet.") :
+        "Turn on the hub agent to get a written summary of every server.";
+    const meta = [];
+    if (summary && summary.epoch) {
+      meta.push("Written " + ago(summary.epoch, nowSeconds()) + (summary.model ? " by " + summary.model : ""));
+      if (summary.requested_by) meta.push(summary.requested_by === "fleet change" ? "after a change" :
+        "asked by " + summary.requested_by);
+    }
+    if (data.summary_running) meta.push("rewriting now…");
+    $("summary-meta").textContent = meta.join(" · ");
+    $("summary-stale").hidden = !(summary && summary.stale && !data.summary_running && summary.status === "ok");
+
+    const steps = $("summary-next");
+    steps.textContent = "";
+    ((summary && summary.next) || []).forEach((step) => steps.appendChild(el("li", {}, step)));
+    steps.hidden = !steps.children.length;
+    const other = $("summary-other");
+    other.textContent = ((summary && summary.other) || []).join("\n");
+    other.hidden = !other.textContent;
+    const failed = summary && summary.error;
+    $("summary-error").textContent = failed ? "Last attempt failed" + (summary.error_time ? " (" + summary.error_time + ")" : "") +
+      ": " + summary.error : "";
+    $("summary-error").hidden = !failed;
+
+    const rewrite = $("summary-rewrite");
+    rewrite.hidden = !agentOn;
+    rewrite.disabled = !!data.summary_running;
+    rewrite.textContent = data.summary_running ? "Writing…" : summary ? "Rewrite summary" : "Write summary";
+    const open = $("summary-open");
+    open.hidden = !(summary && summary.conversation);
+    if (summary && summary.conversation) open.href = hubLink({ conversation: summary.conversation });
+    $("summary-setup").hidden = agentOn;
+  }
+
+  function card(server, data) {
+    const tone = toneFor(server);
+    const node = el("article", { class: "fleet-card", id: "server-" + server.name, "data-tone": tone });
+    const head = el("header", { class: "fleet-card-head" });
+    const title = el("div", { class: "fleet-card-title" });
+    title.appendChild(el("span", { class: "fleet-dot", "data-tone": tone, "aria-hidden": "true" }));
+    title.appendChild(el("h2", {}, server.name));
+    head.appendChild(title);
+    head.appendChild(el("span", { class: "status-badge", "data-tone": tone }, stateLabel(server)));
+    node.appendChild(head);
+    const sub = [server.description, server.host].filter(Boolean).join(" · ");
+    if (sub) node.appendChild(el("p", { class: "fleet-sub" }, sub));
+
+    const note = noteFor(data, server.name);
+    if (note) {
+      const box = el("p", { class: "fleet-note" });
+      box.appendChild(el("span", { class: "fleet-note-label" }, "Agent"));
+      box.appendChild(document.createTextNode(note));
+      node.appendChild(box);
+    }
+    if (server.error) node.appendChild(el("p", { class: "fleet-problem", "data-tone": "fault" }, server.error));
+    if ((server.attention || []).length) {
+      const list = el("ul", { class: "fleet-problems" });
+      server.attention.forEach((item) => list.appendChild(el("li", {}, item)));
+      node.appendChild(list);
+    }
+    const facts = factsFor(server);
+    if (facts.length) {
+      const dl = el("dl", { class: "fleet-facts" });
+      facts.forEach(([label, value]) => {
+        const row = el("div");
+        row.appendChild(el("dt", {}, label));
+        row.appendChild(el("dd", {}, value));
+        dl.appendChild(row);
+      });
+      node.appendChild(dl);
+    }
+    if ((server.events || []).length) {
+      const details = el("details", { class: "fleet-events" });
+      details.appendChild(el("summary", {}, "Latest BMC events (" + server.events.length + ")"));
+      const list = el("ul");
+      server.events.slice().reverse().forEach((event) => list.appendChild(el("li", {},
+        [event.date, event.time, event.sensor, event.event].filter(Boolean).join("  "))));
+      details.appendChild(list);
+      node.appendChild(details);
+    }
+    const foot = el("footer", { class: "fleet-card-foot" });
+    foot.appendChild(el("span", { class: "fleet-checked" }, server.checking ? "Checking…" :
+      "Checked " + ago(server.checked_epoch, nowSeconds()) + (server.duration_s ? " (" + server.duration_s + " s)" : "")));
+    const actions = el("div", { class: "fleet-actions" });
+    const check = el("button", { class: "btn", type: "button" }, "Check now");
+    check.disabled = !!server.checking;
+    check.addEventListener("click", () => refresh(server.name));
+    actions.appendChild(check);
+    actions.appendChild(el("a", { class: "btn", href: hubLink({ ask: askQuestion(server) }) }, "Ask the agent"));
+    foot.appendChild(actions);
+    node.appendChild(foot);
+    return node;
+  }
+
+  function renderPage(data) {
+    page.data = data;
+    $("fleet-counts").textContent = countsLine(data.counts, data.total);
+    $("fleet-poll").textContent = data.total ? "Checked every " + Math.round(data.poll_seconds / 60 * 10) / 10 +
+      " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
+    renderSummary(data);
+    const grid = $("server-grid");
+    const open = new Set(Array.from(grid.querySelectorAll("details[open]")).map((d) => d.closest("article").id));
+    grid.textContent = "";
+    data.servers.forEach((server) => {
+      const node = card(server, data);
+      const details = node.querySelector("details");
+      if (details && open.has(node.id)) details.open = true;
+      grid.appendChild(node);
+    });
+    $("fleet-empty").hidden = data.total > 0;
+  }
+
+  async function load() {
+    clearTimeout(page.timer);
+    try {
+      renderPage(await api("fleet"));
+      showError(null);
+    } catch (error) {
+      if (error.status === 401) {
+        location.href = "/login.html?next=" + encodeURIComponent("/servers.html");
+        return;
+      }
+      showError(error);
+    }
+    const busy = page.data && (page.data.summary_running || page.data.servers.some((s) => s.checking));
+    page.timer = setTimeout(load, document.hidden ? 60000 : busy ? 2500 : 15000);
+  }
+
+  async function refresh(name) {
+    try {
+      await api("fleet/refresh", { method: "POST", body: JSON.stringify(name ? { server: name } : {}) });
+    } catch (error) {
+      showError(error);
+    }
+    load();
+  }
+
+  async function rewrite() {
+    try {
+      await api("fleet/summary", { method: "POST" });
+    } catch (error) {
+      showError(error);
+    }
+    load();
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    if (document.body.dataset.page === "servers") {
+      $("refresh-all").addEventListener("click", () => refresh(null));
+      $("summary-rewrite").addEventListener("click", rewrite);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+      load();
+    } else if ($("fleet-list")) {
+      startCompact();
+    }
+  });
+})(typeof window !== "undefined" ? window : globalThis);

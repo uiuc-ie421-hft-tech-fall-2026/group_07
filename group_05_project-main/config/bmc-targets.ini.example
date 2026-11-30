@@ -6,6 +6,8 @@
 [hub]
 # Every action above read access is appended here as one JSON line.
 audit_log = /var/log/kvm/bmc-mcp.jsonl
+# How often kvm-hub checks every server for the Servers page (seconds; default 120).
+# poll_seconds = 120
 
 [x9-lab]
 description = Supermicro X9 test box on the management switch

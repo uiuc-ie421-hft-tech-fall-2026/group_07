@@ -1488,3 +1488,13 @@ body.login-page {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------- All servers (Overview tab; data from kvm-hub, see servers.js) ---------- */
+.fleet-meta-link { text-decoration: none; }
+.fleet-meta-link:hover { color: var(--accent); }
+.fleet-headline { color: var(--text); line-height: 1.45; margin-bottom: var(--space-2); }
+.fleet-compact .fleet-row-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.fleet-compact .fleet-name { color: var(--text); text-decoration: none; }
+.fleet-compact .fleet-name:hover { color: var(--accent); }
+.fleet-compact .fleet-line { color: var(--text-dim); }
+.fleet-compact > li[data-tone="off"] { border-left-color: var(--text-faint); }

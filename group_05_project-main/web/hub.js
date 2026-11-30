@@ -189,6 +189,7 @@
     $("agent-confirm").value = config.CONFIRM;
     effort.value = config.EFFORT || EFFORT_DEFAULT;
     $("agent-watch").value = config.WATCH_INTERVAL_MIN;
+    $("agent-summary-auto").checked = config.SUMMARY_AUTO !== "0";
     $("agent-key").value = "";
     const admin = state.agent.role === "admin";
     $("agent-form").querySelectorAll("input, select, button").forEach((node) => {
@@ -224,6 +225,7 @@
       PROVIDER: $("agent-provider").value, BASE_URL: $("agent-base").value.trim(), MODEL: $("agent-model").value.trim(),
       ACCESS: $("agent-access").value, CONFIRM: $("agent-confirm").value, EFFORT: $("agent-effort").value,
       WATCH_INTERVAL_MIN: $("agent-watch").value || "0", API_KEY: $("agent-key").value,
+      SUMMARY_AUTO: $("agent-summary-auto").checked ? "1" : "0",
     };
     try {
       await api("agent", { method: "PUT", body: JSON.stringify(body) });
@@ -253,7 +255,8 @@
     select.textContent = "";
     select.appendChild(el("option", { value: "" }, "New conversation"));
     state.agent.conversations.forEach((conversation) => {
-      const label = (conversation.kind === "watch" ? "[check] " : "") + (conversation.title || conversation.id);
+      const tag = { watch: "[check] ", summary: "[summary] " }[conversation.kind] || "";
+      const label = tag + (conversation.title || conversation.id);
       select.appendChild(el("option", { value: conversation.id }, label));
     });
     select.value = state.conversation ? state.conversation.id : "";
@@ -413,6 +416,25 @@
       renderConversation();
       pollConversation();
     });
-    Promise.all([loadConnect(), loadTokens(), loadAgent(), loadNetwork()]).catch(showError);
+    Promise.all([loadConnect(), loadTokens(), loadAgent(), loadNetwork()]).catch(showError)
+      .then(openFromLink);
   });
+
+  // Links from the Servers page: ?ask=<question> fills the chat box; ?conversation=<id> opens one.
+  async function openFromLink() {
+    const params = new URLSearchParams(location.search);
+    const id = params.get("conversation");
+    const ask = params.get("ask");
+    if (id && /^[0-9a-f]{12}$/.test(id)) {
+      state.conversation = await api("agent/conversations/" + id).catch(showError) || null;
+      renderConversationList();
+      renderConversation();
+      pollConversation();
+    }
+    if (id || ask) $("agent-title").scrollIntoView();
+    if (ask) {
+      $("chat-input").value = ask;
+      $("chat-input").focus();
+    }
+  }
 })(typeof window !== "undefined" ? window : globalThis);

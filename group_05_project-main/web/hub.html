@@ -44,7 +44,8 @@
       .chat-tool img { display: block; max-width: 480px; margin-top: 6px; border: 1px solid var(--border); }
       .chat-error { color: var(--fault); }
       .chat-approval { border: 1px solid var(--warn); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-2); }
-      .hub-topbar-link { color: var(--text-dim); text-decoration: none; }
+      .hub-check { display: flex; gap: var(--space-2); align-items: center; color: var(--text-dim); align-self: end; min-height: var(--control-h); }
+      .hub-topbar-link { color: var(--text-dim); text-decoration: none; margin-left: var(--space-3); }
       .hub-topbar-link:hover { color: var(--text); }
       [hidden] { display: none !important; }
     </style>
@@ -62,6 +63,7 @@
         <span class="machine-title">Hub</span>
       </div>
       <div class="topbar-session">
+        <a class="hub-topbar-link" href="/servers.html">Servers</a>
         <a class="hub-topbar-link" href="/">Back to console</a>
       </div>
     </header>
@@ -158,6 +160,10 @@
           </label>
           <label class="hub-field">Health check every (minutes, 0 = off)
             <input id="agent-watch" type="number" min="0" max="1440" />
+          </label>
+          <label class="hub-check">
+            <input id="agent-summary-auto" type="checkbox" />
+            Rewrite the Servers page summary when a server's state changes (at most every 5 minutes)
           </label>
           <div class="hub-row" style="grid-column: 1 / -1">
             <button class="btn btn-primary" type="submit">Save</button>

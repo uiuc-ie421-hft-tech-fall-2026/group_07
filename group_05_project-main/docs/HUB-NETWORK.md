@@ -21,6 +21,7 @@ Everything enters through Caddy on port 443:
 | --- | --- | --- |
 | `/`, `/api/*`, `/whep/*` | the web console | console sign-in |
 | `/hub.html`, `/hub/api/*` | the Hub page: connect PCs, tokens, hub agent, network | console sign-in (kvm-hub asks kvm-web) |
+| `/servers.html`, `/hub/api/fleet*` | every server's health and the hub agent's summary | console sign-in |
 | `/mcp` | AI agents on other machines (MCP, streamable HTTP) | hub-issued bearer token |
 | `/ca.crt` | any PC setting itself up | public (it is a certificate, not a secret) |
 
@@ -81,6 +82,19 @@ There are two ways to put an agent on the servers, and both use the same tools (
   **Health check every N minutes** it runs a read-only check on that interval and records an alert only
   when something needs a person.
 
+## Every server at a glance
+
+The **Servers** page (`/servers.html`, linked from the console's top bar) shows one card per server in
+`bmc-targets.ini`, worst first: unreachable, needs attention, off, healthy. Each card has power, what
+needs attention, the hottest sensor, fan mode and the last BMC events, plus **Check now** and **Ask the
+agent** (opens the hub agent's chat with a question about that server). The hub checks every server
+every `poll_seconds` (the `[hub]` section, default 120), so the page never waits on a slow BMC.
+
+At the top, the hub agent writes a summary of the whole fleet: a headline, a line per server and what to
+do next. **Rewrite summary** asks for a new one; the agent also rewrites it when a server's state
+changes (at most every 5 minutes; turn this off on the Hub page). The console's Overview tab shows the
+same headline and a one-line status per server under **All servers**.
+
 ## Reaching the hub from outside the LAN
 
 Neither option needs a port forward or a public IP.
@@ -101,8 +115,10 @@ people, and bypass it for `/mcp`: agents authenticate there with their hub token
 | `services/kvm-mcp/hub_network.py` | roles, interface detection, leases, certificate names; `apply` for two-port mode |
 | `services/kvm-hub/hub.py` | the gateway service (`kvm-hub.service`, 127.0.0.1:8003) and its CLI |
 | `services/kvm-hub/agent.py` | the hub's own agent: providers, approvals, health checks |
+| `services/kvm-hub/fleet.py` | the fleet poller and the agent-written summary |
 | `services/kvm-hub/tokens.py` | bearer tokens (`/etc/kvm/hub-tokens`, hashed) |
 | `web/hub.html`, `web/hub.js` | the Hub page |
+| `web/servers.html`, `web/servers.js` | the Servers page and the console's All servers block |
 | `system/kvm-hub.service`, `system/kvm-hub-net.service` | the services |
 | `system/avahi/kvm-hub.service` | mDNS advertisement |
 | `/etc/kvm/agent.conf` | the hub agent's settings, including the API key (0600, never shown back) |
