@@ -30,6 +30,24 @@ The hardware is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node 
 
 Auth, audit, the netboot catalog, the BMC sidecar and proxy, inventory, memory findings, the agent rules and the console do not depend on which board hosts them. None of the new platform has been brought up.
 
+## Work since 2026-11-16 (branch `claude/hub-gateway`)
+
+Updated 2026-11-30 from the commits on `claude/hub-gateway`. Everything here passes CI with fakes and stubs; none of it has run on the Orange Pi hub, the capture node, a Pico or a real BMC.
+
+| Area | What exists now | Still unverified or missing |
+|---|---|---|
+| P3 input emulator | `KVM_HID_UART` sends framed, checksummed reports with keepalives and release-all; CircuitPython firmware in `firmware/pico-hid/` | Run on a Pico and a target; pick the hub UART |
+| Security fixes | Upload names checked before mount/delete (a shell injection), JSON escaping, sign-in lockout and audit, key release when the last control socket closes | Deployment acceptance (M1) |
+| Responsiveness | Power pulses, CMOS settle, media mount and Argon2 run off the event loop; one hardware action at a time (409 busy); audit reads from the end and rotates | None beyond hardware checks |
+| M5 console | Management Hub layout with Overview, Needs attention list, BMC/IP-KVM control path, lighter polling | Check in a browser against the hub with live video |
+| M6 / D1 BMC | Redfish power actions behind `POWER_ACTIONS=1`, one-hour sensor trends; `services/kvm-mcp` IPMI MCP server with per-server detection and drivers for Supermicro X9, X10+ and generic IPMI | No real BMC probed; X9 fan duty, console preview and SOL untested on hardware |
+| M7 / D3 agent | Hosted hub agent (Claude or an OpenAI-compatible endpoint) with an access cap, console approvals for changes, and an optional read-only health check | Image interpretation, a non-destructive playbook, takeover |
+| Hub gateway | `/mcp` for agents on other PCs with hub-issued tokens, `/ca.crt`, Hub page with per-OS setup, one- or two-port networking (`docs/HUB-NETWORK.md`) | Bring-up on the hub (P1, P5) |
+| Fleet view | Servers page: every BMC target polled read-only, worst first, with an agent-written summary | Real targets |
+| D2 alerts | The health check writes alerts to `/var/lib/kvm/agent/alerts.jsonl` and the Hub page lists them | No delivery to people yet; see `claude/hub-monitor` below |
+
+Not on this branch yet: `claude/hub-monitor` (a separate `kvm-monitor` service that notifies people, D2) and `claude/bmc-fan-tuning` (fan control on the Redfish sidecar, D4). Both branch from 2026-11-17 and conflict with this branch in `Makefile` and `install.sh`; both also overlap with the hub agent and the IPMI MCP server added since. P1, P2, P4 and P5 have not started, and there is still no hardware run data for M8.
+
 ## Integration sequence
 
 0. Bring up the platform (P1–P5 in `SEMESTER-MVP.md`). The steps below were written for the single-Pi layout and say "the Pi"; on the new platform that is the hub.

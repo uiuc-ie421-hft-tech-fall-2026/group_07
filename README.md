@@ -2,6 +2,8 @@
 
 This branch combines authentication, GPIO controls, bounded streaming uploads, the PXE catalog, a separate boot-network asset listener, and the Alpine rescue/NFS bundle builder. It preserves the browser KVM interface. Hardware boot, NFS persistence, and the remaining semester features still need validation and implementation.
 
+Since then this branch (`claude/hub-gateway`) has added the management console, the Pico input link, BMC power and trends, an IPMI MCP server, the hub gateway with a hosted agent, and the Servers page. See [plans/IMPLEMENTATION-STATUS.md](plans/IMPLEMENTATION-STATUS.md) for what is built and what is still unverified; the sections below describe the October integration.
+
 Application code lives in [`group_05_project-main/`](group_05_project-main/). The inherited previous-semester README remains deleted; this file describes the combined implementation.
 
 ## Combined branches
