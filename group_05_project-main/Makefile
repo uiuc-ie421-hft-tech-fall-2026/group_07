@@ -129,7 +129,7 @@ test-bmc-sidecar:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar
 
 test-bmc-mcp:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks
 
 test-hub-gateway:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway

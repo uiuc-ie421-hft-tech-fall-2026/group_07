@@ -211,6 +211,11 @@ def parse_sdr_elist(text):
         if len(cells) < 5:
             continue
         reading = cells[4]
+        entity = {}
+        match_entity = re.fullmatch(r"(\d+)\.(\d+)", cells[3])
+        if match_entity:
+            # Entity ID.instance, e.g. 3.1 = processor 1, 11.2 = add-in card 2 (IPMI 2.0 table 43-13).
+            entity = {"entity": cells[3], "entity_id": int(match_entity.group(1))}
         match = re.match(r"(-?\d+(?:\.\d+)?)\s+(.*)$", reading)
         status = {"ok": "ok", "ns": "unavailable", "nc": "warning", "cr": "critical", "nr": "non-recoverable",
                   "lnc": "warning", "unc": "warning", "lcr": "critical", "ucr": "critical",
@@ -218,15 +223,16 @@ def parse_sdr_elist(text):
         if match:
             unit = match.group(2)
             sensors.append({"name": cells[0], "kind": UNIT_KIND.get(unit.lower(), "other"), "unit": unit,
-                            "value": _number(match.group(1)), "status": status})
+                            "value": _number(match.group(1)), "status": status, **entity})
         elif reading.lower() in ("no reading", "disabled", ""):
             # An absent fan or probe: guess its kind from the name so fan lists stay complete.
             name = cells[0].lower()
             kind = "fan" if "fan" in name else "temperature" if "temp" in name else "other"
-            sensors.append({"name": cells[0], "kind": kind, "unit": None, "value": None, "status": "unavailable"})
+            sensors.append({"name": cells[0], "kind": kind, "unit": None, "value": None, "status": "unavailable",
+                            **entity})
         else:
             sensors.append({"name": cells[0], "kind": "discrete", "unit": "discrete", "value": None,
-                            "state": reading, "status": status})
+                            "state": reading, "status": status, **entity})
     return sensors
 
 
@@ -275,17 +281,39 @@ class IpmiDriver:
     description = "Generic IPMI 2.0 BMC"
     default_cipher = None
 
-    def __init__(self, target, runner=None, ipmitool=None, http=None):
+    def __init__(self, target, runner=None, ipmitool=None, http=None, redfish=None):
         self.target = target
         self.ipmi = ipmitool or Ipmitool(target, runner=runner, default_cipher=self.default_cipher)
         self.http = http
+        # A RedfishClient when the same BMC also serves Redfish: the fallback when IPMI does not
+        # answer, and the source of PCIe device detail. None on BMCs without Redfish (X9).
+        self.redfish = redfish
         self.sensor_cache = None
 
     # Every driver lists what it can do so the server only offers working tools.
     def capabilities(self):
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": True, "bmc_reset": True, "raw": True, "users": True,
-                "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False}
+                "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True}
+
+    # IPMI failures after which the same read is worth trying over Redfish. A timeout is not in
+    # FALLBACK_CONTROL: the command may still have reached the BMC.
+    FALLBACK_READ = ("unreachable", "session", "timeout", "unsupported", "no_ipmitool")
+    FALLBACK_CONTROL = ("unreachable", "session", "no_ipmitool")
+
+    def _fallback(self, error, kinds, operation):
+        if self.redfish is None or error.kind not in kinds:
+            raise error
+        import redfish
+        driver = redfish.RedfishDriver(self.target, client=self.redfish)
+        try:
+            return operation(driver)
+        except IpmiError as second:
+            raise IpmiError(f"{error} (IPMI); Redfish also failed: {second}", error.kind, error.detail) from second
+
+    def pcie(self, max_age=0, events=50, sensors=None, event_log=None):
+        import pcie
+        return pcie.collect(self, max_age=max_age, events=events, sensors=sensors, event_log=event_log)
 
     # --- reads ---------------------------------------------------------------
 
@@ -308,12 +336,18 @@ class IpmiDriver:
             return None
 
     def power_state(self):
-        text = self.ipmi.run("chassis", "power", "status", timeout=15)
+        try:
+            text = self.ipmi.run("chassis", "power", "status", timeout=15)
+        except IpmiError as error:
+            return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.power_state())
         match = re.search(r"Chassis Power is (\w+)", text)
         return match.group(1).lower() if match else "unknown"
 
     def chassis_status(self):
-        block = parse_colon_block(self.ipmi.run("chassis", "status", timeout=15))
+        try:
+            block = parse_colon_block(self.ipmi.run("chassis", "status", timeout=15))
+        except IpmiError as error:
+            return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.chassis_status())
         def flag(key):
             value = str(block.get(key, "")).lower()
             return None if not value else value in ("true", "active", "on")
@@ -337,10 +371,13 @@ class IpmiDriver:
         if cache and max_age and now - cache[0] <= max_age and (cache[1] or not thresholds):
             sensors = cache[2]
         else:
-            if thresholds:
-                sensors = parse_sensor_list(self.ipmi.run("sensor", timeout=90))
-            else:
-                sensors = parse_sdr_elist(self.ipmi.run("sdr", "elist", "full", timeout=60))
+            try:
+                if thresholds:
+                    sensors = parse_sensor_list(self.ipmi.run("sensor", timeout=90))
+                else:
+                    sensors = parse_sdr_elist(self.ipmi.run("sdr", "elist", "full", timeout=60))
+            except IpmiError as error:
+                sensors = self._fallback(error, self.FALLBACK_READ, lambda driver: driver.sensors())
             self.sensor_cache = (now, thresholds, sensors)
         if kind:
             sensors = [sensor for sensor in sensors if sensor["kind"] == kind]
@@ -348,7 +385,10 @@ class IpmiDriver:
 
     def event_log(self, last=50):
         info = parse_colon_block(self._optional("sel", "info") or "")
-        text = self.ipmi.run("sel", "elist", "last", str(int(last)), timeout=60)
+        try:
+            text = self.ipmi.run("sel", "elist", "last", str(int(last)), timeout=60)
+        except IpmiError as error:
+            return self._fallback(error, self.FALLBACK_READ, lambda driver: driver.event_log(last))
         return {"entries": _number(info.get("Entries")), "percent_used": info.get("Percent Used"),
                 "overflow": str(info.get("Overflow", "")).lower() == "true" or None,
                 "last_add_time": info.get("Last Add Time"), "events": parse_sel(text)}
@@ -388,7 +428,11 @@ class IpmiDriver:
         if action not in POWER_ACTIONS:
             raise IpmiError(f"power action must be one of {', '.join(POWER_ACTIONS)}", "invalid")
         before = self.power_state()
-        output = self.ipmi.run("chassis", "power", POWER_ACTIONS[action], timeout=20)
+        try:
+            output = self.ipmi.run("chassis", "power", POWER_ACTIONS[action], timeout=20)
+        except IpmiError as error:
+            result = self._fallback(error, self.FALLBACK_CONTROL, lambda driver: driver.power(action))
+            return {**result, "via": "redfish"}
         return {"action": action, "power_before": before, "bmc_reply": output.strip()}
 
     def set_boot_device(self, device, persistent=False, efi=False):

@@ -1,0 +1,498 @@
+"""Redfish access to a BMC: a fallback and a second source next to IPMI.
+
+Most BMCs from 2016 on (Supermicro X10+ with current firmware, Dell iDRAC 8/9,
+HPE iLO 4/5/6, Lenovo XClarity, ASRock Rack, Gigabyte, OpenBMC) serve the DMTF
+Redfish API over HTTPS. This module is used three ways:
+
+- `RedfishDriver` drives a BMC that has Redfish but no usable IPMI-over-LAN.
+- An IPMI driver keeps a `RedfishClient` beside it when the BMC also has Redfish,
+  and falls back to it when IPMI does not answer.
+- `pcie_inventory` reads PCIe devices, functions, slots and their sensors, which
+  Redfish reports in much more detail than IPMI.
+
+Only standard DMTF properties are read. Vendor OEM sections are ignored, so the
+same code works on any vendor, at the cost of OEM-only details.
+"""
+
+import base64
+import json
+import re
+import time
+
+from ipmi import IpmiError
+import web
+
+MAX_MEMBERS = 64        # per collection; a BMC with more PCIe functions than this is unusual
+HEALTH = {"ok": "ok", "warning": "warning", "critical": "critical"}
+
+# Redfish ResetType for each power action, best first; the BMC's AllowableValues decide.
+RESET_TYPES = {
+    "on": ("On", "ForceOn"),
+    "soft": ("GracefulShutdown",),
+    "off": ("ForceOff",),
+    "cycle": ("PowerCycle", "ForceRestart"),
+    "reset": ("ForceRestart", "GracefulRestart"),
+    "diag": ("Nmi",),
+}
+BOOT_TARGETS = {"none": "None", "pxe": "Pxe", "disk": "Hdd", "safe": "Hdd", "diag": "Diags", "cdrom": "Cd",
+                "bios": "BiosSetup", "floppy": "Floppy"}
+
+# PhysicalContext values that mean a sensor belongs to a PCIe device.
+PCIE_CONTEXTS = {"PCIeDevice", "GPU", "Accelerator", "NetworkingDevice", "StorageDevice", "ASIC", "FPGA",
+                 "ExpansionSubsystem", "StorageBay"}
+GEN_NUMBER = {"Gen1": 1, "Gen2": 2, "Gen3": 3, "Gen4": 4, "Gen5": 5, "Gen6": 6}
+
+
+def health(status):
+    """A Redfish Status object -> ok / warning / critical / unavailable / unknown."""
+    status = status if isinstance(status, dict) else {}
+    if status.get("State") in ("Absent", "Disabled", "UnavailableOffline", "StandbyOffline"):
+        return "unavailable"
+    value = status.get("Health") or status.get("HealthRollup")
+    return HEALTH.get(str(value).lower(), "unknown") if value else "unknown"
+
+
+def _id(link):
+    return link.get("@odata.id") if isinstance(link, dict) else None
+
+
+class RedfishClient:
+    """GETs, POSTs and PATCHes against one BMC's Redfish service, with HTTP Basic auth."""
+
+    def __init__(self, target, session=None, base=None, timeout=15):
+        self.target = target
+        if base is None:
+            configured = target.get("redfish")
+            if configured in (None, "", "auto", "off"):
+                web_base = target.get("web") or ""
+                configured = web_base if web_base.startswith("https://") else f"https://{target['host']}"
+            base = configured
+        self.base = base.rstrip("/")
+        self.session = session or web.Session(self.base, verify_tls=target.get("verify_tls", False), timeout=timeout)
+        token = base64.b64encode(f"{target.get('user', '')}:{target.get('password', '')}".encode()).decode()
+        self.headers = {"Accept": "application/json", "Authorization": "Basic " + token, "OData-Version": "4.0"}
+        self.cache = {}
+
+    def _send(self, path, body=None, method=None):
+        headers = dict(self.headers)
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        try:
+            status, _, payload = self.session.request(path, data, headers=headers, method=method)
+        except web.WebError as error:
+            raise IpmiError(f"Redfish: {error}", "unreachable") from error
+        if status in (401, 403):
+            raise IpmiError("Redfish rejected the user name or password", "auth")
+        if status == 404:
+            raise IpmiError(f"Redfish has no {path}", "unsupported")
+        if status >= 400:
+            message = _error_message(payload)
+            kind = "unsupported" if status in (405, 501) else "invalid" if status == 400 else "failed"
+            raise IpmiError(f"Redfish {method or 'GET'} {path} failed with HTTP {status}"
+                            + (f": {message}" if message else ""), kind)
+        if not payload:
+            return {}
+        try:
+            return json.loads(payload)
+        except ValueError as error:
+            raise IpmiError(f"Redfish returned invalid JSON for {path}", "failed") from error
+
+    def get(self, path, max_age=0):
+        """GET one resource. With max_age, reuse a copy fetched at most that many seconds ago."""
+        cached = self.cache.get(path)
+        if max_age and cached and time.monotonic() - cached[0] <= max_age:
+            return cached[1]
+        value = self._send(path)
+        if not isinstance(value, dict):
+            raise IpmiError(f"Redfish returned something other than an object for {path}", "failed")
+        self.cache[path] = (time.monotonic(), value)
+        return value
+
+    def post(self, path, body):
+        return self._send(path, body)
+
+    def patch(self, path, body):
+        return self._send(path, body, method="PATCH")
+
+    def members(self, path, max_age=0):
+        """The member resources of a collection (at most MAX_MEMBERS). A missing collection is empty."""
+        try:
+            collection = self.get(path, max_age)
+        except IpmiError as error:
+            if error.kind == "unsupported":
+                return []
+            raise
+        result = []
+        for link in (collection.get("Members") or [])[:MAX_MEMBERS]:
+            member = _id(link)
+            if member:
+                try:
+                    result.append(self.get(member, max_age))
+                except IpmiError as error:
+                    if error.kind != "unsupported":
+                        raise
+        return result
+
+    def linked(self, resource, key, max_age=0):
+        """Follow resource[key] (a link object) to its resource, or None."""
+        link = _id(resource.get(key))
+        if not link:
+            return None
+        try:
+            return self.get(link, max_age)
+        except IpmiError as error:
+            if error.kind == "unsupported":
+                return None
+            raise
+
+    def systems(self, max_age=0):
+        return self.members("/redfish/v1/Systems", max_age)
+
+    def chassis(self, max_age=0):
+        return self.members("/redfish/v1/Chassis", max_age)
+
+    def managers(self, max_age=0):
+        return self.members("/redfish/v1/Managers", max_age)
+
+    def system(self, max_age=0):
+        systems = self.systems(max_age)
+        if not systems:
+            raise IpmiError("Redfish lists no computer system", "unsupported")
+        return systems[0]
+
+
+def _error_message(payload):
+    try:
+        error = json.loads(payload).get("error", {})
+    except (ValueError, AttributeError):
+        return None
+    extended = error.get("@Message.ExtendedInfo") or []
+    if extended and isinstance(extended[0], dict) and extended[0].get("Message"):
+        return extended[0]["Message"][:200]
+    return (error.get("message") or "")[:200] or None
+
+
+# --- sensors -------------------------------------------------------------------
+
+def _threshold(thresholds, name):
+    entry = (thresholds or {}).get(name)
+    return entry.get("Reading") if isinstance(entry, dict) else None
+
+
+def _sensor(name, kind, unit, value, status, context=None, thresholds=None, related=None):
+    sensor = {"name": name, "kind": kind, "unit": unit, "value": value, "status": status, "source": "redfish"}
+    if value is None and status in ("ok", "unknown"):
+        sensor["status"] = "unavailable"
+    if status == "unknown":
+        sensor["status"] = "ok" if value is not None else "unavailable"
+    if context:
+        sensor["context"] = context
+    limits = {key: value for key, value in (thresholds or {}).items() if value is not None}
+    if limits:
+        sensor["thresholds"] = limits
+    if related:
+        sensor["related"] = related
+    return sensor
+
+
+SENSOR_KINDS = {"Temperature": ("temperature", "degrees C"), "Rotational": ("fan", "RPM"),
+                "Voltage": ("voltage", "Volts"), "Power": ("power", "Watts"), "Current": ("current", "Amps"),
+                "Percent": ("percent", "percent")}
+
+
+def sensors_from_collection(items):
+    """The newer Chassis/<id>/Sensors collection (Redfish 2019.4+)."""
+    result = []
+    for item in items:
+        kind, unit = SENSOR_KINDS.get(item.get("ReadingType"), ("other", item.get("ReadingUnits")))
+        thresholds = item.get("Thresholds") or {}
+        result.append(_sensor(item.get("Name") or item.get("Id") or "?", kind, item.get("ReadingUnits") or unit,
+                              item.get("Reading"), health(item.get("Status")), item.get("PhysicalContext"),
+                              {"upper_non_critical": _threshold(thresholds, "UpperCaution"),
+                               "upper_critical": _threshold(thresholds, "UpperCritical"),
+                               "lower_critical": _threshold(thresholds, "LowerCritical")},
+                              [_id(link) for link in item.get("RelatedItem") or [] if _id(link)]))
+    return result
+
+
+def sensors_from_thermal_power(thermal, power):
+    """The older Chassis/<id>/Thermal and /Power resources (deprecated, but what most BMCs serve)."""
+    result = []
+    for item in (thermal or {}).get("Temperatures") or []:
+        result.append(_sensor(item.get("Name") or "?", "temperature", "degrees C", item.get("ReadingCelsius"),
+                              health(item.get("Status")), item.get("PhysicalContext"),
+                              {"upper_non_critical": item.get("UpperThresholdNonCritical"),
+                               "upper_critical": item.get("UpperThresholdCritical"),
+                               "upper_non_recoverable": item.get("UpperThresholdFatal")},
+                              [_id(link) for link in item.get("RelatedItem") or [] if _id(link)]))
+    for item in (thermal or {}).get("Fans") or []:
+        unit = item.get("ReadingUnits") or "RPM"
+        result.append(_sensor(item.get("Name") or item.get("FanName") or "?", "fan" if unit == "RPM" else "percent",
+                              "RPM" if unit == "RPM" else "percent", item.get("Reading"), health(item.get("Status")),
+                              item.get("PhysicalContext"),
+                              {"lower_critical": item.get("LowerThresholdCritical")}))
+    for item in (power or {}).get("Voltages") or []:
+        result.append(_sensor(item.get("Name") or "?", "voltage", "Volts", item.get("ReadingVolts"),
+                              health(item.get("Status")), item.get("PhysicalContext"),
+                              {"lower_critical": item.get("LowerThresholdCritical"),
+                               "upper_critical": item.get("UpperThresholdCritical")}))
+    for item in (power or {}).get("PowerSupplies") or []:
+        result.append({"name": item.get("Name") or "Power supply", "kind": "discrete", "unit": "discrete",
+                       "value": None, "state": item.get("Status", {}).get("State"),
+                       "status": "ok" if health(item.get("Status")) in ("ok", "unknown") else health(item.get("Status")),
+                       "source": "redfish"})
+    for item in (power or {}).get("PowerControl") or []:
+        if item.get("PowerConsumedWatts") is not None:
+            result.append(_sensor(item.get("Name") or "Power consumed", "power", "Watts",
+                                  item.get("PowerConsumedWatts"), health(item.get("Status"))))
+    return result
+
+
+def read_sensors(client, max_age=0):
+    sensors = []
+    for chassis in client.chassis(max_age):
+        listed = client.linked(chassis, "Sensors", max_age)
+        if listed and listed.get("Members"):
+            sensors += sensors_from_collection(client.members(_id(chassis.get("Sensors")), max_age))
+        else:
+            sensors += sensors_from_thermal_power(client.linked(chassis, "Thermal", max_age),
+                                                  client.linked(chassis, "Power", max_age))
+    return sensors
+
+
+# --- PCIe ----------------------------------------------------------------------
+
+def _link(interface):
+    """A PCIeInterface object -> current and maximum generation and width, and whether it runs below max."""
+    if not isinstance(interface, dict):
+        return None
+    link = {"generation": interface.get("PCIeType"), "max_generation": interface.get("MaxPCIeType"),
+            "lanes": interface.get("LanesInUse"), "max_lanes": interface.get("MaxLanes")}
+    if not any(value is not None for value in link.values()):
+        return None
+    below = []
+    current, maximum = GEN_NUMBER.get(link["generation"]), GEN_NUMBER.get(link["max_generation"])
+    if current and maximum and current < maximum:
+        below.append(f"{link['generation']} of {link['max_generation']}")
+    if isinstance(link["lanes"], int) and isinstance(link["max_lanes"], int) and 0 < link["lanes"] < link["max_lanes"]:
+        below.append(f"x{link['lanes']} of x{link['max_lanes']}")
+    link["below_max"] = below
+    return link
+
+
+def _hex(value):
+    return value.lower() if isinstance(value, str) else value
+
+
+def pcie_inventory(client, max_age=0):
+    """PCIe devices, their functions and link state, slots, and the sensors tied to them."""
+    devices, seen = [], set()
+    sources = []
+    for system in client.systems(max_age):
+        sources += [_id(link) for link in system.get("PCIeDevices") or [] if _id(link)]
+    for chassis in client.chassis(max_age):
+        if _id(chassis.get("PCIeDevices")):
+            sources += [_id(member) for member in
+                        (client.linked(chassis, "PCIeDevices", max_age) or {}).get("Members") or []]
+    for path in sources[:MAX_MEMBERS]:
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        try:
+            device = client.get(path, max_age)
+        except IpmiError as error:
+            if error.kind == "unsupported":
+                continue
+            raise
+        entry = {"id": path, "name": device.get("Name") or device.get("Id"), "type": device.get("DeviceType"),
+                 "manufacturer": device.get("Manufacturer"), "model": device.get("Model"),
+                 "part_number": device.get("PartNumber"), "serial": device.get("SerialNumber"),
+                 "firmware": device.get("FirmwareVersion"), "status": health(device.get("Status")),
+                 "link": _link(device.get("PCIeInterface")), "functions": []}
+        slot = device.get("Slot")
+        if isinstance(slot, dict):
+            location = (slot.get("Location") or {}).get("PartLocation") or {}
+            entry["slot"] = {"type": slot.get("SlotType"), "lanes": slot.get("Lanes"),
+                             "label": location.get("ServiceLabel")}
+        functions = device.get("PCIeFunctions")
+        if _id(functions):
+            for function in client.members(_id(functions), max_age):
+                entry["functions"].append({
+                    "id": function.get("Id"), "class": function.get("DeviceClass"),
+                    "type": function.get("FunctionType"),
+                    "vendor_id": _hex(function.get("VendorId")), "device_id": _hex(function.get("DeviceId")),
+                    "subsystem_vendor_id": _hex(function.get("SubsystemVendorId")),
+                    "subsystem_id": _hex(function.get("SubsystemId")),
+                    "status": health(function.get("Status"))})
+        metrics = client.linked(device, "EnvironmentMetrics", max_age)
+        if metrics:
+            reading = (metrics.get("TemperatureCelsius") or {}).get("Reading")
+            power = (metrics.get("PowerWatts") or {}).get("Reading")
+            entry["metrics"] = {key: value for key, value in (("temperature_c", reading), ("power_w", power))
+                                if value is not None}
+        devices.append({key: value for key, value in entry.items() if value not in (None, [], {})})
+    sensors = [sensor for sensor in read_sensors(client, max_age)
+               if sensor.get("context") in PCIE_CONTEXTS or
+               any(re.search(r"/PCIe(Devices|Slots)(/|$)", related or "") for related in sensor.get("related", []))]
+    return devices, sensors
+
+
+# --- event log -----------------------------------------------------------------
+
+SEVERITY = {"ok": "ok", "warning": "warning", "critical": "critical"}
+
+
+def read_event_log(client, last=50):
+    """Entries of the first manager log service that has any (SEL on most BMCs)."""
+    for manager in client.managers():
+        services = client.linked(manager, "LogServices")
+        if not services:
+            continue
+        links = [_id(member) for member in services.get("Members") or []]
+        # The IPMI-style SEL first, then anything else.
+        links.sort(key=lambda link: 0 if link and re.search(r"/(SEL|Sel|IPMI|Log1)$", link) else 1)
+        for link in links:
+            if not link:
+                continue
+            service = client.get(link)
+            entries_link = _id(service.get("Entries"))
+            if not entries_link:
+                continue
+            collection = client.get(entries_link)
+            members = collection.get("Members") or []
+            events = []
+            for item in members[-int(last):] if members and "Message" in members[0] else []:
+                events.append(_event(item))
+            if not events and members:
+                for link_ in members[-int(last):]:
+                    if _id(link_):
+                        events.append(_event(client.get(_id(link_))))
+            return {"entries": collection.get("Members@odata.count", len(members)), "percent_used": None,
+                    "overflow": None,
+                    "last_add_time": events[-1]["date"] if events else None, "events": events, "log": link}
+    raise IpmiError("Redfish lists no log service with entries", "unsupported")
+
+
+def _event(item):
+    created = item.get("Created") or ""
+    date, _, clock = created.partition("T")
+    return {"id": item.get("Id"), "date": date, "time": clock[:8], "sensor": item.get("SensorType") or "",
+            "event": item.get("Message") or "", "severity": SEVERITY.get(str(item.get("Severity")).lower())}
+
+
+# --- the driver ------------------------------------------------------------------
+
+class RedfishDriver:
+    """A BMC driven over Redfish alone: power, boot, sensors, event log, inventory, identify, PCIe."""
+
+    family = "redfish"
+    description = "Redfish BMC (any vendor; standard DMTF properties only)"
+    default_cipher = None
+    fan_zones = ()
+
+    def __init__(self, target, client=None, **_):
+        self.target = target
+        self.redfish = client or RedfishClient(target)
+        self.ipmi = None
+
+    def capabilities(self):
+        return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
+                "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
+                "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True}
+
+    def sensors(self, kind=None, thresholds=True, max_age=0):
+        sensors = read_sensors(self.redfish, max_age)
+        return [sensor for sensor in sensors if sensor["kind"] == kind] if kind else sensors
+
+    def power_state(self):
+        return str(self.redfish.system().get("PowerState") or "unknown").lower()
+
+    def chassis_status(self):
+        system = self.redfish.system()
+        state = health(system.get("Status"))
+        result = {"power": str(system.get("PowerState") or "unknown").lower(), "health": state}
+        chassis = self.redfish.chassis()
+        if chassis:
+            intrusion = (chassis[0].get("PhysicalSecurity") or {}).get("IntrusionSensor")
+            if intrusion:
+                result["chassis_intrusion"] = intrusion not in ("Normal",)
+        result["system_fault"] = state in ("warning", "critical") or None
+        return result
+
+    def event_log(self, last=50):
+        return read_event_log(self.redfish, last)
+
+    def inventory(self):
+        system = self.redfish.system()
+        managers = self.redfish.managers()
+        manager = managers[0] if managers else {}
+        return {"bmc": {"firmware": manager.get("FirmwareVersion"), "manufacturer": manager.get("Manufacturer"),
+                        "product": manager.get("Model")},
+                "fru": {key: value for key, value in (
+                    ("Product Manufacturer", system.get("Manufacturer")), ("Product Name", system.get("Model")),
+                    ("Product Serial", system.get("SerialNumber")), ("Product Part Number", system.get("PartNumber")),
+                    ("Product Version", system.get("BiosVersion"))) if value}}
+
+    def board_name(self, inventory=None):
+        return (inventory or self.inventory())["fru"].get("Product Name")
+
+    def boot_device(self):
+        boot = self.redfish.system().get("Boot") or {}
+        return {"device": boot.get("BootSourceOverrideTarget"), "flags": [boot.get("BootSourceOverrideMode")]
+                if boot.get("BootSourceOverrideMode") else [],
+                "valid": boot.get("BootSourceOverrideEnabled") in ("Once", "Continuous")}
+
+    def _reset_action(self):
+        system = self.redfish.system()
+        action = (system.get("Actions") or {}).get("#ComputerSystem.Reset") or {}
+        if not action.get("target"):
+            raise IpmiError("this BMC offers no ComputerSystem.Reset action", "unsupported")
+        allowed = action.get("ResetType@Redfish.AllowableValues")
+        if allowed is None and action.get("@Redfish.ActionInfo"):
+            try:
+                info = self.redfish.get(action["@Redfish.ActionInfo"])
+                for parameter in info.get("Parameters") or []:
+                    if parameter.get("Name") == "ResetType":
+                        allowed = parameter.get("AllowableValues")
+            except IpmiError:
+                allowed = None
+        return system, action["target"], allowed
+
+    def power(self, action):
+        if action not in RESET_TYPES:
+            raise IpmiError(f"power action must be one of {', '.join(RESET_TYPES)}", "invalid")
+        system, target, allowed = self._reset_action()
+        choices = [kind for kind in RESET_TYPES[action] if allowed is None or kind in allowed]
+        if not choices:
+            raise IpmiError(f"this BMC allows {', '.join(allowed)}; none of them does {action}", "unsupported")
+        before = str(system.get("PowerState") or "unknown").lower()
+        self.redfish.post(target, {"ResetType": choices[0]})
+        return {"action": action, "power_before": before, "bmc_reply": f"ResetType {choices[0]} accepted"}
+
+    def set_boot_device(self, device, persistent=False, efi=False):
+        if device not in BOOT_TARGETS:
+            raise IpmiError(f"boot device must be one of {', '.join(BOOT_TARGETS)}", "invalid")
+        boot = {"BootSourceOverrideTarget": BOOT_TARGETS[device],
+                "BootSourceOverrideEnabled": "Disabled" if device == "none" else
+                "Continuous" if persistent else "Once"}
+        if efi:
+            boot["BootSourceOverrideMode"] = "UEFI"
+        self.redfish.patch(_id(self.redfish.system()) or "/redfish/v1/Systems/1", {"Boot": boot})
+        return {"device": device, "persistent": persistent, "efi": efi, "bmc_reply": "Boot override accepted"}
+
+    def identify(self, seconds=15, force=False):
+        system = self.redfish.system()
+        path = _id(system)
+        if "LocationIndicatorActive" in system:
+            self.redfish.patch(path, {"LocationIndicatorActive": bool(force or seconds)})
+        else:
+            self.redfish.patch(path, {"IndicatorLED": "Lit" if force else "Blinking" if seconds else "Off"})
+        note = "Redfish has no timed blink; the LED stays on until turned off (seconds=0)" if seconds and not force \
+            else None
+        return {"bmc_reply": "Indicator change accepted", **({"note": note} if note else {})}
+
+    def pcie(self, max_age=0, events=50, sensors=None, event_log=None):
+        import pcie
+        return pcie.collect(self, max_age=max_age, events=events, event_log=event_log)

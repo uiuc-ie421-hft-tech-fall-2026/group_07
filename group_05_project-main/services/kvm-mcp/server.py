@@ -111,6 +111,16 @@ TOOLS = [
           "max_age_s": {"type": "integer", "minimum": 0, "maximum": 600, "default": 0,
                         "description": "Reuse a reading up to this old"}},
          capability="sensors"),
+    tool("get_pcie_devices", "Read PCIe devices",
+         "PCIe devices the BMC knows about and their health: with Redfish, each device's model, vendor and "
+         "device IDs, link generation and width against their maximum, temperature and power; on any BMC, "
+         "add-in card sensors from IPMI and PCIe bus errors (PERR, SERR, AER) from the event log. "
+         "attention lists what needs a person; notes list links below their maximum and missing sources.",
+         {"events": {"type": "integer", "minimum": 0, "maximum": 500, "default": 100,
+                     "description": "How many event-log entries to search for bus errors"},
+          "max_age_s": {"type": "integer", "minimum": 0, "maximum": 3600, "default": 0,
+                        "description": "Reuse Redfish and sensor readings up to this old"}},
+         capability="pcie"),
     tool("get_event_log", "Read BMC event log",
          "The newest entries of the BMC's System Event Log (SEL), plus its fill level.",
          {"last": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}, capability="event_log"),
@@ -141,14 +151,14 @@ TOOLS = [
     tool("get_fan_status", "Read fan status",
          "BMC fan mode, zone duties where readable, and fan speed sensors.", capability="fan_mode"),
     tool("set_fan_mode", "Set BMC fan mode",
-         "Set the BMC's fan mode (Supermicro: standard, full, optimal, heavy_io; X10+ also pue). "
-         "Use full before set_fan_duty.",
+         "Set the BMC's fan mode (Supermicro: standard, full, optimal, heavy_io; X10+ also pue. Dell iDRAC 7/8: "
+         "standard = automatic, full = manual). Use full before set_fan_duty.",
          {"mode": {"type": "string", "enum": ["standard", "full", "optimal", "pue", "heavy_io"]}},
          required=("server", "mode"), level="control", capability="fan_mode"),
     tool("set_fan_duty", "Set fan zone duty",
-         "Set a fan zone's duty cycle in percent while the fan mode is full. Zone 0 = CPU/system fans "
-         "(FAN1..), zone 1 = peripheral fans (FANA..). Refuses values below the target's min_fan_duty "
-         "unless force_low=true.",
+         "Set a fan zone's duty cycle in percent while the fan mode is full. Supermicro: zone 0 = CPU/system "
+         "fans (FAN1..), zone 1 = peripheral fans (FANA..). Dell: zone 0 = all fans. Refuses values below the "
+         "target's min_fan_duty unless force_low=true.",
          {"zone": {"type": "integer", "minimum": 0, "maximum": 1},
           "percent": {"type": "integer", "minimum": 0, "maximum": 100},
           "force_low": {"type": "boolean", "default": False}},
@@ -269,8 +279,8 @@ class Hub:
             target = self.target(name)
             found = self.detection(name) if target["driver"] == "auto" else self.detections.get(name)
             if target["driver"] == "auto" and not found.get("driver"):
-                raise ToolError(f"no IPMI BMC detected at {target['host']}; check the address, cabling and "
-                                "that IPMI-over-LAN is enabled", "unreachable")
+                raise ToolError(f"no BMC detected at {target['host']} (no IPMI or Redfish answer); check the "
+                                "address, cabling, and that IPMI-over-LAN or Redfish is enabled", "unreachable")
             self.drivers[name] = detect.make_driver(target, found, runner=self.runner)
         return self.drivers[name]
 
@@ -393,8 +403,10 @@ class Hub:
             except IpmiError as error:
                 result[key] = {"error": str(error), "kind": error.kind}
         section("chassis", driver.chassis_status)
+        readings = {}
         def problem_sensors():
             sensors = driver.sensors(thresholds=False, max_age=30)
+            readings["sensors"] = sensors
             bad = [sensor for sensor in sensors if sensor["status"] not in ("ok", "unavailable")]
             temps = [s for s in sensors if s["kind"] == "temperature" and isinstance(s["value"], (int, float))]
             hottest = max(temps, key=lambda s: s["value"]) if temps else None
@@ -403,6 +415,14 @@ class Hub:
         section("sensors", problem_sensors)
         if events:
             section("recent_events", lambda: driver.event_log(events))
+        if driver.capabilities().get("pcie"):
+            def pcie_summary():
+                log = result.get("recent_events")
+                found = driver.pcie(max_age=300, events=events, sensors=readings.get("sensors"),
+                                    event_log=log if isinstance(log, dict) and "events" in log else None)
+                return {"devices": len(found["devices"]), "sources": found["sources"],
+                        "attention": found["attention"], "notes": found["notes"]}
+            section("pcie", pcie_summary)
         if driver.capabilities().get("fan_mode"):
             section("fan_mode", lambda: driver.fan_mode()["mode"])
         attention = []
@@ -413,6 +433,9 @@ class Hub:
                 attention.append(key.replace("_", " "))
         for sensor in (result.get("sensors") or {}).get("problems", []):
             attention.append(f"{sensor['name']} is {sensor['status']}")
+        for item in (result.get("pcie") or {}).get("attention", []):
+            if item not in attention:
+                attention.append(item)
         result["attention"] = attention
         return result
 
@@ -421,6 +444,9 @@ class Hub:
         if only_problems:
             sensors = [s for s in sensors if s["status"] not in ("ok", "unavailable")]
         return {"server": server, "sensors": sensors}
+
+    def tool_get_pcie_devices(self, driver, server, events, max_age_s):
+        return {"server": server, "bmc": driver.family, **driver.pcie(max_age=max_age_s, events=events)}
 
     def tool_get_event_log(self, driver, server, last):
         return {"server": server, **driver.event_log(last)}

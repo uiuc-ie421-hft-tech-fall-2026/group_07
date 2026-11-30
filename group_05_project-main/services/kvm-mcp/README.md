@@ -8,7 +8,8 @@ VGA output. It runs on the hub, speaks MCP over stdio, and needs only Python 3.1
 
 It sits next to the kvm-bmc sidecar rather than replacing it: the sidecar feeds the web console
 from one Redfish BMC, while this server is the agent's control path to any number of BMCs, with
-IPMI as its common language so it also reaches BMCs that have no Redfish, such as the X9.
+IPMI as its common language so it also reaches BMCs that have no Redfish, such as the X9, and
+Redfish beside it for BMCs whose IPMI is off or that report more over Redfish.
 
 ## BMC detection
 
@@ -30,7 +31,45 @@ firmware with no Redfish is taken to be an X9 at medium confidence. The result n
 | --- | --- | --- |
 | `supermicro-x9` | X9 boards (Nuvoton WPCM450, ATEN firmware) | cipher suite 3; fan mode; fan duty via `0x30 0x91 0x5A 0x03`; console screenshot via the ATEN web CGI; dedicated/shared LAN mode |
 | `supermicro` | X10, X11, H11, H12 | fan mode; fan duty via `0x30 0x70 0x66`; LAN mode |
+| `dell` | Dell iDRAC 7/8 (12th and 13th generation PowerEdge) | fan mode and duty via `0x30 0x30`; iDRAC 9 firmware 3.30+ refuses it and the tools say so |
 | `ipmi` | anything else that speaks IPMI | power, boot device, sensors, SEL, FRU, identify, SOL, BMC reset, users, LAN settings, raw |
+| `redfish` | a BMC with Redfish and no IPMI answer (IPMI over LAN off, or blocked) | power, boot device, sensors, event log, inventory, identify, PCIe; no SOL, fans, users or raw |
+
+### Fallbacks
+
+Each IPMI driver keeps a Redfish client beside it when detection found a Redfish service, so one
+board maker's quirks never leave a server without a path:
+
+1. The vendor driver (X9, Supermicro, Dell) for what only its OEM commands do: fan control,
+   the X9 screenshot, LAN mode.
+2. Generic IPMI for everything else.
+3. Redfish when IPMI fails. Reads (power state, chassis status, sensors, event log) fall back
+   when IPMI is unreachable, will not open a session, times out or does not support the command.
+   Power control falls back only when IPMI never reached the BMC: after a timeout the command
+   may already have run, so it is not sent a second time. A rejected password does not fall back.
+   A result that came over Redfish says `"via": "redfish"` (power) or `"source": "redfish"` (sensors).
+4. A BMC with Redfish and no IPMI at all gets the `redfish` driver.
+
+Only standard DMTF Redfish properties are read, so the same code serves iDRAC, iLO, XClarity,
+Supermicro, ASRock Rack, Gigabyte and OpenBMC; vendor OEM extensions are ignored. Set
+`redfish = off` on a target to keep the hub to IPMI, or give a base URL when Redfish is on
+another port.
+
+### PCIe devices
+
+`get_pcie_devices` gathers what the BMC knows about add-in cards, richest source first:
+
+| Source | Gives |
+| --- | --- |
+| Redfish `PCIeDevices` and `PCIeFunctions` | name, maker, model, serial, firmware, health, slot, vendor and device IDs per function, link generation and width against their maximum, temperature and power from `EnvironmentMetrics` |
+| Redfish sensors | sensors whose `PhysicalContext` is a GPU, NIC, storage or other PCIe device, or that point at a PCIe device or slot |
+| IPMI SDR | sensors on entity 11 (add-in card), or named like a card (AOC, GPU, NIC, NVMe, M.2, riser, HBA, OCP, slot) |
+| IPMI SEL | PCI PERR/SERR and bus correctable, uncorrectable and fatal errors (how AER reaches the BMC) |
+
+Unhealthy devices or functions, card sensors past a threshold and logged bus errors go in
+`attention` (and into `server_overview`'s). A link running below its maximum (Gen3 in a Gen4
+slot, x8 of x16) is listed under `notes`, since it is often just the slot. IPMI never lists the
+devices themselves, so on an X9 only card sensors and bus errors show.
 
 `discover_bmcs` RMCP-pings a whole subnet (up to /22) to find BMCs on the switch before they are
 configured. Without a network it uses the hub's management network from `docs/HUB-NETWORK.md`.
@@ -43,9 +82,10 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `discover_bmcs` | read | find BMCs on a subnet (default: the hub's management network), with DHCP leases |
 | `hub_network` | read | the hub's mode (one or two ports), interfaces, addresses, BMC leases, warnings |
 | `detect_bmc` | read | BMC type, evidence, active driver and capabilities |
-| `server_overview` | read | power, chassis faults, problem sensors, hottest sensor, recent events, fan mode, and an `attention` list |
+| `server_overview` | read | power, chassis faults, problem sensors, hottest sensor, recent events, PCIe summary, fan mode, and an `attention` list |
 | `get_sensors` | read | readings with status and, by default, thresholds |
 | `get_event_log` | read | newest SEL entries and fill level |
+| `get_pcie_devices` | read | PCIe devices, link state, card temperatures and power, logged bus errors |
 | `get_inventory` | read | BMC firmware, FRU (board, serials) |
 | `get_bmc_network` | read | BMC LAN settings, IPMI users, dedicated/shared mode |
 | `get_boot_device` | read | pending boot override |
@@ -125,4 +165,6 @@ Things to confirm on the real board, in this order (each is a guess until seen w
 
 `make test-bmc-mcp` runs everything against a fake X9: a UDP responder for the unauthenticated
 probes, a fake `ipmitool` that answers like an X9DRi-LN4+ and refuses cipher suite 17, and an
-HTTP server imitating the ATEN CGI. No hardware or network access is needed.
+HTTP server imitating the ATEN CGI. `test_bmc_fallbacks.py` adds a fake Redfish service (GPU,
+NIC, sensors, SEL) for the Redfish driver, the IPMI-to-Redfish fallbacks, PCIe metrics from both
+protocols, and the Dell fan commands. No hardware or network access is needed.

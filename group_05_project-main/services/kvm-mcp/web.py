@@ -59,11 +59,14 @@ class Session:
             _NoRedirect(),
         )
 
-    def request(self, path, data=None, headers=None, timeout=None):
-        """Returns (status, headers, body bytes). HTTP errors return their status, not raise."""
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        """Returns (status, headers, body bytes). HTTP errors return their status, not raise.
+
+        A dict is sent form-encoded; bytes are sent as they are (set Content-Type in headers).
+        `method` overrides the default of POST with a body and GET without (Redfish needs PATCH)."""
         url = self.base_url + path
         body = urllib.parse.urlencode(data).encode() if isinstance(data, dict) else data
-        request = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET")
+        request = urllib.request.Request(url, data=body, method=method or ("POST" if body is not None else "GET"))
         request.add_header("User-Agent", "Mozilla/5.0 (kvm-hub)")
         request.add_header("Referer", self.base_url + "/")
         for key, value in (headers or {}).items():

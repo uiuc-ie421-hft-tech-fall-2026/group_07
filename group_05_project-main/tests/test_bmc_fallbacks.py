@@ -1,0 +1,436 @@
+"""BMC MCP server: Redfish and vendor fallbacks, and PCIe device metrics, against fake BMCs.
+
+The fake Redfish service is a dict of resources served from memory (and, for one
+test, over a real HTTP server, to exercise PATCH through web.Session). The fake
+ipmitool is a function that answers per command or fails like an unreachable BMC.
+"""
+
+import http.server
+import json
+from pathlib import Path
+import sys
+import threading
+from types import SimpleNamespace
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICE = ROOT / "services/kvm-mcp"
+sys.path.insert(0, str(SERVICE))
+
+import detect  # noqa: E402
+import dell  # noqa: E402
+import ipmi  # noqa: E402
+from ipmi import IpmiError  # noqa: E402
+import pcie  # noqa: E402
+import redfish  # noqa: E402
+import server  # noqa: E402
+import targets  # noqa: E402
+
+TARGET = {"host": "10.0.0.9", "user": "admin", "password": "secret", "verify_tls": False, "redfish": "auto",
+          "min_fan_duty": 25}
+
+
+def resources():
+    """A small but complete Redfish tree: one system with a GPU and a NIC, one chassis, one manager."""
+    return {
+        "/redfish/v1/Systems": {"Members": [{"@odata.id": "/redfish/v1/Systems/1"}]},
+        "/redfish/v1/Systems/1": {
+            "@odata.id": "/redfish/v1/Systems/1", "PowerState": "On", "Manufacturer": "Contoso",
+            "Model": "R9000", "SerialNumber": "SN1", "BiosVersion": "2.1", "Status": {"Health": "OK"},
+            "IndicatorLED": "Off",
+            "Boot": {"BootSourceOverrideTarget": "None", "BootSourceOverrideEnabled": "Disabled"},
+            "Actions": {"#ComputerSystem.Reset": {
+                "target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",
+                "ResetType@Redfish.AllowableValues": ["On", "ForceOff", "GracefulShutdown", "ForceRestart"]}},
+            "PCIeDevices": [{"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/gpu0"},
+                            {"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/nic0"}]},
+        "/redfish/v1/Systems/1/PCIeDevices/gpu0": {
+            "Id": "gpu0", "Name": "GPU 0", "DeviceType": "SingleFunction", "Manufacturer": "NVIDIA",
+            "Model": "A100", "Status": {"State": "Enabled", "Health": "Warning"},
+            "PCIeInterface": {"PCIeType": "Gen4", "MaxPCIeType": "Gen4", "LanesInUse": 16, "MaxLanes": 16},
+            "Slot": {"SlotType": "FullLength", "Lanes": 16, "Location": {"PartLocation": {"ServiceLabel": "Slot 1"}}},
+            "PCIeFunctions": {"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/gpu0/PCIeFunctions"},
+            "EnvironmentMetrics": {"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/gpu0/EnvironmentMetrics"}},
+        "/redfish/v1/Systems/1/PCIeDevices/gpu0/PCIeFunctions": {
+            "Members": [{"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/gpu0/PCIeFunctions/0"}]},
+        "/redfish/v1/Systems/1/PCIeDevices/gpu0/PCIeFunctions/0": {
+            "Id": "0", "DeviceClass": "DisplayController", "FunctionType": "Physical", "VendorId": "0x10DE",
+            "DeviceId": "0x20B0", "Status": {"Health": "OK"}},
+        "/redfish/v1/Systems/1/PCIeDevices/gpu0/EnvironmentMetrics": {
+            "TemperatureCelsius": {"Reading": 71}, "PowerWatts": {"Reading": 250}},
+        "/redfish/v1/Systems/1/PCIeDevices/nic0": {
+            "Id": "nic0", "Name": "NIC 0", "Model": "X710", "Status": {"Health": "OK"},
+            "PCIeInterface": {"PCIeType": "Gen3", "MaxPCIeType": "Gen4", "LanesInUse": 4, "MaxLanes": 8}},
+        "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+        "/redfish/v1/Chassis/1": {
+            "@odata.id": "/redfish/v1/Chassis/1", "PhysicalSecurity": {"IntrusionSensor": "Normal"},
+            "Thermal": {"@odata.id": "/redfish/v1/Chassis/1/Thermal"},
+            "Power": {"@odata.id": "/redfish/v1/Chassis/1/Power"}},
+        "/redfish/v1/Chassis/1/Thermal": {
+            "Temperatures": [
+                {"Name": "CPU1 Temp", "ReadingCelsius": 48, "PhysicalContext": "CPU", "Status": {"Health": "OK"},
+                 "UpperThresholdCritical": 95},
+                {"Name": "GPU0 Temp", "ReadingCelsius": 71, "PhysicalContext": "GPU", "Status": {"Health": "OK"}},
+                {"Name": "Slot 3 Temp", "ReadingCelsius": 88, "Status": {"Health": "Critical"},
+                 "RelatedItem": [{"@odata.id": "/redfish/v1/Chassis/1/PCIeSlots"}]}],
+            "Fans": [{"Name": "FAN1", "Reading": 5400, "ReadingUnits": "RPM", "Status": {"Health": "OK"}}]},
+        "/redfish/v1/Chassis/1/Power": {
+            "Voltages": [{"Name": "12V", "ReadingVolts": 12.1, "Status": {"Health": "OK"}}],
+            "PowerControl": [{"Name": "System Power", "PowerConsumedWatts": 610}]},
+        "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
+        "/redfish/v1/Managers/1": {
+            "FirmwareVersion": "5.10", "Manufacturer": "Contoso", "Model": "BMC9",
+            "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
+        "/redfish/v1/Managers/1/LogServices": {"Members": [{"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL"}]},
+        "/redfish/v1/Managers/1/LogServices/SEL": {
+            "Entries": {"@odata.id": "/redfish/v1/Managers/1/LogServices/SEL/Entries"}},
+        "/redfish/v1/Managers/1/LogServices/SEL/Entries": {
+            "Members@odata.count": 2,
+            "Members": [
+                {"Id": "1", "Created": "2026-11-20T08:00:01+00:00", "SensorType": "Power Supply",
+                 "Message": "PSU 1 restored", "Severity": "OK"},
+                {"Id": "2", "Created": "2026-11-21T09:30:00+00:00", "SensorType": "Critical Interrupt",
+                 "Message": "PCI SERR on bus 3B", "Severity": "Critical"}]},
+    }
+
+
+class FakeSession:
+    """Stands in for web.Session: serves resources and records every write."""
+
+    def __init__(self, tree=None, status=None):
+        self.tree = tree if tree is not None else resources()
+        self.status = status
+        self.writes = []
+        self.gets = []
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        if self.status:
+            return self.status, {}, b""
+        if data is not None:
+            self.writes.append((method or "POST", path, json.loads(data)))
+            return 204, {}, b""
+        self.gets.append(path)
+        if path not in self.tree:
+            return 404, {}, b'{"error": {"message": "not found"}}'
+        return 200, {}, json.dumps(self.tree[path]).encode()
+
+
+def client(tree=None, **kwargs):
+    return redfish.RedfishClient(TARGET, session=FakeSession(tree, **kwargs), base="https://10.0.0.9")
+
+
+def done(stdout="", returncode=0, stderr=""):
+    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class FakeIpmitool:
+    """A runner for ipmi.Ipmitool: answers by command, or fails every call like a dead BMC."""
+
+    def __init__(self, answers=None, stderr=None):
+        self.answers = answers or {}
+        self.stderr = stderr
+        self.calls = []
+
+    def __call__(self, argv, env, timeout, stdin):
+        command = argv[argv.index("2") + 1:] if "-R" in argv else argv
+        command = command[2:] if command[:1] == ["-C"] else command
+        self.calls.append(command)
+        if self.stderr:
+            return done(returncode=1, stderr=self.stderr)
+        for prefix, answer in self.answers.items():
+            if " ".join(command).startswith(prefix):
+                return answer if isinstance(answer, SimpleNamespace) else done(answer)
+        return done(returncode=1, stderr="Invalid command")
+
+
+UNREACHABLE = "Error: Unable to establish IPMI v2 / RMCP+ session\nNo response from remote controller"
+TIMEOUT_ERROR = IpmiError("the BMC did not answer in time", "timeout")
+
+
+class ClassifyTests(unittest.TestCase):
+    def test_dell_with_ipmi_gets_the_dell_driver(self):
+        result = detect.classify({"ipmi": {"ipmi_supported": True}, "redfish": None,
+                                  "identity": {"bmc": {"manufacturer_id": 674}, "fru": {}}})
+        self.assertEqual(result["family"], "dell")
+
+    def test_redfish_without_ipmi_gets_the_redfish_driver(self):
+        result = detect.classify({"ipmi": None, "redfish": {"version": "1.11.0", "vendor": "HPE", "oem": ["Hpe"]}})
+        self.assertEqual((result["family"], result["confidence"]), ("redfish", "medium"))
+
+    def test_nothing_answering_gets_no_driver(self):
+        self.assertIsNone(detect.classify({"ipmi": None, "redfish": None})["family"])
+
+    def test_redfish_is_probed_when_the_web_ui_is_off(self):
+        probed = []
+        probes = {"rmcp_ping": lambda host, port: None, "channel_auth": lambda host, port: None,
+                  "web": lambda *a: self.fail("web probed with web=off"),
+                  "redfish": lambda host, verify, base=None: probed.append(base) or {"version": "1.6.0", "oem": []}}
+        result = detect.detect({**TARGET, "web": "off"}, probes=probes)
+        self.assertEqual(probed, ["auto"])
+        self.assertEqual(result["driver"], "redfish")
+
+    def test_redfish_off_skips_the_probe_and_the_client(self):
+        probes = {"rmcp_ping": lambda host, port: {"ipmi_supported": True}, "channel_auth": lambda host, port: None,
+                  "web": lambda *a: None, "redfish": lambda *a, **k: self.fail("Redfish probed with redfish=off")}
+        detected = detect.detect({**TARGET, "redfish": "off", "user": ""}, probes=probes)
+        driver = detect.make_driver({**TARGET, "redfish": "off", "driver": "auto"}, detected)
+        self.assertIsNone(driver.redfish)
+
+    def test_make_driver_keeps_a_redfish_client_beside_ipmi(self):
+        detected = {"driver": "dell", "redfish": {"version": "1.6.0"}, "identity": {}}
+        driver = detect.make_driver({**TARGET, "driver": "auto"}, detected)
+        self.assertIsInstance(driver, dell.DellDriver)
+        self.assertIsInstance(driver.redfish, redfish.RedfishClient)
+
+    def test_target_options(self):
+        config = targets.make_target("lab", {"host": "10.0.0.9", "driver": "redfish", "user": "admin",
+                                             "password": "a-redfish-password-longer-than-20",
+                                             "redfish": "https://10.0.0.9:8443/"})
+        self.assertEqual((config["driver"], config["redfish"]), ("redfish", "https://10.0.0.9:8443"))
+        with self.assertRaises(targets.ConfigError):
+            targets.make_target("lab", {"host": "10.0.0.9", "redfish": "javascript:alert(1)"})
+        with self.assertRaises(targets.ConfigError):
+            targets.make_target("lab", {"host": "10.0.0.9", "user": "admin",
+                                        "password": "a-redfish-password-longer-than-20"})
+
+
+class RedfishDriverTests(unittest.TestCase):
+    def setUp(self):
+        self.client = client()
+        self.driver = redfish.RedfishDriver(TARGET, client=self.client)
+
+    def test_sensors_from_thermal_and_power(self):
+        sensors = {sensor["name"]: sensor for sensor in self.driver.sensors()}
+        self.assertEqual(sensors["CPU1 Temp"]["value"], 48)
+        self.assertEqual(sensors["CPU1 Temp"]["thresholds"]["upper_critical"], 95)
+        self.assertEqual(sensors["FAN1"]["kind"], "fan")
+        self.assertEqual(sensors["System Power"]["value"], 610)
+        self.assertEqual(sensors["Slot 3 Temp"]["status"], "critical")
+        self.assertTrue(all(sensor["source"] == "redfish" for sensor in sensors.values()))
+
+    def test_sensors_from_the_newer_collection(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1"]["Sensors"] = {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}
+        tree["/redfish/v1/Chassis/1/Sensors"] = {"Members": [{"@odata.id": "/redfish/v1/Chassis/1/Sensors/Inlet"}]}
+        tree["/redfish/v1/Chassis/1/Sensors/Inlet"] = {
+            "Id": "Inlet", "Name": "Inlet Temp", "ReadingType": "Temperature", "Reading": 24,
+            "ReadingUnits": "Cel", "Status": {"Health": "OK"}, "Thresholds": {"UpperCritical": {"Reading": 45}}}
+        sensors = redfish.RedfishDriver(TARGET, client=client(tree)).sensors()
+        self.assertEqual([(s["name"], s["kind"], s["value"]) for s in sensors], [("Inlet Temp", "temperature", 24)])
+        self.assertEqual(sensors[0]["thresholds"], {"upper_critical": 45})
+
+    def test_power_picks_an_allowed_reset_type(self):
+        result = self.driver.power("cycle")
+        self.assertEqual(self.client.session.writes[-1],
+                         ("POST", "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", {"ResetType": "ForceRestart"}))
+        self.assertEqual(result["power_before"], "on")
+
+    def test_power_refuses_what_the_bmc_does_not_allow(self):
+        with self.assertRaises(IpmiError) as caught:
+            self.driver.power("diag")
+        self.assertEqual(caught.exception.kind, "unsupported")
+        self.assertEqual(self.client.session.writes, [])
+
+    def test_boot_override_is_a_patch(self):
+        self.driver.set_boot_device("pxe", efi=True)
+        self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
+            "BootSourceOverrideTarget": "Pxe", "BootSourceOverrideEnabled": "Once", "BootSourceOverrideMode": "UEFI"}}))
+
+    def test_identify_uses_indicator_led_on_older_services(self):
+        self.driver.identify(seconds=15)
+        self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"IndicatorLED": "Blinking"}))
+
+    def test_event_log_reads_the_sel_entries(self):
+        log = self.driver.event_log(10)
+        self.assertEqual(log["entries"], 2)
+        self.assertEqual(log["events"][-1]["event"], "PCI SERR on bus 3B")
+        self.assertEqual((log["events"][-1]["date"], log["events"][-1]["time"]), ("2026-11-21", "09:30:00"))
+
+    def test_inventory_and_chassis_status(self):
+        inventory = self.driver.inventory()
+        self.assertEqual(inventory["bmc"]["firmware"], "5.10")
+        self.assertEqual(self.driver.board_name(inventory), "R9000")
+        status = self.driver.chassis_status()
+        self.assertEqual((status["power"], status["chassis_intrusion"]), ("on", False))
+
+    def test_bad_credentials_are_an_auth_error(self):
+        with self.assertRaises(IpmiError) as caught:
+            redfish.RedfishDriver(TARGET, client=client(status=401)).power_state()
+        self.assertEqual(caught.exception.kind, "auth")
+
+
+class PcieTests(unittest.TestCase):
+    def test_redfish_inventory(self):
+        driver = redfish.RedfishDriver(TARGET, client=client())
+        found = driver.pcie(events=50)
+        devices = {device["id"].rsplit("/", 1)[1]: device for device in found["devices"]}
+        gpu = devices["gpu0"]
+        self.assertEqual(gpu["functions"][0]["vendor_id"], "0x10de")
+        self.assertEqual(gpu["metrics"], {"temperature_c": 71, "power_w": 250})
+        self.assertEqual(gpu["slot"]["label"], "Slot 1")
+        self.assertEqual(devices["nic0"]["link"]["below_max"], ["Gen3 of Gen4", "x4 of x8"])
+        self.assertEqual(found["sources"], ["redfish", "event-log"])
+        names = {sensor["name"] for sensor in found["sensors"]}
+        self.assertEqual(names, {"GPU0 Temp", "Slot 3 Temp"})
+        # A degraded link is a note, not an alert; a warning device, a hot slot and a bus error are alerts.
+        self.assertTrue(any("NIC 0 links at Gen3 of Gen4 and x4 of x8" in note for note in found["notes"]))
+        self.assertFalse(any("NIC 0" in item for item in found["attention"]))
+        self.assertIn("PCIe GPU 0 is warning", found["attention"])
+        self.assertIn("Slot 3 Temp is critical", found["attention"])
+        self.assertTrue(any("1 PCIe bus error" in item for item in found["attention"]))
+
+    def test_chassis_pcie_collection_and_no_duplicates(self):
+        tree = resources()
+        tree["/redfish/v1/Chassis/1"]["PCIeDevices"] = {"@odata.id": "/redfish/v1/Chassis/1/PCIeDevices"}
+        tree["/redfish/v1/Chassis/1/PCIeDevices"] = {"Members": [{"@odata.id": "/redfish/v1/Systems/1/PCIeDevices/gpu0"}]}
+        devices, _ = redfish.pcie_inventory(client(tree))
+        self.assertEqual(len(devices), 2)
+
+    def test_ipmi_only_board_uses_card_sensors_and_the_sel(self):
+        tool = FakeIpmitool({
+            "sdr elist full": "CPU Temp | 01h | ok | 3.1 | 45 degrees C\n"
+                              "AOC_NIC_TEMP | 30h | ok | 11.1 | 62 degrees C\n"
+                              "Riser1 Temp | 31h | ucr | 7.1 | 91 degrees C\n"
+                              "FAN1 | 41h | ok | 29.1 | 3500 RPM\n",
+            "sel elist": "   1 | 11/21/2026 | 09:30:00 | Critical Interrupt #0x1c | PCI PERR | Asserted\n"
+                         "   2 | 11/21/2026 | 09:31:00 | Critical Interrupt #0x1c | PCI PERR | Deasserted\n"
+                         "   3 | 11/22/2026 | 10:00:00 | Power Supply #0x50 | Failure detected | Asserted\n",
+            "sel info": "Entries : 3\n"})
+        driver = ipmi.IpmiDriver(TARGET, runner=tool)
+        found = driver.pcie(events=50)
+        self.assertEqual(found["sources"], ["ipmi-sdr", "event-log"])
+        self.assertEqual({sensor["name"] for sensor in found["sensors"]}, {"AOC_NIC_TEMP", "Riser1 Temp"})
+        self.assertEqual([event["id"] for event in found["bus_errors"]], ["1"])
+        self.assertIn("Riser1 Temp is critical", found["attention"])
+        self.assertTrue(any("devices themselves cannot be listed" in note for note in found["notes"]))
+
+    def test_card_sensor_names(self):
+        for name in ("AOC_SAS_Temp", "GPU1 Temp", "M.2 Temp", "NVMe_SSD1", "PCIe Slot2 Temp", "OCP NIC Temp"):
+            self.assertTrue(pcie.card_sensor({"name": name}), name)
+        for name in ("CPU1 Temp", "System Temp", "FAN3", "DIMMA1 Temp", "Vcpu"):
+            self.assertFalse(pcie.card_sensor({"name": name}), name)
+
+
+class FallbackTests(unittest.TestCase):
+    def test_unreachable_ipmi_reads_over_redfish(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        self.assertEqual(driver.power_state(), "on")
+        self.assertTrue(any(sensor["name"] == "CPU1 Temp" for sensor in driver.sensors()))
+        self.assertEqual(driver.event_log(5)["entries"], 2)
+
+    def test_unreachable_ipmi_power_goes_over_redfish(self):
+        rf = client()
+        driver = ipmi.IpmiDriver(TARGET, runner=FakeIpmitool(stderr=UNREACHABLE), redfish=rf)
+        result = driver.power("off")
+        self.assertEqual(result["via"], "redfish")
+        self.assertEqual(rf.session.writes[-1][2], {"ResetType": "ForceOff"})
+
+    def test_a_timeout_does_not_repeat_a_power_command(self):
+        rf = client()
+        driver = ipmi.IpmiDriver(TARGET, runner=FakeIpmitool({"chassis power status": "Chassis Power is on"}),
+                                 redfish=rf)
+        original = driver.ipmi.run
+
+        def run(*arguments, **kwargs):
+            if arguments[:2] == ("chassis", "power") and arguments[2] != "status":
+                raise TIMEOUT_ERROR
+            return original(*arguments, **kwargs)
+        driver.ipmi.run = run
+        with self.assertRaises(IpmiError) as caught:
+            driver.power("off")
+        self.assertEqual(caught.exception.kind, "timeout")
+        self.assertEqual(rf.session.writes, [])
+
+    def test_bad_password_does_not_fall_back(self):
+        driver = ipmi.IpmiDriver(TARGET, runner=FakeIpmitool(stderr="RAKP 2 HMAC is invalid"), redfish=client())
+        with self.assertRaises(IpmiError) as caught:
+            driver.power_state()
+        self.assertEqual(caught.exception.kind, "auth")
+
+    def test_both_failing_names_both(self):
+        driver = ipmi.IpmiDriver(TARGET, runner=FakeIpmitool(stderr=UNREACHABLE), redfish=client(status=503))
+        with self.assertRaises(IpmiError) as caught:
+            driver.power_state()
+        self.assertIn("Redfish also failed", str(caught.exception))
+
+    def test_without_redfish_the_ipmi_error_stands(self):
+        driver = ipmi.IpmiDriver(TARGET, runner=FakeIpmitool(stderr=UNREACHABLE))
+        with self.assertRaises(IpmiError) as caught:
+            driver.power_state()
+        self.assertEqual(caught.exception.kind, "session")
+
+
+class DellTests(unittest.TestCase):
+    def test_fan_override_bytes(self):
+        tool = FakeIpmitool({"raw 0x30 0x30": ""})
+        driver = dell.DellDriver(TARGET, runner=tool)
+        with self.assertRaises(IpmiError):
+            driver.set_fan_duty(0, 40)          # still in automatic mode
+        driver.set_fan_mode("full")
+        driver.set_fan_duty(0, 40)
+        driver.set_fan_mode("standard")
+        raw = [call[call.index("raw"):] for call in tool.calls if "raw" in call]
+        self.assertEqual(raw, [["raw", "0x30", "0x30", "0x01", "0x00"],
+                               ["raw", "0x30", "0x30", "0x02", "0xff", "0x28"],
+                               ["raw", "0x30", "0x30", "0x01", "0x01"]])
+        self.assertEqual(driver.fan_mode()["mode"], "standard")
+
+    def test_min_fan_duty_is_kept(self):
+        driver = dell.DellDriver(TARGET, runner=FakeIpmitool({"raw 0x30 0x30": ""}))
+        driver.set_fan_mode("full")
+        with self.assertRaises(IpmiError):
+            driver.set_fan_duty(0, 10)
+
+    def test_idrac9_refusal_is_explained(self):
+        driver = dell.DellDriver(TARGET, runner=FakeIpmitool({"raw": done(returncode=1, stderr="rsp=0xc1")}))
+        with self.assertRaises(IpmiError) as caught:
+            driver.set_fan_mode("full")
+        self.assertEqual(caught.exception.kind, "unsupported")
+        self.assertIn("iDRAC 9", str(caught.exception))
+
+
+class OverviewTests(unittest.TestCase):
+    def test_overview_carries_pcie_attention(self):
+        hub = server.Hub({"targets": {}, "hub": {"audit_log": "/dev/null"}})
+        driver = redfish.RedfishDriver(TARGET, client=client())
+        result = hub.tool_server_overview(driver, "lab", 20)
+        self.assertEqual(result["pcie"]["devices"], 2)
+        self.assertIn("PCIe GPU 0 is warning", result["attention"])
+        self.assertEqual(result["attention"].count("Slot 3 Temp is critical"), 1)
+
+    def test_get_pcie_devices_tool(self):
+        hub = server.Hub({"targets": {}, "hub": {"audit_log": "/dev/null"}})
+        driver = redfish.RedfishDriver(TARGET, client=client())
+        result = hub.tool_get_pcie_devices(driver, "lab", 20, 0)
+        self.assertEqual((result["server"], result["bmc"], len(result["devices"])), ("lab", "redfish", 2))
+
+
+class PatchHandler(http.server.BaseHTTPRequestHandler):
+    seen = []
+
+    def do_PATCH(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        PatchHandler.seen.append((self.path, self.headers["Content-Type"], json.loads(body)))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class WebSessionPatchTest(unittest.TestCase):
+    def test_patch_goes_out_as_json(self):
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), PatchHandler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            rf = redfish.RedfishClient({**TARGET, "redfish": f"http://127.0.0.1:{httpd.server_port}"})
+            rf.patch("/redfish/v1/Systems/1", {"IndicatorLED": "Off"})
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertEqual(PatchHandler.seen, [("/redfish/v1/Systems/1", "application/json", {"IndicatorLED": "Off"})])
+
+
+if __name__ == "__main__":
+    unittest.main()

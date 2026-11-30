@@ -98,8 +98,8 @@ class SupermicroX9Driver(SupermicroDriver):
     fan_modes = {"standard": 0x00, "full": 0x01, "optimal": 0x02, "heavy_io": 0x04}
     ZONE_REGISTERS = {0: 0x10, 1: 0x11}
 
-    def __init__(self, target, runner=None, ipmitool=None, http=None, web_base=None):
-        super().__init__(target, runner=runner, ipmitool=ipmitool, http=http)
+    def __init__(self, target, runner=None, ipmitool=None, http=None, web_base=None, redfish=None):
+        super().__init__(target, runner=runner, ipmitool=ipmitool, http=http, redfish=redfish)
         self.web_base = web_base
         self.last_duty = {}
 

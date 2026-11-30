@@ -275,8 +275,8 @@ class ClassifyTest(unittest.TestCase):
 
     def test_other_vendors_fall_back_to_generic_ipmi(self):
         result = detect.classify({"ipmi": {"ipmi_supported": True}, "redfish": None,
-                                  "identity": {"bmc": {"manufacturer_id": 674}, "board": "0X3D66"}})
-        self.assertEqual((result["vendor"], result["family"]), ("dell", "ipmi"))
+                                  "identity": {"bmc": {"manufacturer_id": 47196}, "board": "ProLiant DL360 Gen9"}})
+        self.assertEqual((result["vendor"], result["family"]), ("hpe", "ipmi"))
 
     def test_nothing_answering_has_no_driver(self):
         self.assertIsNone(detect.classify({"ipmi": None, "redfish": None})["family"])

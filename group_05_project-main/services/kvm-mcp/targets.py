@@ -29,7 +29,7 @@ LEGACY_CONFIG_PATH = "/etc/kvm/bmc.conf"
 
 # What each access level lets the agent do. Every level includes the ones before it.
 ACCESS_LEVELS = ("read", "control", "full")
-DRIVERS = ("auto", "supermicro-x9", "supermicro", "ipmi")
+DRIVERS = ("auto", "supermicro-x9", "supermicro", "dell", "ipmi", "redfish")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 HOSTNAME_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
@@ -87,9 +87,10 @@ def make_target(name, values, base_dir=None):
             raise ConfigError(f"[{name}] cannot read password_file") from error
     if any(ord(ch) < 0x20 for ch in user + password) or user.startswith("-"):
         raise ConfigError(f"[{name}] user or password contains control characters")
-    if len(user) > 16 or len(password.encode()) > 20:
-        # IPMI 2.0 limits: 16-byte user names, 20-byte passwords (16 for IPMI 1.5).
-        raise ConfigError(f"[{name}] IPMI user names are at most 16 bytes and passwords 20")
+    if (len(user) > 16 or len(password.encode()) > 20) and values.get("driver") != "redfish":
+        # IPMI 2.0 limits: 16-byte user names, 20-byte passwords (16 for IPMI 1.5). Redfish has none.
+        raise ConfigError(f"[{name}] IPMI user names are at most 16 bytes and passwords 20 "
+                          "(set driver = redfish for a longer Redfish-only login)")
     access = values.get("access", "read")
     if access not in ACCESS_LEVELS:
         raise ConfigError(f"[{name}] access must be one of {', '.join(ACCESS_LEVELS)}")
@@ -99,6 +100,9 @@ def make_target(name, values, base_dir=None):
     web = values.get("web", "auto").strip()
     if web not in ("auto", "off") and not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+(?::\d+)?/?", web):
         raise ConfigError(f"[{name}] web must be auto, off, or a base URL such as http://192.168.67.10")
+    redfish = values.get("redfish", "auto").strip()
+    if redfish not in ("auto", "off") and not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+(?::\d+)?/?", redfish):
+        raise ConfigError(f"[{name}] redfish must be auto, off, or a base URL such as https://192.168.67.10")
     cipher = values.get("cipher_suite", "")
     if cipher and (not cipher.isdecimal() or int(cipher) > 17):
         raise ConfigError(f"[{name}] cipher_suite must be 0 to 17")
@@ -120,6 +124,7 @@ def make_target(name, values, base_dir=None):
         "interface": interface,
         "cipher_suite": int(cipher) if cipher else None,
         "web": web.rstrip("/"),
+        "redfish": redfish.rstrip("/"),
         "verify_tls": _flag(values.get("verify_tls"), "verify_tls", False),
         "min_fan_duty": int(floor),
     }

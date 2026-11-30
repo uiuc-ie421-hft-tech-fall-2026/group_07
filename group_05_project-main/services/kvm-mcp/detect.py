@@ -21,7 +21,9 @@ import select
 import socket
 import time
 
+from dell import DellDriver
 from ipmi import IpmiDriver, IpmiError, Ipmitool
+from redfish import RedfishClient, RedfishDriver
 from supermicro import SupermicroDriver, SupermicroX9Driver, board_generation
 import web
 
@@ -40,7 +42,11 @@ WEB_SIGNATURES = (
     ("openbmc", "openbmc", r"OpenBMC|phosphor"),
 )
 
-DRIVERS = {"supermicro-x9": SupermicroX9Driver, "supermicro": SupermicroDriver, "ipmi": IpmiDriver}
+# Fallback order: a vendor driver (OEM commands on top of IPMI), then generic IPMI, then Redfish
+# alone. Every IPMI driver also keeps a Redfish client when the BMC serves Redfish, and falls
+# back to it for reads and power when IPMI does not answer.
+DRIVERS = {"supermicro-x9": SupermicroX9Driver, "supermicro": SupermicroDriver, "dell": DellDriver,
+           "ipmi": IpmiDriver, "redfish": RedfishDriver}
 
 
 # --- unauthenticated IPMI probes -------------------------------------------
@@ -194,8 +200,9 @@ def web_fingerprint(host, base=None, verify_tls=False, timeout=4):
     return None
 
 
-def redfish_root(host, verify_tls=False, timeout=4):
-    session = web.Session(f"https://{host}", verify_tls=verify_tls, timeout=timeout)
+def redfish_root(host, verify_tls=False, timeout=4, base=None):
+    base = base if base and base not in ("auto", "off") else f"https://{host}"
+    session = web.Session(base, verify_tls=verify_tls, timeout=timeout)
     try:
         status, _, body = session.request("/redfish/v1/", headers={"Accept": "application/json"})
     except web.WebError:
@@ -276,19 +283,23 @@ def classify(result):
         else:
             # ATEN firmware without Redfish is X9-era (X10 gained Redfish with firmware 3.x).
             family, confidence = "supermicro-x9", "medium"
+    elif vendor == "dell" and (result.get("ipmi") or ident.get("bmc")):
+        family = "dell"
+        confidence = "medium" if ident.get("bmc") else "low"
     elif result.get("ipmi") or ident.get("bmc"):
         family = "ipmi"
         confidence = "medium" if ident.get("bmc") else "low"
         if vendor:
-            evidence.append(f"no {vendor}-specific driver yet; using generic IPMI")
+            evidence.append(f"no {vendor}-specific driver yet; using generic IPMI" +
+                            (" with Redfish beside it" if redfish else ""))
+    elif redfish:
+        family, confidence = "redfish", "medium"
+        evidence.append("no IPMI answer; driving the BMC over Redfish alone")
     result.update({"vendor": vendor, "family": family, "generation": generation, "confidence": confidence,
                    "evidence": evidence})
     if family:
         result["driver"] = family
         result["driver_description"] = DRIVERS[family].description
-    elif redfish:
-        result["driver"] = None
-        result["note"] = "Redfish-only BMC; this server drives BMCs over IPMI for now"
     else:
         result["driver"] = None
         result["note"] = ("nothing answered IPMI on UDP 623; check the address and cabling, and that "
@@ -317,7 +328,10 @@ def detect(target, runner=None, probes=None):
                      "password hash; keep the BMC on an isolated management network")
     if target.get("web") != "off":
         result["web"] = (probes.get("web") or web_fingerprint)(host, target.get("web"), target.get("verify_tls", False))
-        result["redfish"] = (probes.get("redfish") or redfish_root)(host, target.get("verify_tls", False))
+    # Redfish is probed on its own switch, so a target with the web UI turned off still finds it.
+    if target.get("redfish", "auto") != "off":
+        result["redfish"] = (probes.get("redfish") or redfish_root)(
+            host, target.get("verify_tls", False), base=target.get("redfish"))
     if target.get("user") and (result["ipmi"] or result.get("web")):
         result["identity"] = (probes.get("identify") or identify)(target, runner)
     classify(result)
@@ -331,12 +345,17 @@ def make_driver(target, detection=None, runner=None):
     if family == "auto":
         family = (detection or {}).get("driver") or "ipmi"
     driver_class = DRIVERS[family]
+    use_redfish = target.get("redfish", "auto") != "off" and (
+        family == "redfish" or bool((detection or {}).get("redfish")))
+    client = RedfishClient(target) if use_redfish else None
+    if driver_class is RedfishDriver:
+        return RedfishDriver(target, client=client)
     identity = (detection or {}).get("identity") or {}
     cipher = identity.get("cipher_suite") or driver_class.default_cipher
     tool = Ipmitool(target, runner=runner, default_cipher=cipher)
     if identity.get("interface") and target.get("interface", "auto") == "auto":
         tool.interface = identity["interface"]
-    kwargs = {"ipmitool": tool}
+    kwargs = {"ipmitool": tool, "redfish": client}
     if driver_class is SupermicroX9Driver and (detection or {}).get("web"):
         kwargs["web_base"] = detection["web"]["base"]
     return driver_class(target, **kwargs)

@@ -22,13 +22,18 @@ password = ADMIN
 # full    - also BMC reset, clearing the event log, and raw IPMI commands
 access = control
 #
-# auto detects the BMC on first use. Force one of: supermicro-x9, supermicro, ipmi
+# auto detects the BMC on first use. Force one of: supermicro-x9, supermicro, dell, ipmi,
+# redfish (no IPMI; allows user names and passwords longer than IPMI's 16/20 characters)
 driver = auto
 #
 # The BMC web interface, used for detection and the console screenshot.
 # auto tries http:// then https:// on the host; off skips the web entirely.
 web = auto
 verify_tls = 0
+#
+# Redfish, used beside IPMI as a fallback and for PCIe device details, or alone with
+# driver = redfish. auto tries https://<host>; off keeps the hub to IPMI; or a base URL.
+redfish = auto
 #
 # Leave these alone unless detection gets them wrong:
 ; interface = auto        ; lanplus (IPMI 2.0) or lan (IPMI 1.5)
