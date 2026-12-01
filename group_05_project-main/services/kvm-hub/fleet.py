@@ -171,13 +171,17 @@ class Fleet:
         servers = [{key: server.get(key) for key in ("name", "host", "state", "attention", "error", "checked")}
                    for server in self.servers() if server.get("checked")]
         record = {"updated_epoch": self.clock(), "poll_seconds": self.poll_seconds, "servers": servers}
+        temp = self.state_dir / f"fleet-servers.json.{threading.get_ident()}.tmp"
         try:
+            text = json.dumps(record, default=str)      # an odd value from a driver must not stop the check
             self.state_dir.mkdir(parents=True, exist_ok=True)
-            temp = self.state_dir / f"fleet-servers.json.{threading.get_ident()}.tmp"
-            temp.write_text(json.dumps(record))
+            temp.write_text(text)
             os.replace(temp, self.state_dir / "fleet-servers.json")
-        except OSError:
-            pass
+        except (OSError, TypeError, ValueError):
+            try:
+                temp.unlink()
+            except OSError:
+                pass
 
     def refresh(self, names=None, wait=True):
         """Check servers in parallel. wait=False returns at once; the page polls."""

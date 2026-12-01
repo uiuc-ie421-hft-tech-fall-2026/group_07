@@ -280,10 +280,37 @@ class FleetAlertTest(unittest.TestCase):
             path.write_text(json.dumps(self.fleet(attention=["Slot 3 Temp is critical"])))
             self.assertEqual(service.poll_once(), [])          # debounced
             self.assertEqual([e["title"] for e in service.poll_once()], ["x9-lab: Slot 3 Temp is critical"])
-            path.write_text("{not json")
-            self.assertEqual([e["event"] for e in service.poll_once()], ["cleared"])
-            path.unlink()
+            path.write_text("{not json")                     # damaged: keep the alert, do not clear it
             self.assertEqual(service.poll_once(), [])
+            path.write_text(" " * (2 * 1024 * 1024 + 1))     # oversized: the same
+            self.assertEqual(service.poll_once(), [])
+            path.unlink()                                    # gone: kvm-hub is not watching servers
+            self.assertEqual([e["event"] for e in service.poll_once()], ["cleared"])
+
+    def test_a_damaged_file_left_alone_goes_stale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fleet-servers.json"
+            now = [1000.0]
+            config = {"state_path": str(Path(directory) / "alerts.json"), "fleet_path": str(path),
+                      "raise_after": 1, "clear_after": 1, "remind_s": 0}
+            client = FakeClient()
+            client.state = {"observation": {"power": {"state": "on"}}}
+            service = monitor.Monitor(config, client, FakeNotifier(), clock=lambda: now[0])
+            path.write_text(json.dumps(self.fleet()))
+            service.poll_once()
+            path.write_bytes(b"\xff\xfe")
+            now[0] += 601
+            self.assertIn("Server checks have stopped", [e["title"] for e in service.poll_once()])
+
+    def test_odd_values_do_not_make_alerts(self):
+        self.assertEqual(monitor.evaluate_fleet(self.fleet(attention="FAN1 is critical"), 1000.0), [])
+        for updated in (float("nan"), float("inf"), 1000.0 + 10 ** 9):
+            self.assertEqual([a["id"] for a in monitor.evaluate_fleet(self.fleet(now=updated), 1000.0)],
+                             ["fleet:stale"])
+        fleet = self.fleet(state="unreachable")
+        fleet["poll_seconds"] = float("nan")
+        fleet["servers"] += [dict(fleet["servers"][0]), {"name": "  ", "state": "unreachable"}]
+        self.assertEqual([a["id"] for a in monitor.evaluate_fleet(fleet, 1000.0)], ["fleet:x9-lab:unreachable"])
 
 
 class EndToEndTest(unittest.TestCase):

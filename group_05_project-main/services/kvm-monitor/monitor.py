@@ -12,6 +12,7 @@ import argparse
 from datetime import datetime, timezone
 from email.message import EmailMessage
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -132,23 +133,30 @@ def evaluate_fleet(fleet, now, stale_after=None):
     def add(alert_id, severity, title, detail):
         alerts.append({"id": alert_id, "severity": severity, "title": title, "detail": detail, "tab": "servers"})
 
-    poll = fleet.get("poll_seconds") if is_number(fleet.get("poll_seconds")) else 120
+    poll = fleet.get("poll_seconds")
+    poll = min(max(poll, 1), 3600) if is_number(poll) and math.isfinite(poll) else 120
     stale_after = stale_after or max(600, 5 * poll)
     updated = fleet.get("updated_epoch")
-    if not is_number(updated) or now - updated > stale_after:
+    # NaN, and a time far in the future (a broken clock), would otherwise never go stale.
+    if not is_number(updated) or not math.isfinite(updated) or not -stale_after <= now - updated <= stale_after:
         add("fleet:stale", "warn", "Server checks have stopped",
             "The hub has not checked its BMC servers recently; is kvm-hub running?")
         return alerts
+    names = set()
     for server in fleet["servers"][:256]:
         if not isinstance(server, dict) or not isinstance(server.get("name"), str):
             continue
-        name = server["name"][:64]
+        name = server["name"].strip()[:64]
+        if not name or name in names:
+            continue
+        names.add(name)
         if server.get("state") == "unreachable":
             add(f"fleet:{name}:unreachable", "fault", f"{name}: BMC unreachable",
                 str(server.get("error") or "No answer from its BMC.")[:300])
             continue
         seen = set()
-        for item in (server.get("attention") or [])[:20]:
+        attention = server.get("attention")
+        for item in (attention if isinstance(attention, list) else [])[:20]:
             if not isinstance(item, str) or not item.strip():
                 continue
             key = alert_key(item) or "attention"
@@ -160,18 +168,26 @@ def evaluate_fleet(fleet, now, stale_after=None):
     return alerts
 
 
+UNREADABLE = "unreadable"
+
+
 def read_fleet(path):
-    """The fleet poller's latest snapshot, or None when there is none (no kvm-hub, or no servers)."""
+    """The fleet poller's latest snapshot; None when there is none (no kvm-hub, or no servers),
+    UNREADABLE when the file is there but too large or not JSON."""
     if not path:
         return None
+    limit = 2 * 1024 * 1024
     try:
-        text = Path(path).read_text()
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)     # never read more than the limit into memory
     except OSError:
         return None
+    if len(data) > limit:
+        return UNREADABLE
     try:
-        return json.loads(text) if len(text) <= 2 * 1024 * 1024 else None
-    except ValueError:
-        return None
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return UNREADABLE
 
 
 # ---------------------------------------------------------------- tracking
@@ -391,6 +407,7 @@ class Monitor:
         self.outbox = []   # batches waiting for delivery: [events, attempts]
         self.last_delivery = None
         self.last_check_ok = None
+        self.last_fleet = None   # the last fleet snapshot that could be read
 
     def poll_once(self):
         now = self.clock()
@@ -398,7 +415,13 @@ class Monitor:
         self.last_check_ok = isinstance(state.get("observation"), dict)
         alerts = evaluate(state)
         if self.config.get("fleet_path"):
-            alerts += evaluate_fleet(read_fleet(self.config["fleet_path"]), now)
+            fleet = read_fleet(self.config["fleet_path"])
+            # A damaged file keeps the last good alerts instead of clearing them all; if it stays
+            # damaged, that snapshot ages and raises fleet:stale.
+            if fleet is UNREADABLE:
+                fleet = self.last_fleet
+            self.last_fleet = fleet
+            alerts += evaluate_fleet(fleet, now)
         events = self.tracker.update(alerts, now)
         if not self.config.get("notify_cleared", True):
             notify = [event for event in events if event["event"] != "cleared"]

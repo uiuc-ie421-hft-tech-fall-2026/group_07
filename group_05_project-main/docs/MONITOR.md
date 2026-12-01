@@ -24,7 +24,7 @@ It also reads `/var/lib/kvm/agent/fleet-servers.json`, which the hub's fleet pol
 | Each line of a server's attention list (sensor faults, PCIe device health, logged PCIe bus errors, chassis faults) | fault when it says critical, fatal, fault, failed or bus error; warn otherwise |
 | The file not updated for five poll intervals (at least 10 minutes) | warn |
 
-An attention line keeps one alert id as its count or status changes, so "GPU 0 is warning" becoming "GPU 0 is critical" escalates the same alert, and more bus errors do not raise a new one. Set `FLEET_PATH=` (empty) to ignore the fleet.
+An attention line keeps one alert id as its count or status changes, so "GPU 0 is warning" becoming "GPU 0 is critical" escalates the same alert, and more bus errors do not raise a new one. A missing file means no servers are watched, and their alerts clear. A damaged or oversized file (over 2 MB) keeps the last good alerts; if it stays that way, "Server checks have stopped" follows. Set `FLEET_PATH=` (empty) to ignore the fleet.
 
 The Python rules and `consoleAlerts()` in `web/console_status.js` are both tested against `services/kvm-monitor/alert-cases.json`; change them together.
 
