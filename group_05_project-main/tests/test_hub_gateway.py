@@ -509,6 +509,11 @@ class FleetTest(GatewayCase):
         self.assertEqual((lab["state"], lab["power"], lab["bmc"]), ("attention", "on", "supermicro-x9"))
         self.assertIn("FANA is critical", lab["attention"])
         self.assertRegex(lab["hottest"]["name"], r"^CPU\d Temp$")
+        published = json.loads((self.fleet.state_dir / "fleet-servers.json").read_text())
+        self.assertEqual(published["updated_epoch"], self.now[0])
+        self.assertEqual({s["name"]: s["state"] for s in published["servers"]},
+                         {"x9-spare": "unreachable", "x9-lab": "attention"})
+        self.assertIn("FANA is critical", [s for s in published["servers"] if s["name"] == "x9-lab"][0]["attention"])
         self.assertEqual((status["counts"]["unreachable"], status["counts"]["attention"], status["total"]), (1, 1, 2))
         self.assertIsNone(status["summary"])
         self.assertFalse(self.work.audit.exists())  # read-only checks are not audited

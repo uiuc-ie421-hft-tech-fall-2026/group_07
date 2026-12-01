@@ -14,6 +14,7 @@ from email.message import EmailMessage
 import json
 import os
 from pathlib import Path
+import re
 import smtplib
 import sys
 import time
@@ -104,6 +105,73 @@ def evaluate(state):
             f"Recorded {finding.get('recorded_at') or 'at an unknown time'} with confidence {finding['confidence']:.2f}.",
             "diagnose")
     return sorted(alerts, key=lambda alert: alert["severity"] != "fault")
+
+
+# ---------------------------------------------------------------- the fleet
+
+FAULT_WORDS = re.compile(r"critical|non-recoverable|fatal|fault|unreachable|bus error|failed", re.IGNORECASE)
+
+
+def alert_key(item):
+    """A stable id for one attention line: drop its detail after a colon, a leading count and a
+    trailing status, so
+    "2 PCIe bus error(s) in the event log, newest ...: ..." stays one alert as errors accumulate."""
+    head = re.sub(r"^\d+\s+", "", item.split(":", 1)[0]).strip().lower()
+    # "GPU 0 is warning" and "GPU 0 is critical" are one alert that escalates.
+    head = re.sub(r"\s+is\s+[a-z-]+$", "", head)
+    return re.sub(r"[^a-z0-9]+", "-", re.sub(r"\bnewest .*$", "", head)).strip("-")[:80]
+
+
+def evaluate_fleet(fleet, now, stale_after=None):
+    """Alerts for every server the hub's fleet poller watches (kvm-hub/fleet.py), from
+    fleet-servers.json: unreachable BMCs, and each line of a server's attention list."""
+    if not isinstance(fleet, dict) or not isinstance(fleet.get("servers"), list):
+        return []
+    alerts = []
+
+    def add(alert_id, severity, title, detail):
+        alerts.append({"id": alert_id, "severity": severity, "title": title, "detail": detail, "tab": "servers"})
+
+    poll = fleet.get("poll_seconds") if is_number(fleet.get("poll_seconds")) else 120
+    stale_after = stale_after or max(600, 5 * poll)
+    updated = fleet.get("updated_epoch")
+    if not is_number(updated) or now - updated > stale_after:
+        add("fleet:stale", "warn", "Server checks have stopped",
+            "The hub has not checked its BMC servers recently; is kvm-hub running?")
+        return alerts
+    for server in fleet["servers"][:256]:
+        if not isinstance(server, dict) or not isinstance(server.get("name"), str):
+            continue
+        name = server["name"][:64]
+        if server.get("state") == "unreachable":
+            add(f"fleet:{name}:unreachable", "fault", f"{name}: BMC unreachable",
+                str(server.get("error") or "No answer from its BMC.")[:300])
+            continue
+        seen = set()
+        for item in (server.get("attention") or [])[:20]:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            key = alert_key(item) or "attention"
+            if key in seen:
+                continue
+            seen.add(key)
+            add(f"fleet:{name}:{key}", "fault" if FAULT_WORDS.search(item) else "warn",
+                f"{name}: {item.split(':', 1)[0][:120]}", item[:300])
+    return alerts
+
+
+def read_fleet(path):
+    """The fleet poller's latest snapshot, or None when there is none (no kvm-hub, or no servers)."""
+    if not path:
+        return None
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return None
+    try:
+        return json.loads(text) if len(text) <= 2 * 1024 * 1024 else None
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------- tracking
@@ -328,7 +396,10 @@ class Monitor:
         now = self.clock()
         state = self.client.collect()
         self.last_check_ok = isinstance(state.get("observation"), dict)
-        events = self.tracker.update(evaluate(state), now)
+        alerts = evaluate(state)
+        if self.config.get("fleet_path"):
+            alerts += evaluate_fleet(read_fleet(self.config["fleet_path"]), now)
+        events = self.tracker.update(alerts, now)
         if not self.config.get("notify_cleared", True):
             notify = [event for event in events if event["event"] != "cleared"]
         else:
@@ -394,6 +465,7 @@ class Monitor:
 def read_config(path):
     defaults = {"enabled": False, "base_url": "http://127.0.0.1:8000", "token_path": "/run/kvm/monitor.token",
                 "state_path": "/run/kvm/alerts.json", "history_path": "/var/lib/kvm/alerts/history.jsonl",
+                "fleet_path": "/var/lib/kvm/agent/fleet-servers.json",
                 "poll_s": 15, "raise_after": 2, "clear_after": 2, "remind_s": 3600, "notify_cleared": True,
                 "hub_name": "hub", "webhook_url": "", "webhook_format": "json", "smtp_host": "", "smtp_port": 587,
                 "smtp_user": "", "smtp_password": "", "smtp_from": "", "smtp_to": "", "smtp_starttls": True}
@@ -454,7 +526,8 @@ def main(argv=None):
         return 0 if all(result == "ok" for result in results.values()) else 1
     client = HubClient(config["base_url"], config["token_path"])
     if args.once:
-        print(json.dumps(evaluate(client.collect()), indent=2))
+        alerts = evaluate(client.collect()) + evaluate_fleet(read_fleet(config["fleet_path"]), time.time())
+        print(json.dumps(alerts, indent=2))
         return 0
     if not config["enabled"]:
         print("monitor: ENABLED=0 in the config; nothing to do", file=sys.stderr)

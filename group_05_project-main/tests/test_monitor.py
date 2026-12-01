@@ -241,6 +241,51 @@ class MonitorServiceTest(unittest.TestCase):
                     monitor.read_config(path)
 
 
+class FleetAlertTest(unittest.TestCase):
+    def fleet(self, now=1000.0, **server):
+        return {"updated_epoch": now, "poll_seconds": 120,
+                "servers": [{"name": "x9-lab", "state": "attention", "attention": [], **server}]}
+
+    def test_attention_lines_become_stable_alerts(self):
+        first = monitor.evaluate_fleet(self.fleet(attention=[
+            "PCIe GPU 0 is warning", "1 PCIe bus error(s) in the event log, newest 2026-11-21 09:30:00: PCI SERR",
+            "FAN3 is critical", "FAN3 is critical"]), 1000.0)
+        self.assertEqual([(alert["id"], alert["severity"]) for alert in first],
+                         [("fleet:x9-lab:pcie-gpu-0", "warn"),
+                          ("fleet:x9-lab:pcie-bus-error-s-in-the-event-log", "fault"),
+                          ("fleet:x9-lab:fan3", "fault")])
+        later = monitor.evaluate_fleet(self.fleet(attention=[
+            "PCIe GPU 0 is critical", "3 PCIe bus error(s) in the event log, newest 2026-11-22 10:00:00: PCI PERR"]),
+            1000.0)
+        self.assertEqual([alert["id"] for alert in later], [alert["id"] for alert in first[:2]])
+        self.assertEqual(later[0]["severity"], "fault")    # same alert, escalated
+
+    def test_unreachable_stale_and_malformed(self):
+        alerts = monitor.evaluate_fleet(self.fleet(state="unreachable", error="no IPMI answer"), 1000.0)
+        self.assertEqual([(a["id"], a["severity"], a["detail"]) for a in alerts],
+                         [("fleet:x9-lab:unreachable", "fault", "no IPMI answer")])
+        self.assertEqual([a["id"] for a in monitor.evaluate_fleet(self.fleet(now=0.0), 1000.0)], ["fleet:stale"])
+        for bad in (None, [], {"servers": "x"}, {"updated_epoch": 1000.0, "servers": [None, {"name": 5}]}):
+            self.assertFalse([a for a in monitor.evaluate_fleet(bad, 1000.0) if a["id"] != "fleet:stale"])
+        self.assertEqual(monitor.evaluate_fleet(self.fleet(attention=[None, "", 7]), 1000.0), [])
+
+    def test_monitor_tracks_fleet_alerts_from_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fleet-servers.json"
+            config = {"state_path": str(Path(directory) / "alerts.json"), "fleet_path": str(path),
+                      "raise_after": 2, "clear_after": 1, "remind_s": 0}
+            client, notifier = FakeClient(), FakeNotifier()
+            client.state = {"observation": {"power": {"state": "on"}}}
+            service = monitor.Monitor(config, client, notifier, clock=lambda: 1000.0)
+            path.write_text(json.dumps(self.fleet(attention=["Slot 3 Temp is critical"])))
+            self.assertEqual(service.poll_once(), [])          # debounced
+            self.assertEqual([e["title"] for e in service.poll_once()], ["x9-lab: Slot 3 Temp is critical"])
+            path.write_text("{not json")
+            self.assertEqual([e["event"] for e in service.poll_once()], ["cleared"])
+            path.unlink()
+            self.assertEqual(service.poll_once(), [])
+
+
 class EndToEndTest(unittest.TestCase):
     def test_monitor_reads_the_real_server_and_publishes_alerts(self):
         server = ServerFixture().start()

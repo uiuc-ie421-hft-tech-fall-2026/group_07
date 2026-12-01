@@ -3,7 +3,9 @@
 A poller runs server_overview on every server in bmc-targets.ini (read-only, in
 parallel) every `poll_seconds` (the [hub] section; default 120) and keeps the
 latest snapshot of each. The console's Servers page and the Overview tab read
-those snapshots, so opening the page never waits on a slow BMC.
+those snapshots, so opening the page never waits on a slow BMC. Each server's
+state and attention list also go to fleet-servers.json, which the hub monitor
+reads to notify people.
 
 The summary comes from the hub's own agent (agent.py): it gets the snapshots,
 may look closer with read-only tools, and answers with a headline, one line
@@ -160,7 +162,22 @@ class Fleet:
         with self.lock:
             self.snapshots[name] = snapshot
             self.checking.discard(name)
+        self.publish()
         return snapshot
+
+    def publish(self):
+        """Write each server's state and attention list to fleet-servers.json for the hub monitor
+        (services/kvm-monitor), which turns them into notifications. Best effort, atomic."""
+        servers = [{key: server.get(key) for key in ("name", "host", "state", "attention", "error", "checked")}
+                   for server in self.servers() if server.get("checked")]
+        record = {"updated_epoch": self.clock(), "poll_seconds": self.poll_seconds, "servers": servers}
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            temp = self.state_dir / f"fleet-servers.json.{threading.get_ident()}.tmp"
+            temp.write_text(json.dumps(record))
+            os.replace(temp, self.state_dir / "fleet-servers.json")
+        except OSError:
+            pass
 
     def refresh(self, names=None, wait=True):
         """Check servers in parallel. wait=False returns at once; the page polls."""
