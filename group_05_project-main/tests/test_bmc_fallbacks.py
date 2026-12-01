@@ -360,6 +360,25 @@ class FallbackTests(unittest.TestCase):
         self.assertTrue(any(sensor["name"] == "CPU1 Temp" for sensor in driver.sensors()))
         self.assertEqual(driver.event_log(5)["entries"], 2)
 
+    def test_a_down_ipmi_is_skipped_for_reads_until_the_retry_time(self):
+        tool = FakeIpmitool(stderr=UNREACHABLE)
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client())
+        self.assertEqual(driver.power_state(), "on")
+        tried = len(tool.calls)
+        self.assertEqual(driver.chassis_status()["power"], "on")
+        self.assertEqual(driver.event_log(5)["entries"], 2)
+        self.assertEqual(len(tool.calls), tried)              # no ipmitool runs while IPMI is known down
+        driver.ipmi_down_until = 0                           # the retry time passes
+        tool.stderr = None
+        tool.answers = {"chassis power status": "Chassis Power is off"}
+        self.assertEqual(driver.power_state(), "off")         # back on IPMI
+
+    def test_a_redfish_failure_during_the_skip_still_tries_ipmi(self):
+        tool = FakeIpmitool({"chassis power status": "Chassis Power is on"})
+        driver = ipmi.IpmiDriver(TARGET, runner=tool, redfish=client(status=503))
+        driver.ipmi_down_until = float("inf")
+        self.assertEqual(driver.power_state(), "on")
+
     def test_unreachable_ipmi_power_goes_over_redfish(self):
         rf = client()
         driver = ipmi.IpmiDriver(TARGET, runner=FakeIpmitool(stderr=UNREACHABLE), redfish=rf)
