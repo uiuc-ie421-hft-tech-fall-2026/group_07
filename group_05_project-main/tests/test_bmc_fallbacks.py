@@ -22,6 +22,7 @@ import dell  # noqa: E402
 import ipmi  # noqa: E402
 from ipmi import IpmiError  # noqa: E402
 import pcie  # noqa: E402
+import supermicro  # noqa: E402
 import redfish  # noqa: E402
 import server  # noqa: E402
 import targets  # noqa: E402
@@ -448,6 +449,34 @@ class DellTests(unittest.TestCase):
             driver.set_fan_mode("full")
         self.assertEqual(caught.exception.kind, "unsupported")
         self.assertIn("iDRAC 9", str(caught.exception))
+
+
+class FanCommandCostTests(unittest.TestCase):
+    def test_duty_writes_reuse_a_fresh_fan_mode(self):
+        state = {"mode": "00"}
+
+        def raw(argv, env, timeout, stdin):
+            command = argv[argv.index("raw") + 1:]
+            if command[:3] == ["0x30", "0x45", "0x01"]:
+                state["mode"] = command[3][2:]
+            reply = " " + state["mode"] if command[:3] == ["0x30", "0x45", "0x00"] else ""
+            calls.append(command)
+            return done(reply)
+        calls = []
+        driver = supermicro.SupermicroX9Driver(TARGET, runner=raw)
+        driver.set_fan_mode("full")
+        driver.set_fan_duty(0, 40)
+        driver.set_fan_duty(1, 50)
+        reads = [call for call in calls if call[:3] == ["0x30", "0x45", "0x00"]]
+        self.assertEqual(len(reads), 1)                        # only set_fan_mode's "before"
+        self.assertEqual(len(calls), 4)
+        driver._fan_mode_seen = (0, 1)                         # stale: read again
+        driver.set_fan_duty(0, 45)
+        self.assertEqual(calls[-2][:3], ["0x30", "0x45", "0x00"])
+        state["mode"] = "00"                                   # someone set it back on the BMC
+        driver._fan_mode_seen = (0, 1)
+        with self.assertRaises(IpmiError):
+            driver.set_fan_duty(0, 45)
 
 
 class OverviewTests(unittest.TestCase):
