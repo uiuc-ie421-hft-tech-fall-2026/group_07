@@ -325,10 +325,11 @@ class Hub:
         audited = level != "read"
         try:
             result = handler(driver, **args) if spec["per_target"] else handler(**args)
-        except (IpmiError, ToolError) as error:
+        except Exception as error:  # a control action that broke half-way is still audited
             if audited:
                 self.audit({"tool": name, "actor": caller["name"], "arguments": args, "ok": False,
-                            "error": str(error)})
+                            "error": str(error) if isinstance(error, (IpmiError, ToolError))
+                            else f"{type(error).__name__}: {error}"})
             raise
         if audited:
             summary = result[0] if isinstance(result, tuple) else result
@@ -577,6 +578,8 @@ class McpServer:
         if method is None:
             return None  # a response to something we never send
         params = message.get("params") or {}
+        if not isinstance(params, dict):
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": "params must be an object"}}
         try:
             result = self.dispatch(method, params)
         except KeyError as error:
@@ -616,6 +619,13 @@ class McpServer:
             payload = {"error": str(error), "kind": getattr(error, "kind", "failed")}
             if getattr(error, "detail", ""):
                 payload["detail"] = error.detail
+            return {"content": [{"type": "text", "text": json.dumps(payload, indent=1)}],
+                    "structuredContent": payload, "isError": True}
+        except Exception as error:
+            # A bug in a driver or tool is the tool's failure, not the protocol's: without this,
+            # a KeyError from inside a tool was reported as "unknown tool".
+            traceback.print_exc(file=sys.stderr)
+            payload = {"error": f"internal error: {type(error).__name__}: {error}", "kind": "internal"}
             return {"content": [{"type": "text", "text": json.dumps(payload, indent=1)}],
                     "structuredContent": payload, "isError": True}
         return {"content": [{"type": "text", "text": json.dumps(structured, indent=1, default=str)}, *extra],

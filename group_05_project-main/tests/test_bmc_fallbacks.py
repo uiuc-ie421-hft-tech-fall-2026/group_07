@@ -5,10 +5,13 @@ test, over a real HTTP server, to exercise PATCH through web.Session). The fake
 ipmitool is a function that answers per command or fails like an unreachable BMC.
 """
 
+import contextlib
 import http.server
+import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
@@ -493,6 +496,42 @@ class OverviewTests(unittest.TestCase):
         driver = redfish.RedfishDriver(TARGET, client=client())
         result = hub.tool_get_pcie_devices(driver, "lab", 20, 0)
         self.assertEqual((result["server"], result["bmc"], len(result["devices"])), ("lab", "redfish", 2))
+
+
+class UnexpectedErrorTests(unittest.TestCase):
+    """A bug inside a tool is reported as that tool's failure and still audited."""
+
+    def hub(self, audit):
+        hub = server.Hub({"targets": {"lab": {**TARGET, "driver": "redfish", "access": "control"}},
+                          "hub": {"audit_log": str(audit)}})
+        hub.driver = lambda name: redfish.RedfishDriver(TARGET, client=client())
+        return hub
+
+    def test_a_key_error_inside_a_tool_is_not_an_unknown_tool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = Path(directory) / "audit.log"
+            hub = self.hub(audit)
+
+            def broken(driver, server, action):
+                raise KeyError("Members")
+
+            hub.tool_power = broken
+            mcp = server.McpServer(hub, output=None)
+            with contextlib.redirect_stderr(io.StringIO()):
+                response = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                       "params": {"name": "power", "arguments": {"server": "lab", "action": "on"}}})
+            self.assertNotIn("error", response)
+            self.assertTrue(response["result"]["isError"])
+            self.assertEqual(response["result"]["structuredContent"]["kind"], "internal")
+            self.assertIn("KeyError", response["result"]["structuredContent"]["error"])
+            entry = json.loads(audit.read_text().splitlines()[-1])
+            self.assertEqual((entry["tool"], entry["ok"]), ("power", False))
+            self.assertIn("KeyError", entry["error"])
+
+    def test_params_that_are_not_an_object(self):
+        mcp = server.McpServer(server.Hub({"targets": {}, "hub": {"audit_log": "/dev/null"}}), output=None)
+        response = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["power"]})
+        self.assertEqual(response["error"]["code"], -32602)
 
 
 class PatchHandler(http.server.BaseHTTPRequestHandler):
