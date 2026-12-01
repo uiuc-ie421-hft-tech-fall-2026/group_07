@@ -274,6 +274,9 @@ POWER_ACTIONS = {
 BOOT_DEVICES = ("none", "pxe", "disk", "safe", "diag", "cdrom", "bios", "floppy")
 
 
+_SKIP = object()
+
+
 class IpmiDriver:
     """Standard IPMI 2.0 operations every BMC should answer."""
 
@@ -289,6 +292,8 @@ class IpmiDriver:
         # answer, and the source of PCIe device detail. None on BMCs without Redfish (X9).
         self.redfish = redfish
         self.sensor_cache = None
+        # While IPMI is known to be down, reads go straight to Redfish (see _skip_ipmi).
+        self.ipmi_down_until = 0.0
 
     # Every driver lists what it can do so the server only offers working tools.
     def capabilities(self):
@@ -301,9 +306,26 @@ class IpmiDriver:
     FALLBACK_READ = ("unreachable", "session", "timeout", "unsupported", "no_ipmitool")
     FALLBACK_CONTROL = ("unreachable", "session", "no_ipmitool")
 
+    # How long reads skip IPMI after it was unreachable. ipmitool's retries take 10-20 s per command
+    # on a dead BMC, so without this every fallback read would wait them out first.
+    IPMI_RETRY_S = 60
+    IPMI_DOWN = ("unreachable", "session", "no_ipmitool")
+
+    def _skip_ipmi(self, operation):
+        """Run a read over Redfish at once while IPMI is known to be down; _SKIP means try IPMI."""
+        if self.redfish is None or time.monotonic() >= self.ipmi_down_until:
+            return _SKIP
+        import redfish
+        try:
+            return operation(redfish.RedfishDriver(self.target, client=self.redfish))
+        except IpmiError:
+            return _SKIP
+
     def _fallback(self, error, kinds, operation):
         if self.redfish is None or error.kind not in kinds:
             raise error
+        if error.kind in self.IPMI_DOWN:
+            self.ipmi_down_until = time.monotonic() + self.IPMI_RETRY_S
         import redfish
         driver = redfish.RedfishDriver(self.target, client=self.redfish)
         try:
@@ -336,6 +358,9 @@ class IpmiDriver:
             return None
 
     def power_state(self):
+        shortcut = self._skip_ipmi(lambda driver: driver.power_state())
+        if shortcut is not _SKIP:
+            return shortcut
         try:
             text = self.ipmi.run("chassis", "power", "status", timeout=15)
         except IpmiError as error:
@@ -344,6 +369,9 @@ class IpmiDriver:
         return match.group(1).lower() if match else "unknown"
 
     def chassis_status(self):
+        shortcut = self._skip_ipmi(lambda driver: driver.chassis_status())
+        if shortcut is not _SKIP:
+            return shortcut
         try:
             block = parse_colon_block(self.ipmi.run("chassis", "status", timeout=15))
         except IpmiError as error:
@@ -371,19 +399,24 @@ class IpmiDriver:
         if cache and max_age and now - cache[0] <= max_age and (cache[1] or not thresholds):
             sensors = cache[2]
         else:
-            try:
-                if thresholds:
-                    sensors = parse_sensor_list(self.ipmi.run("sensor", timeout=90))
-                else:
-                    sensors = parse_sdr_elist(self.ipmi.run("sdr", "elist", "full", timeout=60))
-            except IpmiError as error:
-                sensors = self._fallback(error, self.FALLBACK_READ, lambda driver: driver.sensors())
+            sensors = self._skip_ipmi(lambda driver: driver.sensors())
+            if sensors is _SKIP:
+                try:
+                    if thresholds:
+                        sensors = parse_sensor_list(self.ipmi.run("sensor", timeout=90))
+                    else:
+                        sensors = parse_sdr_elist(self.ipmi.run("sdr", "elist", "full", timeout=60))
+                except IpmiError as error:
+                    sensors = self._fallback(error, self.FALLBACK_READ, lambda driver: driver.sensors())
             self.sensor_cache = (now, thresholds, sensors)
         if kind:
             sensors = [sensor for sensor in sensors if sensor["kind"] == kind]
         return sensors
 
     def event_log(self, last=50):
+        shortcut = self._skip_ipmi(lambda driver: driver.event_log(last))
+        if shortcut is not _SKIP:
+            return shortcut
         info = parse_colon_block(self._optional("sel", "info") or "")
         try:
             text = self.ipmi.run("sel", "elist", "last", str(int(last)), timeout=60)

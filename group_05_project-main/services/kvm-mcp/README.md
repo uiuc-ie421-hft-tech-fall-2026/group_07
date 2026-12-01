@@ -48,6 +48,8 @@ board maker's quirks never leave a server without a path:
    Power control falls back only when IPMI never reached the BMC: after a timeout the command
    may already have run, so it is not sent a second time. A rejected password does not fall back.
    A result that came over Redfish says `"via": "redfish"` (power) or `"source": "redfish"` (sensors).
+   Once IPMI has been unreachable, reads go straight to Redfish for the next 60 seconds instead of
+   waiting out ipmitool's retries on every call, then IPMI is tried again.
 4. A BMC with Redfish and no IPMI at all gets the `redfish` driver.
 
 Only standard DMTF Redfish properties are read, so the same code serves iDRAC, iLO, XClarity,
