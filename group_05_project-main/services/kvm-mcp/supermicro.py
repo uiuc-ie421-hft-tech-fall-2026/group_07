@@ -43,19 +43,31 @@ class SupermicroDriver(IpmiDriver):
 
     # --- fans ----------------------------------------------------------------
 
-    def fan_mode(self):
-        data = self.ipmi.raw(0x30, 0x45, 0x00)
-        if not data:
-            raise IpmiError("the BMC returned no fan mode", "invalid")
+    # A duty write checks the fan mode first. Within this many seconds of reading or setting it, the
+    # known mode is used instead of another IPMI round trip (1-2 s each on an X9).
+    FAN_MODE_FRESH_S = 10
+
+    def fan_mode(self, max_age=0):
+        seen = getattr(self, "_fan_mode_seen", None)
+        if max_age and seen and time.monotonic() - seen[0] <= max_age:
+            code = seen[1]
+        else:
+            data = self.ipmi.raw(0x30, 0x45, 0x00)
+            if not data:
+                raise IpmiError("the BMC returned no fan mode", "invalid")
+            code = data[-1]
+            self._fan_mode_seen = (time.monotonic(), code)
         names = {number: name for name, number in self.fan_modes.items()}
-        return {"mode": names.get(data[-1], f"unknown (0x{data[-1]:02x})"), "code": data[-1],
+        return {"mode": names.get(code, f"unknown (0x{code:02x})"), "code": code,
                 "modes": list(self.fan_modes)}
 
     def set_fan_mode(self, mode):
         if mode not in self.fan_modes:
             raise IpmiError(f"fan mode must be one of {', '.join(self.fan_modes)}", "invalid")
         before = self.fan_mode()["mode"]
+        self._fan_mode_seen = None
         self.ipmi.raw(0x30, 0x45, 0x01, self.fan_modes[mode])
+        self._fan_mode_seen = (time.monotonic(), self.fan_modes[mode])
         return {"mode": mode, "mode_before": before}
 
     def _check_duty(self, zone, percent, force_low):
@@ -67,7 +79,7 @@ class SupermicroDriver(IpmiDriver):
         if percent < floor and not force_low:
             raise IpmiError(f"refusing {percent}% (below this target's min_fan_duty of {floor}%); "
                             "pass force_low to override", "invalid")
-        mode = self.fan_mode()["mode"]
+        mode = self.fan_mode(max_age=self.FAN_MODE_FRESH_S)["mode"]
         if mode != "full":
             raise IpmiError(f"the BMC fan mode is {mode}; set it to full first or the BMC overrides the duty",
                             "invalid")
