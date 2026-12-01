@@ -2,6 +2,8 @@
 
 from http.server import ThreadingHTTPServer
 import importlib.util
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -203,6 +205,18 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual((restarted.mode, restarted.profile), ("auto", "cool"))
             self.assertFalse(json.loads(path.read_text())["engaged"])
 
+    def test_a_damaged_state_file_does_not_stop_the_controller(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            for text in ("[]", "null", "{not json", '"auto"'):
+                path.write_text(text)
+                controller = fans.FanController({"enabled": True}, backend=fans.DryRunBackend(),
+                                                state_path=str(path))
+                self.assertEqual(controller.mode, "advise")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    restored = fans.restore_from_state({"fan_state_path": str(path)})
+                self.assertEqual(restored, 1 if text == "{not json" else 0)
+
     def test_oscillating_fans_are_reported_with_the_threshold_fix(self):
         h = Harness(control=False)
         for index in range(10):
@@ -334,6 +348,67 @@ class DriverBackendTest(unittest.TestCase):
         controller.tick(cool_server(cpu=80))
         self.assertEqual(controller.state()["mode"], "advise")
         self.assertEqual(tool.raw[-1], ["0x30", "0x45", "0x01", "0x00"])   # handed back to standard
+
+    def controller(self, family, tool, clock):
+        return fans.FanController({**self.CONFIG, "fan_control": True, "fan_backend": "auto",
+                                   "fan_zones": fans.parse_zones(None), "fan_state_path": None},
+                                  backend=self.backend(family, tool), clock=clock, wall=lambda: 1_800_000_000)
+
+    def test_a_one_zone_dell_takes_the_hotter_of_both_configured_zones(self):
+        tool = FakeBmcTool()
+        controller = self.controller("dell", tool, Clock())
+        controller.configure(mode="auto")
+        controller.tick(cool_server(cpu=50, disk=80))        # zone 1 (disks) is the hot one
+        state = controller.state()
+        self.assertEqual(state["mode"], "auto")
+        self.assertIsNone(state["fault"])
+        duties = [command for command in tool.raw if command[:3] == ["0x30", "0x30", "0x02"]]
+        self.assertEqual(len(duties), 1)                    # one write, to zone 0 only
+        self.assertEqual(duties[0][3], "0xff")
+        self.assertEqual(int(duties[0][4], 16), max(zone["duty"] for zone in state["zones"]))
+        self.assertTrue(any("no fan zone 1" in item["text"] for item in state["decisions"]))
+        self.assertEqual({zone["written"] for zone in state["zones"]}, {int(duties[0][4], 16)})
+
+    def test_a_failed_detection_is_not_retried_at_once(self):
+        calls = []
+
+        def detector(target, runner=None):
+            calls.append(target["host"])
+            return {"driver": None}
+
+        clock = Clock()
+        backend = fans.DriverBackend(self.CONFIG, runner=FakeBmcTool(), detector=detector, clock=clock)
+        for _ in range(3):
+            with self.assertRaises(fans.FanError):
+                backend.read_mode()
+        self.assertEqual(len(calls), 1)
+        clock.now += backend.RETRY_S
+        with self.assertRaises(fans.FanError):
+            backend.read_mode()
+        self.assertEqual(len(calls), 2)
+
+    def test_a_failed_hand_back_keeps_its_fault(self):
+        tool = FakeBmcTool()
+        clock = Clock()
+        controller = self.controller("supermicro", tool, clock)
+        controller.configure(mode="auto")
+        controller.tick(cool_server(cpu=60))
+        self.assertTrue(controller.engaged)
+        tool.refuse = ("0x30 0x45 0x01",)                   # the BMC stops taking mode changes
+        for _ in range(fans.STALE_TICKS):
+            clock.now += 3
+            controller.tick({"reachable": False})
+        self.assertTrue(controller.engaged)
+        self.assertIn("Could not hand the fans back", controller.state()["fault"])
+
+    def test_a_failed_write_that_cannot_hand_back_says_so(self):
+        tool = FakeBmcTool(refuse=("0x30 0x70",))
+        controller = self.controller("supermicro", tool, Clock())
+        controller.configure(mode="auto")
+        tool.refuse = ("0x30 0x70", "0x30 0x45 0x01 0x00")  # engaging works; handing back does not
+        controller.tick(cool_server(cpu=80))
+        self.assertEqual(controller.mode, "advise")
+        self.assertIn("could not be handed back", controller.state()["fault"])
 
 
 class ThermalProbeTest(unittest.TestCase):

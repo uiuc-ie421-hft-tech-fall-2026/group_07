@@ -213,16 +213,30 @@ class DriverBackend:
     """
 
     name = "auto"
+    RETRY_S = 30    # a failed detection is not repeated sooner; each try can take many seconds
 
-    def __init__(self, config, runner=None, detector=None):
+    def __init__(self, config, runner=None, detector=None, clock=time.monotonic):
         self.config = config
         self.runner = runner
         self.detector = detector
+        self.clock = clock
         self._driver = None
+        self._failed = None     # (when, message) of the latest failed detection
 
     def driver(self):
         if self._driver is not None:
             return self._driver
+        if self._failed and self.clock() - self._failed[0] < self.RETRY_S:
+            raise FanError(self._failed[1])
+        try:
+            self._driver = self._detect()
+        except FanError as error:
+            self._failed = (self.clock(), str(error))
+            raise
+        self._failed = None
+        return self._driver
+
+    def _detect(self):
         detect, ipmi, targets = _mcp()
         try:
             target = targets.make_target("fans", {
@@ -243,7 +257,6 @@ class DriverBackend:
         caps = driver.capabilities()
         if not (caps.get("fan_mode") and caps.get("fan_duty")):
             raise FanError(f"the {driver.family} driver has no fan commands; use dry-run or advise mode")
-        self._driver = driver
         return driver
 
     def _call(self, function):
@@ -264,6 +277,10 @@ class DriverBackend:
     def set_duty(self, zone, duty):
         # The controller keeps its own FAN_MIN_DUTY floor, so the driver's is not applied twice.
         self._call(lambda driver: driver.set_fan_duty(zone, int(duty), force_low=True))
+
+    def zones(self):
+        """The board's fan zones, for example (0,) on a Dell or (0, 1) on a Supermicro."""
+        return tuple(self.driver().fan_zones)
 
     def describe(self):
         driver = self._driver
@@ -356,6 +373,8 @@ class FanController:
         self.fan_samples = {}       # fan id -> deque of (time, rpm, status)
         self.override = None
         self.observed_at = None
+        self.written = {}           # board zone -> latest duty actually sent
+        self.folded = set()         # configured zones the board does not have
         self._load()
 
     # Persistence keeps the chosen mode across restarts and lets a restart
@@ -366,6 +385,8 @@ class FanController:
         try:
             saved = json.loads(self.state_path.read_text())
         except (OSError, ValueError):
+            return
+        if not isinstance(saved, dict):
             return
         if saved.get("mode") in MODES:
             self.mode = saved["mode"]
@@ -427,8 +448,7 @@ class FanController:
             self.saved_mode = "standard"  # never "restore" to a mode the hub chose
         self.backend.set_mode("full")
         self.engaged = True
-        for zone in self.zones:
-            zone.written = None
+        self._forget_writes()
         self._save()
         self._record("engage", f"Took over the fans (BMC mode was {self.saved_mode})")
 
@@ -445,11 +465,15 @@ class FanController:
                 self._record("fault", self.fault)
                 return False
             self.engaged = False
-            for zone in self.zones:
-                zone.written = None
+            self._forget_writes()
             self._save()
             self._record("release", f"Handed the fans back to the BMC ({target} mode): {reason}")
             return True
+
+    def _forget_writes(self):
+        self.written = {}
+        for zone in self.zones:
+            zone.written = None
 
     # --- one control step --------------------------------------------------
 
@@ -461,8 +485,8 @@ class FanController:
             self.last_tick = now
             if not snapshot.get("reachable") or snapshot.get("stale"):
                 self.stale_ticks += 1
-                if self.engaged and self.stale_ticks >= STALE_TICKS:
-                    self.release("BMC telemetry is stale")
+                if self.engaged and self.stale_ticks >= STALE_TICKS and \
+                        self.release("BMC telemetry is stale"):
                     self.fault = "Telemetry went stale, so the BMC has the fans again"
                 return
             self.stale_ticks = 0
@@ -543,20 +567,39 @@ class FanController:
             verb = "Set" if self.mode == "auto" and self.config.get("fan_control") else "Would set"
             self._record("duty", f"{verb} {zone.label.lower()} to {duty} %: {reason}", zone.zone, duty)
 
+    def _board_zones(self):
+        zones = getattr(self.backend, "zones", None)
+        return tuple(zones()) if callable(zones) else ()
+
     def _apply(self):
         try:
             self.engage()
+            board = self._board_zones()
+            wanted = {}
             for zone in self.zones:
                 if zone.duty is None:
                     continue
-                if zone.written is None or abs(zone.duty - zone.written) >= MIN_CHANGE or \
-                        (zone.duty == 100 and zone.written != 100):
-                    self.backend.set_duty(zone.zone, zone.duty)
-                    zone.written = zone.duty
+                # A zone the board does not have rides on its first zone, at the higher duty,
+                # so a one-zone board (Dell) still cools whatever FAN_ZONES assigned to zone 1.
+                target = zone.zone if not board or zone.zone in board else board[0]
+                if target != zone.zone and zone.zone not in self.folded:
+                    self.folded.add(zone.zone)
+                    self._record("setting", f"This board has no fan zone {zone.zone}; "
+                                            f"its sensors now steer zone {target}")
+                wanted[target] = max(wanted.get(target, 0), zone.duty)
+                zone.target = target
+            for target, duty in wanted.items():
+                written = self.written.get(target)
+                if written is None or abs(duty - written) >= MIN_CHANGE or (duty == 100 and written != 100):
+                    self.backend.set_duty(target, duty)
+                    self.written[target] = duty
+            for zone in self.zones:
+                zone.written = self.written.get(getattr(zone, "target", zone.zone))
         except FanError as error:
             self.mode = "advise"
-            self.release("a fan command failed")
-            self.fault = f"A fan command failed ({error}); switched to advise mode"
+            handed_back = self.release("a fan command failed")
+            self.fault = f"A fan command failed ({error}); switched to advise mode" + \
+                ("" if handed_back else ", but the fans could not be handed back; check the BMC directly")
             self._record("fault", self.fault)
             self._save()
 
@@ -640,12 +683,16 @@ def restore_from_state(config):
         return 0
     try:
         saved = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        print(f"fans: cannot read {path} ({error}); check the BMC's fan mode directly", file=sys.stderr)
         return 1
-    if not saved.get("engaged"):
+    if not isinstance(saved, dict) or not saved.get("engaged"):
         return 0
     controller = FanController(config)  # loading an engaged state releases it
-    return 0 if not controller.engaged else 1
+    if controller.engaged:
+        print(f"fans: {controller.fault}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def main(argv=None):
