@@ -103,13 +103,17 @@ def fan_config(values):
     control = values.get("FAN_CONTROL", "0")
     if control not in ("0", "1"):
         raise FanError("FAN_CONTROL must be 0 or 1")
-    backend = values.get("FAN_BACKEND", "supermicro-ipmi")
-    if backend not in ("supermicro-ipmi", "dry-run"):
-        raise FanError("FAN_BACKEND must be supermicro-ipmi or dry-run")
+    backend = values.get("FAN_BACKEND", "auto")
+    if backend not in BACKENDS:
+        raise FanError("FAN_BACKEND must be one of " + ", ".join(BACKENDS))
+    driver = values.get("FAN_DRIVER", "auto")
+    if driver not in ("auto", "supermicro-x9", "supermicro", "dell"):
+        raise FanError("FAN_DRIVER must be auto, supermicro-x9, supermicro or dell")
     floor = values.get("FAN_MIN_DUTY", "20")
     if not floor.isdecimal() or not 10 <= int(floor) <= 100:
         raise FanError("FAN_MIN_DUTY must be 10 to 100")
     return {"fan_control": control == "1", "fan_backend": backend, "fan_min_duty": int(floor),
+            "fan_driver": driver,
             "fan_zones": parse_zones(values.get("FAN_ZONES")),
             "fan_state_path": values.get("FAN_STATE_PATH", "/var/lib/kvm/fans/state.json")}
 
@@ -139,7 +143,10 @@ class DryRunBackend:
 
 
 class SupermicroIpmiBackend:
-    """Supermicro X9-X12 OEM IPMI fan commands, sent with ipmitool over LAN.
+    """Supermicro X10-X12 OEM IPMI fan commands, sent with ipmitool over LAN.
+
+    X9 boards take a different duty command (0x30 0x91 0x5A 0x03, 0-255); use the
+    auto backend for them.
 
     Mode: raw 0x30 0x45 0x00 reads it, 0x30 0x45 0x01 <mode> sets it.
     Duty: raw 0x30 0x70 0x66 0x01 <zone> <0-100> (valid while the mode is full).
@@ -183,10 +190,95 @@ class SupermicroIpmiBackend:
         self._raw("0x30", "0x70", "0x66", "0x01", f"0x{zone:02x}", f"0x{int(duty):02x}")
 
 
+MCP_DIR = Path(__file__).resolve().parent.parent / "kvm-mcp"
+
+
+def _mcp():
+    """The BMC MCP server's detection and drivers (services/kvm-mcp), imported on first use."""
+    if str(MCP_DIR) not in sys.path:
+        sys.path.insert(0, str(MCP_DIR))
+    import detect
+    import ipmi
+    import targets
+    return detect, ipmi, targets
+
+
+class DriverBackend:
+    """Fan commands through the hub's shared BMC drivers (services/kvm-mcp).
+
+    The board is detected once, on first use, and its own commands are used:
+    Supermicro X9 (0x30 0x91 0x5A 0x03), Supermicro X10 and later (0x30 0x70 0x66)
+    and Dell iDRAC 7/8 (0x30 0x30). A BMC whose driver has no fan commands (generic
+    IPMI, Redfish only) is refused, and the controller falls back to advise mode.
+    """
+
+    name = "auto"
+
+    def __init__(self, config, runner=None, detector=None):
+        self.config = config
+        self.runner = runner
+        self.detector = detector
+        self._driver = None
+
+    def driver(self):
+        if self._driver is not None:
+            return self._driver
+        detect, ipmi, targets = _mcp()
+        try:
+            target = targets.make_target("fans", {
+                "host": self.config["host"], "user": self.config["user"], "password": self.config["password"],
+                "driver": self.config.get("fan_driver", "auto"), "access": "control",
+                "verify_tls": "1" if self.config.get("verify_tls") else "0",
+                "min_fan_duty": str(self.config.get("fan_min_duty", 20))})
+        except targets.ConfigError as error:
+            raise FanError(str(error)) from error
+        try:
+            found = (self.detector or detect.detect)(target, runner=self.runner) \
+                if target["driver"] == "auto" else None
+            if found is not None and not found.get("driver"):
+                raise FanError("no BMC answered IPMI or Redfish at " + target["host"])
+            driver = detect.make_driver(target, found, runner=self.runner)
+        except ipmi.IpmiError as error:
+            raise FanError(f"BMC detection failed: {error}") from error
+        caps = driver.capabilities()
+        if not (caps.get("fan_mode") and caps.get("fan_duty")):
+            raise FanError(f"the {driver.family} driver has no fan commands; use dry-run or advise mode")
+        self._driver = driver
+        return driver
+
+    def _call(self, function):
+        _, ipmi, _ = _mcp()
+        try:
+            return function(self.driver())
+        except ipmi.IpmiError as error:
+            raise FanError(str(error)) from error
+
+    def read_mode(self):
+        mode = self._call(lambda driver: driver.fan_mode().get("mode"))
+        # Dell's iDRAC cannot report its mode; an unknown mode hands back to automatic control.
+        return mode if mode in ("standard", "full", "optimal", "pue", "heavy_io") else "standard"
+
+    def set_mode(self, mode):
+        self._call(lambda driver: driver.set_fan_mode(mode if mode in driver.fan_modes else "standard"))
+
+    def set_duty(self, zone, duty):
+        # The controller keeps its own FAN_MIN_DUTY floor, so the driver's is not applied twice.
+        self._call(lambda driver: driver.set_fan_duty(zone, int(duty), force_low=True))
+
+    def describe(self):
+        driver = self._driver
+        return driver.family if driver else None
+
+
+BACKENDS = ("auto", "supermicro-ipmi", "dry-run")
+
+
 def make_backend(config):
     if config.get("fan_backend") == "dry-run":
         return DryRunBackend()
-    return SupermicroIpmiBackend(config)
+    if config.get("fan_backend") == "supermicro-ipmi":
+        return SupermicroIpmiBackend(config)
+    return DriverBackend(config)
 
 
 # --- sensor handling -------------------------------------------------------

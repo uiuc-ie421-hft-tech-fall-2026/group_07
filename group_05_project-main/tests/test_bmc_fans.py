@@ -68,9 +68,10 @@ class ConfigTest(unittest.TestCase):
                 fans.parse_zones(bad)
         config = fans.fan_config({})
         self.assertFalse(config["fan_control"])
-        self.assertEqual(config["fan_backend"], "supermicro-ipmi")
+        self.assertEqual((config["fan_backend"], config["fan_driver"]), ("auto", "auto"))
         self.assertEqual(config["fan_min_duty"], 20)
-        for key, value in (("FAN_CONTROL", "yes"), ("FAN_BACKEND", "magic"), ("FAN_MIN_DUTY", "5")):
+        for key, value in (("FAN_CONTROL", "yes"), ("FAN_BACKEND", "magic"), ("FAN_MIN_DUTY", "5"),
+                           ("FAN_DRIVER", "hpe")):
             with self.assertRaises(fans.FanError):
                 fans.fan_config({key: value})
 
@@ -251,6 +252,88 @@ class SupermicroBackendTest(unittest.TestCase):
                                              runner=lambda *_a, **_k: Result("", 1))
         with self.assertRaises(fans.FanError):
             failing.set_mode("standard")
+
+
+class FakeBmcTool:
+    """The kvm-mcp ipmitool runner, answering fan commands like an X9 or a Dell iDRAC 8."""
+
+    def __init__(self, mode_reply=" 00", refuse=()):
+        self.mode_reply = mode_reply
+        self.refuse = refuse
+        self.raw = []
+        self.argv = []
+
+    def __call__(self, argv, env, timeout, stdin):
+        from types import SimpleNamespace
+        self.argv.append(argv)
+        command = argv[argv.index("raw") + 1:] if "raw" in argv else []
+        self.raw.append(command)
+        if any(" ".join(command).startswith(prefix) for prefix in self.refuse):
+            return SimpleNamespace(returncode=1, stdout="", stderr="Unable to send RAW command (rsp=0xc1)")
+        if command[:3] == ["0x30", "0x45", "0x01"]:
+            self.mode_reply = " " + command[3][2:]
+        reply = self.mode_reply if command[:3] == ["0x30", "0x45", "0x00"] else ""
+        return SimpleNamespace(returncode=0, stdout=reply, stderr="")
+
+
+class DriverBackendTest(unittest.TestCase):
+    CONFIG = {"host": "192.168.67.10", "user": "ADMIN", "password": "pw", "verify_tls": False,
+              "fan_min_duty": 20, "fan_driver": "auto"}
+
+    def backend(self, family, tool):
+        return fans.DriverBackend(self.CONFIG, runner=tool,
+                                  detector=lambda target, runner=None: {"driver": family, "identity": {}})
+
+    def test_x9_uses_its_own_duty_command(self):
+        tool = FakeBmcTool(mode_reply=" 00")
+        backend = self.backend("supermicro-x9", tool)
+        self.assertEqual(backend.read_mode(), "standard")
+        backend.set_mode("full")
+        backend.set_duty(1, 15)                       # below kvm-mcp's floor; the controller keeps its own
+        self.assertIn(["0x30", "0x45", "0x01", "0x01"], tool.raw)
+        self.assertEqual(tool.raw[-1], ["0x30", "0x91", "0x5a", "0x03", "0x11", "0x26"])   # 15 % of 255
+        self.assertEqual(backend.describe(), "supermicro-x9")
+        self.assertNotIn("pw", " ".join(tool.argv[-1]))
+
+    def test_x10_and_later_use_0x30_0x70(self):
+        tool = FakeBmcTool()
+        backend = self.backend("supermicro", tool)
+        backend.set_mode("full")
+        backend.set_duty(0, 40)
+        self.assertEqual(tool.raw[-1], ["0x30", "0x70", "0x66", "0x01", "0x00", "0x28"])
+
+    def test_dell_and_an_idrac9_refusal(self):
+        tool = FakeBmcTool()
+        backend = self.backend("dell", tool)
+        self.assertEqual(backend.read_mode(), "standard")    # the iDRAC cannot report its mode
+        backend.set_mode("full")
+        backend.set_duty(0, 50)
+        backend.set_mode("optimal")                          # not a Dell mode: hands back to automatic
+        self.assertEqual(tool.raw[-3:], [["0x30", "0x30", "0x01", "0x00"], ["0x30", "0x30", "0x02", "0xff", "0x32"],
+                                         ["0x30", "0x30", "0x01", "0x01"]])
+        refused = self.backend("dell", FakeBmcTool(refuse=("0x30 0x30",)))
+        with self.assertRaises(fans.FanError) as caught:
+            refused.set_mode("full")
+        self.assertIn("iDRAC 9", str(caught.exception))
+
+    def test_boards_without_fan_commands_are_refused(self):
+        for family in ("ipmi", "redfish"):
+            with self.assertRaises(fans.FanError):
+                self.backend(family, FakeBmcTool()).read_mode()
+        with self.assertRaises(fans.FanError):
+            fans.DriverBackend(self.CONFIG, runner=FakeBmcTool(),
+                               detector=lambda target, runner=None: {"driver": None}).read_mode()
+
+    def test_a_failed_write_drops_the_controller_to_advise(self):
+        tool = FakeBmcTool(refuse=("0x30 0x70",))
+        clock = Clock()
+        controller = fans.FanController({**self.CONFIG, "fan_control": True, "fan_backend": "auto",
+                                         "fan_zones": fans.parse_zones(None), "fan_state_path": None},
+                                        backend=self.backend("supermicro", tool), clock=clock)
+        controller.configure(mode="auto")
+        controller.tick(cool_server(cpu=80))
+        self.assertEqual(controller.state()["mode"], "advise")
+        self.assertEqual(tool.raw[-1], ["0x30", "0x45", "0x01", "0x00"])   # handed back to standard
 
 
 class ThermalProbeTest(unittest.TestCase):

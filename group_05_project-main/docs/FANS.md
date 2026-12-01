@@ -49,8 +49,11 @@ Quiet, slow fans (Noctua and similar) can run below a Supermicro BMC's default l
 
 | `FAN_BACKEND` | Writes |
 |---|---|
-| `supermicro-ipmi` (default) | `ipmitool -I lanplus` over the BMC network: `raw 0x30 0x45 0x00/0x01` to read and set the fan mode, `raw 0x30 0x70 0x66 0x01 <zone> <duty>` to set a zone. The password is passed in the environment (`-E`), not on the command line. Applies to Supermicro X9–X12 boards, including the X10DRU-i+. |
+| `auto` (default) | The hub's shared BMC drivers in `services/kvm-mcp` detect the board once and use its own commands: Supermicro X9 `raw 0x30 0x91 0x5A 0x03 <zone> <0-255>`, Supermicro X10 to X12 `raw 0x30 0x70 0x66 0x01 <zone> <duty>`, Dell iDRAC 7/8 `raw 0x30 0x30` (one zone, 0). Fan mode is read and set with `0x30 0x45` on Supermicro; the iDRAC cannot report its mode, so the controller treats it as automatic. `FAN_DRIVER` (auto, supermicro-x9, supermicro, dell) skips detection. A BMC with no known fan commands (generic IPMI, Redfish only, iDRAC 9 firmware 3.30+) is refused, and the controller stays in advise mode. |
+| `supermicro-ipmi` | `ipmitool -I lanplus` over the BMC network: `raw 0x30 0x45 0x00/0x01` to read and set the fan mode, `raw 0x30 0x70 0x66 0x01 <zone> <duty>` to set a zone. Supermicro X10 to X12 only (including the X10DRU-i+); X9 boards take a different duty command, so use `auto` for them. |
 | `dry-run` | Records what it would write; for trying the controller on a board whose commands are not confirmed. |
+
+Both IPMI backends pass the password to `ipmitool` in its environment (`-E`), never on the command line.
 
 The probe reads temperatures and fans from `Chassis/Sensors` or, on older BMCs such as Supermicro X10/X11 firmware, from `Chassis/Thermal`, including upper critical thresholds.
 
