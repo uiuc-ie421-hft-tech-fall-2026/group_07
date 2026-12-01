@@ -311,6 +311,47 @@ class PcieTests(unittest.TestCase):
             self.assertFalse(pcie.card_sensor({"name": name}), name)
 
 
+class MalformedRedfishTest(unittest.TestCase):
+    """BMC firmware sends nulls and wrong types; every read degrades to missing data, never a crash."""
+
+    def broken(self):
+        tree = resources()
+        tree["/redfish/v1/Systems/1"].update({"Status": "OK", "Boot": None, "PCIeDevices": {"@odata.id": 5},
+                                              "Actions": {"#ComputerSystem.Reset": {
+                                                  "target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",
+                                                  "ResetType@Redfish.AllowableValues": [{"x": 1}, "ForceOff"]}}})
+        tree["/redfish/v1/Chassis/1/Thermal"]["Temperatures"] = [None, "x", {"Name": ["?"], "ReadingCelsius": "hot",
+                                                                            "RelatedItem": {"@odata.id": 3}}]
+        tree["/redfish/v1/Chassis/1/Thermal"]["Fans"] = 7.5
+        tree["/redfish/v1/Chassis/1/Power"] = {"PowerSupplies": [{"Status": "bad"}], "Voltages": None}
+        tree["/redfish/v1/Chassis/1"]["PhysicalSecurity"] = []
+        tree["/redfish/v1/Managers/1/LogServices/SEL/Entries"] = {"Members": {"0": {}}, "Members@odata.count": "2"}
+        tree["/redfish/v1/Systems/1/PCIeDevices/gpu0"] = {"PCIeInterface": {"PCIeType": {"x": 1}, "LanesInUse": True}}
+        return tree
+
+    def test_every_read_survives(self):
+        driver = redfish.RedfishDriver(TARGET, client=client(self.broken()))
+        for operation in (driver.sensors, driver.power_state, driver.chassis_status, lambda: driver.event_log(5),
+                          driver.inventory, driver.boot_device, driver.pcie):
+            try:
+                operation()
+            except IpmiError:
+                pass
+        sensors = driver.sensors()
+        self.assertEqual([(s["name"], s["value"]) for s in sensors if s["kind"] == "temperature"], [("?", None)])
+        self.assertEqual(driver.chassis_status()["health"], "unknown")
+
+    def test_power_ignores_junk_allowable_values(self):
+        rf = client(self.broken())
+        redfish.RedfishDriver(TARGET, client=rf).power("off")
+        self.assertEqual(rf.session.writes[-1][2], {"ResetType": "ForceOff"})
+
+    def test_links_must_be_paths_on_the_bmc(self):
+        self.assertIsNone(redfish._id({"@odata.id": "https://elsewhere.example/redfish"}))
+        self.assertIsNone(redfish._id({"@odata.id": 12}))
+        self.assertEqual(redfish._id({"@odata.id": "/redfish/v1"}), "/redfish/v1")
+
+
 class FallbackTests(unittest.TestCase):
     def test_unreachable_ipmi_reads_over_redfish(self):
         tool = FakeIpmitool(stderr=UNREACHABLE)
