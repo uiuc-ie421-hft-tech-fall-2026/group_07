@@ -53,7 +53,22 @@ def health(status):
 
 
 def _id(link):
-    return link.get("@odata.id") if isinstance(link, dict) else None
+    value = link.get("@odata.id") if isinstance(link, dict) else None
+    return value if isinstance(value, str) and value.startswith("/") else None
+
+
+# BMC firmware is not always faithful to the schema (nulls, a string where an object belongs).
+# Every lookup goes through these, so a malformed resource reads as missing rather than crashing.
+def _obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _items(value):
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _text(value):
+    return value if isinstance(value, str) else None
 
 
 class RedfishClient:
@@ -125,7 +140,7 @@ class RedfishClient:
                 return []
             raise
         result = []
-        for link in (collection.get("Members") or [])[:MAX_MEMBERS]:
+        for link in _items(collection.get("Members"))[:MAX_MEMBERS]:
             member = _id(link)
             if member:
                 try:
@@ -165,23 +180,28 @@ class RedfishClient:
 
 def _error_message(payload):
     try:
-        error = json.loads(payload).get("error", {})
-    except (ValueError, AttributeError):
+        error = _obj(_obj(json.loads(payload)).get("error"))
+    except (ValueError, TypeError, UnicodeDecodeError):
         return None
-    extended = error.get("@Message.ExtendedInfo") or []
-    if extended and isinstance(extended[0], dict) and extended[0].get("Message"):
+    extended = _items(error.get("@Message.ExtendedInfo"))
+    if extended and _text(extended[0].get("Message")):
         return extended[0]["Message"][:200]
-    return (error.get("message") or "")[:200] or None
+    return (_text(error.get("message")) or "")[:200] or None
 
 
 # --- sensors -------------------------------------------------------------------
 
 def _threshold(thresholds, name):
-    entry = (thresholds or {}).get(name)
+    entry = _obj(thresholds).get(name)
     return entry.get("Reading") if isinstance(entry, dict) else None
 
 
 def _sensor(name, kind, unit, value, status, context=None, thresholds=None, related=None):
+    name = name if isinstance(name, str) else "?"
+    unit = unit if isinstance(unit, str) else None
+    context = _text(context)
+    if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+        value = None
     sensor = {"name": name, "kind": kind, "unit": unit, "value": value, "status": status, "source": "redfish"}
     if value is None and status in ("ok", "unknown"):
         sensor["status"] = "unavailable"
@@ -189,7 +209,8 @@ def _sensor(name, kind, unit, value, status, context=None, thresholds=None, rela
         sensor["status"] = "ok" if value is not None else "unavailable"
     if context:
         sensor["context"] = context
-    limits = {key: value for key, value in (thresholds or {}).items() if value is not None}
+    limits = {key: value for key, value in _obj(thresholds).items()
+              if isinstance(value, (int, float)) and not isinstance(value, bool)}
     if limits:
         sensor["thresholds"] = limits
     if related:
@@ -205,45 +226,45 @@ SENSOR_KINDS = {"Temperature": ("temperature", "degrees C"), "Rotational": ("fan
 def sensors_from_collection(items):
     """The newer Chassis/<id>/Sensors collection (Redfish 2019.4+)."""
     result = []
-    for item in items:
-        kind, unit = SENSOR_KINDS.get(item.get("ReadingType"), ("other", item.get("ReadingUnits")))
-        thresholds = item.get("Thresholds") or {}
+    for item in _items(items):
+        kind, unit = SENSOR_KINDS.get(_text(item.get("ReadingType")), ("other", item.get("ReadingUnits")))
+        thresholds = _obj(item.get("Thresholds"))
         result.append(_sensor(item.get("Name") or item.get("Id") or "?", kind, item.get("ReadingUnits") or unit,
                               item.get("Reading"), health(item.get("Status")), item.get("PhysicalContext"),
                               {"upper_non_critical": _threshold(thresholds, "UpperCaution"),
                                "upper_critical": _threshold(thresholds, "UpperCritical"),
                                "lower_critical": _threshold(thresholds, "LowerCritical")},
-                              [_id(link) for link in item.get("RelatedItem") or [] if _id(link)]))
+                              [_id(link) for link in _items(item.get("RelatedItem")) if _id(link)]))
     return result
 
 
 def sensors_from_thermal_power(thermal, power):
     """The older Chassis/<id>/Thermal and /Power resources (deprecated, but what most BMCs serve)."""
     result = []
-    for item in (thermal or {}).get("Temperatures") or []:
+    for item in _items(_obj(thermal).get("Temperatures")):
         result.append(_sensor(item.get("Name") or "?", "temperature", "degrees C", item.get("ReadingCelsius"),
                               health(item.get("Status")), item.get("PhysicalContext"),
                               {"upper_non_critical": item.get("UpperThresholdNonCritical"),
                                "upper_critical": item.get("UpperThresholdCritical"),
                                "upper_non_recoverable": item.get("UpperThresholdFatal")},
-                              [_id(link) for link in item.get("RelatedItem") or [] if _id(link)]))
-    for item in (thermal or {}).get("Fans") or []:
-        unit = item.get("ReadingUnits") or "RPM"
+                              [_id(link) for link in _items(item.get("RelatedItem")) if _id(link)]))
+    for item in _items(_obj(thermal).get("Fans")):
+        unit = _text(item.get("ReadingUnits")) or "RPM"
         result.append(_sensor(item.get("Name") or item.get("FanName") or "?", "fan" if unit == "RPM" else "percent",
                               "RPM" if unit == "RPM" else "percent", item.get("Reading"), health(item.get("Status")),
                               item.get("PhysicalContext"),
                               {"lower_critical": item.get("LowerThresholdCritical")}))
-    for item in (power or {}).get("Voltages") or []:
+    for item in _items(_obj(power).get("Voltages")):
         result.append(_sensor(item.get("Name") or "?", "voltage", "Volts", item.get("ReadingVolts"),
                               health(item.get("Status")), item.get("PhysicalContext"),
                               {"lower_critical": item.get("LowerThresholdCritical"),
                                "upper_critical": item.get("UpperThresholdCritical")}))
-    for item in (power or {}).get("PowerSupplies") or []:
-        result.append({"name": item.get("Name") or "Power supply", "kind": "discrete", "unit": "discrete",
-                       "value": None, "state": item.get("Status", {}).get("State"),
+    for item in _items(_obj(power).get("PowerSupplies")):
+        result.append({"name": _text(item.get("Name")) or "Power supply", "kind": "discrete", "unit": "discrete",
+                       "value": None, "state": _text(_obj(item.get("Status")).get("State")),
                        "status": "ok" if health(item.get("Status")) in ("ok", "unknown") else health(item.get("Status")),
                        "source": "redfish"})
-    for item in (power or {}).get("PowerControl") or []:
+    for item in _items(_obj(power).get("PowerControl")):
         if item.get("PowerConsumedWatts") is not None:
             result.append(_sensor(item.get("Name") or "Power consumed", "power", "Watts",
                                   item.get("PowerConsumedWatts"), health(item.get("Status"))))
@@ -254,7 +275,7 @@ def read_sensors(client, max_age=0):
     sensors = []
     for chassis in client.chassis(max_age):
         listed = client.linked(chassis, "Sensors", max_age)
-        if listed and listed.get("Members"):
+        if listed and _items(listed.get("Members")):
             sensors += sensors_from_collection(client.members(_id(chassis.get("Sensors")), max_age))
         else:
             sensors += sensors_from_thermal_power(client.linked(chassis, "Thermal", max_age),
@@ -273,6 +294,11 @@ def _link(interface):
     if not any(value is not None for value in link.values()):
         return None
     below = []
+    for key in ("generation", "max_generation"):
+        link[key] = _text(link[key])
+    for key in ("lanes", "max_lanes"):
+        if not isinstance(link[key], int) or isinstance(link[key], bool):
+            link[key] = None
     current, maximum = GEN_NUMBER.get(link["generation"]), GEN_NUMBER.get(link["max_generation"])
     if current and maximum and current < maximum:
         below.append(f"{link['generation']} of {link['max_generation']}")
@@ -291,11 +317,11 @@ def pcie_inventory(client, max_age=0):
     devices, seen = [], set()
     sources = []
     for system in client.systems(max_age):
-        sources += [_id(link) for link in system.get("PCIeDevices") or [] if _id(link)]
+        sources += [_id(link) for link in _items(system.get("PCIeDevices")) if _id(link)]
     for chassis in client.chassis(max_age):
         if _id(chassis.get("PCIeDevices")):
             sources += [_id(member) for member in
-                        (client.linked(chassis, "PCIeDevices", max_age) or {}).get("Members") or []]
+                        _items(_obj(client.linked(chassis, "PCIeDevices", max_age)).get("Members"))]
     for path in sources[:MAX_MEMBERS]:
         if not path or path in seen:
             continue
@@ -313,7 +339,7 @@ def pcie_inventory(client, max_age=0):
                  "link": _link(device.get("PCIeInterface")), "functions": []}
         slot = device.get("Slot")
         if isinstance(slot, dict):
-            location = (slot.get("Location") or {}).get("PartLocation") or {}
+            location = _obj(_obj(slot.get("Location")).get("PartLocation"))
             entry["slot"] = {"type": slot.get("SlotType"), "lanes": slot.get("Lanes"),
                              "label": location.get("ServiceLabel")}
         functions = device.get("PCIeFunctions")
@@ -328,14 +354,15 @@ def pcie_inventory(client, max_age=0):
                     "status": health(function.get("Status"))})
         metrics = client.linked(device, "EnvironmentMetrics", max_age)
         if metrics:
-            reading = (metrics.get("TemperatureCelsius") or {}).get("Reading")
-            power = (metrics.get("PowerWatts") or {}).get("Reading")
+            reading = _obj(metrics.get("TemperatureCelsius")).get("Reading")
+            power = _obj(metrics.get("PowerWatts")).get("Reading")
             entry["metrics"] = {key: value for key, value in (("temperature_c", reading), ("power_w", power))
+                                if isinstance(value, (int, float)) and not isinstance(value, bool)
                                 if value is not None}
         devices.append({key: value for key, value in entry.items() if value not in (None, [], {})})
     sensors = [sensor for sensor in read_sensors(client, max_age)
                if sensor.get("context") in PCIE_CONTEXTS or
-               any(re.search(r"/PCIe(Devices|Slots)(/|$)", related or "") for related in sensor.get("related", []))]
+               any(re.search(r"/PCIe(Devices|Slots)(/|$)", related) for related in sensor.get("related", []))]
     return devices, sensors
 
 
@@ -350,7 +377,7 @@ def read_event_log(client, last=50):
         services = client.linked(manager, "LogServices")
         if not services:
             continue
-        links = [_id(member) for member in services.get("Members") or []]
+        links = [_id(member) for member in _items(services.get("Members"))]
         # The IPMI-style SEL first, then anything else.
         links.sort(key=lambda link: 0 if link and re.search(r"/(SEL|Sel|IPMI|Log1)$", link) else 1)
         for link in links:
@@ -361,7 +388,7 @@ def read_event_log(client, last=50):
             if not entries_link:
                 continue
             collection = client.get(entries_link)
-            members = collection.get("Members") or []
+            members = _items(collection.get("Members"))
             events = []
             for item in members[-int(last):] if members and "Message" in members[0] else []:
                 events.append(_event(item))
@@ -369,17 +396,19 @@ def read_event_log(client, last=50):
                 for link_ in members[-int(last):]:
                     if _id(link_):
                         events.append(_event(client.get(_id(link_))))
-            return {"entries": collection.get("Members@odata.count", len(members)), "percent_used": None,
+            count = collection.get("Members@odata.count")
+            return {"entries": count if isinstance(count, int) and not isinstance(count, bool) else len(members),
+                    "percent_used": None,
                     "overflow": None,
                     "last_add_time": events[-1]["date"] if events else None, "events": events, "log": link}
     raise IpmiError("Redfish lists no log service with entries", "unsupported")
 
 
 def _event(item):
-    created = item.get("Created") or ""
+    created = _text(item.get("Created")) or ""
     date, _, clock = created.partition("T")
-    return {"id": item.get("Id"), "date": date, "time": clock[:8], "sensor": item.get("SensorType") or "",
-            "event": item.get("Message") or "", "severity": SEVERITY.get(str(item.get("Severity")).lower())}
+    return {"id": _text(item.get("Id")), "date": date, "time": clock[:8], "sensor": _text(item.get("SensorType")) or "",
+            "event": _text(item.get("Message")) or "", "severity": SEVERITY.get(str(item.get("Severity")).lower())}
 
 
 # --- the driver ------------------------------------------------------------------
@@ -415,7 +444,7 @@ class RedfishDriver:
         result = {"power": str(system.get("PowerState") or "unknown").lower(), "health": state}
         chassis = self.redfish.chassis()
         if chassis:
-            intrusion = (chassis[0].get("PhysicalSecurity") or {}).get("IntrusionSensor")
+            intrusion = _text(_obj(chassis[0].get("PhysicalSecurity")).get("IntrusionSensor"))
             if intrusion:
                 result["chassis_intrusion"] = intrusion not in ("Normal",)
         result["system_fault"] = state in ("warning", "critical") or None
@@ -439,26 +468,31 @@ class RedfishDriver:
         return (inventory or self.inventory())["fru"].get("Product Name")
 
     def boot_device(self):
-        boot = self.redfish.system().get("Boot") or {}
+        boot = _obj(self.redfish.system().get("Boot"))
         return {"device": boot.get("BootSourceOverrideTarget"), "flags": [boot.get("BootSourceOverrideMode")]
                 if boot.get("BootSourceOverrideMode") else [],
                 "valid": boot.get("BootSourceOverrideEnabled") in ("Once", "Continuous")}
 
     def _reset_action(self):
         system = self.redfish.system()
-        action = (system.get("Actions") or {}).get("#ComputerSystem.Reset") or {}
-        if not action.get("target"):
+        action = _obj(_obj(system.get("Actions")).get("#ComputerSystem.Reset"))
+        target = _text(action.get("target"))
+        if not target or not target.startswith("/"):
             raise IpmiError("this BMC offers no ComputerSystem.Reset action", "unsupported")
         allowed = action.get("ResetType@Redfish.AllowableValues")
-        if allowed is None and action.get("@Redfish.ActionInfo"):
+        info_link = _text(action.get("@Redfish.ActionInfo"))
+        if allowed is None and info_link and info_link.startswith("/"):
             try:
-                info = self.redfish.get(action["@Redfish.ActionInfo"])
-                for parameter in info.get("Parameters") or []:
+                info = self.redfish.get(info_link)
+                for parameter in _items(info.get("Parameters")):
                     if parameter.get("Name") == "ResetType":
                         allowed = parameter.get("AllowableValues")
             except IpmiError:
                 allowed = None
-        return system, action["target"], allowed
+        if allowed is not None:
+            # A list of names, or nothing usable: then send the first choice and let the BMC decide.
+            allowed = [value for value in allowed if isinstance(value, str)] if isinstance(allowed, list) else None
+        return system, target, allowed
 
     def power(self, action):
         if action not in RESET_TYPES:
