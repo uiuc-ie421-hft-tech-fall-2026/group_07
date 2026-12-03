@@ -23,6 +23,11 @@ PRIVATE = tuple(ipaddress.ip_network(n) for n in
                 ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
+def series(release):
+    """3.24.4 -> 3.24"""
+    return ".".join(release.split(".")[:2])
+
+
 def sha256(path):
     h = hashlib.sha256()
     with path.open("rb") as src:
@@ -98,7 +103,15 @@ def load_manifest(root, filename, packages=False):
     meta = json.loads((root / filename).read_text())
     if not isinstance(meta, dict):
         raise ValueError(f"{filename}: manifest must be a JSON object")
-    if meta.get("release") != RELEASE["release"] or meta.get("arch") != RELEASE["arch"]:
+    release = meta.get("release")
+    if packages:
+        # Alpine's v3.24 repository serves only the newest point release, so staged
+        # packages may be newer than the pinned netboot archive; same series only.
+        matches = isinstance(release, str) and re.fullmatch(r"\d+\.\d+\.\d+", release) is not None \
+            and series(release) == series(RELEASE["release"])
+    else:
+        matches = release == RELEASE["release"]
+    if not matches or meta.get("arch") != RELEASE["arch"]:
         raise ValueError(f"{filename}: release/architecture mismatch")
     files = meta.get("files")
     if not isinstance(files, dict) or not files:

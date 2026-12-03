@@ -321,6 +321,23 @@ class BuilderTests(unittest.TestCase):
                     manifest[field] = original
                     self.save_inputs()
 
+    def test_packages_may_come_from_a_newer_point_release_of_the_same_series(self):
+        # Alpine's v3.24 repository only serves the newest point release (3.24.3 -> 3.24.4).
+        self.packages_manifest["release"] = "3.24.4"
+        self.save_inputs()
+        self.build()
+
+    def test_boot_assets_and_other_series_still_need_an_exact_match(self):
+        for manifest, bad in ((self.assets_manifest, "3.24.4"), (self.packages_manifest, "3.25.0"),
+                              (self.packages_manifest, "3.24"), (self.packages_manifest, "3.24.4-r0")):
+            with self.subTest(manifest="assets" if manifest is self.assets_manifest else "packages", release=bad):
+                original = manifest["release"]
+                manifest["release"] = bad
+                self.save_inputs()
+                self.assert_build_rejected_cleanly()
+                manifest["release"] = original
+                self.save_inputs()
+
     def test_manifest_path_traversal_is_rejected(self):
         outside = self.root / "outside.apk"
         outside.write_bytes(b"must never become a repository artifact")

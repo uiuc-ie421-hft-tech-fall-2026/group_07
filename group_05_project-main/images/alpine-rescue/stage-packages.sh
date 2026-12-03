@@ -1,21 +1,31 @@
 #!/bin/sh
 # Prepare the signed APK repository needed by the isolated rescue boot.
-# Run as root inside a disposable Alpine 3.24.3 x86_64 container, for example:
+# Run as root inside a disposable Alpine 3.24 x86_64 container, for example:
 #   docker run --rm --platform linux/amd64 -v "$PWD:/source:ro" \
-#     -v "$PWD/staging:/output" alpine:3.24.3 \
+#     -v "$PWD/staging:/output" alpine:3.24 \
 #     sh /source/stage-packages.sh /output/packages
 # The destination must not exist. No packages are installed into the host root.
-# The release is pinned; the stable repository changes over time. Retain the
-# output and its manifest to reproduce the exact resolved dependency snapshot.
+# The release line (3.24) is pinned, not the point release: Alpine's v3.24
+# repository keeps only the newest build of each package, so an exact pin such
+# as alpine-base=3.24.3-r0 stops resolving when 3.24.4 ships. The point release
+# actually staged is recorded in packages.json. Retain the output and its
+# manifest to reproduce the exact resolved dependency snapshot.
 
 set -eu
 LC_ALL=C
 export LC_ALL
 
-release=3.24.3
+series=3.24
 arch=x86_64
-repository=https://dl-cdn.alpinelinux.org/alpine/v3.24/main
-base_package=alpine-base=3.24.3-r0
+repository=https://dl-cdn.alpinelinux.org/alpine/v$series/main
+base_package=alpine-base
+
+in_series() {
+    case "$1" in
+        "$series".[0-9]|"$series".[0-9][0-9]) return 0;;
+        *) return 1;;
+    esac
+}
 
 fail() {
     printf 'stage-packages: %s\n' "$*" >&2
@@ -24,7 +34,7 @@ fail() {
 
 usage() {
     printf 'Usage: %s OUTPUT_DIRECTORY\n' "$0"
-    printf 'Run as root in disposable Alpine %s %s; destination must not exist.\n' "$release" "$arch"
+    printf 'Run as root in disposable Alpine %s.x %s; destination must not exist.\n' "$series" "$arch"
 }
 
 if [ "$#" -eq 1 ] && { [ "$1" = --help ] || [ "$1" = -h ]; }; then
@@ -35,8 +45,8 @@ fi
 [ -n "$1" ] || fail 'output directory cannot be empty'
 case "$1" in -*) fail 'use an absolute path or ./ prefix for output';; esac
 [ ! -e "$1" ] && [ ! -L "$1" ] || fail 'output already exists; choose a new directory'
-[ -r /etc/alpine-release ] || fail "Alpine $release is required"
-[ "$(cat /etc/alpine-release)" = "$release" ] || fail "Alpine $release is required"
+[ -r /etc/alpine-release ] || fail "Alpine $series.x is required"
+in_series "$(cat /etc/alpine-release)" || fail "Alpine $series.x is required"
 [ "$(id -u)" -eq 0 ] || fail 'run as root inside a disposable Alpine container'
 for command in apk wget sha256sum mktemp cmp mv; do
     command -v "$command" >/dev/null 2>&1 || fail "missing required command: $command"
@@ -89,8 +99,9 @@ apk --root "$verify_root" --arch "$arch" \
 
 # Ensure this was an installation into the empty verification root, rather
 # than a successful solver operation that relied on the running container.
-[ "$(cat "$verify_root/etc/alpine-release")" = "$release" ] \
-    || fail 'offline root has the wrong Alpine release'
+[ -r "$verify_root/etc/alpine-release" ] || fail 'offline root has no Alpine release file'
+release=$(cat "$verify_root/etc/alpine-release")
+in_series "$release" || fail "offline root has Alpine $release, not $series.x"
 # BusyBox creates /sbin/init in a package script, intentionally skipped here.
 [ -x "$verify_root/bin/busybox" ] || fail 'offline root lacks BusyBox'
 [ -x "$verify_root/sbin/mount.nfs" ] || [ -x "$verify_root/usr/sbin/mount.nfs" ] \
@@ -101,7 +112,7 @@ index_sha=${index_sha%% *}
 manifest=$payload/packages.json
 {
     printf '{\n  "format_version": 1,\n'
-    printf '  "release": "%s",\n  "arch": "%s",\n' "$release" "$arch"
+    printf '  "release": "%s",\n  "series": "%s",\n  "arch": "%s",\n' "$release" "$series" "$arch"
     printf '  "repository": "%s",\n' "$repository"
     printf '  "requested_packages": ["%s", "nfs-utils", "openssl"],\n' "$base_package"
     printf '  "verified_offline": true,\n'
@@ -123,5 +134,5 @@ manifest=$payload/packages.json
 # appears concurrently. A skipped move leaves payload in place and is a failure.
 mv -T -n -- "$payload" "$output"
 [ ! -e "$payload" ] || fail 'output appeared during staging; existing output was preserved'
-printf 'Staged %s signed APK packages in %s\n' "$count" "$output"
+printf 'Staged %s signed APK packages (Alpine %s) in %s\n' "$count" "$release" "$output"
 printf 'Offline dependency installation and package signatures verified.\n'

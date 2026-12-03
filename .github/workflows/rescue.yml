@@ -30,7 +30,7 @@ jobs:
           docker run --rm --platform linux/amd64 \
             -v "$GITHUB_WORKSPACE:/source:ro" \
             -v "$RUNNER_TEMP/rescue-packages:/output" \
-            alpine:3.24.3 sh /source/group_05_project-main/images/alpine-rescue/stage-packages.sh /output/packages
+            alpine:3.24 sh /source/group_05_project-main/images/alpine-rescue/stage-packages.sh /output/packages
       - name: Verify official boot assets and build the real bundle
         working-directory: group_05_project-main/images/alpine-rescue
         run: |

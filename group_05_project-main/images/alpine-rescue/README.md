@@ -29,7 +29,7 @@ python3 rescue.py fetch --output work/assets
 
 docker run --rm --platform linux/amd64 \
   -v "$PWD:/source:ro" -v "$PWD/work:/output" \
-  alpine:3.24.3 sh /source/stage-packages.sh /output/packages
+  alpine:3.24 sh /source/stage-packages.sh /output/packages
 
 cp example.json work/target.json
 # Edit work/target.json for the dedicated boot subnet and target.
@@ -41,7 +41,7 @@ All output directories must be new. A failed build removes its temporary staging
 
 `fetch` pins the release archive's size and SHA-256 from [Alpine's release metadata](https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/latest-releases.yaml), recorded in `release.json`. It streams the download and copies only three regular files. If the local Python installation lacks trusted TLS certificates, fix its CA configuration or download the archive using a correctly configured TLS client and use `--archive PATH`; checksum verification still applies. TLS verification is never disabled.
 
-The v3.24 package repository can receive updates. Staging pins the base release, retains the original signed index, verifies package installation against Alpine's keys without network access, and records the exact package snapshot in `packages.json`. Retain that directory and `assets.json` to rebuild from the same inputs. Updating the release requires updating the lock, package staging pin, tests, and CI together. The Python builder checks those recorded file hashes; it does not replace APK's signature/dependency checks.
+The v3.24 package repository receives updates and keeps only the newest build of each package, so staging pins the 3.24 release line rather than a point release: pinning `alpine-base=3.24.3-r0` stopped resolving the day 3.24.4 shipped. Staging retains the original signed index, verifies package installation against Alpine's keys without network access, and records the point release it actually got (`release`, e.g. 3.24.4) and the exact package snapshot in `packages.json`. The builder accepts packages from the same release line as the pinned netboot archive (`release.json`), which stays pinned exactly. Retain that directory and `assets.json` to rebuild from the same inputs. Moving to a new release line (3.25) requires updating `release.json`, the staging `series`, tests, and CI together. The Python builder checks those recorded file hashes; it does not replace APK's signature/dependency checks.
 
 The target needs only the Pi's boot-network HTTP and NFS services. It does not download packages from the internet during boot. Internet access is needed on the build machine for initial staging.
 
