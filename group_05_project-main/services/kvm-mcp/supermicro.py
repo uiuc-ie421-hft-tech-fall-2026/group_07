@@ -176,6 +176,10 @@ class SupermicroX9Driver(SupermicroDriver):
                     image = _image_type(body)
                     if status == 200 and image:
                         try:
+                            if image == "bmp" and len(body) >= 26:
+                                width, height = struct.unpack_from("<ii", body, 18)
+                                if width < 320 or abs(height) < 200:
+                                    raise ValueError("BMC returned a preview placeholder")
                             return _to_png(body, image), "image/png" if image != "jpeg" else "image/jpeg"
                         except ValueError:
                             # Some X9 firmware serves the preview while it is still being written.

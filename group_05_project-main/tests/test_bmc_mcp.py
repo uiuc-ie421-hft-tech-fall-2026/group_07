@@ -90,6 +90,7 @@ class FakeAtenWeb(http.server.ThreadingHTTPServer):
     def __init__(self):
         self.requests = []
         self.preview_requested = False
+        self.preview_bmp = make_bmp(320, 200)
         super().__init__(("127.0.0.1", 0), self.Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -127,7 +128,7 @@ class FakeAtenWeb(http.server.ThreadingHTTPServer):
                 self.reply(200, b"<?xml version='1.0'?><IPMI></IPMI>")
             elif self.path.startswith("/cgi/url_redirect.cgi?url_name=Snapshot") and self.authed():
                 if self.server.preview_requested:
-                    self.reply(200, make_bmp(), {"Content-Type": "image/bmp"})
+                    self.reply(200, self.server.preview_bmp, {"Content-Type": "image/bmp"})
                 else:
                     self.reply(200, b"")
             elif self.path == "/cgi/logout.cgi":
@@ -377,6 +378,15 @@ class ScreenshotTest(unittest.TestCase):
         paths = [request[1] for request in web.requests]
         self.assertEqual(paths[0], "/cgi/login.cgi")
         self.assertEqual(paths[-1], "/cgi/logout.cgi")
+
+    def test_tiny_preview_placeholder_is_not_returned_as_a_console_frame(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        web.preview_bmp = make_bmp(47, 41)
+        target = targets.make_target("x9", {"host": "127.0.0.1", "user": "ADMIN", "password": "ADMIN",
+                                            "web": web.base})
+        with self.assertRaisesRegex(ipmi.IpmiError, "did not produce a console preview"):
+            supermicro.SupermicroX9Driver(target).screenshot(wait=1)
 
     def test_bad_web_login(self):
         web = FakeAtenWeb()
