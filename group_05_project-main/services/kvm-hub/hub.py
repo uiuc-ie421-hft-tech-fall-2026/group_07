@@ -44,6 +44,7 @@ import agent as hosted  # noqa: E402
 from fleet import Fleet  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
+from ipmi import IpmiError  # noqa: E402
 import targets as target_config  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
@@ -321,6 +322,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
                 return self.send_json(200, service.fleet.status())
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(sensors|events)", path)
+            if match and method == "GET":
+                server, kind = match.groups()
+                if server not in service.hub.targets:
+                    return self.send_json(404, {"error": "server not found"})
+                tool = "get_sensors" if kind == "sensors" else "get_event_log"
+                try:
+                    result, _ = service.hub.call(tool, {"server": server},
+                                                 caller={"name": "console:" + name, "access": "read"})
+                except (IpmiError, mcp.ToolError) as error:
+                    return self.send_json(503, {"error": str(error)})
+                return self.send_json(200, result)
             if path == "fleet/refresh" and method == "POST":
                 body = self.read_json()
                 names = [body["server"]] if body.get("server") else None

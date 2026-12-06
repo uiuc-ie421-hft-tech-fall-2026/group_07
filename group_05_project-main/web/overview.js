@@ -6,8 +6,8 @@ function overviewRows(state) {
   const rows = [];
   const path = consoleControlPath(state);
   rows.push({ id: "path", label: "Managed via", tone: path.tone, value: path.label, detail: path.detail,
-              tab: path.id === "ipkvm" || path.id === "pending" ? undefined : "monitoring" });
-  const power = state.observation?.power;
+              tab: path.id === "fleet" || path.id === "bmc" || path.id === "fallback" ? "monitoring" : undefined });
+  const power = consolePower(state);
   const powerState = power?.state;
   const running = state.observation?.action_in_progress;
   rows.push({
@@ -17,6 +17,7 @@ function overviewRows(state) {
     detail: typeof running === "string" && running
       ? `${running.charAt(0).toUpperCase()}${running.slice(1)} in progress`
       : !power ? "Power state unavailable"
+      : power.source === "ipmi" ? "Read from the configured IPMI BMC"
       : power.source === "none" || powerState === "unknown" ? "Power LED sense is not configured or unreadable"
       : `Source: ${power.source}`,
   });
@@ -79,8 +80,14 @@ function overviewRows(state) {
           (typeof bmc.power?.state === "string" ? ` · reports power ${bmc.power.state}` : ""),
     });
   } else {
-    rows.push({ id: "bmc", label: "BMC", tone: "unknown", value: "Not verified",
-                detail: "Monitoring stays hidden until the BMC is verified on this target" });
+    const server = consoleFleetBmc(state);
+    rows.push(server ? { id: "bmc", label: "BMC", tab: "monitoring",
+      tone: server.state === "attention" ? "warn" : server.state === "unreachable" ? "fault" : "ok",
+      value: server.state === "attention" ? "Needs attention" : server.state === "unreachable" ? "Unavailable"
+        : server.state === "unknown" ? "Checking" : "Reachable",
+      detail: server.error || `${server.name} · ${server.bmc || "IPMI"}${server.checked ? ` · checked ${server.checked}` : ""}`,
+    } : { id: "bmc", label: "BMC", tone: "unknown", value: "Not configured",
+      detail: "Add a BMC server on the Hub page" });
   }
 
   const machines = Array.isArray(state.inventory?.machines) ? state.inventory.machines : [];

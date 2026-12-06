@@ -32,6 +32,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   const sensorsList = document.getElementById("bmc-sensors");
   const eventsList = document.getElementById("bmc-events");
   if (!tab || !healthText || !sensorsList || !eventsList) return;
+  let ipmiServer = null;
 
   async function getJson(path) {
     const response = await fetch(path, { credentials: "same-origin" });
@@ -41,7 +42,11 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
 
   try {
     const capabilities = await getJson("/api/capabilities");
-    if (capabilities?.bmc !== true) return;
+    if (capabilities?.bmc !== true) {
+      const fleet = await getJson("/hub/api/fleet");
+      if (!Array.isArray(fleet?.servers) || fleet.servers.length !== 1 || !fleet.servers[0].name) return;
+      ipmiServer = fleet.servers[0].name;
+    }
     tab.hidden = false;
   } catch (error) {
     return;
@@ -118,8 +123,18 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     if (busy || !shown()) return;
     busy = true;
     try {
-      const wantHistory = Date.now() - historyAt >= HISTORY_EVERY_MS;
-      const [health, sensors, events, freshHistory] = await Promise.all([
+      const wantHistory = !ipmiServer && Date.now() - historyAt >= HISTORY_EVERY_MS;
+      const [health, sensors, events, freshHistory] = ipmiServer ? await Promise.all([
+        getJson("/hub/api/fleet").then((fleet) => {
+          const server = fleet.servers?.find((entry) => entry.name === ipmiServer);
+          return { reachable: Boolean(server && server.state !== "unreachable" && server.state !== "unknown"),
+            stale: !server?.checked_epoch || Date.now() / 1000 - server.checked_epoch > 300,
+            observed_at: server?.checked || "never", power: { state: server?.power || "unknown" } };
+        }),
+        getJson(`/hub/api/bmc/${encodeURIComponent(ipmiServer)}/sensors`),
+        getJson(`/hub/api/bmc/${encodeURIComponent(ipmiServer)}/events`),
+        null,
+      ]) : await Promise.all([
         getJson("/api/bmc/health"), getJson("/api/bmc/sensors"), getJson("/api/bmc/events"),
         wantHistory ? getJson("/api/bmc/history").catch(() => null) : history,  // trends are optional
       ]);
@@ -140,7 +155,13 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
         item.append(part("sensor-name", name), trendNode(trends.get(sensor?.id), history?.interval_s),
                     part("sensor-value", value), part("sensor-state", state));
       }, "No sensor readings available.");
-      if (changed("events", events.events)) renderList(eventsList, events.events, (item, event) => {
+      const records = ipmiServer ? (events.events || []).map((event) => ({
+        ts: [event.date, event.time].filter(Boolean).join(" "),
+        severity: /non-critical|warn/i.test(event.event || "") ? "warning"
+          : /crit|fail|fatal/i.test(event.event || "") ? "critical" : "unknown",
+        message: [event.sensor, event.event].filter(Boolean).join(": "),
+      })) : events.events;
+      if (changed("events", records)) renderList(eventsList, records, (item, event) => {
         const severity = typeof event?.severity === "string" && event.severity ? event.severity : "unknown";
         item.dataset.tone = toneFor(severity);
         item.append(part("record-meta", `${event?.ts || "Time unavailable"} · ${severity}`),
@@ -160,5 +181,5 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   document.addEventListener("console:tab", (event) => { if (event.detail === "monitoring") refresh(); });
   document.addEventListener("visibilitychange", refresh);
   refresh();
-  setInterval(refresh, 5000);
+  setInterval(refresh, ipmiServer ? 30000 : 5000);
 });

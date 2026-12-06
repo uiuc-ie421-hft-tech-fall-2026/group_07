@@ -3,9 +3,29 @@
 // state as a "console:status" event; the top bar, Overview and Control views
 // all render from that event instead of polling separately.
 
+function consoleFleetBmc(state) {
+  const servers = state.fleet?.servers;
+  return Array.isArray(servers) && servers.length === 1 ? servers[0] : null;
+}
+
+function consolePower(state) {
+  const gpio = state.observation?.power;
+  if (gpio?.state === "on" || gpio?.state === "off") return gpio;
+  const bmc = state.bmc;
+  if (bmc?.reachable === true && bmc.stale === false &&
+      (bmc.power?.state === "on" || bmc.power?.state === "off")) {
+    return { state: bmc.power.state, source: "bmc" };
+  }
+  const fleet = consoleFleetBmc(state);
+  if (fleet && fleet.state !== "unreachable" && (fleet.power === "on" || fleet.power === "off")) {
+    return { state: fleet.power, source: "ipmi" };
+  }
+  return gpio;
+}
+
 function consolePills(state) {
   const pills = [];
-  const power = state.observation?.power?.state;
+  const power = consolePower(state)?.state;
   pills.push({
     id: "power",
     value: power === "on" ? "On" : power === "off" ? "Off" : "Unknown",
@@ -38,6 +58,13 @@ function consolePills(state) {
         : bmc.reachable && !bmc.stale ? "ok" : bmc.reachable ? "warn" : "fault",
     });
   }
+  else if (consoleFleetBmc(state)) {
+    const server = consoleFleetBmc(state);
+    pills.push({ id: "bmc", value: server.state === "attention" ? "Needs attention"
+      : server.state === "unreachable" ? "Unavailable" : server.state === "unknown" ? "Checking" : "Reachable",
+      tone: server.state === "attention" ? "warn" : server.state === "unreachable" ? "fault"
+        : server.state === "unknown" ? "unknown" : "ok" });
+  }
   const alerts = consoleAlerts(state);
   pills.push({
     id: "alerts",
@@ -52,8 +79,17 @@ function consolePills(state) {
 // capture, emulated input and front-panel pins.
 function consoleControlPath(state) {
   if (state.capabilities?.bmc !== true) {
-    return { id: "ipkvm", label: "IP-KVM", tone: "ok",
-             detail: "No verified BMC. Video capture, emulated input and front-panel pins are used." };
+    const server = consoleFleetBmc(state);
+    if (server && server.state !== "unreachable" && server.state !== "unknown") {
+      return { id: "fleet", label: "IPMI BMC monitoring", tone: server.state === "attention" ? "warn" : "ok",
+               detail: "Power and health are read through the BMC. Remote video, input and power controls need separate setup." };
+    }
+    const ready = state.observation?.video_health?.ok === true ||
+      state.observation?.input?.ready === true || state.capabilities?.gpio === true;
+    return ready ? { id: "ipkvm", label: "IP-KVM", tone: "ok",
+      detail: "The hub has at least one configured capture or control path." }
+      : { id: "none", label: "No active control path", tone: "warn",
+          detail: "BMC monitoring, video capture, input and front-panel pins are not ready." };
   }
   const bmc = state.bmc;
   if (bmc === undefined) {
@@ -86,7 +122,7 @@ function consoleAlerts(state) {
   if (state.observation === null) {
     add("fault", "Hub status unavailable", "The hub did not return power and video status.");
   }
-  const power = state.observation?.power?.state;
+  const power = consolePower(state)?.state;
   const video = state.observation?.video_health;
   if (video && video.ok === false && power !== "off") {
     add("warn", "No fresh video from the target",
@@ -122,6 +158,16 @@ function consoleAlerts(state) {
       if (flagged.length > 5) {
         add("warn", `${flagged.length - 5} more sensor(s) flagged`, "Open the BMC section for the full list.", "monitoring");
       }
+    }
+  }
+  else {
+    const server = consoleFleetBmc(state);
+    if (server?.state === "attention") {
+      for (const item of (server.attention || []).slice(0, 5)) {
+        add("warn", `BMC: ${item}`, `Reported by ${server.name}.`, "monitoring");
+      }
+    } else if (server?.state === "unreachable") {
+      add("fault", "BMC monitoring unavailable", server.error || "The IPMI poll failed.", "monitoring");
     }
   }
   const finding = state.observation?.memory_finding;
@@ -168,7 +214,7 @@ if (typeof document !== "undefined") {
       }, true);
     }
 
-    const state = { observation: null, netboot: null, netdisk: null, capabilities: null,
+    const state = { observation: null, netboot: null, netdisk: null, capabilities: null, fleet: null,
                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null };
 
     async function getJson(path) {
@@ -215,6 +261,7 @@ if (typeof document !== "undefined") {
         load("netboot", "/api/netboot"),
         load("netdisk", "/api/netdisk/status"),
         load("inventory", "/api/inventory"),
+        load("fleet", "/hub/api/fleet"),
         getJson("/api/audit?limit=1").then((entries) => {
           state.lastAudit = Array.isArray(entries) && entries.length ? entries[entries.length - 1] : null;
         }).catch(() => { state.lastAudit = null; }),

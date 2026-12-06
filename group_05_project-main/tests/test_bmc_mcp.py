@@ -352,6 +352,10 @@ class X9DriverTest(unittest.TestCase):
 
 
 class ScreenshotTest(unittest.TestCase):
+    def test_incomplete_bmp_is_rejected_without_crashing_converter(self):
+        with self.assertRaisesRegex(ValueError, "incomplete BMP"):
+            supermicro.bmp_to_png(make_bmp(4, 2)[:-2])
+
     def test_bmp_to_png_keeps_pixels(self):
         png = supermicro.bmp_to_png(make_bmp(4, 2))
         self.assertTrue(png.startswith(b"\x89PNG"))

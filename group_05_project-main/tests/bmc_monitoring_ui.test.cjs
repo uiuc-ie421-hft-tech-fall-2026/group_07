@@ -39,7 +39,22 @@ async function harness(enabled, overrides = {}, documentExtra = {}) {
 test("BMC view stays hidden when capability is off", async () => {
   const h = await harness(false);
   assert.equal(h.tab.hidden, true);
-  assert.deepEqual(h.calls.map(([url]) => url), ["/api/capabilities"]);
+  assert.deepEqual(h.calls.map(([url]) => url), ["/api/capabilities", "/hub/api/fleet"]);
+});
+
+test("BMC view reads an IPMI target through the hub when Redfish is unavailable", async () => {
+  const now = Date.now() / 1000;
+  const h = await harness(false, {
+    "/hub/api/fleet": { servers: [{ name: "x9-lab", state: "attention", power: "on",
+      checked_epoch: now, checked: "2026-12-06T17:00:00-0600" }] },
+    "/hub/api/bmc/x9-lab/sensors": { sensors: [{ name: "VBAT", value: 2.928, unit: "Volts", status: "warning" }] },
+    "/hub/api/bmc/x9-lab/events": { events: [{ date: "12/06/26", time: "17:00", sensor: "VBAT",
+      event: "Lower Non-critical going low" }] },
+  });
+  assert.equal(h.tab.hidden, false);
+  assert.match(h.health.textContent, /reachable.*power on/);
+  assert.match(text(h.sensors.children[0]), /VBAT.*2.928 Volts.*warning/);
+  assert.match(text(h.events.children[0]), /VBAT.*Lower Non-critical going low/);
 });
 
 test("BMC view renders cached readings and events as text", async () => {

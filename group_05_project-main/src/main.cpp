@@ -221,6 +221,7 @@ static void run_hardware_action(struct mg_connection *c, const std::string &labe
 }
 
 static ActionReply power_pulse_reply(const std::string &user, const char *ok_json) {
+    if (g_gpio.power_pin < 0) return action_error(503, "not_configured", "POWER_PIN not set");
     if (!gpio_power_pulse(user.c_str())) return action_error(500, "gpio_error", "power pulse failed");
     power_led_changed();
     return action_ok(ok_json);
@@ -456,9 +457,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             // BMC support is advertised only after explicit hardware verification.
             const char *bmc_verified = std::getenv("KVM_BMC_VERIFIED");
             mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                          "{\"gpio\":true,\"bmc\":%s,\"netboot\":%s,"
+                          "{\"gpio\":%s,\"bmc\":%s,\"netboot\":%s,"
                           "\"iscsi\":false,\"nfs\":false,\"usb_ncm\":false,"
                           "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n",
+                          g_gpio.power_pin >= 0 ? "true" : "false",
                           bmc_verified && std::strcmp(bmc_verified, "1") == 0 ? "true" : "false",
                           netboot_enabled() ? "true" : "false");
             return;

@@ -330,6 +330,19 @@ class HubApiTest(GatewayCase):
     ADMIN = {"Cookie": "session=admin"}
     OPERATOR = {"Cookie": "session=op"}
 
+    def test_console_bmc_readings_use_read_only_ipmi_tools(self):
+        status, _ = self.json_request("GET", "/hub/api/bmc/x9-lab/sensors")
+        self.assertEqual(status, 401)
+        status, sensors = self.json_request("GET", "/hub/api/bmc/x9-lab/sensors", headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertIsInstance(sensors["sensors"], list)
+        status, events = self.json_request("GET", "/hub/api/bmc/x9-lab/events", headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertIsInstance(events["events"], list)
+        status, _ = self.json_request("GET", "/hub/api/bmc/missing/sensors", headers=self.OPERATOR)
+        self.assertEqual(status, 404)
+        self.assertEqual(self.work.read_state()["power"], "on")
+
     def test_ca_download_and_connect_details(self):
         status, headers, raw = self.request("GET", "/ca.crt")
         self.assertEqual(status, 200)

@@ -175,7 +175,12 @@ class SupermicroX9Driver(SupermicroDriver):
                     status, headers, body = session.request(fetch + str(int(time.time() * 1000)))
                     image = _image_type(body)
                     if status == 200 and image:
-                        return _to_png(body, image), "image/png" if image != "jpeg" else "image/jpeg"
+                        try:
+                            return _to_png(body, image), "image/png" if image != "jpeg" else "image/jpeg"
+                        except ValueError:
+                            # Some X9 firmware serves the preview while it is still being written.
+                            # Keep polling until the image is complete or the deadline expires.
+                            pass
                     if time.monotonic() > deadline:
                         break
             raise IpmiError("the BMC did not produce a console preview (the host may have no video "
@@ -229,6 +234,8 @@ def bmp_to_png(data):
         palette = [(data[start + 4 * i + 2], data[start + 4 * i + 1], data[start + 4 * i])
                    for i in range(colors)]
     stride = ((width * bpp + 31) // 32) * 4
+    if offset < 54 or len(data) < offset + stride * height:
+        raise ValueError("incomplete BMP image")
     if bpp == 16 and masks is None:
         masks = (0x7C00, 0x03E0, 0x001F)
 

@@ -165,9 +165,9 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
   assert.match(overviewTriage({ ...faulted, capabilities: { bmc: false } }).test, /rescue-edac/);
 
   view = rows({ capabilities: { bmc: false } });
-  assert.equal(view.bmc.value, "Not verified");
+  assert.equal(view.bmc.value, "Not configured");
   assert.equal(view.bmc.tab, undefined);
-  assert.equal(view.path.value, "IP-KVM");
+  assert.equal(view.path.value, "No active control path");
   assert.equal(rows({ ...healthy, bmc: null }).path.value, "IP-KVM fallback");
   assert.equal(view.power.value, "Unknown");
   assert.equal(view.rescue.value, "Unknown");
@@ -450,4 +450,15 @@ test("attention list raises only observed problems and stays quiet otherwise", (
   }
   const many = Array.from({ length: 8 }, (_, index) => ({ name: `FAN${index}`, value: 0, unit: "RPM", status: "critical" }));
   assert.equal(consoleAlerts({ ...healthy, bmcSensors: { sensors: many } }).length, 6);
+});
+
+test("an IPMI fleet target supplies power and a BMC warning without claiming remote control", () => {
+  const { consolePills, consoleAlerts, consoleControlPath } = pure("console_status.js");
+  const state = { capabilities: { bmc: false, gpio: false },
+    observation: { power: { state: "unknown", source: "none" },
+      video_health: { ok: false, last_frame_age_s: null }, input: { ready: false, transport: "gadget" } },
+    fleet: { servers: [{ name: "x9-lab", state: "attention", power: "on", attention: ["VBAT is warning"] }] } };
+  assert.equal(consolePills(state).find((pill) => pill.id === "power").value, "On");
+  assert.equal(consoleControlPath(state).label, "IPMI BMC monitoring");
+  assert.ok(consoleAlerts(state).some((item) => item.title === "BMC: VBAT is warning"));
 });

@@ -89,6 +89,7 @@ if (typeof document !== "undefined") {
 
     let busy = false;
     let viaBmc = false;
+    let gpioReady = true;
     let powerState = "unknown";
     let role = null;
 
@@ -131,10 +132,11 @@ if (typeof document !== "undefined") {
     function render() {
       const available = powerActionAvailability(powerState, viaBmc);
       for (const button of buttons) {
-        button.disabled = busy || !available[button.dataset.powerAction];
+        button.disabled = busy || !available[button.dataset.powerAction] ||
+          (!viaBmc && !gpioReady) || (button.dataset.powerAction === "pulse" && !gpioReady);
         if (button.dataset.powerAction === "force_off") button.hidden = !viaBmc;
       }
-      if (cmosButton) cmosButton.disabled = busy || role !== "admin";
+      if (cmosButton) cmosButton.disabled = busy || role !== "admin" || !gpioReady;
       if (badge) {
         badge.textContent = powerState === "on" ? "On" : powerState === "off" ? "Off" : "Unknown";
         badge.dataset.tone = powerState === "on" ? "ok" : "unknown";
@@ -215,12 +217,20 @@ if (typeof document !== "undefined") {
     document.addEventListener("console:status", (event) => {
       const state = event.detail;
       viaBmc = powerViaBmc(state);
-      const power = viaBmc ? state.bmc.power : state.observation?.power;
+      gpioReady = state.capabilities?.gpio !== false;
+      const fleet = Array.isArray(state.fleet?.servers) && state.fleet.servers.length === 1
+        ? state.fleet.servers[0] : null;
+      const observed = state.observation?.power;
+      const power = viaBmc ? state.bmc.power
+        : observed?.state === "on" || observed?.state === "off" ? observed
+        : fleet?.state !== "unreachable" && (fleet?.power === "on" || fleet?.power === "off")
+          ? { state: fleet.power, source: "ipmi" } : observed;
       powerState = power?.state === "on" || power?.state === "off" ? power.state : "unknown";
       role = state.me?.role || null;
       if (note) {
         note.textContent = viaBmc
           ? `Power actions go through the BMC, which reports the target is ${powerState}. The power button press and CMOS clear still use the hub's pins.`
+          : !gpioReady ? "The BMC reports power state, but remote power controls are not enabled and no GPIO pin is configured."
           : !power ? "Power state is unavailable."
           : powerState === "unknown"
             ? "The power LED sense line is not configured or unreadable, so state-dependent actions are disabled."
