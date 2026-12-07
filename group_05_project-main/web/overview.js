@@ -5,7 +5,8 @@
 function overviewRows(state) {
   const rows = [];
   const path = consoleControlPath(state);
-  rows.push({ id: "path", label: "Managed via", tone: path.tone, value: path.label, detail: path.detail,
+  rows.push({ id: "path", label: "Managed via", tone: path.tone, value: path.label,
+              detail: state.bmcVideoSource ? "Power and health use IPMI; remote video and input use BMC iKVM." : path.detail,
               tab: path.id === "fleet" || path.id === "bmc" || path.id === "fallback" ? "monitoring" : undefined });
   const power = consolePower(state);
   const powerState = power?.state;
@@ -27,9 +28,10 @@ function overviewRows(state) {
   const age = typeof video?.last_frame_age_s === "number" ? video.last_frame_age_s : null;
   rows.push({
     id: "video", label: "Video",
-    tone: !video ? "unknown" : video.ok ? "ok" : "warn",
-    value: !video ? "Unknown" : video.ok ? "Frames arriving" : age === null ? "No frame observed" : "Stale",
-    detail: !video ? "Video health unavailable"
+    tone: state.bmcVideoSource ? "unknown" : !video ? "unknown" : video.ok ? "ok" : "warn",
+    value: state.bmcVideoSource ? "BMC iKVM" : !video ? "Unknown" : video.ok ? "Frames arriving" : age === null ? "No frame observed" : "Stale",
+    detail: state.bmcVideoSource ? "BMC transport available; a visible target frame is not confirmed."
+      : !video ? "Video health unavailable"
       : age === null ? hardware?.capture_device === false
         ? "No video capture device is detected on the hub"
         : "The capture pipeline has not written a frame"
@@ -39,9 +41,10 @@ function overviewRows(state) {
   const input = state.observation?.input;
   rows.push({
     id: "input", label: "Input", tab: "control",
-    tone: !input ? "unknown" : input.ready ? "ok" : "warn",
-    value: !input ? "Unknown" : input.ready ? "Ready" : "Unavailable",
-    detail: !input ? "Input status unavailable"
+    tone: state.bmcVideoSource ? "unknown" : !input ? "unknown" : input.ready ? "ok" : "warn",
+    value: state.bmcVideoSource ? "BMC iKVM" : !input ? "Unknown" : input.ready ? "Ready" : "Unavailable",
+    detail: state.bmcVideoSource ? "Keyboard and mouse are sent through the BMC session."
+      : !input ? "Input status unavailable"
       : input.transport === "uart"
         ? `Input emulator over serial${input.ready ? "; its USB side is not reported yet" : " could not be opened"}`
         : input.ready ? "USB gadget on the hub is open"
@@ -131,6 +134,14 @@ function overviewRows(state) {
 }
 
 function overviewTriage(state) {
+  if (state.bmcVideoSource) return {
+    cause: "bmc_video_unconfirmed",
+    hypothesis: "BMC video source selected",
+    evidence: "The iKVM transport is available",
+    testId: "check_target_display",
+    test: "Inspect the target image in the BMC console",
+    uncertainty: "The connection does not prove that a target frame is visible.",
+  };
   const observation = { ...(state.observation || {}) };
   if (state.capabilities?.bmc === true && state.bmc) {
     observation.bmc_health = { reachable: state.bmc.reachable === true, stale: state.bmc.stale !== false };

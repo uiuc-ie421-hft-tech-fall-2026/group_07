@@ -13,7 +13,7 @@ fi
 
 echo "Installing build, password hashing, and HTTPS dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv ipmitool avahi-daemon
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
@@ -109,7 +109,7 @@ echo "Installing HTTPS proxy and systemd services..."
 sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
 sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
     system/kvm-web.service system/kvm-nbd.service system/kvm-netboot.service \
-    system/kvm-boot-http.service system/kvm-bmc.service system/kvm-hub.service \
+    system/kvm-boot-http.service system/kvm-bmc.service system/kvm-bmc-video.service system/kvm-hub.service \
     system/kvm-hub-net.service /etc/systemd/system/
 # Advertise the hub as <hostname>.local with an HTTPS service record.
 sudo install -D -m 644 system/avahi/kvm-hub.service /etc/avahi/services/kvm-hub.service
@@ -129,6 +129,12 @@ if sudo grep -Eq '^ENABLED=1$' /etc/kvm/bmc.conf; then
     sudo systemctl restart kvm-bmc
 else
     sudo systemctl disable --now kvm-bmc 2>/dev/null || true
+fi
+if sudo grep -Eq '^[[:space:]]*driver[[:space:]]*=[[:space:]]*supermicro-x9' /etc/kvm/bmc-targets.ini 2>/dev/null; then
+    sudo systemctl enable kvm-bmc-video
+    sudo systemctl restart kvm-bmc-video
+else
+    sudo systemctl disable --now kvm-bmc-video 2>/dev/null || true
 fi
 for service in kvm-hub-net kvm-hub avahi-daemon; do
     sudo systemctl enable "$service"

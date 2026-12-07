@@ -23,8 +23,24 @@ document.addEventListener("DOMContentLoaded", () => {
   const serverName = document.querySelector("#rack-server strong");
   const scene = document.querySelector(".rack-scene");
   const select = document.getElementById("rack-select");
+  const mode3d = document.getElementById("rack-mode-3d");
+  const mode2d = document.getElementById("rack-mode-2d");
+  const flatServer = document.getElementById("rack-2d-server");
   if (!rack || !consoleView || !server || !open || !back) return;
   let alertSignature = null;
+  function setMode(mode) {
+    const twoD = mode === "2d";
+    scene.classList.toggle("two-d", twoD);
+    rack.classList.toggle("two-d", twoD);
+    document.querySelector(".rack-2d-menu").hidden = !twoD;
+    mode3d.setAttribute("aria-pressed", String(!twoD));
+    mode2d.setAttribute("aria-pressed", String(twoD));
+    localStorage.setItem("rack-view-mode", mode);
+    scene.dispatchEvent(new CustomEvent("rack:mode", { detail: { mode } }));
+  }
+  mode3d.addEventListener("click", () => setMode("3d"));
+  mode2d.addEventListener("click", () => setMode("2d"));
+  setMode(localStorage.getItem("rack-view-mode") === "2d" ? "2d" : "3d");
 
   function show(view) {
     const inConsole = view === "console";
@@ -38,12 +54,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function selectServer() {
     server.setAttribute("aria-pressed", "true");
+    flatServer.setAttribute("aria-pressed", "true");
     open.disabled = false;
     hint.textContent = `${rackName.textContent} selected. Open its live status and remote console.`;
     scene.dispatchEvent(new CustomEvent("rack:selected"));
   }
   server.addEventListener("click", selectServer);
   select.addEventListener("click", selectServer);
+  flatServer.addEventListener("click", () => { selectServer(); location.hash = "console"; show("console"); });
   scene.addEventListener("rack:select", selectServer);
   open.addEventListener("click", () => { location.hash = "console"; show("console"); });
   back.addEventListener("click", () => { location.hash = "rack"; show("rack"); server.focus(); });
@@ -57,6 +75,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (onlyServer?.name) {
       rackName.textContent = onlyServer.name;
       serverName.textContent = onlyServer.name;
+      document.getElementById("rack-2d-name").textContent = onlyServer.name;
       server.setAttribute("aria-label", `Select ${onlyServer.name}, slot U03`);
       if (server.getAttribute("aria-pressed") === "true")
         hint.textContent = `${onlyServer.name} selected. Open its live status and remote console.`;

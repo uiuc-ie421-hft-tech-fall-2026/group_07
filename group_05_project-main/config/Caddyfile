@@ -41,6 +41,12 @@ kvm.lab {
 				}
 			}
 
+			# Supermicro iKVM WebSocket and availability probe, behind session auth.
+			@bmc_video path /bmc-vnc /bmc-video-ready
+			handle @bmc_video {
+				reverse_proxy 127.0.0.1:8004
+			}
+
 			# The Hub page's API; kvm-hub asks kvm-web who the session belongs to.
 			handle /hub/api/* {
 				reverse_proxy 127.0.0.1:8003

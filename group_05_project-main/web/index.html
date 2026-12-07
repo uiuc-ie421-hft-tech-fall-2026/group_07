@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=room3" />
     <script src="triage_rules.js" defer></script>
     <script src="edac_finding.js" defer></script>
-    <script src="console_status.js" defer></script>
-    <script src="overview.js" defer></script>
+    <script src="console_status.js?v=bmc2" defer></script>
+    <script src="overview.js?v=bmc3" defer></script>
     <script src="power_controls.js" defer></script>
     <script src="audit.js" defer></script>
     <script src="video_health.js" defer></script>
@@ -17,9 +17,9 @@
     <script src="bmc_monitoring.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js" defer></script>
-    <script src="rack.js" defer></script>
+    <script src="rack.js?v=room2" defer></script>
     <script type="module" src="rack_3d.js"></script>
-    <script src="app.js" defer></script>
+    <script src="app.js?v=bmc2" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -62,12 +62,16 @@
 
       <main id="rack-view" class="rack-view" aria-label="Server rack">
         <div class="rack-intro">
-          <span class="rack-eyebrow">FLEET / RACK 01</span>
-          <h1>Data center</h1>
-          <p>Explore the aisle and select the connected server to open its live console.</p>
+          <span class="rack-eyebrow">SYS://FLEET / RACK 01</span>
+          <h1>THE<br>DATACENTER<span class="rack-cursor">_</span></h1>
+          <p>Navigate the aisle. Inspect the connected machine. Enter its live console.</p>
+          <div class="rack-mode-switch" role="group" aria-label="View mode">
+            <button id="rack-mode-3d" type="button" aria-pressed="true">[ 3D WALK ]</button>
+            <button id="rack-mode-2d" type="button" aria-pressed="false">[ 2D RACK ]</button>
+          </div>
           <div class="rack-legend"><span class="rack-legend-dot"></span> 1 connected server <span class="rack-legend-separator">/</span> 7 unassigned racks</div>
           <section class="rack-alerts" aria-label="Servers needing attention">
-            <div class="rack-alerts-head"><h2>Needs attention</h2><a href="/servers.html">All servers ↗</a></div>
+            <div class="rack-alerts-head"><h2>Needs attention</h2><a href="/servers.html?filter=attention">Jump to alerts ↗</a></div>
             <p id="rack-alerts-empty">Checking fleet status…</p>
             <ul id="rack-alerts-list"></ul>
           </section>
@@ -91,9 +95,27 @@
             </div>
           </div>
           <span class="rack-floor-label">RACK 01 <span>·</span> FRONT ELEVATION</span>
-          <div class="rack-camera-help">Drag look <span>·</span> Shift+drag pan <span>·</span> Scroll move</div>
+          <div class="rack-camera-help">W A S D move <span>·</span> Drag look <span>·</span> Scroll zoom</div>
           <button id="rack-reset" class="rack-reset" type="button" title="Reset camera angle">Reset view</button>
         </div>
+        <section class="rack-2d-menu" aria-label="Rack selection menu" hidden>
+          <div class="rack-2d-heading"><span>RACK DIRECTORY</span><strong>01 / 08</strong></div>
+          <div class="rack-2d-grid">
+            <button id="rack-2d-server" class="rack-2d-card connected" type="button" aria-pressed="false">
+              <span class="rack-2d-number">RACK 01 <small>CONNECTED</small></span>
+              <span class="rack-2d-slots"><i></i><i></i><i></i><i class="active"></i><i></i><i></i></span>
+              <strong id="rack-2d-name">Server 01</strong>
+              <span class="rack-2d-status">U03 · OPEN CONSOLE ↗</span>
+            </button>
+            <div class="rack-2d-card empty"><span>RACK 02</span><strong>Unassigned</strong></div>
+            <div class="rack-2d-card empty"><span>RACK 03</span><strong>Unassigned</strong></div>
+            <div class="rack-2d-card empty"><span>RACK 04</span><strong>Unassigned</strong></div>
+            <div class="rack-2d-card empty"><span>RACK 05</span><strong>Unassigned</strong></div>
+            <div class="rack-2d-card empty"><span>RACK 06</span><strong>Unassigned</strong></div>
+            <div class="rack-2d-card empty"><span>RACK 07</span><strong>Unassigned</strong></div>
+            <div class="rack-2d-card empty"><span>RACK 08</span><strong>Unassigned</strong></div>
+          </div>
+        </section>
         <div id="rack-detail" class="rack-detail" aria-live="polite">
           <span class="rack-detail-kicker">CONNECTED HARDWARE</span>
           <h2>Server 01</h2>
@@ -109,6 +131,7 @@
         <!-- Video stage -->
         <div class="video-container">
           <video id="video" autoplay muted playsinline></video>
+          <iframe id="bmc-video" title="BMC remote console" hidden></iframe>
           <div id="capture-area" class="cursor-overlay"></div>
 
           <div class="bottom-bar">

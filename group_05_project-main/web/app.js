@@ -202,6 +202,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   let whepWaitingForVisible = false;
   let serverIpKnown = false;
   let whepGeneration = 0;
+  const bmcFrame = document.getElementById("bmc-video");
+  let bmcAvailable = null;
   const consoleVisible = () => {
     const view = document.getElementById("console-view");
     return !view || !view.hidden;
@@ -217,9 +219,34 @@ document.addEventListener("DOMContentLoaded", async () => {
     videoEl.srcObject = null;
   }
 
+  async function startVideo() {
+    if (!consoleVisible()) return;
+    if (bmcAvailable === null) {
+      try { bmcAvailable = (await fetch("/bmc-video-ready", { credentials: "same-origin" })).ok; }
+      catch { bmcAvailable = false; }
+    }
+    if (!consoleVisible()) return;
+    if (!bmcAvailable || !bmcFrame) { startWhep(); return; }
+    window.__bmcVideoSource = true;
+    document.dispatchEvent(new CustomEvent("bmc:source"));
+    stopWhep();
+    document.body.classList.add("bmc-video-active");
+    bmcFrame.hidden = false;
+    if (!bmcFrame.src || bmcFrame.src === "about:blank") bmcFrame.src = "/bmc-console.html";
+    if (connectionStatus) connectionStatus.innerText = "BMC console";
+    const ipDisplay = document.getElementById("ip-display");
+    if (ipDisplay) ipDisplay.textContent = location.host;
+    document.getElementById("video-health-status")?.setAttribute("hidden", "");
+    if (captureStatus) captureStatus.textContent = "Keyboard and mouse are handled by the BMC console";
+  }
+
   document.addEventListener("rack:view", () => {
-    if (consoleVisible()) startWhep();
-    else stopWhep();
+    if (consoleVisible()) startVideo();
+    else {
+      stopWhep();
+      if (bmcFrame) { bmcFrame.src = "about:blank"; bmcFrame.hidden = true; }
+      document.body.classList.remove("bmc-video-active");
+    }
   });
 
   // Retry a lost stream at 1 s, 2 s, 4 s … up to 30 s, and not at all while the
@@ -324,7 +351,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  startWhep();
+  startVideo();
 
   // ==========================================
   // 4. USB MANAGER Logic (LOCAL FILES)

@@ -282,13 +282,17 @@
     const grid = $("server-grid");
     const open = new Set(Array.from(grid.querySelectorAll("details[open]")).map((d) => d.closest("article").id));
     grid.textContent = "";
-    data.servers.forEach((server) => {
+    const attentionOnly = new URLSearchParams(location.search).get("filter") === "attention";
+    $("filter-attention").setAttribute("aria-pressed", String(attentionOnly));
+    const shown = data.servers.filter((server) => !attentionOnly || server.state === "attention" || server.state === "unreachable");
+    shown.forEach((server) => {
       const node = card(server, data);
       const details = node.querySelector("details");
       if (details && open.has(node.id)) details.open = true;
       grid.appendChild(node);
     });
-    $("fleet-empty").hidden = data.total > 0;
+    $("fleet-empty").hidden = shown.length > 0;
+    if (!shown.length && data.total) $("fleet-empty").textContent = "No servers need attention.";
   }
 
   async function load() {
@@ -327,6 +331,11 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     if (document.body.dataset.page === "servers") {
+      $("filter-attention").addEventListener("click", () => {
+        const params = new URLSearchParams(location.search);
+        if (params.get("filter") === "attention") params.delete("filter"); else params.set("filter", "attention");
+        location.search = params.toString();
+      });
       $("refresh-all").addEventListener("click", () => refresh(null));
       $("summary-rewrite").addEventListener("click", rewrite);
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

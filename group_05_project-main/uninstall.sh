@@ -3,6 +3,7 @@ sudo systemctl disable kvm-usb
 
 sudo systemctl stop kvm-stream
 sudo systemctl disable kvm-stream
+sudo systemctl disable --now kvm-bmc-video 2>/dev/null || true
 
 sudo systemctl stop kvm-web
 sudo systemctl disable kvm-web
@@ -18,6 +19,7 @@ sudo systemctl disable kvm-boot-http
 
 sudo rm -f /etc/systemd/system/kvm-usb.service
 sudo rm -f /etc/systemd/system/kvm-stream.service
+sudo rm -f /etc/systemd/system/kvm-bmc-video.service
 sudo rm -f /etc/systemd/system/kvm-web.service
 sudo rm -f /etc/systemd/system/kvm-nbd.service
 sudo rm -f /etc/systemd/system/kvm-netboot.service
