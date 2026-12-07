@@ -95,6 +95,11 @@ async def bridge(websocket, host, user, password):
         if struct.unpack(">I", result)[0] != 0:
             raise RuntimeError("BMC rejected iKVM session")
         await websocket.send(result + await asyncio.wait_for(reader.read(4096), 5))
+        # ATEN stops servicing input when the native viewer heartbeat is absent,
+        # even while framebuffer updates keep arriving. Use absolute mouse mode
+        # because noVNC sends absolute coordinates.
+        writer.write(b"\x36\x00\x01")
+        await writer.drain()
 
         async def client_to_bmc():
             first = True
@@ -111,11 +116,20 @@ async def bridge(websocket, host, user, password):
         async def bmc_to_client():
             while frame := await reader.read(65536):
                 await websocket.send(frame)
+
+        async def keep_alive():
+            while True:
+                await asyncio.sleep(3)
+                writer.write(b"\x15\x00\x00\x00\x01\x00\x00\x00\x00")
+                await writer.drain()
+
         tasks = [asyncio.create_task(client_to_bmc()), asyncio.create_task(bmc_to_client())]
+        heartbeat = asyncio.create_task(keep_alive())
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        heartbeat.cancel()
         for task in pending:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, heartbeat, return_exceptions=True)
         for task in done:
             task.result()
     finally:
