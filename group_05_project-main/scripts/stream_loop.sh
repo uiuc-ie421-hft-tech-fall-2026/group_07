@@ -1,113 +1,68 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -u
 
-# --- Configuration ---
-LOG_FILE="/dev/shm/ffmpeg_stream.log"
+VIDEO_DEVICE="${KVM_VIDEO_DEVICE:-/dev/video0}"
 FRAME_HEARTBEAT="${KVM_FRAME_HEARTBEAT:-/run/kvm/last_frame}"
 FRAME_SNAPSHOT="${KVM_FRAME_SNAPSHOT:-/run/kvm/last_frame.jpg}"
-mkdir -p "$(dirname "$FRAME_HEARTBEAT")"
-mkdir -p "$(dirname "$FRAME_SNAPSHOT")"
-rm -f "$FRAME_HEARTBEAT"
-rm -f "$FRAME_SNAPSHOT"
-RTSP_URL="rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH"
+LOG_FILE="${KVM_STREAM_LOG:-/dev/shm/ffmpeg_stream.log}"
+RTSP_URL="rtsp://127.0.0.1:${RTSP_PORT:-8554}/${MTX_PATH:-hdmi}"
+VIDEO_ENCODER="${KVM_VIDEO_ENCODER:-libx264}"
 
-run_ffmpeg() {
-    ffmpeg -f v4l2 \
-        -fflags nobuffer -flags low_delay \
-        -strict experimental \
-        -input_format uyvy422 \
-        -i /dev/video0 \
-        -filter_complex '[0:v]split=2[stream][still];[still]fps=1[shot]' \
-        -map '[stream]' -c:v h264_v4l2m2m -b:v 4000k -g 15 -bf 0 \
-        -rtsp_transport tcp -f rtsp "$RTSP_URL" \
-        -map '[shot]' -c:v mjpeg -q:v 5 -f image2 \
-        -update 1 -atomic_writing 1 "$FRAME_SNAPSHOT"
-}
+case "$VIDEO_ENCODER" in
+    libx264) encoder_args=(-c:v libx264 -preset ultrafast -tune zerolatency) ;;
+    h264_v4l2m2m) encoder_args=(-c:v h264_v4l2m2m) ;;
+    *) echo "Unsupported video encoder: $VIDEO_ENCODER" >&2; exit 1 ;;
+esac
+command -v ffmpeg >/dev/null || { echo "ffmpeg is not installed" >&2; exit 1; }
+mkdir -p "$(dirname "$FRAME_HEARTBEAT")" "$(dirname "$FRAME_SNAPSHOT")"
+rm -f "$FRAME_HEARTBEAT" "$FRAME_SNAPSHOT"
 
+child=""
 cleanup() {
-    echo "[Stream Loop] Exiting..."
-    if [ -n "$FFMPEG_PID" ]; then
-        kill -9 $FFMPEG_PID 2>/dev/null
+    if [[ -n "$child" ]] && kill -0 "$child" 2>/dev/null; then
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
     fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 0' INT TERM
 
-echo "--- [Stream Loop] v4: Internal Retry ---"
-
-# 1. CLEANUP
-if command -v fuser >/dev/null 2>&1; then
-    fuser -k -9 /dev/video0 >/dev/null 2>&1
-fi
-
-# 2. SIGNAL WAIT
 while true; do
-    if timeout 0.5s v4l2-ctl --set-dv-bt-timings query > /dev/null 2>&1; then
-        echo "[Stream Loop] Signal Detected!"
-        break
-    else
-        sleep 0.2
+    if [[ ! -c "$VIDEO_DEVICE" ]]; then
+        echo "Waiting for capture device $VIDEO_DEVICE"
+        sleep 2
+        continue
     fi
-done
 
-# 3. ROBUST STARTUP LOOP (The Fix)
-# We loop here until FFmpeg successfully starts. 
-# This prevents the script from crashing and waiting for MediaMTX to restart it.
-while true; do
-    echo "" > $LOG_FILE
-    echo "[Stream Loop] Launching FFmpeg..."
-    run_ffmpeg > "$LOG_FILE" 2>&1 &
-    FFMPEG_PID=$!
+    # Some HDMI bridges expose DV timings; ordinary USB capture devices do not.
+    timeout 1s v4l2-ctl -d "$VIDEO_DEVICE" --set-dv-bt-timings query >/dev/null 2>&1 || true
+    echo "Starting capture from $VIDEO_DEVICE to $RTSP_URL"
+    ffmpeg -nostdin -hide_banner -stats_period 1 -f v4l2 \
+        -fflags nobuffer -flags low_delay -i "$VIDEO_DEVICE" \
+        -filter_complex '[0:v]split=2[stream][still];[stream]format=yuv420p[encoded];[still]fps=1[shot]' \
+        -map '[encoded]' "${encoder_args[@]}" \
+        -b:v 2500k -g 30 -bf 0 -rtsp_transport tcp -f rtsp "$RTSP_URL" \
+        -map '[shot]' -c:v mjpeg -q:v 5 -f image2 -update 1 -atomic_writing 1 "$FRAME_SNAPSHOT" \
+        >"$LOG_FILE" 2>&1 &
+    child=$!
 
-    # Wait 0.3s to see if it crashes immediately (Device Busy)
-    sleep 0.3
-
-    if kill -0 $FFMPEG_PID 2>/dev/null; then
-        echo "[Stream Loop] FFmpeg started successfully!"
-        break # Exit the startup loop and go to watchdog
-    else
-        echo "[Stream Loop] Startup Failed (Device Busy?). Retrying immediately..."
-        
-        # Force clear the device again
-        if command -v fuser >/dev/null 2>&1; then
-             fuser -k -9 /dev/video0 >/dev/null 2>&1
-        fi
-        
-        # Apply timings again just in case
-        v4l2-ctl --set-dv-bt-timings query > /dev/null 2>&1
-        
-        sleep 0.2
-        # Loop continues -> fast retry
-    fi
-done
-
-# 4. TURBO WATCHDOG LOOP
-last_frame=0
-stalls=0
-
-while kill -0 $FFMPEG_PID 2>/dev/null; do
-    sleep 0.25
-    
-    curr_frame=$(tail -n 10 $LOG_FILE | grep -o 'frame=[ ]*[0-9]*' | tail -n 1 | awk -F= '{print $2}' | tr -d ' ')
-    if [ -z "$curr_frame" ]; then curr_frame=0; fi
-    
-    # If frames are stuck > 1.5s
-    if [ "$curr_frame" -eq "$last_frame" ] && [ "$curr_frame" -gt 0 ]; then
-        ((stalls++))
-        if [ $stalls -ge 6 ]; then
-            echo "[Stream Loop] FROZEN. Restarting..."
-            kill -9 $FFMPEG_PID
-            break
-        fi
-    else
-        stalls=0
-        if [ "$curr_frame" -gt "$last_frame" ]; then
+    while kill -0 "$child" 2>/dev/null; do
+        sleep 1
+        if [[ -f "$FRAME_SNAPSHOT" && ( ! -f "$FRAME_HEARTBEAT" || "$FRAME_SNAPSHOT" -nt "$FRAME_HEARTBEAT" ) ]]; then
             touch "$FRAME_HEARTBEAT"
         fi
-        last_frame=$curr_frame
-        # Log rotation
-        if [ $(stat -c%s $LOG_FILE) -gt 1000000 ]; then
-             > $LOG_FILE
+        if [[ -f "$FRAME_HEARTBEAT" ]]; then
+            last_frame=$(stat -c %Y "$FRAME_HEARTBEAT" 2>/dev/null || echo 0)
+            if (( $(date +%s) - last_frame > 10 )); then
+                echo "Capture stalled; restarting FFmpeg"
+                kill -TERM "$child" 2>/dev/null || true
+                break
+            fi
         fi
-    fi
+    done
+    wait "$child" 2>/dev/null || true
+    child=""
+    rm -f "$FRAME_HEARTBEAT"
+    echo "Capture stopped; retrying in 2 seconds"
+    sleep 2
 done
-
-exit 0

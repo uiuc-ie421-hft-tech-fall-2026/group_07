@@ -128,7 +128,7 @@ function makeForm(fields) {
   return form;
 }
 
-function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
+function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHidden = false } = {}) {
   const ids = [
     "video", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
@@ -140,6 +140,11 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
     "boot-upload-file",
   ];
   const elements = new Map(ids.map((id) => [id, new FakeElement(id === "video" ? "video" : id.endsWith("-form") ? "form" : "div", id)]));
+  if (consoleHidden) {
+    const consoleView = new FakeElement("main", "console-view");
+    consoleView.hidden = true;
+    elements.set("console-view", consoleView);
+  }
   const byId = (id) => elements.get(id) || null;
   const documentListeners = new Map();
   const sockets = [];
@@ -209,7 +214,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000] } = {}) {
     async createOffer() { return { type: "offer", sdp: "offer-sdp" }; }
     async setLocalDescription(description) { this.localDescription = description; }
     async setRemoteDescription(description) { this.remoteDescription = description; }
-    close() {}
+    close() { this.closed = true; }
   }
   class FakeFormData {
     constructor() { this.values = []; }
@@ -381,6 +386,21 @@ test("WHEP negotiates receive-only video, attaches tracks, and updates connectio
   assert.equal(h.byId("connection-status").innerText, "Disconnected");
   assert.equal(h.document.statusIndicator.classList.contains("connected"), false);
   assert.deepEqual([...h.timers.values()].map((timer) => timer.delay), [1000]);
+});
+
+test("rack landing defers WHEP and closes it when the console is left", async () => {
+  const h = createHarness(undefined, { consoleHidden: true, immediateTimerDelays: [] });
+  await h.settle();
+  assert.equal(h.peerConnections.length, 0);
+  h.byId("console-view").hidden = false;
+  await h.document.fire("rack:view", { detail: { view: "console" } });
+  await h.settle();
+  assert.equal(h.peerConnections.length, 1);
+  h.byId("console-view").hidden = true;
+  await h.document.fire("rack:view", { detail: { view: "rack" } });
+  assert.equal(h.peerConnections[0].closed, true);
+  assert.equal(h.byId("video").srcObject, null);
+  assert.equal(h.timers.size, 0);
 });
 
 test("WHEP errors expose failed connection state and schedule a retry", async () => {

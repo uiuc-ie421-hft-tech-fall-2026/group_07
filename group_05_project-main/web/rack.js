@@ -32,6 +32,7 @@ document.addEventListener("DOMContentLoaded", () => {
     consoleView.hidden = !inConsole;
     back.hidden = !inConsole;
     document.body.classList.toggle("rack-mode", !inConsole);
+    document.dispatchEvent(new CustomEvent("rack:view", { detail: { view } }));
     if (inConsole) document.getElementById("capture-area")?.focus?.();
   }
 

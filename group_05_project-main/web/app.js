@@ -201,16 +201,37 @@ document.addEventListener("DOMContentLoaded", async () => {
   let whepFailures = 0;
   let whepWaitingForVisible = false;
   let serverIpKnown = false;
+  let whepGeneration = 0;
+  const consoleVisible = () => {
+    const view = document.getElementById("console-view");
+    return !view || !view.hidden;
+  };
+
+  function stopWhep() {
+    whepGeneration += 1;
+    if (whepRetryTimer) clearTimeout(whepRetryTimer);
+    whepRetryTimer = null;
+    whepWaitingForVisible = false;
+    if (currentPeerConnection) currentPeerConnection.close();
+    currentPeerConnection = null;
+    videoEl.srcObject = null;
+  }
+
+  document.addEventListener("rack:view", () => {
+    if (consoleVisible()) startWhep();
+    else stopWhep();
+  });
 
   // Retry a lost stream at 1 s, 2 s, 4 s … up to 30 s, and not at all while the
   // browser tab is hidden, so a target that is off costs almost nothing.
   function scheduleWhepRetry() {
+    if (!consoleVisible()) return;
     if (whepRetryTimer) return;  // "disconnected" then "failed" is one loss, not two
     const delay = Math.min(1000 * 2 ** whepFailures, 30000);
     whepFailures += 1;
     whepRetryTimer = setTimeout(() => {
       whepRetryTimer = null;
-      if (document.hidden) whepWaitingForVisible = true;
+      if (document.hidden || !consoleVisible()) whepWaitingForVisible = true;
       else startWhep();
     }, delay);
   }
@@ -222,6 +243,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   async function startWhep() {
+    if (!consoleVisible()) return;
+    if (document.hidden) { whepWaitingForVisible = true; return; }
+    const generation = ++whepGeneration;
     // Clear any existing retry timer
     if (whepRetryTimer) {
       clearTimeout(whepRetryTimer);
@@ -239,17 +263,20 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       // The hub's address does not change between retries; look it up once.
       if (!serverIpKnown) serverIpKnown = await fetchServerIp();
+      if (generation !== whepGeneration) return;
 
       const pc = new RTCPeerConnection();
       currentPeerConnection = pc;
 
       pc.ontrack = (ev) => {
+        if (generation !== whepGeneration) return;
         if (videoEl.srcObject !== ev.streams[0]) {
           videoEl.srcObject = ev.streams[0];
         }
       };
        
       pc.onconnectionstatechange = () => {
+        if (generation !== whepGeneration) return;
         console.log("WebRTC state:", pc.connectionState);
         if (pc.connectionState === "connected") {
           if (connectionStatus) connectionStatus.innerText = "Connected";
@@ -270,6 +297,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       pc.addTransceiver("video", { direction: "recvonly" });
 
       const offer = await pc.createOffer();
+      if (generation !== whepGeneration) return;
       await pc.setLocalDescription(offer);
 
       const whepUrl = "/whep/hdmi/whep";
@@ -280,6 +308,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         body: offer.sdp,
         headers: { "Content-Type": "application/sdp" },
       });
+      if (generation !== whepGeneration) return;
 
       if (!res.ok) throw new Error(`WHEP error ${res.status}`);
 
@@ -287,6 +316,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
       console.log("WHEP connected");
     } catch (err) {
+      if (generation !== whepGeneration) return;
       console.error("WHEP failed:", err);
       if (connectionStatus) connectionStatus.innerText = "Connection failed";
       if (statusIndicator) statusIndicator.classList.remove("connected");
