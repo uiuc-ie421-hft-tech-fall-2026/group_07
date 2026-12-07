@@ -1498,3 +1498,41 @@ body.login-page {
 .fleet-compact .fleet-name:hover { color: var(--accent); }
 .fleet-compact .fleet-line { color: var(--text-dim); }
 .fleet-compact > li[data-tone="off"] { border-left-color: var(--text-faint); }
+
+/* ---------- Rack landing view ---------- */
+.rack-view { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(300px, 520px) minmax(230px, 1fr); align-items: center; gap: clamp(16px, 4vw, 64px); min-height: 0; overflow: auto; padding: clamp(24px, 5vw, 76px); background: radial-gradient(ellipse at 52% 43%, #25303c 0%, #151c25 35%, #0b1017 75%); }
+.rack-view[hidden], .workspace[hidden] { display: none !important; }
+.rack-mode .status-pills, .rack-mode .machine-title, .rack-mode #toggle-panel { display: none; }
+.rack-intro, .rack-detail { position: relative; z-index: 2; align-self: center; }
+.rack-eyebrow, .rack-detail-kicker, .rack-floor-label { color: #6f8da4; font: 600 11px var(--font-mono); letter-spacing: .2em; }
+.rack-intro h1 { margin: 17px 0 12px; font-size: clamp(34px, 4vw, 64px); line-height: 1; letter-spacing: -.045em; }
+.rack-intro p, .rack-detail p { color: var(--text-dim); max-width: 280px; font-size: 14px; }
+.rack-legend { margin-top: 32px; font: 11px var(--font-mono); color: #a8b8c7; white-space: nowrap; }
+.rack-legend-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #ed5960; box-shadow: 0 0 10px #ed5960; }
+.rack-legend-separator { margin: 0 10px; color: #526071; }
+.rack-scene { position: relative; display: grid; place-items: center; min-height: min(78vh, 720px); perspective: 1100px; }
+.rack-model { position: relative; width: clamp(250px, 28vw, 350px); height: clamp(390px, 59vh, 600px); transform-style: preserve-3d; transform: rotateY(-19deg) rotateX(4deg); filter: drop-shadow(22px 28px 24px #030609); }
+.rack-face { position: absolute; inset: 0; padding: 34px 24px; display: flex; flex-direction: column; gap: 8px; border: 12px solid #202b37; border-bottom-width: 22px; background: linear-gradient(110deg, #111923, #090d12 45%, #17212b); box-shadow: inset 0 0 0 2px #3c4a56, inset 0 0 30px #000, 0 0 0 2px #111820; transform: translateZ(20px); }
+.rack-top { position: absolute; left: 0; top: -32px; width: 100%; height: 42px; background: linear-gradient(#485765, #1c2834); transform: rotateX(90deg) translateZ(20px); transform-origin: bottom; border: 2px solid #526170; }
+.rack-side { position: absolute; top: 0; right: -38px; height: 100%; width: 58px; background: linear-gradient(90deg, #253441, #0e151e); transform: rotateY(90deg) translateZ(29px); transform-origin: left; border: 2px solid #42505d; }
+.rack-rail { position: absolute; top: 0; bottom: 0; width: 9px; background: repeating-linear-gradient(to bottom, #384653 0 5px, #15202b 5px 23px); }
+.rack-rail-left { left: 5px; }.rack-rail-right { right: 5px; }
+.rack-bay { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; flex: 1; min-height: 0; padding: 0 12px; border: 1px solid #354452; background: linear-gradient(170deg, #263542, #101923 60%, #0e151e); box-shadow: inset 0 1px #455462, inset 0 -5px 8px #070c11; color: #8292a0; font: 10px var(--font-mono); letter-spacing: .09em; text-align: left; }
+.rack-bay > span:first-child { flex: none; color: #718395; }
+.rack-bay-empty i { flex: 1; height: 3px; background: repeating-linear-gradient(90deg, #121b24 0 4px, #3a4651 4px 6px); opacity: .6; }
+.rack-bay-empty em { font-style: normal; font-size: 8px; color: #5a6976; }
+.rack-bay-server { width: 100%; cursor: pointer; border-color: #82616b; color: #f4d8da; background: linear-gradient(150deg, #47303a, #211923 58%, #16161d); box-shadow: inset 0 1px #a96d76, inset 0 -6px 12px #170c12, 0 0 12px #9b414944; transition: transform .25s, box-shadow .25s, background .25s; }
+.rack-bay-server:hover, .rack-bay-server:focus-visible { transform: translateZ(8px) scale(1.025); box-shadow: inset 0 1px #ffc1c5, 0 0 28px #c4445680; }
+.rack-bay-server[aria-pressed="true"] { transform: translateZ(13px) scale(1.04); border-color: #ff858d; background: linear-gradient(145deg, #b83242, #6b1d2b 65%, #3a1420); box-shadow: inset 0 1px #ffb2b7, 0 0 38px #e24458aa, 0 0 0 2px #e84a5b; color: white; }
+.rack-bay-server strong { white-space: nowrap; font-size: 10px; }
+.server-grille { flex: 1; height: 55%; min-width: 20px; background: repeating-linear-gradient(90deg, #111319 0 3px, #4d4650 3px 4px); border: 1px solid #171820; }
+.server-lights { display: flex; gap: 4px; }.server-lights i { width: 5px; height: 5px; border-radius: 50%; background: #59daaa; box-shadow: 0 0 6px #59daaa; }.server-lights i + i { background: #eabe62; box-shadow: 0 0 6px #eabe62; }
+.rack-shadow { position: absolute; width: 85%; height: 55px; bottom: 5%; border-radius: 50%; background: #020508; filter: blur(20px); transform: rotate(-8deg); }
+.rack-floor-label { position: absolute; bottom: 0; color: #4c6275; white-space: nowrap; }.rack-floor-label span { color: #c64b58; }
+.rack-detail { padding: 24px; border: 1px solid #334250; border-left: 3px solid #ce4b58; background: linear-gradient(120deg, #1c2631dd, #151c25dd); box-shadow: 0 18px 45px #0006; }
+.rack-detail h2 { margin: 11px 0 8px; font-size: 26px; }.rack-detail p { min-height: 40px; }
+.rack-detail-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0; }.rack-detail-meta span { padding: 5px 7px; border: 1px solid #364554; color: #aebcc8; font: 10px var(--font-mono); }
+.rack-open { width: 100%; padding: 11px 14px; border: 1px solid #e75b68; background: #a82939; color: #fff; font-weight: 600; cursor: pointer; text-align: left; }.rack-open span { float: right; }.rack-open:hover:not(:disabled) { background: #c73648; }.rack-open:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 1000px) { .rack-view { grid-template-columns: 1fr 1fr; gap: 20px; }.rack-intro { grid-column: 1 / -1; }.rack-scene { min-height: 490px; }.rack-model { width: 255px; height: 430px; } }
+@media (max-width: 640px) { .rack-view { display: block; padding: 22px; }.rack-intro h1 { font-size: 34px; }.rack-legend { margin-top: 12px; }.rack-scene { min-height: 470px; }.rack-model { width: 250px; height: 390px; }.rack-detail { margin-bottom: 24px; } }
+@media (prefers-reduced-motion: reduce) { .rack-bay-server { transition: none; } }

@@ -17,6 +17,7 @@
     <script src="bmc_monitoring.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js" defer></script>
+    <script src="rack.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -44,6 +45,7 @@
         </ul>
 
         <div class="topbar-session">
+          <button id="rack-back" class="btn-text" type="button" hidden>← Rack</button>
           <span id="session-user" class="session-user" aria-label="Signed in user"></span>
           <a class="btn-text" href="/servers.html" title="Every server's health and the agent's summary">Servers</a>
           <a class="btn-text" href="/hub.html" title="Connect PCs and agents, hub agent, network">Hub</a>
@@ -57,7 +59,41 @@
         </div>
       </header>
 
-      <main class="workspace">
+      <main id="rack-view" class="rack-view" aria-label="Server rack">
+        <div class="rack-intro">
+          <span class="rack-eyebrow">FLEET / RACK 01</span>
+          <h1>Server rack</h1>
+          <p>Select the connected server to open its live console.</p>
+          <div class="rack-legend"><span class="rack-legend-dot"></span> 1 connected server <span class="rack-legend-separator">/</span> 5 open slots</div>
+        </div>
+        <div class="rack-scene">
+          <div class="rack-shadow"></div>
+          <div class="rack-model" aria-label="Six-slot server rack">
+            <div class="rack-top"></div><div class="rack-side"></div>
+            <div class="rack-face">
+              <div class="rack-rail rack-rail-left"></div><div class="rack-rail rack-rail-right"></div>
+              <div class="rack-bay rack-bay-empty"><span>U06</span><i></i><em>AVAILABLE</em></div>
+              <div class="rack-bay rack-bay-empty"><span>U05</span><i></i><em>AVAILABLE</em></div>
+              <div class="rack-bay rack-bay-empty"><span>U04</span><i></i><em>AVAILABLE</em></div>
+              <button id="rack-server" class="rack-bay rack-bay-server" type="button" aria-pressed="false" aria-label="Select connected server, slot U03">
+                <span>U03</span><span class="server-grille"></span><strong>SERVER 01</strong><span class="server-lights"><i></i><i></i></span>
+              </button>
+              <div class="rack-bay rack-bay-empty"><span>U02</span><i></i><em>AVAILABLE</em></div>
+              <div class="rack-bay rack-bay-empty"><span>U01</span><i></i><em>AVAILABLE</em></div>
+            </div>
+          </div>
+          <span class="rack-floor-label">RACK 01 <span>·</span> FRONT ELEVATION</span>
+        </div>
+        <div id="rack-detail" class="rack-detail" aria-live="polite">
+          <span class="rack-detail-kicker">CONNECTED HARDWARE</span>
+          <h2>Server 01</h2>
+          <p id="rack-hint">Select the illuminated server in slot U03.</p>
+          <div class="rack-detail-meta"><span>U03</span><span id="rack-power">Power checking…</span><span id="rack-bmc">BMC checking…</span></div>
+          <button id="rack-open" class="rack-open" type="button" disabled>Open console <span aria-hidden="true">↗</span></button>
+        </div>
+      </main>
+
+      <main id="console-view" class="workspace" hidden>
 
         <!-- Video stage -->
         <div class="video-container">
