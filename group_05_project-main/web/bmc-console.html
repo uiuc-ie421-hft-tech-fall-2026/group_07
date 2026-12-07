@@ -23,7 +23,7 @@
     });
     viewer.scaleViewport = true;
     viewer.resizeSession = false;
-    viewer.addEventListener("connect", () => { status.textContent = "BMC link connected · frame not confirmed"; });
+    viewer.addEventListener("connect", () => { status.textContent = "BMC connected · if blank, click the screen and press Space"; });
     viewer.addEventListener("disconnect", () => { status.textContent = "BMC video disconnected · reload to retry"; });
     viewer.addEventListener("securityfailure", () => { status.textContent = "BMC video authentication failed"; });
   </script>
