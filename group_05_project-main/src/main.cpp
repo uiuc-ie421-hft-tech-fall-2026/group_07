@@ -40,6 +40,7 @@
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <net/if.h>
 
 // --- Configuration ---
 
@@ -501,6 +502,37 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             std::string body = std::string(head) + video +
                                "\"input\":{\"transport\":\"" + (hid_uart_enabled() ? "uart" : "gadget") +
                                "\",\"ready\":" + (hid_output_ready() ? "true" : "false") + "}," +
+                               "\"hardware\":" + []() {
+                                   bool capture = false;
+                                   if (DIR *devices = opendir("/dev")) {
+                                       while (dirent *entry = readdir(devices)) {
+                                           if (std::strncmp(entry->d_name, "video", 5) == 0 &&
+                                               entry->d_name[5] >= '0' && entry->d_name[5] <= '9') {
+                                               capture = true;
+                                               break;
+                                           }
+                                       }
+                                       closedir(devices);
+                                   }
+                                   std::string udc_state = "unavailable";
+                                   if (DIR *udcs = opendir("/sys/class/udc")) {
+                                       while (dirent *entry = readdir(udcs)) {
+                                           if (entry->d_name[0] == '.') continue;
+                                           std::ifstream state(std::string("/sys/class/udc/") + entry->d_name + "/state");
+                                           if (std::getline(state, udc_state)) break;
+                                       }
+                                       closedir(udcs);
+                                   }
+                                   std::string iface;
+                                   std::ifstream config("/etc/pikvm/netboot.conf");
+                                   for (std::string line; std::getline(config, line); ) {
+                                       if (line.rfind("IFACE=", 0) == 0) { iface = line.substr(6); break; }
+                                   }
+                                   return std::string("{\"capture_device\":") + (capture ? "true" : "false") +
+                                       ",\"usb_udc_state\":" + json_string(udc_state) +
+                                       ",\"netboot_interface\":" + json_string(iface) +
+                                       ",\"netboot_interface_present\":" + (if_nametoindex(iface.c_str()) ? "true" : "false") + "}";
+                               }() + "," +
                                "\"action_in_progress\":" +
                                (running_action.empty() ? std::string("null") : json_string(running_action)) + "," +
                                "\"memory_finding\":" + memory_findings_latest_json() + "}\n";

@@ -23,13 +23,16 @@ function overviewRows(state) {
   });
 
   const video = state.observation?.video_health;
+  const hardware = state.observation?.hardware;
   const age = typeof video?.last_frame_age_s === "number" ? video.last_frame_age_s : null;
   rows.push({
     id: "video", label: "Video",
     tone: !video ? "unknown" : video.ok ? "ok" : "warn",
     value: !video ? "Unknown" : video.ok ? "Frames arriving" : age === null ? "No frame observed" : "Stale",
     detail: !video ? "Video health unavailable"
-      : age === null ? "The capture pipeline has not written a frame"
+      : age === null ? hardware?.capture_device === false
+        ? "No video capture device is detected on the hub"
+        : "The capture pipeline has not written a frame"
       : `Last frame ${age < 120 ? `${age.toFixed(1)} s` : `${Math.round(age / 60)} min`} ago`,
   });
 
@@ -41,7 +44,9 @@ function overviewRows(state) {
     detail: !input ? "Input status unavailable"
       : input.transport === "uart"
         ? `Input emulator over serial${input.ready ? "; its USB side is not reported yet" : " could not be opened"}`
-        : `USB gadget on the hub${input.ready ? "" : " is not open"}`,
+        : input.ready ? "USB gadget on the hub is open"
+        : hardware?.usb_udc_state === "not attached" ? "USB device link is not attached to a target"
+        : `USB gadget on the hub is not open (controller: ${hardware?.usb_udc_state || "unknown"})`,
   });
 
   const netboot = state.netboot;
@@ -54,7 +59,9 @@ function overviewRows(state) {
     value: !netboot ? "Unknown" : !netboot.enabled ? "Netboot disabled" : currentName || "No image selected",
     detail: !netboot ? "Netboot status unavailable"
       : netboot.controlStatus === "failed" ? `Last change failed: ${netboot.controlError || "see Boot"}`
-      : `${typeof netboot.imageCount === "number" ? netboot.imageCount : 0} catalog entr${netboot.imageCount === 1 ? "y" : "ies"}`,
+      : hardware?.netboot_interface && hardware.netboot_interface_present === false
+        ? `Configured interface ${hardware.netboot_interface} is absent; connect a dedicated target network port`
+        : `${typeof netboot.imageCount === "number" ? netboot.imageCount : 0} catalog entr${netboot.imageCount === 1 ? "y" : "ies"}`,
   });
 
   const nfs = state.netdisk?.nfs;

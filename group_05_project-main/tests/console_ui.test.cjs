@@ -174,6 +174,21 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
   assert.equal(overviewTriage({ observation: { power: { state: "off" } } }).cause, "power_path");
 });
 
+test("overview explains absent capture, USB target, and netboot interface", () => {
+  const { overviewRows, consoleAlerts } = pure("triage_rules.js", "console_status.js", "overview.js");
+  const state = {
+    observation: { power: { state: "on" }, video_health: { ok: false, last_frame_age_s: null },
+      input: { transport: "gadget", ready: false }, hardware: { capture_device: false,
+        usb_udc_state: "not attached", netboot_interface: "eth1", netboot_interface_present: false } },
+    netboot: { enabled: false, imageCount: 0 },
+  };
+  const rows = Object.fromEntries(overviewRows(state).map((row) => [row.id, row]));
+  assert.match(rows.video.detail, /No video capture device/);
+  assert.match(rows.input.detail, /not attached/);
+  assert.match(rows.netboot.detail, /eth1 is absent/);
+  assert.match(consoleAlerts(state).map((alert) => alert.title).join(" "), /Netboot interface missing/);
+});
+
 test("power availability and API errors are explained to the operator", () => {
   const context = pure("power_controls.js");
   const { powerActionAvailability, describeApiError } = context;
