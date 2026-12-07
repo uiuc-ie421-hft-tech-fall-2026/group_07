@@ -18,6 +18,7 @@
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js" defer></script>
     <script src="rack.js" defer></script>
+    <script type="module" src="rack_3d.js"></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -62,16 +63,16 @@
       <main id="rack-view" class="rack-view" aria-label="Server rack">
         <div class="rack-intro">
           <span class="rack-eyebrow">FLEET / RACK 01</span>
-          <h1>Server rack</h1>
-          <p>Select the connected server to open its live console.</p>
-          <div class="rack-legend"><span class="rack-legend-dot"></span> 1 connected server <span class="rack-legend-separator">/</span> 5 open slots</div>
+          <h1>Data center</h1>
+          <p>Explore the aisle and select the connected server to open its live console.</p>
+          <div class="rack-legend"><span class="rack-legend-dot"></span> 1 connected server <span class="rack-legend-separator">/</span> 7 unassigned racks</div>
           <section class="rack-alerts" aria-label="Servers needing attention">
             <div class="rack-alerts-head"><h2>Needs attention</h2><a href="/servers.html">All servers ↗</a></div>
             <p id="rack-alerts-empty">Checking fleet status…</p>
             <ul id="rack-alerts-list"></ul>
           </section>
         </div>
-        <div class="rack-scene">
+        <div class="rack-scene" aria-label="Interactive 3D data center">
           <div class="rack-room-wall rack-room-wall-left"></div><div class="rack-room-wall rack-room-wall-right"></div>
           <div class="rack-room-floor"></div>
           <div class="rack-shadow"></div>
@@ -90,7 +91,7 @@
             </div>
           </div>
           <span class="rack-floor-label">RACK 01 <span>·</span> FRONT ELEVATION</span>
-          <div class="rack-camera-help">Drag orbit <span>·</span> Shift+drag pan <span>·</span> Scroll zoom</div>
+          <div class="rack-camera-help">Drag look <span>·</span> Shift+drag pan <span>·</span> Scroll move</div>
           <button id="rack-reset" class="rack-reset" type="button" title="Reset camera angle">Reset view</button>
         </div>
         <div id="rack-detail" class="rack-detail" aria-live="polite">
@@ -98,6 +99,7 @@
           <h2>Server 01</h2>
           <p id="rack-hint">Select the illuminated server in slot U03.</p>
           <div class="rack-detail-meta"><span>U03</span><span id="rack-power">Power checking…</span><span id="rack-bmc">BMC checking…</span></div>
+          <button id="rack-select" class="rack-select" type="button">Select connected server</button>
           <button id="rack-open" class="rack-open" type="button" disabled>Open console <span aria-hidden="true">↗</span></button>
         </div>
       </main>
