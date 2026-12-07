@@ -65,8 +65,15 @@
           <h1>Server rack</h1>
           <p>Select the connected server to open its live console.</p>
           <div class="rack-legend"><span class="rack-legend-dot"></span> 1 connected server <span class="rack-legend-separator">/</span> 5 open slots</div>
+          <section class="rack-alerts" aria-label="Servers needing attention">
+            <div class="rack-alerts-head"><h2>Needs attention</h2><a href="/servers.html">All servers ↗</a></div>
+            <p id="rack-alerts-empty">Checking fleet status…</p>
+            <ul id="rack-alerts-list"></ul>
+          </section>
         </div>
         <div class="rack-scene">
+          <div class="rack-room-wall rack-room-wall-left"></div><div class="rack-room-wall rack-room-wall-right"></div>
+          <div class="rack-room-floor"></div>
           <div class="rack-shadow"></div>
           <div class="rack-model" aria-label="Six-slot server rack">
             <div class="rack-top"></div><div class="rack-side"></div>
@@ -83,6 +90,8 @@
             </div>
           </div>
           <span class="rack-floor-label">RACK 01 <span>·</span> FRONT ELEVATION</span>
+          <div class="rack-camera-help">Drag orbit <span>·</span> Shift+drag pan <span>·</span> Scroll zoom</div>
+          <button id="rack-reset" class="rack-reset" type="button" title="Reset camera angle">Reset view</button>
         </div>
         <div id="rack-detail" class="rack-detail" aria-live="polite">
           <span class="rack-detail-kicker">CONNECTED HARDWARE</span>
