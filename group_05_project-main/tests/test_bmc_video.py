@@ -746,11 +746,11 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
             started = loop.time()
             self.assertIsNone(await readiness.answer())
             self.assertGreater(loop.time() - started, 0.15)
-            # The next request waits for that same check.
-            later = asyncio.create_task(readiness.answer())
-            await asyncio.sleep(0.05)
-            self.release.set()
-            self.assertIs(await later, True)
+        # The next request, on the real budget, waits for that same check.
+        later = asyncio.create_task(readiness.answer())
+        await asyncio.sleep(0.05)
+        self.release.set()
+        self.assertIs(await later, True)
         self.assertEqual(self.checks, 1)
 
     async def test_requests_at_once_share_one_check(self):
