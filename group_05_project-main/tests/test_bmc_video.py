@@ -222,16 +222,18 @@ class Session:
 
 
 class FakeBmc:
-    """An X9 iKVM port on loopback that offers the security types in offer.
-    Connection n follows scripts[n], and the last script repeats:
+    """An X9 iKVM port on loopback that offers the security types in offer
+    and answers the credentials with result. Connection n follows
+    scripts[n], and the last script repeats:
 
     normal          full handshake, then records input until the bridge hangs up
     held            waits for session.resume before it sends its version
     """
 
-    def __init__(self, *scripts, offer=b"\x10"):
+    def __init__(self, *scripts, offer=b"\x10", result=ACCEPTED):
         self.scripts = scripts or ("normal",)
         self.offer = offer
+        self.result = result
         self.sessions = []
 
     async def start(self, case):
@@ -264,7 +266,7 @@ class FakeBmc:
             session.choice = await reader.readexactly(1)
             writer.write(CHALLENGE)
             session.credentials = await reader.readexactly(49)
-            writer.write(ACCEPTED + SERVER_INIT)
+            writer.write(self.result + (SERVER_INIT if self.result == ACCEPTED else b""))
             session.mouse = await reader.readexactly(3)
             session.ready.set()
             while data := await reader.read(65536):
@@ -423,6 +425,51 @@ class ViewersTest(BridgeCase):
         self.assertEqual(first.screen(), b">1 while 2 connects>1 beside 2>1 after 2 left")
         self.assertEqual(second.screen(), b">2 beside 1")
         self.assertEqual(self.aio.expired, [])
+
+
+class RefusalTest(BridgeCase):
+    async def assert_refused(self, bmc, browser, reason):
+        """bridge() ends with RuntimeError(reason) and hangs up on the X9."""
+        task = self.spawn(browser)
+        self.assertTrue(await finished(task), "the bridge did not end")
+        with self.assertRaisesRegex(RuntimeError, reason):
+            task.result()
+        self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_a_bmc_without_aten_security(self):
+        bmc = await FakeBmc(offer=b"\x01\x02").start(self)  # None and VNC authentication
+        browser = FakeBrowser()
+        await self.assert_refused(bmc, browser, "BMC did not offer ATEN security")
+        self.assertEqual(browser.inbox, [VERSION])
+        self.assertIsNone(bmc.sessions[0].choice)
+
+    async def test_a_browser_choosing_another_security_type(self):
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser([REPLY, b"\x02"])  # VNC authentication
+        await self.assert_refused(bmc, browser, "Browser did not choose ATEN security")
+        self.assertEqual(browser.inbox, [VERSION, b"\x01\x10"])
+        self.assertIsNone(bmc.sessions[0].choice)
+
+    async def test_a_placeholder_that_is_not_48_bytes(self):
+        for placeholder in (PLACEHOLDER[:47], PLACEHOLDER + CLIENT_INIT):
+            with self.subTest(len(placeholder)):
+                bmc = await FakeBmc().start(self)
+                browser = FakeBrowser([REPLY, b"\x10", placeholder])
+                await self.assert_refused(bmc, browser, "Malformed iKVM handshake")
+                self.assertIsNone(bmc.sessions[0].credentials)
+
+    async def test_a_bmc_rejecting_the_token(self):
+        bmc = await FakeBmc(result=b"\0\0\0\1").start(self)
+        browser = FakeBrowser()
+        await self.assert_refused(bmc, browser, "BMC rejected iKVM session")
+        self.assertEqual(browser.inbox, [VERSION, b"\x01\x10", CHALLENGE])
+        self.assertIsNone(bmc.sessions[0].mouse)
+
+    async def test_a_text_frame_after_the_handshake(self):
+        bmc = await FakeBmc().start(self)
+        await self.assert_refused(bmc, FakeBrowser(BROWSER_FRAMES + ["keys"]), "Unexpected text frame")
+        self.assertEqual(bmc.sessions[0].input(), b"")
 
 
 if __name__ == "__main__":
