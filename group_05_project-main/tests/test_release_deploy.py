@@ -1,0 +1,145 @@
+"""scripts/activate_release.sh: releases, the /opt/pikvm switch, selective restarts, rollback."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "activate_release.sh"
+
+FAKE_SYSTEMCTL = """#!/bin/bash
+echo "$*" >> "$SYSTEMCTL_LOG"
+if [[ "$1" == is-active ]]; then
+    for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
+    exit 3
+fi
+exit 0
+"""
+
+
+class ActivateReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.log = self.tmp / "systemctl.log"
+        fake = self.tmp / "systemctl"
+        fake.write_text(FAKE_SYSTEMCTL)
+        fake.chmod(0o755)
+        fake_make = self.tmp / "make"
+        fake_make.write_text("#!/bin/bash\nmkdir -p build && cp src/kvm-web build/kvm-web\n")
+        fake_make.chmod(0o755)
+        (self.tmp / "units").mkdir()
+        self.env = dict(
+            os.environ,
+            RELEASES_DIR=str(self.tmp / "releases"),
+            PIKVM_LINK=str(self.tmp / "pikvm"),
+            STATE_DIR=str(self.tmp / "state"),
+            UNIT_DIR=str(self.tmp / "units"),
+            SYSTEMCTL=str(fake),
+            SYSTEMCTL_LOG=str(self.log),
+            MAKE=str(fake_make),
+            CADDY_REFRESH="0",
+            ALLOW_NON_ROOT="1",
+            ACTIVE="kvm-web kvm-hub kvm-usb",
+            KEEP_RELEASES="2",
+        )
+        # The tree that runs before the first release: an edited checkout with an upload in it.
+        self.old = self.tmp / "checkout"
+        self.make_tree(self.old, hub="v0", binary="bin0")
+        (self.old / "uploads").mkdir()
+        (self.old / "uploads" / "disk.img").write_text("image")
+        os.symlink(self.old, self.tmp / "pikvm")
+
+    def make_tree(self, path, hub="v1", binary="bin1", web="page"):
+        for rel, text in {
+            "Makefile": "all:\n",
+            "services/kvm-hub/hub.py": hub,
+            "services/kvm-mcp/server.py": "mcp",
+            "web/index.html": web,
+            "src/kvm-web": binary,
+            "config/hid_mappings.csv": "map",
+            "scripts/usb_gadget.sh": "usb",
+            "system/kvm-hub.service": "[Service]\n",
+        }.items():
+            f = path / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+        (path / "build").mkdir(exist_ok=True)
+        (path / "build" / "kvm-web").write_text(binary)
+        return path
+
+    def run_script(self, *args, check=True):
+        self.log.write_text("")
+        result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True)
+        if check:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def restarted(self):
+        return [line.split()[1] for line in self.log.read_text().splitlines() if line.startswith("restart ")]
+
+    def running(self):
+        return Path(os.path.realpath(self.tmp / "pikvm"))
+
+    def test_first_release_switches_link_and_keeps_old_tree(self):
+        src = self.make_tree(self.tmp / "incoming-a", hub="v1", binary="bin1")
+        self.run_script(str(src), "aaa")
+        release = self.tmp / "releases" / "aaa"
+        self.assertEqual(self.running(), release)
+        self.assertTrue((release / ".release").exists())
+        self.assertEqual((release / "build" / "kvm-web").read_text(), "bin1")
+        self.assertEqual(os.readlink(release / "web" / "hid_mappings.csv"), "../config/hid_mappings.csv")
+        self.assertTrue((self.old / "services" / "kvm-hub" / "hub.py").exists(), "old tree left alone")
+        self.assertEqual((self.tmp / "releases" / "previous").read_text().strip(), str(self.old))
+        # Uploads move out of the tree and survive.
+        self.assertEqual((release / "uploads" / "disk.img").read_text(), "image")
+        self.assertTrue((release / "uploads").is_symlink())
+        # Only active services restart; kvm-usb's script is unchanged; the unit file is installed.
+        self.assertEqual(self.restarted(), ["kvm-web", "kvm-hub"])
+        self.assertIn("daemon-reload", self.log.read_text())
+        self.assertTrue((self.tmp / "units" / "kvm-hub.service").exists())
+
+    def test_hub_only_change_restarts_only_hub(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-hub"])
+        self.assertNotIn("daemon-reload", self.log.read_text())
+
+    def test_web_change_restarts_web(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page")), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-web"])
+
+    def test_rollback_returns_to_previous(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
+        self.run_script("--rollback")
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarted(), ["kvm-hub"])
+        self.run_script("--rollback")
+        self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
+
+    def test_rollback_to_the_original_checkout(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script("--rollback")
+        self.assertEqual(self.running(), self.old)
+
+    def test_refuses_bad_input_and_running_release(self):
+        self.assertNotEqual(self.run_script(str(self.tmp), "x", check=False).returncode, 0)
+        src = self.make_tree(self.tmp / "in-a")
+        self.assertNotEqual(self.run_script(str(src), "../x", check=False).returncode, 0)
+        self.run_script(str(src), "aaa")
+        self.assertNotEqual(self.run_script(str(src), "aaa", check=False).returncode, 0)
+
+    def test_old_releases_pruned_but_running_and_previous_kept(self):
+        for i, name in enumerate(["r1", "r2", "r3", "r4"]):
+            self.run_script(str(self.make_tree(self.tmp / f"in-{name}", hub=f"v{i}")), name)
+        kept = sorted(p.name for p in (self.tmp / "releases").iterdir() if (p / ".release").exists())
+        self.assertEqual(kept, ["r3", "r4"])
+        self.assertIn("* r4", self.run_script("--list").stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
