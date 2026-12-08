@@ -1,0 +1,22 @@
+[Unit]
+Description=Supermicro BMC video bridge
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/kvm/bmc-targets.ini
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=bmc-config:/etc/kvm/bmc-targets.ini
+ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-bmc-video/main.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

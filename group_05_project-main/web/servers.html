@@ -5,7 +5,7 @@
     <title>Servers · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
-    <script src="servers.js" defer></script>
+    <script src="servers.js?v=attention1" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -86,6 +86,7 @@
       <div class="fleet-bar">
         <h1 id="fleet-counts">Loading…</h1>
         <div class="fleet-bar-meta">
+          <button id="filter-attention" class="btn" type="button" aria-pressed="false">Needs attention only</button>
           <span id="fleet-poll" class="fleet-note-faint"></span>
           <button id="refresh-all" class="btn" type="button">Check all now</button>
         </div>

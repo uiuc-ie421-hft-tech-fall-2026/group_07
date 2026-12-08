@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BMC video</title>
+  <style>
+    html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#080d12; color:#a8e2bd; font:12px monospace; }
+    #screen { width:100%; height:100%; }
+    #state { position:absolute; z-index:2; top:12px; left:12px; padding:6px 9px; background:#07120cdd; border:1px solid #497154; }
+  </style>
+</head>
+<body>
+  <div id="state" role="status">Connecting to BMC video…</div>
+  <div id="screen" aria-label="BMC remote video and input"></div>
+  <script type="module">
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=input4";
+    const status = document.getElementById("state");
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const viewer = new RFB(document.getElementById("screen"), `${protocol}//${location.host}/bmc-vnc`, {
+      credentials: { username: "placeholder", password: "placeholder" },
+      wsProtocols: ["binary"]
+    });
+    viewer.scaleViewport = true;
+    viewer.resizeSession = false;
+    viewer.addEventListener("connect", () => { status.textContent = "BMC connected · if blank, click the screen and press Space"; });
+    viewer.addEventListener("disconnect", () => { status.textContent = "BMC video disconnected · reload to retry"; });
+    viewer.addEventListener("securityfailure", () => { status.textContent = "BMC video authentication failed"; });
+  </script>
+</body>
+</html>

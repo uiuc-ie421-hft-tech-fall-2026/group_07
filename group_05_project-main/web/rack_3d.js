@@ -131,6 +131,18 @@ document.addEventListener("DOMContentLoaded", () => {
   let drag = null;
   let selected = false;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const pressed = new Set();
+  const moveKeys = new Set(["w", "a", "s", "d"]);
+  document.addEventListener("keydown", (event) => {
+    if (!moveKeys.has(event.key.toLowerCase()) ||
+        /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") ||
+        document.activeElement?.isContentEditable || host.closest("[hidden]") || host.classList.contains("two-d")) return;
+    pressed.add(event.key.toLowerCase());
+    event.preventDefault();
+  });
+  document.addEventListener("keyup", (event) => pressed.delete(event.key.toLowerCase()));
+  window.addEventListener("blur", () => pressed.clear());
+  host.addEventListener("rack:mode", () => pressed.clear());
   function setCamera() {
     camera.position.set(target.x + Math.sin(yaw) * Math.cos(pitch) * distance,
       target.y + Math.sin(pitch) * distance,
@@ -203,6 +215,21 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   const resize = new ResizeObserver(render);
   resize.observe(host);
+  let lastFrame = performance.now();
+  function animate(now) {
+    const dt = Math.min((now - lastFrame) / 1000, 0.05);
+    lastFrame = now;
+    if (pressed.size && !host.closest("[hidden]") && !host.classList.contains("two-d")) {
+      const forward = Number(pressed.has("w")) - Number(pressed.has("s"));
+      const side = Number(pressed.has("d")) - Number(pressed.has("a"));
+      const scale = 4.2 * dt / (Math.hypot(forward, side) || 1);
+      target.x = clamp(target.x + (-Math.sin(yaw) * forward + Math.cos(yaw) * side) * scale, -2.4, 2.4);
+      target.z = clamp(target.z + (-Math.cos(yaw) * forward - Math.sin(yaw) * side) * scale, -14, -1);
+      render();
+    }
+    requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
   renderer.domElement.addEventListener("webglcontextlost", (event) => {
     event.preventDefault(); host.classList.remove("webgl");
   });

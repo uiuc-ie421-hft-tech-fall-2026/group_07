@@ -35,8 +35,8 @@ function consolePills(state) {
   const video = state.observation?.video_health;
   pills.push({
     id: "video",
-    value: !video ? "Unknown" : video.ok ? "Live" : typeof video.last_frame_age_s === "number" ? "Stale" : "No signal",
-    tone: !video ? "unknown" : video.ok ? "ok" : "warn",
+    value: state.bmcVideoSource ? "BMC link" : !video ? "Unknown" : video.ok ? "Live" : typeof video.last_frame_age_s === "number" ? "Stale" : "No signal",
+    tone: state.bmcVideoSource ? "unknown" : !video ? "unknown" : video.ok ? "ok" : "warn",
   });
 
   const netboot = state.netboot;
@@ -125,14 +125,14 @@ function consoleAlerts(state) {
   const power = consolePower(state)?.state;
   const video = state.observation?.video_health;
   const hardware = state.observation?.hardware;
-  if (video && video.ok === false && power !== "off") {
+  if (!state.bmcVideoSource && video && video.ok === false && power !== "off") {
     add("warn", "No fresh video from the target",
         hardware?.capture_device === false ? "No video capture device is detected on the hub."
           : power === "on" ? "The target reports power on but frames are not arriving."
           : "Frames are not arriving and the power state is unknown.");
   }
   const input = state.observation?.input;
-  if (input && input.ready === false) {
+  if (!state.bmcVideoSource && input && input.ready === false) {
     add("warn", "Keyboard and mouse output unavailable",
         input.transport === "uart" ? "The hub cannot open its link to the input emulator."
           : hardware?.usb_udc_state === "not attached"
@@ -244,6 +244,7 @@ if (typeof document !== "undefined") {
     }
 
     function publish() {
+      state.bmcVideoSource = typeof window !== "undefined" && window.__bmcVideoSource === true;
       state.updatedAt = Date.now();
       if (pillList) {
         for (const pill of consolePills(state)) {
@@ -258,6 +259,7 @@ if (typeof document !== "undefined") {
       if (title) title.textContent = consoleMachineTitle(state);
       document.dispatchEvent(new CustomEvent("console:status", { detail: state }));
     }
+    document.addEventListener("bmc:source", publish);
 
     async function refreshFast() {
       await load("observation", "/api/agent/observation");

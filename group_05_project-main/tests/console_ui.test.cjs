@@ -189,6 +189,16 @@ test("overview explains absent capture, USB target, and netboot interface", () =
   assert.match(consoleAlerts(state).map((alert) => alert.title).join(" "), /Netboot interface missing/);
 });
 
+test("BMC video source suppresses HDMI and USB gadget warnings", () => {
+  const { overviewRows, overviewTriage, consoleAlerts, consolePills } = pure("triage_rules.js", "console_status.js", "overview.js");
+  const state = { bmcVideoSource: true, observation: { video_health: { ok: false },
+    hardware: { capture_device: false, usb_udc_state: "not attached" }, input: { ready: false } } };
+  assert.equal(consolePills(state).find((item) => item.id === "video").value, "BMC link");
+  assert.equal(overviewRows(state).find((item) => item.id === "video").value, "BMC iKVM");
+  assert.equal(consoleAlerts(state).some((item) => /video|keyboard/i.test(item.title)), false);
+  assert.equal(overviewTriage(state).testId, "check_target_display");
+});
+
 test("power availability and API errors are explained to the operator", () => {
   const context = pure("power_controls.js");
   const { powerActionAvailability, describeApiError } = context;

@@ -130,7 +130,7 @@ function makeForm(fields) {
 
 function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHidden = false } = {}) {
   const ids = [
-    "video", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
+    "video", "bmc-video", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
     "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
@@ -171,6 +171,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
 
   const captureArea = byId("capture-area");
   const document = {
+    body: new FakeElement("body"),
     pointerLockElement: null,
     getElementById: byId,
     querySelector(selector) { return selector === ".status-indicator" ? (this.statusIndicator ||= new FakeElement("span")) : null; },
@@ -179,6 +180,9 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
       const listeners = documentListeners.get(type) || [];
       listeners.push(callback);
       documentListeners.set(type, listeners);
+    },
+    dispatchEvent(event) {
+      for (const callback of documentListeners.get(event.type) || []) callback(event);
     },
     async fire(type, properties = {}) {
       const event = makeEvent(type, properties);
@@ -258,6 +262,8 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
 
   const context = {
     document,
+    window: {},
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     location: { hostname: "kvm.local", host: "kvm.local:8000" },
     URL,
     URLSearchParams,
@@ -401,6 +407,15 @@ test("rack landing defers WHEP and closes it when the console is left", async ()
   assert.equal(h.peerConnections[0].closed, true);
   assert.equal(h.byId("video").srcObject, null);
   assert.equal(h.timers.size, 0);
+});
+
+test("BMC source opens a protected viewer instead of WHEP", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+    { immediateTimerDelays: [] });
+  await h.settle();
+  assert.equal(h.peerConnections.length, 0);
+  assert.equal(h.byId("bmc-video").src, "/bmc-console.html");
+  assert.equal(h.document.body.classList.contains("bmc-video-active"), true);
 });
 
 test("WHEP errors expose failed connection state and schedule a retry", async () => {
