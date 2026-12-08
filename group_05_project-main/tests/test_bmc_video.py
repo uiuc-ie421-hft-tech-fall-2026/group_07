@@ -2,6 +2,7 @@
 bridge itself between a fake browser and a fake X9 iKVM port on loopback."""
 
 import asyncio
+import contextlib
 import importlib.util
 import os
 from pathlib import Path
@@ -331,11 +332,15 @@ class BridgeCase(unittest.IsolatedAsyncioTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def spawn(self, browser):
-        """Start bridge() for browser; it is stopped when the test ends."""
-        task = asyncio.create_task(video.bridge(browser, TARGET))
+    def launch(self, coroutine):
+        """Run coroutine as a task; it is stopped when the test ends."""
+        task = asyncio.create_task(coroutine)
         self.addAsyncCleanup(stop, task)
         return task
+
+    def spawn(self, browser):
+        """Start bridge() for browser; it is stopped when the test ends."""
+        return self.launch(video.bridge(browser, TARGET))
 
 
 class HandshakeTest(BridgeCase):
@@ -456,6 +461,36 @@ class ViewersTest(BridgeCase):
         self.assertEqual(bmc.sessions[1].input(), b"<2 beside 1")
         self.assertEqual(first.screen(), b">1 while 2 connects>1 beside 2>1 after 2 left")
         self.assertEqual(second.screen(), b">2 beside 1")
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_a_new_tab_opens_beside_the_one_already_open(self):
+        # Through main()'s handler, not bridge() alone: before f8d72a1 the
+        # handler cancelled the open viewer whenever a new tab connected.
+        served = []
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, *args, **kwargs):
+            served.append(handler)  # what each /bmc-vnc connection runs
+            yield
+
+        self.patch("serve", serve)
+        self.patch("configuration", lambda: TARGET)
+        self.launch(video.main())
+        self.assertTrue(await until(lambda: served), "main() did not start serving")
+        handler = served[0]
+        bmc = await FakeBmc().start(self)
+        first, second = FakeBrowser(), FakeBrowser()
+        one = self.launch(handler(first))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
+        two = self.launch(handler(second))
+        self.assertTrue(await until(lambda: bmc.ready(1)), "the new tab waited for the open one")
+        self.assertFalse(one.done(), "the new tab ended the open one")
+        self.assertEqual(self.logins, [TARGET, TARGET])  # main()'s target, once per viewer
+        await self.relay(first, bmc.sessions[0], b"1 beside 2")
+        await self.relay(second, bmc.sessions[1], b"2 beside 1")
+        self.assertFalse(one.done())
+        self.assertFalse(two.done())
+        self.assertFalse(bmc.sessions[0].ended.is_set())
         self.assertEqual(self.aio.expired, [])
 
 
