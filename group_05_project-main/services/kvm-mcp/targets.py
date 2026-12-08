@@ -67,8 +67,11 @@ def _flag(value, name, default):
     raise ConfigError(f"{name} must be 0 or 1")
 
 
-def make_target(name, values, base_dir=None):
-    """Validate one target's settings. `values` is a plain dict of strings."""
+def make_target(name, values, base_dir=None, read_file=None):
+    """Validate one target's settings. `values` is a plain dict of strings.
+
+    A relative password_file is taken from `base_dir`. `read_file(path)` reads it (default:
+    straight from disk); it raises OSError when it cannot, or ConfigError with its reason."""
     if not NAME_RE.fullmatch(name):
         raise ConfigError(f"target name {name!r} must be letters, digits, '.', '_' or '-'")
     host = (values.get("host") or "").strip()
@@ -82,9 +85,11 @@ def make_target(name, values, base_dir=None):
         if base_dir and not path.is_absolute():
             path = Path(base_dir) / path
         try:
-            password = path.read_text().rstrip("\r\n")
+            password = (read_file or Path.read_text)(path).rstrip("\r\n")
         except OSError as error:
             raise ConfigError(f"[{name}] cannot read password_file") from error
+        except ConfigError as error:
+            raise ConfigError(f"[{name}] {error}") from error
     if any(ord(ch) < 0x20 for ch in user + password) or user.startswith("-"):
         raise ConfigError(f"[{name}] user or password contains control characters")
     if (len(user) > 16 or len(password.encode()) > 20) and values.get("driver") != "redfish":
@@ -138,7 +143,9 @@ def _warn_mode(path):
         pass
 
 
-def load_ini(path):
+def load_ini(path, base_dir=None, read_file=None):
+    """Targets from an INI file. A relative password_file is taken from `base_dir` (default: the
+    file's folder) and read with `read_file`, as make_target does."""
     path = Path(path)
     parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";",))
     try:
@@ -151,7 +158,8 @@ def load_ini(path):
     for section in parser.sections():
         if section == "hub":
             continue
-        targets[section] = make_target(section, dict(parser[section]), base_dir=path.parent)
+        targets[section] = make_target(section, dict(parser[section]), base_dir=base_dir or path.parent,
+                                       read_file=read_file)
     return {"hub": hub, "targets": targets, "source": str(path)}
 
 
