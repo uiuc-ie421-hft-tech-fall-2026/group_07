@@ -20,7 +20,40 @@
     "hole_pitch_x": 465.1,
     "u": 44.45,
     "hole_slot_d": 6.5,
-    "ear_edge_min": 1.5
+    "ear_edge_min": 1.5,
+    "panel_width": 482.6,
+    "rail_side_clearance": 1.0,
+    "button_head_h": 1.65,
+    "ear_screw": "M4 countersunk, flush in the ear leg"
+  },
+
+  "lid": {
+    "return_h": 10.0,
+    "ear_notch_y": 21.0,
+    "edge_margin_x": 20.0,
+    "edge_margin_y": 12.0,
+    "slot_w": 2.5,
+    "slot_pitch": 6.0,
+    "slot_l": 40.0,
+    "bridge": 6.0,
+    "slot_w_max": 3.0,
+    "keep_off_kinds": ["vga", "usb"],
+    "note": "slots run front-to-back; fields avoid the unmasked VGA and USB boards so a dropped part cannot land on exposed copper",
+    "vents": {
+      "1U": [
+        {"id": "V1", "x": 192, "y": 32,  "w": 91,  "d": 140, "over": "Pi, capture, converter"},
+        {"id": "V2", "x": 300, "y": 32,  "w": 115, "d": 98,  "over": "BMC board"},
+        {"id": "V3", "x": 318, "y": 248, "w": 94,  "d": 49,  "over": "PoE splitter"},
+        {"id": "V4", "x": 40,  "y": 542, "w": 360, "d": 32,  "over": "rear harness zone (exhaust)"}
+      ],
+      "2U": [
+        {"id": "V1", "x": 192, "y": 32,  "w": 91,  "d": 140, "over": "Pi, capture, converter"},
+        {"id": "V2", "x": 300, "y": 32,  "w": 115, "d": 98,  "over": "BMC board"},
+        {"id": "V3", "x": 308, "y": 248, "w": 104, "d": 64,  "over": "PoE splitter"},
+        {"id": "V4", "x": 244, "y": 542, "w": 156, "d": 32,  "over": "upper VGA row (exhaust)"},
+        {"id": "V5", "x": 22,  "y": 452, "w": 206, "d": 124, "over": "24-port switch board"}
+      ]
+    }
   },
 
   "chassis": {

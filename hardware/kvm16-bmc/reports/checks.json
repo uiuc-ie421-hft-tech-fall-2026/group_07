@@ -1,7 +1,7 @@
 {
  "status": "PASS",
  "failed": 0,
- "total": 375,
+ "total": 417,
  "power": [
   {
    "variant": "1U",
@@ -1007,6 +1007,96 @@
    "detail": ""
   },
   {
+   "group": "lid",
+   "check": "1U: slot width <= 3.0 mm",
+   "ok": true,
+   "detail": "2.5 mm"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V1 clear of lid edges",
+   "ok": true,
+   "detail": "x 192..283, y 32..172"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V1 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V2 clear of lid edges",
+   "ok": true,
+   "detail": "x 300..415, y 32..130"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V2 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V3 clear of lid edges",
+   "ok": true,
+   "detail": "x 318..412, y 248..297"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V3 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V4 clear of lid edges",
+   "ok": true,
+   "detail": "x 40..400, y 542..574"
+  },
+  {
+   "group": "lid",
+   "check": "1U: vent V4 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V1/V2 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V1/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V1/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V2/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V2/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "1U: vents V3/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
    "group": "panel",
    "check": "2U_front: unique ids",
    "ok": true,
@@ -1937,6 +2027,132 @@
    "detail": ""
   },
   {
+   "group": "lid",
+   "check": "2U: slot width <= 3.0 mm",
+   "ok": true,
+   "detail": "2.5 mm"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V1 clear of lid edges",
+   "ok": true,
+   "detail": "x 192..283, y 32..172"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V1 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V2 clear of lid edges",
+   "ok": true,
+   "detail": "x 300..415, y 32..130"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V2 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V3 clear of lid edges",
+   "ok": true,
+   "detail": "x 308..412, y 248..312"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V3 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V4 clear of lid edges",
+   "ok": true,
+   "detail": "x 244..400, y 542..574"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V4 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V5 clear of lid edges",
+   "ok": true,
+   "detail": "x 22..228, y 452..576"
+  },
+  {
+   "group": "lid",
+   "check": "2U: vent V5 has slots",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V2 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V1/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V2/V3 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V2/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V2/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V3/V4 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V3/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "lid",
+   "check": "2U: vents V4/V5 separate",
+   "ok": true,
+   "detail": ""
+  },
+  {
    "group": "rack",
    "check": "body width <= max",
    "ok": true,
@@ -1965,6 +2181,42 @@
    "check": "2U: height fits 2U",
    "ok": true,
    "detail": "88.1 of 88.90"
+  },
+  {
+   "group": "rack",
+   "check": "width of the side walls <= 448.0",
+   "ok": true,
+   "detail": "440.00 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over panel-flange screw heads <= 448.0",
+   "ok": true,
+   "detail": "443.30 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over lid returns and their screw heads <= 448.0",
+   "ok": true,
+   "detail": "444.88 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over the ear heel legs (flush M4) <= 448.0",
+   "ok": true,
+   "detail": "446.36 mm"
+  },
+  {
+   "group": "rack",
+   "check": "width over the ear faces <= 482.6",
+   "ok": true,
+   "detail": "478.10 mm"
+  },
+  {
+   "group": "rack",
+   "check": "lid returns notched clear of the ear legs",
+   "ok": true,
+   "detail": "notch 21.0 mm vs leg 19.05 mm"
   },
   {
    "group": "power",

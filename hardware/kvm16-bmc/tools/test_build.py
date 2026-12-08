@@ -48,6 +48,16 @@ FAULTS = {
         lambda d: next(m for m in d["gpio"]["map"] if m["net"] == "S0").update(pin=30),
     "chassis too wide for the rack":
         lambda d: d["chassis"].update(width_ext=452),
+    "lid vent field over a VGA module":
+        lambda d: d["lid"]["vents"]["1U"][0].update(y=200),
+    "lid slots wide enough to drop an M3 screw":
+        lambda d: d["lid"].update(slot_w=3.5),
+    "lid vent into the side-return speed nuts":
+        lambda d: d["lid"]["vents"]["2U"][1].update(w=125),
+    "lid returns not notched past the ear legs":
+        lambda d: d["lid"].update(ear_notch_y=15),
+    "ear angle leg too long for a 19 in panel":
+        lambda d: d["stock"]["angle"].update(leg=25.4),
     "1U too tall":
         lambda d: d["chassis"]["variants"]["1U"].update(height_ext=44.5),
 }

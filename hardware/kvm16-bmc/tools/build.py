@@ -168,6 +168,63 @@ def check_rack(d, ck):
         h = c["variants"][v]["height_ext"]
         u = c["variants"][v]["units"] * r["u"]
         ck.add("rack", f"{v}: height fits {c['variants'][v]['units']}U", h <= u - 0.4, f"{h} of {u:.2f}")
+    for name, width in rack_widths(d).items():
+        limit = r["panel_width"] if name == "over the ear faces" else r["rail_opening_min"] - 2 * r["rail_side_clearance"]
+        ck.add("rack", f"width {name} <= {limit:.1f}", width <= limit, f"{width:.2f} mm")
+    lid = d["lid"]
+    ck.add("rack", "lid returns notched clear of the ear legs", lid["ear_notch_y"] >= a["leg"] + 1.0,
+           f"notch {lid['ear_notch_y']} mm vs leg {a['leg']} mm")
+
+
+def rack_widths(d):
+    """Overall width at each section of the chassis, for the rack-width check."""
+    r, c, a, t = d["rack"], d["chassis"], d["stock"]["angle"], d["stock"]["sheet_t"]
+    w = c["width_ext"]
+    return {"of the side walls": w,
+            "over panel-flange screw heads": w + 2 * r["button_head_h"],
+            "over lid returns and their screw heads": w + 2 * (t + r["button_head_h"]),
+            "over the ear heel legs (flush M4)": w + 2 * a["t"],
+            "over the ear faces": w + 2 * a["leg"]}
+
+
+def lid_slots(field, lid):
+    """Slot rectangles (x0, y0, x1, y1) for one vent field."""
+    out, n = [], int((field["w"] - lid["slot_w"]) // lid["slot_pitch"]) + 1
+    x0 = field["x"] + (field["w"] - (n - 1) * lid["slot_pitch"] - lid["slot_w"]) / 2
+    rows, y = [], field["y"]
+    while y + 10 <= field["y"] + field["d"]:
+        y1 = min(y + lid["slot_l"], field["y"] + field["d"])
+        rows.append((y, y1))
+        y = y1 + lid["bridge"]
+    for i in range(n):
+        x = x0 + i * lid["slot_pitch"]
+        out += [(x, ya, x + lid["slot_w"], yb) for ya, yb in rows]
+    return out
+
+
+def check_lid(d, variant, ck):
+    g, lid = dims(d, variant), d["lid"]
+    fields = lid["vents"][variant]
+    ck.add("lid", f"{variant}: slot width <= {lid['slot_w_max']} mm", lid["slot_w"] <= lid["slot_w_max"], f"{lid['slot_w']} mm")
+    floor = d["floor"]["common"] + d["floor"][variant]
+    sh = d["chassis"]["variants"][variant].get("shelf")
+    for f in fields:
+        r = (f["x"], f["y"], f["x"] + f["w"], f["y"] + f["d"])
+        shielded = bool(sh) and sh["x"][0] <= r[0] and r[2] <= sh["x"][1] and sh["y"][0] <= r[1] and r[3] <= sh["y"][1]
+        ok = (r[0] >= lid["edge_margin_x"] and r[2] <= g["Wi"] - lid["edge_margin_x"]
+              and r[1] >= lid["edge_margin_y"] and r[3] <= g["Di"] - lid["edge_margin_y"])
+        ck.add("lid", f"{variant}: vent {f['id']} clear of lid edges", ok, f"x {r[0]}..{r[2]}, y {r[1]}..{r[3]}")
+        for it in floor:
+            if it["kind"] in lid["keep_off_kinds"] and not (shielded and it.get("z0", 0.0) < sh["z"]):
+                b = (it["x"], it["y"], it["x"] + it["w"], it["y"] + it["d"])
+                if gap2(r, b) < 0:
+                    ck.add("lid", f"{variant}: vent {f['id']} not over exposed board {it['id']}", False)
+        ck.add("lid", f"{variant}: vent {f['id']} has slots", len(lid_slots(f, lid)) > 0)
+    for i, a in enumerate(fields):
+        for b in fields[i + 1:]:
+            ra = (a["x"], a["y"], a["x"] + a["w"], a["y"] + a["d"])
+            rb = (b["x"], b["y"], b["x"] + b["w"], b["y"] + b["d"])
+            ck.add("lid", f"{variant}: vents {a['id']}/{b['id']} separate", gap2(ra, rb) >= lid["bridge"])
 
 
 def power_budget(d, variant):
@@ -236,6 +293,7 @@ def run(d):
     for v in VARIANTS:
         check_panels(d, v, ck)
         check_floor(d, v, ck)
+        check_lid(d, v, ck)
     check_rack(d, ck)
     budgets = check_power(d, ck)
     check_gpio(d, ck)
@@ -314,6 +372,32 @@ def draw_floor(d, variant, deck):
         out.append(f'<rect x="{lx}" y="{oy + 22 * i}" width="14" height="14" fill="{c}" fill-opacity="0.35" stroke="{c}"/>')
         out.append(f'<text x="{lx + 20}" y="{oy + 22 * i + 12}" class="s">{k}</text>')
     out.append(f'<text x="{ox}" y="{h - 14}" class="s">inner {g["Wi"]:.1f} x {g["Di"]:.1f} mm, clear height {g["Hi"]:.1f} mm</text>')
+    out.append("</svg>")
+    return "\n".join(out) + "\n"
+
+
+def draw_lid(d, variant):
+    g, lid = dims(d, variant), d["lid"]
+    s, ox, oy = 1.25, 40, 90
+    w, h = int(g["Wi"] * s + 2 * ox + 230), int(g["Di"] * s + oy + 60)
+    out = svg_begin(w, h, f"{variant} top plate vent slots",
+                    f"top view, FRONT at the bottom · {lid['slot_w']} x {lid['slot_l']} mm slots at {lid['slot_pitch']} mm pitch · boards ghosted below")
+    Y = lambda y: oy + (g["Di"] - y) * s  # noqa: E731
+    out.append(f'<rect x="{ox}" y="{oy}" width="{g["Wi"] * s:.1f}" height="{g["Di"] * s:.1f}" fill="#dfe5ea" stroke="#172d42"/>')
+    for name, kind, b in boxes(d, variant):
+        if kind in ("panel",):
+            continue
+        out.append(f'<rect x="{ox + b[0] * s:.1f}" y="{Y(b[4]):.1f}" width="{(b[3] - b[0]) * s:.1f}" height="{(b[4] - b[1]) * s:.1f}" '
+                   f'fill="none" stroke="{COL[kind]}" stroke-dasharray="3 3"/>')
+    for f in lid["vents"][variant]:
+        for x0, y0, x1, y1 in lid_slots(f, lid):
+            out.append(f'<rect x="{ox + x0 * s:.1f}" y="{Y(y1):.1f}" width="{(x1 - x0) * s:.1f}" height="{(y1 - y0) * s:.1f}" fill="#172d42"/>')
+        out.append(f'<text x="{ox + f["x"] * s:.1f}" y="{Y(f["y"] + f["d"]) - 4:.1f}" class="s">{f["id"]}: {escape(f["over"])}</text>')
+    n = int(lid["ear_notch_y"] * s)
+    for x in (ox - 6, ox + g["Wi"] * s):
+        out.append(f'<rect x="{x:.1f}" y="{oy + g["Di"] * s - n:.1f}" width="6" height="{n}" fill="#c0392b" fill-opacity="0.5"/>')
+    out.append(f'<text x="{ox + g["Wi"] * s / 2:.0f}" y="{oy + g["Di"] * s + 18:.0f}" class="m" text-anchor="middle">FRONT (red: lid-return notches at the ears)</text>')
+    out.append(f'<text x="{ox + g["Wi"] * s / 2:.0f}" y="{oy - 8:.0f}" class="m" text-anchor="middle">REAR</text>')
     out.append("</svg>")
     return "\n".join(out) + "\n"
 
@@ -399,6 +483,7 @@ def write_outputs(d, ck, budgets, render=True):
         for side in ("front", "rear"):
             (ROOT / "preview" / f"{v.lower()}-{side}-panel.svg").write_text(draw_panel(d, v, side), encoding="utf-8")
         (ROOT / "preview" / f"{v.lower()}-floor.svg").write_text(draw_floor(d, v, "lower"), encoding="utf-8")
+        (ROOT / "preview" / f"{v.lower()}-lid.svg").write_text(draw_lid(d, v), encoding="utf-8")
     (ROOT / "preview" / "2u-upper-deck.svg").write_text(draw_floor(d, "2U", "upper"), encoding="utf-8")
     (ROOT / "preview" / "system.svg").write_text(draw_system(budgets), encoding="utf-8")
 
@@ -410,6 +495,8 @@ def main(argv):
     for b in budgets:
         print(f"{b['variant']}: 5 V {b['rail_5v_W']} W ({b['rail_5v_A']} A), 12 V bus {b['bus_12v_W']} W ({b['bus_12v_A']} A), "
               f"PoE at PD {b['poe_pd_input_W']} W -> min {b['poe_min_class']}, planned {b['poe_selected']}; aux {b['aux_adapter']}")
+    for name, width in rack_widths(d).items():
+        print(f"width {name}: {width:.2f} mm")
     for c in ck.failed:
         print(f"FAIL [{c['group']}] {c['check']}: {c['detail']}")
     print(f"{len(ck.items) - len(ck.failed)}/{len(ck.items)} checks passed")

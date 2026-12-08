@@ -28,7 +28,7 @@ All sheet parts are 1/32 in (0.79 mm) steel, waterjet cut, with perforated fold 
 | Part | Description | Folds |
 | --- | --- | --- |
 | C01 tray | Floor plus both side walls. The side-wall top edges carry tabs for U-clip (speed) nuts, and the floor has locating slots for the panel tabs and module standoffs. | 2 |
-| C02 lid | A flat sheet whose two side returns fold down outside the walls. M3 button heads go into the speed nuts. | 2 |
+| C02 lid | A flat sheet whose two side returns fold down outside the walls, notched for the first 21 mm so they clear the ear legs. M3 button heads go into the speed nuts. Waterjet vent slots: see below. | 2 |
 | C03 / C04 front and rear panels | A flat panel with two side flanges, screwed to the walls. Bottom tabs drop into floor slots. Every port, grille and vent field is waterjet cut. | 2 |
 | C05 rack ears | **3/4 × 3/4 × 1/8 in angle**, 43 mm long (1U) or 87 mm (2U). One leg bolts to the side wall with 2 or 3 M4 screws and nylocs; the other leg is the ear. | — |
 | C06 shelf (2U) | A flat plate with two side flanges screwed to the walls. The rear panel's top flange carries its back edge. | 2 |
@@ -38,6 +38,24 @@ All sheet parts are 1/32 in (0.79 mm) steel, waterjet cut, with perforated fold 
 Ear check (in `tools/build.py`): the rack slot centre sits 12.55 mm out from the 440 mm body, so the 6.5 mm slot spans 9.3–15.8 mm on a 19.05 mm leg. With the angle heels the width over the ears is 446.4 mm, inside the 450 mm rail opening.
 
 The 0.79 mm floor is not stiff over 438 × 588 mm on its own. Rely on the closed box (the lid and both panels screwed in place) and **support the rear of the chassis** on rails or a shelf. Ears-only mounting is not qualified. A 3/4 angle cross-member would need 19 mm of height that the 1U does not have under its modules.
+
+## Rack width
+
+`tools/build.py` checks the width at every section against EIA-310 (19 in panel 482.6 mm, rail opening 450 mm with 1 mm clearance per side):
+
+| Section | Width | Limit |
+| --- | --- | --- |
+| Side walls | 440.00 | 448 |
+| Over panel-flange screw heads (M3 button) | 443.30 | 448 |
+| Over lid returns and their screw heads | 444.88 | 448 |
+| Over the ear heel legs (M4 countersunk, flush) | 446.36 | 448 |
+| Over the ear faces | 478.10 | 482.6 |
+
+Every internal board, module and connector body also sits inside the 438.4 mm inner width, and every rear and front plug envelope stays inside the chassis outline. That leaves 1.8 mm of side clearance at the ears, so use countersunk ear screws: button heads there would add 2 × 2.2 mm and fail.
+
+## Top-plate vents
+
+The lid has fields of 2.5 × 40 mm slots on a 6 mm pitch, with 6 mm bridges ([1U](../preview/1u-lid.svg), [2U](../preview/2u-lid.svg)). The fields sit over the Pi and capture chain, the BMC board, the PoE splitter and the rear harness zone, and on the 2U also over the switch board. They stay 20 mm in from the side returns and 12 mm from the panel flanges. No field opens directly over the unmasked VGA or USB boards: 2.5 mm slots stop an M3 screw, but not a washer or wire clipping. On the 2U, the switch vent sits over B1/B2, but the solid shelf shields them. In a packed rack the unit above blocks these slots, so they only help with a gap above the box, or with the 2U where they mainly serve the fanless switch board.
 
 ## Lower deck (both variants)
 
