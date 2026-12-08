@@ -139,7 +139,8 @@ function consoleAlerts(state) {
             ? "The hub USB device port is not attached to a target."
             : "The USB gadget endpoints on the hub are not open.", "control");
   }
-  if (state.netboot && hardware?.netboot_interface && hardware.netboot_interface_present === false) {
+  // A missing port only matters once netboot is switched on; the Overview row still notes it.
+  if (state.netboot?.enabled && hardware?.netboot_interface && hardware.netboot_interface_present === false) {
     add("warn", "Netboot interface missing",
         `${hardware.netboot_interface} is configured but not present on the hub.`, "boot");
   }

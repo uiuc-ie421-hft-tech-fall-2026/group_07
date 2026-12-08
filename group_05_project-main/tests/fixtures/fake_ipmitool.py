@@ -230,6 +230,9 @@ def main():
             state["fan_mode"] = request[3]
             out = "\n"
         elif request[:4] == [0x30, 0x91, 0x5A, 0x03]:
+            if state.get("no_manual_duty"):
+                # Like the X9 (firmware 3.19) on the hub test bench.
+                fail("Unable to send RAW command (channel=0x0 netfn=0x30 lun=0x0 cmd=0x91 rsp=0x82): Unknown (0x82)")
             state.setdefault("duty", {})[str(request[4])] = request[5]
             out = "\n"
         elif request[:4] == [0x30, 0x70, 0x0C, 0x00]:

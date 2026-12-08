@@ -330,6 +330,24 @@ class X9DriverTest(unittest.TestCase):
         self.driver.set_fan_duty(0, 10, force_low=True)
         self.assertEqual(self.work.read_state()["duty"]["16"], 26)
 
+    def test_x9_that_refuses_duty_writes_reports_unsupported(self):
+        state = self.work.read_state()
+        state["no_manual_duty"] = True
+        self.work.state.write_text(json.dumps(state))
+        self.driver.set_fan_mode("full")
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            self.driver.set_fan_duty(0, 60)
+        self.assertEqual(caught.exception.kind, "unsupported")
+        self.assertIn("set_fan_mode", str(caught.exception))
+        self.assertIn("rsp=0x82", caught.exception.detail)
+        self.assertFalse(self.driver.capabilities()["fan_duty"])
+        calls = len(self.work.read_state()["calls"])
+        with self.assertRaises(ipmi.IpmiError) as again:
+            self.driver.set_fan_duty(1, 60)  # refused without asking the BMC again
+        self.assertEqual(again.exception.kind, "unsupported")
+        self.assertEqual(len(self.work.read_state()["calls"]), calls)
+        self.assertNotIn("duty", self.work.read_state())
+
     def test_x9_rejects_pue_fan_mode(self):
         with self.assertRaises(ipmi.IpmiError):
             self.driver.set_fan_mode("pue")

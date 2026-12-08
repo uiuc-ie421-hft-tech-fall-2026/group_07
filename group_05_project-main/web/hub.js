@@ -350,7 +350,9 @@
     if (data.error) {
       add("Configuration", data.error);
     } else {
-      add("Mode", data.mode === "dual" ? "two ports (private BMC switch)" : "one port (shared LAN)");
+      const vlan = data.management && data.management.vlan;
+      add("Mode", data.mode === "dual" ? "two ports (private BMC switch)" :
+        vlan ? "one port, BMCs on VLAN " + vlan.id : "one port (shared LAN)");
       add("Uplink", (data.uplink.interface || "?") + " " + (data.uplink.ipv4 || []).join(", "));
       add("Servers / BMCs", (data.management.interface || "?") + " " + (data.management.network || ""));
       add("Hostname", data.hostname ? data.hostname + ".local" : "");
@@ -370,7 +372,10 @@
       const row = el("tr");
       row.appendChild(el("td", { colspan: "3", class: "hub-note" },
         data.mode === "dual" ? "No BMC has asked for an address yet." :
-          "One-port mode: the LAN's router hands out addresses; use discover_bmcs to find BMCs."));
+          data.management && data.management.vlan ?
+            "BMC VLAN " + data.management.vlan.id + " on " + data.management.vlan.parent +
+              ": the hub does not hand out addresses there; use discover_bmcs to find BMCs." :
+            "One-port mode: the LAN's router hands out addresses; use discover_bmcs to find BMCs."));
       body.appendChild(row);
     }
   }

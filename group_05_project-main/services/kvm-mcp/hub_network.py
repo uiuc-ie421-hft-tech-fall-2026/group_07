@@ -124,6 +124,21 @@ def default_route_interfaces(runner=default_runner):
     return [route["dev"] for route in routes if route.get("dev")]
 
 
+def route_interface(host, runner=default_runner):
+    """The interface the kernel would use to reach `host` (an IPv4 address), or None."""
+    try:
+        routes = json.loads(runner(["ip", "-j", "-4", "route", "get", host]) or "[]")
+    except ValueError:
+        return None
+    return routes[0].get("dev") if routes and isinstance(routes[0], dict) else None
+
+
+def vlan_of(name):
+    """`end0.10` -> {"parent": "end0", "id": 10}; None for an interface that is not a VLAN."""
+    parent, dot, vid = name.rpartition(".")
+    return {"parent": parent, "id": int(vid)} if dot and parent and vid.isdigit() else None
+
+
 def read_leases(path):
     """dnsmasq lease file lines: expiry mac ip hostname client-id."""
     leases = []
@@ -257,7 +272,7 @@ def netboot_conflict(layout, netboot_path=NETBOOT_CONFIG_PATH):
 
 # --- reporting -------------------------------------------------------------------
 
-def status(config, runner=default_runner, sysfs=SYSFS_NET):
+def status(config, runner=default_runner, sysfs=SYSFS_NET, bmc_hosts=()):
     found = interfaces(runner, sysfs)
     defaults = default_route_interfaces(runner)
     try:
@@ -289,6 +304,25 @@ def status(config, runner=default_runner, sysfs=SYSFS_NET):
             report["warnings"].append(conflict)
     else:
         report["management"]["leases"] = []
+    # Where the configured BMCs really are: a one-port hub may reach them over a VLAN
+    # sub-interface (end0.10) or a second network rather than the uplink LAN itself.
+    routes = []
+    for host in bmc_hosts:
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            continue  # names are not resolved here; that could block the status page
+        routes.append({"host": host, "interface": route_interface(host, runner)})
+    report["bmc_routes"] = routes
+    devices = {route["interface"] for route in routes if route["interface"]}
+    if layout["mode"] != "dual" and len(devices) == 1:
+        device = devices.pop()
+        if device != layout["uplink"]:
+            entry = by_name.get(device) or {}
+            report["management"].update({"interface": device, "network": _network_of(entry.get("ipv4", [])),
+                                         "ipv4": entry.get("ipv4", []), "carrier": entry.get("carrier")})
+            if vlan_of(device):
+                report["management"]["vlan"] = vlan_of(device)
     if uplink.get("kind") == "wifi":
         report["warnings"].append("the uplink is Wi-Fi; video and SOL are smoother over Ethernet")
     return report

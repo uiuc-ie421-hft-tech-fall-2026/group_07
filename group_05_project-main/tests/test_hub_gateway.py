@@ -86,6 +86,30 @@ class HubNetworkTest(unittest.TestCase):
         self.assertEqual(layout["uplink"], "eth0")
         self.assertEqual(layout["management_network"], "192.168.1.0/24")
 
+    def test_single_port_reports_the_vlan_that_reaches_the_bmcs(self):
+        vlan = {"ifname": "eth0.10", "address": "02:00:00:00:00:01", "operstate": "UP", "flags": ["UP", "LOWER_UP"],
+                "addr_info": [{"family": "inet", "local": "192.168.50.2", "prefixlen": 24}]}
+
+        def runner(argv):
+            if argv[:3] == ["ip", "-j", "addr"]:
+                return json.dumps(IP_ADDR + [vlan])
+            if argv[:5] == ["ip", "-j", "-4", "route", "get"]:
+                dev = "eth0.10" if argv[5].startswith("192.168.50.") else "eth0"
+                return json.dumps([{"dst": argv[5], "dev": dev}])
+            return fake_runner(argv)
+
+        report = hub_network.status(dict(hub_network.DEFAULTS), runner, self.sysfs,
+                                    bmc_hosts=["192.168.50.11", "bmc.example"])
+        self.assertEqual(report["mode"], "single")
+        self.assertEqual(report["uplink"]["interface"], "eth0")
+        self.assertEqual(report["management"]["interface"], "eth0.10")
+        self.assertEqual(report["management"]["network"], "192.168.50.0/24")
+        self.assertEqual(report["management"]["vlan"], {"parent": "eth0", "id": 10})
+        self.assertEqual(report["bmc_routes"], [{"host": "192.168.50.11", "interface": "eth0.10"}])
+        same_lan = hub_network.status(dict(hub_network.DEFAULTS), runner, self.sysfs, bmc_hosts=["192.168.1.50"])
+        self.assertEqual(same_lan["management"]["interface"], "eth0")
+        self.assertNotIn("vlan", same_lan["management"])
+
     def test_two_ports_pick_the_usb_adapter_and_a_private_subnet(self):
         config, layout = self.layout(MODE="dual", MGMT_IF="auto")
         self.assertEqual(layout["management_interface"], "enx00e04c680001")

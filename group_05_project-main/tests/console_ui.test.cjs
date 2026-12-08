@@ -186,7 +186,10 @@ test("overview explains absent capture, USB target, and netboot interface", () =
   assert.match(rows.video.detail, /No video capture device/);
   assert.match(rows.input.detail, /not attached/);
   assert.match(rows.netboot.detail, /eth1 is absent/);
-  assert.match(consoleAlerts(state).map((alert) => alert.title).join(" "), /Netboot interface missing/);
+  const titles = (value) => consoleAlerts(value).map((alert) => alert.title).join(" ");
+  // Disabled netboot (the default) is not something to act on; enabled with no port is.
+  assert.doesNotMatch(titles(state), /Netboot interface missing/);
+  assert.match(titles({ ...state, netboot: { enabled: true, imageCount: 0 } }), /Netboot interface missing/);
 });
 
 test("BMC video source suppresses HDMI and USB gadget warnings", () => {

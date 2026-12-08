@@ -320,7 +320,8 @@ class Hub:
             if name not in ("detect_bmc",):
                 driver = self.driver(args["server"])
                 if spec["capability"] and not driver.capabilities().get(spec["capability"]):
-                    raise ToolError(f"{name} is not supported by the {driver.family} driver", "unsupported")
+                    note = getattr(driver, "capability_notes", lambda: {})().get(spec["capability"])
+                    raise ToolError(note or f"{name} is not supported by the {driver.family} driver", "unsupported")
         handler = getattr(self, "tool_" + name)
         audited = level != "read"
         try:
@@ -353,7 +354,8 @@ class Hub:
         return {"servers": servers, "config": self.config.get("source")}
 
     def network_status(self):
-        return hub_network.status(hub_network.load(self.network_config_path))
+        hosts = [target.get("host") for target in self.targets.values() if target.get("host")]
+        return hub_network.status(hub_network.load(self.network_config_path), bmc_hosts=hosts)
 
     def tool_hub_network(self):
         return self.network_status()

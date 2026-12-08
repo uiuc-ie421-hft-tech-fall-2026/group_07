@@ -9,6 +9,9 @@ API, so everything goes over IPMI-over-LAN plus the ATEN web CGI. Its quirks:
 - Fan duty uses the OEM command 0x30 0x91 0x5A 0x03 <zone register> <0-255>,
   not the X10+ 0x30 0x70 0x66 command. Zone 0 (FAN1-FANn, CPU) is register
   0x10 and zone 1 (FANA-, peripheral) is 0x11. Duty only sticks in Full mode.
+  Some X9 firmware (3.19 on the hub's test board) refuses that write with
+  completion code 0x82 and offers only the preset fan modes; the driver then
+  reports duty as unsupported for that BMC.
 - The web server speaks plain HTTP or TLS 1.0 and serves a console preview
   image through /cgi/CapturePreview.cgi, which gives the agent a screenshot
   without the hub's capture hardware.
@@ -109,28 +112,47 @@ class SupermicroX9Driver(SupermicroDriver):
     default_cipher = 3
     fan_modes = {"standard": 0x00, "full": 0x01, "optimal": 0x02, "heavy_io": 0x04}
     ZONE_REGISTERS = {0: 0x10, 1: 0x11}
+    DUTY_REFUSED = ("this X9 BMC does not accept manual fan duty; use set_fan_mode instead "
+                    "(full runs the fans at 100%; heavy_io, standard and optimal are automatic)")
 
     def __init__(self, target, runner=None, ipmitool=None, http=None, web_base=None, redfish=None):
         super().__init__(target, runner=runner, ipmitool=ipmitool, http=http, redfish=redfish)
         self.web_base = web_base
         self.last_duty = {}
+        self.duty_refused = None  # the BMC's reply, once it has refused a duty write
 
     def capabilities(self):
         caps = super().capabilities()
         caps["screenshot"] = self.target.get("web") != "off"
+        if self.duty_refused:
+            caps["fan_duty"] = False
         return caps
+
+    def capability_notes(self):
+        """Why a capability this family normally has is off for this BMC."""
+        return {"fan_duty": self.DUTY_REFUSED} if self.duty_refused else {}
 
     def fan_duty(self, zone):
         # X9 firmware has no documented duty read-back; report what this hub last set.
         if zone not in self.fan_zones:
             raise IpmiError("fan zone must be 0 or 1", "invalid")
+        if self.duty_refused:
+            return {"zone": zone, "percent": None, "note": self.DUTY_REFUSED}
         return {"zone": zone, "percent": self.last_duty.get(zone),
                 "note": "X9 BMCs cannot report the duty; this is the last value this hub set, if any"}
 
     def set_fan_duty(self, zone, percent, force_low=False):
+        if self.duty_refused:
+            raise IpmiError(self.DUTY_REFUSED, "unsupported", self.duty_refused)
         self._check_duty(zone, percent, force_low)
         raw_duty = round(percent * 255 / 100)
-        self.ipmi.raw(0x30, 0x91, 0x5A, 0x03, self.ZONE_REGISTERS[zone], raw_duty)
+        try:
+            self.ipmi.raw(0x30, 0x91, 0x5A, 0x03, self.ZONE_REGISTERS[zone], raw_duty)
+        except IpmiError as error:
+            if not re.search(r"rsp=0x(82|c1|cc)\b", error.detail or ""):
+                raise
+            self.duty_refused = error.detail
+            raise IpmiError(self.DUTY_REFUSED, "unsupported", error.detail) from error
         self.last_duty[zone] = int(percent)
         return {"zone": zone, "percent": int(percent), "register": f"0x{self.ZONE_REGISTERS[zone]:02x}",
                 "raw_duty": raw_duty}
