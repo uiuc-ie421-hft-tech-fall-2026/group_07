@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 // -----------------------------------------------------------------------------
 // HELPER FUNCTIONS (Renamed to avoid conflicts)
@@ -177,6 +178,26 @@ static bool g_client_done = false;
 static std::string g_active_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
 static bool g_mock_drives = false;
+static constexpr uint64_t kMockDriveBytes = 16ULL * 1024 * 1024;
+static std::vector<unsigned char> g_mock_data;
+
+static bool serving_mock_drive() {
+  return g_mock_drives && g_active_drive == "MOCK:\\\\USB0";
+}
+
+static int mock_read(uint64_t off, void *buf, uint32_t len) {
+  if (off >= g_mock_data.size()) return 0;
+  const size_t count = std::min<size_t>(len, g_mock_data.size() - static_cast<size_t>(off));
+  std::memcpy(buf, g_mock_data.data() + off, count);
+  return static_cast<int>(count);
+}
+
+static int mock_write(uint64_t off, const void *buf, uint32_t len) {
+  if (off >= g_mock_data.size()) return 0;
+  const size_t count = std::min<size_t>(len, g_mock_data.size() - static_cast<size_t>(off));
+  std::memcpy(g_mock_data.data() + off, buf, count);
+  return static_cast<int>(count);
+}
 
 // Track all NBD client connections
 static struct mg_connection *g_nbd_clients[8] = {nullptr};
@@ -360,7 +381,10 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
     
     // If drive not already open, open it now
     if (!g_drive_is_open) {
-      if (!open_drive_exclusive(g_active_drive.c_str(), &g_drive_size)) {
+      if (serving_mock_drive()) {
+        if (g_mock_data.empty()) g_mock_data.resize(kMockDriveBytes);
+        g_drive_size = g_mock_data.size();
+      } else if (!open_drive_exclusive(g_active_drive.c_str(), &g_drive_size)) {
         printf("[ERROR] Failed to open drive: %s\n", g_active_drive.c_str());
         c->is_closing = 1;
         return;
@@ -415,13 +439,14 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         char *buf = (char *) std::malloc(len);
         if (buf) {
-          int r = read_sector(off, buf, len);
+          int r = serving_mock_drive() ? mock_read(off, buf, len) : read_sector(off, buf, len);
           if (r < (int) len) std::memset(buf + r, 0, len - (uint32_t) r);
           mg_send(c, buf, len);
           std::free(buf);
         }
       } else if (type == 1) {  // WRITE
-        write_sector(off, io->buf + sizeof(req), len);
+        if (serving_mock_drive()) mock_write(off, io->buf + sizeof(req), len);
+        else write_sector(off, io->buf + sizeof(req), len);
         mg_iobuf_del(io, 0, sizeof(req) + len);
         mg_send(c, &rep, sizeof(rep));
       } else {

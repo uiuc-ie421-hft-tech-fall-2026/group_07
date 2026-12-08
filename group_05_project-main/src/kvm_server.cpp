@@ -38,6 +38,7 @@
 // Global State
 static struct mg_connection *g_client_ws = nullptr;
 static std::string g_drive_cache;
+static std::string g_client_ip;
 
 static bool nbd_device_available() {
   struct stat st{};
@@ -96,30 +97,6 @@ static bool wait_for_nbd_ready(const char* dev, int timeout_ms) {
     
     MG_ERROR(("DEBUG: Timed out waiting for %s", dev));
     return false;
-}
-
-static std::string get_wsl_gateway_ip() {
-    char buf[128];
-    std::string result = "127.0.0.1";
-    
-    FILE* pipe = popen("ip route show | grep default | awk '{print $3}'", "r");
-    
-    if (!pipe) {
-        MG_ERROR(("DEBUG: Failed to run ip route command"));
-        return result;
-    }
-    
-    if (fgets(buf, sizeof(buf), pipe) != nullptr) {
-        result = buf;
-        while (!result.empty() && (result.back() == '\n' || result.back() == '\r' || result.back() == ' ')) {
-            result.pop_back();
-        }
-        MG_INFO(("DEBUG: Detected WSL Gateway IP: '%s'", result.c_str()));
-    } else {
-        MG_INFO(("DEBUG: Could not read IP from pipe, defaulting to 127.0.0.1"));
-    }
-    pclose(pipe);
-    return result;
 }
 
 static void* delayed_mount_func(void* arg) {
@@ -310,6 +287,18 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
   }
 
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr)) {
+    g_client_ip.clear();
+    const struct mg_str *client_ip = mg_http_get_header(hm, "X-KVM-Client-IP");
+    if (client_ip && client_ip->len < INET_ADDRSTRLEN) {
+      std::string candidate(client_ip->buf, client_ip->len);
+      struct in_addr parsed{};
+      if (inet_pton(AF_INET, candidate.c_str(), &parsed) == 1) g_client_ip = candidate;
+    }
+    if (g_client_ip.empty()) {
+      char peer[64];
+      mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
+      g_client_ip = peer;
+    }
     mg_ws_upgrade(c, hm, nullptr);
     g_client_ws = c;
     const char *msg = "{\"cmd\": \"list\"}";
@@ -394,20 +383,8 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
       MG_INFO(("WS: Drive cache updated. Len: %lu", g_drive_cache.length()));
       return true;
     } else if (mg_strcmp(type, mg_str("ready")) == 0) {
-      char ip[64];
-      mg_snprintf(ip, sizeof(ip), "%M", mg_print_ip, &c->rem);
-      std::string target = ip;
-      
+      std::string target = g_client_ip;
       MG_INFO(("WS: Client ready signal from IP: %s", target.c_str()));
-      
-      // WSL Check
-      if (target == "127.0.0.1") {
-          std::string gw = get_wsl_gateway_ip();
-          if (gw != "127.0.0.1") {
-              MG_INFO(("WSL: Re-routing localhost to gateway: %s", gw.c_str()));
-              target = gw;
-          }
-      }
       
       pthread_t tid;
       if (pthread_create(&tid, nullptr, nbd_thread_func, strdup(target.c_str())) != 0) {
@@ -425,6 +402,7 @@ void kvm_on_close(struct mg_connection *c) {
   if (c == g_client_ws) {
       MG_INFO(("WS: Client disconnected"));
       g_drive_cache.clear();
+      g_client_ip.clear();
       g_client_ws = nullptr;
   }
 }

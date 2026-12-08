@@ -166,6 +166,41 @@ void test_raw_file_io() {
   reset_nbd_state();
 }
 
+void test_mock_drive_has_backing_storage() {
+  reset_nbd_state();
+  g_mock_drives = true;
+  g_active_drive = "MOCK:\\\\USB0";
+  g_mock_data.clear();
+
+  FakeConnection fake;
+  nbd_handler(&fake.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(!fake.connection.is_closing);
+  CHECK(g_drive_size == kMockDriveBytes);
+  CHECK(fake.connection.send.len == 152);
+
+  const std::string payload = "fake-drive-data";
+  const auto request_handle = handle("mockdisk");
+  fake.clear_sent();
+  fake.push(make_request(1, 4096, payload, request_handle));
+  nbd_handler(&fake.connection, MG_EV_READ, nullptr);
+  check_reply(fake, 0, request_handle);
+  CHECK(g_mock_data.size() == kMockDriveBytes);
+  CHECK(std::memcmp(g_mock_data.data() + 4096, payload.data(), payload.size()) == 0);
+
+  fake.clear_sent();
+  fake.push(make_request(0, 4096, "", request_handle, payload.size()));
+  nbd_handler(&fake.connection, MG_EV_READ, nullptr);
+  check_reply(fake, 0, request_handle);
+  CHECK(fake.connection.send.len == sizeof(nbd_rep) + payload.size());
+  if (fake.connection.send.len == sizeof(nbd_rep) + payload.size())
+    CHECK(std::memcmp(fake.connection.send.buf + sizeof(nbd_rep), payload.data(), payload.size()) == 0);
+
+  nbd_handler(&fake.connection, MG_EV_CLOSE, nullptr);
+  g_mock_drives = false;
+  g_mock_data.clear();
+  reset_nbd_state();
+}
+
 void test_nbd_handshake_and_framed_io() {
   TemporaryImage image;
   reset_nbd_state();
@@ -323,6 +358,7 @@ void run_test(const char *name, void (*test)()) {
 
 int main() {
   run_test("temporary-file raw drive I/O", test_raw_file_io);
+  run_test("mock drive NBD backing storage", test_mock_drive_has_backing_storage);
   run_test("NBD handshake, fragmented framing, read/write, and disconnect", test_nbd_handshake_and_framed_io);
   run_test("invalid NBD requests and drive-open failure", test_invalid_and_unopenable_requests_close);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures

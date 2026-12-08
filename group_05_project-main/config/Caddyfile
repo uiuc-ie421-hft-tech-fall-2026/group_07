@@ -29,6 +29,7 @@ kvm.lab {
 		}
 		reverse_proxy 127.0.0.1:8000 {
 			header_up X-KVM-NBD-Authorized yes
+			header_up X-KVM-Client-IP {remote_host}
 		}
 	}
 
