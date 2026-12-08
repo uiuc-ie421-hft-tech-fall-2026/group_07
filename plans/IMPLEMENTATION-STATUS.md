@@ -50,8 +50,8 @@ Since merged into `main`: a separate `kvm-monitor` service that notifies people 
 
 ## Integration sequence
 
-0. Bring up the platform (P1–P5 in `SEMESTER-MVP.md`). The steps below were written for the single-Pi layout and say "the Pi"; on the new platform that is the hub.
-1. Deploy `codex/semester-platform` on the Pi and verify TLS, control, GPIO, DHCP isolation, BIOS/UEFI boot, and USB media on the target.
+0. Bring up the platform (P1–P5 in `SEMESTER-MVP.md`). The steps below were first written for the single-Pi layout; on the new platform the hub takes the Pi's place.
+1. Deploy `main` to the hub as a release (`scripts/deploy_to_hub.sh`; see "Updating the hub" in `docs/HUB-NETWORK.md`); on 2026-12-08 the hub ran 543dc7c plus local changes ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md)). Verify TLS, control, GPIO, and USB media on the target. As that file's netboot decision says, keep netboot disabled until a dedicated boot interface or isolated VLAN and target port are identified; then verify DHCP isolation and BIOS/UEFI boot.
 2. Build and deploy the pinned Alpine bundle; register its `meta.json` boot URL, boot the target, then verify an NFS marker after reboot. Record hardware evidence before marking M3/M4 complete.
 3. Finish the dashboard shell, capability-driven panels, and remaining boot/NFS status APIs against the authenticated backend.
 4. Probe BMC and other hardware capabilities, then implement only supported adapters. Agent and evaluation work follows trusted observations and direct operator controls.
