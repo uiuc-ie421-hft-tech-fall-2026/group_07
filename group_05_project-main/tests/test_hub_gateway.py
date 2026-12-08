@@ -688,6 +688,22 @@ class ClearApiKeyTest(GatewayCase):
     def saved(self):
         return hosted.parse_conf((self.temp / "agent.conf").read_text())
 
+    def test_which_values_clear_the_key(self):
+        config = self.service.agents.config
+        self.configure()
+        config.update({"API_KEY": ""})  # empty keeps the saved key
+        self.assertEqual(self.saved()["API_KEY"], self.KEY)
+        for value in ("0", "false", "no", "off", ""):
+            with self.subTest(keeps=value):
+                config.update({"CLEAR_API_KEY": value})
+                self.assertEqual(self.saved()["API_KEY"], self.KEY)
+        for name, value in (("CLEAR_API_KEY", "1"), ("CLEAR_API_KEY", "true"), ("CLEAR_API_KEY", " YES "),
+                            ("clear_api_key", "on")):
+            with self.subTest(clears=(name, value)):
+                self.configure()
+                config.update({name: value})
+                self.assertEqual(self.saved()["API_KEY"], "")
+
     def test_admins_clear_the_key_over_the_hub_api(self):
         self.configure()
         status, _ = self.json_request("PUT", "/hub/api/agent", {"CLEAR_API_KEY": "1"}, self.OPERATOR)
