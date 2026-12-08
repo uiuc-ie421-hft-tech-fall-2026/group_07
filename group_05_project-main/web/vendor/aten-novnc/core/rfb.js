@@ -136,6 +136,9 @@ export default class RFB extends EventTargetMixin {
         this._rfbMaxVersion = 3.8;
         this._rfbTightVNC = false;
         this._rfbAtenIKVM = false;
+        this._atenLastFrameAt = 0;
+        this._atenRefreshTimer = null;
+        this._atenKmsRequested = false;
         this._rfbVeNCryptState = 0;
         this._rfbXvpVer = 0;
 
@@ -633,6 +636,10 @@ export default class RFB extends EventTargetMixin {
 
     _disconnect() {
         Log.Debug(">> RFB.disconnect");
+        if (this._atenRefreshTimer !== null) {
+            clearInterval(this._atenRefreshTimer);
+            this._atenRefreshTimer = null;
+        }
         this._cursor.detach();
         this._canvas.removeEventListener("gesturestart", this._eventHandlers.handleGesture);
         this._canvas.removeEventListener("gesturemove", this._eventHandlers.handleGesture);
@@ -953,6 +960,20 @@ export default class RFB extends EventTargetMixin {
                 break;
 
             case 'connected':
+                if (this._rfbAtenIKVM) {
+                    this._atenLastFrameAt = Date.now();
+                    this._atenRefreshTimer = setInterval(() => {
+                        if (this._rfbConnectionState !== 'connected') { return; }
+                        const idle = Date.now() - this._atenLastFrameAt;
+                        if (idle > 30000) {
+                            this._fail('ATEN video stopped updating');
+                        } else if (idle > 6000 && this._FBU.rects === 0 &&
+                                   !this._flushing) {
+                            RFB.messages.fbUpdateRequest(this._sock, false, 0, 0,
+                                                         this._fbWidth, this._fbHeight);
+                        }
+                    }, 5000);
+                }
                 this.dispatchEvent(new CustomEvent("connect", { detail: {} }));
                 break;
 
@@ -2735,8 +2756,13 @@ export default class RFB extends EventTargetMixin {
                     this._sock.rQskipBytes(4);
                     return true;
                 case 53:  // Keyboard and mouse status
-                    if (this._sock.rQwait("ATEN KMS", 5, 1)) { return false; }
-                    this._sock.rQskipBytes(5);
+                    if (this._sock.rQwait("ATEN KMS", 2, 1)) { return false; }
+                    this._sock.rQskipBytes(2);
+                    if (!this._atenKmsRequested) {
+                        this._atenKmsRequested = true;
+                        RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
+                                                     this._fbWidth, this._fbHeight);
+                    }
                     return true;
                 case 55:  // Mouse Get Info
                     if (this._sock.rQwait("ATEN MGI", 3, 1)) { return false; }
@@ -2757,6 +2783,9 @@ export default class RFB extends EventTargetMixin {
         switch (msgType) {
             case 0:  // FramebufferUpdate
                 ret = this._framebufferUpdate();
+                if (ret && this._rfbAtenIKVM) {
+                    this._atenLastFrameAt = Date.now();
+                }
                 if (ret && !this._enabledContinuousUpdates) {
                     RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
                                                  this._fbWidth, this._fbHeight);

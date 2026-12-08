@@ -64,10 +64,10 @@ def padded(value):
 
 
 async def bridge(websocket, host, user, password):
-    # The ATEN BMC permits one console at a time. A newer browser connection
-    # waits for the current viewer to leave instead of stealing its session.
     token_user, token_password = await asyncio.to_thread(new_session, host, user, password)
     reader, writer = await asyncio.open_connection(host, 5900)
+    tasks = []
+    heartbeat = None
     try:
         await websocket.send(await reader.readexactly(12))
         version = await asyncio.wait_for(websocket.recv(), 10)
@@ -133,13 +133,20 @@ async def bridge(websocket, host, user, password):
         for task in done:
             task.result()
     finally:
+        for task in tasks:
+            task.cancel()
+        if heartbeat is not None:
+            heartbeat.cancel()
+        await asyncio.gather(*tasks, *([heartbeat] if heartbeat is not None else []),
+                             return_exceptions=True)
         writer.close()
         await writer.wait_closed()
 
 
 async def main():
     host, user, password = configuration()
-    lock = asyncio.Lock()
+    admission = asyncio.Lock()
+    active = None
 
     def process_request(connection, request):
         if request.path == "/bmc-video-ready":
@@ -152,12 +159,23 @@ async def main():
         return None
 
     async def handler(websocket):
-        async with lock:
-            try:
-                await bridge(websocket, host, user, password)
-            except Exception as error:
-                # Never log token values or raw frames.
-                print("iKVM connection ended:", type(error).__name__, flush=True)
+        nonlocal active
+        current = asyncio.current_task()
+        async with admission:
+            if active is not None:
+                active.cancel()
+                await asyncio.gather(active, return_exceptions=True)
+            active = current
+        try:
+            await bridge(websocket, host, user, password)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            # Never log token values or raw frames.
+            print("iKVM connection ended:", type(error).__name__, flush=True)
+        finally:
+            if active is current:
+                active = None
 
     async with serve(handler, "127.0.0.1", 8004, process_request=process_request,
                      subprotocols=["binary"], compression=None, max_size=1048576):

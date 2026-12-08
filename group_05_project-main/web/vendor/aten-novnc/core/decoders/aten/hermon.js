@@ -21,14 +21,10 @@ export default class AtenHermonDecoder {
             if (sock.rQwait("ATEN_HERMON header", 8)) { return false; }
             sock.rQshift32(); // mysteryFlag
             this._atenLen = sock.rQshift32();
-            if ((this._debugCount = (this._debugCount || 0) + 1) <= 12) {
-                console.info('ATEN rect', {x, y, width, height, length: this._atenLen});
-            }
-
             // Screen off detection: dimensions are -640, -480 as uint16
             if (width === 64896 && height === 65056) {
                 Log.Info("ATEN iKVM screen is probably off");
-                this._atenLen = 0;
+                this._atenLen = -1;
                 this._atenType = -1;
                 return true;
             }
