@@ -3,7 +3,9 @@ bridge itself between a fake browser and a fake X9 iKVM port on loopback."""
 
 import asyncio
 import contextlib
+import http.client
 import importlib.util
+import io
 import os
 from pathlib import Path
 import socket
@@ -686,6 +688,104 @@ class TeardownTest(BridgeCase):
         self.assertEqual(self.aio.expired, [30, 3])
         self.assertGreater(browser.flood, 0, "the browser ran out of input first")
         self.assertTrue(bmc.ready(0))
+
+
+class FakeConnection:
+    def respond(self, status, text):
+        return int(status), text
+
+
+class ReadinessTest(unittest.IsolatedAsyncioTestCase):
+    """/bmc-video-ready's answer around a stand-in for check_ready that finishes on release."""
+
+    async def asyncSetUp(self):
+        self.checks = 0
+        self.release = asyncio.Event()
+        self.result = True
+        patcher = patch.object(video, "check_ready", self.check_ready)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def check_ready(self, target):
+        self.checks += 1
+        await self.release.wait()
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+    async def test_a_slow_check_answers_still_checking_and_carries_on(self):
+        readiness = video.Readiness(TARGET)
+        loop = asyncio.get_running_loop()
+        with patch.object(video, "READY_BUDGET", 0.2):
+            started = loop.time()
+            self.assertIsNone(await readiness.answer())
+            self.assertGreater(loop.time() - started, 0.15)
+            # The next request waits for that same check.
+            later = asyncio.create_task(readiness.answer())
+            await asyncio.sleep(0.05)
+            self.release.set()
+            self.assertIs(await later, True)
+        self.assertEqual(self.checks, 1)
+
+    async def test_requests_at_once_share_one_check(self):
+        readiness = video.Readiness(TARGET)
+        answers = asyncio.gather(*(readiness.answer() for _ in range(3)))
+        await asyncio.sleep(0.05)
+        self.release.set()
+        self.assertEqual(await answers, [True, True, True])
+        self.assertEqual(self.checks, 1)
+
+    async def test_a_request_that_stops_waiting_leaves_the_check_running(self):
+        readiness = video.Readiness(TARGET)
+        request = asyncio.create_task(readiness.answer())
+        await asyncio.sleep(0.05)
+        request.cancel()
+        await asyncio.wait([request])
+        self.assertFalse(readiness.running.done())
+        self.release.set()
+        self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 1)
+
+    async def test_an_error_check_ready_lets_through_is_a_failure(self):
+        # check_ready catches OSError, ValueError, RuntimeError and timeouts only.
+        self.result = http.client.BadStatusLine("garbage from the BMC")
+        self.release.set()
+        readiness = video.Readiness(TARGET)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.assertIs(await readiness.answer(), False)
+        self.assertIn("BadStatusLine", log.getvalue())
+        self.assertNotIn("garbage", log.getvalue())
+        self.assertIsNone(readiness.running)
+
+    async def serve_main(self):
+        """main()'s process_request, from a stand-in for websockets' serve."""
+        served = asyncio.get_running_loop().create_future()
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, host, port, process_request=None, **options):
+            served.set_result(process_request)
+            yield None
+
+        with patch.object(video, "configuration", return_value=TARGET), \
+                patch.object(video, "serve", serve):
+            main = asyncio.create_task(video.main())
+            self.addCleanup(main.cancel)
+            process_request = await asyncio.wait_for(served, 5)
+        return lambda: process_request(FakeConnection(), types.SimpleNamespace(
+            path="/bmc-video-ready", headers={}))
+
+    async def test_endpoint_answers(self):
+        self.release.set()
+        for result, answer in ((True, (200, "BMC iKVM available")),
+                               (False, (503, "BMC iKVM unavailable"))):
+            with self.subTest(result=result):
+                self.result = result
+                ask = await self.serve_main()
+                self.assertEqual(await ask(), answer)
+        self.release.clear()
+        ask = await self.serve_main()
+        with patch.object(video, "READY_BUDGET", 0.1):
+            self.assertEqual(await ask(), (503, video.STILL_CHECKING))
 
 
 if __name__ == "__main__":

@@ -217,12 +217,50 @@ async def check_ready(target):
         return False
 
 
+# websockets drops a request that process_request holds past its 10 s open_timeout, with no
+# response at all, so /bmc-video-ready answers within this many seconds.
+READY_BUDGET = 9
+STILL_CHECKING = "Still checking the BMC iKVM"
+
+
+class Readiness:
+    """check_ready for /bmc-video-ready, answered within READY_BUDGET. One check runs at a time;
+    requests share it, and a request that stops waiting leaves it running for later ones."""
+
+    def __init__(self, target):
+        self.target = target
+        self.running = None
+
+    async def answer(self):
+        """True or False from check_ready, or None while it is still running."""
+        if self.running is None:
+            self.running = asyncio.create_task(self.run_check())
+        check = self.running
+        # Not wait_for: that would cancel the check when this request stops waiting.
+        await asyncio.wait([check], timeout=READY_BUDGET)
+        return check.result() if check.done() else None
+
+    async def run_check(self):
+        try:
+            return await check_ready(self.target)
+        except Exception as error:
+            # check_ready lets some errors through, such as http.client.BadStatusLine.
+            print("BMC iKVM readiness check failed:", type(error).__name__, flush=True)
+            return False
+        finally:
+            self.running = None
+
+
 async def main():
     target = configuration()
+    readiness = Readiness(target)
 
     async def process_request(connection, request):
         if request.path == "/bmc-video-ready":
-            if not await check_ready(target):
+            ready = await readiness.answer()
+            if ready is None:
+                return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, STILL_CHECKING)
+            if not ready:
                 return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "BMC iKVM unavailable")
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
         if request.path != "/bmc-vnc":
