@@ -11,11 +11,22 @@ accepted and the ATEN handshake verifies compatibility. With multiple targets,
 one explicitly configured `supermicro-x9` target is selected if unique. To
 choose another target, set `KVM_BMC_VIDEO_TARGET=x9-lab` in
 `/etc/kvm/bmc-video.conf` and restart the service. Other drivers and `web = off`
-are rejected. A `password_file` must be readable by the service; with
-`DynamicUser=yes`, put it in a systemd credential accessible under
-`$CREDENTIALS_DIRECTORY` or use the target's inline password in the protected
-INI file. An ordinary root-only file under `/etc/kvm` is not readable directly
-by this service.
+are rejected.
+
+The service runs with `DynamicUser=yes` and cannot open `/etc/kvm`, so the unit
+also loads `/etc/kvm/secrets` (root, 0700) as the systemd credential
+`bmc-secrets`: each file there arrives as
+`bmc-secrets_<its path inside, with / as _>`. A `password_file` is relative to
+`/etc/kvm`, as it is for kvm-hub, so keep password files in that folder;
+`password_file = secrets/x9-lab` works for both. A `password_file` that names a
+credential the unit loads, such as `secret` from a drop-in's
+`LoadCredential=secret:...`, is read from that credential. Any other
+`password_file` stops the service with an error naming `/etc/kvm/secrets`; an
+inline password in the protected INI file also works. The service reads these
+copies when it starts, so after changing the INI file or a password file run
+`sudo systemctl restart kvm-bmc-video`. `install.sh` and
+`scripts/activate_release.sh` create the folder; the unit does not start
+without it.
 
 For `web = auto`, the bridge tries the target's HTTP and HTTPS web interfaces.
 An explicit URL uses only that transport. HTTPS certificate validation follows
