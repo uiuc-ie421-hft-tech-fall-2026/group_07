@@ -757,6 +757,43 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("garbage", log.getvalue())
         self.assertIsNone(readiness.running)
 
+    async def test_an_answer_is_kept_30_s_after_success_and_10_s_after_failure(self):
+        self.release.set()
+        for result, kept in ((True, 30), (False, 10)):
+            with self.subTest(result=result):
+                self.result, self.checks, now = result, 0, [1000.0]
+                readiness = video.Readiness(TARGET, clock=lambda: now[0])
+                self.assertIs(await readiness.answer(), result)
+                now[0] += kept - 0.5
+                self.assertIs(await readiness.answer(), result)
+                self.assertEqual(self.checks, 1)
+                now[0] += 1
+                self.assertIs(await readiness.answer(), result)
+                self.assertEqual(self.checks, 2)
+
+    async def test_kept_from_when_the_check_finished(self):
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        request = asyncio.create_task(readiness.answer())
+        await asyncio.sleep(0.05)
+        now[0] = 20.0  # the check took 20 s
+        self.release.set()
+        self.assertIs(await request, True)
+        now[0] = 45.0
+        self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 1)
+
+    async def test_an_expired_success_is_not_given(self):
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        self.release.set()
+        self.assertIs(await readiness.answer(), True)
+        now[0] = 31.0
+        self.release.clear()
+        with patch.object(video, "READY_BUDGET", 0.1):
+            self.assertIsNone(await readiness.answer())
+        self.assertEqual(self.checks, 2)
+
     async def serve_main(self):
         """main()'s process_request, from a stand-in for websockets' serve."""
         served = asyncio.get_running_loop().create_future()

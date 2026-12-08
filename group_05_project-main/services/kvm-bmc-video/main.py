@@ -10,6 +10,7 @@ from pathlib import Path
 import ssl
 import struct
 import sys
+import time
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -221,18 +222,27 @@ async def check_ready(target):
 # response at all, so /bmc-video-ready answers within this many seconds.
 READY_BUDGET = 9
 STILL_CHECKING = "Still checking the BMC iKVM"
+# Seconds a finished check's answer is kept, so page loads do not each log in to the BMC web
+# interface (an X9 allows few web sessions) and connect to its iKVM port.
+READY_OK_TTL = 30
+READY_FAILED_TTL = 10
 
 
 class Readiness:
     """check_ready for /bmc-video-ready, answered within READY_BUDGET. One check runs at a time;
-    requests share it, and a request that stops waiting leaves it running for later ones."""
+    requests share it, and a request that stops waiting leaves it running for later ones. Its
+    answer is kept READY_OK_TTL s after a success and READY_FAILED_TTL s after a failure."""
 
-    def __init__(self, target):
+    def __init__(self, target, clock=time.monotonic):
         self.target = target
+        self.clock = clock
+        self.kept = None  # (ready, until) from the last finished check
         self.running = None
 
     async def answer(self):
         """True or False from check_ready, or None while it is still running."""
+        if self.kept is not None and self.clock() < self.kept[1]:
+            return self.kept[0]
         if self.running is None:
             self.running = asyncio.create_task(self.run_check())
         check = self.running
@@ -242,13 +252,15 @@ class Readiness:
 
     async def run_check(self):
         try:
-            return await check_ready(self.target)
+            ready = await check_ready(self.target)
         except Exception as error:
             # check_ready lets some errors through, such as http.client.BadStatusLine.
             print("BMC iKVM readiness check failed:", type(error).__name__, flush=True)
-            return False
+            ready = False
         finally:
             self.running = None
+        self.kept = (ready, self.clock() + (READY_OK_TTL if ready else READY_FAILED_TTL))
+        return ready
 
 
 async def main():
