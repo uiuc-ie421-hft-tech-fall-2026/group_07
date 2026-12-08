@@ -716,6 +716,14 @@ class ClearApiKeyTest(GatewayCase):
         self.assertEqual((self.saved()["API_KEY"], self.saved()["PROVIDER"]), ("", "anthropic"))
         self.assertNotIn(self.KEY, (self.temp / "agent.conf").read_text())
 
+    def test_a_key_saved_in_the_settings_moves_to_the_key_list(self):
+        config = self.service.agents.config
+        self.configure()
+        entry = config.migrate_keys()
+        self.assertEqual([key["secret"] for key in config.keys.for_provider("anthropic")], [self.KEY])
+        self.assertEqual((self.saved()["API_KEY"], self.saved()["KEY_ANTHROPIC"]), ("", entry["id"]))
+        self.assertNotIn(self.KEY, (self.temp / "agent.conf").read_text())
+
 
 class FleetTest(GatewayCase):
     OPERATOR = {"Cookie": "session=op"}
