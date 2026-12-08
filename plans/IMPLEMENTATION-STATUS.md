@@ -17,7 +17,7 @@ The alternate dashboard plan also calls for inventory, monitoring, clock diagnos
 
 ## Platform change (2026-11-16)
 
-The hardware is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator ([ARCHITECTURE.md](ARCHITECTURE.md)). The code above was written for one Raspberry Pi doing everything, so the "implemented" entries hold for that layout only. These parts assume it and need work before anything runs on the new platform:
+The hardware is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator ([ARCHITECTURE.md](ARCHITECTURE.md)). The code above was written for one Raspberry Pi doing everything, so the "implemented" entries hold for that layout only. These parts assume it and need work for the new platform:
 
 | Code | Assumption | Needed |
 |---|---|---|
@@ -28,7 +28,7 @@ The hardware is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node 
 | `install.sh`, service units | One Raspberry Pi | Separate hub and capture-node installs |
 | `/api/agent/observation`, `/api/video/health` | Local frame heartbeat file | Unchanged if the hub derives the file from the incoming stream |
 
-Auth, audit, the netboot catalog, the BMC sidecar and proxy, inventory, memory findings, the agent rules and the console do not depend on which board hosts them. None of the new platform has been brought up.
+Auth, audit, the netboot catalog, the BMC sidecar and proxy, inventory, memory findings, the agent rules and the console do not depend on which board hosts them. On the hub, Caddy, kvm-web, kvm-hub, the stream service and the BMC bridge run, but the capture and netboot paths are absent; capture is blocked by the capture node and its link, and the Pico input and front-panel wiring are unverified ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md), P1–P4).
 
 ## Work since 2026-11-16 (branch `claude/hub-gateway`)
 
