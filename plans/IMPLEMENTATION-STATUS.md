@@ -1,6 +1,6 @@
 # Implementation status and integration order
 
-Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and all remote branch tips. This is a code and documentation inventory, not a claim of hardware acceptance. `main` remains the original prototype; feature branches have not been merged into it.
+Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and all remote branch tips. This is a code and documentation inventory, not a claim of hardware acceptance. `main` was then the original prototype; it now contains this work through the Pi integration branch (e6f04be).
 
 | MVP | Code status | Remaining evidence or work |
 |---|---|---|
