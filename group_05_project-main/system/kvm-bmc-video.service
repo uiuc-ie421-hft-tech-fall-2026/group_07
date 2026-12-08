@@ -9,6 +9,10 @@ Type=simple
 DynamicUser=yes
 EnvironmentFile=-/etc/kvm/bmc-video.conf
 LoadCredential=bmc-config:/etc/kvm/bmc-targets.ini
+# Password files: this dynamic user cannot open /etc/kvm. Each file in the folder arrives
+# as credential bmc-secrets_<its path there, with / as _>. Without the folder the unit
+# fails to start; install.sh and scripts/activate_release.sh make it.
+LoadCredential=bmc-secrets:/etc/kvm/secrets
 ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-bmc-video/main.py
 Restart=on-failure
 RestartSec=5
