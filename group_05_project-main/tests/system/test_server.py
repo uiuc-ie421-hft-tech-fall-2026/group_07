@@ -206,7 +206,9 @@ class ServerTests(unittest.TestCase):
     def test_websocket_upgrades_require_the_same_session(self):
         cookie = self.login()
         for path in ("/control", "/ws/client"):
-            for session, expected in ((None, 401), (cookie, 101)):
+            for session, proxy_header, expected in ((None, "", 401), (cookie, "", 101),
+                                                    (None, "X-KVM-NBD-Authorized: yes\r\n",
+                                                     101 if path == "/ws/client" else 401)):
                 with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
                     cookie_header = f"Cookie: {session}\r\n" if session else ""
                     sock.sendall((
@@ -214,7 +216,7 @@ class ServerTests(unittest.TestCase):
                         "Connection: Upgrade\r\nUpgrade: websocket\r\n"
                         "Sec-WebSocket-Version: 13\r\n"
                         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-                        f"{cookie_header}\r\n"
+                        f"{cookie_header}{proxy_header}\r\n"
                     ).encode())
                     response = b""
                     while b"\r\n\r\n" not in response:

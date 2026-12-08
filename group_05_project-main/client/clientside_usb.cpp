@@ -7,6 +7,7 @@
 #include "vendor/mongoose.h" 
 #include "vendor/cJSON.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -172,6 +173,7 @@ static std::string g_hub_token;
 static std::string g_hub_ca;
 static std::string g_tls_name;
 static bool g_use_tls = false;
+static bool g_client_done = false;
 static std::string g_active_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
 static bool g_mock_drives = false;
@@ -462,6 +464,11 @@ static struct mg_str unquote(struct mg_str s) {
 }
 
 static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
+  if (ev == MG_EV_ERROR) {
+    std::fprintf(stderr, "Hub connection failed: %s\n", ev_data ? static_cast<const char *>(ev_data) : "unknown error");
+    g_client_done = true;
+  }
+  if (ev == MG_EV_CLOSE) g_client_done = true;
   if (ev == MG_EV_CONNECT && g_use_tls) {
     struct mg_tls_opts opts{};
     opts.ca = mg_str_n(g_hub_ca.data(), g_hub_ca.size());
@@ -578,13 +585,20 @@ int main(int argc, char **argv) {
   struct mg_mgr mgr;
   mg_mgr_init(&mgr);
 
-  mg_ws_connect(&mgr, g_server_url.c_str(), ws_handler, NULL,
-                g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
+  struct mg_connection *connection = mg_ws_connect(&mgr, g_server_url.c_str(), ws_handler, NULL,
+      g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
+  std::fill(g_hub_token.begin(), g_hub_token.end(), '\0');
+  g_hub_token.clear();
+  if (!connection) {
+    std::fprintf(stderr, "Cannot open a hub connection.\n");
+    mg_mgr_free(&mgr);
+    return 1;
+  }
   
   printf("Client running. Connecting to %s...\n", g_server_url.c_str());
 
-  for (;;) mg_mgr_poll(&mgr, 1000);
+  while (!g_client_done) mg_mgr_poll(&mgr, 1000);
 
   mg_mgr_free(&mgr);
-  return 0;
+  return 1;
 }

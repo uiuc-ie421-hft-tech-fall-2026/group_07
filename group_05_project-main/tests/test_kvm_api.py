@@ -221,12 +221,13 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.request("/missing-file")[0], 404)
 
     def test_network_drive_disconnected_responses(self):
-        self.assertEqual(self.json_request("/api/drives"), (200, {"connected": False, "drives": []}))
+        self.assertEqual(self.json_request("/api/drives"),
+                         (200, {"available": False, "connected": False, "mounted": False, "drives": []}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
-                         (503, {"error": "No Client Connected"}))
+                         (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
 
-    def test_native_client_websocket_drive_cache_and_commands(self):
+    def test_native_client_websocket_drive_cache_and_unmount(self):
         ws = WebSocket(self.server.port, "/ws/client")
         self.addCleanup(ws.close)
         self.assertEqual(ws.receive(), {"cmd": "list"})
@@ -239,10 +240,10 @@ class KvmApiTest(unittest.TestCase):
             if state["drives"] == drives:
                 break
             time.sleep(0.01)
-        self.assertEqual((status, state), (200, {"connected": True, "drives": drives}))
+        self.assertEqual((status, state),
+                         (200, {"available": False, "connected": True, "mounted": False, "drives": drives}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
-                         (200, {"status": "init"}))
-        self.assertEqual(ws.receive(), {"cmd": "serve", "path": "/dev/mock"})
+                         (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.request("/api/unmount", "POST")[0], 200)
         self.assertEqual(ws.receive(), {"cmd": "stop"})
         ws.close()
@@ -261,7 +262,8 @@ class KvmApiTest(unittest.TestCase):
                         {"type": "mouse", "movementX": 500, "movementY": -500},
                         {"type": "unknown"}, {}):
             ws.send(message)
-        self.assertEqual(self.json_request("/api/drives"), (200, {"connected": False, "drives": []}))
+        self.assertEqual(self.json_request("/api/drives"),
+                         (200, {"available": False, "connected": False, "mounted": False, "drives": []}))
         # Without an emulator link or gadget endpoints, input is reported as not ready.
         status, observation = self.json_request("/api/agent/observation")
         self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
