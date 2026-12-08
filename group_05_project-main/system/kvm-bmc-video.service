@@ -7,6 +7,7 @@ ConditionPathExists=/etc/kvm/bmc-targets.ini
 [Service]
 Type=simple
 DynamicUser=yes
+EnvironmentFile=-/etc/kvm/bmc-video.conf
 LoadCredential=bmc-config:/etc/kvm/bmc-targets.ini
 ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-bmc-video/main.py
 Restart=on-failure

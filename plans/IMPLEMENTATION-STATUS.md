@@ -32,7 +32,7 @@ Auth, audit, the netboot catalog, the BMC sidecar and proxy, inventory, memory f
 
 ## Work since 2026-11-16 (branch `claude/hub-gateway`)
 
-Updated 2026-11-30 from the commits on `claude/hub-gateway`. Everything here passes CI with fakes and stubs; none of it has run on the Orange Pi hub, the capture node, a Pico or a real BMC.
+The table below records the 2026-11-30 branch inventory. Since then, the Orange Pi 4 Pro hub and a Supermicro X9 BMC have been exercised live. The hub serves authenticated HTTPS, the X9 reports power, sensors and SEL data, and the ATEN browser bridge has shown the Debian login screen and accepted keyboard and mouse input. Two authenticated bridge sessions completed concurrent handshakes on 2026-12-08. These observations do not verify the separate capture node, Pico, GPIO wiring, netboot, or long-term video reliability.
 
 | Area | What exists now | Still unverified or missing |
 |---|---|---|
@@ -40,7 +40,7 @@ Updated 2026-11-30 from the commits on `claude/hub-gateway`. Everything here pas
 | Security fixes | Upload names checked before mount/delete (a shell injection), JSON escaping, sign-in lockout and audit, key release when the last control socket closes | Deployment acceptance (M1) |
 | Responsiveness | Power pulses, CMOS settle, media mount and Argon2 run off the event loop; one hardware action at a time (409 busy); audit reads from the end and rotates | None beyond hardware checks |
 | M5 console | Management Hub layout with Overview, Needs attention list, BMC/IP-KVM control path, lighter polling | Check in a browser against the hub with live video |
-| M6 / D1 BMC | Redfish power actions behind `POWER_ACTIONS=1`, one-hour sensor trends; `services/kvm-mcp` IPMI MCP server with per-server detection and drivers for Supermicro X9, X10+, Dell iDRAC 7/8, generic IPMI and Redfish-only BMCs; IPMI reads and unreached power commands fall back to Redfish; `get_pcie_devices` reports PCIe devices, link state, card sensors and logged bus errors | No real BMC probed; X9 fan duty, console preview and SOL untested on hardware; Dell fan commands and Redfish PCIe properties checked only against fakes and vendor documentation |
+| M6 / D1 BMC | Redfish power actions behind `POWER_ACTIONS=1`, one-hour sensor trends; `services/kvm-mcp` IPMI MCP server with per-server detection and drivers for Supermicro X9, X10+, Dell iDRAC 7/8, generic IPMI and Redfish-only BMCs; IPMI reads and unreached power commands fall back to Redfish; `get_pcie_devices` reports PCIe devices, link state, card sensors and logged bus errors | X9 power state, sensors, SEL, browser console image and input have been observed on hardware. X9 fan duty, SOL, and power mutation remain unverified; Dell fan commands and Redfish PCIe properties have only fake and documentation checks. |
 | M7 / D3 agent | Hosted hub agent (Claude or an OpenAI-compatible endpoint) with an access cap, console approvals for changes, and an optional read-only health check | Image interpretation, a non-destructive playbook, takeover |
 | Hub gateway | `/mcp` for agents on other PCs with hub-issued tokens, `/ca.crt`, Hub page with per-OS setup, one- or two-port networking (`docs/HUB-NETWORK.md`) | Bring-up on the hub (P1, P5) |
 | Fleet view | Servers page: every BMC target polled read-only, worst first, with an agent-written summary | Real targets |

@@ -122,8 +122,12 @@ class AgentConfig:
 
     def update(self, changes):
         values = self.load()
+        clear_api_key = False
         for key, value in changes.items():
             key = key.upper()
+            if key == "CLEAR_API_KEY":
+                clear_api_key = str(value).strip().lower() in ("1", "true", "yes", "on")
+                continue
             if key not in DEFAULTS:
                 raise AgentError(f"unknown setting {key}")
             value = str(value).strip()
@@ -132,7 +136,7 @@ class AgentConfig:
             if key == "API_KEY" and value == "":
                 continue  # empty means "keep the saved key"; CLEAR_API_KEY removes it
             values[key] = value
-        if changes.get("CLEAR_API_KEY") or changes.get("clear_api_key"):
+        if clear_api_key:
             values["API_KEY"] = ""
         self.validate(values)
         self.path.parent.mkdir(parents=True, exist_ok=True)

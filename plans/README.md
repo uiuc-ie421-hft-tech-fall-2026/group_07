@@ -10,6 +10,7 @@ Implementation guides for the **server management hub**, extending `group_05_pro
 | **[ARCHITECTURE.md](ARCHITECTURE.md)** | Hub and peripheral topology, control paths; Caddy + kvm-web auth/proxy (locked) |
 | **[SEMESTER-MVP.md](SEMESTER-MVP.md)** | What must ship vs stretch/research |
 | [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) | Current branch inventory, missing MVP features, and integration order |
+| [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md) | Live Orange Pi checks and Feature 1–13 acceptance gaps |
 | **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Hub, capture node and Pico ports; port math; open hardware decisions |
 | [ADVERSARIAL-AUDIT.md](ADVERSARIAL-AUDIT.md) | Review findings + remediation status |
 | [ALTERNATE-PARALLEL-DASHBOARD-PLAN.md](ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) | Alternate dashboard scope, dependency order, and parallel delivery waves |

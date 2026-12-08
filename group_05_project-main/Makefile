@@ -131,6 +131,9 @@ test-bmc-sidecar:
 test-bmc-mcp:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks
 
+test-bmc-video:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
+
 test-hub-gateway:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway
 
@@ -181,7 +184,7 @@ test-frontend:
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
 
-test: test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-mcp test-hub-gateway test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
+test: test-upload test-integration test-system test-kvm-api test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-mcp test-bmc-video test-hub-gateway test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

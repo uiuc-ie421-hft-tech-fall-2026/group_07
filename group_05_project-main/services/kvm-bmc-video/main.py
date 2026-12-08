@@ -4,10 +4,12 @@ The browser gets no BMC credential. The hub session gate protects /bmc-vnc.
 ATEN's short ClientInit deadline requires injecting it with credentials.
 """
 import asyncio
-import configparser
 from http import HTTPStatus
 import os
+from pathlib import Path
+import ssl
 import struct
+import sys
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -16,26 +18,53 @@ import xml.etree.ElementTree as ET
 
 from websockets.asyncio.server import serve
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kvm-mcp"))
+import targets  # noqa: E402
+
 
 def configuration():
     path = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/kvm"),
                         "bmc-config" if "CREDENTIALS_DIRECTORY" in os.environ else "bmc-targets.ini")
-    parser = configparser.ConfigParser()
-    if not parser.read(path):
-        raise RuntimeError("BMC target configuration missing")
-    targets = [parser[name] for name in parser.sections()
-               if name != "hub" and parser[name].get("driver") == "supermicro-x9"]
-    if len(targets) != 1:
-        raise RuntimeError("Expected exactly one Supermicro X9 target")
-    target = targets[0]
-    return target["host"], target["user"], target["password"]
+    configured = targets.load_ini(path)["targets"]
+    selected = os.environ.get("KVM_BMC_VIDEO_TARGET")
+    if selected:
+        if selected not in configured:
+            raise RuntimeError("Configured BMC video target not found")
+        target = configured[selected]
+    else:
+        candidates = [target for target in configured.values()
+                      if target["driver"] == "supermicro-x9"]
+        if not candidates and len(configured) == 1:
+            candidates = list(configured.values())
+        if len(candidates) != 1:
+            raise RuntimeError("Select one BMC video target with KVM_BMC_VIDEO_TARGET")
+        target = candidates[0]
+    if target["driver"] not in ("supermicro-x9", "auto") or target["web"] == "off":
+        raise RuntimeError("BMC video target must support the ATEN web console")
+    return target
 
 
-def new_session(host, user, password):
+def new_session(target):
     """Get a fresh short-lived iKVM token from the BMC, never log it."""
-    base = "http://" + host
+    host, user, password = target["host"], target["user"], target["password"]
+    configured_web = target["web"]
+    bases = [configured_web] if configured_web != "auto" else ["http://" + host, "https://" + host]
+    last_error = None
+    for base in bases:
+        try:
+            return _new_session_at(base, host, user, password, target["verify_tls"])
+        except (OSError, urllib.error.URLError, ValueError, ET.ParseError) as error:
+            last_error = error
+    raise RuntimeError("BMC web session unavailable") from last_error
+
+
+def _new_session_at(base, host, user, password, verify_tls):
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    handlers = [urllib.request.HTTPCookieProcessor(jar)]
+    if base.startswith("https://"):
+        context = ssl.create_default_context() if verify_tls else ssl._create_unverified_context()
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(*handlers)
     data = urllib.parse.urlencode({"name": user, "pwd": password}).encode()
     opener.open(base + "/cgi/login.cgi", data, timeout=8).read()
     opener.open(base + "/cgi/url_redirect.cgi?url_name=man_ikvm", timeout=8).read()
@@ -63,18 +92,19 @@ def padded(value):
     return value.encode("ascii").ljust(24, b"\0")
 
 
-async def bridge(websocket, host, user, password):
-    token_user, token_password = await asyncio.to_thread(new_session, host, user, password)
-    reader, writer = await asyncio.open_connection(host, 5900)
+async def bridge(websocket, target):
+    host = target["host"]
+    token_user, token_password = await asyncio.wait_for(asyncio.to_thread(new_session, target), 30)
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 5900), 8)
     tasks = []
     heartbeat = None
     try:
-        await websocket.send(await reader.readexactly(12))
+        await websocket.send(await asyncio.wait_for(reader.readexactly(12), 10))
         version = await asyncio.wait_for(websocket.recv(), 10)
         writer.write(version)
-        await writer.drain()
-        count = (await reader.readexactly(1))[0]
-        types = await reader.readexactly(count)
+        await asyncio.wait_for(writer.drain(), 10)
+        count = (await asyncio.wait_for(reader.readexactly(1), 10))[0]
+        types = await asyncio.wait_for(reader.readexactly(count), 10)
         if 16 not in types:
             raise RuntimeError("BMC did not offer ATEN security")
         await websocket.send(bytes([count]) + types)
@@ -82,16 +112,16 @@ async def bridge(websocket, host, user, password):
         if choice != b"\x10":
             raise RuntimeError("Browser did not choose ATEN security")
         writer.write(choice)
-        await writer.drain()
-        await websocket.send(await reader.readexactly(24))
+        await asyncio.wait_for(writer.drain(), 10)
+        await websocket.send(await asyncio.wait_for(reader.readexactly(24), 10))
         # noVNC sends 48 placeholder bytes. Replace them before crossing to
         # the BMC so session credentials never leave the Pi.
         placeholder = await asyncio.wait_for(websocket.recv(), 10)
         if len(placeholder) != 48:
             raise RuntimeError("Malformed iKVM handshake")
         writer.write(padded(token_user) + padded(token_password) + b"\x01")
-        await writer.drain()
-        result = await reader.readexactly(4)
+        await asyncio.wait_for(writer.drain(), 10)
+        result = await asyncio.wait_for(reader.readexactly(4), 10)
         if struct.unpack(">I", result)[0] != 0:
             raise RuntimeError("BMC rejected iKVM session")
         await websocket.send(result + await asyncio.wait_for(reader.read(4096), 5))
@@ -99,7 +129,7 @@ async def bridge(websocket, host, user, password):
         # even while framebuffer updates keep arriving. Use absolute mouse mode
         # because noVNC sends absolute coordinates.
         writer.write(b"\x36\x00\x01")
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), 10)
 
         async def client_to_bmc():
             first = True
@@ -114,7 +144,7 @@ async def bridge(websocket, host, user, password):
                     await writer.drain()
 
         async def bmc_to_client():
-            while frame := await reader.read(65536):
+            while frame := await asyncio.wait_for(reader.read(65536), 30):
                 await websocket.send(frame)
 
         async def keep_alive():
@@ -140,14 +170,30 @@ async def bridge(websocket, host, user, password):
         await asyncio.gather(*tasks, *([heartbeat] if heartbeat is not None else []),
                              return_exceptions=True)
         writer.close()
-        await writer.wait_closed()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), 3)
+        except asyncio.TimeoutError:
+            pass
+
+
+async def check_ready(target):
+    try:
+        await asyncio.wait_for(asyncio.to_thread(new_session, target), 30)
+        _, writer = await asyncio.wait_for(asyncio.open_connection(target["host"], 5900), 8)
+        writer.close()
+        await asyncio.wait_for(writer.wait_closed(), 3)
+        return True
+    except (OSError, ValueError, RuntimeError, asyncio.TimeoutError):
+        return False
 
 
 async def main():
-    host, user, password = configuration()
+    target = configuration()
 
-    def process_request(connection, request):
+    async def process_request(connection, request):
         if request.path == "/bmc-video-ready":
+            if not await check_ready(target):
+                return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "BMC iKVM unavailable")
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
         if request.path != "/bmc-vnc":
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
@@ -159,7 +205,7 @@ async def main():
     async def handler(websocket):
         # Each viewer owns its BMC session; a new tab must not cancel the others.
         try:
-            await bridge(websocket, host, user, password)
+            await bridge(websocket, target)
         except asyncio.CancelledError:
             raise
         except Exception as error:

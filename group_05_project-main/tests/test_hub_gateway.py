@@ -401,6 +401,13 @@ class HubApiTest(GatewayCase):
 
 
 class HostedAgentTest(GatewayCase):
+    def test_clear_api_key_setting(self):
+        config = self.service.agents.config
+        config.update({"API_KEY": "saved-key"})
+        self.assertEqual(config.update({"CLEAR_API_KEY": False})["API_KEY"], "saved-key")
+        self.assertEqual(config.update({"clear_api_key": True})["API_KEY"], "")
+        self.assertFalse(config.public()["API_KEY_SET"])
+
     def configure(self, **values):
         self.service.agents.config.update({"PROVIDER": "anthropic", "API_KEY": "sk-ant-test", **values})
 
