@@ -30,7 +30,7 @@ The hardware is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node 
 
 Auth, audit, the netboot catalog, the BMC sidecar and proxy, inventory, memory findings, the agent rules and the console do not depend on which board hosts them. On the hub, Caddy, kvm-web, kvm-hub, the stream service and the BMC bridge run, but the capture and netboot paths are absent; capture is blocked by the capture node and its link, and the Pico input and front-panel wiring are unverified ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md), P1–P4).
 
-## Work since 2026-11-16 (branch `claude/hub-gateway`)
+## Work since 2026-11-16 (branch `claude/hub-gateway`, now on `main`)
 
 The table below records the 2026-11-30 branch inventory. Since then, the Orange Pi 4 Pro hub and a Supermicro X9 BMC have been exercised live. The hub serves authenticated HTTPS, the X9 reports power, sensors and SEL data, and the ATEN browser bridge has shown the Debian login screen and accepted keyboard and mouse input. Two authenticated bridge sessions completed concurrent handshakes on 2026-12-08. These observations do not verify the separate capture node, Pico, GPIO wiring, netboot, or long-term video reliability.
 
