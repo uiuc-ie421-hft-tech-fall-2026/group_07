@@ -411,6 +411,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not need("admin"):
                     return
                 return self.send_json(200, service.agents.test())
+            if path == "agent/models" and method == "POST":
+                # Lists the provider's models for the key typed on the Hub page, before it is saved.
+                if not need("admin"):
+                    return
+                return self.send_json(200, service.agents.models(self.read_json()))
             if path == "agent/watch" and method == "POST":
                 if not need("operator"):
                     return

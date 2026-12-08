@@ -5,7 +5,7 @@
     <title>Hub · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
-    <script src="hub.js?v=vlan1" defer></script>
+    <script src="hub.js?v=models1" defer></script>
     <style>
       body.hub-page { overflow: auto; height: auto; min-height: 100vh; }
       .hub-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-5); }
@@ -123,23 +123,33 @@
       <!-- Hosted agent -->
       <section class="hub-section" aria-labelledby="agent-title">
         <h2 id="agent-title">Hub agent</h2>
-        <p class="hub-lede">The hub can run its own agent that uses the same tools, so it keeps working when no PC is connected. Use Claude with your own API key, or a model you host yourself on this network (Ollama, llama.cpp, vLLM, LM Studio).</p>
+        <p class="hub-lede">The hub can run its own agent that uses the same tools, so it keeps working when no PC is connected. Use Claude or OpenAI with your own API key, or any OpenAI-compatible API by its address: a model you host on this network (Ollama, llama.cpp, vLLM, LM Studio) or another provider. Health checks can use a smaller, cheaper model than chat.</p>
         <form id="agent-form" class="hub-grid">
           <label class="hub-field">Model provider
             <select id="agent-provider">
               <option value="off">Off</option>
-              <option value="anthropic">Claude (your Anthropic API key)</option>
-              <option value="openai">Local endpoint (OpenAI-compatible)</option>
+              <option value="anthropic">Claude (Anthropic API key)</option>
+              <option value="openai">OpenAI (OpenAI API key)</option>
+              <option value="local">Other OpenAI-compatible API (address + key)</option>
             </select>
           </label>
-          <label class="hub-field" id="agent-base-field">Endpoint address
-            <input id="agent-base" placeholder="192.168.1.50:11434" />
-          </label>
-          <label class="hub-field">Model
-            <input id="agent-model" placeholder="claude-opus-5-5" />
+          <label class="hub-field" id="agent-base-field">API address
+            <input id="agent-base" placeholder="192.168.1.50:11434 or https://host/v1" />
           </label>
           <label class="hub-field" id="agent-key-field">API key
             <input id="agent-key" type="password" autocomplete="off" placeholder="" />
+          </label>
+          <div class="hub-field" id="agent-models-row">
+            <span>Models <button class="btn" type="button" id="agent-load-models">Load models</button></span>
+            <span id="agent-models-note" class="hub-note"></span>
+          </div>
+          <label class="hub-field" id="agent-model-field">Chat and Servers summary model
+            <select id="agent-model-select"></select>
+            <input id="agent-model" placeholder="model name" hidden />
+          </label>
+          <label class="hub-field" id="agent-watch-model-field">Health check model
+            <select id="agent-watch-model-select"></select>
+            <input id="agent-watch-model" placeholder="model name" hidden />
           </label>
           <label class="hub-field">Agent access
             <select id="agent-access">

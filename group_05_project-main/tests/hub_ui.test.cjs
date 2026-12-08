@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { snippetFor, describeEvent, providerHints } = require("../web/hub.js");
+const { snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL } = require("../web/hub.js");
 
 test("setup snippets get the new token filled in", () => {
   const snippets = { linux: "claude mcp add hub https://h/mcp --header \"Authorization: Bearer <TOKEN>\"" };
@@ -21,7 +21,19 @@ test("agent events render as chat lines", () => {
 
 test("provider choice shows the right fields", () => {
   assert.deepEqual([providerHints("anthropic").base, providerHints("anthropic").key], [false, true]);
-  assert.equal(providerHints("openai").base, true);
-  assert.equal(providerHints("openai").effort, false);
+  assert.deepEqual([providerHints("openai").base, providerHints("openai").key], [false, true]);
+  assert.match(providerHints("openai").autoChat, /Sol/);
+  assert.match(providerHints("openai").autoWatch, /Luna/);
+  assert.equal(providerHints("local").base, true);
+  assert.equal(providerHints("local").effort, false);
   assert.equal(providerHints("off").key, false);
+  assert.equal(providerHints("off").models, false);
+});
+
+test("model lists offer automatic, the listed models, a saved one, and a typed name", () => {
+  const options = modelOptions(["gpt-6-sol", "gpt-6-luna"], "my-custom-model", "the listed Sol model");
+  assert.deepEqual(options.map((o) => o.value), ["", "my-custom-model", "gpt-6-sol", "gpt-6-luna", OTHER_MODEL]);
+  assert.equal(options[0].label, "Automatic (the listed Sol model)");
+  assert.deepEqual(modelOptions([], "", "").map((o) => o.value), ["", OTHER_MODEL]);
+  assert.equal(modelOptions(["a"], "a", "").filter((o) => o.value === "a").length, 1);
 });

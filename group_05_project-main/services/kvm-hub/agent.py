@@ -33,11 +33,17 @@ from ipmi import IpmiError
 
 AGENT_CONF = "/etc/kvm/agent.conf"
 STATE_DIR = "/var/lib/kvm/agent"
-PROVIDERS = ("off", "anthropic", "openai")
+# openai = OpenAI's own API with your key; local = any OpenAI-compatible server on this network.
+PROVIDERS = ("off", "anthropic", "openai", "local")
+OPENAI_URL = "https://api.openai.com/v1"
 ACCESS_LEVELS = ("read", "control", "full")
 CONFIRM_POLICIES = ("control", "destructive", "never")
 EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
-DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": ""}
+DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "", "local": ""}
+# With no model picked for a role, take the provider's listed model whose id contains this word:
+# on OpenAI, Luna runs the unattended health checks and Sol the chat and the Servers page summary.
+MODEL_HINTS = {"openai": {"chat": "sol", "watch": "luna"}}
+ROLES = ("chat", "watch")
 # Models that take the server-side refusal fallback ("default" routes by refusal category).
 FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -47,7 +53,7 @@ WATCH_PROMPT = (
     "If anything needs a person - a critical or failed sensor, a failed fan, a server off that should be on, "
     "new critical BMC events, an unreachable BMC - reply with a first line starting ALERT: that says what is "
     "wrong and on which server, then what you would do next.")
-DEFAULTS = {"PROVIDER": "off", "MODEL": "", "API_KEY": "", "BASE_URL": "", "ACCESS": "read",
+DEFAULTS = {"PROVIDER": "off", "MODEL": "", "WATCH_MODEL": "", "API_KEY": "", "BASE_URL": "", "ACCESS": "read",
             "CONFIRM": "control", "EFFORT": "medium", "MAX_STEPS": "16", "WATCH_INTERVAL_MIN": "0",
             "WATCH_PROMPT": "", "SUMMARY_AUTO": "1"}
 
@@ -99,6 +105,25 @@ def normalize_base_url(url):
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path.rstrip("/"), "", ""))
 
 
+def suggest_model(models, provider, role):
+    """The model a role uses when none is picked: the listed id containing the role's hint word.
+
+    Several matches (an alias and dated snapshots) -> the shortest id, which is the alias."""
+    hint = MODEL_HINTS.get(provider, {}).get(role)
+    if not hint:
+        return ""
+    matches = [model for model in models if model and hint in model.lower()]
+    return min(matches, key=lambda model: (len(model), model)) if matches else ""
+
+
+def role_values(values, role):
+    """`values` as the provider for `role` should see them: MODEL is that role's model."""
+    if role != "watch":
+        return dict(values, ROLE="chat")
+    model = values.get("WATCH_MODEL") or ("" if values.get("PROVIDER") in MODEL_HINTS else values.get("MODEL", ""))
+    return dict(values, MODEL=model, ROLE="watch")
+
+
 class AgentConfig:
     def __init__(self, path=None):
         self.path = Path(path or os.environ.get("KVM_AGENT_CONF") or AGENT_CONF)
@@ -106,9 +131,14 @@ class AgentConfig:
     def load(self):
         values = dict(DEFAULTS)
         try:
-            values.update(parse_conf(self.path.read_text()))
+            saved = parse_conf(self.path.read_text())
         except OSError:
-            pass
+            saved = {}
+        values.update(saved)
+        # Files written before OpenAI had its own entry (they have no WATCH_MODEL line) used
+        # "openai" for a local OpenAI-compatible endpoint, which is "local" now.
+        if saved and "WATCH_MODEL" not in saved and values["PROVIDER"] == "openai" and values["BASE_URL"]:
+            values["PROVIDER"] = "local"
         return values
 
     def public(self, values=None):
@@ -156,10 +186,10 @@ class AgentConfig:
                 raise AgentError(f"{key} must be a whole number from {low} to {high}")
         if values["SUMMARY_AUTO"] not in ("0", "1"):
             raise AgentError("SUMMARY_AUTO must be 0 or 1")
-        if values["PROVIDER"] == "openai":
+        if values["PROVIDER"] in ("openai", "local"):
             normalize_base_url(values["BASE_URL"])
-            if not values["BASE_URL"]:
-                raise AgentError("a local endpoint needs BASE_URL, e.g. 192.168.1.50:11434")
+        if values["PROVIDER"] == "local" and not values["BASE_URL"]:
+            raise AgentError("a local endpoint needs BASE_URL, e.g. 192.168.1.50:11434")
 
 
 # --- providers -----------------------------------------------------------------------
@@ -237,13 +267,18 @@ class AnthropicProvider:
 
 
 class OpenAICompatProvider:
-    """Chat completions with function calling, as served by Ollama, llama.cpp, vLLM and LM Studio."""
-    name = "openai"
+    """Chat completions with function calling: OpenAI's API (name "openai") or a server on this
+    network that speaks the same protocol (name "local": Ollama, llama.cpp, vLLM, LM Studio)."""
 
     def __init__(self, config, opener=None):
-        self.base = normalize_base_url(config.get("BASE_URL"))
+        self.name = "openai" if config.get("PROVIDER") == "openai" else "local"
+        self.base = normalize_base_url(config.get("BASE_URL")) or (OPENAI_URL if self.name == "openai" else "")
         self.key = config.get("API_KEY", "")
+        if self.name == "openai" and not self.key:
+            raise AgentError("no OpenAI API key saved; add one on the Hub page")
         self.model = config.get("MODEL") or ""
+        self.role = config.get("ROLE", "chat")
+        self.vision = self.name == "openai"  # OpenAI's models take screenshots; local ones may not
         self.opener = opener or urllib.request.urlopen
 
     def _request(self, path, body=None, timeout=600):
@@ -275,8 +310,12 @@ class OpenAICompatProvider:
         if not self.model:
             models = self.list_models()
             if not models:
-                raise AgentError(f"{self.base} lists no models; set MODEL on the Hub page")
-            self.model = models[0]
+                raise AgentError(f"{self.base} lists no models; pick one on the Hub page")
+            self.model = suggest_model(models, self.name, self.role)
+            if not self.model and self.name in MODEL_HINTS:
+                raise AgentError(f"no {MODEL_HINTS[self.name][self.role]!r} model is listed for this key; "
+                                 "pick the model on the Hub page")
+            self.model = self.model or models[0]
         body = {"model": self.model, "messages": [{"role": "system", "content": system}, *messages],
                 "tools": tools, "tool_choice": "auto", "stream": False}
         data = self._request("/chat/completions", body)
@@ -304,12 +343,21 @@ class OpenAICompatProvider:
         return {"role": "user", "content": text}
 
     def tool_results(self, results):
-        messages = []
+        messages, pictures = [], []
         for result in results:
             text = result["text"]
             if result.get("images"):
-                text += f"\n({len(result['images'])} image(s) captured; this model endpoint cannot view images)"
+                if self.vision:
+                    text += f"\n({len(result['images'])} image(s) attached in the next message)"
+                    pictures += [{"type": "image_url", "image_url": {
+                        "url": f"data:{image['mimeType']};base64,{image['data']}"}} for image in result["images"]]
+                else:
+                    text += f"\n({len(result['images'])} image(s) captured; this model endpoint cannot view images)"
             messages.append({"role": "tool", "tool_call_id": result["id"], "content": text})
+        if pictures:
+            # Tool messages carry text only; images follow as a user message after all of them.
+            messages.append({"role": "user", "content": [{"type": "text", "text": "Images from the tool calls above:"},
+                                                         *pictures]})
         return messages
 
 
@@ -317,7 +365,7 @@ def make_provider(config, anthropic_client=None, opener=None):
     provider = config.get("PROVIDER", "off")
     if provider == "anthropic":
         return AnthropicProvider(config, client=anthropic_client)
-    if provider == "openai":
+    if provider in ("openai", "local"):
         return OpenAICompatProvider(config, opener=opener)
     raise AgentError("the hosted agent is off; pick a model provider on the Hub page")
 
@@ -398,7 +446,7 @@ class AgentHost:
         if conversation_id:
             conversation = self.get(conversation_id)
         else:
-            provider = self.provider_factory(values)
+            provider = self.provider_factory(role_values(values, "chat"))
             conversation = Conversation(kind, provider.name, getattr(provider, "model", ""), values["ACCESS"])
             conversation.provider = provider
             self._remember(conversation)
@@ -431,10 +479,28 @@ class AgentHost:
 
     def test(self):
         values = self.config.load()
-        provider = self.provider_factory(values)
-        models = provider.list_models()
-        return {"ok": True, "provider": provider.name, "models": models[:50],
-                "model": getattr(provider, "model", "") or (models[0] if models else "")}
+        result = self.models({})
+        chosen = {role: role_values(values, role)["MODEL"] or result["suggested"][role] or
+                  (result["models"][0] if result["models"] else "") for role in ROLES}
+        return dict(result, ok=True, model=chosen["chat"], watch_model=chosen["watch"])
+
+    def models(self, overrides):
+        """The models a provider offers, before saving: the Hub page fills its model lists from this.
+
+        `overrides` may set PROVIDER, BASE_URL and API_KEY; an empty API_KEY keeps the saved one."""
+        values = self.config.load()
+        for key in ("PROVIDER", "BASE_URL", "API_KEY"):
+            value = str(overrides.get(key) or overrides.get(key.lower()) or "").strip()
+            if value or key != "API_KEY" and key in overrides:
+                values[key] = value
+        if values["PROVIDER"] not in PROVIDERS or values["PROVIDER"] == "off":
+            raise AgentError("pick a model provider first")
+        if values["PROVIDER"] == "local" and not values["BASE_URL"]:
+            raise AgentError("enter the endpoint address first")
+        provider = self.provider_factory(dict(values, MODEL="placeholder"))
+        models = list(dict.fromkeys(model for model in provider.list_models() if model))  # keep its order
+        return {"provider": provider.name, "models": models[:200],
+                "suggested": {role: suggest_model(models, provider.name, role) for role in ROLES}}
 
     def alerts(self, last=20):
         try:
@@ -574,7 +640,7 @@ class AgentHost:
         run_values = dict(values, ACCESS="read", CONFIRM="never")
         if max_steps:
             run_values["MAX_STEPS"] = str(min(int(values["MAX_STEPS"]), max_steps))
-        provider = self.provider_factory(values)
+        provider = self.provider_factory(role_values(values, "watch" if kind == "watch" else "chat"))
         conversation = Conversation(kind, provider.name, getattr(provider, "model", ""), "read")
         conversation.provider = provider
         self._remember(conversation)

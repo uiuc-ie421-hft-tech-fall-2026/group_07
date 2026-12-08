@@ -75,9 +75,11 @@ There are two ways to put an agent on the servers, and both use the same tools (
   token. A token's access (read, control, full) caps what it can do, on top of each server's own
   `access` in `bmc-targets.ini`. Tools above the cap are not even listed to it.
 - **The hub's own agent.** Runs on the hub, so it works with no PC connected. On the Hub page pick its
-  model: **Claude with your own Anthropic API key**, or **a local endpoint**: the address of any
-  OpenAI-compatible server on your network (Ollama `192.168.1.50:11434`, llama.cpp, vLLM, LM
-  Studio). Set its access and when it must ask a person (any change, only destructive actions, or
+  provider: **Claude** or **OpenAI** with your own API key, or **another OpenAI-compatible API** by
+  address, such as a server on your network (Ollama `192.168.1.50:11434`, llama.cpp, vLLM, LM Studio)
+  or another hosted provider. Then pick two models from the provider's list (or type any name): one for
+  chat and the Servers summary, a cheaper one for health checks. On OpenAI they default to the Sol and
+  Luna models. Set its access and when it must ask a person (any change, only destructive actions, or
   never). It chats on the Hub page; an action that needs approval shows Approve/Decline there. With
   **Health check every N minutes** it runs a read-only check on that interval and records an alert only
   when something needs a person.

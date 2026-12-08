@@ -436,8 +436,14 @@ class HubApiTest(GatewayCase):
         saved = hosted.parse_conf((self.temp / "agent.conf").read_text())
         self.assertEqual((saved["API_KEY"], saved["MODEL"]), ("sk-ant-secret-1234", "claude-sonnet-5-5"))
         self.assertEqual(stat.S_IMODE((self.temp / "agent.conf").stat().st_mode), 0o600)
-        status, reply = self.json_request("PUT", "/hub/api/agent", {"PROVIDER": "openai", "BASE_URL": ""}, self.ADMIN)
-        self.assertEqual(status, 400)
+        status, reply = self.json_request("PUT", "/hub/api/agent", {"PROVIDER": "local", "BASE_URL": ""}, self.ADMIN)
+        self.assertEqual(status, 400)  # an OpenAI-compatible API elsewhere needs its address
+        status, reply = self.json_request("PUT", "/hub/api/agent", {"PROVIDER": "openai", "BASE_URL": "",
+                                                                     "WATCH_MODEL": "gpt-6-luna"}, self.ADMIN)
+        self.assertEqual(status, 200)  # OpenAI itself does not
+        self.assertEqual(reply["config"]["WATCH_MODEL"], "gpt-6-luna")
+        status, reply = self.json_request("POST", "/hub/api/agent/models", {"PROVIDER": "openai"}, self.OPERATOR)
+        self.assertEqual(status, 403)
         _, state = self.json_request("GET", "/hub/api/agent", headers=self.OPERATOR)
         self.assertNotIn("sk-ant-secret", json.dumps(state))
 
@@ -657,7 +663,8 @@ class LocalEndpointTest(unittest.TestCase):
 
     def setUp(self):
         self.requests = []
-        replies = [
+        self.listed = [{"id": "qwen3:14b"}, {"id": "llama3.1"}]
+        self.replies = replies = [
             {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None,
                           "tool_calls": [{"id": "c1", "type": "function", "function": {
                               "name": "list_servers", "arguments": "{}"}}]}}]},
@@ -675,7 +682,7 @@ class LocalEndpointTest(unittest.TestCase):
 
             def do_GET(self):
                 outer.requests.append(("GET", self.path, self.headers.get("Authorization"), None))
-                self.reply({"data": [{"id": "qwen3:14b"}, {"id": "llama3.1"}]})
+                self.reply({"data": outer.listed})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -697,7 +704,7 @@ class LocalEndpointTest(unittest.TestCase):
         with self.assertRaises(hosted.AgentError):
             hosted.normalize_base_url("ftp://x")
 
-    def test_tool_loop_over_chat_completions(self):
+    def host_for(self, settings):
         work = Workspace(self)
         old = os.environ.get("KVM_IPMITOOL")
         os.environ["KVM_IPMITOOL"] = str(work.ipmitool)
@@ -708,8 +715,62 @@ class LocalEndpointTest(unittest.TestCase):
         config_path.chmod(0o600)
         bmc_hub = mcp.Hub(targets.load_ini(str(config_path)))
         config = hosted.AgentConfig(work.dir / "agent.conf")
-        config.update({"PROVIDER": "openai", "BASE_URL": self.address, "API_KEY": "local-key"})
-        host = hosted.AgentHost(bmc_hub, config, state_dir=work.dir / "agent")
+        config.update(settings)
+        return hosted.AgentHost(bmc_hub, config, state_dir=work.dir / "agent"), config
+
+    def test_openai_picks_sol_for_chat_and_luna_for_health_checks(self):
+        self.listed = [{"id": "gpt-6-sol-2026-11-01"}, {"id": "gpt-6-sol"}, {"id": "gpt-6-luna"},
+                       {"id": "text-embedding-4"}]
+        self.replies[:] = [
+            {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Hello."}}]},
+            {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "OK all healthy"}}]},
+        ]
+        base = f"http://{self.address}/v1"  # stands in for https://api.openai.com/v1
+        host, config = self.host_for({"PROVIDER": "openai", "BASE_URL": base, "API_KEY": "sk-test"})
+        self.assertEqual(config.load()["PROVIDER"], "openai")  # a new-style file is not migrated
+        listing = host.models({})
+        self.assertEqual(listing["provider"], "openai")
+        self.assertEqual(listing["suggested"], {"chat": "gpt-6-sol", "watch": "gpt-6-luna"})
+        tested = host.test()
+        self.assertEqual((tested["model"], tested["watch_model"]), ("gpt-6-sol", "gpt-6-luna"))
+        self.assertEqual(host.chat("hi", wait=True)["model"], "gpt-6-sol")
+        self.assertEqual(host.watch_once()["status"], "ok")
+        posts = [r[3]["model"] for r in self.requests if r[0] == "POST"]
+        self.assertEqual(posts, ["gpt-6-sol", "gpt-6-luna"])
+        # An explicit pick wins over the hint, per role.
+        config.update({"WATCH_MODEL": "gpt-6-sol"})
+        self.assertEqual(hosted.role_values(config.load(), "watch")["MODEL"], "gpt-6-sol")
+        self.assertEqual(hosted.role_values(config.load(), "chat")["MODEL"], "")
+        # Typed-but-unsaved keys list models without being stored.
+        self.assertEqual(host.models({"API_KEY": "sk-other"})["models"][0], "gpt-6-sol-2026-11-01")
+        self.assertEqual(self.requests[-1][2], "Bearer sk-other")
+        self.assertEqual(config.load()["API_KEY"], "sk-test")
+
+    def test_openai_needs_a_key_and_shows_it_screenshots(self):
+        with self.assertRaisesRegex(hosted.AgentError, "OpenAI API key"):
+            hosted.OpenAICompatProvider({"PROVIDER": "openai"})
+        provider = hosted.OpenAICompatProvider({"PROVIDER": "openai", "API_KEY": "sk-test"})
+        self.assertEqual(provider.base, hosted.OPENAI_URL)
+        messages = provider.tool_results([
+            {"id": "a", "text": "{}", "error": False, "images": [{"mimeType": "image/png", "data": "AAAA"}]},
+            {"id": "b", "text": "{}", "error": False}])
+        self.assertEqual([m["role"] for m in messages], ["tool", "tool", "user"])
+        self.assertEqual(messages[2]["content"][1]["image_url"]["url"], "data:image/png;base64,AAAA")
+        local = hosted.OpenAICompatProvider({"PROVIDER": "local", "BASE_URL": "10.0.0.5:11434"})
+        self.assertEqual([m["role"] for m in local.tool_results([
+            {"id": "a", "text": "{}", "error": False, "images": [{"mimeType": "image/png", "data": "AAAA"}]}])],
+            ["tool"])
+        self.assertEqual(hosted.suggest_model(["a", "b"], "openai", "chat"), "")
+        self.assertEqual(hosted.suggest_model(["gpt-6-sol"], "local", "chat"), "")
+
+    def test_old_local_endpoint_settings_still_load(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as handle:
+            handle.write("PROVIDER=openai\nBASE_URL=192.168.1.50:11434\nMODEL=qwen3:14b\n")
+        self.addCleanup(os.unlink, handle.name)
+        self.assertEqual(hosted.AgentConfig(handle.name).load()["PROVIDER"], "local")
+
+    def test_tool_loop_over_chat_completions(self):
+        host, _ = self.host_for({"PROVIDER": "local", "BASE_URL": self.address, "API_KEY": "local-key"})
         self.assertEqual(host.test()["models"], ["qwen3:14b", "llama3.1"])
         result = host.chat("Which servers?", wait=True)
         self.assertEqual(result["events"][-1]["text"], "x9-lab is there.")

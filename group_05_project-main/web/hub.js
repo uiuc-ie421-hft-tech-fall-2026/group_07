@@ -30,20 +30,36 @@
     }
   }
 
+  // Which fields each provider needs, and what "Automatic" means for its two models.
   function providerHints(provider) {
     if (provider === "anthropic") {
-      return { base: false, key: true, effort: true, modelPlaceholder: "claude-opus-5-5",
-        keyPlaceholder: "sk-ant-…" };
+      return { base: false, key: true, effort: true, models: true, keyPlaceholder: "sk-ant-…",
+        autoChat: "claude-opus-5-5", autoWatch: "same as chat" };
     }
     if (provider === "openai") {
-      return { base: true, key: true, effort: false, modelPlaceholder: "first model the endpoint lists",
-        keyPlaceholder: "only if the endpoint needs one" };
+      return { base: false, key: true, effort: false, models: true, keyPlaceholder: "sk-…",
+        autoChat: "the listed Sol model", autoWatch: "the listed Luna model" };
     }
-    return { base: false, key: false, effort: false, modelPlaceholder: "", keyPlaceholder: "" };
+    if (provider === "local") {
+      return { base: true, key: true, effort: false, models: true, keyPlaceholder: "only if the API needs one",
+        autoChat: "first listed model", autoWatch: "same as chat" };
+    }
+    return { base: false, key: false, effort: false, models: false, keyPlaceholder: "", autoChat: "", autoWatch: "" };
+  }
+
+  const OTHER_MODEL = "__other__";
+
+  // Options for a model <select>: Automatic, the listed models (plus a saved one the list lacks), Other.
+  function modelOptions(models, saved, autoLabel) {
+    const names = (models || []).slice();
+    if (saved && !names.includes(saved)) names.unshift(saved);
+    return [{ value: "", label: "Automatic" + (autoLabel ? " (" + autoLabel + ")" : "") },
+      ...names.map((name) => ({ value: name, label: name })),
+      { value: OTHER_MODEL, label: "Other… (type a model name)" }];
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { snippetFor, describeEvent, providerHints };
+    module.exports = { snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -168,11 +184,80 @@
     $("agent-base-field").hidden = !hints.base;
     $("agent-key-field").hidden = !hints.key;
     $("agent-effort-field").hidden = !hints.effort;
-    $("agent-model").placeholder = hints.modelPlaceholder;
+    ["agent-models-row", "agent-model-field", "agent-watch-model-field"].forEach((id) => { $(id).hidden = !hints.models; });
     const config = (state.agent && state.agent.config) || {};
-    $("agent-key").placeholder = config.API_KEY_SET ? "saved (" + (config.API_KEY_HINT || "set") + "); leave empty to keep" :
-      hints.keyPlaceholder;
+    const sameProvider = config.PROVIDER === $("agent-provider").value;
+    $("agent-key").placeholder = sameProvider && config.API_KEY_SET ?
+      "saved (" + (config.API_KEY_HINT || "set") + "); leave empty to keep" : hints.keyPlaceholder;
     $("agent-sdk-note").hidden = !($("agent-provider").value === "anthropic" && state.agent && !state.agent.sdk_available);
+  }
+
+  // A model field is a <select> of listed models with an "Other…" choice that shows a text box.
+  function fillModel(prefix, models, saved, autoLabel) {
+    const select = $(prefix + "-select");
+    const input = $(prefix);
+    select.textContent = "";
+    modelOptions(models, saved, autoLabel).forEach((option) =>
+      select.appendChild(el("option", { value: option.value }, option.label)));
+    select.value = saved || "";
+    input.value = saved || "";
+    input.hidden = true;
+  }
+
+  function modelValue(prefix) {
+    const select = $(prefix + "-select");
+    return select.value === OTHER_MODEL ? $(prefix).value.trim() : select.value;
+  }
+
+  function onModelSelect(prefix) {
+    const other = $(prefix + "-select").value === OTHER_MODEL;
+    $(prefix).hidden = !other;
+    if (other) $(prefix).focus();
+  }
+
+  function fillModels(models, suggested) {
+    const hints = providerHints($("agent-provider").value);
+    const config = (state.agent && state.agent.config) || {};
+    const sameProvider = config.PROVIDER === $("agent-provider").value;
+    // Keep what is picked now; with nothing picked, preselect the suggestion so Save stores it.
+    const chat = modelValue("agent-model") || (sameProvider ? config.MODEL : "") || (suggested && suggested.chat) || "";
+    const watch = modelValue("agent-watch-model") || (sameProvider ? config.WATCH_MODEL : "") ||
+      (suggested && suggested.watch) || "";
+    fillModel("agent-model", models, chat, hints.autoChat);
+    fillModel("agent-watch-model", models, watch, hints.autoWatch);
+  }
+
+  async function loadModels(quiet) {
+    const provider = $("agent-provider").value;
+    if (!providerHints(provider).models) return;
+    const note = $("agent-models-note");
+    note.textContent = "Loading models…";
+    try {
+      const result = await api("agent/models", { method: "POST", body: JSON.stringify({
+        PROVIDER: provider, BASE_URL: $("agent-base").value.trim(), API_KEY: $("agent-key").value }) });
+      if ($("agent-provider").value !== provider) return;  // changed while loading
+      fillModels(result.models, result.suggested);
+      note.textContent = result.models.length + " models listed";
+    } catch (error) {
+      note.textContent = "Could not list models: " + (error.message || error) +
+        (quiet ? "" : ". You can still pick Other and type a model name.");
+    }
+  }
+
+  function providerChanged() {
+    applyProviderHints();
+    const config = (state.agent && state.agent.config) || {};
+    const provider = $("agent-provider").value;
+    const hints = providerHints(provider);
+    const same = config.PROVIDER === provider;  // back to the saved provider: show its saved models
+    fillModel("agent-model", [], same ? config.MODEL : "", hints.autoChat);
+    fillModel("agent-watch-model", [], same ? config.WATCH_MODEL : "", hints.autoWatch);
+    $("agent-models-note").textContent = "";
+    // List models straight away when nothing more needs typing.
+    if (provider === "anthropic" || provider === "openai" ? config.PROVIDER === provider && config.API_KEY_SET :
+      provider === "local" && $("agent-base").value.trim()) {
+      loadModels(true);
+    }
   }
 
   async function loadAgent() {
@@ -184,7 +269,9 @@
     }
     $("agent-provider").value = config.PROVIDER;
     $("agent-base").value = config.BASE_URL;
-    $("agent-model").value = config.MODEL;
+    const hints = providerHints(config.PROVIDER);
+    fillModel("agent-model", [], config.MODEL, hints.autoChat);
+    fillModel("agent-watch-model", [], config.WATCH_MODEL, hints.autoWatch);
     $("agent-access").value = config.ACCESS;
     $("agent-confirm").value = config.CONFIRM;
     effort.value = config.EFFORT || EFFORT_DEFAULT;
@@ -198,6 +285,7 @@
     applyProviderHints();
     renderAlerts();
     renderConversationList();
+    if (admin && config.PROVIDER !== "off") loadModels(true);
   }
 
   function renderAlerts() {
@@ -222,7 +310,8 @@
     event.preventDefault();
     showError(null);
     const body = {
-      PROVIDER: $("agent-provider").value, BASE_URL: $("agent-base").value.trim(), MODEL: $("agent-model").value.trim(),
+      PROVIDER: $("agent-provider").value, BASE_URL: $("agent-base").value.trim(),
+      MODEL: modelValue("agent-model"), WATCH_MODEL: modelValue("agent-watch-model"),
       ACCESS: $("agent-access").value, CONFIRM: $("agent-confirm").value, EFFORT: $("agent-effort").value,
       WATCH_INTERVAL_MIN: $("agent-watch").value || "0", API_KEY: $("agent-key").value,
       SUMMARY_AUTO: $("agent-summary-auto").checked ? "1" : "0",
@@ -240,8 +329,9 @@
     $("agent-status").textContent = "Testing…";
     try {
       const result = await api("agent/test", { method: "POST" });
-      $("agent-status").textContent = "Connected. Model: " + (result.model || "?") +
-        (result.models.length ? " (" + result.models.length + " available)" : "");
+      $("agent-status").textContent = "Connected. Chat and summary: " + (result.model || "?") +
+        "; health checks: " + (result.watch_model || "?") +
+        (result.models.length ? " (" + result.models.length + " models listed)" : "");
     } catch (error) {
       $("agent-status").textContent = "";
       showError(error);
@@ -401,7 +491,12 @@
     }));
     $("connect-host").addEventListener("change", renderSetup);
     $("token-form").addEventListener("submit", createToken);
-    $("agent-provider").addEventListener("change", applyProviderHints);
+    $("agent-provider").addEventListener("change", providerChanged);
+    $("agent-load-models").addEventListener("click", () => loadModels(false));
+    $("agent-key").addEventListener("change", () => { if ($("agent-key").value.trim()) loadModels(false); });
+    $("agent-base").addEventListener("change", () => { if ($("agent-provider").value === "local") loadModels(false); });
+    ["agent-model", "agent-watch-model"].forEach((prefix) =>
+      $(prefix + "-select").addEventListener("change", () => onModelSelect(prefix)));
     $("agent-form").addEventListener("submit", saveAgent);
     $("agent-test").addEventListener("click", testAgent);
     $("agent-watch-now").addEventListener("click", async () => {
