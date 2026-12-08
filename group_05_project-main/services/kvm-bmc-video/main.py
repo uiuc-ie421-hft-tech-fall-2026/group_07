@@ -21,11 +21,41 @@ from websockets.asyncio.server import serve
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kvm-mcp"))
 import targets  # noqa: E402
 
+CONFIG_DIR = Path("/etc/kvm")
+# The unit loads this folder with LoadCredential=bmc-secrets: each file in it arrives as
+# credential bmc-secrets_<its path inside, with / as _>.
+SECRETS_DIR = CONFIG_DIR / "secrets"
+
+
+def credential_reader(credentials):
+    """targets' read_file under systemd, where this dynamic user cannot open /etc/kvm. A
+    password_file in /etc/kvm/secrets is read from its bmc-secrets_ copy, and one that names
+    a credential the unit loads (password_file = secret, or its path) from that credential.
+    The path is mapped as written and never opened; any other one is refused."""
+    credentials = Path(os.path.normpath(credentials))
+
+    def read(path):
+        path = Path(os.path.normpath(path))
+        if path != SECRETS_DIR and path.is_relative_to(SECRETS_DIR):
+            path = credentials / ("bmc-secrets_" + "_".join(path.relative_to(SECRETS_DIR).parts))
+        elif path.parent == CONFIG_DIR and (credentials / path.name).is_file():
+            path = credentials / path.name
+        elif path.parent != credentials:
+            raise targets.ConfigError(f"password_file must be in {SECRETS_DIR} "
+                                      "(or be one of kvm-bmc-video's credentials)")
+        return path.read_text()
+    return read
+
 
 def configuration():
     path = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/kvm"),
                         "bmc-config" if "CREDENTIALS_DIRECTORY" in os.environ else "bmc-targets.ini")
-    configured = targets.load_ini(path)["targets"]
+    hooks = {}
+    if "CREDENTIALS_DIRECTORY" in os.environ:
+        # A copy of /etc/kvm/bmc-targets.ini: password_file stays relative to /etc/kvm.
+        hooks = {"base_dir": CONFIG_DIR,
+                 "read_file": credential_reader(os.environ["CREDENTIALS_DIRECTORY"])}
+    configured = targets.load_ini(path, **hooks)["targets"]
     selected = os.environ.get("KVM_BMC_VIDEO_TARGET")
     if selected:
         if selected not in configured:

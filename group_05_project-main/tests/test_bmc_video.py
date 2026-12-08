@@ -70,6 +70,63 @@ class ConfigurationTest(unittest.TestCase):
                 self.assertEqual(video.configuration()["host"], "127.0.0.2")
 
 
+class CredentialPasswordFileTest(unittest.TestCase):
+    """Under systemd the service cannot open /etc/kvm: password files come from its credentials,
+    /etc/kvm/secrets as bmc-secrets_<path inside, with / as _>."""
+
+    def configuration(self, password_file, credentials):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text in credentials.items():
+                Path(directory, name).write_text(text)
+            config = Path(directory) / "bmc-config"
+            config.write_text("[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
+                              f"password_file = {password_file.format(credentials=directory)}\n"
+                              "driver = supermicro-x9\n")
+            config.chmod(0o600)
+            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
+                                      "KVM_BMC_VIDEO_TARGET": ""}):
+                return video.configuration()
+
+    def test_documented_relative_path(self):
+        # Relative to /etc/kvm, where kvm-hub reads the same file.
+        target = self.configuration("secrets/x9-lab", {"bmc-secrets_x9-lab": "from-secrets\n"})
+        self.assertEqual(target["password"], "from-secrets")
+
+    def test_absolute_path_in_secrets(self):
+        target = self.configuration("/etc/kvm/secrets/x9-lab", {"bmc-secrets_x9-lab": "from-secrets\n"})
+        self.assertEqual(target["password"], "from-secrets")
+
+    def test_nested_path_in_secrets(self):
+        target = self.configuration("secrets/lab/x9", {"bmc-secrets_lab_x9": "nested\n"})
+        self.assertEqual(target["password"], "nested")
+
+    def test_credential_a_drop_in_loads(self):
+        # By its name, as in test_password_file_auto_driver_and_https, or by its path.
+        for password_file in ("secret", "{credentials}/secret"):
+            with self.subTest(password_file=password_file):
+                target = self.configuration(password_file, {"secret": "drop-in\n"})
+                self.assertEqual(target["password"], "drop-in")
+
+    def test_file_in_secrets_without_its_copy(self):
+        with self.assertRaisesRegex(video.targets.ConfigError,
+                                    r"^\[x9-lab\] cannot read password_file$"):
+            self.configuration("secrets/x9-lab", {})
+
+    def test_path_outside_secrets(self):
+        with tempfile.TemporaryDirectory() as elsewhere:
+            outside = Path(elsewhere, "x9-password")
+            outside.write_text("outside-password\n")
+            for password_file in (str(outside), "x9-password", "../x9-password", "secrets/../auth.conf",
+                                  "/etc/kvm/secrets", "/etc/kvm/secrets-old/x9-lab"):
+                with self.subTest(password_file=password_file):
+                    with self.assertRaises(video.targets.ConfigError) as caught:
+                        self.configuration(password_file,
+                                           {"bmc-secrets_x9-password": "outside-password\n"})
+                    message = str(caught.exception)
+                    self.assertRegex(message, r"^\[x9-lab\] .*/etc/kvm/secrets")
+                    self.assertNotIn("outside-password", message)
+
+
 class SessionTest(unittest.TestCase):
     def test_uses_configured_https_base(self):
         target = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
