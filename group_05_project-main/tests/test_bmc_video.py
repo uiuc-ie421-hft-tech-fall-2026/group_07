@@ -794,6 +794,39 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await readiness.answer())
         self.assertEqual(self.checks, 2)
 
+    async def test_an_expired_failure_gives_way_to_a_quick_recheck(self):
+        # web/app.js keeps its first answer for the life of the page.
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        self.result = False
+        self.release.set()
+        self.assertIs(await readiness.answer(), False)
+        now[0] = 11.0
+        self.result = True
+        self.release.clear()
+        asyncio.get_running_loop().call_later(0.05, self.release.set)  # a re-check of 0.05 s
+        self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 2)
+
+    async def test_an_expired_failure_is_given_after_a_short_wait(self):
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        self.result = False
+        self.release.set()
+        self.assertIs(await readiness.answer(), False)
+        now[0] = 11.0
+        self.release.clear()
+        loop = asyncio.get_running_loop()
+        with patch.object(video, "STALE_FAILURE_WAIT", 0.1), patch.object(video, "READY_BUDGET", 1):
+            started = loop.time()
+            self.assertIs(await readiness.answer(), False)
+            self.assertLess(loop.time() - started, 0.5)
+            # The re-check carries on, and the next request gets its answer.
+            self.result = True
+            self.release.set()
+            self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 2)
+
     async def serve_main(self):
         """main()'s process_request, from a stand-in for websockets' serve."""
         served = asyncio.get_running_loop().create_future()

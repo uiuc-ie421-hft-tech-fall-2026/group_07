@@ -226,6 +226,11 @@ STILL_CHECKING = "Still checking the BMC iKVM"
 # interface (an X9 allows few web sessions) and connect to its iKVM port.
 READY_OK_TTL = 30
 READY_FAILED_TTL = 10
+# web/app.js keeps its first answer for the life of the page. Once a kept failure has expired, a
+# request waits this many seconds for the re-check before giving that failure again, so a BMC
+# that came back shows at the first page load after it, and one that stays down holds up
+# capture video by no more than this.
+STALE_FAILURE_WAIT = 3
 
 
 class Readiness:
@@ -240,15 +245,20 @@ class Readiness:
         self.running = None
 
     async def answer(self):
-        """True or False from check_ready, or None while it is still running."""
+        """True or False from check_ready, or None while it is still running and there is no
+        expired failure to give again."""
         if self.kept is not None and self.clock() < self.kept[1]:
             return self.kept[0]
+        stale_failure = self.kept is not None and not self.kept[0]
         if self.running is None:
             self.running = asyncio.create_task(self.run_check())
         check = self.running
         # Not wait_for: that would cancel the check when this request stops waiting.
-        await asyncio.wait([check], timeout=READY_BUDGET)
-        return check.result() if check.done() else None
+        await asyncio.wait([check], timeout=min(STALE_FAILURE_WAIT, READY_BUDGET)
+                           if stale_failure else READY_BUDGET)
+        if check.done():
+            return check.result()
+        return False if stale_failure else None
 
     async def run_check(self):
         try:
