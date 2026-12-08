@@ -5,8 +5,8 @@ Both variants share one footprint, **440 mm wide × 590 mm deep**, and one lower
 | | 1U | 2U |
 | --- | --- | --- |
 | Outer height | 43.7 mm (clear 42.1) | 88.1 mm (clear 86.5) |
-| Rear panel | 16 VGA in one row at 24 mm pitch, USB lead entry, vent | 16 VGA in 2 × 8, 24-port switch jack block, USB entry, AUX DC, KVM/PoE, vent |
-| Front panel | KVM/PoE, AUX DC, 4 LEDs, VGA OUT, 2 × 40 mm fans | 4 LEDs, VGA OUT, 2 × 60 mm fans |
+| Rear panel | KVM/PoE + AUX DC stacked in one column, 16 VGA in one row at 24 mm pitch, USB lead entry | 16 VGA in 2 × 8, 24-port switch jack block, USB entry, AUX DC, KVM/PoE, vent |
+| Front panel | 4 LEDs, VGA OUT, 2 × 40 mm fans | 4 LEDs, VGA OUT, 2 × 60 mm fans |
 | BMC network | KVM port cabled to an **external** switch holding all server BMC ports | Switch **built in**: ports 1–16 take server BMCs directly |
 | PoE needed | 802.3at (16.0 W at the PD) | 802.3bt Class 5+ (34.2 W at the PD) |
 | Aux adapter | 12 V 2 A | 12 V 4 A |
@@ -16,6 +16,10 @@ Drawings (generated from `design.json` by `tools/build.py`):
 - 2U: [front](../preview/2u-front-panel.svg), [rear](../preview/2u-rear-panel.svg), [lower deck](../preview/2u-floor.svg), [upper deck](../preview/2u-upper-deck.svg)
 
 They are allocation drawings, **not cutting templates**. Panel cut-outs get frozen into DXF only after the connectors, plugs and modules have been measured. That follows the same rule as `vga-switcher-16in/docs/MECHANICAL.md`.
+
+### 1U rear packing
+
+The 1U rear is full. The KVM/PoE keystone (bottom) and AUX DC jack (top) are stacked in a 16 mm column at the left, seen from outside. The 16 VGA sockets follow at 24 mm pitch, and the 24 mm USB lead entry sits at the right. Neighbouring plug envelopes are 2 mm apart, and the USB entry cut ends 0.4 mm inside the 6 mm side margin. Nothing more fits on the 1U rear: VGA OUT, the LEDs and the fans stay on the front. The only rear airflow is the gap between plugs, so side-wall slots replace the rear vent field.
 
 ## Construction (matched to the shop)
 
@@ -39,14 +43,14 @@ The 0.79 mm floor is not stiff over 438 × 588 mm on its own. Rely on the closed
 
 Front to back (top view, x measured from the left wall as seen from the front):
 
-- **Front zone, y 0–222 mm.** The USB selector (170 × 160) sits at the left, behind the KVM keystone patch and the VGA OUT socket. In the middle is the Pi 4B, with the TC358743 board and the VGA→HDMI converter beside it, close to its CSI and USB-C ports. The BMC board is at the right, directly behind the fans.
-- **Row B, y 236–381.** B4 and M1 are here. The third slot is a spare (ATX front-panel expander, cable management) on the 1U and holds the 802.3bt splitter on the 2U.
+- **Front zone, y 0–222 mm.** The USB selector (170 × 160) sits at the left, behind the VGA OUT socket and LEDs. In the middle is the Pi 4B, with the TC358743 board and the VGA→HDMI converter beside it, close to its CSI and USB-C ports. The BMC board is at the right, directly behind the fans.
+- **Row B, y 236–381.** B4 and M1 are here. The third slot holds the PoE splitter (802.3at on the 1U, 802.3bt on the 2U), close to the rear KVM/PoE jack. On the 1U it leaves room for the future ATX front-panel expander.
 - **Row A, y 391–536.** B1, B2 and B3.
 - **Rear harness zone, y 536–588.** Socket bodies, coax bends and USB lead restraint.
 
 On the 1U the USB lead entry is at the rear left (seen from the front), directly behind the USB selector's column, so the 16 leads run straight forward along the left wall. On the 2U the entry sits below the shelf, near the middle, and the leads cross over B2 to reach the left wall.
 
-**The front zone is 222 mm deep only because the USB selector's provisional 170 × 160 mm outline does not fit a 135 × 145 mm module slot.** If the routed USB board fits that slot, it moves into row B's spare position. The 1U could then lose roughly 170 mm of depth. This is the biggest lever on chassis size.
+**The front zone is 222 mm deep only because the USB selector's provisional 170 × 160 mm outline does not fit a 135 × 145 mm module slot.** If the routed USB board fits that slot, it moves into row B beside the splitter. The 1U could then lose roughly 170 mm of depth. This is the biggest lever on chassis size.
 
 ## 2U upper deck
 
@@ -56,12 +60,12 @@ The switch board's size (220 × 140 mm) and its jack block are placeholders unti
 
 ## Airflow
 
-The heat sources are all in the front zone: Pi, capture chain, BMC buck and splitter. The VGA modules are passive. Fans at the front right push air over the BMC board and Pi. Air leaves through the rear vent field, the gaps between VGA sockets and side-wall slots behind the front zone. The 1U's rear is almost all connectors, so add side-wall slots at y ≈ 200–230 mm if a measured Pi temperature calls for it. Run the fans from J10/J11 under the hub's fan control, with the LM75B and the Pi SoC temperature as inputs.
+The heat sources are all in the front zone: Pi, capture chain, BMC buck and splitter. The VGA modules are passive. Fans at the front right push air over the BMC board and Pi. Air leaves through the rear vent field, the gaps between VGA sockets and side-wall slots behind the front zone. The 1U's rear is all connectors with no vent field, so plan side-wall slots at y ≈ 200–230 mm if a measured Pi temperature calls for it. Run the fans from J10/J11 under the hub's fan control, with the LM75B and the Pi SoC temperature as inputs.
 
 ## Checks before cutting metal
 
 1. Measure every connector, plug and module and replace the allocations in `design.json`: the DE-15 hood at 22 × 38, the keystone with its patch plug at 48 mm deep, the DC jack, both splitters, the Pi capture chain and the switch board. Rerun `python tools/build.py`.
 2. Trial-fit two real VGA cables at 24 mm pitch (already open in `vga-switcher-16in`). On the 2U, also check thumbscrew access between the two socket rows.
-3. Fit the keystone patch: the right-angle internal plug has to clear the USB selector (1U front) or row A (2U rear) as the check assumes.
+3. Fit the keystone patch: the right-angle internal plug has to clear row A at the rear on both variants, as the check assumes.
 4. Measure the bundled USB lead entry for both variants.
 5. Freeze panel cut-outs and emit DXFs from the same numbers, following the 3U chassis's sheet-part generator conventions (`x10dru-3u-dual815/revC`).

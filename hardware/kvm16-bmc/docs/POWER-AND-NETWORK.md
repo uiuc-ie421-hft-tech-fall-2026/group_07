@@ -34,7 +34,7 @@ hub port B (BMC side) ──┼── external switch
 KVM16 1U  KVM/PoE ──────┘   (can also be the PoE source, 802.3at)
 ```
 
-The KVM/PoE port is the box's only network cable. If the external switch supplies PoE, that one cable is also the box's only power cable.
+The KVM/PoE port, on the rear, is the box's only network cable. If the external switch supplies PoE, that one cable is also the box's only power cable.
 
 ### 2U: switch in the back
 

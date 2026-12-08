@@ -22,11 +22,11 @@ def find(lst, id_):
 
 FAULTS = {
     "VGA pitch too tight for the plug hoods":
-        lambda d: d["panels"]["1U_rear"][0]["array"].update(pitch=21.5),
+        lambda d: d["panels"]["1U_rear"][2]["array"].update(pitch=21.5),
     "fan grille runs into the 1U lid flange":
         lambda d: d["panel_types"]["FAN40"].update(cut=[39, 39]),
-    "USB selector board collides with the keystone patch":
-        lambda d: find(d["floor"]["common"], "USB16").update(x=6.7, y=20),
+    "rear module pushed into the keystone/DC column":
+        lambda d: find(d["floor"]["common"], "B3").update(y=440),
     "Pi moved on top of the BMC board":
         lambda d: find(d["floor"]["common"], "PI4").update(x=310),
     "switch board too tall for the 2U lid":

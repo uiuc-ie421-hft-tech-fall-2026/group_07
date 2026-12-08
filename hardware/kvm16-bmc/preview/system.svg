@@ -54,8 +54,8 @@
 <text x="40" y="456" class="s">Hub two-port mode: hub port B = this switch.</text>
 <text x="40" y="473" class="s">PoE source can be that switch (802.3at).</text>
 <text x="40" y="490" class="s"></text>
-<text x="40" y="507" class="s">front: KVM/PoE, AUX DC, LEDs, VGA OUT, 2x 40 mm fans</text>
-<text x="40" y="524" class="s">rear: 16 VGA in, 16 USB leads</text>
+<text x="40" y="507" class="s">rear: KVM/PoE + AUX DC column, 16 VGA in, USB leads</text>
+<text x="40" y="524" class="s">front: LEDs, VGA OUT, 2x 40 mm fans</text>
 <rect x="620" y="380" width="560" height="200" rx="8" fill="#eef3f7" stroke="#3b6e8f" stroke-width="2"/>
 <text x="630" y="402" class="m" font-weight="bold">2U: switch built into the rear</text>
 <text x="630" y="422" class="s">24-port GbE board on a rear shelf: ports 1-16 = server BMCs,</text>

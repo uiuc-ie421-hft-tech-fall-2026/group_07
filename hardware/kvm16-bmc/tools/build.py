@@ -361,8 +361,8 @@ def draw_system(budgets):
                                                           "every server's IPMI/BMC port and the hub's BMC-side port.",
                                                           "Hub two-port mode: hub port B = this switch.",
                                                           "PoE source can be that switch (802.3at).",
-                                                          "", "front: KVM/PoE, AUX DC, LEDs, VGA OUT, 2x 40 mm fans",
-                                                          "rear: 16 VGA in, 16 USB leads"], "#3b6e8f", "#eef3f7")
+                                                          "", "rear: KVM/PoE + AUX DC column, 16 VGA in, USB leads",
+                                                          "front: LEDs, VGA OUT, 2x 40 mm fans"], "#3b6e8f", "#eef3f7")
     box(620, 380, 560, 200, "2U: switch built into the rear", ["24-port GbE board on a rear shelf: ports 1-16 = server BMCs,",
                                                                   "17-22 spare (hub, PDU), 23 = KVM jumper, 24 = uplink.",
                                                                   "Mode A (aux power): short rear jumper KVM -> port 23,",

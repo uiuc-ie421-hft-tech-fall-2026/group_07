@@ -1,7 +1,7 @@
 {
  "status": "PASS",
  "failed": 0,
- "total": 376,
+ "total": 375,
  "power": [
   {
    "variant": "1U",
@@ -120,30 +120,6 @@
   },
   {
    "group": "panel",
-   "check": "1U_front: KVM_POE cut inside panel field",
-   "ok": true,
-   "detail": "x 22.7..37.3 of 6.0..432.4, y 13.8..30.0 of 3.8..39.9"
-  },
-  {
-   "group": "panel",
-   "check": "1U_front: KVM_POE mating plug inside chassis outline",
-   "ok": true,
-   "detail": "y 12.85..30.85 of 0..43.7"
-  },
-  {
-   "group": "panel",
-   "check": "1U_front: AUX_DC cut inside panel field",
-   "ok": true,
-   "detail": "x 49.5..60.5 of 6.0..432.4, y 16.4..27.4 of 3.8..39.9"
-  },
-  {
-   "group": "panel",
-   "check": "1U_front: AUX_DC mating plug inside chassis outline",
-   "ok": true,
-   "detail": "y 15.85..27.85 of 0..43.7"
-  },
-  {
-   "group": "panel",
    "check": "1U_front: LED_PWR cut inside panel field",
    "ok": true,
    "detail": "x 71.9..78.1 of 6.0..432.4, y 18.8..25.0 of 3.8..39.9"
@@ -252,9 +228,33 @@
   },
   {
    "group": "panel",
+   "check": "1U_rear: AUX_DC cut inside panel field",
+   "ok": true,
+   "detail": "x 8.5..19.5 of 6.0..432.4, y 26.5..37.5 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: AUX_DC mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 26.00..38.00 of 0..43.7"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: KVM_POE cut inside panel field",
+   "ok": true,
+   "detail": "x 6.7..21.3 of 6.0..432.4, y 5.4..21.6 of 3.8..39.9"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: KVM_POE mating plug inside chassis outline",
+   "ok": true,
+   "detail": "y 4.50..22.50 of 0..43.7"
+  },
+  {
+   "group": "panel",
    "check": "1U_rear: VGA01 cut inside panel field",
    "ok": true,
-   "detail": "x 14.0..24.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 30.0..40.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -266,7 +266,7 @@
    "group": "panel",
    "check": "1U_rear: VGA02 cut inside panel field",
    "ok": true,
-   "detail": "x 38.0..48.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 54.0..64.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -278,7 +278,7 @@
    "group": "panel",
    "check": "1U_rear: VGA03 cut inside panel field",
    "ok": true,
-   "detail": "x 62.0..72.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 78.0..88.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -290,7 +290,7 @@
    "group": "panel",
    "check": "1U_rear: VGA04 cut inside panel field",
    "ok": true,
-   "detail": "x 86.0..96.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 102.0..112.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -302,7 +302,7 @@
    "group": "panel",
    "check": "1U_rear: VGA05 cut inside panel field",
    "ok": true,
-   "detail": "x 110.0..120.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 126.0..136.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -314,7 +314,7 @@
    "group": "panel",
    "check": "1U_rear: VGA06 cut inside panel field",
    "ok": true,
-   "detail": "x 134.0..144.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 150.0..160.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -326,7 +326,7 @@
    "group": "panel",
    "check": "1U_rear: VGA07 cut inside panel field",
    "ok": true,
-   "detail": "x 158.0..168.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 174.0..184.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -338,7 +338,7 @@
    "group": "panel",
    "check": "1U_rear: VGA08 cut inside panel field",
    "ok": true,
-   "detail": "x 182.0..192.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 198.0..208.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -350,7 +350,7 @@
    "group": "panel",
    "check": "1U_rear: VGA09 cut inside panel field",
    "ok": true,
-   "detail": "x 206.0..216.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 222.0..232.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -362,7 +362,7 @@
    "group": "panel",
    "check": "1U_rear: VGA10 cut inside panel field",
    "ok": true,
-   "detail": "x 230.0..240.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 246.0..256.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -374,7 +374,7 @@
    "group": "panel",
    "check": "1U_rear: VGA11 cut inside panel field",
    "ok": true,
-   "detail": "x 254.0..264.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 270.0..280.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -386,7 +386,7 @@
    "group": "panel",
    "check": "1U_rear: VGA12 cut inside panel field",
    "ok": true,
-   "detail": "x 278.0..288.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 294.0..304.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -398,7 +398,7 @@
    "group": "panel",
    "check": "1U_rear: VGA13 cut inside panel field",
    "ok": true,
-   "detail": "x 302.0..312.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 318.0..328.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -410,7 +410,7 @@
    "group": "panel",
    "check": "1U_rear: VGA14 cut inside panel field",
    "ok": true,
-   "detail": "x 326.0..336.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 342.0..352.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -422,7 +422,7 @@
    "group": "panel",
    "check": "1U_rear: VGA15 cut inside panel field",
    "ok": true,
-   "detail": "x 350.0..360.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 366.0..376.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -434,7 +434,7 @@
    "group": "panel",
    "check": "1U_rear: VGA16 cut inside panel field",
    "ok": true,
-   "detail": "x 374.0..384.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
+   "detail": "x 390.0..400.0 of 6.0..432.4, y 7.4..36.4 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -446,7 +446,7 @@
    "group": "panel",
    "check": "1U_rear: USB_ENTRY cut inside panel field",
    "ok": true,
-   "detail": "x 395.0..419.0 of 6.0..432.4, y 5.9..37.9 of 3.8..39.9"
+   "detail": "x 408.0..432.0 of 6.0..432.4, y 5.9..37.9 of 3.8..39.9"
   },
   {
    "group": "panel",
@@ -456,9 +456,9 @@
   },
   {
    "group": "panel",
-   "check": "1U_rear: VENT_R cut inside panel field",
+   "check": "1U_rear: plugs KVM_POE/VGA01 clear",
    "ok": true,
-   "detail": "x 423.0..431.0 of 6.0..432.4, y 6.9..36.9 of 3.8..39.9"
+   "detail": "2.00 mm"
   },
   {
    "group": "panel",
@@ -547,6 +547,12 @@
   {
    "group": "panel",
    "check": "1U_rear: plugs VGA15/VGA16 clear",
+   "ok": true,
+   "detail": "2.00 mm"
+  },
+  {
+   "group": "panel",
+   "check": "1U_rear: plugs VGA16/USB_ENTRY clear",
    "ok": true,
    "detail": "2.00 mm"
   },
@@ -674,49 +680,13 @@
    "group": "floor",
    "check": "1U: POE_AT inside floor",
    "ok": true,
-   "detail": "x 300.0..390.0, y 140.0..185.0"
+   "detail": "x 320.0..410.0, y 250.0..295.0"
   },
   {
    "group": "floor",
    "check": "1U: POE_AT under lid",
    "ok": true,
    "detail": "z 0.0..25.0 <= 41.1"
-  },
-  {
-   "group": "floor",
-   "check": "1U: SPARE inside floor",
-   "ok": true,
-   "detail": "x 296.7..431.7, y 236.0..381.0"
-  },
-  {
-   "group": "floor",
-   "check": "1U: SPARE under lid",
-   "ok": true,
-   "detail": "z 0.0..27.6 <= 41.1"
-  },
-  {
-   "group": "floor",
-   "check": "1U: front:KVM_POE inside floor",
-   "ok": true,
-   "detail": "x 21.5..38.5, y 0.0..48.0"
-  },
-  {
-   "group": "floor",
-   "check": "1U: front:KVM_POE under lid",
-   "ok": true,
-   "detail": "z 10.1..32.1 <= 41.1"
-  },
-  {
-   "group": "floor",
-   "check": "1U: front:AUX_DC inside floor",
-   "ok": true,
-   "detail": "x 49.0..61.0, y 0.0..25.0"
-  },
-  {
-   "group": "floor",
-   "check": "1U: front:AUX_DC under lid",
-   "ok": true,
-   "detail": "z 15.1..27.1 <= 41.1"
   },
   {
    "group": "floor",
@@ -804,9 +774,33 @@
   },
   {
    "group": "floor",
+   "check": "1U: rear:AUX_DC inside floor",
+   "ok": true,
+   "detail": "x 418.4..430.4, y 563.4..588.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:AUX_DC under lid",
+   "ok": true,
+   "detail": "z 25.2..37.2 <= 41.1"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:KVM_POE inside floor",
+   "ok": true,
+   "detail": "x 415.9..432.9, y 540.4..588.4"
+  },
+  {
+   "group": "floor",
+   "check": "1U: rear:KVM_POE under lid",
+   "ok": true,
+   "detail": "z 1.7..23.7 <= 41.1"
+  },
+  {
+   "group": "floor",
    "check": "1U: rear:VGA01 inside floor",
    "ok": true,
-   "detail": "x 413.1..425.7, y 572.4..588.4"
+   "detail": "x 397.1..409.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -818,7 +812,7 @@
    "group": "floor",
    "check": "1U: rear:VGA02 inside floor",
    "ok": true,
-   "detail": "x 389.1..401.7, y 572.4..588.4"
+   "detail": "x 373.1..385.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -830,7 +824,7 @@
    "group": "floor",
    "check": "1U: rear:VGA03 inside floor",
    "ok": true,
-   "detail": "x 365.1..377.7, y 572.4..588.4"
+   "detail": "x 349.1..361.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -842,7 +836,7 @@
    "group": "floor",
    "check": "1U: rear:VGA04 inside floor",
    "ok": true,
-   "detail": "x 341.1..353.7, y 572.4..588.4"
+   "detail": "x 325.1..337.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -854,7 +848,7 @@
    "group": "floor",
    "check": "1U: rear:VGA05 inside floor",
    "ok": true,
-   "detail": "x 317.1..329.7, y 572.4..588.4"
+   "detail": "x 301.1..313.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -866,7 +860,7 @@
    "group": "floor",
    "check": "1U: rear:VGA06 inside floor",
    "ok": true,
-   "detail": "x 293.1..305.7, y 572.4..588.4"
+   "detail": "x 277.1..289.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -878,7 +872,7 @@
    "group": "floor",
    "check": "1U: rear:VGA07 inside floor",
    "ok": true,
-   "detail": "x 269.1..281.7, y 572.4..588.4"
+   "detail": "x 253.1..265.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -890,7 +884,7 @@
    "group": "floor",
    "check": "1U: rear:VGA08 inside floor",
    "ok": true,
-   "detail": "x 245.1..257.7, y 572.4..588.4"
+   "detail": "x 229.1..241.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -902,7 +896,7 @@
    "group": "floor",
    "check": "1U: rear:VGA09 inside floor",
    "ok": true,
-   "detail": "x 221.1..233.7, y 572.4..588.4"
+   "detail": "x 205.1..217.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -914,7 +908,7 @@
    "group": "floor",
    "check": "1U: rear:VGA10 inside floor",
    "ok": true,
-   "detail": "x 197.1..209.7, y 572.4..588.4"
+   "detail": "x 181.1..193.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -926,7 +920,7 @@
    "group": "floor",
    "check": "1U: rear:VGA11 inside floor",
    "ok": true,
-   "detail": "x 173.1..185.7, y 572.4..588.4"
+   "detail": "x 157.1..169.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -938,7 +932,7 @@
    "group": "floor",
    "check": "1U: rear:VGA12 inside floor",
    "ok": true,
-   "detail": "x 149.1..161.7, y 572.4..588.4"
+   "detail": "x 133.1..145.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -950,7 +944,7 @@
    "group": "floor",
    "check": "1U: rear:VGA13 inside floor",
    "ok": true,
-   "detail": "x 125.1..137.7, y 572.4..588.4"
+   "detail": "x 109.1..121.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -962,7 +956,7 @@
    "group": "floor",
    "check": "1U: rear:VGA14 inside floor",
    "ok": true,
-   "detail": "x 101.1..113.7, y 572.4..588.4"
+   "detail": "x 85.1..97.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -974,7 +968,7 @@
    "group": "floor",
    "check": "1U: rear:VGA15 inside floor",
    "ok": true,
-   "detail": "x 77.1..89.7, y 572.4..588.4"
+   "detail": "x 61.1..73.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -986,7 +980,7 @@
    "group": "floor",
    "check": "1U: rear:VGA16 inside floor",
    "ok": true,
-   "detail": "x 53.1..65.7, y 572.4..588.4"
+   "detail": "x 37.1..49.7, y 572.4..588.4"
   },
   {
    "group": "floor",
@@ -998,7 +992,7 @@
    "group": "floor",
    "check": "1U: rear:USB_ENTRY inside floor",
    "ok": true,
-   "detail": "x 19.4..43.4, y 548.4..588.4"
+   "detail": "x 6.4..30.4, y 548.4..588.4"
   },
   {
    "group": "floor",
@@ -1008,7 +1002,7 @@
   },
   {
    "group": "floor",
-   "check": "1U: 38 envelopes checked pairwise",
+   "check": "1U: 37 envelopes checked pairwise",
    "ok": true,
    "detail": ""
   },

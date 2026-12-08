@@ -52,8 +52,6 @@
 
   "panels": {
     "1U_front": [
-      {"id": "KVM_POE", "type": "RJ45_KEYSTONE", "x": 30,  "y": 21.85, "label": "KVM / PoE IN"},
-      {"id": "AUX_DC",  "type": "DC_JACK",       "x": 55,  "y": 21.85, "label": "AUX 12 V", "label_above": true},
       {"id": "LED_PWR", "type": "LED5", "x": 75,  "y": 21.85, "label": "PWR", "label_above": true},
       {"id": "LED_AUX", "type": "LED5", "x": 85,  "y": 21.85, "label": "AUX"},
       {"id": "LED_POE", "type": "LED5", "x": 95,  "y": 21.85, "label": "PoE", "label_above": true},
@@ -65,9 +63,10 @@
       {"id": "VENT_F2", "type": "VENT", "x": 400, "y": 21.85, "w": 50, "h": 30}
     ],
     "1U_rear": [
-      {"array": {"id": "VGA{n:02d}", "type": "VGA_V", "x0": 19, "pitch": 24, "count": 16, "y": 21.85, "label": "VGA {n}"}},
-      {"id": "USB_ENTRY", "type": "USB_ENTRY_1U", "x": 407, "y": 21.85, "label": "USB01-16"},
-      {"id": "VENT_R",  "type": "VENT", "x": 427, "y": 21.85, "w": 8, "h": 30}
+      {"id": "AUX_DC",  "type": "DC_JACK",       "x": 14, "y": 32,   "label": "AUX 12 V", "label_above": true},
+      {"id": "KVM_POE", "type": "RJ45_KEYSTONE", "x": 14, "y": 13.5, "label": "KVM/PoE"},
+      {"array": {"id": "VGA{n:02d}", "type": "VGA_V", "x0": 35, "pitch": 24, "count": 16, "y": 21.85, "label": "VGA {n}"}},
+      {"id": "USB_ENTRY", "type": "USB_ENTRY_1U", "x": 420, "y": 21.85, "label": "USB01-16"}
     ],
     "2U_front": [
       {"id": "LED_PWR", "type": "LED5", "x": 75,  "y": 44, "label": "PWR", "label_above": true},
@@ -105,8 +104,7 @@
       {"id": "BMC",   "kind": "bmc", "x": 300, "y": 30, "w": 120, "d": 100, "h": 28, "label": "BMC board"}
     ],
     "1U": [
-      {"id": "POE_AT", "kind": "power", "x": 300, "y": 140, "w": 90, "d": 45, "h": 25, "label": "802.3at splitter 12 V"},
-      {"id": "SPARE",  "kind": "spare", "x": 296.7, "y": 236, "w": 135, "d": 145, "h": 27.6, "label": "spare slot (ATX expander)"}
+      {"id": "POE_AT", "kind": "power", "x": 320, "y": 250, "w": 90, "d": 45, "h": 25, "label": "802.3at splitter 12 V"}
     ],
     "2U": [
       {"id": "POE_BT", "kind": "power", "x": 310, "y": 250, "w": 100, "d": 60, "h": 32, "label": "802.3bt splitter 12 V"},

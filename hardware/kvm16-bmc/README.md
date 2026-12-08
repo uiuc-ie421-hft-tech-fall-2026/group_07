@@ -2,7 +2,7 @@
 
 A rack box that is the BMC, or the IP-KVM fallback, for **sixteen servers**. Sixteen VGA inputs go into the 16:1 module tree from [`vga-switcher-16in`](../vga-switcher-16in/README.md). Sixteen captive USB leads come out of the 1-of-16 selector from `usb-switcher-16in` (in progress). One controller handles both: a Pi 4B with VGA→HDMI→CSI capture, plus a new **BMC board**. The box runs from **aux 12 V or PoE** and joins a **BMC network** where every server's own IPMI/BMC port also lives.
 
-- **1U**: one KVM/PoE cable to an external switch that holds all the BMC ports. KVM/PoE and AUX DC are on the front, because the rear is full of VGA sockets.
+- **1U**: one KVM/PoE cable to an external switch that holds all the BMC ports. Every cable lands on the rear: KVM/PoE and AUX DC are stacked in one column beside the 16 VGA sockets.
 - **2U**: the switch is **built into the back**. A 24-port board on a rear shelf takes the 16 server BMC cables directly, next to the 16 VGA inputs and the USB leads.
 
 **Status: concept and allocation.** The architecture, BMC board specification, GPIO map, power budget and both chassis layouts are checked against their *allocated* envelopes. Nothing here is a fabrication release. The BMC board has no schematic yet, and the panel drawings are not cutting templates.
