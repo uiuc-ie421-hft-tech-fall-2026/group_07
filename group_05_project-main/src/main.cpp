@@ -451,6 +451,43 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         if (audit_handle_http(c, hm)) return;
         if (memory_findings_handle_http(c, hm, audit_user)) return;
+        if (mg_match(hm->uri, mg_str("/api/bmc/fans"), NULL) &&
+            mg_strcasecmp(hm->method, mg_str("POST")) == 0) {
+            const char *verified = std::getenv("KVM_BMC_VERIFIED");
+            if (!verified || std::strcmp(verified, "1") != 0) {
+                reply_json_error(c, 503, "bmc_unavailable", "BMC not enabled");
+                return;
+            }
+            char *mode_s = mg_json_get_str(hm->body, "$.mode");
+            char *profile_s = mg_json_get_str(hm->body, "$.profile");
+            const std::string mode = mode_s ? mode_s : "";
+            const std::string profile = profile_s ? profile_s : "";
+            if (mode_s) mg_free(mode_s);
+            if (profile_s) mg_free(profile_s);
+            const bool mode_ok = mode.empty() || mode == "bmc" || mode == "advise" || mode == "auto";
+            const bool profile_ok = profile.empty() || profile == "quiet" || profile == "balanced" ||
+                                    profile == "cool";
+            if ((mode.empty() && profile.empty()) || !mode_ok || !profile_ok) {
+                reply_json_error(c, 400, "invalid_fan_settings", "mode or profile required");
+                return;
+            }
+            std::string summary;
+            if (!mode.empty()) summary = "mode=" + mode;
+            if (!profile.empty()) summary += (summary.empty() ? "profile=" : " profile=") + profile;
+            // Letting the hub drive the fans can overheat the target if it goes
+            // wrong, so only an admin may switch it on.
+            if (mode == "auto" && (!have_session || !auth_is_admin(session))) {
+                audit_log(audit_user, "fan_control", summary, "bmc", "denied");
+                reply_json_error(c, 403, "forbidden", "admin role required");
+                return;
+            }
+            std::string body = "{";
+            if (!mode.empty()) body += "\"mode\":\"" + mode + "\"";
+            if (!profile.empty()) body += std::string(mode.empty() ? "" : ",") + "\"profile\":\"" + profile + "\"";
+            body += "}";
+            bmc_proxy_fans(c, body, summary, audit_user);
+            return;
+        }
         if (bmc_proxy_handle_http(c, hm)) return;
         if (inventory_handle_http(c, hm, audit_user)) return;
 

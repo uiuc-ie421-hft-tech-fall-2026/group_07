@@ -15,6 +15,7 @@
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
+    <script src="fan_control.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js" defer></script>
     <script src="rack.js?v=room2" defer></script>
@@ -518,9 +519,35 @@
             <section class="panel-section" data-panel-tab="monitoring" hidden>
               <div class="section-title">
                 <h3>BMC monitoring</h3>
-                <span class="section-meta">Read-only</span>
               </div>
               <p id="bmc-health" class="status-message" role="status" aria-live="polite">Checking BMC…</p>
+              <div id="fan-control" class="fan-control" hidden>
+                <div class="section-header-row">
+                  <span class="section-subtitle">Fan control</span>
+                </div>
+                <p id="fan-summary" class="status-message" role="status" aria-live="polite"></p>
+                <div class="fan-settings">
+                  <div class="segmented" role="group" aria-label="Who controls the fans">
+                    <button type="button" class="btn" data-fan-mode="bmc" aria-pressed="false">BMC decides</button>
+                    <button type="button" class="btn" data-fan-mode="advise" aria-pressed="false">Advise only</button>
+                    <button type="button" class="btn" data-fan-mode="auto" aria-pressed="false">Hub controls</button>
+                  </div>
+                  <label class="fan-profile" for="fan-profile">Profile
+                    <select id="fan-profile" class="text-input">
+                      <option value="quiet">Quiet</option>
+                      <option value="balanced">Balanced</option>
+                      <option value="cool">Cool</option>
+                    </select>
+                  </label>
+                </div>
+                <p id="fan-mode-note" class="note"></p>
+                <ul id="fan-zones" class="sensor-list fan-zones" aria-label="Fan zones"></ul>
+                <ul id="fan-warnings" class="record-list" aria-label="Fan warnings"></ul>
+                <details class="fan-log">
+                  <summary>Recent fan decisions</summary>
+                  <ul id="fan-decisions" class="record-list" aria-label="Fan decisions"></ul>
+                </details>
+              </div>
               <div class="section-header-row">
                 <span class="section-subtitle">Sensors</span>
               </div>

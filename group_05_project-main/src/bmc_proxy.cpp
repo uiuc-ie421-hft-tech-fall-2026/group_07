@@ -13,10 +13,11 @@ struct Request {
     uint64_t started_ms;
     bool answered = false;
     std::string path;
-    std::string body;         // non-empty for the power action POST
+    std::string body;         // non-empty for the power action and fan settings POSTs
     std::string audit_user;
     std::string audit_action;
     uint64_t timeout_ms = 1500;
+    bool relay = false;       // fan settings: pass the sidecar's status and body through
 };
 
 mg_connection *browser_for(mg_mgr *mgr, unsigned long id);
@@ -52,6 +53,24 @@ void power_result(mg_connection *upstream, Request *request, int status) {
     }
 }
 
+// Fan settings: audit the outcome and pass the sidecar's answer through.
+void relay_result(mg_connection *upstream, Request *request, int status, mg_str body) {
+    if (request->answered) return;
+    request->answered = true;
+    const bool ok = status == 200;
+    audit_log(request->audit_user, "fan_control", request->audit_action, "bmc",
+              ok ? "ok" : status == 403 ? "denied" : "error");
+    mg_connection *browser = browser_for(upstream->mgr, request->browser_id);
+    if (!browser) return;
+    if (status == 0 || body.len == 0 || body.len > 200000) {
+        mg_http_reply(browser, 503, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                      "{\"error\":\"bmc_unavailable\"}\n");
+        return;
+    }
+    mg_http_reply(browser, status, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                  "%.*s", static_cast<int>(body.len), body.buf);
+}
+
 mg_connection *browser_for(mg_mgr *mgr, unsigned long id) {
     for (mg_connection *item = mgr->conns; item; item = item->next)
         if (item->id == id && !item->is_closing) return item;
@@ -59,6 +78,7 @@ mg_connection *browser_for(mg_mgr *mgr, unsigned long id) {
 }
 
 void unavailable(mg_connection *upstream, Request *request) {
+    if (request->relay) { relay_result(upstream, request, 0, mg_str("")); return; }
     if (!request->body.empty()) { power_result(upstream, request, 0); return; }
     if (request->answered) return;
     request->answered = true;
@@ -80,7 +100,9 @@ void upstream_handler(mg_connection *upstream, int event, void *event_data) {
         }
     } else if (event == MG_EV_HTTP_MSG) {
         auto *message = static_cast<mg_http_message *>(event_data);
-        if (!request->body.empty()) {
+        if (request->relay) {
+            relay_result(upstream, request, mg_http_status(message), message->body);
+        } else if (!request->body.empty()) {
             power_result(upstream, request, mg_http_status(message));
         } else if (mg_http_status(message) != 200 || message->body.len > 200000) {
             unavailable(upstream, request);
@@ -114,6 +136,7 @@ bool bmc_proxy_handle_http(mg_connection *c, mg_http_message *hm) {
     else if (uri == "/api/bmc/sensors") path = "/sensors";
     else if (uri == "/api/bmc/events") path = "/events";
     else if (uri == "/api/bmc/history") path = "/history";
+    else if (uri == "/api/bmc/fans") path = "/fans";
     else return false;
     if (mg_strcmp(hm->method, mg_str("GET")) != 0) {
         mg_http_reply(c, 405, "Content-Type: application/json\r\n", "{\"error\":\"method_not_allowed\"}\n");
@@ -146,6 +169,23 @@ bool bmc_proxy_handle_http(mg_connection *c, mg_http_message *hm) {
         return true;
     }
     return true;
+}
+
+void bmc_proxy_fans(mg_connection *c, const std::string &body, const std::string &summary,
+                    const std::string &user) {
+    char url[64];
+    std::snprintf(url, sizeof(url), "http://127.0.0.1:%u", sidecar_port());
+    auto *request = new Request{c->id, mg_millis(), false, "/fans"};
+    request->body = body;
+    request->relay = true;
+    request->audit_user = user;
+    request->audit_action = summary;
+    request->timeout_ms = 15000;  // engaging can wait on several IPMI round trips
+    if (!mg_http_connect(c->mgr, url, upstream_handler, request)) {
+        delete request;
+        audit_log(user, "fan_control", summary, "bmc", "error");
+        mg_http_reply(c, 503, "Content-Type: application/json\r\n", "{\"error\":\"bmc_unavailable\"}\n");
+    }
 }
 
 void bmc_proxy_power(mg_connection *c, const std::string &action, const std::string &user) {
