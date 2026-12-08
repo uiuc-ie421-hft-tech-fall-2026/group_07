@@ -64,7 +64,7 @@ The probe reads temperatures and fans from `Chassis/Sensors` or, on older BMCs s
 | `GET /api/bmc/fans` | Controller state: `mode`, `profile`, `control_enabled`, `engaged`, `bmc_mode`, `fault`, `override`, `min_duty`, `zones[{zone,label,duty,written,pressure,hottest,reason}]`, `fan_power_pct`, `warnings[]`, `decisions[]`. |
 | `POST /api/bmc/fans` `{mode?, profile?}` | Change mode and/or profile. `mode:"auto"` needs an admin (403 otherwise) and `FAN_CONTROL=1` (the sidecar answers 403 `fan_control_disabled`). Audited as `fan_control` via `bmc`. |
 
-Both need the BMC to be verified (`KVM_BMC_VERIFIED=1`), like the rest of the BMC tab.
+`POST` needs the BMC to be verified (`KVM_BMC_VERIFIED=1`); otherwise the console answers 503 `bmc_unavailable`. `GET` goes to the sidecar either way, but the BMC tab shows fan control only on a verified BMC.
 
 ## Trying it on the server
 
