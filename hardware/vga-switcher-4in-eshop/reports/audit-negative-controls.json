@@ -1,0 +1,36 @@
+{
+  "result": "PASS",
+  "board_sha256": "639f7567f5cb1ae00530aeefc799f7fd80844b07b04271bf2a7c409bac55fbce",
+  "tests": [
+    {
+      "fault": "cut_control_trace",
+      "detected": true,
+      "exit_code": 1,
+      "split_nets": {
+        "/GPIO_A": 2
+      },
+      "dangling_endpoints": 2,
+      "orphan_groups": 0
+    },
+    {
+      "fault": "orphan_trace",
+      "detected": true,
+      "exit_code": 1,
+      "split_nets": {
+        "/OUT_R": 2
+      },
+      "dangling_endpoints": 2,
+      "orphan_groups": 1
+    },
+    {
+      "fault": "remove_ground_rivets",
+      "detected": true,
+      "exit_code": 1,
+      "split_nets": {
+        "/GND": 14
+      },
+      "dangling_endpoints": 0,
+      "orphan_groups": 0
+    }
+  ]
+}

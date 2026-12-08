@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1050" viewBox="0 0 1200 1050">
+<rect width="1200" height="1050" fill="#f6f8fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#172d42} .small{font-size:15px} .label{font-size:19px;font-weight:bold}</style>
+<text x="36" y="42" font-size="28" font-weight="bold">1U PCB floor plan — two columns, three rows</text>
+<text x="36" y="72" class="small">All five 135 × 145 mm boards rotated 90° • top view • no measured chassis or harness routing yet</text>
+<g transform="translate(85,140) scale(1.6)">
+<rect width="330" height="500" fill="#e7ecf1" stroke="#758699" stroke-dasharray="3,2"/>
+<text x="165" y="24" text-anchor="middle" font-size="9">REAR: 50 mm wiring allowance</text>
+<rect x="15" y="50" width="145" height="135" fill="white" stroke="#2d6fbc" stroke-width="1"/>
+<text x="87.5" y="101" text-anchor="middle" font-size="15" font-weight="bold">B1</text>
+<text x="87.5" y="122" text-anchor="middle" font-size="8">145 across × 135 deep</text>
+<text x="87.5" y="140" text-anchor="middle" font-size="7">49 rivets / two layers</text>
+<rect x="170" y="50" width="145" height="135" fill="white" stroke="#17836c" stroke-width="1"/>
+<text x="242.5" y="101" text-anchor="middle" font-size="15" font-weight="bold">B2</text>
+<text x="242.5" y="122" text-anchor="middle" font-size="8">145 across × 135 deep</text>
+<text x="242.5" y="140" text-anchor="middle" font-size="7">49 rivets / two layers</text>
+<rect x="15" y="195" width="145" height="135" fill="white" stroke="#9462b4" stroke-width="1"/>
+<text x="87.5" y="246" text-anchor="middle" font-size="15" font-weight="bold">B3</text>
+<text x="87.5" y="267" text-anchor="middle" font-size="8">145 across × 135 deep</text>
+<text x="87.5" y="285" text-anchor="middle" font-size="7">49 rivets / two layers</text>
+<rect x="170" y="195" width="145" height="135" fill="white" stroke="#bf7425" stroke-width="1"/>
+<text x="242.5" y="246" text-anchor="middle" font-size="15" font-weight="bold">B4</text>
+<text x="242.5" y="267" text-anchor="middle" font-size="8">145 across × 135 deep</text>
+<text x="242.5" y="285" text-anchor="middle" font-size="7">49 rivets / two layers</text>
+<rect x="15" y="340" width="145" height="135" fill="white" stroke="#172d42" stroke-width="1"/>
+<text x="87.5" y="391" text-anchor="middle" font-size="15" font-weight="bold">M1</text>
+<text x="87.5" y="412" text-anchor="middle" font-size="8">145 across × 135 deep</text>
+<text x="87.5" y="430" text-anchor="middle" font-size="7">49 rivets / two layers</text>
+<text x="242.5" y="395" text-anchor="middle" font-size="10">Unallocated space</text>
+<text x="242.5" y="414" text-anchor="middle" font-size="7">USB/Pi/capture fit unverified</text>
+<text x="165" y="490" text-anchor="middle" font-size="8">FRONT: 25 mm wiring allowance</text>
+</g>
+<text x="650" y="175" class="small" >BOARD ENVELOPE: 300 × 425 mm</text>
+<text x="650" y="210" class="small" >10 mm between boards; 15 mm side margins.</text>
+<text x="650" y="260" class="small" >RESERVED CLEAR FLOOR: 330 × 500 mm</text>
+<text x="650" y="295" class="small" >Rear-panel region requires more width.</text>
+<text x="650" y="330" class="small" >Nominal rack width is not usable internal width.</text>
+<text x="650" y="380" class="small" >Preliminary height budget: 27.6 mm</text>
+<text x="650" y="415" class="small" >6 mm standoff + 1.6 mm PCB + 20 mm above.</text>
+<text x="650" y="450" class="small" >Check actual rivets, cables, lid and supports.</text>
+<text x="650" y="500" class="small" >16 VGA + 16 USB leads at the rear.</text>
+<text x="650" y="535" class="small" >Some input harnesses cross the rear bank row.</text>
+<text x="650" y="570" class="small" >No detailed harness routes are shown.</text>
+<text x="650" y="620" class="small" >Measure longest coax paths and bench-test</text>
+<text x="650" y="650" class="small" >two cascaded modules at those lengths.</text>
+<text x="650" y="700" class="small" >The unused position is not a confirmed</text>
+<text x="650" y="730" class="small" >USB selector / Pi / converter mount.</text>
+<text x="650" y="790" class="small" >2U fallback keeps these floor requirements</text>
+<text x="650" y="820" class="small" >unless the board placement is redesigned.</text>
+<text x="45" y="995" class="small" >Planning dimensions only. Select the chassis and actual cables before freezing mounting holes or panel machining.</text>
+</svg>

@@ -1,0 +1,18 @@
+{
+  "broken_SEL_B": {
+    "result": "DETECTED",
+    "split_nets": {
+      "/SEL_B": 2
+    },
+    "dangling_endpoints": 0,
+    "copper_without_pads": 0
+  },
+  "isolated_stub": {
+    "result": "DETECTED",
+    "split_nets": {
+      "/SEL_B": 2
+    },
+    "dangling_endpoints": 2,
+    "copper_without_pads": 1
+  }
+}

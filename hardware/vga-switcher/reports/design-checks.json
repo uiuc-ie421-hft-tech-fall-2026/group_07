@@ -1,0 +1,65 @@
+{
+  "result": "PASS",
+  "selection_cases": [
+    {
+      "enable": false,
+      "select_a": 0,
+      "select_b": 0,
+      "connected_input": null,
+      "seven_channels": "PASS"
+    },
+    {
+      "enable": false,
+      "select_a": 0,
+      "select_b": 1,
+      "connected_input": null,
+      "seven_channels": "PASS"
+    },
+    {
+      "enable": false,
+      "select_a": 1,
+      "select_b": 0,
+      "connected_input": null,
+      "seven_channels": "PASS"
+    },
+    {
+      "enable": false,
+      "select_a": 1,
+      "select_b": 1,
+      "connected_input": null,
+      "seven_channels": "PASS"
+    },
+    {
+      "enable": true,
+      "select_a": 0,
+      "select_b": 0,
+      "connected_input": 1,
+      "seven_channels": "PASS"
+    },
+    {
+      "enable": true,
+      "select_a": 0,
+      "select_b": 1,
+      "connected_input": 3,
+      "seven_channels": "PASS"
+    },
+    {
+      "enable": true,
+      "select_a": 1,
+      "select_b": 0,
+      "connected_input": 2,
+      "seven_channels": "PASS"
+    },
+    {
+      "enable": true,
+      "select_a": 1,
+      "select_b": 1,
+      "connected_input": 3,
+      "seven_channels": "PASS"
+    }
+  ],
+  "source_5v_isolation": "PASS",
+  "bom_reference_coverage": "PASS",
+  "kicad_erc_drc_parity": "PASS",
+  "limits": "Ideal static connectivity only; no physical measurements or dynamic switching simulation."
+}

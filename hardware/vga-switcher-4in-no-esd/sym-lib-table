@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "VGA_Switch4") (type "KiCad") (uri "${KIPRJMOD}/VGA_Switch4.kicad_sym") (options "") (descr "VGA4 draft project symbols generated from design.json"))
+)

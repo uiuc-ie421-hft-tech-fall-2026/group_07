@@ -1,0 +1,7 @@
+Item,Quantity,Unit,Selection status,Requirement
+Server USB leads,16,leads,NOT SELECTED,USB-A male at server; shielded USB 2.0 cable; length and diameter pending measured layout
+Rear cable entry,1,assembly,NOT SELECTED,24 x 32 mm allocated region in 1U concept; actual gland or split entry cutout pending
+Individual cable restraint,16,positions,NOT SELECTED,Transfer pull loads to chassis; grommet alone is insufficient
+USB selector subsystem,1,assembly,NOT DESIGNED,One Pi device port to one of sixteen server hosts; default disconnected; no host VBUS ties
+Pi device-side interface,1,assembly,NOT DESIGNED,Model-specific VBUS sensing and reverse-current isolation; local Pi power
+USB selector mounting and cabling,1,lot,NOT DESIGNED,Additional to VGA board floor allowance; controlled differential paths
