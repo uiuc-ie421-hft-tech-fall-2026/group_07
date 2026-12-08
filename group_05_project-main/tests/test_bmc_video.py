@@ -858,5 +858,51 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await ask(), (503, video.STILL_CHECKING))
 
 
+
+def ask_ready(port):
+    """GET /bmc-video-ready once the server listens: (status, body, seconds the answer took)."""
+    deadline = time.monotonic() + 5
+    while True:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        started = time.monotonic()
+        try:
+            connection.request("GET", "/bmc-video-ready")
+            response = connection.getresponse()
+            return response.status, response.read().decode(), time.monotonic() - started
+        except ConnectionRefusedError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+        finally:
+            connection.close()
+
+
+@unittest.skipIf(video.serve is None, "needs websockets 13 or later (websockets.asyncio.server)")
+class ServedReadinessTest(unittest.IsolatedAsyncioTestCase):
+    """main() under the real websockets server on loopback."""
+
+    async def test_an_answer_arrives_before_websockets_drops_the_request(self):
+        # websockets gives the opening handshake 10 s (open_timeout), then closes the
+        # connection with no response. The real budget, with a check that never finishes.
+        never = asyncio.Event()
+
+        async def check_ready(target):
+            await never.wait()
+
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        serve = video.serve
+        with patch.object(video, "configuration", return_value=TARGET), \
+                patch.object(video, "check_ready", check_ready), \
+                patch.object(video, "serve", lambda handler, host, _, **options:
+                             serve(handler, host, port, **options)):
+            main = asyncio.create_task(video.main())
+            self.addCleanup(main.cancel)
+            status, text, seconds = await asyncio.to_thread(ask_ready, port)
+        self.assertEqual((status, text), (503, video.STILL_CHECKING))
+        self.assertGreater(seconds, video.READY_BUDGET - 1)
+        self.assertLess(seconds, 10)
+
 if __name__ == "__main__":
     unittest.main()
