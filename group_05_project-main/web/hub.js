@@ -31,6 +31,18 @@
   }
 
   // Which fields each provider needs, and what "Automatic" means for its two models.
+  function conversationLabel(conversation) {
+    const tag = { watch: "[check] ", summary: "[summary] " }[conversation.started_as || conversation.kind] || "";
+    return tag + (conversation.title || conversation.id);
+  }
+
+  // Under a finished health check or summary run: replying turns it into a chat that keeps its findings.
+  function runReplyNote(conversation) {
+    return "Reply below to ask about this " + (conversation.kind === "summary" ? "summary" : "check") +
+      ": the chat model takes over with the agent's normal access and this " +
+      (conversation.kind === "summary" ? "summary's" : "check's") + " findings.";
+  }
+
   function providerHints(provider) {
     if (provider === "anthropic") {
       return { base: false, key: true, effort: true, models: true, keyPlaceholder: "sk-ant-…",
@@ -59,7 +71,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL };
+    module.exports = { conversationLabel, runReplyNote, snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -293,17 +305,36 @@
     box.textContent = "";
     const watch = state.agent.watch || {};
     if (watch.last_result) {
-      box.appendChild(el("div", { class: watch.last_result.status === "ok" ? "hub-ok" : "hub-warn" },
-        "Last health check " + (watch.last_result.time || "") + ": " + watch.last_result.status));
+      box.appendChild(withChatLink(el("div", { class: watch.last_result.status === "ok" ? "hub-ok" : "hub-warn" },
+        "Last health check " + (watch.last_result.time || "") + ": " + watch.last_result.status),
+        watch.last_result.conversation));
     }
     if (!state.agent.alerts.length) {
       box.appendChild(el("div", {}, "No alerts."));
       return;
     }
     state.agent.alerts.slice(0, 10).forEach((alert) => {
-      box.appendChild(el("div", { class: alert.status === "alert" ? "hub-bad" : "hub-warn" },
-        alert.time + "  " + alert.text));
+      box.appendChild(withChatLink(el("div", { class: alert.status === "alert" ? "hub-bad" : "hub-warn" },
+        alert.time + "  " + alert.text), alert.conversation));
     });
+  }
+
+  // A "Show in chat" button for a health check that is still in memory (the last 40 conversations).
+  function withChatLink(node, id) {
+    if (!id || !state.agent.conversations.some((c) => c.id === id)) return node;
+    const button = el("button", { class: "btn btn-sm", type: "button" }, "Show in chat");
+    button.addEventListener("click", () => openConversation(id).catch(showError));
+    node.appendChild(document.createTextNode(" "));
+    node.appendChild(button);
+    return node;
+  }
+
+  async function openConversation(id, conversation) {
+    state.conversation = conversation || await api("agent/conversations/" + id);
+    renderConversationList();
+    renderConversation();
+    pollConversation();
+    $("chat-log").scrollIntoView({ block: "nearest" });
   }
 
   async function saveAgent(event) {
@@ -345,11 +376,13 @@
     select.textContent = "";
     select.appendChild(el("option", { value: "" }, "New conversation"));
     state.agent.conversations.forEach((conversation) => {
-      const tag = { watch: "[check] ", summary: "[summary] " }[conversation.kind] || "";
-      const label = tag + (conversation.title || conversation.id);
-      select.appendChild(el("option", { value: conversation.id }, label));
+      select.appendChild(el("option", { value: conversation.id }, conversationLabel(conversation)));
     });
-    select.value = state.conversation ? state.conversation.id : "";
+    const current = state.conversation;
+    if (current && !state.agent.conversations.some((c) => c.id === current.id)) {
+      select.appendChild(el("option", { value: current.id }, conversationLabel(current)));
+    }
+    select.value = current ? current.id : "";
   }
 
   function renderConversation() {
@@ -378,6 +411,7 @@
       log.appendChild(box);
     }
     if (conversation.busy) log.appendChild(el("div", { class: "hub-note" }, "Working…"));
+    else if (conversation.kind !== "chat") log.appendChild(el("div", { class: "hub-note" }, runReplyNote(conversation)));
     log.scrollTop = log.scrollHeight;
   }
 
@@ -500,9 +534,14 @@
     $("agent-form").addEventListener("submit", saveAgent);
     $("agent-test").addEventListener("click", testAgent);
     $("agent-watch-now").addEventListener("click", async () => {
-      await api("agent/watch", { method: "POST" }).catch(showError);
-      $("agent-status").textContent = "Health check started; its conversation appears in the list.";
-      setTimeout(() => loadAgent().catch(() => {}), 3000);
+      showError(null);
+      try {
+        const started = await api("agent/watch", { method: "POST" });
+        $("agent-status").textContent = "Health check running; it shows in the chat below.";
+        await openConversation(started.conversation.id, started.conversation);
+      } catch (error) {
+        showError(error);
+      }
     });
     $("chat-form").addEventListener("submit", sendChat);
     $("chat-new").addEventListener("click", () => {

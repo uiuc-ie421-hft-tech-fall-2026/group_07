@@ -15,6 +15,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import urllib.error
@@ -539,6 +540,77 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(self.service.agents.watch_once()["status"], "ok")
         alerts = self.service.agents.alerts()
         self.assertEqual([a["status"] for a in alerts], ["alert"])
+
+    def settings_call(self, changes, id="s1"):
+        return message(block("tool_use", id=id, name="change_hub_settings", input={"changes": changes}),
+                       stop="tool_use")
+
+    def test_an_admin_changes_settings_from_chat(self):
+        self.configure(ACCESS="control", CONFIRM="never")
+        self.anthropic.replies = [
+            message(block("tool_use", id="r1", name="hub_settings", input={}), stop="tool_use"),
+            self.settings_call({"WATCH_INTERVAL_MIN": 15, "SUMMARY_AUTO": False}),
+            message(block("text", text="Health checks now run every 15 minutes.")),
+        ]
+        result = self.service.agents.chat("Check every 15 minutes and stop rewriting the summary",
+                                           user="alice", role="admin", wait=True)
+        self.assertEqual(result["events"][-1]["text"], "Health checks now run every 15 minutes.")
+        saved = self.service.agents.config.load()
+        self.assertEqual((saved["WATCH_INTERVAL_MIN"], saved["SUMMARY_AUTO"]), ("15", "0"))
+        read = self.anthropic.requests[1]["messages"][-1]["content"][0]["content"][0]["text"]
+        self.assertIn('"WATCH_INTERVAL_MIN"', read)
+        self.assertNotIn("sk-ant-test", read)
+        self.assertNotIn("API_KEY_HINT", read)
+        audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual((audit[-1]["tool"], audit[-1]["actor"]), ("hub_agent_settings", "hosted-agent"))
+
+    def test_access_changes_need_an_admins_approval_and_operators_cannot_change_settings(self):
+        self.configure(ACCESS="control", CONFIRM="never")
+        self.anthropic.replies = [self.settings_call({"ACCESS": "full", "CONFIRM": "never"}),
+                                  message(block("text", text="Done."))]
+        waiting = self.service.agents.chat("Give yourself full access", user="alice", role="admin", wait=True)
+        self.assertEqual(waiting["awaiting"]["name"], "change_hub_settings")
+        with self.assertRaisesRegex(hosted.AgentError, "only an admin"):
+            self.service.agents.decide(waiting["id"], True, user="bob", role="operator", wait=True)
+        self.service.agents.decide(waiting["id"], True, user="alice", role="admin", wait=True)
+        self.assertEqual(self.service.agents.config.load()["ACCESS"], "full")
+
+        self.anthropic.replies = [self.settings_call({"WATCH_INTERVAL_MIN": "5"}), message(block("text", text="No."))]
+        self.service.agents.chat("check every 5 minutes", user="bob", role="operator", wait=True)
+        refused = self.anthropic.requests[-1]["messages"][-1]["content"][0]
+        self.assertTrue(refused["is_error"])
+        self.assertIn("only an admin", refused["content"][0]["text"])
+        self.assertEqual(self.service.agents.config.load()["WATCH_INTERVAL_MIN"], "0")
+
+        self.anthropic.replies = [self.settings_call({"API_KEY": "sk-new"}), message(block("text", text="No."))]
+        self.service.agents.chat("use key sk-new", user="alice", role="admin", wait=True)
+        self.assertIn("Hub page", self.anthropic.requests[-1]["messages"][-1]["content"][0]["content"][0]["text"])
+        self.assertEqual(self.service.agents.config.load()["API_KEY"], "sk-ant-test")
+
+    def test_a_health_check_continues_as_a_chat(self):
+        self.configure(ACCESS="control", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="w1", name="server_overview", input={"server": "x9-lab"}), stop="tool_use"),
+            message(block("text", text="ALERT: x9-lab VBAT is low.")),
+        ]
+        started = self.service.agents.watch_once(background=True)
+        self.assertEqual((started["kind"], started["started_as"]), ("watch", "watch"))
+        self.assertEqual(started["title"], "Health check: is anything wrong with any server?")
+        for _ in range(100):
+            if self.service.agents.watch_state.get("last_result"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.service.agents.watch_state["last_result"]["conversation"], started["id"])
+        self.anthropic.replies = [message(block("text", text="Replace the CMOS battery."))]
+        reply = self.chat("What should I do about it?", started["id"])
+        self.assertEqual((reply["kind"], reply["started_as"], reply["access"]), ("chat", "watch", "control"))
+        self.assertEqual(reply["events"][-1]["text"], "Replace the CMOS battery.")
+        sent = self.anthropic.requests[-1]["messages"]
+        self.assertEqual(len(sent), 1)  # the run's record as text, then the question
+        self.assertIn("ALERT: x9-lab VBAT is low.", sent[0]["content"])
+        self.assertIn("server_overview", sent[0]["content"])
+        self.assertTrue(sent[0]["content"].endswith("What should I do about it?"))
+        self.assertIn("power", {tool["name"] for tool in self.anthropic.requests[-1]["tools"]})
 
     def test_refusals_and_provider_errors_reach_the_person(self):
         self.configure()

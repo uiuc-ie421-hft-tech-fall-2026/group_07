@@ -442,20 +442,22 @@ class Handler(BaseHTTPRequestHandler):
             if path == "agent/watch" and method == "POST":
                 if not need("operator"):
                     return
-                threading.Thread(target=service.agents.watch_once, daemon=True).start()
-                return self.send_json(202, {"started": True})
+                started = service.agents.watch_once(background=True)
+                if started is None:
+                    return self.send_json(409, {"error": "the hub agent is off; pick a model provider first"})
+                return self.send_json(202, {"started": True, "conversation": started})
             if path == "agent/chat" and method == "POST":
                 if not need("operator"):
                     return
                 body = self.read_json()
                 return self.send_json(200, service.agents.chat(body.get("message"), body.get("conversation"),
-                                                               user=name))
+                                                               user=name, role=user["role"]))
             if path == "agent/decide" and method == "POST":
                 if not need("operator"):
                     return
                 body = self.read_json()
                 return self.send_json(200, service.agents.decide(body.get("conversation"), body.get("approve"),
-                                                                 user=name))
+                                                                 user=name, role=user["role"]))
             match = re.fullmatch(r"agent/conversations/([0-9a-f]{12})", path)
             if match and method == "GET":
                 return self.send_json(200, service.agents.get(match.group(1)).public())

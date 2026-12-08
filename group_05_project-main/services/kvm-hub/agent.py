@@ -70,9 +70,45 @@ How to work:
   and suggest an alternative.
 - Prefer the gentlest action: soft power-off before hard off; standard fan mode over manual duty.
 - If a tool is refused for access reasons, say what access it needs instead of retrying.
+- When a person asks about or wants to change how you (the hub agent) are set up - models, effort, access,
+  approval policy, health check interval, the Servers summary - use hub_settings and change_hub_settings.
 
 Notes on the tools:
 """ + mcp.INSTRUCTIONS
+
+# Changing these changes what the agent may do or where conversations go: always ask a person first.
+SENSITIVE_SETTINGS = ("PROVIDER", "BASE_URL", "ACCESS", "CONFIRM")
+HUB_TOOLS = [
+    mcp.tool("hub_settings", "Read the hub agent's settings",
+             "The hub agent's own settings with their allowed values, and the last health check. Keys: PROVIDER, "
+             "MODEL (chat and the Servers summary; empty = automatic), WATCH_MODEL (health checks; empty = "
+             "automatic), BASE_URL, ACCESS, CONFIRM (which actions wait for a person), EFFORT, MAX_STEPS, "
+             "WATCH_INTERVAL_MIN (0 = no scheduled health checks), WATCH_PROMPT, SUMMARY_AUTO (1 = rewrite the "
+             "Servers summary when a server changes). The API key is never shown.",
+             required=(), per_target=False),
+    mcp.tool("change_hub_settings", "Change the hub agent's settings",
+             "Change hub agent settings, e.g. {\"WATCH_INTERVAL_MIN\": \"15\", \"WATCH_MODEL\": \"gpt-6-luna\"}. "
+             "Read hub_settings first for the keys and allowed values. Changes apply to new conversations and the "
+             "next health check. Only an admin may change settings; PROVIDER, BASE_URL, ACCESS and CONFIRM changes "
+             "always wait for a person's approval. The API key can only be entered on the Hub page.",
+             {"changes": {"type": "object", "description": "Setting name -> new value (as text)",
+                          "additionalProperties": {"type": ["string", "number", "integer", "boolean"]}}},
+             required=("changes",), level="control", per_target=False),
+]
+HUB_TOOLS_BY_NAME = {spec["name"]: spec for spec in HUB_TOOLS}
+
+
+def spec_for(name):
+    return mcp.TOOLS_BY_NAME.get(name) or HUB_TOOLS_BY_NAME.get(name)
+
+
+def call_level(name, args):
+    if name in HUB_TOOLS_BY_NAME:
+        return HUB_TOOLS_BY_NAME[name]["level"]
+    try:
+        return mcp.required_level(name, args)
+    except Exception:
+        return mcp.TOOLS_BY_NAME[name]["level"]
 
 
 class AgentError(Exception):
@@ -205,7 +241,7 @@ class Reply:
 def tool_specs(access):
     """The tools the agent may see: everything its access level could ever run."""
     cap = ACCESS_LEVELS.index(access)
-    return [spec for spec in mcp.TOOLS if ACCESS_LEVELS.index(spec["level"]) <= cap]
+    return [spec for spec in mcp.TOOLS + HUB_TOOLS if ACCESS_LEVELS.index(spec["level"]) <= cap]
 
 
 class AnthropicProvider:
@@ -460,6 +496,9 @@ class Conversation:
         self.created = self.updated = time.time()
         self.lock = threading.Lock()
         self.result_text = ""
+        self.role = None          # console role of the person who last wrote (admin, operator)
+        self.started_as = kind    # watch and summary runs become chats when a person replies
+        self.log = []             # plain-text record, handed to the chat model when a run becomes a chat
 
     def event(self, kind, **fields):
         self.events.append({"type": kind, "time": time.time(), **fields})
@@ -467,8 +506,8 @@ class Conversation:
 
     def public(self):
         title = next((e["text"] for e in self.events if e["type"] == "user"), "")[:80]
-        return {"id": self.id, "kind": self.kind, "provider": self.provider_name, "model": self.model,
-                "access": self.access, "title": title, "busy": self.busy, "awaiting": self.awaiting,
+        return {"id": self.id, "kind": self.kind, "started_as": self.started_as, "provider": self.provider_name,
+                "model": self.model, "access": self.access, "title": title, "busy": self.busy, "awaiting": self.awaiting,
                 "events": self.events, "created": self.created, "updated": self.updated}
 
 
@@ -503,7 +542,7 @@ class AgentHost:
             raise AgentError("no such conversation (the hub may have restarted)")
         return conversation
 
-    def chat(self, text, conversation_id=None, user="console", wait=False, kind="chat"):
+    def chat(self, text, conversation_id=None, user="console", wait=False, kind="chat", role=None):
         text = (text or "").strip()
         if not text:
             raise AgentError("say something")
@@ -520,17 +559,42 @@ class AgentHost:
                 raise AgentError("the agent is still working on this conversation")
             if conversation.awaiting:
                 raise AgentError("approve or decline the pending action first")
+            model_text = text
+            if conversation.kind != "chat":
+                model_text = self._continue_as_chat(conversation, values) + text
             conversation.busy = True
+            conversation.role = role
             conversation.event("user", text=text, user=user)
-            conversation.messages.append(conversation.provider.user(text))
+            conversation.log.append(f"Person ({user}): {text}")
+            conversation.messages.append(conversation.provider.user(model_text))
         return self._start(conversation, values, wait)
 
-    def decide(self, conversation_id, approve, user="console", wait=False):
+    def _continue_as_chat(self, conversation, values):
+        """A person replied to a health check or summary run: carry on with the chat model and the
+        agent's normal access. The run's model (often a smaller one) and its reasoning do not carry over,
+        so the chat model gets the run's record as text. Returns the preamble for the person's message."""
+        provider = self.provider_factory(role_values(values, "chat"))
+        record = "\n".join(conversation.log)
+        if len(record) > 40000:
+            record = "…" + record[-40000:]
+        label = {"watch": "a health check", "summary": "the Servers summary"}.get(conversation.kind, "a run")
+        conversation.kind = "chat"
+        conversation.provider = provider
+        conversation.provider_name = provider.name
+        conversation.model = getattr(provider, "model", "") or conversation.model
+        conversation.access = values["ACCESS"]
+        conversation.messages = []
+        return (f"Earlier in this conversation the hub ran {label} on its own, read-only. Its record:\n\n"
+                f"{record}\n\nA person now replies to it:\n")
+
+    def decide(self, conversation_id, approve, user="console", wait=False, role=None):
         conversation = self.get(conversation_id)
         values = self.config.load()
         with conversation.lock:
             if not conversation.awaiting:
                 raise AgentError("nothing is waiting for approval")
+            if approve and conversation.awaiting["name"] == "change_hub_settings" and role not in (None, "admin"):
+                raise AgentError("only an admin can approve changes to the hub agent's settings")
             call_id = conversation.awaiting["id"]
             conversation.pending["decisions"][call_id] = (bool(approve), user)
             conversation.event("approved" if approve else "declined", name=conversation.awaiting["name"],
@@ -613,6 +677,7 @@ class AgentHost:
                 conversation.messages.extend(reply.history)
                 if reply.text:
                     conversation.event("assistant", text=reply.text)
+                    conversation.log.append(f"Agent: {reply.text}")
                     conversation.result_text = reply.text
                 if reply.stop == "refusal" or not reply.calls:
                     return
@@ -626,22 +691,31 @@ class AgentHost:
         finally:
             conversation.busy = False
 
-    def _gate(self, call, values):
+    def _gate(self, call, values, conversation=None):
         """run, ask, or a refusal message."""
         name, args = call["name"], call["arguments"]
-        if name not in mcp.TOOLS_BY_NAME:
+        spec = spec_for(name)
+        if spec is None:
             return f"unknown tool {name!r}"
         if call["truncated"] or args is None:
             return "the tool input was cut off or was not valid JSON; call the tool again with complete input"
-        try:
-            level = mcp.required_level(name, args)
-        except Exception:
-            level = mcp.TOOLS_BY_NAME[name]["level"]
-        if ACCESS_LEVELS.index(level) > ACCESS_LEVELS.index(values["ACCESS"]):
-            return (f"{name} needs access={level}; the hosted agent is limited to access={values['ACCESS']} "
+        level = call_level(name, args)
+        access = values["ACCESS"]
+        if conversation is not None and ACCESS_LEVELS.index(conversation.access) < ACCESS_LEVELS.index(access):
+            access = conversation.access
+        if ACCESS_LEVELS.index(level) > ACCESS_LEVELS.index(access):
+            return (f"{name} needs access={level}; the hosted agent is limited to access={access} "
                     "(an admin can raise it on the Hub page)")
+        if name == "change_hub_settings":
+            if conversation is None or conversation.role != "admin":
+                return "only an admin can change the hub agent's settings; ask an admin, or use the Hub page"
+            changes = args.get("changes")
+            if not isinstance(changes, dict) or not changes:
+                return "changes must be an object of setting name -> new value"
+            if any(str(key).upper() in SENSITIVE_SETTINGS for key in changes):
+                return "ask"
         policy = values["CONFIRM"]
-        destructive = mcp.TOOLS_BY_NAME[name]["annotations"]["destructiveHint"]
+        destructive = spec["annotations"]["destructiveHint"]
         if policy == "control" and level != "read" or policy == "destructive" and destructive:
             return "ask"
         return "run"
@@ -650,14 +724,14 @@ class AgentHost:
         pending = conversation.pending
         while len(pending["results"]) < len(pending["calls"]):
             call = pending["calls"][len(pending["results"])]
-            decision = self._gate(call, values)
+            decision = self._gate(call, values, conversation)
             approver = None
             if decision == "ask":
                 if call["id"] not in pending["decisions"]:
-                    level = mcp.required_level(call["name"], call["arguments"])
+                    level = call_level(call["name"], call["arguments"])
                     conversation.awaiting = {"id": call["id"], "name": call["name"],
                                              "arguments": call["arguments"], "level": level,
-                                             "title": mcp.TOOLS_BY_NAME[call["name"]]["title"]}
+                                             "title": spec_for(call["name"])["title"]}
                     conversation.event("approval", **conversation.awaiting)
                     return False
                 approved, approver = pending["decisions"][call["id"]]
@@ -672,25 +746,53 @@ class AgentHost:
             conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=False, summary=decision)
             return {"id": call["id"], "text": json.dumps({"error": decision}), "error": True}
         actor = "hosted-agent" + (f" (approved by {approver})" if approver else "")
+        shown = f"{call['name']}({json.dumps(call['arguments'], default=str)})"
         try:
-            structured, extra = self.hub.call(call["name"], call["arguments"],
-                                              caller={"name": actor, "access": values["ACCESS"]})
+            if call["name"] in HUB_TOOLS_BY_NAME:
+                structured, extra = self._hub_tool(call["name"], call["arguments"], actor), []
+            else:
+                structured, extra = self.hub.call(call["name"], call["arguments"],
+                                                  caller={"name": actor, "access": values["ACCESS"]})
         except (IpmiError, mcp.ToolError) as error:
             payload = {"error": str(error), "kind": getattr(error, "kind", "failed")}
             conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=False,
                                summary=str(error))
+            conversation.log.append(f"Tool {shown} failed: {error}")
             return {"id": call["id"], "text": json.dumps(payload), "error": True}
         except Exception as error:
             conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=False, summary=str(error))
+            conversation.log.append(f"Tool {shown} failed: {error}")
             return {"id": call["id"], "text": json.dumps({"error": str(error)}), "error": True}
         images = [item for item in extra if item.get("type") == "image"]
         text = json.dumps(structured, default=str)
+        conversation.log.append(f"Tool {shown} returned: " + (text if len(text) <= 6000 else text[:6000] + " …"))
         if len(text) > 60000:
             text = text[:60000] + " …(truncated)"
         conversation.event("tool", name=call["name"], arguments=call["arguments"], ok=True,
                            summary=summarize(structured), images=[
                                f"data:{image['mimeType']};base64,{image['data']}" for image in images][:1])
         return {"id": call["id"], "text": text, "error": False, "images": images}
+
+    def _hub_tool(self, name, args, actor):
+        """The agent's own settings, as the Hub page's agent form shows them (never the API key)."""
+        if name == "hub_settings":
+            shown = self.config.public()
+            shown.pop("API_KEY_HINT", None)
+            return {"settings": shown, "allowed": {"PROVIDER": PROVIDERS, "ACCESS": ACCESS_LEVELS,
+                                                   "CONFIRM": CONFIRM_POLICIES, "EFFORT": EFFORTS,
+                                                   "MAX_STEPS": "1-64", "WATCH_INTERVAL_MIN": "0-1440",
+                                                   "SUMMARY_AUTO": ("0", "1")},
+                    "last_health_check": self.watch_state.get("last_result")}
+        changes = {str(key).upper(): ("1" if value is True else "0" if value is False else str(value))
+                   for key, value in (args.get("changes") or {}).items()}
+        if {"API_KEY", "CLEAR_API_KEY"} & set(changes):
+            raise AgentError("the API key can only be entered on the Hub page")
+        before = self.config.load()
+        values = self.config.update(changes)
+        self.hub.audit({"tool": "hub_agent_settings", "actor": actor, "ok": True, "arguments": changes})
+        changed = {key: {"from": before.get(key, ""), "to": values[key]} for key in changes
+                   if before.get(key, "") != values[key]}
+        return {"changed": changed, "note": "applies to new conversations and the next health check"}
 
     # Watch loop ---------------------------------------------------------------------
 
@@ -699,6 +801,14 @@ class AgentHost:
 
         The model sees `prompt`; the conversation shows `label` in its place, so a long data dump does
         not fill the Hub page's chat."""
+        prepared = self._prepare_run(kind, prompt, label, max_steps)
+        if prepared is None:
+            return None
+        conversation, run_values = prepared
+        self._run(conversation, run_values)
+        return conversation
+
+    def _prepare_run(self, kind, prompt, label=None, max_steps=None):
         values = self.config.load()
         if values["PROVIDER"] == "off":
             return None
@@ -711,15 +821,30 @@ class AgentHost:
         self._remember(conversation)
         conversation.busy = True
         conversation.event("user", text=label or prompt, user=kind)
+        conversation.log.append(f"Hub ({kind}): {prompt}")
         conversation.messages.append(provider.user(prompt))
-        self._run(conversation, run_values)
-        return conversation
+        return conversation, run_values
 
-    def watch_once(self):
+    def watch_once(self, background=False):
+        """Run a health check. With background=True, return its conversation at once (the Hub page shows
+        it in the chat while it runs) and record the result when it finishes."""
         values = self.config.load()
-        conversation = self.run_once("watch", values["WATCH_PROMPT"] or WATCH_PROMPT)
-        if conversation is None:
+        prepared = self._prepare_run("watch", values["WATCH_PROMPT"] or WATCH_PROMPT,
+                                     label="Health check: is anything wrong with any server?")
+        if prepared is None:
             return None
+        conversation, run_values = prepared
+
+        def finish():
+            self._run(conversation, run_values)
+            return self._record_watch(conversation)
+
+        if background:
+            threading.Thread(target=finish, daemon=True).start()
+            return conversation.public()
+        return finish()
+
+    def _record_watch(self, conversation):
         text = conversation.result_text.strip()
         errors = [e["text"] for e in conversation.events if e["type"] == "error"]
         status = "alert" if text.upper().startswith("ALERT") else "ok" if text.upper().startswith("OK") else \

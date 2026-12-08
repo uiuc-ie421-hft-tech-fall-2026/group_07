@@ -38,3 +38,10 @@ test("model lists offer automatic, the listed models, a saved one, and a typed n
   assert.deepEqual(modelOptions([], "", "").map((o) => o.value), ["", OTHER_MODEL]);
   assert.equal(modelOptions(["a"], "a", "").filter((o) => o.value === "a").length, 1);
 });
+
+test("health checks keep their tag after a person replies, with a note on what replying does", () => {
+  const { conversationLabel, runReplyNote } = require("../web/hub.js");
+  assert.equal(conversationLabel({ kind: "chat", started_as: "watch", title: "Health check" }), "[check] Health check");
+  assert.equal(conversationLabel({ kind: "chat", title: "hi" }), "hi");
+  assert.match(runReplyNote({ kind: "watch" }), /chat model takes over/);
+});
