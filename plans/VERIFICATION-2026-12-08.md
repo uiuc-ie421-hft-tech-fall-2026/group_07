@@ -76,6 +76,10 @@ acceptance steps was inferred from the software tests.
   agent memory module and matching host initialization; the integrated branch
   carries these through, but its clean deployment is not yet verified.
 - The full repository `make test STRESS_MIB=64 NODE=node.exe` gate passed in
-  WSL Ubuntu. The UI stage reported 52 passing tests. The newly added
-  `make test-bmc-video` target passed all four tests separately; it was added
-  to the aggregate target after that aggregate run had started.
+  WSL Ubuntu on the earlier hub-hardware branch. The UI stage reported 52
+  passing tests. On the new main integration, the four BMC video tests, 44 hub
+  gateway tests, 15 monitor tests, 25 fan tests, and shell syntax checks pass.
+  The release deployment suite fails four cases on the integrated worktree and
+  five on an unmodified `origin/main` worktree in this WSL environment. Its
+  restart expectations need separate investigation before treating the full
+  updated-main aggregate gate as passing.
