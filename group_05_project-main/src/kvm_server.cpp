@@ -314,9 +314,13 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
   }
   else if (mg_match(hm->uri, mg_str("/api/drives"), nullptr)) {
     if (g_client_ws) mg_ws_send(g_client_ws, "{\"cmd\": \"list\"}", 15, WEBSOCKET_OP_TEXT);
+    pthread_mutex_lock(&g_nbd_mutex);
+    const bool mounted = g_nbd_is_mounted;
+    pthread_mutex_unlock(&g_nbd_mutex);
     mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                  "{\"connected\": %s, \"drives\": %s}",
-                  g_client_ws ? "true" : "false", g_drive_cache.empty() ? "[]" : g_drive_cache.c_str());
+                  "{\"connected\": %s, \"mounted\": %s, \"drives\": %s}",
+                  g_client_ws ? "true" : "false", mounted ? "true" : "false",
+                  g_client_ws && !g_drive_cache.empty() ? g_drive_cache.c_str() : "[]");
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
@@ -408,6 +412,7 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
 void kvm_on_close(struct mg_connection *c) {
   if (c == g_client_ws) {
       MG_INFO(("WS: Client disconnected"));
+      g_drive_cache.clear();
       g_client_ws = nullptr;
   }
 }

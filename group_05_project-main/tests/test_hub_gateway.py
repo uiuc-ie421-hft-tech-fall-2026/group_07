@@ -309,6 +309,23 @@ class GatewayCase(unittest.TestCase):
 
 
 class McpHttpTest(GatewayCase):
+    def test_nbd_websocket_requires_an_authorized_token(self):
+        read = self.service.tokens.add("read-client", "read")
+        control = self.service.tokens.add("disk-client", "control")
+        nbd = self.service.tokens.add("nbd-client", "nbd")
+        for token, expected in (("", 401), (read, 401), (control, 200), (nbd, 200)):
+            with self.subTest(token=bool(token), status=expected):
+                headers = {"Authorization": f"Bearer {token}"} if token else {}
+                status, _, _ = self.request("GET", "/hub/nbd-auth", headers=headers)
+                self.assertEqual(status, expected)
+        self.service.tokens.remove("disk-client")
+        status, _, _ = self.request("GET", "/hub/nbd-auth",
+                                    headers={"Authorization": f"Bearer {control}"})
+        self.assertEqual(status, 401)
+        status, reply = self.mcp(nbd, {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        self.assertEqual(status, 403)
+        self.assertIn("NBD tokens", reply["error"])
+
     def test_a_refused_request_leaves_a_kept_alive_connection_usable(self):
         # Caddy reuses upstream connections: a 401/403/405 that leaves the body unread made the
         # next request on the connection fail with 501 (seen on the hub test bench).

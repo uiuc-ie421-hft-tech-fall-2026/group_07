@@ -21,6 +21,17 @@ kvm.lab {
 		}
 	}
 
+	# The native disk client uses a control/full hub token over WSS. Only this
+	# WebSocket route bypasses the browser cookie gate; kvm-web stays loopback-only.
+	handle /ws/client {
+		forward_auth 127.0.0.1:8003 {
+			uri /hub/nbd-auth
+		}
+		reverse_proxy 127.0.0.1:8000 {
+			header_up X-KVM-NBD-Authorized yes
+		}
+	}
+
 	# Only the login document, its stylesheet, and login API are public.
 	@public path /login.html /styles.css /api/auth/login
 	handle @public {

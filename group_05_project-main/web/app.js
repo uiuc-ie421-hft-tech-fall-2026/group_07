@@ -145,7 +145,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (ipDisplay) ipDisplay.innerText = data.ip;
         serverIp = data.ip;
         console.log("Discovered Server IP:", serverIp);
-        updateClientCommands(serverIp);
         return true;
       }
     } catch (e) {
@@ -154,13 +153,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     return false;
   }
 
-  function updateClientCommands(ip) {
+  function updateClientCommands() {
+    const url = `wss://${location.host}/ws/client`;
+    const options = `--server ${url} --token-file hub-token.txt --ca-file hub-ca.crt`;
     if (clientCmdWin) {
-      clientCmdWin.textContent = `usb_client.exe --server ws://${ip}:8000/ws/client`;
+      clientCmdWin.textContent = `usb_client.exe ${options}`;
       
     }
     if (clientCmdLinux) {
-      clientCmdLinux.textContent = `sudo usb_client --server ws://${ip}:8000/ws/client`;
+      clientCmdLinux.textContent = `sudo usb_client ${options}`;
     }
   }
 
@@ -1357,16 +1358,20 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!res.ok) throw new Error("drives fetch failed: " + res.status);
       const data = await res.json();
 
-      if (data.connected) {
+      if (data.mounted) {
+        driveStatus.textContent = "Mounted";
+        driveStatus.classList.add("connected");
+      } else if (data.connected) {
         driveStatus.textContent = "Connected";
         driveStatus.classList.add("connected");
       } else {
         driveStatus.textContent = "Disconnected";
         driveStatus.classList.remove("connected");
       }
-
       driveSelect.innerHTML = "";
       const drives = data.drives || [];
+      if (mountBtn) mountBtn.disabled = !data.connected || data.mounted || !drives.length;
+      if (unmountBtn) unmountBtn.disabled = !data.mounted;
 
       if (!drives.length) {
         const opt = document.createElement("option");
@@ -1384,6 +1389,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     } catch (e) {
       driveStatus.textContent = "Error";
       driveStatus.classList.remove("connected");
+      if (mountBtn) mountBtn.disabled = true;
+      if (unmountBtn) unmountBtn.disabled = true;
     }
   }
 
@@ -1400,10 +1407,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         body: JSON.stringify({ path }),
       });
       if (!res.ok) throw new Error("mount failed");
-      driveStatus.textContent = "Mounted";
-      setTimeout(() => {
-        driveStatus.textContent = prevText;
-      }, 2000);
+      driveStatus.textContent = "Mount requested";
+      setTimeout(refreshDrives, 2000);
     } catch (e) {
       driveStatus.textContent = "Mount error";
       setTimeout(() => {
@@ -1419,10 +1424,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const res = await fetch("/api/unmount", { method: "POST" });
       if (!res.ok) throw new Error("unmount failed");
-      driveStatus.textContent = "Unmounted";
-      setTimeout(() => {
-        driveStatus.textContent = prevText;
-      }, 2000);
+      driveStatus.textContent = "Unmount requested";
+      setTimeout(refreshDrives, 2000);
     } catch (e) {
       driveStatus.textContent = "Unmount error";
       setTimeout(() => {
@@ -1453,6 +1456,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Initial loads
+  updateClientCommands();
   loadFiles();
   refreshDrives();
   refreshBootData();

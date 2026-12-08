@@ -478,24 +478,35 @@ test("USB file controls upload, mount, eject, and delete with their expected pay
 });
 
 test("network drives render status, mount selected path, and unmount", async () => {
+  let mounted = false;
   const h = createHarness((url) => {
-    if (url === "/api/drives") return response({ connected: true, drives: [{ path: "E:\\", label: "Archive" }] });
+    if (url === "/api/drives") return response({ connected: true, mounted, drives: [{ path: "E:\\", label: "Archive" }] });
     if (url === "/api/mount" || url === "/api/unmount") return response({});
     return response({});
   });
   await h.settle();
   const select = h.byId("drive-select");
   assert.equal(h.byId("drive-status").textContent, "Connected");
+  assert.equal(h.byId("client-cmd-linux").textContent,
+    "sudo usb_client --server wss://kvm.local:8000/ws/client --token-file hub-token.txt --ca-file hub-ca.crt");
   assert.equal(select.options[0].textContent, "Archive — E:\\");
   select.value = "E:\\";
   await h.byId("mount-drive").fire("click");
   await h.settle();
   assert.deepEqual(JSON.parse(requestCalls(h, "/api/mount")[0].options.body), { path: "E:\\" });
+  assert.equal(h.byId("drive-status").textContent, "Mount requested");
+  mounted = true;
+  await h.byId("refresh-drives").fire("click");
+  await h.settle();
   assert.equal(h.byId("drive-status").textContent, "Mounted");
   await h.byId("unmount-drive").fire("click");
   await h.settle();
   assert.equal(requestCalls(h, "/api/unmount").length, 1);
-  assert.equal(h.byId("drive-status").textContent, "Unmounted");
+  assert.equal(h.byId("drive-status").textContent, "Unmount requested");
+  mounted = false;
+  await h.byId("refresh-drives").fire("click");
+  await h.settle();
+  assert.equal(h.byId("drive-status").textContent, "Connected");
 });
 
 test("boot catalog marks unavailable images, selects an available image, and shows service details", async () => {

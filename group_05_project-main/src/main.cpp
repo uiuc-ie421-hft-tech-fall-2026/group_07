@@ -430,7 +430,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         // Gate APIs, WebSockets, and static files (except the login allowlist).
         if (!auth_is_public(hm)) {
             AuthUser user;
-            if (!auth_check(hm, &user)) {
+            const struct mg_str *nbd_header = mg_http_get_header(hm, "X-KVM-NBD-Authorized");
+            char peer_ip[64];
+            mg_snprintf(peer_ip, sizeof(peer_ip), "%M", mg_print_ip, &c->rem);
+            const bool nbd_client = mg_match(hm->uri, mg_str("/ws/client"), NULL) &&
+                std::strcmp(peer_ip, "127.0.0.1") == 0 && nbd_header &&
+                mg_strcmp(*nbd_header, mg_str("yes")) == 0;
+            if (!nbd_client && !auth_check(hm, &user)) {
                 if ((mg_strcasecmp(hm->method, mg_str("GET")) == 0 ||
                      mg_strcasecmp(hm->method, mg_str("HEAD")) == 0) &&
                     (mg_match(hm->uri, mg_str("/"), NULL) ||

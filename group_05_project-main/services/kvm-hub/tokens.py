@@ -14,7 +14,7 @@ import threading
 import time
 
 TOKENS_PATH = "/etc/kvm/hub-tokens"
-ACCESS_LEVELS = ("read", "control", "full")
+ACCESS_LEVELS = ("read", "control", "full", "nbd")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}")
 PREFIX = "khub_"
 

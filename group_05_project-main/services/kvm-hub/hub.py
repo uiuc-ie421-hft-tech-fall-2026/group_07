@@ -287,6 +287,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ca()
             if path == "/hub/health":
                 return self.send_json(200, {"ok": True})
+            if path == "/hub/nbd-auth" and method == "GET":
+                header = self.headers.get("Authorization", "")
+                token = header[7:].strip() if header[:7].lower() == "bearer " else ""
+                caller = self.service.tokens.verify(token)
+                if caller is None or caller["access"] not in ("nbd", "control", "full"):
+                    return self.send_empty(401, {"WWW-Authenticate": 'Bearer realm="kvm-nbd"'})
+                return self.send_empty(200)
             if path.startswith("/hub/api/"):
                 return self.console_api(method, path[len("/hub/api/"):])
             self.send_json(404, {"error": "not found"})
@@ -332,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {"error": "missing or unknown bearer token; create one on the console's "
                                                  "Hub page or with: hub.py token add NAME"},
                                   {"WWW-Authenticate": 'Bearer realm="kvm-hub"'})
+        if caller["access"] == "nbd":
+            return self.send_json(403, {"error": "NBD tokens cannot access MCP"})
         version = self.headers.get("MCP-Protocol-Version")
         if version and version not in mcp.PROTOCOL_VERSIONS:
             return self.send_json(400, {"error": f"unsupported MCP-Protocol-Version {version}"})

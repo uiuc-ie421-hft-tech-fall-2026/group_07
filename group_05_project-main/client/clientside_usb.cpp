@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 // -----------------------------------------------------------------------------
@@ -166,6 +168,10 @@ struct nbd_rep { uint32_t magic; uint32_t err; char h[8]; };
 #pragma pack(pop)
 
 static std::string g_server_url = "ws://127.0.0.1:8000/ws/client";
+static std::string g_hub_token;
+static std::string g_hub_ca;
+static std::string g_tls_name;
+static bool g_use_tls = false;
 static std::string g_active_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
 static bool g_mock_drives = false;
@@ -181,13 +187,19 @@ static bool g_drive_is_open = false;
 static void usage(const char *argv0) {
   std::printf(
     "Usage:\n"
-    "  %s --server ws://HOST:8000/ws/client [--mock-drives]\n"
-    "  %s --server ws://HOST:8000/ws/client --drive <PATH>\n"
+    "  %s --server wss://HOST/ws/client --token-file TOKEN_FILE --ca-file CA_FILE [--mock-drives]\n"
+    "  %s --server wss://HOST/ws/client --token-file TOKEN_FILE --ca-file CA_FILE --drive <PATH>\n"
     "\n"
     "Examples:\n"
-    "  %s --server ws://192.168.1.50:8000/ws/client --mock-drives\n"
-    "  %s --server ws://192.168.1.50:8000/ws/client --drive \"\\\\\\\\.\\\\E:\"\n", 
+    "  %s --server wss://192.168.1.50/ws/client --token-file hub-token.txt --ca-file hub-ca.crt --mock-drives\n"
+    "  %s --server wss://192.168.1.50/ws/client --token-file hub-token.txt --ca-file hub-ca.crt --drive \"\\\\\\\\.\\\\E:\"\n",
     argv0, argv0, argv0, argv0);
+}
+
+static std::string read_file(const std::string &path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) return {};
+  return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
 }
 
 static char *scan_drives_json() {
@@ -450,6 +462,12 @@ static struct mg_str unquote(struct mg_str s) {
 }
 
 static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
+  if (ev == MG_EV_CONNECT && g_use_tls) {
+    struct mg_tls_opts opts{};
+    opts.ca = mg_str_n(g_hub_ca.data(), g_hub_ca.size());
+    opts.name = mg_str_n(g_tls_name.data(), g_tls_name.size());
+    mg_tls_init(c, &opts);
+  }
   if (ev == MG_EV_WS_MSG) {
     struct mg_ws_message *wm = (struct mg_ws_message *) ev_data;
 
@@ -503,6 +521,7 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
 }
 
 int main(int argc, char **argv) {
+  std::string token_file, ca_file;
   for (int i = 1; i < argc; i++) {
     if ((std::strcmp(argv[i], "--server") == 0 || std::strcmp(argv[i], "-s") == 0) && i + 1 < argc) {
       g_server_url = argv[++i];
@@ -510,10 +529,42 @@ int main(int argc, char **argv) {
       g_mock_drives = true;
     } else if (std::strcmp(argv[i], "--drive") == 0 && i + 1 < argc) {
       g_active_drive = argv[++i];
+    } else if (std::strcmp(argv[i], "--token-file") == 0 && i + 1 < argc) {
+      token_file = argv[++i];
+    } else if (std::strcmp(argv[i], "--ca-file") == 0 && i + 1 < argc) {
+      ca_file = argv[++i];
     } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
       usage(argv[0]);
       return 0;
     }
+  }
+
+  g_use_tls = g_server_url.compare(0, 6, "wss://") == 0;
+  if (!g_use_tls && !token_file.empty()) {
+    std::fprintf(stderr, "Hub tokens may only be sent over WSS.\n");
+    return 1;
+  }
+  if (g_use_tls && (token_file.empty() || ca_file.empty())) {
+    std::fprintf(stderr, "A hub connection needs --token-file and --ca-file.\n");
+    return 1;
+  }
+  if (!token_file.empty()) {
+    g_hub_token = read_file(token_file);
+    while (!g_hub_token.empty() && (g_hub_token.back() == '\n' || g_hub_token.back() == '\r'))
+      g_hub_token.pop_back();
+    if (g_hub_token.empty() || g_hub_token.find_first_of("\r\n") != std::string::npos) {
+      std::fprintf(stderr, "Token file must contain one token.\n");
+      return 1;
+    }
+  }
+  if (g_use_tls) {
+    g_hub_ca = read_file(ca_file);
+    if (g_hub_ca.empty()) {
+      std::fprintf(stderr, "Cannot read the hub CA file.\n");
+      return 1;
+    }
+    const struct mg_str host = mg_url_host(g_server_url.c_str());
+    g_tls_name.assign(host.buf, host.len);
   }
 
 #ifdef _WIN32
@@ -527,7 +578,8 @@ int main(int argc, char **argv) {
   struct mg_mgr mgr;
   mg_mgr_init(&mgr);
 
-  mg_ws_connect(&mgr, g_server_url.c_str(), ws_handler, NULL, NULL);
+  mg_ws_connect(&mgr, g_server_url.c_str(), ws_handler, NULL,
+                g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
   
   printf("Client running. Connecting to %s...\n", g_server_url.c_str());
 
