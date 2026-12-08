@@ -14,7 +14,9 @@ description = Supermicro X9 test box on the management switch
 host = 192.168.67.10
 user = ADMIN
 password = ADMIN
-# Or keep the password in its own 0600 file (relative to this file's folder):
+# Or keep the password in its own 0600 file (relative to this file's folder). Keep it in
+# /etc/kvm/secrets: the browser BMC console (kvm-bmc-video) gets that folder's files, and
+# this file, as systemd credentials when it starts (restart it after changing them).
 ; password_file = secrets/x9-lab
 #
 # read    - sensors, event log, inventory, network settings, screenshots, serial output
