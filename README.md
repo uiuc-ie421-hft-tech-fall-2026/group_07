@@ -42,7 +42,7 @@ The [semester MVP cut line](plans/SEMESTER-MVP.md), [API catalog](plans/API-CATA
 | M3: PXE/iPXE catalog | Integrated in the authenticated server with a separate boot asset listener; real DHCP/BIOS/UEFI boot remains to be verified. |
 | M4: Alpine/NFS rescue | Builder and file serving are integrated; bundle deployment, target boot, and NFS reboot persistence remain unverified. |
 | M5: dashboard | Management console with status bar, overview, power/reset/CMOS controls, boot, media, inventory, diagnostics and activity views ([guide](group_05_project-main/docs/CONSOLE.md)); the [2026-12-08 verification](plans/VERIFICATION-2026-12-08.md) records it rendering in a browser on the hub, while video from the capture node and HID parity are unverified. |
-| M6–M8 | BMC, agent workflows and fault evaluation remain separate work. |
+| M6–M8 | BMC, agent and evaluation code is now on `main`; see [plans/IMPLEMENTATION-STATUS.md](plans/IMPLEMENTATION-STATUS.md). The [2026-12-08 verification](plans/VERIFICATION-2026-12-08.md) records read-only X9 monitoring and the iKVM console working on the hub; BMC power actions, an end-to-end supervised agent playbook and the two injected-fault runs remain open. |
 
 ## Build and test
 
