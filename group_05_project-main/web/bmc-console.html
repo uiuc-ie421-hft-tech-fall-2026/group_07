@@ -14,7 +14,7 @@
   <div id="state" role="status">Connecting to BMC video…</div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-parser-fix";
     const status = document.getElementById("state");
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const viewer = new RFB(document.getElementById("screen"), `${protocol}//${location.host}/bmc-vnc`, {

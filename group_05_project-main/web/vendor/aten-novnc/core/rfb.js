@@ -2711,28 +2711,45 @@ export default class RFB extends EventTargetMixin {
         // ATEN iKVM proprietary messages
         if (this._rfbAtenIKVM) {
             switch (msgType) {
-                case 4:  // Front Ground Event
-                    if (this._sock.rQwait("ATEN FGE", 20)) { return false; }
-                    this._sock.rQskipBytes(20);
+                case 4: { // ATEN cursor shape: x, y, width, height, flag, optional bitmap
+                    if (this._sock.rQwait("ATEN FGE", 20, 1)) { return false; }
+                    const head = this._sock.rQpeekBytes(20, false);
+                    const width = (head[8] * 0x1000000 + (head[9] << 16) + (head[10] << 8) + head[11]) >>> 0;
+                    const height = (head[12] * 0x1000000 + (head[13] << 16) + (head[14] << 8) + head[15]) >>> 0;
+                    const flag = (head[16] * 0x1000000 + (head[17] << 16) + (head[18] << 8) + head[19]) >>> 0;
+                    const size = 20 + (flag === 1 ? 4 + width * height * 2 : 0);
+                    if (size > 16 * 1024 * 1024) {
+                        this._fail("ATEN cursor shape too large");
+                        return false;
+                    }
+                    if (this._sock.rQwait("ATEN cursor bitmap", size, 1)) { return false; }
+                    this._sock.rQskipBytes(size);
                     return true;
+                }
                 case 22:  // Keep Alive Event
-                    if (this._sock.rQwait("ATEN KA", 1)) { return false; }
+                    if (this._sock.rQwait("ATEN KA", 1, 1)) { return false; }
                     this._sock.rQskipBytes(1);
                     return true;
                 case 51:  // Video Get Info
-                    if (this._sock.rQwait("ATEN VGI", 4)) { return false; }
+                    if (this._sock.rQwait("ATEN VGI", 4, 1)) { return false; }
                     this._sock.rQskipBytes(4);
                     return true;
-                case 55:  // Mouse Get Info
-                    if (this._sock.rQwait("ATEN MGI", 2)) { return false; }
+                case 53:  // Keyboard and mouse status
+                    if (this._sock.rQwait("ATEN KMS", 2, 1)) { return false; }
                     this._sock.rQskipBytes(2);
+                    RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
+                                                 this._fbWidth, this._fbHeight);
+                    return true;
+                case 55:  // Mouse Get Info
+                    if (this._sock.rQwait("ATEN MGI", 3, 1)) { return false; }
+                    this._sock.rQskipBytes(3);
                     return true;
                 case 57:  // Session Message
-                    if (this._sock.rQwait("ATEN SM", 264)) { return false; }
+                    if (this._sock.rQwait("ATEN SM", 264, 1)) { return false; }
                     this._sock.rQskipBytes(264);
                     return true;
                 case 60:  // Get Viewer Lang
-                    if (this._sock.rQwait("ATEN GVL", 8)) { return false; }
+                    if (this._sock.rQwait("ATEN GVL", 8, 1)) { return false; }
                     this._sock.rQskipBytes(8);
                     return true;
             }
