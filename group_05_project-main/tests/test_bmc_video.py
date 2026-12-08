@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -228,6 +229,13 @@ class FakeBmc:
 
     normal          full handshake, then records input until the bridge hangs up
     held            waits for session.resume before it sends its version
+    silent          accepts, then never sends its version
+    no-security     swaps versions, then never sends its security types
+    half-challenge  sends 12 of the 24 challenge bytes
+    no-result       takes the credentials but never answers them
+    no-server-init  accepts the credentials but sends no ServerInit
+
+    A script that stops sending still reads, so it sees the bridge hang up.
     """
 
     def __init__(self, *scripts, offer=b"\x10", result=ACCEPTED):
@@ -260,13 +268,17 @@ class FakeBmc:
         try:
             if script == "held":
                 await session.resume.wait()
-            writer.write(VERSION)
+            if script != "silent":
+                writer.write(VERSION)
             session.version = await reader.readexactly(12)
-            writer.write(bytes([len(self.offer)]) + self.offer)
+            if script != "no-security":
+                writer.write(bytes([len(self.offer)]) + self.offer)
             session.choice = await reader.readexactly(1)
-            writer.write(CHALLENGE)
+            writer.write(CHALLENGE[:12] if script == "half-challenge" else CHALLENGE)
             session.credentials = await reader.readexactly(49)
-            writer.write(self.result + (SERVER_INIT if self.result == ACCEPTED else b""))
+            if script != "no-result":
+                accepted = self.result == ACCEPTED and script != "no-server-init"
+                writer.write(self.result + (SERVER_INIT if accepted else b""))
             session.mouse = await reader.readexactly(3)
             session.ready.set()
             while data := await reader.read(65536):
@@ -470,6 +482,55 @@ class RefusalTest(BridgeCase):
         bmc = await FakeBmc().start(self)
         await self.assert_refused(bmc, FakeBrowser(BROWSER_FRAMES + ["keys"]), "Unexpected text frame")
         self.assertEqual(bmc.sessions[0].input(), b"")
+
+
+class StallTest(BridgeCase):
+    scale = 0.02  # a 10 s limit runs out after 0.2 s
+
+    async def assert_gives_up(self, browser, limit):
+        """bridge() ends with TimeoutError once main.py's limit of that
+        many seconds runs out, and no other."""
+        task = self.spawn(browser)
+        self.assertTrue(await finished(task), "the bridge kept waiting")
+        self.assertIsInstance(task.exception(), asyncio.TimeoutError)
+        self.assertEqual(self.aio.expired, [limit])
+
+    async def test_gives_up_on_a_bmc_that_stalls_in_the_handshake(self):
+        # What the browser has seen when each X9 stalls, and the limit.
+        for script, shown, limit in (
+                ("silent", [], 10),
+                ("no-security", [VERSION], 10),
+                ("half-challenge", [VERSION, b"\x01\x10"], 10),
+                ("no-result", [VERSION, b"\x01\x10", CHALLENGE], 10),
+                ("no-server-init", [VERSION, b"\x01\x10", CHALLENGE], 5)):
+            with self.subTest(script):
+                self.aio.expired.clear()
+                bmc = await FakeBmc(script).start(self)
+                browser = FakeBrowser()
+                await self.assert_gives_up(browser, limit)
+                self.assertEqual(browser.inbox, shown)
+                self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+
+    async def test_gives_up_on_a_bmc_that_never_accepts(self):
+        async def never(host, port):
+            self.aio.dialed.append((host, port))
+            await asyncio.Event().wait()
+
+        self.aio.open_connection = never
+        await self.assert_gives_up(FakeBrowser(), 8)
+        self.assertEqual(self.aio.dialed, [("127.0.0.1", 5900)])
+
+    async def test_gives_up_on_a_web_login_that_never_answers(self):
+        answer = threading.Event()
+        self.addCleanup(answer.set)  # the login thread must end before the loop
+
+        def new_session(target):
+            answer.wait(GUARD)
+            return token(1)
+
+        self.patch("new_session", new_session)
+        await self.assert_gives_up(FakeBrowser(), 30)
+        self.assertEqual(self.aio.dialed, [])
 
 
 if __name__ == "__main__":
