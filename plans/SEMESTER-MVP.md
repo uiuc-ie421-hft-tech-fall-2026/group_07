@@ -21,7 +21,7 @@ If half the backlog dies, **this** still ships for evaluation. Everything else i
 | D1 | BMC as the preferred control path: power, then remote console and virtual media where the vendor allows | Extends M6, which is read-only telemetry today |
 | D2 | Hub-side monitor and notification channel so alerts reach someone without the console open | Built: `kvm-monitor` with webhook (JSON, Slack, Discord, ntfy) and email; see `group_05_project-main/docs/MONITOR.md` |
 | D3 | Agent performs routine, reversible tasks unattended; destructive ones stay gated | Extends M7 |
-| D4 | Fan policy and tuning over the BMC with thermal protection preserved | Built, and merged into `main` in 69861ae: adaptive per-zone control in the BMC sidecar with advise-only default, fan commands through the shared BMC drivers (Supermicro X9 and X10 to X12, Dell iDRAC 7/8; 0b62b79) and hand-back failsafes; see `group_05_project-main/docs/FANS.md`. Not yet run on the X10DRU BMC. |
+| D4 | Fan policy and tuning over the BMC with thermal protection preserved | Built, and merged into `main` in 69861ae: adaptive per-zone control in the BMC sidecar with advise-only default, fan commands through the shared BMC drivers (Supermicro X9 and X10 to X12, Dell iDRAC 7/8; 0b62b79) and hand-back failsafes; see `group_05_project-main/docs/FANS.md`. The controller reads temperatures only from the sidecar's Redfish snapshot, so it cannot run on an X9, which has no Redfish; the hub's X9 test board (firmware 3.19) also refuses the X9 duty write (50be2e0). Not yet run on the X10DRU BMC. |
 
 ## MVP (must ship)
 
