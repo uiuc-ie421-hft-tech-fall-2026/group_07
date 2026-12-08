@@ -19,13 +19,33 @@ API, so everything goes over IPMI-over-LAN plus the ATEN web CGI. Its quirks:
   BMC without touching the host.
 """
 
+from pathlib import Path
 import re
+import socket
 import struct
 import time
 import zlib
 
 from ipmi import IpmiDriver, IpmiError
 import web
+
+def local_ikvm_sessions(host, port=5900, proc_net_tcp="/proc/net/tcp"):
+    """How many established TCP connections this machine has to host:port (the iKVM port).
+
+    The hub's own browser console bridge (kvm-bmc-video) holds one while someone views the
+    console, and an X9 then refuses console previews."""
+    try:
+        packed = socket.inet_aton(host)
+    except OSError:
+        return 0
+    wanted = "%08X:%04X" % (struct.unpack("<I", packed)[0], port)
+    try:
+        lines = Path(proc_net_tcp).read_text().splitlines()[1:]
+    except OSError:
+        return 0
+    return sum(1 for line in lines if len(line.split()) > 3 and line.split()[2] == wanted
+               and line.split()[3] == "01")
+
 
 FAN_MODES = {"standard": 0x00, "full": 0x01, "optimal": 0x02, "pue": 0x03, "heavy_io": 0x04}
 LAN_MODES = {0x00: "dedicated", 0x01: "shared (onboard LAN1)", 0x02: "failover"}
@@ -209,6 +229,10 @@ class SupermicroX9Driver(SupermicroDriver):
                             pass
                     if time.monotonic() > deadline:
                         break
+            if local_ikvm_sessions(self.target["host"]):
+                raise IpmiError("the BMC did not produce a console preview: this hub's browser BMC console "
+                                "(kvm-bmc-video) is connected to the BMC's iKVM, and an X9 serves one console "
+                                "session at a time; close the BMC console tab and try again", "busy")
             raise IpmiError("the BMC did not produce a console preview (the host may have no video "
                             "signal, or another iKVM session holds the console)", "unsupported")
         except web.WebError as error:

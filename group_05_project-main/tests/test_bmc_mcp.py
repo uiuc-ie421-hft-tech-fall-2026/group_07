@@ -406,6 +406,33 @@ class ScreenshotTest(unittest.TestCase):
         with self.assertRaisesRegex(ipmi.IpmiError, "did not produce a console preview"):
             supermicro.SupermicroX9Driver(target).screenshot(wait=1)
 
+    def test_preview_blocked_by_the_hubs_own_console_bridge_says_so(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        web.preview_bmp = make_bmp(47, 41)
+        target = targets.make_target("x9", {"host": "127.0.0.1", "user": "ADMIN", "password": "ADMIN",
+                                            "web": web.base})
+        from unittest import mock
+        with mock.patch.object(supermicro, "local_ikvm_sessions", return_value=1):
+            with self.assertRaises(ipmi.IpmiError) as caught:
+                supermicro.SupermicroX9Driver(target).screenshot(wait=1)
+        self.assertEqual(caught.exception.kind, "busy")
+        self.assertIn("browser BMC console", str(caught.exception))
+
+    def test_local_ikvm_sessions_reads_established_connections(self):
+        # 192.168.50.2:53504 -> 192.168.50.11:5900, once established (01) and once in TIME_WAIT (06).
+        table = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
+                 "   0: 0232A8C0:D100 0B32A8C0:170C 01 00000000:00000000 00:00000000 00000000  0\n"
+                 "   1: 0232A8C0:D102 0B32A8C0:170C 06 00000000:00000000 00:00000000 00000000  0\n"
+                 "   2: 0232A8C0:D104 0C32A8C0:170C 01 00000000:00000000 00:00000000 00000000  0\n")
+        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+            handle.write(table)
+        self.addCleanup(os.unlink, handle.name)
+        self.assertEqual(supermicro.local_ikvm_sessions("192.168.50.11", proc_net_tcp=handle.name), 1)
+        self.assertEqual(supermicro.local_ikvm_sessions("192.168.50.99", proc_net_tcp=handle.name), 0)
+        self.assertEqual(supermicro.local_ikvm_sessions("bmc.example", proc_net_tcp=handle.name), 0)
+        self.assertEqual(supermicro.local_ikvm_sessions("192.168.50.11", proc_net_tcp="/nonexistent"), 0)
+
     def test_bad_web_login(self):
         web = FakeAtenWeb()
         self.addCleanup(web.close)
