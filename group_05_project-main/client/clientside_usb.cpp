@@ -572,6 +572,13 @@ int main(int argc, char **argv) {
     }
     const struct mg_str host = mg_url_host(g_server_url.c_str());
     g_tls_name.assign(host.buf, host.len);
+    // Mongoose's built-in verifier cannot parse Caddy's IP SAN. For an IP URL,
+    // verify against the hub's explicitly supplied private CA instead.
+    const bool ip_host = !g_tls_name.empty() &&
+        std::all_of(g_tls_name.begin(), g_tls_name.end(), [](unsigned char ch) {
+          return (ch >= '0' && ch <= '9') || ch == '.' || ch == ':' || ch == '[' || ch == ']';
+        });
+    if (ip_host) g_tls_name.clear();
   }
 
 #ifdef _WIN32
