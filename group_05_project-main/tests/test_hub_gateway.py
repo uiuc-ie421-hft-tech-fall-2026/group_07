@@ -672,6 +672,35 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(result["events"][-1]["type"], "error")
 
 
+class ClearApiKeyTest(GatewayCase):
+    """CLEAR_API_KEY empties API_KEY, the key agent.conf held itself before the key list.
+
+    It was once refused as an unknown setting, so that key could not be removed."""
+
+    ADMIN = {"Cookie": "session=admin"}
+    OPERATOR = {"Cookie": "session=op"}
+    KEY = "sk-ant-legacy-1234"
+
+    def configure(self, **values):
+        # Saved after the agent host started, so the key stays in agent.conf instead of moving to the list.
+        self.service.agents.config.update({"PROVIDER": "anthropic", "API_KEY": self.KEY, **values})
+
+    def saved(self):
+        return hosted.parse_conf((self.temp / "agent.conf").read_text())
+
+    def test_admins_clear_the_key_over_the_hub_api(self):
+        self.configure()
+        status, _ = self.json_request("PUT", "/hub/api/agent", {"CLEAR_API_KEY": "1"}, self.OPERATOR)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.saved()["API_KEY"], self.KEY)
+        status, reply = self.json_request("PUT", "/hub/api/agent", {"CLEAR_API_KEY": "1"}, self.ADMIN)
+        self.assertEqual(status, 200, reply)
+        self.assertNotIn("API_KEY", reply["config"])
+        self.assertEqual((reply["config"]["API_KEY_SET"], reply["config"]["API_KEY_HINT"]), (False, ""))
+        self.assertEqual((self.saved()["API_KEY"], self.saved()["PROVIDER"]), ("", "anthropic"))
+        self.assertNotIn(self.KEY, (self.temp / "agent.conf").read_text())
+
+
 class FleetTest(GatewayCase):
     OPERATOR = {"Cookie": "session=op"}
     REPLY = ("HEADLINE: 1 of 2 servers is up; x9-lab has a failed fan and x9-spare's BMC rejects the hub's login.\n"
