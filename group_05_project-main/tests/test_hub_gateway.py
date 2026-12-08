@@ -815,6 +815,13 @@ class LocalEndpointTest(unittest.TestCase):
 
             def do_GET(self):
                 outer.requests.append(("GET", self.path, self.headers.get("Authorization"), None))
+                if self.headers.get("Authorization") == "Bearer bad":
+                    body = b'{"error": {"message": "Incorrect API key"}}'
+                    self.send_response(401)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 self.reply({"data": outer.listed})
 
             def do_POST(self):
@@ -877,7 +884,8 @@ class LocalEndpointTest(unittest.TestCase):
         # Typed-but-unsaved keys list models without being stored.
         self.assertEqual(host.models({"API_KEY": "sk-other"})["models"][0], "gpt-6-sol-2026-11-01")
         self.assertEqual(self.requests[-1][2], "Bearer sk-other")
-        self.assertEqual(config.load()["API_KEY"], "sk-test")
+        self.assertEqual(config.keys.for_provider("openai")[0]["secret"], "sk-test")  # moved to the key list
+        self.assertEqual(config.load()["API_KEY"], "")
 
     def test_openai_needs_a_key_and_shows_it_screenshots(self):
         with self.assertRaisesRegex(hosted.AgentError, "OpenAI API key"):
@@ -931,6 +939,62 @@ class LocalEndpointTest(unittest.TestCase):
         self.assertEqual(second[1:3], [reasoning, call])  # the model's own output replayed unchanged
         self.assertEqual((second[3]["type"], second[3]["call_id"]), ("function_call_output", "call_1"))
         self.assertIn("x9-lab", second[3]["output"])
+
+    def test_saved_keys_give_each_model_its_own_provider_and_key(self):
+        host, config = self.host_for({"PROVIDER": "local", "BASE_URL": self.address, "API_KEY": "local-key"})
+        local = config.keys.for_provider("local")[0]  # the key saved in the settings moved to the list
+        self.assertEqual((local["secret"], config.load()["KEY_LOCAL"], config.load()["API_KEY"]),
+                         ("local-key", local["id"], ""))
+        base = f"http://{self.address}/v1"  # stands in for OpenAI
+        with self.assertRaisesRegex(hosted.AgentError, "did not work"):
+            host.add_key("openai", "bad", "broken", base)
+        self.assertEqual(config.keys.for_provider("openai"), [])
+        first = host.add_key("openai", "sk-a", "work", base)["key"]
+        self.assertNotIn("secret", first)
+        self.assertEqual((first["hint"], config.load()["KEY_OPENAI"]), ("set", first["id"]))
+        second = host.add_key("openai", "sk-b-0123456789", "personal", base)["key"]
+        self.assertEqual(second["hint"], "…6789")
+        self.assertEqual(config.load()["KEY_OPENAI"], first["id"])  # the first stays active
+        with self.assertRaisesRegex(hosted.KeyStoreError, "already saved"):
+            host.add_key("openai", "sk-a", "again", base)
+
+        catalog = host.catalog()
+        self.assertEqual(sorted(catalog["active"]), ["local", "openai"])
+        self.assertEqual({m["provider"] for m in catalog["models"]}, {"local", "openai"})
+
+        # Chat on the local API, health checks on OpenAI with the second key.
+        config.update({"WATCH_PROVIDER": "openai", "WATCH_MODEL": "llama3.1", "WATCH_KEY": second["id"]})
+        self.replies[:] = [self.said("OK all healthy")]
+        self.assertEqual(host.watch_once()["status"], "ok")
+        post = [r for r in self.requests if r[0] == "POST"][-1]
+        self.assertEqual((post[1], post[2], post[3]["model"]), ("/v1/responses", "Bearer sk-b-0123456789", "llama3.1"))
+        self.replies[:] = [{"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Hi."}}]}]
+        host.chat("hi", wait=True)
+        post = [r for r in self.requests if r[0] == "POST"][-1]
+        self.assertEqual((post[1], post[2]), ("/v1/chat/completions", "Bearer local-key"))
+        tested = host.test()
+        self.assertEqual((tested["provider"], tested["watch_provider"], tested["watch_model"]),
+                         ("local", "openai", "llama3.1"))
+
+        host.remove_key(second["id"])
+        self.assertEqual(config.load()["WATCH_KEY"], "")
+        with self.assertRaisesRegex(hosted.AgentError, "names no saved"):
+            config.update({"KEY_OPENAI": local["id"]})  # a local key cannot be OpenAI's
+
+    def test_model_lists_offer_the_newest_model_of_each_tier(self):
+        rows = hosted.annotate_models("openai", [
+            {"id": "gpt-6-sol-2026-11-01", "created": 300}, {"id": "gpt-6-sol", "created": 290},
+            {"id": "gpt-6-luna", "created": 280}, {"id": "gpt-5-sol", "created": 100},
+            {"id": "gpt-5-luna-mini", "created": 90}, {"id": "text-embedding-4", "created": 310}])
+        latest = {row["id"] for row in rows if row["latest"]}
+        self.assertEqual(latest, {"gpt-6-sol", "gpt-6-luna", "gpt-5-luna-mini"})
+        self.assertFalse(next(row for row in rows if row["id"] == "text-embedding-4")["chat"])
+        rows = hosted.annotate_models("anthropic", [
+            {"id": "claude-opus-5-5", "created": 50}, {"id": "claude-opus-5", "created": 40},
+            {"id": "claude-sonnet-5-5", "created": 45}, {"id": "claude-haiku-4-5-20251001", "created": 10}])
+        self.assertEqual({row["id"] for row in rows if row["latest"]},
+                         {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"})
+        self.assertEqual(hosted.model_tier("qwen3:14b")[0], "qwen3")
 
     def test_tool_loop_over_chat_completions(self):
         host, _ = self.host_for({"PROVIDER": "local", "BASE_URL": self.address, "API_KEY": "local-key"})

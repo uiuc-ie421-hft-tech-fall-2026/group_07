@@ -47,6 +47,7 @@ import server as mcp  # noqa: E402
 import supermicro  # noqa: E402
 from ipmi import IpmiError  # noqa: E402
 import targets as target_config  # noqa: E402
+from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
@@ -425,6 +426,28 @@ class Handler(BaseHTTPRequestHandler):
                                             "watch": service.agents.watch_state,
                                             "alerts": service.agents.alerts(), "role": user["role"],
                                             "memory": service.agents.memory.list()})
+            if path == "agent/catalog" and method == "GET":
+                if not need("admin"):
+                    return
+                return self.send_json(200, service.agents.catalog())
+            if path == "agent/keys" and method == "POST":
+                # The new key is checked by listing its models, then saved; it is never sent back.
+                if not need("admin"):
+                    return
+                body = self.read_json()
+                added = service.agents.add_key(str(body.get("provider", "")), body.get("secret", ""),
+                                               body.get("label", ""), body.get("base_url", ""))
+                service.hub.audit({"tool": "hub_agent_key", "actor": name, "ok": True,
+                                   "arguments": {"add": added["key"]["id"], "provider": added["key"]["provider"]}})
+                return self.send_json(201, added)
+            match = re.fullmatch(r"agent/keys/(k[0-9a-f]{8})", path)
+            if match and method == "DELETE":
+                if not need("admin"):
+                    return
+                removed = service.agents.remove_key(match.group(1))
+                service.hub.audit({"tool": "hub_agent_key", "actor": name, "ok": True,
+                                   "arguments": {"remove": match.group(1)}})
+                return self.send_json(200, removed)
             if path == "agent/memory" and method == "GET":
                 return self.send_json(200, {"notes": service.agents.memory.list()})
             if path == "agent/memory" and method == "POST":
@@ -478,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
             if match and method == "GET":
                 return self.send_json(200, service.agents.get(match.group(1)).public())
             return self.send_json(404, {"error": "not found"})
-        except (TokenError, hosted.AgentError, NoteError, ValueError) as error:
+        except (TokenError, hosted.AgentError, NoteError, KeyStoreError, ValueError) as error:
             return self.send_json(400, {"error": str(error)})
 
 

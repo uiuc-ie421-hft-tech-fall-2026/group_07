@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL } = require("../web/hub.js");
+const { snippetFor, describeEvent, modelGroups, parseChoice, keyOptions, autoLabel } = require("../web/hub.js");
 
 test("setup snippets get the new token filled in", () => {
   const snippets = { linux: "claude mcp add hub https://h/mcp --header \"Authorization: Bearer <TOKEN>\"" };
@@ -19,24 +19,31 @@ test("agent events render as chat lines", () => {
   assert.match(describeEvent({ type: "declined", user: "alice", name: "power" }).text, /alice declined power/);
 });
 
-test("provider choice shows the right fields", () => {
-  assert.deepEqual([providerHints("anthropic").base, providerHints("anthropic").key], [false, true]);
-  assert.deepEqual([providerHints("openai").base, providerHints("openai").key], [false, true]);
-  assert.match(providerHints("openai").autoChat, /Sol/);
-  assert.match(providerHints("openai").autoWatch, /Luna/);
-  assert.equal(providerHints("openai").effort, true);
-  assert.equal(providerHints("local").base, true);
-  assert.equal(providerHints("local").effort, false);
-  assert.equal(providerHints("off").key, false);
-  assert.equal(providerHints("off").models, false);
+test("model lists group every keyed provider and show only the newest per tier unless asked", () => {
+  const catalog = { active: { openai: "k1", local: "k2" }, models: [
+    { provider: "openai", id: "gpt-6-sol", latest: true }, { provider: "openai", id: "gpt-5-sol", latest: false },
+    { provider: "openai", id: "gpt-6-luna", latest: true }, { provider: "local", id: "qwen3:14b", latest: true }] };
+  const groups = modelGroups(catalog, false, { provider: "openai", model: "" }, "chat", "openai");
+  assert.deepEqual(groups.map((g) => g.label), ["OpenAI", "OpenAI-compatible API"]);
+  assert.deepEqual(groups[0].options.map((o) => o.value), ["openai|", "openai|gpt-6-sol", "openai|gpt-6-luna"]);
+  assert.equal(groups[0].options[0].label, "Automatic (newest Sol)");
+  const older = modelGroups(catalog, true, null, "watch", "openai");
+  assert.ok(older[0].options.some((o) => o.value === "openai|gpt-5-sol"));
+  assert.equal(older[0].options[0].label, "Automatic (newest Luna)");
+  // A saved model stays offered even when it is not the newest.
+  const kept = modelGroups(catalog, false, { provider: "openai", model: "gpt-5-sol" }, "chat", "openai");
+  assert.equal(kept[0].options[1].value, "openai|gpt-5-sol");
+  assert.deepEqual(modelGroups({ active: {}, models: [] }, false, null, "chat", ""), []);
 });
 
-test("model lists offer automatic, the listed models, a saved one, and a typed name", () => {
-  const options = modelOptions(["gpt-6-sol", "gpt-6-luna"], "my-custom-model", "the listed Sol model");
-  assert.deepEqual(options.map((o) => o.value), ["", "my-custom-model", "gpt-6-sol", "gpt-6-luna", OTHER_MODEL]);
-  assert.equal(options[0].label, "Automatic (the listed Sol model)");
-  assert.deepEqual(modelOptions([], "", "").map((o) => o.value), ["", OTHER_MODEL]);
-  assert.equal(modelOptions(["a"], "a", "").filter((o) => o.value === "a").length, 1);
+test("choices carry their provider, and keys are offered per provider", () => {
+  assert.deepEqual(parseChoice("local|llama3.1:8b"), { provider: "local", model: "llama3.1:8b" });
+  assert.deepEqual(parseChoice("anthropic|"), { provider: "anthropic", model: "" });
+  const keys = [{ id: "k1", provider: "openai", label: "work", hint: "…abcd" }, { id: "k2", provider: "anthropic", label: "a" }];
+  assert.deepEqual(keyOptions(keys, "openai").map((o) => o.value), ["", "k1"]);
+  assert.equal(keyOptions(keys, "openai")[1].label, "Key: work (…abcd)");
+  assert.equal(autoLabel("anthropic", "watch", "anthropic"), "same as chat");
+  assert.equal(autoLabel("anthropic", "watch", "openai"), "claude-opus-5-5");
 });
 
 test("health checks keep their tag after a person replies, with a note on what replying does", () => {

@@ -48,41 +48,61 @@
       (conversation.kind === "summary" ? "summary's" : "check's") + " findings.";
   }
 
-  function providerHints(provider) {
-    if (provider === "anthropic") {
-      return { base: false, key: true, effort: true, models: true, keyPlaceholder: "sk-ant-…",
-        autoChat: "claude-opus-5-5", autoWatch: "same as chat" };
-    }
-    if (provider === "openai") {
-      return { base: false, key: true, effort: true, models: true, keyPlaceholder: "sk-…",
-        autoChat: "the listed Sol model", autoWatch: "the listed Luna model" };
-    }
-    if (provider === "local") {
-      return { base: true, key: true, effort: false, models: true, keyPlaceholder: "only if the API needs one",
-        autoChat: "first listed model", autoWatch: "same as chat" };
-    }
-    return { base: false, key: false, effort: false, models: false, keyPlaceholder: "", autoChat: "", autoWatch: "" };
-  }
-
+  const PROVIDERS = ["anthropic", "openai", "local"];
+  const PROVIDER_LABELS = { anthropic: "Claude", openai: "OpenAI", local: "OpenAI-compatible API" };
   const OTHER_MODEL = "__other__";
 
-  // Options for a model <select>: Automatic, the listed models (plus a saved one the list lacks), Other.
-  function modelOptions(models, saved, autoLabel) {
-    const names = (models || []).slice();
-    if (saved && !names.includes(saved)) names.unshift(saved);
-    return [{ value: "", label: "Automatic" + (autoLabel ? " (" + autoLabel + ")" : "") },
-      ...names.map((name) => ({ value: name, label: name })),
-      { value: OTHER_MODEL, label: "Other… (type a model name)" }];
+  // What "Automatic" picks, per provider and role (the hub decides; see agent.py MODEL_HINTS).
+  function autoLabel(provider, role, chatProvider) {
+    if (provider === "openai") return role === "watch" ? "newest Luna" : "newest Sol";
+    if (role === "watch" && provider === chatProvider) return "same as chat";
+    return provider === "anthropic" ? "claude-opus-5-5" : "first listed";
+  }
+
+  // The model <select>: one group per provider that has a key, each starting with Automatic. Without
+  // showOlder only the newest model of each tier is offered; a saved model is always kept.
+  function modelGroups(catalog, showOlder, saved, role, chatProvider) {
+    const active = Object.keys((catalog && catalog.active) || {});
+    const groups = [];
+    PROVIDERS.filter((provider) => active.includes(provider) || (saved && saved.provider === provider))
+      .forEach((provider) => {
+        const options = [{ value: provider + "|", label: "Automatic (" + autoLabel(provider, role, chatProvider) + ")" }];
+        const seen = new Set();
+        ((catalog && catalog.models) || []).forEach((model) => {
+          if (model.provider !== provider || seen.has(model.id)) return;
+          if (!showOlder && !model.latest) return;
+          seen.add(model.id);
+          options.push({ value: provider + "|" + model.id, label: model.id });
+        });
+        if (saved && saved.provider === provider && saved.model && !seen.has(saved.model)) {
+          options.splice(1, 0, { value: provider + "|" + saved.model, label: saved.model });
+        }
+        groups.push({ label: PROVIDER_LABELS[provider], options });
+      });
+    return groups;
+  }
+
+  function parseChoice(value) {
+    const at = String(value || "").indexOf("|");
+    return at < 0 ? { provider: "", model: "" } : { provider: value.slice(0, at), model: value.slice(at + 1) };
+  }
+
+  // Keys a model may use: its provider's active key (the default) or another key of that provider.
+  function keyOptions(keys, provider) {
+    return [{ value: "", label: "Key: " + PROVIDER_LABELS[provider] + "'s active key" }].concat(
+      (keys || []).filter((key) => key.provider === provider)
+        .map((key) => ({ value: key.id, label: "Key: " + key.label + (key.hint ? " (" + key.hint + ")" : "") })));
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL };
+    module.exports = { memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, modelGroups, parseChoice,
+      keyOptions, autoLabel, OTHER_MODEL };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
   // ---- page -----------------------------------------------------------------------------
 
-  const state = { connect: null, os: "windows", token: null, agent: null, conversation: null, poll: null };
+  const state = { connect: null, os: "windows", token: null, agent: null, catalog: null, conversation: null, poll: null };
   const $ = (id) => document.getElementById(id);
 
   async function api(path, options) {
@@ -196,85 +216,164 @@
 
   // Hosted agent ------------------------------------------------------------------------------
 
-  function applyProviderHints() {
-    const hints = providerHints($("agent-provider").value);
-    $("agent-base-field").hidden = !hints.base;
-    $("agent-key-field").hidden = !hints.key;
-    $("agent-effort-field").hidden = !hints.effort;
-    ["agent-models-row", "agent-model-field", "agent-watch-model-field"].forEach((id) => { $(id).hidden = !hints.models; });
-    const config = (state.agent && state.agent.config) || {};
-    const sameProvider = config.PROVIDER === $("agent-provider").value;
-    $("agent-key").placeholder = sameProvider && config.API_KEY_SET ?
-      "saved (" + (config.API_KEY_HINT || "set") + "); leave empty to keep" : hints.keyPlaceholder;
-    $("agent-sdk-note").hidden = !($("agent-provider").value === "anthropic" && state.agent && !state.agent.sdk_available);
+  function renderKeys() {
+    const config = state.agent.config;
+    const keys = config.keys || [];
+    const box = $("agent-keys");
+    box.textContent = "";
+    if (!keys.length) {
+      box.textContent = "No keys saved yet. Add one below; it is checked by listing its models.";
+      return;
+    }
+    const admin = state.agent.role === "admin";
+    PROVIDERS.forEach((provider) => {
+      const own = keys.filter((key) => key.provider === provider);
+      if (!own.length) return;
+      const active = config["KEY_" + provider.toUpperCase()] || own[0].id;
+      box.appendChild(el("strong", {}, PROVIDER_LABELS[provider]));
+      own.forEach((key) => {
+        const row = el("div", { class: "hub-row" });
+        const radio = el("input", { type: "radio", name: "active-" + provider, value: key.id });
+        radio.checked = key.id === active;
+        radio.disabled = !admin;
+        radio.dataset.provider = provider;
+        const label = el("label", { class: "hub-check" });
+        label.appendChild(radio);
+        label.appendChild(document.createTextNode(" " + key.label + "  " + (key.base_url ? key.base_url + " " : "") +
+          (key.hint ? key.hint : "") + (key.created ? "  added " + key.created : "")));
+        row.appendChild(label);
+        const remove = el("button", { class: "btn btn-sm", type: "button" }, "Delete");
+        remove.disabled = !admin;
+        remove.addEventListener("click", () => removeKey(key).catch(showError));
+        row.appendChild(remove);
+        box.appendChild(row);
+      });
+    });
+    box.appendChild(el("div", { class: "hub-note" },
+      "The selected key of each provider is used for its models unless a model picks another below."));
   }
 
-  // A model field is a <select> of listed models with an "Other…" choice that shows a text box.
-  function fillModel(prefix, models, saved, autoLabel) {
+  function activeKeyChoices() {
+    const chosen = {};
+    document.querySelectorAll("#agent-keys input[type=radio]:checked").forEach((radio) => {
+      chosen["KEY_" + radio.dataset.provider.toUpperCase()] = radio.value;
+    });
+    return chosen;
+  }
+
+  async function addKey() {
+    showError(null);
+    const provider = $("key-provider").value;
+    const note = $("agent-keys-note");
+    note.textContent = "Checking the key…";
+    try {
+      const result = await api("agent/keys", { method: "POST", body: JSON.stringify({
+        provider, label: $("key-label").value, base_url: $("key-base").value.trim(), secret: $("key-secret").value }) });
+      $("key-secret").value = "";
+      $("key-label").value = "";
+      note.textContent = "Added " + result.key.label + " (" + result.models + " models listed).";
+      await loadAgent();
+    } catch (error) {
+      note.textContent = "";
+      showError(error);
+    }
+  }
+
+  async function removeKey(key) {
+    if (!confirm("Delete the key " + key.label + "? Models that use it stop working until another key is picked.")) return;
+    await api("agent/keys/" + key.id, { method: "DELETE" });
+    $("agent-keys-note").textContent = "Deleted " + key.label + ".";
+    await loadAgent();
+  }
+
+  function keyProviderChanged() {
+    const local = $("key-provider").value === "local";
+    $("key-base").hidden = !local;
+    $("key-secret").placeholder = local ? "API key (only if it needs one)" : "API key";
+  }
+
+  // A model field: grouped <select>, an Other… choice that shows a provider and a name box, and a key.
+  function fillModelField(prefix, role, saved) {
     const select = $(prefix + "-select");
-    const input = $(prefix);
+    const chat = role === "watch" ? parseChoice($("agent-model-select").value).provider || saved.provider : saved.provider;
     select.textContent = "";
-    modelOptions(models, saved, autoLabel).forEach((option) =>
-      select.appendChild(el("option", { value: option.value }, option.label)));
-    select.value = saved || "";
-    input.value = saved || "";
-    input.hidden = true;
+    const groups = modelGroups(state.catalog, $("agent-show-older").checked, saved, role, chat);
+    if (!groups.length) select.appendChild(el("option", { value: "" }, "Add an API key first"));
+    groups.forEach((group) => {
+      const node = el("optgroup", { label: group.label });
+      group.options.forEach((option) => node.appendChild(el("option", { value: option.value }, option.label)));
+      select.appendChild(node);
+    });
+    if (groups.length) select.appendChild(el("option", { value: OTHER_MODEL }, "Other… (type a model name)"));
+    const wanted = saved.provider ? saved.provider + "|" + (saved.model || "") : "";
+    select.value = wanted;
+    if (select.value !== wanted && groups.length) select.value = groups[0].options[0].value;
+    const providerSelect = $(prefix + "-provider");
+    providerSelect.textContent = "";
+    groups.forEach((group) => {
+      const provider = parseChoice(group.options[0].value).provider;
+      providerSelect.appendChild(el("option", { value: provider }, group.label));
+    });
+    $(prefix + "-other").hidden = true;
+    fillKeyField(prefix, saved.key);
   }
 
-  function modelValue(prefix) {
-    const select = $(prefix + "-select");
-    return select.value === OTHER_MODEL ? $(prefix).value.trim() : select.value;
+  function fillKeyField(prefix, savedKey) {
+    const choice = modelChoice(prefix);
+    const select = $(prefix + "-key");
+    select.textContent = "";
+    const options = choice.provider ? keyOptions(state.agent.config.keys, choice.provider) : [];
+    options.forEach((option) => select.appendChild(el("option", { value: option.value }, option.label)));
+    select.value = options.some((option) => option.value === savedKey) ? savedKey : "";
+    select.hidden = options.length < 3;  // only worth showing when the provider has two or more keys
+  }
+
+  function modelChoice(prefix) {
+    const value = $(prefix + "-select").value;
+    if (value === OTHER_MODEL) return { provider: $(prefix + "-provider").value, model: $(prefix).value.trim() };
+    return parseChoice(value);
   }
 
   function onModelSelect(prefix) {
     const other = $(prefix + "-select").value === OTHER_MODEL;
-    $(prefix).hidden = !other;
+    $(prefix + "-other").hidden = !other;
     if (other) $(prefix).focus();
+    fillKeyField(prefix, $(prefix + "-key").value);
+    applyEffort();
   }
 
-  function fillModels(models, suggested) {
-    const hints = providerHints($("agent-provider").value);
-    const config = (state.agent && state.agent.config) || {};
-    const sameProvider = config.PROVIDER === $("agent-provider").value;
-    // Keep what is picked now; with nothing picked, preselect the suggestion so Save stores it.
-    const chat = modelValue("agent-model") || (sameProvider ? config.MODEL : "") || (suggested && suggested.chat) || "";
-    const watch = modelValue("agent-watch-model") || (sameProvider ? config.WATCH_MODEL : "") ||
-      (suggested && suggested.watch) || "";
-    fillModel("agent-model", models, chat, hints.autoChat);
-    fillModel("agent-watch-model", models, watch, hints.autoWatch);
+  function applyEffort() {
+    const providers = [modelChoice("agent-model").provider, modelChoice("agent-watch-model").provider];
+    $("agent-effort-field").hidden = !providers.some((p) => p === "anthropic" || p === "openai");
+    $("agent-sdk-note").hidden = !(providers.includes("anthropic") && state.agent && !state.agent.sdk_available);
   }
 
-  async function loadModels(quiet) {
-    const provider = $("agent-provider").value;
-    if (!providerHints(provider).models) return;
-    const note = $("agent-models-note");
-    note.textContent = "Loading models…";
+  function savedChoices() {
+    const config = state.agent.config;
+    const chatProvider = config.PROVIDER !== "off" ? config.PROVIDER : "";
+    return {
+      chat: { provider: chatProvider, model: chatProvider ? config.MODEL : "", key: config.CHAT_KEY },
+      watch: { provider: config.WATCH_PROVIDER || chatProvider, model: config.WATCH_MODEL, key: config.WATCH_KEY },
+    };
+  }
+
+  function fillModelFields() {
+    const saved = savedChoices();
+    fillModelField("agent-model", "chat", saved.chat);
+    fillModelField("agent-watch-model", "watch", saved.watch);
+    applyEffort();
+  }
+
+  async function loadCatalog() {
+    const note = $("agent-keys-note");
     try {
-      const result = await api("agent/models", { method: "POST", body: JSON.stringify({
-        PROVIDER: provider, BASE_URL: $("agent-base").value.trim(), API_KEY: $("agent-key").value }) });
-      if ($("agent-provider").value !== provider) return;  // changed while loading
-      fillModels(result.models, result.suggested);
-      note.textContent = result.models.length + " models listed";
+      state.catalog = await api("agent/catalog");
+      const errors = Object.entries(state.catalog.errors || {});
+      note.textContent = errors.map(([provider, text]) => PROVIDER_LABELS[provider] + ": " + text).join("  ");
     } catch (error) {
-      note.textContent = "Could not list models: " + (error.message || error) +
-        (quiet ? "" : ". You can still pick Other and type a model name.");
+      note.textContent = "Could not list models: " + (error.message || error);
     }
-  }
-
-  function providerChanged() {
-    applyProviderHints();
-    const config = (state.agent && state.agent.config) || {};
-    const provider = $("agent-provider").value;
-    const hints = providerHints(provider);
-    const same = config.PROVIDER === provider;  // back to the saved provider: show its saved models
-    fillModel("agent-model", [], same ? config.MODEL : "", hints.autoChat);
-    fillModel("agent-watch-model", [], same ? config.WATCH_MODEL : "", hints.autoWatch);
-    $("agent-models-note").textContent = "";
-    // List models straight away when nothing more needs typing.
-    if (provider === "anthropic" || provider === "openai" ? config.PROVIDER === provider && config.API_KEY_SET :
-      provider === "local" && $("agent-base").value.trim()) {
-      loadModels(true);
-    }
+    fillModelFields();
   }
 
   async function loadAgent() {
@@ -284,26 +383,23 @@
     if (!effort.options.length) {
       state.agent.efforts.forEach((value) => effort.appendChild(el("option", { value }, value)));
     }
-    $("agent-provider").value = config.PROVIDER;
-    $("agent-base").value = config.BASE_URL;
-    const hints = providerHints(config.PROVIDER);
-    fillModel("agent-model", [], config.MODEL, hints.autoChat);
-    fillModel("agent-watch-model", [], config.WATCH_MODEL, hints.autoWatch);
+    $("agent-enabled").checked = config.PROVIDER !== "off";
+    $("agent-show-older").checked = localStorage.getItem("hub.showOlderModels") === "1";
     $("agent-access").value = config.ACCESS;
     $("agent-confirm").value = config.CONFIRM;
     effort.value = config.EFFORT || EFFORT_DEFAULT;
     $("agent-watch").value = config.WATCH_INTERVAL_MIN;
     $("agent-summary-auto").checked = config.SUMMARY_AUTO !== "0";
-    $("agent-key").value = "";
     const admin = state.agent.role === "admin";
     $("agent-form").querySelectorAll("input, select, button").forEach((node) => {
       if (node.id !== "agent-watch-now") node.disabled = !admin;
     });
-    applyProviderHints();
+    renderKeys();
+    fillModelFields();
     renderAlerts();
     renderMemory();
     renderConversationList();
-    if (admin && config.PROVIDER !== "off") loadModels(true);
+    if (admin && (config.keys || []).length) loadCatalog();
   }
 
   function renderAlerts() {
@@ -384,13 +480,21 @@
   async function saveAgent(event) {
     event.preventDefault();
     showError(null);
-    const body = {
-      PROVIDER: $("agent-provider").value, BASE_URL: $("agent-base").value.trim(),
-      MODEL: modelValue("agent-model"), WATCH_MODEL: modelValue("agent-watch-model"),
+    const chat = modelChoice("agent-model");
+    const watch = modelChoice("agent-watch-model");
+    const enabled = $("agent-enabled").checked;
+    if (enabled && !chat.provider) {
+      showError(new Error("add an API key and pick a chat model first"));
+      return;
+    }
+    const body = Object.assign({
+      PROVIDER: enabled ? chat.provider : "off", MODEL: chat.model, CHAT_KEY: $("agent-model-key").value,
+      WATCH_PROVIDER: watch.provider && watch.provider !== chat.provider ? watch.provider : "",
+      WATCH_MODEL: watch.model, WATCH_KEY: $("agent-watch-model-key").value,
       ACCESS: $("agent-access").value, CONFIRM: $("agent-confirm").value, EFFORT: $("agent-effort").value,
-      WATCH_INTERVAL_MIN: $("agent-watch").value || "0", API_KEY: $("agent-key").value,
+      WATCH_INTERVAL_MIN: $("agent-watch").value || "0",
       SUMMARY_AUTO: $("agent-summary-auto").checked ? "1" : "0",
-    };
+    }, activeKeyChoices());
     try {
       await api("agent", { method: "PUT", body: JSON.stringify(body) });
       $("agent-status").textContent = "Saved.";
@@ -404,9 +508,9 @@
     $("agent-status").textContent = "Testing…";
     try {
       const result = await api("agent/test", { method: "POST" });
-      $("agent-status").textContent = "Connected. Chat and summary: " + (result.model || "?") +
-        "; health checks: " + (result.watch_model || "?") +
-        (result.models.length ? " (" + result.models.length + " models listed)" : "");
+      $("agent-status").textContent = "Connected. Chat and summary: " + PROVIDER_LABELS[result.provider] + " " +
+        (result.model || "?") + "; health checks: " + PROVIDER_LABELS[result.watch_provider] + " " +
+        (result.watch_model || "?");
     } catch (error) {
       $("agent-status").textContent = "";
       showError(error);
@@ -569,12 +673,16 @@
     }));
     $("connect-host").addEventListener("change", renderSetup);
     $("token-form").addEventListener("submit", createToken);
-    $("agent-provider").addEventListener("change", providerChanged);
-    $("agent-load-models").addEventListener("click", () => loadModels(false));
-    $("agent-key").addEventListener("change", () => { if ($("agent-key").value.trim()) loadModels(false); });
-    $("agent-base").addEventListener("change", () => { if ($("agent-provider").value === "local") loadModels(false); });
+    $("key-provider").addEventListener("change", keyProviderChanged);
+    $("key-add").addEventListener("click", addKey);
+    $("agent-show-older").addEventListener("change", () => {
+      localStorage.setItem("hub.showOlderModels", $("agent-show-older").checked ? "1" : "0");
+      fillModelFields();
+    });
     ["agent-model", "agent-watch-model"].forEach((prefix) =>
       $(prefix + "-select").addEventListener("change", () => onModelSelect(prefix)));
+    $("agent-model-provider").addEventListener("change", () => onModelSelect("agent-model"));
+    $("agent-watch-model-provider").addEventListener("change", () => onModelSelect("agent-watch-model"));
     $("agent-form").addEventListener("submit", saveAgent);
     $("agent-test").addEventListener("click", testAgent);
     $("agent-watch-now").addEventListener("click", async () => {

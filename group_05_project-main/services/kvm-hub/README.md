@@ -23,10 +23,17 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
 key (`PROVIDER=openai`; stateless, reasoning kept across tool calls, `EFFORT` sets the reasoning effort), or any OpenAI-compatible API given by address (`PROVIDER=local`: Ollama, llama.cpp,
 vLLM, LM Studio, or another hosted provider). `MODEL` serves chat and the Servers page summary and
 `WATCH_MODEL` the health checks; left empty on OpenAI they take the listed model whose id contains
-`sol` and `luna` respectively (`MODEL_HINTS`). The Hub page lists a provider's models, newest first, with the key typed
-in, before saving (`POST /hub/api/agent/models`), and accepts any typed model name.
-Settings live in `/etc/kvm/agent.conf` (0600; the key is never
-returned to the browser). Tool calls the `CONFIRM` policy covers pause the conversation until a person
+`sol` and `luna` respectively (`MODEL_HINTS`). API keys are a list (`agent_keys.py`,
+`/etc/kvm/agent-keys.json`, 0600; secrets are never returned to the browser): `POST /hub/api/agent/keys`
+checks a key by listing its models before saving it, `DELETE /hub/api/agent/keys/<id>` removes one. Each
+provider has one active key (`KEY_ANTHROPIC`, `KEY_OPENAI`, `KEY_LOCAL`; a local "key" is an address
+plus an optional key), and the chat or health-check model may use another key of its provider
+(`CHAT_KEY`, `WATCH_KEY`). The chat and health checks may use different providers (`PROVIDER`,
+`WATCH_PROVIDER`). `GET /hub/api/agent/catalog` lists the models of every active key, newest first,
+marking the newest model of each tier (Sol, Luna, Opus, Sonnet, Haiku, ...); the Hub page shows only
+those unless **Show older models** is ticked, and accepts any typed model name. A key saved in
+`agent.conf` by an older version moves into the list on start. Other settings live in
+`/etc/kvm/agent.conf` (0600). Tool calls the `CONFIRM` policy covers pause the conversation until a person
 approves or declines on the Hub page; the decision and the call are both audited. `WATCH_INTERVAL_MIN`
 runs a read-only health check on a timer and records alerts in `/var/lib/kvm/agent/alerts.jsonl`.
 Conversations are kept in memory (the last 40) and start empty after a restart.

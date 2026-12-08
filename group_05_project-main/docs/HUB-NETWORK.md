@@ -74,12 +74,14 @@ There are two ways to put an agent on the servers, and both use the same tools (
 - **Bring your own agent.** Any MCP client on another machine connects to `https://<hub>/mcp` with a
   token. A token's access (read, control, full) caps what it can do, on top of each server's own
   `access` in `bmc-targets.ini`. Tools above the cap are not even listed to it.
-- **The hub's own agent.** Runs on the hub, so it works with no PC connected. On the Hub page pick its
-  provider: **Claude** or **OpenAI** with your own API key, or **another OpenAI-compatible API** by
-  address, such as a server on your network (Ollama `192.168.1.50:11434`, llama.cpp, vLLM, LM Studio)
-  or another hosted provider. Then pick two models from the provider's list (or type any name): one for
-  chat and the Servers summary, a cheaper one for health checks. On OpenAI they default to the Sol and
-  Luna models. Set its access and when it must ask a person (any change, only destructive actions, or
+- **The hub's own agent.** Runs on the hub, so it works with no PC connected. On the Hub page add API
+  keys to its key list: **Claude** or **OpenAI** keys, or **another OpenAI-compatible API** by address,
+  such as a server on your network (Ollama `192.168.1.50:11434`, llama.cpp, vLLM, LM Studio) or another
+  hosted provider. Pick one active key per provider; every provider with a key adds its models to the
+  model lists. Then pick two models (or type any name): one for chat and the Servers summary, a cheaper
+  one for health checks, from the same provider or different ones. A model can use another key of its
+  provider. The lists show the newest model of each tier unless **Show older models** is ticked. On
+  OpenAI the models default to the Sol and Luna models. Set its access and when it must ask a person (any change, only destructive actions, or
   never). It chats on the Hub page; an action that needs approval shows Approve/Decline there. With
   **Health check every N minutes** it runs a read-only check on that interval and records an alert only
   when something needs a person.
@@ -132,6 +134,7 @@ people, and bypass it for `/mcp`: agents authenticate there with their hub token
 | `services/kvm-mcp/hub_network.py` | roles, interface detection, leases, certificate names; `apply` for two-port mode |
 | `services/kvm-hub/hub.py` | the gateway service (`kvm-hub.service`, 127.0.0.1:8003) and its CLI |
 | `services/kvm-hub/agent.py` | the hub's own agent: providers, approvals, health checks |
+| `services/kvm-hub/agent_keys.py`, `agent_memory.py` | the agent's API key list and its notes about servers |
 | `services/kvm-hub/fleet.py` | the fleet poller and the agent-written summary |
 | `services/kvm-hub/tokens.py` | bearer tokens (`/etc/kvm/hub-tokens`, hashed) |
 | `web/hub.html`, `web/hub.js` | the Hub page |
@@ -140,4 +143,5 @@ people, and bypass it for `/mcp`: agents authenticate there with their hub token
 | `web/servers.html`, `web/servers.js` | the Servers page and the console's All servers block |
 | `system/kvm-hub.service`, `system/kvm-hub-net.service` | the services |
 | `system/avahi/kvm-hub.service` | mDNS advertisement |
-| `/etc/kvm/agent.conf` | the hub agent's settings, including the API key (0600, never shown back) |
+| `/etc/kvm/agent.conf` | the hub agent's settings (0600) |
+| `/etc/kvm/agent-keys.json` | the hub agent's API keys (0600, never shown back) |

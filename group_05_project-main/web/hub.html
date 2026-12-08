@@ -5,7 +5,7 @@
     <title>Hub · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
-    <script src="hub.js?v=memory1" defer></script>
+    <script src="hub.js?v=keys1" defer></script>
     <style>
       body.hub-page { overflow: auto; height: auto; min-height: 100vh; }
       .hub-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-5); }
@@ -123,33 +123,47 @@
       <!-- Hosted agent -->
       <section class="hub-section" aria-labelledby="agent-title">
         <h2 id="agent-title">Hub agent</h2>
-        <p class="hub-lede">The hub can run its own agent that uses the same tools, so it keeps working when no PC is connected. Use Claude or OpenAI with your own API key, or any OpenAI-compatible API by its address: a model you host on this network (Ollama, llama.cpp, vLLM, LM Studio) or another provider. Health checks can use a smaller, cheaper model than chat.</p>
+        <p class="hub-lede">The hub can run its own agent that uses the same tools, so it keeps working when no PC is connected. Save API keys for Claude, OpenAI, or any OpenAI-compatible API (a model you host on this network such as Ollama, llama.cpp, vLLM or LM Studio, or another provider), then pick a model for chat and a usually cheaper one for health checks from any of them.</p>
         <form id="agent-form" class="hub-grid">
-          <label class="hub-field">Model provider
-            <select id="agent-provider">
-              <option value="off">Off</option>
-              <option value="anthropic">Claude (Anthropic API key)</option>
-              <option value="openai">OpenAI (OpenAI API key)</option>
-              <option value="local">Other OpenAI-compatible API (address + key)</option>
-            </select>
-          </label>
-          <label class="hub-field" id="agent-base-field">API address
-            <input id="agent-base" placeholder="192.168.1.50:11434 or https://host/v1" />
-          </label>
-          <label class="hub-field" id="agent-key-field">API key
-            <input id="agent-key" type="password" autocomplete="off" placeholder="" />
-          </label>
-          <div class="hub-field" id="agent-models-row">
-            <span>Models <button class="btn" type="button" id="agent-load-models">Load models</button></span>
-            <span id="agent-models-note" class="hub-note"></span>
+          <div class="hub-field" style="grid-column: 1 / -1">
+            <span>API keys</span>
+            <div id="agent-keys" class="hub-note">No keys saved yet.</div>
+            <div class="hub-row">
+              <select id="key-provider" aria-label="Key provider">
+                <option value="openai">OpenAI</option>
+                <option value="anthropic">Claude (Anthropic)</option>
+                <option value="local">Other OpenAI-compatible API</option>
+              </select>
+              <input id="key-label" class="hub-input" style="width: 9rem" placeholder="name (optional)" autocomplete="off" />
+              <input id="key-base" class="hub-input" placeholder="192.168.1.50:11434 or https://host/v1" autocomplete="off" hidden />
+              <input id="key-secret" class="hub-input" style="flex: 1" type="password" placeholder="API key" autocomplete="off" />
+              <button class="btn" type="button" id="key-add">Add key</button>
+            </div>
+            <span id="agent-keys-note" class="hub-note"></span>
           </div>
+          <label class="hub-check">
+            <input id="agent-enabled" type="checkbox" />
+            Run the hub agent
+          </label>
+          <label class="hub-check">
+            <input id="agent-show-older" type="checkbox" />
+            Show older models
+          </label>
           <label class="hub-field" id="agent-model-field">Chat and Servers summary model
             <select id="agent-model-select"></select>
-            <input id="agent-model" placeholder="model name" hidden />
+            <span class="hub-row" id="agent-model-other" hidden>
+              <select id="agent-model-provider" aria-label="Provider"></select>
+              <input id="agent-model" class="hub-input" placeholder="model name" />
+            </span>
+            <select id="agent-model-key" aria-label="Key for the chat model"></select>
           </label>
           <label class="hub-field" id="agent-watch-model-field">Health check model
             <select id="agent-watch-model-select"></select>
-            <input id="agent-watch-model" placeholder="model name" hidden />
+            <span class="hub-row" id="agent-watch-model-other" hidden>
+              <select id="agent-watch-model-provider" aria-label="Provider"></select>
+              <input id="agent-watch-model" class="hub-input" placeholder="model name" />
+            </span>
+            <select id="agent-watch-model-key" aria-label="Key for the health check model"></select>
           </label>
           <label class="hub-field">Agent access
             <select id="agent-access">

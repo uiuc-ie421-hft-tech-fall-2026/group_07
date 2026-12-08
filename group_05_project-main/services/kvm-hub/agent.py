@@ -21,6 +21,7 @@ also rewrites the Servers page's fleet summary when a server's state changes
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 import urllib.error
@@ -30,6 +31,7 @@ import uuid
 
 import server as mcp  # services/kvm-mcp/server.py
 from agent_memory import Memory, NoteError
+from agent_keys import KEY_PROVIDERS, KeyStore, KeyStoreError  # noqa: F401 (KeyStoreError re-exported)
 from ipmi import IpmiError
 
 AGENT_CONF = "/etc/kvm/agent.conf"
@@ -56,7 +58,11 @@ WATCH_PROMPT = (
     "wrong and on which server, then what you would do next.")
 DEFAULTS = {"PROVIDER": "off", "MODEL": "", "WATCH_MODEL": "", "API_KEY": "", "BASE_URL": "", "ACCESS": "read",
             "CONFIRM": "control", "EFFORT": "medium", "MAX_STEPS": "16", "WATCH_INTERVAL_MIN": "0",
-            "WATCH_PROMPT": "", "SUMMARY_AUTO": "1"}
+            "WATCH_PROMPT": "", "SUMMARY_AUTO": "1",
+            # Saved keys (agent_keys.py): the active one per provider, and optional per-model choices.
+            # PROVIDER/MODEL are the chat model's; WATCH_PROVIDER (empty = PROVIDER)/WATCH_MODEL the health check's.
+            "WATCH_PROVIDER": "", "KEY_ANTHROPIC": "", "KEY_OPENAI": "", "KEY_LOCAL": "", "CHAT_KEY": "",
+            "WATCH_KEY": ""}
 
 SYSTEM_PROMPT = """\
 You are the management agent running on a server-management hub. The hub sits on the same switch as the
@@ -167,17 +173,99 @@ def suggest_model(models, provider, role):
     return min(matches, key=lambda model: (len(model), model)) if matches else ""
 
 
-def role_values(values, role):
-    """`values` as the provider for `role` should see them: MODEL is that role's model."""
+def key_values(values, provider, keys=None, override=""):
+    """API_KEY and BASE_URL for `provider`: the role's own key, else the provider's active key, else its
+    only saved key, else (for the chat provider) the settings' own API_KEY/BASE_URL from before key lists."""
+    if keys is not None and provider in KEY_PROVIDERS:
+        for key_id in (override, values.get("KEY_" + provider.upper(), "")):
+            entry = keys.get(key_id)
+            if entry and entry["provider"] == provider:
+                return {"API_KEY": entry.get("secret", ""), "BASE_URL": entry.get("base_url", ""), "KEY_ID": entry["id"]}
+        saved = keys.for_provider(provider)
+        if saved:
+            return {"API_KEY": saved[0].get("secret", ""), "BASE_URL": saved[0].get("base_url", ""),
+                    "KEY_ID": saved[0]["id"]}
+    if provider == values.get("PROVIDER"):
+        return {"API_KEY": values.get("API_KEY", ""), "BASE_URL": values.get("BASE_URL", ""), "KEY_ID": ""}
+    return {"API_KEY": "", "BASE_URL": "", "KEY_ID": ""}
+
+
+def role_values(values, role, keys=None):
+    """`values` as the provider for `role` should see them: PROVIDER, MODEL and the key are that role's."""
+    chat_provider = values.get("PROVIDER", "off")
     if role != "watch":
-        return dict(values, ROLE="chat")
-    model = values.get("WATCH_MODEL") or ("" if values.get("PROVIDER") in MODEL_HINTS else values.get("MODEL", ""))
-    return dict(values, MODEL=model, ROLE="watch")
+        provider, model, override = chat_provider, values.get("MODEL", ""), values.get("CHAT_KEY", "")
+    else:
+        provider = values.get("WATCH_PROVIDER") or chat_provider
+        model = values.get("WATCH_MODEL") or (
+            "" if provider in MODEL_HINTS or provider != chat_provider else values.get("MODEL", ""))
+        override = values.get("WATCH_KEY", "")
+    if chat_provider == "off":
+        provider = "off"
+    return dict(values, PROVIDER=provider, MODEL=model, ROLE="watch" if role == "watch" else "chat",
+                **key_values(values, provider, keys, override))
+
+
+# --- model catalog: which models to offer, newest per tier ---------------------------------------
+
+DATE_SUFFIX = re.compile(r"[-_@](?:20\d{2}-\d{2}-\d{2}|20\d{6})$")
+NOT_CHAT = ("embed", "tts", "whisper", "dall-e", "image", "moderation", "transcribe", "realtime", "audio",
+            "search", "babbage", "davinci", "sora", "speech", "rerank")
+
+
+def model_tier(model_id):
+    """(tier, version, dated, base id): gpt-6-sol-2026-11-01 -> ("sol", (6,), True, "gpt-6-sol");
+    claude-opus-5-5 -> ("opus", (5, 5), False, ...); a model with no tier word is tier ""."""
+    name = model_id.lower()
+    base = DATE_SUFFIX.sub("", name)
+    words, version = [], []
+    for token in re.split(r"[-_.:/@]", base):
+        number = re.fullmatch(r"(\d+)([a-z]?)", token)
+        if number:
+            version.append(int(number.group(1)))
+        elif token and token not in ("gpt", "claude", "chatgpt", "latest"):
+            words.append(token)
+    return "-".join(words), tuple(version), base != name, base
+
+
+def annotate_models(provider, info):
+    """Rows for the Hub page's model lists, newest first. `latest` marks the newest chat model of each
+    tier (a dated snapshot gives way to its undated alias); the page hides the rest unless asked."""
+    rows = []
+    for entry in info:
+        tier, version, dated, base = model_tier(entry["id"])
+        rows.append({"provider": provider, "id": entry["id"], "created": entry.get("created") or 0,
+                     "tier": tier, "version": version, "dated": dated, "base": base,
+                     "chat": not any(word in entry["id"].lower() for word in NOT_CHAT), "latest": False})
+    tiers = {}
+    for row in rows:
+        if row["chat"]:
+            tiers.setdefault(row["tier"], []).append(row)
+    for group in tiers.values():
+        best = max(group, key=lambda row: (row["version"], row["created"]))
+        if best["dated"]:
+            alias = next((row for row in group if row["id"].lower() == best["base"]), None)
+            best = alias or best
+        best["latest"] = True
+    return [{key: value for key, value in row.items() if key not in ("version", "dated", "base")} for row in rows]
 
 
 class AgentConfig:
-    def __init__(self, path=None):
+    def __init__(self, path=None, keys_path=None):
         self.path = Path(path or os.environ.get("KVM_AGENT_CONF") or AGENT_CONF)
+        self.keys = KeyStore(keys_path or os.environ.get("KVM_AGENT_KEYS") or self.path.with_name("agent-keys.json"))
+
+    def migrate_keys(self):
+        """Move a key saved in the settings themselves (before key lists) into the key list."""
+        values = self.load()
+        provider = values["PROVIDER"]
+        if provider not in KEY_PROVIDERS or self.keys.for_provider(provider):
+            return None
+        if not values["API_KEY"] and not (provider == "local" and values["BASE_URL"]):
+            return None
+        entry = self.keys.add(provider, values["API_KEY"], "saved key", values["BASE_URL"])
+        self.update({"KEY_" + provider.upper(): entry["id"], "CLEAR_API_KEY": "1", "BASE_URL": ""})
+        return entry
 
     def load(self):
         values = dict(DEFAULTS)
@@ -199,12 +287,15 @@ class AgentConfig:
         shown["API_KEY_SET"] = bool(key)
         shown["API_KEY_HINT"] = ("…" + key[-4:]) if len(key) > 8 else ""
         shown["MODEL_EFFECTIVE"] = values.get("MODEL") or DEFAULT_MODELS.get(values.get("PROVIDER"), "")
+        shown["keys"] = self.keys.list()
         return shown
 
     def update(self, changes):
         values = self.load()
         for key, value in changes.items():
             key = key.upper()
+            if key == "CLEAR_API_KEY":
+                continue
             if key not in DEFAULTS:
                 raise AgentError(f"unknown setting {key}")
             value = str(value).strip()
@@ -213,7 +304,7 @@ class AgentConfig:
             if key == "API_KEY" and value == "":
                 continue  # empty means "keep the saved key"; CLEAR_API_KEY removes it
             values[key] = value
-        if changes.get("CLEAR_API_KEY") or changes.get("clear_api_key"):
+        if str(changes.get("CLEAR_API_KEY") or changes.get("clear_api_key") or "") not in ("", "0"):
             values["API_KEY"] = ""
         self.validate(values)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -226,9 +317,8 @@ class AgentConfig:
         os.replace(temp, self.path)
         return values
 
-    @staticmethod
-    def validate(values):
-        checks = {"PROVIDER": PROVIDERS, "ACCESS": ACCESS_LEVELS, "CONFIRM": CONFIRM_POLICIES, "EFFORT": EFFORTS}
+    def validate(self, values):
+        checks = {"PROVIDER": PROVIDERS, "WATCH_PROVIDER": ("",) + PROVIDERS[1:], "ACCESS": ACCESS_LEVELS, "CONFIRM": CONFIRM_POLICIES, "EFFORT": EFFORTS}
         for key, allowed in checks.items():
             if values[key] not in allowed:
                 raise AgentError(f"{key} must be one of {', '.join(allowed)}")
@@ -239,8 +329,14 @@ class AgentConfig:
             raise AgentError("SUMMARY_AUTO must be 0 or 1")
         if values["PROVIDER"] in ("openai", "local"):
             normalize_base_url(values["BASE_URL"])
-        if values["PROVIDER"] == "local" and not values["BASE_URL"]:
+        if values["PROVIDER"] == "local" and not values["BASE_URL"] and not self.keys.for_provider("local"):
             raise AgentError("a local endpoint needs BASE_URL, e.g. 192.168.1.50:11434")
+        for setting in ("KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY"):
+            if values[setting]:
+                entry = self.keys.get(values[setting])
+                wanted = setting[4:].lower() if setting.startswith("KEY_") else None
+                if entry is None or wanted and entry["provider"] != wanted:
+                    raise AgentError(f"{setting} names no saved {wanted or ''} key".replace("  ", " "))
 
 
 # --- providers -----------------------------------------------------------------------
@@ -313,8 +409,15 @@ class AnthropicProvider:
                            "is_error": result["error"]})
         return [{"role": "user", "content": blocks}]
 
+    def list_model_info(self):
+        info = []
+        for model in self.client.models.list():
+            created = getattr(model, "created_at", None)
+            info.append({"id": model.id, "created": created.timestamp() if hasattr(created, "timestamp") else 0})
+        return info
+
     def list_models(self):
-        return [model.id for model in self.client.models.list()]
+        return [entry["id"] for entry in self.list_model_info()]
 
 
 # EFFORT setting -> OpenAI reasoning effort ("off" sends none and leaves the model's default).
@@ -357,13 +460,17 @@ class OpenAICompatProvider:
         except ValueError as error:
             raise AgentError(f"{self.base}{path} did not return JSON") from error
 
-    def list_models(self):
-        """Model ids, newest release first where the server says when each was created."""
-        entries = [entry for entry in self._request("/models", timeout=15).get("data", [])
+    def list_model_info(self):
+        """[{id, created}], newest release first where the server says when each was created."""
+        entries = [{"id": entry["id"], "created": entry["created"] if isinstance(entry.get("created"), (int, float))
+                    else 0} for entry in self._request("/models", timeout=15).get("data", [])
                    if isinstance(entry, dict) and entry.get("id")]
         # Stable sort: models without a date go after dated ones, in the server's own order.
-        entries.sort(key=lambda entry: -entry["created"] if isinstance(entry.get("created"), (int, float)) else 0)
-        return [entry["id"] for entry in entries]
+        entries.sort(key=lambda entry: -entry["created"])
+        return entries
+
+    def list_models(self):
+        return [entry["id"] for entry in self.list_model_info()]
 
     def tools(self, specs):
         if self.responses:
@@ -541,6 +648,10 @@ class AgentHost:
         self.state_dir = Path(state_dir or os.environ.get("KVM_AGENT_STATE") or STATE_DIR)
         self.provider_factory = provider_factory or make_provider
         self.memory = Memory(self.state_dir / "memory.json")
+        try:
+            self.config.migrate_keys()
+        except (AgentError, KeyStoreError, OSError):
+            pass
         self.conversations = {}
         self.lock = threading.Lock()
         self.watch_state = {"last_run": None, "last_result": None, "next_run": None}
@@ -567,7 +678,7 @@ class AgentHost:
         if conversation_id:
             conversation = self.get(conversation_id)
         else:
-            provider = self.provider_factory(role_values(values, "chat"))
+            provider = self.provider_factory(role_values(values, "chat", self.config.keys))
             conversation = Conversation(kind, provider.name, getattr(provider, "model", ""), values["ACCESS"])
             conversation.provider = provider
             self._remember(conversation)
@@ -591,7 +702,7 @@ class AgentHost:
         """A person replied to a health check or summary run: carry on with the chat model and the
         agent's normal access. The run's model (often a smaller one) and its reasoning do not carry over,
         so the chat model gets the run's record as text. Returns the preamble for the person's message."""
-        provider = self.provider_factory(role_values(values, "chat"))
+        provider = self.provider_factory(role_values(values, "chat", self.config.keys))
         record = "\n".join(conversation.log)
         if len(record) > 40000:
             record = "…" + record[-40000:]
@@ -625,29 +736,94 @@ class AgentHost:
         return self._start(conversation, values, wait)
 
     def test(self):
+        """Check that the chat and health check models' providers answer with their keys."""
         values = self.config.load()
-        result = self.models({})
-        chosen = {role: role_values(values, role)["MODEL"] or result["suggested"][role] or
-                  (result["models"][0] if result["models"] else "") for role in ROLES}
-        return dict(result, ok=True, model=chosen["chat"], watch_model=chosen["watch"])
+        if values["PROVIDER"] == "off":
+            raise AgentError("pick a model provider first")
+        catalog = self.catalog()
+        chosen, providers = {}, {}
+        for role in ROLES:
+            picked = role_values(values, role, self.config.keys)
+            provider = providers[role] = picked["PROVIDER"]
+            if provider in catalog["errors"]:
+                raise AgentError(catalog["errors"][provider])
+            if provider not in catalog["active"]:
+                raise AgentError(f"no key saved for {provider}; add one under API keys")
+            chosen[role] = picked["MODEL"] or catalog["suggested"][role]["model"]
+        listed = [m["id"] for m in catalog["models"] if m["provider"] == providers["chat"]]
+        return {"ok": True, "provider": providers["chat"], "watch_provider": providers["watch"], "models": listed,
+                "model": chosen["chat"], "watch_model": chosen["watch"], "errors": catalog["errors"]}
 
     def models(self, overrides):
         """The models a provider offers, before saving: the Hub page fills its model lists from this.
 
         `overrides` may set PROVIDER, BASE_URL and API_KEY; an empty API_KEY keeps the saved one."""
         values = self.config.load()
+        original = dict(values)
         for key in ("PROVIDER", "BASE_URL", "API_KEY"):
             value = str(overrides.get(key) or overrides.get(key.lower()) or "").strip()
             if value or key != "API_KEY" and key in overrides:
                 values[key] = value
         if values["PROVIDER"] not in PROVIDERS or values["PROVIDER"] == "off":
             raise AgentError("pick a model provider first")
+        saved = key_values(original, values["PROVIDER"], self.config.keys)  # never another provider's key
+        for key in ("API_KEY", "BASE_URL"):  # what was not typed comes from the saved key
+            if not str(overrides.get(key) or overrides.get(key.lower()) or "").strip():
+                values[key] = saved[key]
         if values["PROVIDER"] == "local" and not values["BASE_URL"]:
             raise AgentError("enter the endpoint address first")
         provider = self.provider_factory(dict(values, MODEL="placeholder"))
         models = list(dict.fromkeys(model for model in provider.list_models() if model))  # keep its order
         return {"provider": provider.name, "models": models[:200],
                 "suggested": {role: suggest_model(models, provider.name, role) for role in ROLES}}
+
+    def catalog(self):
+        """Every model of every provider with a saved key, for the Hub page's model lists."""
+        values = self.config.load()
+        models, errors, active = [], {}, {}
+        for provider in KEY_PROVIDERS:
+            resolved = key_values(values, provider, self.config.keys)
+            if not resolved["API_KEY"] and not (provider == "local" and resolved["BASE_URL"]):
+                continue
+            active[provider] = resolved["KEY_ID"]
+            try:
+                listing = self.provider_factory(dict(values, PROVIDER=provider, MODEL="placeholder", **resolved))
+                models += annotate_models(provider, listing.list_model_info())[:300]
+            except Exception as error:
+                errors[provider] = getattr(error, "message", None) or str(error)
+        suggested = {}
+        for role in ROLES:
+            picked = role_values(values, role, self.config.keys)
+            ids = [m["id"] for m in models if m["provider"] == picked["PROVIDER"]]
+            suggested[role] = {"provider": picked["PROVIDER"],
+                               "model": suggest_model(ids, picked["PROVIDER"], role) or
+                               DEFAULT_MODELS.get(picked["PROVIDER"], "") or (ids[0] if ids else "")}
+        return {"models": models, "errors": errors, "active": active, "suggested": suggested}
+
+    def add_key(self, provider, secret="", label="", base_url=""):
+        """Save a key after checking it lists models; the first key of a provider becomes its active one."""
+        if provider == "local":
+            base_url = normalize_base_url(base_url)
+        trial = dict(self.config.load(), PROVIDER=provider, MODEL="placeholder", API_KEY=str(secret or "").strip(),
+                     BASE_URL=base_url)
+        try:
+            count = len(self.provider_factory(trial).list_model_info())
+        except AgentError as error:
+            raise AgentError(f"that key did not work: {error}") from error
+        entry = self.config.keys.add(provider, secret, label, base_url)
+        setting = "KEY_" + provider.upper()
+        if not self.config.load()[setting]:
+            self.config.update({setting: entry["id"]})
+        return {"key": self.config.keys.public(entry), "models": count}
+
+    def remove_key(self, key_id):
+        self.config.keys.remove(key_id)
+        values = self.config.load()
+        cleared = {setting: "" for setting in ("KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY")
+                   if values[setting] == key_id}
+        if cleared:
+            self.config.update(cleared)
+        return {"removed": key_id}
 
     def alerts(self, last=20):
         try:
@@ -841,7 +1017,7 @@ class AgentHost:
         run_values = dict(values, ACCESS="read", CONFIRM="never")
         if max_steps:
             run_values["MAX_STEPS"] = str(min(int(values["MAX_STEPS"]), max_steps))
-        provider = self.provider_factory(role_values(values, "watch" if kind == "watch" else "chat"))
+        provider = self.provider_factory(role_values(values, "watch" if kind == "watch" else "chat", self.config.keys))
         conversation = Conversation(kind, provider.name, getattr(provider, "model", ""), "read")
         conversation.provider = provider
         self._remember(conversation)
