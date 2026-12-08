@@ -30,7 +30,16 @@ without it.
 
 For `web = auto`, the bridge tries the target's HTTP and HTTPS web interfaces.
 An explicit URL uses only that transport. HTTPS certificate validation follows
-`verify_tls`. The readiness endpoint obtains an authenticated BMC web session
-and checks TCP port 5900; it returns 503 when either step fails. It does not
-prove that a target video frame will arrive. Handshake reads and cleanup have
-timeouts so a stalled BMC connection cannot retain a viewer indefinitely.
+`verify_tls`. Handshake reads and cleanup have timeouts so a stalled BMC
+connection cannot retain a viewer indefinitely.
+
+The readiness endpoint `/bmc-video-ready` obtains an authenticated BMC web
+session and checks TCP port 5900; it returns 503 when either step fails. It does
+not prove that a target video frame will arrive. One check runs at a time, and
+its answer is kept for 30 s after a success and 10 s after a failure, so page
+loads do not each log in to the BMC. A request is answered within 9 s, under
+the 10 s websockets allows for the opening handshake: if the check is still
+running, the answer is 503 `Still checking the BMC iKVM` and the check finishes
+in the background for later requests. The console page keeps its first answer,
+so once a kept failure expires, a request waits up to 3 s for the new check
+before repeating the failure.
