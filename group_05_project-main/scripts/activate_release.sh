@@ -14,6 +14,7 @@ set -euo pipefail
 RELEASES=${RELEASES_DIR:-/opt/pikvm-releases}
 LINK=${PIKVM_LINK:-/opt/pikvm}
 STATE=${STATE_DIR:-/var/lib/kvm}
+CONFIG=${CONFIG_DIR:-/etc/kvm}
 UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
 MAKE=${MAKE:-make}
@@ -83,6 +84,13 @@ install_units() {
     fi
 }
 
+# kvm-bmc-video gets the password files in $CONFIG/secrets as systemd credentials, and a unit
+# whose LoadCredential= folder is missing fails to start. Make it, root only, before any unit can
+# start; one already there is left as it is.
+make_secrets_dir() {
+    [[ -d "$CONFIG/secrets" ]] || (umask 077 && mkdir -p "$CONFIG/secrets")
+}
+
 refresh_caddy() {
     [[ $CADDY_REFRESH == 1 ]] || return 0
     bash "$LINK/scripts/hub_refresh.sh" || echo "Warning: Caddy config not refreshed; the old one stays" >&2
@@ -136,6 +144,7 @@ case "${1:-}" in
         [[ -d "$target" ]] || die "previous release $target is gone"
         old=$(current)
         echo "Rolling back: $old -> $target"
+        make_secrets_dir
         switch_to "$target"
         printf '%s\n' "$old" > "$RELEASES/previous"
         install_units "$target"
@@ -175,6 +184,7 @@ else
 fi
 
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
+make_secrets_dir
 [[ -z "$OLD" ]] || printf '%s\n' "$OLD" > "$RELEASES/previous"
 switch_to "$DEST"
 install_units "$DEST"
