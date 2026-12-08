@@ -31,6 +31,14 @@ approves or declines on the Hub page; the decision and the call are both audited
 runs a read-only health check on a timer and records alerts in `/var/lib/kvm/agent/alerts.jsonl`.
 Conversations are kept in memory (the last 40) and start empty after a restart.
 
+The agent also has tools for itself. `hub_settings` and `change_hub_settings` read and change its own
+settings from chat (admins only; provider, address, access and approval-policy changes wait for an admin's
+approval; the API key stays on the Hub page). `remember` and `forget` keep short notes people tell it
+about servers in `/var/lib/kvm/agent/memory.json` (`agent_memory.py`); every chat and health check sees
+them, only chats with a person change them, and the Hub page lists them with Forget buttons. A health
+check started from the Hub page opens in the chat; replying turns it into a chat with the chat model and
+the agent's normal access, carrying the check's record.
+
 `fleet.py` is the fleet view. A poller runs `server_overview` on every server in `bmc-targets.ini`, in
 parallel and read-only, every `poll_seconds` (the `[hub]` section; default 120), and keeps each server's
 latest snapshot: state (unreachable, attention, off, ok), power, what needs attention, the hottest

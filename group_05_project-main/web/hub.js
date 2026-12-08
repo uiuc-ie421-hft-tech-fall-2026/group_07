@@ -31,6 +31,11 @@
   }
 
   // Which fields each provider needs, and what "Automatic" means for its two models.
+  function memoryLine(note) {
+    return (note.server ? note.server + ": " : "") + note.note + "  (" + (note.by || "?") + ", " +
+      String(note.time || "").slice(0, 10) + ")";
+  }
+
   function conversationLabel(conversation) {
     const tag = { watch: "[check] ", summary: "[summary] " }[conversation.started_as || conversation.kind] || "";
     return tag + (conversation.title || conversation.id);
@@ -71,7 +76,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { conversationLabel, runReplyNote, snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL };
+    module.exports = { memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, providerHints, modelOptions, OTHER_MODEL };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -296,6 +301,7 @@
     });
     applyProviderHints();
     renderAlerts();
+    renderMemory();
     renderConversationList();
     if (admin && config.PROVIDER !== "off") loadModels(true);
   }
@@ -317,6 +323,44 @@
       box.appendChild(withChatLink(el("div", { class: alert.status === "alert" ? "hub-bad" : "hub-warn" },
         alert.time + "  " + alert.text), alert.conversation));
     });
+  }
+
+  function renderMemory() {
+    const box = $("agent-memory");
+    box.textContent = "";
+    const notes = state.agent.memory || [];
+    if (!notes.length) {
+      box.textContent = "Nothing remembered yet.";
+      return;
+    }
+    notes.forEach((note) => {
+      const row = el("div", { class: "hub-row" }, memoryLine(note));
+      const forget = el("button", { class: "btn btn-sm", type: "button" }, "Forget");
+      forget.addEventListener("click", async () => {
+        try {
+          await api("agent/memory/" + note.id, { method: "DELETE" });
+          await loadAgent();
+        } catch (error) {
+          showError(error);
+        }
+      });
+      row.appendChild(document.createTextNode(" "));
+      row.appendChild(forget);
+      box.appendChild(row);
+    });
+  }
+
+  async function addMemory(event) {
+    event.preventDefault();
+    showError(null);
+    try {
+      await api("agent/memory", { method: "POST", body: JSON.stringify({
+        note: $("memory-note").value, server: $("memory-server").value.trim() }) });
+      $("memory-note").value = "";
+      await loadAgent();
+    } catch (error) {
+      showError(error);
+    }
   }
 
   // A "Show in chat" button for a health check that is still in memory (the last 40 conversations).
@@ -544,6 +588,7 @@
       }
     });
     $("chat-form").addEventListener("submit", sendChat);
+    $("memory-form").addEventListener("submit", addMemory);
     $("chat-new").addEventListener("click", () => {
       state.conversation = null;
       renderConversation();

@@ -612,6 +612,47 @@ class HostedAgentTest(GatewayCase):
         self.assertTrue(sent[0]["content"].endswith("What should I do about it?"))
         self.assertIn("power", {tool["name"] for tool in self.anthropic.requests[-1]["tools"]})
 
+    def test_the_agent_remembers_what_people_tell_it(self):
+        self.configure()
+        self.anthropic.replies = [
+            message(block("tool_use", id="m1", name="remember",
+                          input={"server": "x9-lab", "note": "Runs the  nightly build farm; don't power it off before 6am."}),
+                    stop="tool_use"),
+            message(block("text", text="Noted.")),
+        ]
+        self.chat("x9-lab runs our nightly builds, never turn it off before 6am")
+        notes = self.service.agents.memory.list()
+        self.assertEqual([(n["server"], n["note"], n["by"]) for n in notes],
+                         [("x9-lab", "Runs the nightly build farm; don't power it off before 6am.", "bob")])
+        # Every later run sees it, health checks included, but only chats with a person change it.
+        self.anthropic.replies = [
+            message(block("tool_use", id="m2", name="remember", input={"note": "junk"}), stop="tool_use"),
+            message(block("text", text="OK all healthy")),
+        ]
+        self.service.agents.watch_once()
+        self.assertIn("nightly build farm", self.anthropic.requests[-1]["system"])
+        self.assertIn(f"[{notes[0]['id']}] x9-lab:", self.anthropic.requests[-1]["system"])
+        self.assertEqual(len(self.service.agents.memory.list()), 1)
+        self.anthropic.replies = [
+            message(block("tool_use", id="m3", name="forget", input={"id": notes[0]["id"]}), stop="tool_use"),
+            message(block("text", text="Forgotten.")),
+        ]
+        self.chat("the build farm moved, forget that")
+        self.assertEqual(self.service.agents.memory.list(), [])
+        self.assertNotIn("nightly", hosted.SYSTEM_PROMPT + self.service.agents.memory.prompt())
+
+    def test_people_add_and_remove_notes_on_the_hub_page(self):
+        headers = {"Cookie": "session=op"}
+        status, reply = self.json_request("POST", "/hub/api/agent/memory", {"server": "x9-lab",
+                                                                            "note": "FAN5 is empty on purpose"}, headers)
+        self.assertEqual((status, reply["note"]["by"]), (201, "bob"))
+        _, state = self.json_request("GET", "/hub/api/agent", headers=headers)
+        self.assertEqual(state["memory"][0]["note"], "FAN5 is empty on purpose")
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/memory", {"note": " "}, headers)[0], 400)
+        status, _ = self.json_request("DELETE", "/hub/api/agent/memory/" + reply["note"]["id"], headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.json_request("GET", "/hub/api/agent/memory", headers=headers)[1], {"notes": []})
+
     def test_refusals_and_provider_errors_reach_the_person(self):
         self.configure()
         refused = message(block("text", text=""), stop="refusal")

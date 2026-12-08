@@ -5,7 +5,7 @@
     <title>Hub · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
-    <script src="hub.js?v=chat1" defer></script>
+    <script src="hub.js?v=memory1" defer></script>
     <style>
       body.hub-page { overflow: auto; height: auto; min-height: 100vh; }
       .hub-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-5); }
@@ -186,6 +186,16 @@
 
         <h3>Alerts</h3>
         <div id="agent-alerts" class="hub-note">No alerts.</div>
+
+        <h3>Memory</h3>
+        <p class="hub-note">What the agent keeps between conversations. Tell it in chat ("remember that x9-lab runs the
+          build farm") and it saves a note, or add one here. It sees these in every chat and health check.</p>
+        <div id="agent-memory" class="hub-note">Nothing remembered yet.</div>
+        <form id="memory-form" class="hub-row">
+          <input id="memory-server" class="hub-input" style="width: 10rem" placeholder="server (optional)" autocomplete="off" />
+          <input id="memory-note" class="hub-input" style="flex: 1" maxlength="500" placeholder="e.g. FAN5 header is empty on purpose" autocomplete="off" />
+          <button class="btn" type="submit">Remember</button>
+        </form>
 
         <h3>Chat</h3>
         <div class="hub-row">

@@ -45,3 +45,10 @@ test("health checks keep their tag after a person replies, with a note on what r
   assert.equal(conversationLabel({ kind: "chat", title: "hi" }), "hi");
   assert.match(runReplyNote({ kind: "watch" }), /chat model takes over/);
 });
+
+test("memory notes show their server, who added them and when", () => {
+  const { memoryLine } = require("../web/hub.js");
+  assert.equal(memoryLine({ server: "x9-lab", note: "FAN5 is empty", by: "bob", time: "2026-12-07T23:40:00-0600" }),
+    "x9-lab: FAN5 is empty  (bob, 2026-12-07)");
+  assert.equal(memoryLine({ server: "", note: "Racks are in room 2", by: "alice", time: "" }), "Racks are in room 2  (alice, )");
+});

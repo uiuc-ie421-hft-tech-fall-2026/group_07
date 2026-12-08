@@ -29,6 +29,7 @@ import urllib.request
 import uuid
 
 import server as mcp  # services/kvm-mcp/server.py
+from agent_memory import Memory, NoteError
 from ipmi import IpmiError
 
 AGENT_CONF = "/etc/kvm/agent.conf"
@@ -72,6 +73,10 @@ How to work:
 - If a tool is refused for access reasons, say what access it needs instead of retrying.
 - When a person asks about or wants to change how you (the hub agent) are set up - models, effort, access,
   approval policy, health check interval, the Servers summary - use hub_settings and change_hub_settings.
+- Memory: when a person tells you something lasting about a server or the setup (what it runs, its quirks,
+  who uses it, what not to touch, a part known to be bad, how they want things done), save it with remember,
+  briefly and with the server's name. Don't save passing chatter or readings you can look up again. When a
+  person corrects a note or it is outdated, forget it (and remember the new fact). Say when you saved one.
 
 Notes on the tools:
 """ + mcp.INSTRUCTIONS
@@ -94,7 +99,17 @@ HUB_TOOLS = [
              {"changes": {"type": "object", "description": "Setting name -> new value (as text)",
                           "additionalProperties": {"type": ["string", "number", "integer", "boolean"]}}},
              required=("changes",), level="control", per_target=False),
+    mcp.tool("remember", "Remember a note",
+             "Save a short lasting note to your memory, shown to you in every later conversation and health "
+             "check. Use it for what a person tells you about a server or the setup, not for readings.",
+             {"note": {"type": "string", "maxLength": 500},
+              "server": {"type": "string", "description": "The server it is about (empty for the whole setup)"}},
+             required=("note",), per_target=False, idempotent=True),
+    mcp.tool("forget", "Forget a note",
+             "Remove a note from your memory by its id (shown in brackets in your memory).",
+             {"id": {"type": "string"}}, required=("id",), per_target=False, idempotent=True),
 ]
+MEMORY_TOOLS = ("remember", "forget")
 HUB_TOOLS_BY_NAME = {spec["name"]: spec for spec in HUB_TOOLS}
 
 
@@ -497,6 +512,7 @@ class Conversation:
         self.lock = threading.Lock()
         self.result_text = ""
         self.role = None          # console role of the person who last wrote (admin, operator)
+        self.user = None          # and their name
         self.started_as = kind    # watch and summary runs become chats when a person replies
         self.log = []             # plain-text record, handed to the chat model when a run becomes a chat
 
@@ -524,6 +540,7 @@ class AgentHost:
         self.config = config or AgentConfig()
         self.state_dir = Path(state_dir or os.environ.get("KVM_AGENT_STATE") or STATE_DIR)
         self.provider_factory = provider_factory or make_provider
+        self.memory = Memory(self.state_dir / "memory.json")
         self.conversations = {}
         self.lock = threading.Lock()
         self.watch_state = {"last_run": None, "last_result": None, "next_run": None}
@@ -564,6 +581,7 @@ class AgentHost:
                 model_text = self._continue_as_chat(conversation, values) + text
             conversation.busy = True
             conversation.role = role
+            conversation.user = user
             conversation.event("user", text=text, user=user)
             conversation.log.append(f"Person ({user}): {text}")
             conversation.messages.append(conversation.provider.user(model_text))
@@ -672,7 +690,7 @@ class AgentHost:
                     conversation.event("error", text=f"stopped after {values['MAX_STEPS']} model turns (MAX_STEPS)")
                     return
                 steps -= 1
-                reply = provider.complete(SYSTEM_PROMPT, conversation.messages, tools)
+                reply = provider.complete(SYSTEM_PROMPT + self.memory.prompt(), conversation.messages, tools)
                 conversation.model = getattr(provider, "model", "") or conversation.model
                 conversation.messages.extend(reply.history)
                 if reply.text:
@@ -706,6 +724,8 @@ class AgentHost:
         if ACCESS_LEVELS.index(level) > ACCESS_LEVELS.index(access):
             return (f"{name} needs access={level}; the hosted agent is limited to access={access} "
                     "(an admin can raise it on the Hub page)")
+        if name in MEMORY_TOOLS and (conversation is None or conversation.kind != "chat"):
+            return "memory changes only in a chat with a person; unattended runs only read it"
         if name == "change_hub_settings":
             if conversation is None or conversation.role != "admin":
                 return "only an admin can change the hub agent's settings; ask an admin, or use the Hub page"
@@ -749,7 +769,7 @@ class AgentHost:
         shown = f"{call['name']}({json.dumps(call['arguments'], default=str)})"
         try:
             if call["name"] in HUB_TOOLS_BY_NAME:
-                structured, extra = self._hub_tool(call["name"], call["arguments"], actor), []
+                structured, extra = self._hub_tool(call["name"], call["arguments"], actor, conversation), []
             else:
                 structured, extra = self.hub.call(call["name"], call["arguments"],
                                                   caller={"name": actor, "access": values["ACCESS"]})
@@ -773,8 +793,14 @@ class AgentHost:
                                f"data:{image['mimeType']};base64,{image['data']}" for image in images][:1])
         return {"id": call["id"], "text": text, "error": False, "images": images}
 
-    def _hub_tool(self, name, args, actor):
-        """The agent's own settings, as the Hub page's agent form shows them (never the API key)."""
+    def _hub_tool(self, name, args, actor, conversation=None):
+        """The agent's own settings (never the API key) and its memory."""
+        if name == "remember":
+            by = getattr(conversation, "user", None) or "a person"
+            return {"remembered": self.memory.add(args.get("note"), args.get("server", ""), by=by)}
+        if name == "forget":
+            self.memory.forget(str(args.get("id", "")))
+            return {"forgot": args.get("id")}
         if name == "hub_settings":
             shown = self.config.public()
             shown.pop("API_KEY_HINT", None)

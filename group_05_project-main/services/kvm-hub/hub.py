@@ -47,6 +47,7 @@ import server as mcp  # noqa: E402
 import supermicro  # noqa: E402
 from ipmi import IpmiError  # noqa: E402
 import targets as target_config  # noqa: E402
+from agent_memory import NoteError  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
 DEFAULT_LISTEN = "127.0.0.1:8003"
@@ -422,7 +423,22 @@ class Handler(BaseHTTPRequestHandler):
                                             "sdk_available": hosted.sdk_available(),
                                             "conversations": service.agents.list(),
                                             "watch": service.agents.watch_state,
-                                            "alerts": service.agents.alerts(), "role": user["role"]})
+                                            "alerts": service.agents.alerts(), "role": user["role"],
+                                            "memory": service.agents.memory.list()})
+            if path == "agent/memory" and method == "GET":
+                return self.send_json(200, {"notes": service.agents.memory.list()})
+            if path == "agent/memory" and method == "POST":
+                if not need("operator"):
+                    return
+                body = self.read_json()
+                note = service.agents.memory.add(body.get("note"), body.get("server", ""), by=name)
+                return self.send_json(201, {"note": note})
+            match = re.fullmatch(r"agent/memory/(m[0-9a-f]{6})", path)
+            if match and method == "DELETE":
+                if not need("operator"):
+                    return
+                service.agents.memory.forget(match.group(1))
+                return self.send_json(200, {"forgot": match.group(1)})
             if path == "agent" and method == "PUT":
                 if not need("admin"):
                     return
@@ -462,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
             if match and method == "GET":
                 return self.send_json(200, service.agents.get(match.group(1)).public())
             return self.send_json(404, {"error": "not found"})
-        except (TokenError, hosted.AgentError, ValueError) as error:
+        except (TokenError, hosted.AgentError, NoteError, ValueError) as error:
             return self.send_json(400, {"error": str(error)})
 
 
