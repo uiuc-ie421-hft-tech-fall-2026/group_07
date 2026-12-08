@@ -1,4 +1,5 @@
-"""Configuration and readiness checks for the ATEN browser bridge."""
+"""Configuration and readiness checks for the ATEN browser bridge, and the
+bridge itself between a fake browser and a fake X9 iKVM port on loopback."""
 
 import asyncio
 import importlib.util
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest.mock import patch
@@ -76,6 +78,227 @@ class SessionTest(unittest.TestCase):
     def test_readiness_fails_when_authentication_fails(self):
         with patch.object(video, "new_session", side_effect=RuntimeError("login failed")):
             self.assertFalse(asyncio.run(video.check_ready({"host": "127.0.0.1"})))
+
+
+# The bridge itself, between a FakeBrowser and a FakeBmc on loopback.
+
+VERSION = b"RFB 003.008\n"  # the X9's protocol version
+# noVNC answers with the X9's version; this browser answers with another so
+# the tests can tell its answer from an echo of the X9's.
+REPLY = b"RFB 003.007\n"
+CHALLENGE = bytes(range(1, 25))  # what the X9 sends once ATEN is chosen
+ACCEPTED = b"\0\0\0\0"
+SERVER_INIT = b"ServerInit from the X9"
+# The console page's noVNC logs in as "placeholder" with the password
+# "placeholder", so these are the 48 bytes it sends for the credentials.
+PLACEHOLDER = b"placeholder".ljust(24, b"\0") * 2
+CLIENT_INIT = b"\x01"  # a shared session
+# What the browser sends: its version, ATEN security (16) and the
+# placeholder, then, once the X9 accepts, ClientInit in a frame of its own.
+BROWSER_FRAMES = [REPLY, b"\x10", PLACEHOLDER, CLIENT_INIT]
+TARGET = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
+          "driver": "supermicro-x9", "web": "auto", "verify_tls": False}
+GUARD = 5  # seconds; far longer than any wait the tests expect to end
+
+
+def token(number):
+    """The iKVM token the fake web login hands out at its number-th login."""
+    return f"ikvm-user-{number}", f"ikvm-pass-{number}"
+
+
+class BridgeAsyncio:
+    """Stands in for main.py's asyncio, whose time limits are literals: an
+    asyncio.wait_for limit there lasts scale times as long. The limits that
+    ran out are kept in expired, in main.py's seconds. open_connection dials
+    the fake X9 instead and keeps the address the bridge asked for in
+    dialed. All else is asyncio's own."""
+
+    def __init__(self, scale):
+        self.scale = scale
+        self.expired = []
+        self.dialed = []
+        self.port = None  # the fake X9's
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    async def wait_for(self, awaitable, timeout):
+        try:
+            return await asyncio.wait_for(awaitable, timeout * self.scale)
+        except asyncio.TimeoutError:
+            self.expired.append(timeout)
+            raise
+
+    async def open_connection(self, host, port):
+        self.dialed.append((host, port))
+        return await asyncio.open_connection("127.0.0.1", self.port)
+
+
+async def until(condition, within=GUARD):
+    """Poll until condition() holds; False if it never did."""
+    deadline = time.monotonic() + within
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
+
+
+async def stop(task):
+    """Cancel task and wait for it, so asyncio does not log its error."""
+    task.cancel()
+    await asyncio.wait([task], timeout=GUARD)
+    if task.done() and not task.cancelled():
+        task.exception()
+
+
+class FakeBrowser:
+    """The browser end of /bmc-vnc as bridge() uses it. Frames put in
+    outbox go to the bridge in order, and None leaves; frames from the
+    bridge land in inbox."""
+
+    def __init__(self, frames=BROWSER_FRAMES):
+        self.inbox = []
+        self.outbox = asyncio.Queue()
+        for frame in frames:
+            self.outbox.put_nowait(frame)
+
+    async def send(self, frame):
+        self.inbox.append(bytes(frame))
+
+    async def recv(self):
+        return await self.outbox.get()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        frame = await self.outbox.get()
+        if frame is None:
+            raise StopAsyncIteration
+        return frame
+
+
+class Session:
+    """One connection to the fake X9 and what the bridge sent over it."""
+
+    def __init__(self, writer):
+        self.writer = writer
+        self.task = asyncio.current_task()
+        self.version = self.choice = self.credentials = self.mouse = None
+        self.received = bytearray()  # everything after the handshake
+        self.ready = asyncio.Event()  # handshake finished
+        self.ended = asyncio.Event()  # the bridge hung up
+
+
+class FakeBmc:
+    """An X9 iKVM port on loopback that offers the security types in offer,
+    goes through the handshake, then records input until the bridge hangs
+    up."""
+
+    def __init__(self, offer=b"\x10"):
+        self.offer = offer
+        self.sessions = []
+
+    async def start(self, case):
+        self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
+        case.addAsyncCleanup(self.close)
+        case.aio.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    def ready(self, index):
+        return len(self.sessions) > index and self.sessions[index].ready.is_set()
+
+    async def close(self):
+        self.server.close()
+        for session in self.sessions:
+            session.task.cancel()
+            session.writer.transport.abort()
+        if self.sessions:
+            await asyncio.wait([session.task for session in self.sessions], timeout=GUARD)
+
+    async def serve(self, reader, writer):
+        session = Session(writer)
+        self.sessions.append(session)
+        try:
+            writer.write(VERSION)
+            session.version = await reader.readexactly(12)
+            writer.write(bytes([len(self.offer)]) + self.offer)
+            session.choice = await reader.readexactly(1)
+            writer.write(CHALLENGE)
+            session.credentials = await reader.readexactly(49)
+            writer.write(ACCEPTED + SERVER_INIT)
+            session.mouse = await reader.readexactly(3)
+            session.ready.set()
+            while data := await reader.read(65536):
+                session.received += data
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            session.ended.set()
+
+
+class BridgeCase(unittest.IsolatedAsyncioTestCase):
+    """bridge() with a web login that hands out a new token each time and
+    records the target, and main.py's time limits scale times as long."""
+
+    scale = 1  # main.py's own limits: none of them should run out
+
+    def setUp(self):
+        self.logins = []
+
+        def new_session(target):
+            self.logins.append(target)
+            return token(len(self.logins))
+
+        self.patch("new_session", new_session)
+        self.aio = BridgeAsyncio(self.scale)
+        self.patch("asyncio", self.aio)
+
+    def patch(self, name, value):
+        patcher = patch.object(video, name, value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def spawn(self, browser):
+        """Start bridge() for browser; it is stopped when the test ends."""
+        task = asyncio.create_task(video.bridge(browser, TARGET))
+        self.addAsyncCleanup(stop, task)
+        return task
+
+
+class HandshakeTest(BridgeCase):
+    async def test_injects_the_pi_token_in_place_of_the_browser_placeholder(self):
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser()
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        self.assertEqual(self.logins, [TARGET])
+        self.assertEqual(self.aio.dialed, [("127.0.0.1", 5900)])
+        # The browser sees the X9's side of the handshake: its version, its
+        # security types, its challenge, then the result and ServerInit.
+        self.assertEqual(browser.inbox[:3], [VERSION, b"\x01\x10", CHALLENGE])
+        self.assertEqual(b"".join(browser.inbox[3:]), ACCEPTED + SERVER_INIT)
+        self.assertEqual(session.version, REPLY)
+        self.assertEqual(session.choice, b"\x10")
+        # The X9 gets the token from the Pi's own web login, never the
+        # browser's placeholder, with ClientInit at once: ATEN gives
+        # ClientInit too little time to wait for the browser's.
+        self.assertEqual(session.credentials, b"ikvm-user-1".ljust(24, b"\0")
+                         + b"ikvm-pass-1".ljust(24, b"\0") + b"\x01")
+        # Absolute mouse mode, as noVNC sends absolute coordinates.
+        self.assertEqual(session.mouse, b"\x36\x00\x01")
+        self.assertFalse(task.done())
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_passes_on_every_security_type_the_bmc_offers(self):
+        bmc = await FakeBmc(offer=b"\x02\x10").start(self)  # VNC authentication and ATEN
+        browser = FakeBrowser()
+        self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        self.assertEqual(browser.inbox[1], b"\x02\x02\x10")
+        self.assertEqual(bmc.sessions[0].choice, b"\x10")
 
 
 if __name__ == "__main__":
