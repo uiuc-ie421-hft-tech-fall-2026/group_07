@@ -1,6 +1,9 @@
 # Plan-wide verification — 2026-12-08
 
-This checks the current `codex/hub-hardware-integration` worktree and the live
+The live observations below were made against the deployed Orange Pi. The code
+checks now use `codex/hub-hardware-on-main`, which applies the two hub hardware
+commits on top of `origin/main` at `e6f04be`. They have not been redeployed from
+this integrated branch. This checks the integrated worktree and the live
 Orange Pi 4 Pro at `100.94.42.24` against the [MVP cut line](SEMESTER-MVP.md)
 and Feature 1–13 README success criteria. `software tested` means synthetic
 fixtures or isolated loopback tests, not target-hardware acceptance. No target
@@ -41,9 +44,9 @@ separate evidence; a branch test does not prove every deployed file matches.
 | Item | Current evidence |
 | --- | --- |
 | D1 BMC preferred path | Read-only X9 monitoring and iKVM work; power/virtual media acceptance remains. |
-| D2 notifications | Agent alert records are implemented; delivery to people is not verified on this branch. |
+| D2 notifications | The updated main includes a hub monitor and notification service with software tests; delivery to people has not been verified live. |
 | D3 routine autonomy | Approval machinery exists in tests; no live unattended reversible playbook accepted. |
-| D4 fan policy | Driver code exists; no live tuning or thermal protection acceptance. |
+| D4 fan policy | The updated main includes adaptive fan control and failsafe logic with software tests; no live tuning or thermal protection acceptance. |
 | S1/S9 USB NCM and extra gadgets | Planned only on this platform; no target enumeration. |
 | S2 Redfish/fans | Probe and driver code tested with fakes; X9 uses IPMI/ATEN live. |
 | S3/S4 CAD and thermal preview | Not implemented in the live console. |
@@ -69,9 +72,9 @@ acceptance steps was inferred from the software tests.
   two authenticated WebSocket clients completed handshakes and remained open.
 - The live agent API initially returned 500 because the dirty deployed Hub API
   expected an `AgentHost.memory` object absent from its agent module. A live
-  compatibility patch restored that endpoint to 200. The branch still needs
-  deliberate integration of the Pi's uncommitted memory feature before a
-  clean release can reproduce that state.
+  compatibility patch restored that endpoint to 200. The updated main has the
+  agent memory module and matching host initialization; the integrated branch
+  carries these through, but its clean deployment is not yet verified.
 - The full repository `make test STRESS_MIB=64 NODE=node.exe` gate passed in
   WSL Ubuntu. The UI stage reported 52 passing tests. The newly added
   `make test-bmc-video` target passed all four tests separately; it was added
