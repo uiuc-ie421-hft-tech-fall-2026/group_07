@@ -13,7 +13,7 @@
 | Boot | Netboot state and toggle, boot catalog, the five ways to add a boot source, rescue work-storage preparation checks. |
 | Media | USB virtual media and USB passthrough. |
 | Inventory | Reviewed DMI snapshots with their identity fields; import form. |
-| BMC | Fan control (mode, profile, per-zone duty with the reason, unstable-fan warnings, recent decisions; `docs/FANS.md`), cached sensors with a one-hour trend line each, and events. Hidden until `KVM_BMC_VERIFIED=1`. |
+| BMC | Fan control (mode, profile, per-zone duty with the reason, unstable-fan warnings, recent decisions; `docs/FANS.md`), cached sensors with a one-hour trend line each, and events. Shown when `KVM_BMC_VERIFIED=1`. Otherwise it shows only when `/hub/api/fleet` lists exactly one named server, and then has that server's sensors and events from the hub, with no trend lines or fan control. |
 | Diagnose | Memory findings (EDAC draft, record form, history with a Resolve action) and the maintenance report download. |
 | Activity | Audit history, and the hub monitor's recent raised and cleared alerts. |
 
