@@ -1,0 +1,2 @@
+# Keep CAD/report bytes stable: validation evidence uses exact file hashes.
+* -text whitespace=trailing-space,space-before-tab,cr-at-eol

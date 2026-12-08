@@ -1,0 +1,1333 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1240" viewBox="0 0 1120 1240">
+<rect width="1120" height="1240" fill="#ffffff"/>
+<style>text{font-family:Arial,sans-serif;fill:#142b3b}</style>
+<text x="40" y="36" font-size="25" font-weight="bold">VGA 4:1 — numbered assembly drawing</text>
+<text x="40" y="65" font-size="17">DRAFT • thickness / shop size unconfirmed • top view • no printed silkscreen</text>
+<g transform="translate(48,95) scale(6.4)">
+<rect width="160" height="170" fill="#f8fafb" stroke="#263d4c" stroke-width=".15"/>
+<g transform="translate(113.0,151.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(113.0,151.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(113.0,150.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="113.0" y="148.6" text-anchor="middle" font-size="1.25" font-weight="bold">C7</text>
+<g transform="translate(22.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="26.22" text-anchor="middle" font-size=".62">J1.1</text>
+<g transform="translate(22.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="39.82" text-anchor="middle" font-size=".62">J1.2</text>
+<g transform="translate(68.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="39.82" text-anchor="middle" font-size=".62">J1.3</text>
+<g transform="translate(9.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="26.22" text-anchor="middle" font-size=".62">J1.4</text>
+<g transform="translate(16.0,56.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="56.22" text-anchor="middle" font-size=".62">J1.5</text>
+<g transform="translate(16.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="26.22" text-anchor="middle" font-size=".62">J1.6</text>
+<g transform="translate(16.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="39.82" text-anchor="middle" font-size=".62">J1.7</text>
+<g transform="translate(74.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="39.82" text-anchor="middle" font-size=".62">J1.8</text>
+<g transform="translate(9.0,39.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="39.82" text-anchor="middle" font-size=".62">J1.9</text>
+<g transform="translate(74.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="26.22" text-anchor="middle" font-size=".62">J1.10</text>
+<g transform="translate(9.0,56.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="56.22" text-anchor="middle" font-size=".62">J1.11</text>
+<g transform="translate(68.0,69.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="69.82" text-anchor="middle" font-size=".62">J1.12</text>
+<g transform="translate(68.0,26.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="26.22" text-anchor="middle" font-size=".62">J1.13</text>
+<g transform="translate(22.0,56.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="56.22" text-anchor="middle" font-size=".62">J1.14</text>
+<g transform="translate(22.0,69.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="69.82" text-anchor="middle" font-size=".62">J1.15</text>
+<g transform="translate(74.0,69.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="69.82" text-anchor="middle" font-size=".62">J1.16</text>
+<text x="45" y="18" text-anchor="middle" font-size="1.8" font-weight="bold">INPUTS 1 / 2</text>
+<g transform="translate(29.0,60.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,60.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,59.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="62.4" text-anchor="middle" font-size="1.25" font-weight="bold">D12</text>
+<g transform="translate(119.4,115.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(119.0,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(119.8,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.4" y="117.4" text-anchor="middle" font-size="1.25" font-weight="bold">D35</text>
+<g transform="translate(104.4,70.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(104.0,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(104.8,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.4" y="72.4" text-anchor="middle" font-size="1.25" font-weight="bold">D30</text>
+<g transform="translate(45.0,140.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,135.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="135.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,136.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="137.02499999999998" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,138.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="138.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,139.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="139.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,140.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="140.83499999999998" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,141.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="142.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,143.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="143.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,144.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="144.64499999999998" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,144.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="144.64499999999998" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,143.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="143.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,141.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="142.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,140.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="140.83499999999998" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,139.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="139.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,138.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="138.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,136.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="137.02499999999998" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,135.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="135.755" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="133.85000000000002" text-anchor="middle" font-size="1.25" font-weight="bold">U4</text>
+<g transform="translate(109.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="109.0" y="74.22" text-anchor="middle" font-size=".62">J5.1</text>
+<g transform="translate(104.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.0" y="74.22" text-anchor="middle" font-size=".62">J5.2</text>
+<g transform="translate(119.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.0" y="74.22" text-anchor="middle" font-size=".62">J5.3</text>
+<g transform="translate(130.0,116.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="130.0" y="116.22" text-anchor="middle" font-size=".62">J5.4</text>
+<g transform="translate(114.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="114.0" y="79.22" text-anchor="middle" font-size=".62">J5.5</text>
+<g transform="translate(109.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="109.0" y="79.22" text-anchor="middle" font-size=".62">J5.6</text>
+<g transform="translate(104.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.0" y="79.22" text-anchor="middle" font-size=".62">J5.7</text>
+<g transform="translate(119.0,79.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.0" y="79.22" text-anchor="middle" font-size=".62">J5.8</text>
+<g transform="translate(130.0,84.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="130.0" y="84.22" text-anchor="middle" font-size=".62">J5.9</text>
+<g transform="translate(124.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="124.0" y="74.22" text-anchor="middle" font-size=".62">J5.10</text>
+<g transform="translate(130.0,122.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="130.0" y="122.22" text-anchor="middle" font-size=".62">J5.11</text>
+<g transform="translate(119.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.0" y="119.22" text-anchor="middle" font-size=".62">J5.12</text>
+<g transform="translate(114.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="114.0" y="74.22" text-anchor="middle" font-size=".62">J5.13</text>
+<g transform="translate(109.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="109.0" y="119.22" text-anchor="middle" font-size=".62">J5.14</text>
+<g transform="translate(104.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.0" y="119.22" text-anchor="middle" font-size=".62">J5.15</text>
+<g transform="translate(129.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="129.0" y="74.22" text-anchor="middle" font-size=".62">J5.16</text>
+<text x="117.0" y="93.8" text-anchor="middle" font-size="1.25" font-weight="bold">J5</text>
+<text x="137" y="95" text-anchor="middle" font-size="1.8" font-weight="bold">OUTPUT J5</text>
+<g transform="translate(45.0,35.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,30.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="30.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,31.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="32.025" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,33.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="33.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,34.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="34.565000000000005" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,35.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="35.835" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,36.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="37.105000000000004" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,38.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="38.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,39.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="39.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,39.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="39.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,38.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="38.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,36.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="37.105000000000004" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,35.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="35.835" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,34.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="34.565000000000005" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,33.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="33.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,31.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="32.025" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,30.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="30.755" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="28.85" text-anchor="middle" font-size="1.25" font-weight="bold">U1</text>
+<g transform="translate(29.0,69.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,69.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,68.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="71.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D6</text>
+<g transform="translate(29.0,105.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,105.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,104.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="107.4" text-anchor="middle" font-size="1.25" font-weight="bold">D22</text>
+<g transform="translate(61.0,148.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,149.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,148.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="151.0" text-anchor="middle" font-size="1.25" font-weight="bold">D28</text>
+<g transform="translate(119.0,151.0) rotate(-0.0)"><rect x="-0.8" y="-1.45" width="1.6" height="2.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(117.9,150.05) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="116.65" y="150.25" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(117.9,151.0) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="116.65" y="151.2" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(117.9,151.95) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="116.65" y="152.14999999999998" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(120.1,151.95) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="121.35" y="152.14999999999998" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(120.1,150.05) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="121.35" y="150.25" text-anchor="middle" font-size=".65">5</text>
+<text x="119.0" y="148.35000000000002" text-anchor="middle" font-size="1.25" font-weight="bold">U7</text>
+<g transform="translate(29.0,39.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,39.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,38.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="41.6" text-anchor="middle" font-size="1.25" font-weight="bold">D2</text>
+<g transform="translate(29.0,144.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,144.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,143.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="146.6" text-anchor="middle" font-size="1.25" font-weight="bold">D20</text>
+<g transform="translate(45.0,57.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,57.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,57.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="54.6" text-anchor="middle" font-size="1.25" font-weight="bold">C2</text>
+<g transform="translate(104.4,115.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(104.0,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(104.8,115.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="104.4" y="117.4" text-anchor="middle" font-size="1.25" font-weight="bold">D34</text>
+<g transform="translate(135.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(135.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(135.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="135.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R4</text>
+<g transform="translate(112.0,97.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(111.05,97.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(112.95,97.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="112.0" y="94.6" text-anchor="middle" font-size="1.25" font-weight="bold">C6</text>
+<g transform="translate(61.0,144.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,144.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,143.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="146.6" text-anchor="middle" font-size="1.25" font-weight="bold">D21</text>
+<g transform="translate(119.4,70.0) rotate(-0.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(119.0,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(119.8,70.0) rotate(-0.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="119.4" y="72.4" text-anchor="middle" font-size="1.25" font-weight="bold">D31</text>
+<g transform="translate(61.0,25.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,26.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,25.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="28.0" text-anchor="middle" font-size="1.25" font-weight="bold">D4</text>
+<g transform="translate(108.6,115.0) rotate(-180.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.0,115.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(108.2,115.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.6" y="117.4" text-anchor="middle" font-size="1.25" font-weight="bold">D33</text>
+<g transform="translate(132.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(132.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(132.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="132.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R1</text>
+<g transform="translate(143.0,140.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(143.0,140.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(143.0,139.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="143.0" y="137.6" text-anchor="middle" font-size="1.25" font-weight="bold">R7</text>
+<g transform="translate(61.0,43.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,44.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,43.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="46.0" text-anchor="middle" font-size="1.25" font-weight="bold">D10</text>
+<g transform="translate(61.0,100.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,101.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,100.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="103.0" text-anchor="middle" font-size="1.25" font-weight="bold">D18</text>
+<g transform="translate(108.0,151.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(108.0,151.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(108.0,150.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.0" y="148.6" text-anchor="middle" font-size="1.25" font-weight="bold">C9</text>
+<g transform="translate(45.0,65.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,60.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="60.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,61.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="62.025000000000006" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,63.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="63.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,64.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="64.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,65.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="65.83500000000001" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,66.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="67.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,68.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="68.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,69.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="69.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,69.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="69.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,68.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="68.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,66.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="67.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,65.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="65.83500000000001" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,64.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="64.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,63.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="63.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,61.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="62.025000000000006" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,60.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="60.755" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="58.849999999999994" text-anchor="middle" font-size="1.25" font-weight="bold">U2</text>
+<g transform="translate(29.0,130.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,131.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,130.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="133.0" text-anchor="middle" font-size="1.25" font-weight="bold">D19</text>
+<g transform="translate(61.0,69.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,69.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,68.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="71.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D7</text>
+<g transform="translate(136.0,140.0) rotate(-0.0)"><rect x="-0.8" y="-1.45" width="1.6" height="2.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(134.9,139.05) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="133.65" y="139.25" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(134.9,140.95) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="133.65" y="141.14999999999998" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(137.1,140.0) rotate(-0.0)">
+<rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="138.35" y="140.2" text-anchor="middle" font-size=".65">3</text>
+<text x="136.0" y="137.35000000000002" text-anchor="middle" font-size="1.25" font-weight="bold">Q1</text>
+<g transform="translate(29.0,114.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,114.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,113.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="116.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D16</text>
+<g transform="translate(108.6,70.0) rotate(-180.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.0,70.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(108.2,70.0) rotate(-180.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.6" y="72.4" text-anchor="middle" font-size="1.25" font-weight="bold">D29</text>
+<g transform="translate(61.0,30.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,30.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,29.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="32.4" text-anchor="middle" font-size="1.25" font-weight="bold">D11</text>
+<g transform="translate(61.0,114.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,114.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,113.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="116.60000000000001" text-anchor="middle" font-size="1.25" font-weight="bold">D17</text>
+<g transform="translate(155.0,165.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="155.0" y="169.0" text-anchor="middle" font-size="1.25" font-weight="bold">H4</text>
+<g transform="translate(45.0,132.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,132.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,132.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="129.6" text-anchor="middle" font-size="1.25" font-weight="bold">C4</text>
+<g transform="translate(45.0,110.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(42.3,105.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="105.75500000000001" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(42.3,106.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="107.025" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(42.3,108.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="108.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(42.3,109.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="109.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(42.3,110.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="110.83500000000001" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(42.3,111.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="112.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(42.3,113.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="113.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(42.3,114.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="41.05" y="114.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(47.7,114.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="114.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(47.7,113.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="113.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(47.7,111.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="112.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(47.7,110.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="110.83500000000001" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(47.7,109.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="109.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(47.7,108.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="108.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(47.7,106.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="107.025" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(47.7,105.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="48.95" y="105.75500000000001" text-anchor="middle" font-size=".65">16</text>
+<text x="45.0" y="103.85" text-anchor="middle" font-size="1.25" font-weight="bold">U3</text>
+<g transform="translate(112.0,60.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.3,55.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="55.755" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(109.3,56.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="57.025000000000006" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(109.3,58.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="58.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(109.3,59.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="59.565000000000005" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(109.3,60.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="60.835" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(109.3,61.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="62.105000000000004" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(109.3,63.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="63.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(109.3,64.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="64.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(114.7,64.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="64.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(114.7,63.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="63.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(114.7,61.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="62.105000000000004" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(114.7,60.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="60.835" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(114.7,59.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="59.565000000000005" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(114.7,58.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="58.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(114.7,56.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="57.025000000000006" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(114.7,55.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="55.755" text-anchor="middle" font-size=".65">16</text>
+<text x="112.0" y="53.849999999999994" text-anchor="middle" font-size="1.25" font-weight="bold">U5</text>
+<g transform="translate(149.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(149.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(149.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="149.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R6</text>
+<g transform="translate(98.0,155.0) rotate(-0.0)"><rect x="-3.0" y="-1" width="6.0" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(95.8,155.0) rotate(-0.0)">
+<rect x="-0.9" y="-1.8" width="1.8" height="3.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(100.2,155.0) rotate(-0.0)">
+<rect x="-0.9" y="-1.8" width="1.8" height="3.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="98.0" y="152.8" text-anchor="middle" font-size="1.25" font-weight="bold">F1</text>
+<g transform="translate(61.0,105.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,105.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,104.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="107.4" text-anchor="middle" font-size="1.25" font-weight="bold">D25</text>
+<g transform="translate(86.0,155.0) rotate(-0.0)"><rect x="-2.6" y="-1.5" width="5.2" height="3.0" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(84.4,155.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="84.4" y="155.22" text-anchor="middle" font-size=".62">J6.1</text>
+<g transform="translate(87.6,155.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="87.6" y="155.22" text-anchor="middle" font-size=".62">J6.2</text>
+<text x="86.0" y="152.3" text-anchor="middle" font-size="1.25" font-weight="bold">J6</text>
+<g transform="translate(29.0,148.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,149.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,148.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="151.0" text-anchor="middle" font-size="1.25" font-weight="bold">D27</text>
+<g transform="translate(29.0,43.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,44.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,43.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="46.0" text-anchor="middle" font-size="1.25" font-weight="bold">D9</text>
+<g transform="translate(133.0,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="133.0" y="158.22" text-anchor="middle" font-size=".62">J7.1</text>
+<g transform="translate(136.2,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="136.2" y="158.22" text-anchor="middle" font-size=".62">J7.2</text>
+<g transform="translate(139.4,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="139.4" y="158.22" text-anchor="middle" font-size=".62">J7.3</text>
+<g transform="translate(142.6,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="142.6" y="158.22" text-anchor="middle" font-size=".62">J7.4</text>
+<g transform="translate(145.8,164.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="145.8" y="164.22" text-anchor="middle" font-size=".62">J7.5</text>
+<g transform="translate(149.0,158.0) rotate(-0.0)">
+<rect x="-1.0" y="-1.5" width="2.0" height="3.0" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="149.0" y="158.22" text-anchor="middle" font-size=".62">J7.6</text>
+<text x="141.0" y="155.3" text-anchor="middle" font-size="1.25" font-weight="bold">J7</text>
+<g transform="translate(22.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.1</text>
+<g transform="translate(22.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="44.22" text-anchor="middle" font-size=".62">J2.2</text>
+<g transform="translate(68.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="44.22" text-anchor="middle" font-size=".62">J2.3</text>
+<g transform="translate(9.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.4</text>
+<g transform="translate(16.0,60.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="60.62" text-anchor="middle" font-size=".62">J2.5</text>
+<g transform="translate(16.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.6</text>
+<g transform="translate(16.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="44.22" text-anchor="middle" font-size=".62">J2.7</text>
+<g transform="translate(74.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="44.22" text-anchor="middle" font-size=".62">J2.8</text>
+<g transform="translate(9.0,44.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="44.22" text-anchor="middle" font-size=".62">J2.9</text>
+<g transform="translate(74.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.10</text>
+<g transform="translate(9.0,60.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="60.62" text-anchor="middle" font-size=".62">J2.11</text>
+<g transform="translate(68.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="74.22" text-anchor="middle" font-size=".62">J2.12</text>
+<g transform="translate(68.0,30.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="30.619999999999997" text-anchor="middle" font-size=".62">J2.13</text>
+<g transform="translate(22.0,60.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="60.62" text-anchor="middle" font-size=".62">J2.14</text>
+<g transform="translate(22.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="74.22" text-anchor="middle" font-size=".62">J2.15</text>
+<g transform="translate(74.0,74.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="74.22" text-anchor="middle" font-size=".62">J2.16</text>
+<g transform="translate(117.0,76.8) rotate(90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(117.0,76.4) rotate(-270.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(117.0,77.2) rotate(-270.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="113" y="77" text-anchor="middle" font-size="1.25" font-weight="bold">D32</text>
+<g transform="translate(125.0,151.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(125.0,151.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(125.0,150.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="125.0" y="148.6" text-anchor="middle" font-size="1.25" font-weight="bold">C8</text>
+<g transform="translate(146.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(146.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(146.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="146.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R3</text>
+<g transform="translate(22.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="101.22" text-anchor="middle" font-size=".62">J3.1</text>
+<g transform="translate(22.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="114.82" text-anchor="middle" font-size=".62">J3.2</text>
+<g transform="translate(68.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="114.82" text-anchor="middle" font-size=".62">J3.3</text>
+<g transform="translate(9.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="101.22" text-anchor="middle" font-size=".62">J3.4</text>
+<g transform="translate(16.0,131.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="131.22" text-anchor="middle" font-size=".62">J3.5</text>
+<g transform="translate(16.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="101.22" text-anchor="middle" font-size=".62">J3.6</text>
+<g transform="translate(16.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="114.82" text-anchor="middle" font-size=".62">J3.7</text>
+<g transform="translate(74.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="114.82" text-anchor="middle" font-size=".62">J3.8</text>
+<g transform="translate(9.0,114.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="114.82" text-anchor="middle" font-size=".62">J3.9</text>
+<g transform="translate(74.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="101.22" text-anchor="middle" font-size=".62">J3.10</text>
+<g transform="translate(9.0,131.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="131.22" text-anchor="middle" font-size=".62">J3.11</text>
+<g transform="translate(68.0,144.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="144.82" text-anchor="middle" font-size=".62">J3.12</text>
+<g transform="translate(68.0,101.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="101.22" text-anchor="middle" font-size=".62">J3.13</text>
+<g transform="translate(22.0,131.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="131.22" text-anchor="middle" font-size=".62">J3.14</text>
+<g transform="translate(22.0,144.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="144.82" text-anchor="middle" font-size=".62">J3.15</text>
+<g transform="translate(74.0,144.6) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="144.82" text-anchor="middle" font-size=".62">J3.16</text>
+<text x="45" y="93" text-anchor="middle" font-size="1.8" font-weight="bold">INPUTS 3 / 4</text>
+<g transform="translate(61.0,39.2) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,39.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,38.8) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="41.6" text-anchor="middle" font-size="1.25" font-weight="bold">D3</text>
+<g transform="translate(22.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="105.62" text-anchor="middle" font-size=".62">J4.1</text>
+<g transform="translate(22.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="119.22" text-anchor="middle" font-size=".62">J4.2</text>
+<g transform="translate(68.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="119.22" text-anchor="middle" font-size=".62">J4.3</text>
+<g transform="translate(9.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="105.62" text-anchor="middle" font-size=".62">J4.4</text>
+<g transform="translate(16.0,135.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="135.62" text-anchor="middle" font-size=".62">J4.5</text>
+<g transform="translate(16.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="105.62" text-anchor="middle" font-size=".62">J4.6</text>
+<g transform="translate(16.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="16.0" y="119.22" text-anchor="middle" font-size=".62">J4.7</text>
+<g transform="translate(74.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="119.22" text-anchor="middle" font-size=".62">J4.8</text>
+<g transform="translate(9.0,119.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="119.22" text-anchor="middle" font-size=".62">J4.9</text>
+<g transform="translate(74.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="105.62" text-anchor="middle" font-size=".62">J4.10</text>
+<g transform="translate(9.0,135.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="9.0" y="135.62" text-anchor="middle" font-size=".62">J4.11</text>
+<g transform="translate(68.0,149.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="149.22" text-anchor="middle" font-size=".62">J4.12</text>
+<g transform="translate(68.0,105.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="68.0" y="105.62" text-anchor="middle" font-size=".62">J4.13</text>
+<g transform="translate(22.0,135.4) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="135.62" text-anchor="middle" font-size=".62">J4.14</text>
+<g transform="translate(22.0,149.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="22.0" y="149.22" text-anchor="middle" font-size=".62">J4.15</text>
+<g transform="translate(74.0,149.0) rotate(-0.0)">
+<rect x="-1.4" y="-0.8" width="2.8" height="1.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="74.0" y="149.22" text-anchor="middle" font-size=".62">J4.16</text>
+<g transform="translate(61.0,118.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,119.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,118.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="121.0" text-anchor="middle" font-size="1.25" font-weight="bold">D24</text>
+<g transform="translate(29.0,118.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,119.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,118.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="121.0" text-anchor="middle" font-size="1.25" font-weight="bold">D23</text>
+<g transform="translate(5.0,165.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="5.0" y="169.0" text-anchor="middle" font-size="1.25" font-weight="bold">H3</text>
+<g transform="translate(29.0,73.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,74.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,73.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="76.0" text-anchor="middle" font-size="1.25" font-weight="bold">D13</text>
+<g transform="translate(155.0,5.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="155.0" y="9.0" text-anchor="middle" font-size="1.25" font-weight="bold">H2</text>
+<g transform="translate(5.0,5.0) rotate(-0.0)">
+<circle r="1.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+<circle r="1.6" fill="#ffffff"/>
+</g>
+<text x="5.0" y="9.0" text-anchor="middle" font-size="1.25" font-weight="bold">H1</text>
+<g transform="translate(29.0,55.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,56.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,55.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="58.0" text-anchor="middle" font-size="1.25" font-weight="bold">D5</text>
+<g transform="translate(142.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(142.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(142.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="142.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R5</text>
+<g transform="translate(45.0,27.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,27.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,27.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="24.6" text-anchor="middle" font-size="1.25" font-weight="bold">C1</text>
+<g transform="translate(112.0,105.0) rotate(-0.0)"><rect x="-1.95" y="-4.95" width="3.9" height="9.9" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(109.3,100.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="100.75500000000001" text-anchor="middle" font-size=".65">1</text>
+<g transform="translate(109.3,101.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="102.025" text-anchor="middle" font-size=".65">2</text>
+<g transform="translate(109.3,103.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="103.295" text-anchor="middle" font-size=".65">3</text>
+<g transform="translate(109.3,104.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="104.565" text-anchor="middle" font-size=".65">4</text>
+<g transform="translate(109.3,105.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="105.83500000000001" text-anchor="middle" font-size=".65">5</text>
+<g transform="translate(109.3,106.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="107.105" text-anchor="middle" font-size=".65">6</text>
+<g transform="translate(109.3,108.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="108.375" text-anchor="middle" font-size=".65">7</text>
+<g transform="translate(109.3,109.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="108.05" y="109.645" text-anchor="middle" font-size=".65">8</text>
+<g transform="translate(114.7,109.445) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="109.645" text-anchor="middle" font-size=".65">9</text>
+<g transform="translate(114.7,108.175) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="108.375" text-anchor="middle" font-size=".65">10</text>
+<g transform="translate(114.7,106.905) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="107.105" text-anchor="middle" font-size=".65">11</text>
+<g transform="translate(114.7,105.635) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="105.83500000000001" text-anchor="middle" font-size=".65">12</text>
+<g transform="translate(114.7,104.365) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="104.565" text-anchor="middle" font-size=".65">13</text>
+<g transform="translate(114.7,103.095) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#d8dde1" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="103.295" text-anchor="middle" font-size=".65">14</text>
+<g transform="translate(114.7,101.825) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="102.025" text-anchor="middle" font-size=".65">15</text>
+<g transform="translate(114.7,100.555) rotate(-0.0)">
+<rect x="-0.775" y="-0.3" width="1.55" height="0.6" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="115.95" y="100.75500000000001" text-anchor="middle" font-size=".65">16</text>
+<text x="112.0" y="98.85" text-anchor="middle" font-size="1.25" font-weight="bold">U6</text>
+<g transform="translate(29.0,30.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,30.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,29.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="32.4" text-anchor="middle" font-size="1.25" font-weight="bold">D8</text>
+<g transform="translate(61.0,73.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(61.0,74.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(61.0,73.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="61.0" y="76.0" text-anchor="middle" font-size="1.25" font-weight="bold">D14</text>
+<g transform="translate(29.0,135.0) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,135.4) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,134.6) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="137.4" text-anchor="middle" font-size="1.25" font-weight="bold">D26</text>
+<g transform="translate(139.0,148.0) rotate(-90.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(139.0,148.95) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(139.0,147.05) rotate(-90.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="139.0" y="145.6" text-anchor="middle" font-size="1.25" font-weight="bold">R2</text>
+<g transform="translate(45.0,102.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(44.05,102.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(45.95,102.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="45.0" y="99.6" text-anchor="middle" font-size="1.25" font-weight="bold">C3</text>
+<g transform="translate(29.0,25.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,26.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,25.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="28.0" text-anchor="middle" font-size="1.25" font-weight="bold">D1</text>
+<g transform="translate(112.0,52.0) rotate(-0.0)"><rect x="-1.75" y="-1" width="3.5" height="2" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(111.05,52.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(112.95,52.0) rotate(-0.0)">
+<rect x="-0.6" y="-0.7" width="1.2" height="1.4" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="112.0" y="49.6" text-anchor="middle" font-size="1.25" font-weight="bold">C5</text>
+<g transform="translate(29.0,100.6) rotate(-90.0)"><rect x="-0.5" y="-0.3" width="1.0" height="0.6" fill="none" stroke="#4b5c68" stroke-width=".13"/></g>
+<g transform="translate(29.0,101.0) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#f2cb85" stroke="#52616b" stroke-width=".08"/>
+</g>
+<g transform="translate(29.0,100.2) rotate(-90.0)">
+<rect x="-0.25" y="-0.325" width="0.5" height="0.65" fill="#83cdb6" stroke="#52616b" stroke-width=".08"/>
+</g>
+<text x="29.0" y="103.0" text-anchor="middle" font-size="1.25" font-weight="bold">D15</text>
+<circle cx="59.0" cy="26.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="60.0" y="25.4" text-anchor="start" font-size=".7">RV1</text>
+<circle cx="16.0" cy="28.4" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="27.799999999999997" text-anchor="start" font-size=".7">RV2</text>
+<circle cx="74.0" cy="28.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="75.0" y="27.9" text-anchor="start" font-size=".7">RV3</text>
+<circle cx="16.0" cy="37.6" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="37.0" text-anchor="start" font-size=".7">RV4</text>
+<circle cx="61.0" cy="41.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="62.0" y="40.9" text-anchor="start" font-size=".7">RV5</text>
+<circle cx="43.5547" cy="45.0997" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="44.5547" y="44.4997" text-anchor="start" font-size=".7">RV6</text>
+<circle cx="47.0" cy="54.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="48.0" y="53.4" text-anchor="start" font-size=".7">RV7</text>
+<circle cx="105.5557" cy="56.5999" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="104.5557" y="55.9999" text-anchor="end" font-size=".7">RV8</text>
+<circle cx="107.495" cy="56.825" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="106.495" y="56.225" text-anchor="end" font-size=".7">RV9</text>
+<circle cx="116.496" cy="59.0435" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="117.496" y="58.4435" text-anchor="start" font-size=".7">RV10</text>
+<circle cx="41.8858" cy="59.2424" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="40.8858" y="58.6424" text-anchor="end" font-size=".7">RV11</text>
+<circle cx="107.509" cy="59.244" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="106.509" y="58.644" text-anchor="end" font-size=".7">RV12</text>
+<circle cx="119.5" cy="68.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="120.5" y="67.4" text-anchor="start" font-size=".7">RV13</text>
+<circle cx="61.0" cy="71.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="62.0" y="70.9" text-anchor="start" font-size=".7">RV14</text>
+<circle cx="99.0" cy="74.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="100.0" y="73.9" text-anchor="start" font-size=".7">RV15</text>
+<circle cx="111.8" cy="76.3847" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="112.8" y="75.7847" text-anchor="start" font-size=".7">RV16</text>
+<circle cx="119.0" cy="77.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="120.0" y="76.4" text-anchor="start" font-size=".7">RV17</text>
+<circle cx="43.5643" cy="77.0501" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="44.5643" y="76.4501" text-anchor="start" font-size=".7">RV18</text>
+<circle cx="15.0" cy="80.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="16.0" y="79.4" text-anchor="start" font-size=".7">RV19</text>
+<circle cx="42.1909" cy="85.0" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="43.1909" y="84.4" text-anchor="start" font-size=".7">RV20</text>
+<circle cx="77.0468" cy="92.8769" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="78.0468" y="92.27690000000001" text-anchor="start" font-size=".7">RV21</text>
+<circle cx="96.6339" cy="93.7054" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="97.6339" y="93.1054" text-anchor="start" font-size=".7">RV22</text>
+<circle cx="101.583" cy="95.4128" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="102.583" y="94.81280000000001" text-anchor="start" font-size=".7">RV23</text>
+<circle cx="119.0" cy="95.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="120.0" y="94.9" text-anchor="start" font-size=".7">RV24</text>
+<circle cx="46.5" cy="99.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="47.5" y="98.4" text-anchor="start" font-size=".7">RV25</text>
+<circle cx="87.6928" cy="99.7772" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="88.6928" y="99.1772" text-anchor="start" font-size=".7">RV26</text>
+<circle cx="86.4738" cy="100.995" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="87.4738" y="100.39500000000001" text-anchor="start" font-size=".7">RV27</text>
+<circle cx="107.513" cy="103.095" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="106.513" y="102.495" text-anchor="end" font-size=".7">RV28</text>
+<circle cx="16.0" cy="103.4" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="102.80000000000001" text-anchor="start" font-size=".7">RV29</text>
+<circle cx="107.32" cy="107.285" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="106.32" y="106.685" text-anchor="end" font-size=".7">RV30</text>
+<circle cx="116.481" cy="107.364" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="117.481" y="106.76400000000001" text-anchor="start" font-size=".7">RV31</text>
+<circle cx="40.5101" cy="109.365" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="39.5101" y="108.765" text-anchor="end" font-size=".7">RV32</text>
+<circle cx="49.5159" cy="110.635" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="50.5159" y="110.03500000000001" text-anchor="start" font-size=".7">RV33</text>
+<circle cx="16.0" cy="112.6" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="17.0" y="112.0" text-anchor="start" font-size=".7">RV34</text>
+<circle cx="74.0" cy="112.6" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="75.0" y="112.0" text-anchor="start" font-size=".7">RV35</text>
+<circle cx="111.7534" cy="113.7987" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="112.7534" y="113.1987" text-anchor="start" font-size=".7">RV36</text>
+<circle cx="49.4925" cy="114.778" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="50.4925" y="114.17800000000001" text-anchor="start" font-size=".7">RV37</text>
+<circle cx="121.5" cy="115.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="122.5" y="114.4" text-anchor="start" font-size=".7">RV38</text>
+<circle cx="41.0733" cy="117.055" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="42.0733" y="116.45500000000001" text-anchor="start" font-size=".7">RV39</text>
+<circle cx="115.6489" cy="120.8791" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="116.6489" y="120.2791" text-anchor="start" font-size=".7">RV40</text>
+<circle cx="46.0" cy="129.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="47.0" y="128.4" text-anchor="start" font-size=".7">RV41</text>
+<circle cx="145.0" cy="135.0" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="146.0" y="134.4" text-anchor="start" font-size=".7">RV42</text>
+<circle cx="40.5074" cy="139.365" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="39.5074" y="138.76500000000001" text-anchor="end" font-size=".7">RV43</text>
+<circle cx="40.5212" cy="142.689" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="39.5212" y="142.089" text-anchor="end" font-size=".7">RV44</text>
+<circle cx="142.0" cy="144.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="143.0" y="143.9" text-anchor="start" font-size=".7">RV45</text>
+<circle cx="146.5" cy="144.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="147.5" y="143.9" text-anchor="start" font-size=".7">RV46</text>
+<circle cx="49.4913" cy="145.0096" r="0.7" fill="#ffffff" stroke="#6f4ea7" stroke-width=".14"/>
+<text x="50.4913" y="144.4096" text-anchor="start" font-size=".7">RV47</text>
+<circle cx="61.0" cy="146.5" r="0.7" fill="#ffffff" stroke="#178f66" stroke-width=".14"/>
+<text x="62.0" y="145.9" text-anchor="start" font-size=".7">RV48</text>
+</g>
+<text x="40" y="1210" font-size="16">Green pads: ground • gray pads: unused • rings: rivets • see BOM for values and harness guide for wiring</text>
+</svg>

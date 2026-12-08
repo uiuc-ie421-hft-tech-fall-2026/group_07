@@ -1,0 +1,1 @@
+(fp_lib_table (lib (name "VGA_Switch4")(type "KiCad")(uri "${KIPRJMOD}/footprints/VGA_Switch4.pretty")(options "")(descr "Verified part-specific local footprints")))

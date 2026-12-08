@@ -1,0 +1,87 @@
+{
+  "result": "PASS",
+  "component_count": 67,
+  "mounting_holes": 4,
+  "selection_cases": [
+    {
+      "enable": 0,
+      "select_a": 0,
+      "select_b": 0,
+      "connected_input": null,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 0,
+      "result": "PASS"
+    },
+    {
+      "enable": 0,
+      "select_a": 0,
+      "select_b": 1,
+      "connected_input": null,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 0,
+      "result": "PASS"
+    },
+    {
+      "enable": 0,
+      "select_a": 1,
+      "select_b": 0,
+      "connected_input": null,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 0,
+      "result": "PASS"
+    },
+    {
+      "enable": 0,
+      "select_a": 1,
+      "select_b": 1,
+      "connected_input": null,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 0,
+      "result": "PASS"
+    },
+    {
+      "enable": 1,
+      "select_a": 0,
+      "select_b": 0,
+      "connected_input": 1,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 2,
+      "result": "PASS"
+    },
+    {
+      "enable": 1,
+      "select_a": 0,
+      "select_b": 1,
+      "connected_input": 3,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 2,
+      "result": "PASS"
+    },
+    {
+      "enable": 1,
+      "select_a": 1,
+      "select_b": 0,
+      "connected_input": 2,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 2,
+      "result": "PASS"
+    },
+    {
+      "enable": 1,
+      "select_a": 1,
+      "select_b": 1,
+      "connected_input": 4,
+      "channels": 7,
+      "muxes_in_each_enabled_path": 2,
+      "result": "PASS"
+    }
+  ],
+  "state_channel_cases": 56,
+  "source_5v_isolation": "PASS",
+  "reserved_and_spare_nc": "PASS",
+  "balanced_two_switch_paths": "PASS",
+  "control_and_power_nets": "PASS",
+  "component_pad_pin_parity": "PASS",
+  "no_plated_component_holes": "PASS",
+  "limits": "Ideal static connectivity only; no signal-integrity, dynamic, physical or fabrication qualification."
+}

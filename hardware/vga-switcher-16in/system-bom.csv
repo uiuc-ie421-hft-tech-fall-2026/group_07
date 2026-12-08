@@ -1,0 +1,26 @@
+Item,Quantity,Unit,Manufacturer part number,Description,Notes
+PCBs,5,boards,vga4 compact no-ESD NE1 module,135 x 145 mm two-layer PCB,Fabricate the same linked PCB five times; each board has 49 rivets
+"U1,U2,U3,U4,U5,U6 on each board",30,pieces,TS3V340DR,TS3V340D,"VGA_Switch4:SOIC16_3.9x9.9_P1.27; bare components for five boards, not additional assembled boards"
+"C1,C2,C3,C4,C5,C6 on each board",30,pieces,GRM21BR71C104KA01L,100nF 16V X7R,"VGA_Switch4:C0805; bare components for five boards, not additional assembled boards"
+U7 on each board,5,pieces,AP2112K-3.3TRG1,AP2112K-3.3,"VGA_Switch4:SOT23_5; bare components for five boards, not additional assembled boards"
+"C7,C8 on each board",10,pieces,GRM21BR71C105KA01L,1uF 16V X7R,"VGA_Switch4:C0805; bare components for five boards, not additional assembled boards"
+C9 on each board,5,pieces,CC0805KRX5R7BB106,10uF 16V X5R,"VGA_Switch4:C0805; bare components for five boards, not additional assembled boards"
+F1 on each board,5,pieces,MF-MSMF050-2,PTC 0.5A,"VGA_Switch4:Fuse1812; bare components for five boards, not additional assembled boards"
+"R1,R2 on each board",10,pieces,RC0805FR-071KL,1k 1%,"VGA_Switch4:R0805; bare components for five boards, not additional assembled boards"
+"R4,R5 on each board",10,pieces,RC0805FR-07100KL,100k 1%,"VGA_Switch4:R0805; bare components for five boards, not additional assembled boards"
+R3 on each board,5,pieces,RC0805FR-07100RL,100R 1%,"VGA_Switch4:R0805; bare components for five boards, not additional assembled boards"
+R6 on each board,5,pieces,RC0805FR-074K7L,4.7k 1%,"VGA_Switch4:R0805; bare components for five boards, not additional assembled boards"
+R7 on each board,5,pieces,RC0805FR-0710KL,10k 1%,"VGA_Switch4:R0805; bare components for five boards, not additional assembled boards"
+Q1 on each board,5,pieces,DMN2056U-7,DMN2056U,"VGA_Switch4:SOT23; bare components for five boards, not additional assembled boards"
+Rivets,245,pieces,EasyContac shop stock,0.6 ID / 0.8 OD / 0.9 drill / 1.4 land mm,49 per board; verify length against actual thickness
+External VGA sockets,17,pieces,L77HDE15S,Female HD15 panel solder-cup,Mouser 523-L77HDE15S; 16 inputs plus one output; no internal-link sockets
+Socket mounting / jackpost hardware,17,sets,Select for panel,Panel fixings and cable retention,Not included with bare socket; confirm thread/panel thickness
+External harnesses,17,assemblies,Build to harness-wiring.csv,16 input plus one output harness,Assembly labor only; material counts below
+Internal links,4,assemblies,Build HLINK1-HLINK4,Direct board-to-board harness,"Assembly labor only; omit pins 4,9,11; no extra 75-ohm loads"
+75-ohm miniature coax,63,cut lengths,Select after mechanical layout,Three RGB sections for each of 21 harnesses,Buy cable by total measured length with allowance; no loose untwisted RGB bundles
+Other harness wires,1,lot,24-30 AWG at socket cups,"Sync, DDC, grounds, output pin9 and insulation",Use exact wiring schedule; actual wire size also depends on current/mechanics
+Power and control distribution,1,harness set,Build to control-power-wiring.csv,Five parallel 5V feeds; common ground; nine GPIO outputs,No PCB jumper wires; these are chassis interconnects
+Board mounting and insulation,20,mounting points,M3 hardware suitable for chassis,Four 3.2 mm NPTH mounting holes per board,Set spacer height from underside rivet clearance and chassis
+Harness strain relief,21,sets,Select for enclosure,Prevent cable load reaching solder lands,Plus control/power cable restraint
+Local supply,1,unit,"Regulated 5 V +/-2%, at least 0.5 A",Switcher supply only,Supply choice not yet fixed; converter and Pi have separate power budgets
+Chassis / panel,1,assembly,TBD,Dedicated 1U preferred; 2U fallback,VGA floor allowance 330 x 500 mm; USB/Pi/capture placement additional and unverified; see usb-provisional-allowances.csv
