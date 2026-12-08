@@ -693,12 +693,12 @@ class ClearApiKeyTest(GatewayCase):
         self.configure()
         config.update({"API_KEY": ""})  # empty keeps the saved key
         self.assertEqual(self.saved()["API_KEY"], self.KEY)
-        for value in ("0", "false", "no", "off", ""):
+        for value in ("0", "false", "no", "off", "", False):
             with self.subTest(keeps=value):
                 config.update({"CLEAR_API_KEY": value})
                 self.assertEqual(self.saved()["API_KEY"], self.KEY)
         for name, value in (("CLEAR_API_KEY", "1"), ("CLEAR_API_KEY", "true"), ("CLEAR_API_KEY", " YES "),
-                            ("clear_api_key", "on")):
+                            ("clear_api_key", "on"), ("CLEAR_API_KEY", True)):
             with self.subTest(clears=(name, value)):
                 self.configure()
                 config.update({name: value})
@@ -715,6 +715,7 @@ class ClearApiKeyTest(GatewayCase):
         self.assertEqual((reply["config"]["API_KEY_SET"], reply["config"]["API_KEY_HINT"]), (False, ""))
         self.assertEqual((self.saved()["API_KEY"], self.saved()["PROVIDER"]), ("", "anthropic"))
         self.assertNotIn(self.KEY, (self.temp / "agent.conf").read_text())
+        self.assertFalse(self.service.agents.config.public()["API_KEY_SET"])
 
     def test_a_key_saved_in_the_settings_moves_to_the_key_list(self):
         config = self.service.agents.config
