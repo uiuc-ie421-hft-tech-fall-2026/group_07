@@ -136,7 +136,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
     "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
     "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
-    "drive-select", "drive-status", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
+    "drive-select", "drive-status", "drive-availability", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
     "boot-upload-file",
   ];
   const elements = new Map(ids.map((id) => [id, new FakeElement(id === "video" ? "video" : id.endsWith("-form") ? "form" : "div", id)]));
@@ -507,6 +507,16 @@ test("network drives render status, mount selected path, and unmount", async () 
   await h.byId("refresh-drives").fire("click");
   await h.settle();
   assert.equal(h.byId("drive-status").textContent, "Connected");
+});
+
+test("network drive mount is unavailable without the NBD device", async () => {
+  const h = createHarness((url) => url === "/api/drives" ?
+    response({ available: false, connected: true, mounted: false,
+      drives: [{ path: "E:\\", label: "Archive" }] }) : undefined);
+  await h.settle();
+  assert.equal(h.byId("drive-status").textContent, "Unavailable");
+  assert.equal(h.byId("mount-drive").disabled, true);
+  assert.match(h.byId("drive-availability").textContent, /\/dev\/nbd0/);
 });
 
 test("boot catalog marks unavailable images, selects an available image, and shows service details", async () => {

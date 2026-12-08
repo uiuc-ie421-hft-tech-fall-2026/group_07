@@ -39,6 +39,11 @@
 static struct mg_connection *g_client_ws = nullptr;
 static std::string g_drive_cache;
 
+static bool nbd_device_available() {
+  struct stat st{};
+  return stat(NBD_DEV, &st) == 0 && S_ISBLK(st.st_mode);
+}
+
 // Add flag to coordinate cleanup
 static volatile bool g_nbd_is_mounted = false;
 static pthread_mutex_t g_nbd_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -318,12 +323,19 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     const bool mounted = g_nbd_is_mounted;
     pthread_mutex_unlock(&g_nbd_mutex);
     mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                  "{\"connected\": %s, \"mounted\": %s, \"drives\": %s}",
+                  "{\"available\": %s, \"connected\": %s, \"mounted\": %s, \"drives\": %s}",
+                  nbd_device_available() ? "true" : "false",
                   g_client_ws ? "true" : "false", mounted ? "true" : "false",
                   g_client_ws && !g_drive_cache.empty() ? g_drive_cache.c_str() : "[]");
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
+    if (!nbd_device_available()) {
+      audit_log(auser, "mount", "", "nbd", "unavailable");
+      mg_http_reply(c, 503, "Content-Type: application/json\r\n",
+                    "{\"error\":\"/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd\"}");
+      return true;
+    }
     if (!g_client_ws) {
       MG_ERROR(("API Mount: No WS client connected to forward request to"));
       audit_log(auser, "mount", "", "nbd", "error");

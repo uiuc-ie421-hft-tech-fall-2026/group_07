@@ -82,6 +82,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const unmountBtn = document.getElementById("unmount-drive");
   const driveSelect = document.getElementById("drive-select");
   const driveStatus = document.getElementById("drive-status");
+  const driveAvailability = document.getElementById("drive-availability");
    
   // --- Client Command Elements ---
   const clientCmdWin = document.getElementById("client-cmd-win");
@@ -1358,7 +1359,16 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!res.ok) throw new Error("drives fetch failed: " + res.status);
       const data = await res.json();
 
-      if (data.mounted) {
+      const available = data.available !== false;
+      if (driveAvailability) {
+        driveAvailability.hidden = available;
+        driveAvailability.textContent = available ? "" :
+          "This hub has no /dev/nbd0 block device. Enable kernel NBD support and the kvm-nbd service before mounting a PC drive.";
+      }
+      if (!available) {
+        driveStatus.textContent = "Unavailable";
+        driveStatus.classList.remove("connected");
+      } else if (data.mounted) {
         driveStatus.textContent = "Mounted";
         driveStatus.classList.add("connected");
       } else if (data.connected) {
@@ -1370,7 +1380,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       driveSelect.innerHTML = "";
       const drives = data.drives || [];
-      if (mountBtn) mountBtn.disabled = !data.connected || data.mounted || !drives.length;
+      if (mountBtn) mountBtn.disabled = !available || !data.connected || data.mounted || !drives.length;
       if (unmountBtn) unmountBtn.disabled = !data.mounted;
 
       if (!drives.length) {
