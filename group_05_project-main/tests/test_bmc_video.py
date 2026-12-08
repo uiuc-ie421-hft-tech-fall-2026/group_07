@@ -408,6 +408,7 @@ class RelayTest(BridgeCase):
         self.assertTrue(await finished(task), "the bridge outlived the X9's session")
         self.assertIsNone(task.exception())
         self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+        self.assertEqual(self.aio.expired, [])  # the close did not wait out its limit
 
     async def test_sends_the_heartbeat_every_three_seconds(self):
         # ATEN stops servicing input without the native viewer's heartbeat.
