@@ -89,6 +89,7 @@ REPLY = b"RFB 003.007\n"
 CHALLENGE = bytes(range(1, 25))  # what the X9 sends once ATEN is chosen
 ACCEPTED = b"\0\0\0\0"
 SERVER_INIT = b"ServerInit from the X9"
+HEARTBEAT = b"\x15\x00\x00\x00\x01\x00\x00\x00\x00"
 # The console page's noVNC logs in as "placeholder" with the password
 # "placeholder", so these are the 48 bytes it sends for the credentials.
 PLACEHOLDER = b"placeholder".ljust(24, b"\0") * 2
@@ -108,14 +109,17 @@ def token(number):
 
 class BridgeAsyncio:
     """Stands in for main.py's asyncio, whose time limits are literals: an
-    asyncio.wait_for limit there lasts scale times as long. The limits that
-    ran out are kept in expired, in main.py's seconds. open_connection dials
-    the fake X9 instead and keeps the address the bridge asked for in
-    dialed. All else is asyncio's own."""
+    asyncio.wait_for limit there lasts scale times as long, and an
+    asyncio.sleep beat times. The limits that ran out are kept in expired,
+    and the sleeps in slept, in main.py's seconds. open_connection dials the
+    fake X9 instead and keeps the address the bridge asked for in dialed.
+    All else is asyncio's own."""
 
-    def __init__(self, scale):
+    def __init__(self, scale, beat=0.01):
         self.scale = scale
+        self.beat = beat
         self.expired = []
+        self.slept = []
         self.dialed = []
         self.port = None  # the fake X9's
 
@@ -128,6 +132,10 @@ class BridgeAsyncio:
         except asyncio.TimeoutError:
             self.expired.append(timeout)
             raise
+
+    def sleep(self, delay, result=None):
+        self.slept.append(delay)
+        return asyncio.sleep(delay * self.beat, result)
 
     async def open_connection(self, host, port):
         self.dialed.append((host, port))
@@ -142,6 +150,12 @@ async def until(condition, within=GUARD):
             return False
         await asyncio.sleep(0.01)
     return True
+
+
+async def finished(task, within=GUARD):
+    """True if task ends within that many seconds."""
+    done, _ = await asyncio.wait([task], timeout=within)
+    return task in done
 
 
 async def stop(task):
@@ -178,6 +192,10 @@ class FakeBrowser:
             raise StopAsyncIteration
         return frame
 
+    def screen(self):
+        """What the X9 sent after ServerInit, however the bridge framed it."""
+        return b"".join(self.inbox[3:])[len(ACCEPTED + SERVER_INIT):]
+
 
 class Session:
     """One connection to the fake X9 and what the bridge sent over it."""
@@ -189,6 +207,10 @@ class Session:
         self.received = bytearray()  # everything after the handshake
         self.ready = asyncio.Event()  # handshake finished
         self.ended = asyncio.Event()  # the bridge hung up
+
+    def input(self):
+        """What the browser typed, without heartbeats."""
+        return bytes(self.received).replace(HEARTBEAT, b"")
 
 
 class FakeBmc:
@@ -299,6 +321,50 @@ class HandshakeTest(BridgeCase):
         self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
         self.assertEqual(browser.inbox[1], b"\x02\x02\x10")
         self.assertEqual(bmc.sessions[0].choice, b"\x10")
+
+
+class RelayTest(BridgeCase):
+    async def test_relays_both_ways_until_the_browser_leaves(self):
+        bmc = await FakeBmc().start(self)
+        # The browser's first frame after the handshake starts with its
+        # ClientInit, which the X9 already has: that byte goes, the rest of
+        # the frame and every later frame go through whole.
+        browser = FakeBrowser(BROWSER_FRAMES[:3] + [CLIENT_INIT + b"pixel format", b"keys"])
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        session.writer.write(b"screen")
+        self.assertTrue(await until(lambda: session.input() == b"pixel formatkeys"),
+                        "the browser's input did not reach the X9")
+        self.assertTrue(await until(lambda: browser.screen() == b"screen"),
+                        "the X9's screen did not reach the browser")
+        # The browser leaving ends the bridge without an error, and the
+        # bridge hangs up on the X9.
+        browser.outbox.put_nowait(None)
+        self.assertTrue(await finished(task), "the bridge outlived the browser")
+        self.assertIsNone(task.exception())
+        self.assertTrue(await until(session.ended.is_set), "the X9 connection was left open")
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_bmc_hanging_up_ends_the_bridge_without_an_error(self):
+        bmc = await FakeBmc().start(self)
+        task = self.spawn(FakeBrowser())
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        bmc.sessions[0].writer.write_eof()
+        self.assertTrue(await finished(task), "the bridge outlived the X9's session")
+        self.assertIsNone(task.exception())
+        self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+
+    async def test_sends_the_heartbeat_every_three_seconds(self):
+        # ATEN stops servicing input without the native viewer's heartbeat.
+        bmc = await FakeBmc().start(self)
+        self.spawn(FakeBrowser())
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        self.assertTrue(await until(lambda: session.received.count(HEARTBEAT) >= 3),
+                        "no heartbeats reached the X9")
+        self.assertEqual(session.input(), b"")  # whole heartbeats and nothing else
+        self.assertEqual(set(self.aio.slept), {3})
 
 
 if __name__ == "__main__":
