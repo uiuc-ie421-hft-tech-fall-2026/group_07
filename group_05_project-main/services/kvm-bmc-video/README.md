@@ -29,8 +29,10 @@ copies when it starts, so after changing the INI file or a password file run
 without it.
 
 For `web = auto`, the bridge tries the target's HTTP and HTTPS web interfaces.
-An explicit URL uses only that transport. HTTPS certificate validation follows
-`verify_tls`. Handshake reads and cleanup have timeouts so a stalled BMC
+An explicit URL uses only that transport. HTTPS uses kvm-mcp's TLS settings:
+with `verify_tls` on, certificates and host names are checked; with it off,
+they are not, and TLS 1.0 and old ciphers are allowed, since X9 firmware
+speaks only TLS 1.0. Handshake reads and cleanup have timeouts so a stalled BMC
 connection cannot retain a viewer indefinitely.
 
 The readiness endpoint `/bmc-video-ready` obtains an authenticated BMC web
