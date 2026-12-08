@@ -308,6 +308,24 @@ class GatewayCase(unittest.TestCase):
 
 
 class McpHttpTest(GatewayCase):
+    def test_a_refused_request_leaves_a_kept_alive_connection_usable(self):
+        # Caddy reuses upstream connections: a 401/403/405 that leaves the body unread made the
+        # next request on the connection fail with 501 (seen on the hub test bench).
+        import http.client
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=10)
+        self.addCleanup(connection.close)
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        attempts = [({}, 401), ({"Authorization": "Bearer khub_not-a-token"}, 401),
+                    ({"Authorization": "Bearer x", "Origin": "https://elsewhere.example"}, 403)]
+        for headers, expected in attempts:
+            connection.request("POST", "/mcp", body, {"Content-Type": "application/json", **headers})
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, expected)
+            connection.request("GET", "/hub/health")
+            response = connection.getresponse()
+            self.assertEqual((response.status, json.loads(response.read())), (200, {"ok": True}))
+
     def test_tokens_gate_mcp_and_cap_access(self):
         status, headers, _ = self.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"})
         self.assertEqual(status, 401)

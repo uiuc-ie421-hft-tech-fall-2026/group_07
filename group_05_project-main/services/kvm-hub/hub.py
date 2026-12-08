@@ -196,11 +196,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
 
+    _body = None  # the request body once read; reset per request in route()
+
     def read_body(self):
+        if self._body is not None:
+            return self._body
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_BODY:
+            self.close_connection = True  # its unread bytes would be parsed as the next request
             raise ValueError("request body too large")
-        return self.rfile.read(length) if length else b""
+        self._body = self.rfile.read(length) if length else b""
+        return self._body
+
+    def discard_unread_body(self):
+        """Consume a body the handler answered without reading (a 401, 403 or 405).
+
+        Caddy keeps upstream connections alive; bytes left unread would be parsed as the
+        start of the next request on the connection, which then fails with 501."""
+        if self._body is not None:
+            return
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return
+        try:
+            self.read_body()
+        except (ValueError, OSError):
+            self.close_connection = True
 
     def read_json(self):
         raw = self.read_body()
@@ -229,6 +250,13 @@ class Handler(BaseHTTPRequestHandler):
         self.route("DELETE")
 
     def route(self, method):
+        self._body = None
+        try:
+            self.dispatch(method)
+        finally:
+            self.discard_unread_body()
+
+    def dispatch(self, method):
         path = self.path_only()
         try:
             if path == "/mcp":
