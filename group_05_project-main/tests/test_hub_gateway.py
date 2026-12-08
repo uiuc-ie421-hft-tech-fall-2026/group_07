@@ -742,6 +742,22 @@ class ClearApiKeyTest(GatewayCase):
         self.assertEqual((self.saved()["API_KEY"], self.saved()["KEY_ANTHROPIC"]), ("", entry["id"]))
         self.assertNotIn(self.KEY, (self.temp / "agent.conf").read_text())
 
+    def test_chat_cannot_clear_the_key(self):
+        self.configure(ACCESS="control", CONFIRM="never")
+        self.anthropic.replies = [
+            message(block("tool_use", id="s1", name="change_hub_settings", input={"changes": {"CLEAR_API_KEY": "1"}}),
+                    block("tool_use", id="s2", name="change_hub_settings", input={"changes": {"clear_api_key": "1"}}),
+                    stop="tool_use"),
+            message(block("text", text="No.")),
+        ]
+        self.service.agents.chat("forget the API key", user="alice", role="admin", wait=True)
+        results = self.anthropic.requests[-1]["messages"][-1]["content"]
+        self.assertEqual([result["tool_use_id"] for result in results], ["s1", "s2"])
+        for result in results:
+            self.assertTrue(result["is_error"])
+            self.assertIn("API key can only be entered", result["content"][0]["text"])
+        self.assertEqual(self.saved()["API_KEY"], self.KEY)
+
 
 class FleetTest(GatewayCase):
     OPERATOR = {"Cookie": "session=op"}
