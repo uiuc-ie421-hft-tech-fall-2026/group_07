@@ -4,6 +4,11 @@
 kvm.lab {
 	tls internal
 
+	# Browsers revalidate every page and script (a cheap 304 when unchanged), so an
+	# update to the hub's web files takes effect on the next load, not hours later.
+	# The leading ? leaves any Cache-Control a backend sets alone.
+	header ?Cache-Control "no-cache"
+
 	# Public: the CA certificate (not a secret) so a new PC can trust this hub.
 	handle /ca.crt {
 		reverse_proxy 127.0.0.1:8003
