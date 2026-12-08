@@ -703,9 +703,26 @@ class FleetTest(GatewayCase):
         self.assertEqual((lab["state"], lab["power"], lab["bmc"]), ("attention", "on", "supermicro-x9"))
         self.assertIn("FANA is critical", lab["attention"])
         self.assertRegex(lab["hottest"]["name"], r"^CPU\d Temp$")
+        published = json.loads((self.fleet.state_dir / "fleet-servers.json").read_text())
+        self.assertEqual(published["updated_epoch"], self.now[0])
+        self.assertEqual({s["name"]: s["state"] for s in published["servers"]},
+                         {"x9-spare": "unreachable", "x9-lab": "attention"})
+        self.assertIn("FANA is critical", [s for s in published["servers"] if s["name"] == "x9-lab"][0]["attention"])
         self.assertEqual((status["counts"]["unreachable"], status["counts"]["attention"], status["total"]), (1, 1, 2))
         self.assertIsNone(status["summary"])
         self.assertFalse(self.work.audit.exists())  # read-only checks are not audited
+
+    def test_publish_survives_odd_values_and_a_read_only_state_dir(self):
+        self.check_all()
+        path = self.fleet.state_dir / "fleet-servers.json"
+        self.fleet.snapshots["x9-spare"]["error"] = ValueError("odd")    # not JSON-serializable
+        self.fleet.publish()
+        published = json.loads(path.read_text())
+        self.assertIn("odd", [s["error"] for s in published["servers"] if s["name"] == "x9-spare"][0])
+        self.fleet.state_dir = path   # a file, so nothing can be written under it
+        self.fleet.publish()          # best effort: no exception
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir() if p.name.startswith("fleet-servers")),
+                         ["fleet-servers.json"])
 
     def test_parallel_refresh_and_http(self):
         self.service.hub.targets.pop("x9-spare")

@@ -114,26 +114,28 @@ function consoleSensorTone(status) {
 }
 
 // Only conditions that need a person. A quiet list means nothing was observed
-// to be wrong, not that the machine is proven healthy.
+// to be wrong, not that the machine is proven healthy. The hub monitor applies
+// the same rules (services/kvm-monitor/monitor.py); both are checked against
+// services/kvm-monitor/alert-cases.json.
 function consoleAlerts(state) {
   const alerts = [];
-  const add = (severity, title, detail, tab) => alerts.push({ severity, title, detail, tab });
+  const add = (id, severity, title, detail, tab) => alerts.push({ id, severity, title, detail, tab });
 
   if (state.observation === null) {
-    add("fault", "Hub status unavailable", "The hub did not return power and video status.");
+    add("hub_status", "fault", "Hub status unavailable", "The hub did not return power and video status.");
   }
   const power = consolePower(state)?.state;
   const video = state.observation?.video_health;
   const hardware = state.observation?.hardware;
   if (!state.bmcVideoSource && video && video.ok === false && power !== "off") {
-    add("warn", "No fresh video from the target",
+    add("video_stale", "warn", "No fresh video from the target",
         hardware?.capture_device === false ? "No video capture device is detected on the hub."
           : power === "on" ? "The target reports power on but frames are not arriving."
           : "Frames are not arriving and the power state is unknown.");
   }
   const input = state.observation?.input;
   if (!state.bmcVideoSource && input && input.ready === false) {
-    add("warn", "Keyboard and mouse output unavailable",
+    add("input_unavailable", "warn", "Keyboard and mouse output unavailable",
         input.transport === "uart" ? "The hub cannot open its link to the input emulator."
           : hardware?.usb_udc_state === "not attached"
             ? "The hub USB device port is not attached to a target."
@@ -141,18 +143,18 @@ function consoleAlerts(state) {
   }
   // A missing port only matters once netboot is switched on; the Overview row still notes it.
   if (state.netboot?.enabled && hardware?.netboot_interface && hardware.netboot_interface_present === false) {
-    add("warn", "Netboot interface missing",
+    add("netboot_interface_missing", "warn", "Netboot interface missing",
         `${hardware.netboot_interface} is configured but not present on the hub.`, "boot");
   }
   if (state.netboot?.controlStatus === "failed") {
-    add("fault", "Netboot change failed", state.netboot.controlError || "See the Boot section.", "boot");
+    add("netboot_failed", "fault", "Netboot change failed", state.netboot.controlError || "See the Boot section.", "boot");
   }
   if (state.capabilities?.bmc === true && state.bmc !== undefined) {
     const bmc = state.bmc;
     if (!bmc || bmc.reachable !== true) {
-      add("fault", "BMC unreachable", "Falling back to IP-KVM control only.", "monitoring");
+      add("bmc_unreachable", "fault", "BMC unreachable", "Falling back to IP-KVM control only.", "monitoring");
     } else if (bmc.stale !== false) {
-      add("warn", "BMC readings are stale", "The last successful poll is too old to trust.", "monitoring");
+      add("bmc_stale", "warn", "BMC readings are stale", "The last successful poll is too old to trust.", "monitoring");
     } else {
       const sensors = Array.isArray(state.bmcSensors?.sensors) ? state.bmcSensors.sensors : [];
       const flagged = sensors
@@ -161,11 +163,12 @@ function consoleAlerts(state) {
         .sort((a, b) => (a.tone === "fault" ? 0 : 1) - (b.tone === "fault" ? 0 : 1));
       for (const { sensor, tone } of flagged.slice(0, 5)) {
         const reading = typeof sensor.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "no reading";
-        add(tone, `${sensor.name || sensor.id || "Sensor"} ${String(sensor.status).toLowerCase()}`,
+        const name = sensor.name || sensor.id || "Sensor";
+        add(`sensor:${sensor.id || name}`, tone, `${name} ${String(sensor.status).toLowerCase()}`,
             `BMC reports ${reading}.`, "monitoring");
       }
       if (flagged.length > 5) {
-        add("warn", `${flagged.length - 5} more sensor(s) flagged`, "Open the BMC section for the full list.", "monitoring");
+        add("sensors_more", "warn", `${flagged.length - 5} more sensor(s) flagged`, "Open the BMC section for the full list.", "monitoring");
       }
     }
   }
@@ -173,19 +176,48 @@ function consoleAlerts(state) {
     const server = consoleFleetBmc(state);
     if (server?.state === "attention") {
       for (const item of (server.attention || []).slice(0, 5)) {
-        add("warn", `BMC: ${item}`, `Reported by ${server.name}.`, "monitoring");
+        add("fleet_bmc_attention", "warn", `BMC: ${item}`, `Reported by ${server.name}.`, "monitoring");
       }
     } else if (server?.state === "unreachable") {
-      add("fault", "BMC monitoring unavailable", server.error || "The IPMI poll failed.", "monitoring");
+      add("fleet_bmc_unreachable", "fault", "BMC monitoring unavailable", server.error || "The IPMI poll failed.", "monitoring");
     }
   }
   const finding = state.observation?.memory_finding;
   if (finding && typeof finding.confidence === "number" && finding.confidence >= 0.7) {
-    add("fault", `Memory finding at ${finding.slot_label || "an unknown slot"}`,
+    add("memory_finding", "fault", `Memory finding at ${finding.slot_label || "an unknown slot"}`,
         `Recorded ${finding.recorded_at || "at an unknown time"} with confidence ${finding.confidence.toFixed(2)}.`,
         "diagnose");
   }
   return alerts.sort((a, b) => (a.severity === "fault" ? 0 : 1) - (b.severity === "fault" ? 0 : 1));
+}
+
+// Whether the hub monitor is running and who it will tell. Stale state means
+// the service stopped: it rewrites its state file on every poll.
+function consoleMonitorStatus(alertsState, nowMs) {
+  if (!alertsState || alertsState.running !== true || typeof alertsState.updated_at_unix_ms !== "number") {
+    return { running: false, tone: "warn", label: "Not running",
+             detail: "Problems are only seen while someone has this console open." };
+  }
+  const poll = typeof alertsState.poll_s === "number" ? alertsState.poll_s : 15;
+  const ageS = (nowMs - alertsState.updated_at_unix_ms) / 1000;
+  if (ageS > poll * 3 + 30) {
+    return { running: false, tone: "warn", label: "Stopped",
+             detail: `Last check ${Math.round(ageS / 60)} min ago. Problems are only seen while this console is open.` };
+  }
+  const channels = Array.isArray(alertsState.channels) ? alertsState.channels : [];
+  const delivery = alertsState.last_delivery?.results;
+  const failed = delivery && typeof delivery === "object"
+    ? Object.entries(delivery).filter(([, result]) => result !== "ok").map(([name]) => name) : [];
+  if (!channels.length) {
+    return { running: true, tone: "warn", label: "Watching, no one notified",
+             detail: "No webhook or email is configured, so alerts are recorded but not sent." };
+  }
+  if (failed.length) {
+    return { running: true, tone: "fault", label: "Notifications failing",
+             detail: `The last delivery failed for ${failed.join(", ")}.` };
+  }
+  return { running: true, tone: "ok", label: "Watching",
+           detail: `Notifies via ${channels.map((channel) => channel.replace("webhook:", "")).join(", ")}; checks every ${poll} s.` };
 }
 
 function consoleMachineTitle(state) {
@@ -223,7 +255,7 @@ if (typeof document !== "undefined") {
       }, true);
     }
 
-    const state = { observation: null, netboot: null, netdisk: null, capabilities: null, fleet: null,
+    const state = { observation: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null };
 
     async function getJson(path) {
@@ -273,6 +305,7 @@ if (typeof document !== "undefined") {
         load("netdisk", "/api/netdisk/status"),
         load("inventory", "/api/inventory"),
         load("fleet", "/hub/api/fleet"),
+        load("alerts", "/api/alerts"),
         getJson("/api/audit?limit=1").then((entries) => {
           state.lastAudit = Array.isArray(entries) && entries.length ? entries[entries.length - 1] : null;
         }).catch(() => { state.lastAudit = null; }),

@@ -93,6 +93,8 @@ class ServerFixture:
                 "KVM_AUTH_DISABLED": "1",
                 "KVM_SESSION_DIR": str(self.root / "sessions"),
                 "KVM_AUDIT_PATH": str(self.root / "audit.jsonl"),
+                "KVM_MONITOR_TOKEN_PATH": str(self.root / "run" / "monitor.token"),
+                "KVM_ALERTS_PATH": str(self.root / "run" / "alerts.json"),
             })
             env.update(self.extra_env)
             self.env = env
