@@ -211,6 +211,11 @@ def role_values(values, role, keys=None):
 DATE_SUFFIX = re.compile(r"[-_@](?:20\d{2}-\d{2}-\d{2}|20\d{6})$")
 NOT_CHAT = ("embed", "tts", "whisper", "dall-e", "image", "moderation", "transcribe", "realtime", "audio",
             "search", "babbage", "davinci", "sora", "speech", "rerank")
+# Chat models for a special purpose: offered only with "Show older models".
+SPECIALIST = ("healthcare", "codex", "computer-use", "deep-research", "oss")
+# Hosted providers name models by generation (gpt-6-*, claude-*-5-*): a tier whose newest model is from
+# an older generation than the provider's newest has been replaced and is not offered by default.
+GENERATIONAL = ("anthropic", "openai")
 
 
 def model_tier(model_id):
@@ -230,7 +235,8 @@ def model_tier(model_id):
 
 def annotate_models(provider, info):
     """Rows for the Hub page's model lists, newest first. `latest` marks the newest chat model of each
-    tier (a dated snapshot gives way to its undated alias); the page hides the rest unless asked."""
+    tier (a dated snapshot gives way to its undated alias) of the provider's newest generation, leaving
+    out special-purpose models; the page hides the rest unless asked."""
     rows = []
     for entry in info:
         tier, version, dated, base = model_tier(entry["id"])
@@ -239,10 +245,14 @@ def annotate_models(provider, info):
                      "chat": not any(word in entry["id"].lower() for word in NOT_CHAT), "latest": False})
     tiers = {}
     for row in rows:
-        if row["chat"]:
+        if row["chat"] and not any(word in row["tier"].split("-") for word in SPECIALIST):
             tiers.setdefault(row["tier"], []).append(row)
+    newest = max((row["version"][0] for group in tiers.values() for row in group if row["version"]),
+                 default=None)
     for group in tiers.values():
         best = max(group, key=lambda row: (row["version"], row["created"]))
+        if provider in GENERATIONAL and (not best["version"] or best["version"][0] != newest):
+            continue
         if best["dated"]:
             alias = next((row for row in group if row["id"].lower() == best["base"]), None)
             best = alias or best

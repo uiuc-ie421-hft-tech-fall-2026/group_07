@@ -985,16 +985,20 @@ class LocalEndpointTest(unittest.TestCase):
         rows = hosted.annotate_models("openai", [
             {"id": "gpt-6-sol-2026-11-01", "created": 300}, {"id": "gpt-6-sol", "created": 290},
             {"id": "gpt-6-luna", "created": 280}, {"id": "gpt-5-sol", "created": 100},
-            {"id": "gpt-5-luna-mini", "created": 90}, {"id": "text-embedding-4", "created": 310}])
+            {"id": "gpt-5-luna-mini", "created": 90}, {"id": "text-embedding-4", "created": 310},
+            {"id": "gpt-6.2-sol-healthcare", "created": 320}, {"id": "gpt-5.3-codex", "created": 95},
+            {"id": "o3", "created": 20}, {"id": "chat-latest", "created": 200}])
         latest = {row["id"] for row in rows if row["latest"]}
-        self.assertEqual(latest, {"gpt-6-sol", "gpt-6-luna", "gpt-5-luna-mini"})
+        # Older-generation tiers, special-purpose and unversioned models wait for "Show older models".
+        self.assertEqual(latest, {"gpt-6-sol", "gpt-6-luna"})
         self.assertFalse(next(row for row in rows if row["id"] == "text-embedding-4")["chat"])
         rows = hosted.annotate_models("anthropic", [
             {"id": "claude-opus-5-5", "created": 50}, {"id": "claude-opus-5", "created": 40},
             {"id": "claude-sonnet-5-5", "created": 45}, {"id": "claude-haiku-4-5-20251001", "created": 10}])
-        self.assertEqual({row["id"] for row in rows if row["latest"]},
-                         {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"})
+        self.assertEqual({row["id"] for row in rows if row["latest"]}, {"claude-opus-5-5", "claude-sonnet-5-5"})
         self.assertEqual(hosted.model_tier("qwen3:14b")[0], "qwen3")
+        rows = hosted.annotate_models("local", [{"id": "qwen3:14b"}, {"id": "llama3.1:8b"}])
+        self.assertEqual(sum(row["latest"] for row in rows), 2)  # local names have no generations
 
     def test_tool_loop_over_chat_completions(self):
         host, _ = self.host_for({"PROVIDER": "local", "BASE_URL": self.address, "API_KEY": "local-key"})
