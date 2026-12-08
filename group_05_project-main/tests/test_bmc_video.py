@@ -884,7 +884,6 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await ask(), (503, video.STILL_CHECKING))
 
 
-
 def ask_ready(port):
     """GET /bmc-video-ready once the server listens: (status, body, seconds the answer took)."""
     deadline = time.monotonic() + 5
@@ -929,6 +928,7 @@ class ServedReadinessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, text), (503, video.STILL_CHECKING))
         self.assertGreater(seconds, video.READY_BUDGET - 1)
         self.assertLess(seconds, 10)
+
 
 if __name__ == "__main__":
     unittest.main()
