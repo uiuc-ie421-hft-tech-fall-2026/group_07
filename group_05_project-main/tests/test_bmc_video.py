@@ -107,6 +107,13 @@ def token(number):
     return f"ikvm-user-{number}", f"ikvm-pass-{number}"
 
 
+def credentials(number):
+    """What the X9 must get for that token: user and password, each padded
+    to 24 bytes, then ClientInit."""
+    user, password = token(number)
+    return user.encode().ljust(24, b"\0") + password.encode().ljust(24, b"\0") + CLIENT_INIT
+
+
 class BridgeAsyncio:
     """Stands in for main.py's asyncio, whose time limits are literals: an
     asyncio.wait_for limit there lasts scale times as long, and an
@@ -206,6 +213,7 @@ class Session:
         self.version = self.choice = self.credentials = self.mouse = None
         self.received = bytearray()  # everything after the handshake
         self.ready = asyncio.Event()  # handshake finished
+        self.resume = asyncio.Event()  # lets a held session go on
         self.ended = asyncio.Event()  # the bridge hung up
 
     def input(self):
@@ -214,11 +222,15 @@ class Session:
 
 
 class FakeBmc:
-    """An X9 iKVM port on loopback that offers the security types in offer,
-    goes through the handshake, then records input until the bridge hangs
-    up."""
+    """An X9 iKVM port on loopback that offers the security types in offer.
+    Connection n follows scripts[n], and the last script repeats:
 
-    def __init__(self, offer=b"\x10"):
+    normal          full handshake, then records input until the bridge hangs up
+    held            waits for session.resume before it sends its version
+    """
+
+    def __init__(self, *scripts, offer=b"\x10"):
+        self.scripts = scripts or ("normal",)
         self.offer = offer
         self.sessions = []
 
@@ -240,9 +252,12 @@ class FakeBmc:
             await asyncio.wait([session.task for session in self.sessions], timeout=GUARD)
 
     async def serve(self, reader, writer):
+        script = self.scripts[min(len(self.sessions), len(self.scripts) - 1)]
         session = Session(writer)
         self.sessions.append(session)
         try:
+            if script == "held":
+                await session.resume.wait()
             writer.write(VERSION)
             session.version = await reader.readexactly(12)
             writer.write(bytes([len(self.offer)]) + self.offer)
@@ -365,6 +380,49 @@ class RelayTest(BridgeCase):
                         "no heartbeats reached the X9")
         self.assertEqual(session.input(), b"")  # whole heartbeats and nothing else
         self.assertEqual(set(self.aio.slept), {3})
+
+
+class ViewersTest(BridgeCase):
+    async def relay(self, browser, session, text):
+        """text typed in browser reaches the X9 of session, and text drawn
+        by that X9 reaches browser."""
+        browser.outbox.put_nowait(b"<" + text)
+        session.writer.write(b">" + text)
+        self.assertTrue(await until(lambda: session.input().endswith(b"<" + text)),
+                        f"input {text} did not reach the X9")
+        self.assertTrue(await until(lambda: browser.screen().endswith(b">" + text)),
+                        f"screen {text} did not reach the browser")
+
+    async def test_two_viewers_each_have_their_own_bmc_session(self):
+        # The second X9 connection waits before its version until resumed.
+        bmc = await FakeBmc("normal", "held").start(self)
+        first, second = FakeBrowser(), FakeBrowser()
+        one = self.spawn(first)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
+        two = self.spawn(second)
+        self.assertTrue(await until(lambda: len(bmc.sessions) == 2), "the second viewer never dialed")
+        await self.relay(first, bmc.sessions[0], b"1 while 2 connects")
+        bmc.sessions[1].resume.set()
+        self.assertTrue(await until(lambda: bmc.ready(1)), "the second handshake did not finish")
+        # Each viewer logged in on its own and has its own token.
+        self.assertEqual(self.logins, [TARGET, TARGET])
+        self.assertEqual(bmc.sessions[0].credentials, credentials(1))
+        self.assertEqual(bmc.sessions[1].credentials, credentials(2))
+        await self.relay(first, bmc.sessions[0], b"1 beside 2")
+        await self.relay(second, bmc.sessions[1], b"2 beside 1")
+        second.outbox.put_nowait(None)
+        self.assertTrue(await finished(two), "the second bridge outlived its browser")
+        self.assertIsNone(two.exception())
+        self.assertTrue(await until(bmc.sessions[1].ended.is_set), "the second X9 connection was left open")
+        await self.relay(first, bmc.sessions[0], b"1 after 2 left")
+        self.assertFalse(one.done())
+        self.assertFalse(bmc.sessions[0].ended.is_set())
+        # Nothing crossed between the two sessions.
+        self.assertEqual(bmc.sessions[0].input(), b"<1 while 2 connects<1 beside 2<1 after 2 left")
+        self.assertEqual(bmc.sessions[1].input(), b"<2 beside 1")
+        self.assertEqual(first.screen(), b">1 while 2 connects>1 beside 2>1 after 2 left")
+        self.assertEqual(second.screen(), b">2 beside 1")
+        self.assertEqual(self.aio.expired, [])
 
 
 if __name__ == "__main__":
