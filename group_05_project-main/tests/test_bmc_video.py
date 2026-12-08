@@ -5,6 +5,7 @@ import asyncio
 import importlib.util
 import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import threading
@@ -101,6 +102,7 @@ BROWSER_FRAMES = [REPLY, b"\x10", PLACEHOLDER, CLIENT_INIT]
 TARGET = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
           "driver": "supermicro-x9", "web": "auto", "verify_tls": False}
 GUARD = 5  # seconds; far longer than any wait the tests expect to end
+FLOOD = 32 << 20  # bytes of input, far more than loopback buffers hold
 
 
 def token(number):
@@ -177,13 +179,17 @@ async def stop(task):
 class FakeBrowser:
     """The browser end of /bmc-vnc as bridge() uses it. Frames put in
     outbox go to the bridge in order, and None leaves; frames from the
-    bridge land in inbox."""
+    bridge land in inbox. With flood, once outbox is empty the browser
+    sends that many bytes of input in frames of chunk bytes, as fast as the
+    bridge takes them."""
 
-    def __init__(self, frames=BROWSER_FRAMES):
+    def __init__(self, frames=BROWSER_FRAMES, flood=0, chunk=65536):
         self.inbox = []
         self.outbox = asyncio.Queue()
         for frame in frames:
             self.outbox.put_nowait(frame)
+        self.flood = flood
+        self.chunk = chunk
 
     async def send(self, frame):
         self.inbox.append(bytes(frame))
@@ -195,6 +201,10 @@ class FakeBrowser:
         return self
 
     async def __anext__(self):
+        if self.flood and self.outbox.empty():
+            frame = bytes(min(self.flood, self.chunk))
+            self.flood -= len(frame)
+            return frame
         frame = await self.outbox.get()
         if frame is None:
             raise StopAsyncIteration
@@ -214,7 +224,7 @@ class Session:
         self.version = self.choice = self.credentials = self.mouse = None
         self.received = bytearray()  # everything after the handshake
         self.ready = asyncio.Event()  # handshake finished
-        self.resume = asyncio.Event()  # lets a held session go on
+        self.resume = asyncio.Event()  # lets a held or stop-reading session go on
         self.ended = asyncio.Event()  # the bridge hung up
 
     def input(self):
@@ -234,6 +244,7 @@ class FakeBmc:
     half-challenge  sends 12 of the 24 challenge bytes
     no-result       takes the credentials but never answers them
     no-server-init  accepts the credentials but sends no ServerInit
+    stop-reading    full handshake, then reads and sends nothing until session.resume
 
     A script that stops sending still reads, so it sees the bridge hang up.
     """
@@ -245,9 +256,14 @@ class FakeBmc:
         self.sessions = []
 
     async def start(self, case):
-        self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
+        listener = socket.socket()
+        # A small receive window makes a BMC that stops reading back up fast.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        self.server = await asyncio.start_server(self.serve, sock=listener)
         case.addAsyncCleanup(self.close)
-        case.aio.port = self.server.sockets[0].getsockname()[1]
+        case.aio.port = listener.getsockname()[1]
         return self
 
     def ready(self, index):
@@ -281,6 +297,10 @@ class FakeBmc:
                 writer.write(self.result + (SERVER_INIT if accepted else b""))
             session.mouse = await reader.readexactly(3)
             session.ready.set()
+            if script == "stop-reading":
+                writer.transport.pause_reading()
+                await session.resume.wait()
+                writer.transport.resume_reading()
             while data := await reader.read(65536):
                 session.received += data
         except (ConnectionError, asyncio.IncompleteReadError):
@@ -552,6 +572,24 @@ class StallTest(BridgeCase):
         self.assertEqual(self.aio.expired, [30])
         self.assertIn(HEARTBEAT, session.received)
         self.assertTrue(await until(session.ended.is_set), "the X9 connection was left open")
+
+
+class TeardownTest(BridgeCase):
+    scale = 0.02  # a 30 s limit runs out after 0.6 s
+
+    async def test_close_gives_up_on_a_bmc_that_stopped_reading(self):
+        # The X9 stops reading and drawing while the browser floods it with
+        # input, so input backs up on the Pi and the close cannot finish.
+        bmc = await FakeBmc("stop-reading").start(self)
+        browser = FakeBrowser(flood=FLOOD)
+        task = self.spawn(browser)
+        self.assertTrue(await finished(task), "the bridge kept waiting to close")
+        self.assertIsInstance(task.exception(), asyncio.TimeoutError)
+        # 30 s without the screen ended the session; the close gave up
+        # after its 3 s, so the viewer still ends.
+        self.assertEqual(self.aio.expired, [30, 3])
+        self.assertGreater(browser.flood, 0, "the browser ran out of input first")
+        self.assertTrue(bmc.ready(0))
 
 
 if __name__ == "__main__":
