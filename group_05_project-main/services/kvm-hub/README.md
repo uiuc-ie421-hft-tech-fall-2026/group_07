@@ -19,11 +19,11 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
 
 `agent.py` is the hub's own agent. Its model is Claude through the Anthropic API with the owner's key
 (official `anthropic` SDK, installed into `/var/lib/kvm/hub-venv` by `install.sh`; defaults to
-`claude-opus-5-5` with server-side refusal fallback), OpenAI through its API with the owner's key
-(`PROVIDER=openai`), or any OpenAI-compatible API given by address (`PROVIDER=local`: Ollama, llama.cpp,
+`claude-opus-5-5` with server-side refusal fallback), OpenAI through its Responses API with the owner's
+key (`PROVIDER=openai`; stateless, reasoning kept across tool calls, `EFFORT` sets the reasoning effort), or any OpenAI-compatible API given by address (`PROVIDER=local`: Ollama, llama.cpp,
 vLLM, LM Studio, or another hosted provider). `MODEL` serves chat and the Servers page summary and
 `WATCH_MODEL` the health checks; left empty on OpenAI they take the listed model whose id contains
-`sol` and `luna` respectively (`MODEL_HINTS`). The Hub page lists a provider's models with the key typed
+`sol` and `luna` respectively (`MODEL_HINTS`). The Hub page lists a provider's models, newest first, with the key typed
 in, before saving (`POST /hub/api/agent/models`), and accepts any typed model name.
 Settings live in `/etc/kvm/agent.conf` (0600; the key is never
 returned to the browser). Tool calls the `CONFIRM` policy covers pause the conversation until a person

@@ -266,9 +266,14 @@ class AnthropicProvider:
         return [model.id for model in self.client.models.list()]
 
 
+# EFFORT setting -> OpenAI reasoning effort ("off" sends none and leaves the model's default).
+OPENAI_EFFORTS = {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"}
+
+
 class OpenAICompatProvider:
-    """Chat completions with function calling: OpenAI's API (name "openai") or a server on this
-    network that speaks the same protocol (name "local": Ollama, llama.cpp, vLLM, LM Studio)."""
+    """OpenAI (name "openai") through its Responses API, which takes function tools together with
+    reasoning (Chat Completions refuses that for current models), or any server on this network that
+    speaks Chat Completions with function calling (name "local": Ollama, llama.cpp, vLLM, LM Studio)."""
 
     def __init__(self, config, opener=None):
         self.name = "openai" if config.get("PROVIDER") == "openai" else "local"
@@ -279,6 +284,8 @@ class OpenAICompatProvider:
         self.model = config.get("MODEL") or ""
         self.role = config.get("ROLE", "chat")
         self.vision = self.name == "openai"  # OpenAI's models take screenshots; local ones may not
+        self.responses = self.name == "openai"
+        self.effort = OPENAI_EFFORTS.get(config.get("EFFORT", "medium"))
         self.opener = opener or urllib.request.urlopen
 
     def _request(self, path, body=None, timeout=600):
@@ -300,22 +307,35 @@ class OpenAICompatProvider:
             raise AgentError(f"{self.base}{path} did not return JSON") from error
 
     def list_models(self):
-        return [entry.get("id") for entry in self._request("/models", timeout=15).get("data", [])]
+        """Model ids, newest release first where the server says when each was created."""
+        entries = [entry for entry in self._request("/models", timeout=15).get("data", [])
+                   if isinstance(entry, dict) and entry.get("id")]
+        # Stable sort: models without a date go after dated ones, in the server's own order.
+        entries.sort(key=lambda entry: -entry["created"] if isinstance(entry.get("created"), (int, float)) else 0)
+        return [entry["id"] for entry in entries]
 
     def tools(self, specs):
+        if self.responses:
+            return [{"type": "function", "name": spec["name"], "description": spec["description"],
+                     "parameters": spec["inputSchema"]} for spec in specs]
         return [{"type": "function", "function": {"name": spec["name"], "description": spec["description"],
                                                   "parameters": spec["inputSchema"]}} for spec in specs]
 
+    def _pick_model(self):
+        models = self.list_models()
+        if not models:
+            raise AgentError(f"{self.base} lists no models; pick one on the Hub page")
+        self.model = suggest_model(models, self.name, self.role)
+        if not self.model and self.name in MODEL_HINTS:
+            raise AgentError(f"no {MODEL_HINTS[self.name][self.role]!r} model is listed for this key; "
+                             "pick the model on the Hub page")
+        self.model = self.model or models[0]
+
     def complete(self, system, messages, tools):
         if not self.model:
-            models = self.list_models()
-            if not models:
-                raise AgentError(f"{self.base} lists no models; pick one on the Hub page")
-            self.model = suggest_model(models, self.name, self.role)
-            if not self.model and self.name in MODEL_HINTS:
-                raise AgentError(f"no {MODEL_HINTS[self.name][self.role]!r} model is listed for this key; "
-                                 "pick the model on the Hub page")
-            self.model = self.model or models[0]
+            self._pick_model()
+        if self.responses:
+            return self._complete_responses(system, messages, tools)
         body = {"model": self.model, "messages": [{"role": "system", "content": system}, *messages],
                 "tools": tools, "tool_choice": "auto", "stream": False}
         data = self._request("/chat/completions", body)
@@ -339,10 +359,55 @@ class OpenAICompatProvider:
                                      zip(message["tool_calls"], calls)]
         return Reply([history], (message.get("content") or "").strip(), calls, choice.get("finish_reason"))
 
+    def _complete_responses(self, system, items, tools):
+        # Stateless: nothing is stored at OpenAI; reasoning comes back encrypted and is replayed with
+        # the rest of the output so the model keeps its reasoning across tool calls.
+        body = {"model": self.model, "instructions": system, "input": items, "tools": tools,
+                "tool_choice": "auto", "store": False, "include": ["reasoning.encrypted_content"]}
+        if self.effort:
+            body["reasoning"] = {"effort": self.effort}
+        data = self._request("/responses", body)
+        output = data.get("output") if isinstance(data, dict) else None
+        if not isinstance(output, list):
+            raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}")
+        texts, calls, refused = [], [], False
+        for item in output:
+            kind = item.get("type")
+            if kind == "message":
+                for part in item.get("content") or []:
+                    if part.get("type") == "output_text":
+                        texts.append(part.get("text") or "")
+                    elif part.get("type") == "refusal":
+                        texts.append(f"(The model declined this request: {part.get('refusal', '')})")
+                        refused = True
+            elif kind == "function_call":
+                arguments = item.get("arguments") or "{}"
+                try:
+                    parsed = arguments if isinstance(arguments, dict) else json.loads(arguments)
+                except ValueError:
+                    parsed = None
+                calls.append((item.get("call_id") or f"call_{uuid.uuid4().hex[:8]}", item.get("name"), parsed))
+        incomplete = (data.get("incomplete_details") or {}).get("reason")
+        stop = "refusal" if refused else "length" if incomplete == "max_output_tokens" else data.get("status")
+        return Reply(list(output), "\n".join(t for t in texts if t).strip(), calls, stop)
+
     def user(self, text):
         return {"role": "user", "content": text}
 
     def tool_results(self, results):
+        if self.responses:
+            items, pictures = [], []
+            for result in results:
+                text = result["text"]
+                if result.get("images"):
+                    text += f"\n({len(result['images'])} image(s) attached in the next message)"
+                    pictures += [{"type": "input_image", "image_url": f"data:{image['mimeType']};base64,{image['data']}"}
+                                 for image in result["images"]]
+                items.append({"type": "function_call_output", "call_id": result["id"], "output": text})
+            if pictures:
+                items.append({"role": "user", "content": [{"type": "input_text",
+                                                           "text": "Images from the tool calls above:"}, *pictures]})
+            return items
         messages, pictures = [], []
         for result in results:
             text = result["text"]

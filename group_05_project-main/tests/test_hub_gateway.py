@@ -739,17 +739,16 @@ class LocalEndpointTest(unittest.TestCase):
         return hosted.AgentHost(bmc_hub, config, state_dir=work.dir / "agent"), config
 
     def test_openai_picks_sol_for_chat_and_luna_for_health_checks(self):
-        self.listed = [{"id": "gpt-6-sol-2026-11-01"}, {"id": "gpt-6-sol"}, {"id": "gpt-6-luna"},
-                       {"id": "text-embedding-4"}]
-        self.replies[:] = [
-            {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Hello."}}]},
-            {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "OK all healthy"}}]},
-        ]
+        self.listed = [{"id": "gpt-6-luna", "created": 1790000000}, {"id": "text-embedding-4"},
+                       {"id": "gpt-6-sol-2026-11-01", "created": 1793500000}, {"id": "gpt-6-sol", "created": 1793000000}]
+        self.replies[:] = [self.said("Hello."), self.said("OK all healthy")]
         base = f"http://{self.address}/v1"  # stands in for https://api.openai.com/v1
         host, config = self.host_for({"PROVIDER": "openai", "BASE_URL": base, "API_KEY": "sk-test"})
         self.assertEqual(config.load()["PROVIDER"], "openai")  # a new-style file is not migrated
         listing = host.models({})
         self.assertEqual(listing["provider"], "openai")
+        # Newest release first; models without a date go last.
+        self.assertEqual(listing["models"], ["gpt-6-sol-2026-11-01", "gpt-6-sol", "gpt-6-luna", "text-embedding-4"])
         self.assertEqual(listing["suggested"], {"chat": "gpt-6-sol", "watch": "gpt-6-luna"})
         tested = host.test()
         self.assertEqual((tested["model"], tested["watch_model"]), ("gpt-6-sol", "gpt-6-luna"))
@@ -757,6 +756,7 @@ class LocalEndpointTest(unittest.TestCase):
         self.assertEqual(host.watch_once()["status"], "ok")
         posts = [r[3]["model"] for r in self.requests if r[0] == "POST"]
         self.assertEqual(posts, ["gpt-6-sol", "gpt-6-luna"])
+        self.assertTrue(all(r[1] == "/v1/responses" for r in self.requests if r[0] == "POST"))
         # An explicit pick wins over the hint, per role.
         config.update({"WATCH_MODEL": "gpt-6-sol"})
         self.assertEqual(hosted.role_values(config.load(), "watch")["MODEL"], "gpt-6-sol")
@@ -771,11 +771,13 @@ class LocalEndpointTest(unittest.TestCase):
             hosted.OpenAICompatProvider({"PROVIDER": "openai"})
         provider = hosted.OpenAICompatProvider({"PROVIDER": "openai", "API_KEY": "sk-test"})
         self.assertEqual(provider.base, hosted.OPENAI_URL)
-        messages = provider.tool_results([
+        items = provider.tool_results([
             {"id": "a", "text": "{}", "error": False, "images": [{"mimeType": "image/png", "data": "AAAA"}]},
             {"id": "b", "text": "{}", "error": False}])
-        self.assertEqual([m["role"] for m in messages], ["tool", "tool", "user"])
-        self.assertEqual(messages[2]["content"][1]["image_url"]["url"], "data:image/png;base64,AAAA")
+        self.assertEqual([i.get("type") or i["role"] for i in items],
+                         ["function_call_output", "function_call_output", "user"])
+        self.assertEqual(items[0]["call_id"], "a")
+        self.assertEqual(items[2]["content"][1], {"type": "input_image", "image_url": "data:image/png;base64,AAAA"})
         local = hosted.OpenAICompatProvider({"PROVIDER": "local", "BASE_URL": "10.0.0.5:11434"})
         self.assertEqual([m["role"] for m in local.tool_results([
             {"id": "a", "text": "{}", "error": False, "images": [{"mimeType": "image/png", "data": "AAAA"}]}])],
@@ -789,6 +791,34 @@ class LocalEndpointTest(unittest.TestCase):
         self.addCleanup(os.unlink, handle.name)
         self.assertEqual(hosted.AgentConfig(handle.name).load()["PROVIDER"], "local")
 
+    @staticmethod
+    def said(text):
+        return {"status": "completed", "output": [
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}]}
+
+    def test_openai_tool_loop_over_the_responses_api_keeps_reasoning(self):
+        # Chat Completions refuses function tools with reasoning on current OpenAI models.
+        reasoning = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "opaque"}
+        call = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "list_servers", "arguments": "{}"}
+        self.replies[:] = [{"status": "completed", "output": [reasoning, call]}, self.said("x9-lab is there.")]
+        base = f"http://{self.address}/v1"
+        host, _ = self.host_for({"PROVIDER": "openai", "BASE_URL": base, "API_KEY": "sk-test",
+                                 "MODEL": "gpt-6-sol", "EFFORT": "max"})
+        result = host.chat("Which servers?", wait=True)
+        self.assertEqual(result["events"][-1]["text"], "x9-lab is there.")
+        posts = [r for r in self.requests if r[0] == "POST"]
+        self.assertEqual([p[1] for p in posts], ["/v1/responses", "/v1/responses"])
+        first = posts[0][3]
+        self.assertEqual((first["store"], first["reasoning"], first["include"]),
+                         (False, {"effort": "xhigh"}, ["reasoning.encrypted_content"]))
+        self.assertIn("instructions", first)
+        self.assertEqual(first["tools"][0]["type"], "function")
+        self.assertIn("name", first["tools"][0])  # flat tool format, not Chat Completions' nested one
+        second = posts[1][3]["input"]
+        self.assertEqual(second[1:3], [reasoning, call])  # the model's own output replayed unchanged
+        self.assertEqual((second[3]["type"], second[3]["call_id"]), ("function_call_output", "call_1"))
+        self.assertIn("x9-lab", second[3]["output"])
+
     def test_tool_loop_over_chat_completions(self):
         host, _ = self.host_for({"PROVIDER": "local", "BASE_URL": self.address, "API_KEY": "local-key"})
         self.assertEqual(host.test()["models"], ["qwen3:14b", "llama3.1"])
@@ -800,6 +830,7 @@ class LocalEndpointTest(unittest.TestCase):
         self.assertEqual(posts[0][2], "Bearer local-key")
         self.assertEqual(posts[0][3]["model"], "qwen3:14b")
         self.assertEqual(posts[0][3]["tools"][0]["type"], "function")
+        self.assertNotIn("reasoning", posts[0][3])
         tool_message = posts[1][3]["messages"][-1]
         self.assertEqual((tool_message["role"], tool_message["tool_call_id"]), ("tool", "c1"))
         self.assertIn("x9-lab", tool_message["content"])

@@ -24,6 +24,7 @@ test("provider choice shows the right fields", () => {
   assert.deepEqual([providerHints("openai").base, providerHints("openai").key], [false, true]);
   assert.match(providerHints("openai").autoChat, /Sol/);
   assert.match(providerHints("openai").autoWatch, /Luna/);
+  assert.equal(providerHints("openai").effort, true);
   assert.equal(providerHints("local").base, true);
   assert.equal(providerHints("local").effort, false);
   assert.equal(providerHints("off").key, false);

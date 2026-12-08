@@ -37,7 +37,7 @@
         autoChat: "claude-opus-5-5", autoWatch: "same as chat" };
     }
     if (provider === "openai") {
-      return { base: false, key: true, effort: false, models: true, keyPlaceholder: "sk-…",
+      return { base: false, key: true, effort: true, models: true, keyPlaceholder: "sk-…",
         autoChat: "the listed Sol model", autoWatch: "the listed Luna model" };
     }
     if (provider === "local") {
