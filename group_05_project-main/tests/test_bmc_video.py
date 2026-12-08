@@ -16,6 +16,9 @@ import time
 import types
 import unittest
 from unittest.mock import patch
+# Before the loader below: modules first imported inside its patch.dict(sys.modules) are
+# dropped again, and a later import would replace the urllib.request SessionTest patches.
+import urllib.request  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 try:
@@ -136,6 +139,29 @@ class SessionTest(unittest.TestCase):
         with patch.object(video, "_new_session_at", return_value=("user", "pass")) as create:
             self.assertEqual(video.new_session(target), ("user", "pass"))
         create.assert_called_once_with("https://127.0.0.1", "127.0.0.1", "ADMIN", "test", True)
+
+    def test_https_login_uses_kvm_mcp_tls_context(self):
+        # web.ssl_context, as the X9 driver uses: without verify_tls it also takes TLS 1.0.
+        class Stop(Exception):
+            pass
+
+        contexts = []
+
+        def https_handler(context=None):
+            contexts.append(context)
+            raise Stop
+
+        for verify_tls in (False, True):
+            with self.subTest(verify_tls=verify_tls):
+                contexts.clear()
+                context = object()
+                with patch.object(video.web, "ssl_context", return_value=context) as made, \
+                        patch.object(video.urllib.request, "HTTPSHandler", https_handler):
+                    with self.assertRaises(Stop):
+                        video._new_session_at("https://127.0.0.1", "127.0.0.1", "ADMIN", "test",
+                                              verify_tls)
+                made.assert_called_once_with(verify_tls)
+                self.assertEqual(contexts, [context])
 
     def test_readiness_fails_when_authentication_fails(self):
         with patch.object(video, "new_session", side_effect=RuntimeError("login failed")):

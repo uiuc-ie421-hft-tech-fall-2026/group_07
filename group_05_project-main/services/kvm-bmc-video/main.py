@@ -7,7 +7,6 @@ import asyncio
 from http import HTTPStatus
 import os
 from pathlib import Path
-import ssl
 import struct
 import sys
 import time
@@ -21,6 +20,7 @@ from websockets.asyncio.server import serve
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kvm-mcp"))
 import targets  # noqa: E402
+import web  # noqa: E402
 
 CONFIG_DIR = Path("/etc/kvm")
 # The unit loads this folder with LoadCredential=bmc-secrets: each file in it arrives as
@@ -93,8 +93,8 @@ def _new_session_at(base, host, user, password, verify_tls):
     jar = http.cookiejar.CookieJar()
     handlers = [urllib.request.HTTPCookieProcessor(jar)]
     if base.startswith("https://"):
-        context = ssl.create_default_context() if verify_tls else ssl._create_unverified_context()
-        handlers.append(urllib.request.HTTPSHandler(context=context))
+        # The X9 driver's context: without verify_tls it also takes old firmware's TLS 1.0.
+        handlers.append(urllib.request.HTTPSHandler(context=web.ssl_context(verify_tls)))
     opener = urllib.request.build_opener(*handlers)
     data = urllib.parse.urlencode({"name": user, "pwd": password}).encode()
     opener.open(base + "/cgi/login.cgi", data, timeout=8).read()
