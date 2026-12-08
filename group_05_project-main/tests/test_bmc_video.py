@@ -622,7 +622,10 @@ class TeardownTest(BridgeCase):
         self.assertTrue(await finished(task), "the bridge kept waiting to close")
         self.assertIsInstance(task.exception(), asyncio.TimeoutError)
         # 30 s without the screen ended the session; the close gave up
-        # after its 3 s, so the viewer still ends.
+        # after its 3 s, so the viewer still ends. The input relay and the
+        # heartbeat wait for the X9 to take their bytes with no limit of
+        # their own, so the screen read's 30 s runs out first; a limit on
+        # those waits would run out before it and change this list.
         self.assertEqual(self.aio.expired, [30, 3])
         self.assertGreater(browser.flood, 0, "the browser ran out of input first")
         self.assertTrue(bmc.ready(0))
