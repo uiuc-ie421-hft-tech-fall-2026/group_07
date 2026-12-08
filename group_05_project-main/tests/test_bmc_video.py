@@ -532,6 +532,27 @@ class StallTest(BridgeCase):
         await self.assert_gives_up(FakeBrowser(), 30)
         self.assertEqual(self.aio.dialed, [])
 
+    async def test_a_bmc_that_stops_drawing_ends_the_session(self):
+        # The console page asks for a whole frame after 6 s without one, so
+        # a working X9 is never silent for 30 s.
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser()
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        # A frame every 10 s keeps the session past the 30 s limit...
+        for frame in range(4):
+            await asyncio.sleep(10 * self.scale)
+            session.writer.write(b"frame %d" % frame)
+        self.assertTrue(await until(lambda: browser.screen().endswith(b"frame 3")))
+        self.assertFalse(task.done(), "the bridge ended while the X9 was still drawing")
+        # ...and 30 s without one end it, heartbeats and all.
+        self.assertTrue(await finished(task), "the bridge kept waiting for the screen")
+        self.assertIsInstance(task.exception(), asyncio.TimeoutError)
+        self.assertEqual(self.aio.expired, [30])
+        self.assertIn(HEARTBEAT, session.received)
+        self.assertTrue(await until(session.ended.is_set), "the X9 connection was left open")
+
 
 if __name__ == "__main__":
     unittest.main()
