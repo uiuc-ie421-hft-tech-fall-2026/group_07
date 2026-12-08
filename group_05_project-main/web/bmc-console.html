@@ -14,18 +14,34 @@
   <div id="state" role="status">Connecting to BMC video…</div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-parser-fix";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-watchdog";
     const status = document.getElementById("state");
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const viewer = new RFB(document.getElementById("screen"), `${protocol}//${location.host}/bmc-vnc`, {
-      credentials: { username: "placeholder", password: "placeholder" },
-      wsProtocols: ["binary"]
-    });
-    viewer.scaleViewport = true;
-    viewer.resizeSession = false;
-    viewer.addEventListener("connect", () => { status.textContent = "BMC connected · if blank, click the screen and press Space"; });
-    viewer.addEventListener("disconnect", () => { status.textContent = "BMC video disconnected · reload to retry"; });
-    viewer.addEventListener("securityfailure", () => { status.textContent = "BMC video authentication failed"; });
+    let retryTimer;
+    let authFailed = false;
+    function connect() {
+      status.textContent = "Connecting to BMC video…";
+      const viewer = new RFB(document.getElementById("screen"), `${protocol}//${location.host}/bmc-vnc`, {
+        credentials: { username: "placeholder", password: "placeholder" },
+        wsProtocols: ["binary"]
+      });
+      viewer.scaleViewport = true;
+      viewer.resizeSession = false;
+      viewer.addEventListener("connect", () => {
+        status.textContent = "BMC connected · if blank, click the screen and press Space";
+      });
+      viewer.addEventListener("disconnect", () => {
+        if (authFailed) { return; }
+        status.textContent = "BMC video disconnected · reconnecting…";
+        retryTimer = setTimeout(connect, 2000);
+      });
+      viewer.addEventListener("securityfailure", () => {
+        authFailed = true;
+        clearTimeout(retryTimer);
+        status.textContent = "BMC video authentication failed";
+      });
+    }
+    connect();
   </script>
 </body>
 </html>
