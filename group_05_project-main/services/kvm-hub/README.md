@@ -13,6 +13,9 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
   `/api/auth/me` to learn the user and role: operators can chat with the hub agent and approve its
   actions; admins also manage tokens and the agent's settings. `/hub/api/fleet` feeds the Servers page
   (`web/servers.html`) and the console's "All servers" block.
+  `/hub/api/console/frame` takes the frames the browser BMC console decodes (`web/console_frames.js`,
+  every 4 s while that console is visible): an X9 serves one iKVM session, so while the console holds
+  it `console_screenshot` returns the latest frame (under 30 s old) instead of the blank BMC preview.
 
 `agent.py` is the hub's own agent. Its model is Claude through the Anthropic API with the owner's key
 (official `anthropic` SDK, installed into `/var/lib/kvm/hub-venv` by `install.sh`; defaults to

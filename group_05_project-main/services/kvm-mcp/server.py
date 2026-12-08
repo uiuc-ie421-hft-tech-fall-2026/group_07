@@ -510,7 +510,9 @@ class Hub:
     def tool_console_screenshot(self, driver, server):
         image, mime = driver.screenshot()
         content = [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": mime}]
-        return {"server": server, "mime_type": mime, "bytes": len(image)}, content
+        result = {"server": server, "mime_type": mime, "bytes": len(image)}
+        result.update(getattr(driver, "screenshot_source", None) or {})
+        return result, content
 
     def tool_reset_bmc(self, driver, server, kind):
         result = {"server": server, **driver.bmc_reset(kind)}

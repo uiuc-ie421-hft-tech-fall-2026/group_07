@@ -490,3 +490,17 @@ test("an IPMI fleet target supplies power and a BMC warning without claiming rem
   assert.equal(consoleControlPath(state).label, "IPMI BMC monitoring");
   assert.ok(consoleAlerts(state).some((item) => item.title === "BMC: VBAT is warning"));
 });
+
+test("the console shares frames only while its BMC canvas is showing", () => {
+  const { consoleCanvas, shouldShare } = require("../web/console_frames.js");
+  const canvas = { width: 1024, height: 768 };
+  const frameDoc = { querySelector: (sel) => (sel === "#screen canvas" ? canvas : null) };
+  const doc = (frame, hidden = false) => ({ hidden, getElementById: (id) => (id === "bmc-video" ? frame : null) });
+  assert.equal(consoleCanvas(doc({ hidden: false, contentDocument: frameDoc })), canvas);
+  assert.equal(shouldShare(doc({ hidden: false, contentDocument: frameDoc })), true);
+  assert.equal(shouldShare(doc({ hidden: false, contentDocument: frameDoc }, true)), false);
+  assert.equal(shouldShare(doc({ hidden: true, contentDocument: frameDoc })), false);
+  assert.equal(shouldShare(doc(null)), false);
+  const tiny = { querySelector: () => ({ width: 0, height: 0 }) };
+  assert.equal(shouldShare(doc({ hidden: false, contentDocument: tiny })), false);
+});

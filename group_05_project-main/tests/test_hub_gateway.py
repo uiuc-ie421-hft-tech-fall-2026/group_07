@@ -372,6 +372,26 @@ class HubApiTest(GatewayCase):
     ADMIN = {"Cookie": "session=admin"}
     OPERATOR = {"Cookie": "session=op"}
 
+    def test_console_page_shares_frames_for_screenshots(self):
+        frames = self.temp / "frames"
+        os.environ["KVM_CONSOLE_FRAMES"] = str(frames)
+
+        def post(data, headers):
+            request = urllib.request.Request(self.base + "/hub/api/console/frame", data=data, method="POST",
+                                             headers={"Content-Type": "image/jpeg", **headers})
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as error:
+                return error.code, json.loads(error.read())
+
+        jpeg = b"\xff\xd8\xff\xe0" + b"\0" * 200
+        self.assertEqual(post(jpeg, {})[0], 401)
+        self.assertEqual(post(b"<html>not an image</html>" * 4, self.OPERATOR)[0], 400)
+        status, reply = post(jpeg, self.OPERATOR)
+        self.assertEqual((status, reply), (200, {"host": "127.0.0.1", "bytes": len(jpeg)}))
+        self.assertEqual((frames / "127.0.0.1.jpg").read_bytes(), jpeg)
+
     def test_console_bmc_readings_use_read_only_ipmi_tools(self):
         status, _ = self.json_request("GET", "/hub/api/bmc/x9-lab/sensors")
         self.assertEqual(status, 401)

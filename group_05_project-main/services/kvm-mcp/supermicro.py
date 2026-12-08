@@ -17,8 +17,12 @@ API, so everything goes over IPMI-over-LAN plus the ATEN web CGI. Its quirks:
   without the hub's capture hardware.
 - The web UI and iKVM hang after long uptimes; `mc reset cold` restarts the
   BMC without touching the host.
+- It serves one iKVM session at a time, and while the hub's browser console holds it the
+  preview CGI returns nothing. The console page then shares the frames it decodes with the hub
+  (POST /hub/api/console/frame), and the screenshot uses the latest one.
 """
 
+import os
 from pathlib import Path
 import re
 import socket
@@ -45,6 +49,34 @@ def local_ikvm_sessions(host, port=5900, proc_net_tcp="/proc/net/tcp"):
         return 0
     return sum(1 for line in lines if len(line.split()) > 3 and line.split()[2] == wanted
                and line.split()[3] == "01")
+
+
+CONSOLE_FRAMES = "/var/lib/kvm/console-frames"  # KVM_CONSOLE_FRAMES overrides
+CONSOLE_FRAME_MAX_AGE = 30.0
+
+
+def console_frame_path(host, directory=None):
+    """Where the hub keeps the latest frame the browser console decoded for the BMC at host."""
+    if not re.fullmatch(r"[A-Za-z0-9.:-]+", host or ""):
+        raise ValueError("bad BMC host")
+    directory = directory or os.environ.get("KVM_CONSOLE_FRAMES") or CONSOLE_FRAMES
+    return Path(directory) / (host.replace(":", "_") + ".jpg")
+
+
+def shared_console_frame(host, max_age=CONSOLE_FRAME_MAX_AGE, directory=None):
+    """(image bytes, mime type, age in seconds) of a recent browser console frame, or None."""
+    try:
+        path = console_frame_path(host, directory)
+        age = time.time() - path.stat().st_mtime
+        if age > max_age:
+            return None
+        data = path.read_bytes()
+    except (OSError, ValueError):
+        return None
+    kind = _image_type(data)
+    if kind not in ("jpeg", "png"):
+        return None
+    return data, "image/jpeg" if kind == "jpeg" else "image/png", max(0.0, age)
 
 
 FAN_MODES = {"standard": 0x00, "full": 0x01, "optimal": 0x02, "pue": 0x03, "heavy_io": 0x04}
@@ -199,7 +231,18 @@ class SupermicroX9Driver(SupermicroDriver):
         return session
 
     def screenshot(self, wait=6.0):
-        """Ask the BMC to capture the host's screen and return (image bytes, mime type, notes)."""
+        """Ask the BMC to capture the host's screen and return (image bytes, mime type).
+
+        `screenshot_source` says where the image came from: the BMC's preview, or the hub's
+        browser console when that holds the X9's only iKVM session."""
+        host = self.target["host"]
+        self.screenshot_source = {"source": "bmc preview"}
+        if local_ikvm_sessions(host):
+            frame = shared_console_frame(host)
+            if frame:
+                image, mime, age = frame
+                self.screenshot_source = {"source": "hub browser console", "age_seconds": round(age, 1)}
+                return image, mime
         session = self._web_session()
         try:
             stamp = str(int(time.time() * 1000))
@@ -229,10 +272,13 @@ class SupermicroX9Driver(SupermicroDriver):
                             pass
                     if time.monotonic() > deadline:
                         break
-            if local_ikvm_sessions(self.target["host"]):
+            if local_ikvm_sessions(host):
                 raise IpmiError("the BMC did not produce a console preview: this hub's browser BMC console "
                                 "(kvm-bmc-video) is connected to the BMC's iKVM, and an X9 serves one console "
-                                "session at a time; close the BMC console tab and try again", "busy")
+                                "session at a time. That page shares its frames with the hub while it is open "
+                                "and visible, but none arrived in the last %d s: bring the console tab to the "
+                                "front (or reload it), or close it, and try again" % CONSOLE_FRAME_MAX_AGE,
+                                "busy")
             raise IpmiError("the BMC did not produce a console preview (the host may have no video "
                             "signal, or another iKVM session holds the console)", "unsupported")
         except web.WebError as error:

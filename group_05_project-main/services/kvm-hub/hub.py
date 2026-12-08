@@ -44,6 +44,7 @@ import agent as hosted  # noqa: E402
 from fleet import Fleet  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
+import supermicro  # noqa: E402
 from ipmi import IpmiError  # noqa: E402
 import targets as target_config  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
@@ -154,6 +155,25 @@ class HubService:
             if len(self.session_cache) > 256:
                 self.session_cache.clear()
         return user
+
+    def console_frame_host(self):
+        """The BMC the browser console (kvm-bmc-video) shows: the one Supermicro X9 target."""
+        hosts = [t["host"] for t in self.hub.targets.values() if t.get("driver") == "supermicro-x9"]
+        return hosts[0] if len(hosts) == 1 else None
+
+    def store_console_frame(self, data, directory=None):
+        """Keep the latest frame the browser console decoded, for console_screenshot."""
+        host = self.console_frame_host()
+        if host is None:
+            raise ValueError("no single Supermicro X9 target for the browser console")
+        if not (data.startswith(b"\xff\xd8") or data.startswith(b"\x89PNG")) or len(data) < 64:
+            raise ValueError("expected a JPEG or PNG frame")
+        path = supermicro.console_frame_path(host, directory)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+        return {"host": host, "bytes": len(data)}
 
     def connect_info(self):
         config = hub_network.load(self.network_conf)
@@ -392,6 +412,9 @@ class Handler(BaseHTTPRequestHandler):
                 service.hub.audit({"tool": "hub_token_remove", "actor": name, "ok": removed,
                                    "arguments": {"name": match.group(1)}})
                 return self.send_json(200 if removed else 404, {"removed": removed})
+            if path == "console/frame" and method == "POST":
+                # The console page shares what it already shows; any signed-in role may view it.
+                return self.send_json(200, service.store_console_frame(self.read_body()))
             if path == "agent" and method == "GET":
                 return self.send_json(200, {"config": service.agents.config.public(),
                                             "providers": hosted.PROVIDERS, "access_levels": ACCESS_LEVELS,

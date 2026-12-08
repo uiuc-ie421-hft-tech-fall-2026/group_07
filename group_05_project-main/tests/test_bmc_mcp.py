@@ -7,6 +7,7 @@ suite 17 as a real X9 does), and an HTTP server that imitates the ATEN web CGI.
 
 import http.server
 import json
+import shutil
 import os
 from pathlib import Path
 import socket
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zlib
 
@@ -418,6 +420,35 @@ class ScreenshotTest(unittest.TestCase):
                 supermicro.SupermicroX9Driver(target).screenshot(wait=1)
         self.assertEqual(caught.exception.kind, "busy")
         self.assertIn("browser BMC console", str(caught.exception))
+
+    def test_preview_uses_the_frame_the_browser_console_shared(self):
+        web = FakeAtenWeb()
+        self.addCleanup(web.close)
+        target = targets.make_target("x9", {"host": "127.0.0.1", "user": "ADMIN", "password": "ADMIN",
+                                            "web": web.base})
+        frames = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, frames, True)
+        jpeg = b"\xff\xd8\xff\xe0" + b"\0" * 100
+        supermicro.console_frame_path("127.0.0.1", frames).write_bytes(jpeg)
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"KVM_CONSOLE_FRAMES": frames}), \
+                mock.patch.object(supermicro, "local_ikvm_sessions", return_value=1):
+            driver = supermicro.SupermicroX9Driver(target)
+            self.assertEqual(driver.screenshot(wait=1), (jpeg, "image/jpeg"))
+            self.assertEqual(driver.screenshot_source["source"], "hub browser console")
+            self.assertEqual(web.requests, [], "the BMC is not asked while the console holds the iKVM")
+            # A stale frame is not used: the preview is tried and the busy error explains why.
+            old = time.time() - 120
+            os.utime(supermicro.console_frame_path("127.0.0.1", frames), (old, old))
+            web.preview_bmp = make_bmp(47, 41)
+            with self.assertRaises(ipmi.IpmiError) as caught:
+                driver.screenshot(wait=1)
+        self.assertEqual(caught.exception.kind, "busy")
+        self.assertIn("shares its frames", str(caught.exception))
+        # Without a console session the BMC's own preview is used.
+        self.assertIsNone(supermicro.shared_console_frame("127.0.0.1", directory=frames))
+        with self.assertRaises(ValueError):
+            supermicro.console_frame_path("../etc/passwd", frames)
 
     def test_local_ikvm_sessions_reads_established_connections(self):
         # 192.168.50.2:53504 -> 192.168.50.11:5900, once established (01) and once in TIME_WAIT (06).

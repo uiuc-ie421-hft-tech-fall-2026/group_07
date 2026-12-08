@@ -97,6 +97,21 @@ do next. **Rewrite summary** asks for a new one; the agent also rewrites it when
 changes (at most every 5 minutes; turn this off on the Hub page). The console's Overview tab shows the
 same headline and a one-line status per server under **All servers**.
 
+## Updating the hub
+
+`install.sh` links `/opt/pikvm` to the checkout it runs from. After that, deploy commits instead of
+editing files on the hub, so the hub always runs exactly a commit:
+
+```sh
+scripts/deploy_to_hub.sh user@hub          # HEAD; or name a branch, tag or commit after the host
+```
+
+It sends the commit's files (never uncommitted edits) over SSH and runs `scripts/activate_release.sh`
+there with sudo, which builds it in `/opt/pikvm-releases/<commit>`, points `/opt/pikvm` at it and
+restarts only the services whose files changed. Uploads live in `/var/lib/kvm/uploads`, outside
+releases. The last five releases are kept. `sudo /opt/pikvm/scripts/activate_release.sh --rollback`
+returns to the one before (the first rollback returns to the old checkout), and `--list` shows them.
+
 ## Reaching the hub from outside the LAN
 
 Neither option needs a port forward or a public IP.
@@ -120,6 +135,8 @@ people, and bypass it for `/mcp`: agents authenticate there with their hub token
 | `services/kvm-hub/fleet.py` | the fleet poller and the agent-written summary |
 | `services/kvm-hub/tokens.py` | bearer tokens (`/etc/kvm/hub-tokens`, hashed) |
 | `web/hub.html`, `web/hub.js` | the Hub page |
+| `web/console_frames.js` | shares the browser BMC console's frames for `console_screenshot` |
+| `scripts/deploy_to_hub.sh`, `scripts/activate_release.sh` | deploying a commit to the hub, rollback |
 | `web/servers.html`, `web/servers.js` | the Servers page and the console's All servers block |
 | `system/kvm-hub.service`, `system/kvm-hub-net.service` | the services |
 | `system/avahi/kvm-hub.service` | mDNS advertisement |
