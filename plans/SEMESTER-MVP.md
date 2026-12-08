@@ -21,7 +21,7 @@ If half the backlog dies, **this** still ships for evaluation. Everything else i
 | D1 | BMC as the preferred control path: power, then remote console and virtual media where the vendor allows | Extends M6, which is read-only telemetry today |
 | D2 | Hub-side monitor and notification channel so alerts reach someone without the console open | Built: `kvm-monitor` with webhook (JSON, Slack, Discord, ntfy) and email; see `group_05_project-main/docs/MONITOR.md` |
 | D3 | Agent performs routine, reversible tasks unattended; destructive ones stay gated | Extends M7 |
-| D4 | Fan policy and tuning over the BMC with thermal protection preserved | Built on branch `claude/bmc-fan-tuning`: adaptive per-zone control in the BMC sidecar with advise-only default, Supermicro IPMI backend and hand-back failsafes; see `group_05_project-main/docs/FANS.md`. Not yet run on the X10DRU BMC. |
+| D4 | Fan policy and tuning over the BMC with thermal protection preserved | Built, and merged into `main` in 69861ae: adaptive per-zone control in the BMC sidecar with advise-only default, Supermicro IPMI backend and hand-back failsafes; see `group_05_project-main/docs/FANS.md`. Not yet run on the X10DRU BMC. |
 
 ## MVP (must ship)
 
