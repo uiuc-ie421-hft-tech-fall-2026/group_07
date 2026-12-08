@@ -26,7 +26,9 @@ inline password in the protected INI file also works. The service reads these
 copies when it starts, so after changing the INI file or a password file run
 `sudo systemctl restart kvm-bmc-video`. `install.sh` and
 `scripts/activate_release.sh` create the folder; the unit does not start
-without it.
+without it. The unit loads every file in the folder, so keep only BMC password
+files there: anything else in it becomes readable by this browser-facing
+service.
 
 For `web = auto`, the bridge tries the target's HTTP and HTTPS web interfaces.
 An explicit URL uses only that transport. HTTPS uses kvm-mcp's TLS settings:
