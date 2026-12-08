@@ -553,8 +553,8 @@ class StallTest(BridgeCase):
         self.assertEqual(self.aio.dialed, [])
 
     async def test_a_bmc_that_stops_drawing_ends_the_session(self):
-        # The console page asks for a whole frame after 6 s without one, so
-        # a working X9 is never silent for 30 s.
+        # The console page asks for a whole frame after 6 s without one and
+        # gives up by itself after 30 s.
         bmc = await FakeBmc().start(self)
         browser = FakeBrowser()
         task = self.spawn(browser)
