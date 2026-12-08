@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="858" height="885" viewBox="0 0 858 885">
+<rect width="858" height="885" fill="#f6f8fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#172d42}.s{font-size:11px}.m{font-size:14px}.t{font-size:20px;font-weight:bold}</style>
+<text x="24" y="32" class="t">2U floor plan, lower deck</text>
+<text x="24" y="54" class="m">top view, FRONT at the bottom · envelopes are allocations</text>
+<rect x="40" y="90" width="548.0" height="735.5" fill="#eef2f5" stroke="#172d42"/>
+<rect x="48.4" y="155.5" width="168.8" height="181.2" fill="#2d6fbc" fill-opacity="0.18" stroke="#2d6fbc"/>
+<text x="52.4" y="169.5" class="s">B1 VGA 1-4</text>
+<text x="52.4" y="182.5" class="s">h 28</text>
+<rect x="229.6" y="155.5" width="168.8" height="181.2" fill="#2d6fbc" fill-opacity="0.18" stroke="#2d6fbc"/>
+<text x="233.6" y="169.5" class="s">B2 VGA 5-8</text>
+<text x="233.6" y="182.5" class="s">h 28</text>
+<rect x="410.9" y="155.5" width="168.8" height="181.2" fill="#2d6fbc" fill-opacity="0.18" stroke="#2d6fbc"/>
+<text x="414.9" y="169.5" class="s">B3 VGA 9-12</text>
+<text x="414.9" y="182.5" class="s">h 28</text>
+<rect x="48.4" y="349.3" width="168.8" height="181.2" fill="#2d6fbc" fill-opacity="0.18" stroke="#2d6fbc"/>
+<text x="52.4" y="363.3" class="s">B4 VGA 13-16</text>
+<text x="52.4" y="376.3" class="s">h 28</text>
+<rect x="229.6" y="349.3" width="168.8" height="181.2" fill="#2d6fbc" fill-opacity="0.18" stroke="#2d6fbc"/>
+<text x="233.6" y="363.3" class="s">M1 final 4:1</text>
+<text x="233.6" y="376.3" class="s">h 28</text>
+<rect x="48.4" y="548.0" width="212.5" height="200.0" fill="#17836c" fill-opacity="0.18" stroke="#17836c"/>
+<text x="52.4" y="562.0" class="s">USB 1-of-16 selector</text>
+<text x="52.4" y="575.0" class="s">h 25</text>
+<rect x="283.8" y="718.0" width="106.2" height="70.0" fill="#9462b4" fill-opacity="0.18" stroke="#9462b4"/>
+<text x="287.8" y="732.0" class="s">Pi 4B</text>
+<text x="287.8" y="745.0" class="s">h 25</text>
+<rect x="283.8" y="669.3" width="81.2" height="37.5" fill="#9462b4" fill-opacity="0.18" stroke="#9462b4"/>
+<text x="287.8" y="683.3" class="s">TC358743 HDMI-CSI</text>
+<text x="287.8" y="696.3" class="s">h 15</text>
+<rect x="283.8" y="613.0" width="93.8" height="43.8" fill="#9462b4" fill-opacity="0.18" stroke="#9462b4"/>
+<text x="287.8" y="627.0" class="s">VGA-HDMI converter</text>
+<text x="287.8" y="640.0" class="s">h 15</text>
+<rect x="415.0" y="663.0" width="150.0" height="125.0" fill="#bf7425" fill-opacity="0.18" stroke="#bf7425"/>
+<text x="419.0" y="677.0" class="s">BMC board</text>
+<text x="419.0" y="690.0" class="s">h 28</text>
+<rect x="427.5" y="438.0" width="125.0" height="75.0" fill="#c0392b" fill-opacity="0.18" stroke="#c0392b"/>
+<text x="431.5" y="452.0" class="s">802.3bt splitter 12 V</text>
+<text x="431.5" y="465.0" class="s">h 32</text>
+<rect x="195.6" y="805.5" width="38.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="377.5" y="794.3" width="75.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="465.0" y="794.3" width="75.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="556.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="526.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="496.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="466.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="436.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="406.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="376.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="346.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="238.0" y="90.0" width="75.0" height="50.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="205.5" y="90.0" width="15.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="171.2" y="90.0" width="21.2" height="60.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<text x="314" y="844" class="m" text-anchor="middle">FRONT</text>
+<text x="314" y="82" class="m" text-anchor="middle">REAR</text>
+<rect x="612.025" y="90" width="14" height="14" fill="#2d6fbc" fill-opacity="0.35" stroke="#2d6fbc"/>
+<text x="632.025" y="102" class="s">vga</text>
+<rect x="612.025" y="112" width="14" height="14" fill="#17836c" fill-opacity="0.35" stroke="#17836c"/>
+<text x="632.025" y="124" class="s">usb</text>
+<rect x="612.025" y="134" width="14" height="14" fill="#9462b4" fill-opacity="0.35" stroke="#9462b4"/>
+<text x="632.025" y="146" class="s">compute</text>
+<rect x="612.025" y="156" width="14" height="14" fill="#bf7425" fill-opacity="0.35" stroke="#bf7425"/>
+<text x="632.025" y="168" class="s">bmc</text>
+<rect x="612.025" y="178" width="14" height="14" fill="#c0392b" fill-opacity="0.35" stroke="#c0392b"/>
+<text x="632.025" y="190" class="s">power</text>
+<rect x="612.025" y="200" width="14" height="14" fill="#3b6e8f" fill-opacity="0.35" stroke="#3b6e8f"/>
+<text x="632.025" y="212" class="s">switch</text>
+<rect x="612.025" y="222" width="14" height="14" fill="#9aa5b1" fill-opacity="0.35" stroke="#9aa5b1"/>
+<text x="632.025" y="234" class="s">spare</text>
+<rect x="612.025" y="244" width="14" height="14" fill="#b7c0c8" fill-opacity="0.35" stroke="#b7c0c8"/>
+<text x="632.025" y="256" class="s">sheet</text>
+<rect x="612.025" y="266" width="14" height="14" fill="#566c82" fill-opacity="0.35" stroke="#566c82"/>
+<text x="632.025" y="278" class="s">panel</text>
+<text x="40" y="871" class="s">inner 438.4 x 588.4 mm, clear height 86.5 mm</text>
+</svg>

@@ -18,6 +18,7 @@ This is an electrical/interconnect prototype using checked PCB geometry, **not a
 
 The panel sockets are **Amphenol L77HDE15S**, Mouser **523-L77HDE15S**, mounted mechanically to the panel and wired to solder lands. No extra sockets are required on the four internal links. A passive connector daughterboard is optional future work; it is not part of the checked design. The selected parts are solder-cup connectors, so do not insert them into an unverified PCB footprint.
 
+- [KVM16 BMC appliance](../kvm16-bmc/README.md): controller (Pi 4B + BMC board), aux/PoE power and the 1U / 2U (built-in BMC switch) chassis for this VGA tree and the USB selector.
 - [USB integration requirements](docs/USB-INTEGRATION.md) and [provisional USB allowances](usb-provisional-allowances.csv): sixteen fixed USB-A leads, a rear cable entry and a separate USB selector still to be designed. These allowances are not an order-ready BOM.
 - [VGA system BOM](system-bom.csv): 5 PCBs, 125 fitted SMD components, 245 rivets and **17 external sockets**, plus harness/hardware allowances. Do not multiply the module BOM's five-socket allowance by five.
 - [Point-to-point harness wiring](harness-wiring.csv): all 16 inputs, four internal links and the output.
