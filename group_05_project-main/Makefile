@@ -188,6 +188,13 @@ test-pico-hid:
 test-jtag-probe:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_jtag_probe
 
+# Repository checks: they read files outside this directory, so a release
+# copy, which has only this directory, skips them.
+.PHONY: test-repo
+test: test-repo
+test-repo:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene
+
 NODE ?= node
 test-frontend:
 	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/fan_control_ui.test.cjs tests/inventory_ui.test.cjs tests/console_ui.test.cjs tests/hub_ui.test.cjs tests/servers_ui.test.cjs tests/rack_ui.test.cjs
