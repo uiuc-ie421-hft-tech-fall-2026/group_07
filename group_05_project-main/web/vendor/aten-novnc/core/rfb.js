@@ -2360,6 +2360,12 @@ export default class RFB extends EventTargetMixin {
             this._resize(width || 1024, height || 768);
             // Don't send pixelFormat - ATEN ignores it and lies about depth
             this._sendEncodings();
+            // The native ATEN viewer starts video with updateInfo (0x37) and
+            // runImage (0x07 0x07 0x80) once before requesting the first frame.
+            // A plain RFB update request alone can leave the BMC session open
+            // without starting its video producer.
+            this._sock.sQpushBytes(new Uint8Array([0x37, 0x07, 0x07, 0x80]));
+            this._sock.flush();
             RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
         } else {
             this._resize(width, height);
