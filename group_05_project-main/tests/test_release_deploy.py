@@ -142,6 +142,20 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page")), "bbb")
         self.assertEqual(self.restarted(), ["kvm-web"])
 
+    def test_usb_gadget_change_restarts_web_after_usb(self):
+        # usb_gadget.sh rebuilds the keyboard and mouse that kvm-web opened when it started.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        src = self.make_tree(self.tmp / "in-b")
+        (src / "scripts" / "usb_gadget.sh").write_text("usb v2")
+        self.run_script(str(src), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-usb", "kvm-web"])
+        # A stopped kvm-web stays stopped.
+        self.env["ACTIVE"] = "kvm-hub kvm-usb"
+        src = self.make_tree(self.tmp / "in-c")
+        (src / "scripts" / "usb_gadget.sh").write_text("usb v3")
+        self.run_script(str(src), "ccc")
+        self.assertEqual(self.restarted(), ["kvm-usb"])
+
     def test_stream_restarts_when_mediamtx_its_config_or_the_edid_changes(self):
         self.env["ACTIVE"] += " kvm-stream"
         self.run_script(self.stream_tree("a"), "a")

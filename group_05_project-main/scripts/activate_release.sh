@@ -21,10 +21,11 @@ MAKE=${MAKE:-make}
 KEEP=${KEEP_RELEASES:-5}
 CADDY_REFRESH=${CADDY_REFRESH:-1}
 
-# Services that run from /opt/pikvm, and the paths whose change needs each one restarted: everything
-# it reads when it starts. A running service keeps the old release as its working directory, so web/
-# changes need kvm-web restarted too, and start_stream.sh loads MediaMTX, its config and the EDID once.
-SERVICES=(kvm-web kvm-stream kvm-usb kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http)
+# Services that run from /opt/pikvm, in the order they restart, and the paths whose change needs each
+# one restarted: everything it reads when it starts. A running service keeps the old release as its
+# working directory, so web/ changes need kvm-web restarted too, and start_stream.sh loads MediaMTX,
+# its config and the EDID once. kvm-usb comes before kvm-web, which restarts after it (restart_changed).
+SERVICES=(kvm-usb kvm-web kvm-stream kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http)
 declare -A WATCH=(
     [kvm-web]="build/kvm-web web config/hid_mappings.csv"
     [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh bin/mediamtx config/mediamtx.yml config/edid.txt"
@@ -48,12 +49,16 @@ switch_to() {
 }
 
 # Restart running services whose files differ between two trees (all of them if either is unknown).
+# kvm-usb's restart rebuilds the USB gadget, but kvm-web keeps writing keyboard and mouse reports to
+# the HID devices it opened when it started, so a running kvm-web restarts after kvm-usb as well.
 restart_changed() {
-    local old=$1 new=$2 svc path changed
+    local old=$1 new=$2 svc path changed restarted=()
     for svc in "${SERVICES[@]}"; do
         "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null || continue
         changed=0
         if [[ -z "$old" || ! -d "$old" ]]; then
+            changed=1
+        elif [[ $svc == kvm-web && " ${restarted[*]} " == *" kvm-usb "* ]]; then
             changed=1
         else
             for path in ${WATCH[$svc]}; do
@@ -66,6 +71,7 @@ restart_changed() {
         if [[ $changed == 1 ]]; then
             echo "Restarting $svc"
             "$SYSTEMCTL" restart "$svc" || echo "Warning: $svc did not restart; see journalctl -u $svc" >&2
+            restarted+=("$svc")
         fi
     done
 }
