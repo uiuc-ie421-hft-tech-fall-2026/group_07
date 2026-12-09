@@ -107,17 +107,29 @@ env PATH="$LAB/bin:$PATH" "${netboot_env[@]}" PORT=8000 LOG_LEVEL=info LISTEN_AD
     KVM_MEMORY_FINDINGS_PATH="$LAB/state/diagnostics/memory.jsonl" \
     KVM_INVENTORY_PATH="$LAB/state/inventory/snapshots.jsonl" \
     "$LAB/build/kvm-web" &
+web_pid=$!
 
 cd "$SRC"
 env KVM_WEB_URL=http://127.0.0.1:8000 KVM_BMC_TARGETS="$LAB/etc/bmc-targets.ini" \
     KVM_HUB_TOKENS="$LAB/etc/hub-tokens" KVM_AGENT_CONF="$LAB/etc/agent.conf" \
     KVM_AGENT_STATE="$LAB/state/agent" KVM_HOST=localhost \
     /opt/hub-venv/bin/python3 services/kvm-hub/hub.py serve --listen 127.0.0.1:8003 &
+hub_pid=$!
 
 caddy run --config "$LAB/etc/Caddyfile" --adapter caddyfile 2>"$LAB/state/caddy.log" &
+caddy_pid=$!
 
 echo "lab: hub is starting. Open http://localhost:${LAB_PORT:-8080} and sign in as admin / $PASSWORD"
 # If any of the three exits, stop the container so the failure is visible in `docker compose ps`.
-wait -n
-echo "lab: a hub process exited; stopping." >&2
+ended= status=0
+wait -n -p ended "$web_pid" "$hub_pid" "$caddy_pid" || status=$?
+case "$ended" in
+    "$web_pid") name=kvm-web ;;
+    "$hub_pid") name=kvm-hub ;;
+    "$caddy_pid") name=Caddy ;;
+    *) name="a hub process" ;;
+esac
+echo "lab: $name exited with status $status; stopping." >&2
+# kvm-web and kvm-hub log to the container; Caddy logs to a file.
+if [ "$ended" = "$caddy_pid" ]; then tail -n 20 "$LAB/state/caddy.log" >&2 || true; fi
 exit 1
