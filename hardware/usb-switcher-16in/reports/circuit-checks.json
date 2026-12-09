@@ -1,0 +1,38 @@
+{
+  "result": "PASS",
+  "selection_signal_cases": 128,
+  "host_vbus_domains_checked": 16,
+  "scope": "Ideal circuit connectivity and logic; not analog signal-integrity, physical layout or fabricated hardware",
+  "powered_off_safety": "Depends on specified device Ioff and MOSFET gate isolation; not a transistor-level simulation",
+  "design_sha256": "13d48a9a5b9372743db3ca162b3218f51d5b6a2dc94be88491b8680dfa64c22d",
+  "fault_injection": [
+    {
+      "fault": "swapped_data",
+      "detected": true
+    },
+    {
+      "fault": "wrong_select",
+      "detected": true
+    },
+    {
+      "fault": "host_backfeed",
+      "detected": true
+    },
+    {
+      "fault": "gate_power_tie",
+      "detected": true
+    },
+    {
+      "fault": "enable_short",
+      "detected": true
+    },
+    {
+      "fault": "sense_wrong_host",
+      "detected": true
+    },
+    {
+      "fault": "pi_rail_tie",
+      "detected": true
+    }
+  ]
+}

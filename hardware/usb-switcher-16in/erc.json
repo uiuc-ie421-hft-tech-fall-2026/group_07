@@ -1,0 +1,44 @@
+{
+    "$schema": "https://schemas.kicad.org/erc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-11-05T14:00:52-0600",
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "9.0.8",
+    "sheets": [
+        {
+            "path": "/",
+            "uuid_path": "/3afdc162-26fe-57c3-b92c-027e08b01b4c",
+            "violations": []
+        },
+        {
+            "path": "/Host 01-04 harnesses and VBUS sensing/",
+            "uuid_path": "/3afdc162-26fe-57c3-b92c-027e08b01b4c/e5a026df-93d1-5cb9-a8d7-fccbc02caf90",
+            "violations": []
+        },
+        {
+            "path": "/Host 05-08 harnesses and VBUS sensing/",
+            "uuid_path": "/3afdc162-26fe-57c3-b92c-027e08b01b4c/dcb7b4fb-d49a-5692-955d-b0375e1f0de2",
+            "violations": []
+        },
+        {
+            "path": "/Host 09-12 harnesses and VBUS sensing/",
+            "uuid_path": "/3afdc162-26fe-57c3-b92c-027e08b01b4c/0a73370c-eb1e-532b-83ad-dd7e027d1a93",
+            "violations": []
+        },
+        {
+            "path": "/Host 13-16 harnesses and VBUS sensing/",
+            "uuid_path": "/3afdc162-26fe-57c3-b92c-027e08b01b4c/968452d0-a6a7-5994-924f-78b7a06c5c95",
+            "violations": []
+        },
+        {
+            "path": "/VBUS selection, control logic and power/",
+            "uuid_path": "/3afdc162-26fe-57c3-b92c-027e08b01b4c/84fb6429-731b-5761-8dca-7f9daeb383f7",
+            "violations": []
+        }
+    ],
+    "source": "usb16.kicad_sch"
+}
