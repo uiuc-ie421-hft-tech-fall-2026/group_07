@@ -11,6 +11,7 @@ The saved board passes native KiCad ERC, DRC and schematic parity: zero errors a
 | `vga4.kicad_pro`, `vga4.kicad_sch`, `vga4.kicad_pcb` | Editable project, schematic and draft layout |
 | [preview/vga4-schematic.pdf](preview/vga4-schematic.pdf) | Readable circuit drawing |
 | [bom.csv](bom.csv) | Circuit/assembly BOM; harness entries are assemblies, wire-pad entries are PCB features |
+| [purchasing/README.md](purchasing/README.md) | Purchasing workbook and CSV, supplier links, price snapshots, spares and unresolved sourcing items |
 | [preview/assembly.svg](preview/assembly.svg), [harness-land-map.csv](harness-land-map.csv) | Numbered parts, RV1–RV48, and exact harness-land coordinates |
 | [rivet-schedule.csv](rivet-schedule.csv) | Drill, land, net and coordinates for each of the 48 rivets |
 | [preview/copper-review.svg](preview/copper-review.svg) | Both trace layers; ground pours hidden to make routing visible |
