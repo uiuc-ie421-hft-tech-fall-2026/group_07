@@ -317,10 +317,13 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     pthread_mutex_lock(&g_nbd_mutex);
     const bool mounted = g_nbd_is_mounted;
     pthread_mutex_unlock(&g_nbd_mutex);
+    // pending: a client is connected but has not listed its drives yet.
+    const bool pending = g_client_ws && g_drive_cache.empty();
     mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                  "{\"available\": %s, \"connected\": %s, \"mounted\": %s, \"drives\": %s}",
+                  "{\"available\": %s, \"connected\": %s, \"mounted\": %s, \"pending\": %s, \"drives\": %s}",
                   nbd_device_available() ? "true" : "false",
                   g_client_ws ? "true" : "false", mounted ? "true" : "false",
+                  pending ? "true" : "false",
                   g_client_ws && !g_drive_cache.empty() ? g_drive_cache.c_str() : "[]");
     return true;
   }

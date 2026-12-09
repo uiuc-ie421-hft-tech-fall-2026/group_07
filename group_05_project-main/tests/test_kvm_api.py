@@ -222,7 +222,7 @@ class KvmApiTest(unittest.TestCase):
 
     def test_network_drive_disconnected_responses(self):
         self.assertEqual(self.json_request("/api/drives"),
-                         (200, {"available": False, "connected": False, "mounted": False, "drives": []}))
+                         (200, {"available": False, "connected": False, "mounted": False, "pending": False, "drives": []}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
                          (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
@@ -241,7 +241,7 @@ class KvmApiTest(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertEqual((status, state),
-                         (200, {"available": False, "connected": True, "mounted": False, "drives": drives}))
+                         (200, {"available": False, "connected": True, "mounted": False, "pending": False, "drives": drives}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
                          (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.request("/api/unmount", "POST")[0], 200)
@@ -309,10 +309,11 @@ class KvmApiTest(unittest.TestCase):
         self.addCleanup(b.close)
         self.assertEqual(b.receive(), {"cmd": "list"})
         _, first = self.json_request("/api/drives")
-        self.assertEqual((first["connected"], first["drives"]), (True, []))
+        self.assertEqual((first["connected"], first["pending"], first["drives"]), (True, True, []))
 
         b.send({"type": "drives", "data": b_drives})
-        self.assertEqual(self.drives_until(lambda s: s["drives"] == b_drives)["drives"], b_drives)
+        state = self.drives_until(lambda s: s["drives"] == b_drives)
+        self.assertEqual((state["pending"], state["drives"]), (False, b_drives))
 
         # A late list from A, then A leaving, must not touch B's state.
         a.send({"type": "drives", "data": a_drives})
@@ -327,6 +328,17 @@ class KvmApiTest(unittest.TestCase):
         state = self.drives_until(lambda s: not s["connected"])
         self.assertEqual((state["connected"], state["drives"]), (False, []))
 
+    def test_an_empty_drive_list_is_an_answer(self):
+        ws = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(ws.close)
+        self.assertEqual(ws.receive(), {"cmd": "list"})
+        _, state = self.json_request("/api/drives")
+        self.assertEqual((state["connected"], state["pending"], state["drives"]), (True, True, []))
+        # A client with no drives to offer has answered: it is not pending.
+        ws.send({"type": "drives", "data": []})
+        state = self.drives_until(lambda s: not s["pending"])
+        self.assertEqual((state["connected"], state["pending"], state["drives"]), (True, False, []))
+
     def test_hid_control_socket_does_not_claim_drive_client(self):
         ws = WebSocket(self.server.port, "/control")
         self.addCleanup(ws.close)
@@ -335,7 +347,7 @@ class KvmApiTest(unittest.TestCase):
                         {"type": "unknown"}, {}):
             ws.send(message)
         self.assertEqual(self.json_request("/api/drives"),
-                         (200, {"available": False, "connected": False, "mounted": False, "drives": []}))
+                         (200, {"available": False, "connected": False, "mounted": False, "pending": False, "drives": []}))
         # Without an emulator link or gadget endpoints, input is reported as not ready.
         status, observation = self.json_request("/api/agent/observation")
         self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
