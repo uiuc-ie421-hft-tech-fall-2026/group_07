@@ -11,7 +11,8 @@ PASSWORD="${LAB_PASSWORD:-lab-password-123}"
 BMC_USER="${BMC_USER:-lab}"
 BMC_PASSWORD="${BMC_PASSWORD:-lab-bmc-password}"
 
-mkdir -p "$LAB"/{build,bin,etc,state/agent,state/sessions,state/audit,run/config,run/uploads,run/netboot/images}
+mkdir -p "$LAB"/{build,bin,etc,state/agent,state/sessions,state/audit,state/diagnostics,state/inventory} \
+    "$LAB"/{run/config,run/uploads,run/netboot/images}
 
 echo "lab: building kvm-web..."
 # From scratch every time, as install.sh does: `restart hub` keeps /lab/build, and the
@@ -97,6 +98,8 @@ env PATH="$LAB/bin:$PATH" PORT=8000 LOG_LEVEL=info LISTEN_ADDR=127.0.0.1 \
     KVM_AUTH_CONF="$LAB/etc/auth.conf" KVM_SESSION_DIR="$LAB/state/sessions" \
     KVM_AUDIT_PATH="$LAB/state/audit/actions.jsonl" KVM_AUTH_DISABLED=0 KVM_COOKIE_SECURE=0 \
     KVM_BMC_VERIFIED=0 NETBOOT_IMAGE_ROOT="$LAB/run/netboot/images" \
+    KVM_MEMORY_FINDINGS_PATH="$LAB/state/diagnostics/memory.jsonl" \
+    KVM_INVENTORY_PATH="$LAB/state/inventory/snapshots.jsonl" \
     "$LAB/build/kvm-web" &
 
 cd "$SRC"
