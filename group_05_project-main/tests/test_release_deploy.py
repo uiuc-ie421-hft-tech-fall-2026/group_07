@@ -18,11 +18,22 @@ release=$(readlink -f "$PIKVM_LINK")
 if [[ "$1" == is-active ]]; then
     # DOWN="SERVICE RELEASE": that service is down at once after a restart into RELEASE.
     [[ "$DOWN" == "${@: -1} ${release##*/}" ]] && exit 3
+    # CLEAN_EXIT="SERVICE RELEASE": restarted into RELEASE, it exits 0 at once.
+    [[ "$CLEAN_EXIT" == "${@: -1} ${release##*/}" ]] && exit 3
     # DIES="SERVICE RELEASE": restarted into RELEASE, it runs for half a second, then dies.
     died="$SYSTEMCTL_LOG.dies-${@: -1}"
     [[ -f "$died" ]] && (( $(date +%s%N) - $(cat "$died") > 500000000 )) && exit 3
     for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
     exit 3
+fi
+if [[ "$1" == show && "$2" == -p ]]; then
+    # Asked only of a service that is not active: stopped after a clean exit, or failed.
+    if [[ "$CLEAN_EXIT" == "${@: -1} ${release##*/}" ]]; then
+        case "$3" in ActiveState) echo inactive ;; Result) echo success ;; esac
+    else
+        case "$3" in ActiveState) echo failed ;; Result) echo exit-code ;; esac
+    fi
+    exit 0
 fi
 if [[ "$1" == restart ]]; then
     rm -f "$SYSTEMCTL_LOG.dies-$2"
@@ -75,6 +86,7 @@ class ActivateReleaseTest(unittest.TestCase):
             KEEP_RELEASES="2",
             FAIL_RESTART="",
             DOWN="",
+            CLEAN_EXIT="",
             DIES="",
             NO_ANSWER="",
             CURL=str(fake_curl),
@@ -274,6 +286,30 @@ class ActivateReleaseTest(unittest.TestCase):
         result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+
+    def test_hub_net_may_exit_cleanly_after_its_restart(self):
+        # In single-port mode hub_network.py apply has nothing to run, and exits 0 at once.
+        self.env["ACTIVE"] += " kvm-hub-net"
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        for name, effect in (("bbb", "CLEAN_EXIT"), ("ccc", "DOWN")):
+            src = self.make_tree(self.tmp / f"in-{name}")
+            (src / "services" / "kvm-mcp" / "hub_network.py").write_text(name)
+            self.env.update(CLEAN_EXIT="", DOWN="")
+            self.env[effect] = f"kvm-hub-net {name}"
+            result = self.run_script(str(src), name, check=False)
+            self.assertIn(("kvm-hub-net", name), self.restarts())
+            if effect == "CLEAN_EXIT":
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("kvm-hub-net exited cleanly", result.stdout)
+            else:
+                self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
+        # Any other service that stops after its restart has failed to start, even with exit 0.
+        self.env.update(CLEAN_EXIT="kvm-hub ddd", DOWN="")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-ddd", hub="v4")), "ddd", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not running after its restart: kvm-hub", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
 
     def test_services_not_restarted_are_not_checked(self):
         # Only what this activation restarted (and kvm-web's answer) decides; kvm-usb did not change.

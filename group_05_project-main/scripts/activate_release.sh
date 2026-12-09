@@ -44,6 +44,9 @@ declare -A WATCH=(
     [kvm-boot-http]="scripts/boot_asset_server.py"
 )
 UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net)
+# Services that exit 0 at once, which is not a failed start, when their config in /etc leaves them
+# nothing to run: kvm-hub-net in single-port mode (hub_network.py apply).
+MAY_EXIT=(kvm-hub-net)
 UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
 WAS_ACTIVE=()      # filled by note_active before the switch
 WEB_ANSWERED=0     # set by note_active: kvm-web answered on loopback before the switch
@@ -133,7 +136,12 @@ verify_running() {
     if (( ${#RESTARTED[@]} )); then
         sleep "$READY_SETTLE"
         for svc in "${RESTARTED[@]}"; do
-            "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null || down+=("$svc")
+            if "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null; then continue; fi
+            if exited_cleanly "$svc"; then
+                echo "Note: $svc exited cleanly after its restart; its config leaves it nothing to run"
+                continue
+            fi
+            down+=("$svc")
         done
         if (( ${#down[@]} )); then
             echo "activate_release: not running after its restart: ${down[*]} (see journalctl -u ${down[0]})" >&2
@@ -154,6 +162,14 @@ verify_running() {
         fi
         sleep 1
     done
+}
+
+# Whether a service in MAY_EXIT has stopped after exiting 0. Any other service that stops after its
+# restart has failed, however it exited.
+exited_cleanly() {
+    [[ " ${MAY_EXIT[*]} " == *" $1 "* ]] &&
+        [[ $("$SYSTEMCTL" show -p ActiveState --value "$1" 2>/dev/null) == inactive ]] &&
+        [[ $("$SYSTEMCTL" show -p Result --value "$1" 2>/dev/null) == success ]]
 }
 
 install_units() {
