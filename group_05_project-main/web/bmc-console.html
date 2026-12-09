@@ -14,18 +14,21 @@
   <div id="state" role="status">Connecting to BMC video…</div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-single-viewer";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-viewer-lease";
     const status = document.getElementById("state");
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     let retryTimer;
     let retryMs = 2000;
     let viewer = null;
+    let firstAttempt = true;
     let authFailed = false;
     function connect() {
       if (document.hidden || authFailed || viewer) return;
       retryTimer = null;
       status.textContent = "Connecting to BMC video…";
-      const current = new RFB(document.getElementById("screen"), `${protocol}//${location.host}/bmc-vnc`, {
+      const url = `${protocol}//${location.host}/bmc-vnc${firstAttempt ? "?takeover=1" : ""}`;
+      firstAttempt = false;
+      const current = new RFB(document.getElementById("screen"), url, {
         credentials: { username: "placeholder", password: "placeholder" },
         wsProtocols: ["binary"]
       });
@@ -42,8 +45,8 @@
       current.addEventListener("disconnect", (event) => {
         if (viewer !== current) return;
         viewer = null;
-        if (event.detail.code === 4009) {
-          status.textContent = "BMC video opened elsewhere · reload to take over";
+        if (event.detail.code === 4009 || event.detail.code === 4010) {
+          status.textContent = "BMC video in use elsewhere · reload to take over";
           return;
         }
         if (authFailed || document.hidden) return;

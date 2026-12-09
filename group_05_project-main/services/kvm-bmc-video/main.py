@@ -193,11 +193,12 @@ async def main():
     active = None
 
     async def process_request(connection, request):
-        if request.path == "/bmc-video-ready":
+        path = urllib.parse.urlsplit(request.path).path
+        if path == "/bmc-video-ready":
             if not await check_ready(target):
                 return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "BMC iKVM unavailable")
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
-        if request.path != "/bmc-vnc":
+        if path != "/bmc-vnc":
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
         origin = request.headers.get("Origin", "")
         if urllib.parse.urlparse(origin).netloc != request.headers.get("Host", ""):
@@ -209,6 +210,11 @@ async def main():
         current = asyncio.current_task()
         async with admission:
             if active is not None:
+                takeover = urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(websocket.request.path).query).get("takeover") == ["1"]
+                if not takeover:
+                    await websocket.close(code=4010, reason="Viewer already open")
+                    return
                 old_task, old_websocket = active
                 await old_websocket.close(code=4009, reason="Another viewer connected")
                 old_task.cancel()
