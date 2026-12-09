@@ -14,7 +14,7 @@
   <div id="state" role="status">Connecting to BMC video…</div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-viewer-lease";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-size-sync";
     const status = document.getElementById("state");
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     let retryTimer;
@@ -38,9 +38,10 @@
       current.addEventListener("connect", () => {
         status.textContent = "BMC session connected · waiting for video frame…";
       });
-      current.addEventListener("videoframe", () => {
+      current.addEventListener("videoframe", (event) => {
         retryMs = 2000;
-        status.textContent = "BMC video active";
+        status.textContent = event.detail.full ? "BMC video active" :
+          "BMC video updating · waiting for full frame…";
       });
       current.addEventListener("disconnect", (event) => {
         if (viewer !== current) return;

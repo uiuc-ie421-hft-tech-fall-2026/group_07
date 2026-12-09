@@ -963,11 +963,22 @@ export default class RFB extends EventTargetMixin {
             case 'connected':
                 if (this._rfbAtenIKVM) {
                     this._atenLastFrameAt = Date.now();
+                    this._atenHasFullFrame = false;
+                    this._atenLastFullRequestAt = Date.now();
+                    // The BMC may answer the first request with only changed
+                    // tiles. Ask once more after its real video size is known.
+                    this._atenNeedFullRefresh = true;
                     this._atenRefreshTimer = setInterval(() => {
                         if (this._rfbConnectionState !== 'connected') { return; }
                         const idle = Date.now() - this._atenLastFrameAt;
                         if (idle > 30000) {
                             this._fail('ATEN video stopped updating');
+                        } else if (!this._atenHasFullFrame &&
+                                   Date.now() - this._atenLastFullRequestAt > 15000 &&
+                                   this._FBU.rects === 0 && !this._flushing) {
+                            RFB.messages.fbUpdateRequest(this._sock, false, 0, 0,
+                                                         this._fbWidth, this._fbHeight);
+                            this._atenLastFullRequestAt = Date.now();
                         } else if (idle > 6000 && this._FBU.rects === 0 &&
                                    !this._flushing) {
                             RFB.messages.fbUpdateRequest(this._sock, false, 0, 0,
@@ -2792,7 +2803,10 @@ export default class RFB extends EventTargetMixin {
             case 0:  // FramebufferUpdate
                 ret = this._framebufferUpdate();
                 if (ret && !this._enabledContinuousUpdates) {
-                    RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
+                    const full = this._rfbAtenIKVM && this._atenNeedFullRefresh;
+                    this._atenNeedFullRefresh = false;
+                    if (full) this._atenLastFullRequestAt = Date.now();
+                    RFB.messages.fbUpdateRequest(this._sock, !full, 0, 0,
                                                  this._fbWidth, this._fbHeight);
                 }
                 return ret;
@@ -2875,6 +2889,18 @@ export default class RFB extends EventTargetMixin {
                 // ATEN iKVM uses encoding 0x00 when it means HERMON (0x59)
                 if (this._rfbAtenIKVM && this._FBU.encoding === 0x00) {
                     this._FBU.encoding = encodings.encodingAtenHermon;
+                }
+                // ATEN's ServerInit size can differ from the real video size.
+                // Keep request dimensions in sync with the decoder's canvas.
+                if (this._rfbAtenIKVM &&
+                    (this._FBU.encoding === encodings.encodingAtenHermon ||
+                     this._FBU.encoding === encodings.encodingAtenAST2100) &&
+                    this._FBU.width > 0 && this._FBU.height > 0 &&
+                    this._FBU.width <= 8192 && this._FBU.height <= 8192 &&
+                    (this._FBU.width !== this._fbWidth ||
+                     this._FBU.height !== this._fbHeight)) {
+                    this._resize(this._FBU.width, this._FBU.height);
+                    this._atenNeedFullRefresh = true;
                 }
             }
 
@@ -3217,7 +3243,11 @@ export default class RFB extends EventTargetMixin {
             if (complete && this._rfbAtenIKVM && decoder.painted) {
                 decoder.painted = false;
                 this._atenLastFrameAt = Date.now();
-                this.dispatchEvent(new CustomEvent('videoframe'));
+                const full = Boolean(decoder.fullFrame);
+                if (full) this._atenHasFullFrame = true;
+                decoder.fullFrame = false;
+                this.dispatchEvent(new CustomEvent('videoframe',
+                                                  { detail: { full: this._atenHasFullFrame } }));
             }
             return complete;
         } catch (err) {

@@ -14,12 +14,14 @@ export default class AtenHermonDecoder {
         this._atenType = -1;
         this._subrectBuf = null;
         this.painted = false;
+        this.fullFrame = false;
     }
 
     decodeRect(x, y, width, height, sock, display, depth) {
         // Phase 1: Read the ATEN header (mysteryFlag + data length)
         if (this._atenLen === -1) {
             this.painted = false;
+            this.fullFrame = false;
             if (sock.rQwait("ATEN_HERMON header", 8)) { return false; }
             sock.rQshift32(); // mysteryFlag
             this._atenLen = sock.rQshift32();
@@ -106,6 +108,7 @@ export default class AtenHermonDecoder {
             }
         }
 
+        this.fullFrame = this._atenType === 1;
         this._atenLen = -1;
         this._atenType = -1;
         return true;
