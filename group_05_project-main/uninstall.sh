@@ -35,6 +35,13 @@ sudo systemctl disable kvm-monitor 2>/dev/null || true
 sudo rm -f /etc/systemd/system/kvm-monitor.service
 sudo systemctl daemon-reload
 
-sudo rm -rf /opt/pikvm
+# /opt/pikvm links to the checkout or release the services ran from. Remove the
+# link only; a real directory there may hold the only copy of uploads or edits.
+PIKVM_LINK=${PIKVM_LINK:-/opt/pikvm}
+if [ -L "$PIKVM_LINK" ]; then
+    sudo rm -f -- "$PIKVM_LINK"
+elif [ -e "$PIKVM_LINK" ]; then
+    echo "$PIKVM_LINK is not a symlink, so it was left in place; remove it yourself if nothing in it is needed." >&2
+fi
 
 echo "Pi-KVM uninstalled successfully."

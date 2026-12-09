@@ -148,7 +148,7 @@ test-hub-gateway:
 test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy
 
-# install.sh builds before it stops or replaces anything.
+# install.sh builds before it stops or replaces anything; uninstall.sh only unlinks /opt/pikvm.
 .PHONY: test-install-scripts
 test: test-install-scripts
 test-install-scripts:
