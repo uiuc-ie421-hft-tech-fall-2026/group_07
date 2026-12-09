@@ -287,6 +287,10 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
   }
 
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr)) {
+    mg_ws_upgrade(c, hm, nullptr);
+    // A request without a WebSocket handshake has just been refused with
+    // 426 and will close: it must not displace the connected disk client.
+    if (!c->is_websocket) return true;
     g_client_ip.clear();
     const struct mg_str *client_ip = mg_http_get_header(hm, "X-KVM-Client-IP");
     if (client_ip && client_ip->len < INET_ADDRSTRLEN) {
@@ -299,7 +303,6 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
       g_client_ip = peer;
     }
-    mg_ws_upgrade(c, hm, nullptr);
     g_client_ws = c;
     const char *msg = "{\"cmd\": \"list\"}";
     mg_ws_send(c, msg, strlen(msg), WEBSOCKET_OP_TEXT);

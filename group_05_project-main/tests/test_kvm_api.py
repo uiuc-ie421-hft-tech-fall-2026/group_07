@@ -263,6 +263,36 @@ class KvmApiTest(unittest.TestCase):
         _, state = self.json_request("/api/drives")
         self.assertEqual((state["connected"], state["drives"]), (True, []))
 
+    def drives_until(self, predicate, timeout=5):
+        deadline = time.monotonic() + timeout
+        while True:
+            status, state = self.json_request("/api/drives")
+            self.assertEqual(status, 200)
+            if predicate(state) or time.monotonic() > deadline:
+                return state
+            time.sleep(0.01)
+
+    def test_request_without_websocket_handshake_keeps_the_disk_client(self):
+        drives = [{"path": "/dev/sdb", "label": "Client A disk"}]
+        a = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(a.close)
+        self.assertEqual(a.receive(), {"cmd": "list"})
+        a.send({"type": "drives", "data": drives})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == drives)["drives"], drives)
+
+        # A plain GET is refused and closed. It must not take A's place,
+        # neither while it is open nor once it has closed.
+        self.assertEqual(self.request("/ws/client")[0], 426)
+        settle = time.monotonic() + 0.3
+        while time.monotonic() < settle:
+            _, state = self.json_request("/api/drives")
+            self.assertEqual((state["connected"], state["drives"]), (True, drives))
+            time.sleep(0.02)
+        # A is still the client, so its next list is taken.
+        relisted = drives + [{"path": "/dev/sdc", "label": "Client A stick"}]
+        a.send({"type": "drives", "data": relisted})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == relisted)["drives"], relisted)
+
     def test_hid_control_socket_does_not_claim_drive_client(self):
         ws = WebSocket(self.server.port, "/control")
         self.addCleanup(ws.close)
