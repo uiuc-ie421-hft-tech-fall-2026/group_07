@@ -18,6 +18,12 @@ if [[ "$1" == is-active ]]; then
     for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
     exit 3
 fi
+if [[ "$1" == restart ]]; then
+    release=$(readlink -f "$PIKVM_LINK")
+    echo "$2 ${release##*/}" >> "$SYSTEMCTL_LOG.where"
+    # FAIL_RESTART="SERVICE RELEASE": that service does not restart while the link points at RELEASE.
+    [[ "$FAIL_RESTART" == "$2 ${release##*/}" ]] && exit 1
+fi
 exit 0
 """
 
@@ -48,6 +54,7 @@ class ActivateReleaseTest(unittest.TestCase):
             ALLOW_NON_ROOT="1",
             ACTIVE="kvm-web kvm-hub kvm-usb",
             KEEP_RELEASES="2",
+            FAIL_RESTART="",
         )
         # The tree that runs before the first release: an edited checkout with an upload in it.
         self.old = self.tmp / "checkout"
@@ -95,6 +102,7 @@ class ActivateReleaseTest(unittest.TestCase):
 
     def run_script(self, *args, check=True):
         self.log.write_text("")
+        Path(str(self.log) + ".where").write_text("")
         result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True)
         if check:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -102,6 +110,13 @@ class ActivateReleaseTest(unittest.TestCase):
 
     def restarted(self):
         return [line.split()[1] for line in self.log.read_text().splitlines() if line.startswith("restart ")]
+
+    def restarts(self):
+        """(service, release the link pointed at) for each restart."""
+        return [tuple(line.split()) for line in Path(str(self.log) + ".where").read_text().splitlines()]
+
+    def releases(self):
+        return sorted(p.name for p in (self.tmp / "releases").iterdir() if (p / ".release").exists())
 
     def running(self):
         return Path(os.path.realpath(self.tmp / "pikvm"))
@@ -192,6 +207,63 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(self.stream_tree("b", **{"system/kvm-stream.service": "[Service]\nNice=-5\n"}), "bbb")
         self.assertIn("daemon-reload", self.log.read_text())
         self.assertEqual(self.restarted(), [])
+
+    def test_failed_restart_switches_back_and_fails(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        previous = (self.tmp / "releases" / "previous").read_text()
+        self.env["FAIL_RESTART"] = "kvm-web bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page", hub="v2")), "bbb",
+                                 check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Running bbb", result.stdout)
+        self.assertIn("kvm-web did not restart", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual((self.tmp / "releases" / "previous").read_text(), previous)
+        # kvm-web, stopped by the failed restart, starts again from the release that worked. kvm-hub
+        # changed too, but is not restarted into a release that has already failed.
+        self.assertEqual(self.restarts(), [("kvm-web", "bbb"), ("kvm-web", "aaa")])
+
+    def test_failed_usb_restart_switches_back_and_restarts_web_after_usb(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["FAIL_RESTART"] = "kvm-usb bbb"
+        src = self.make_tree(self.tmp / "in-b")
+        (src / "scripts" / "usb_gadget.sh").write_text("usb v2")
+        self.assertNotEqual(self.run_script(str(src), "bbb", check=False).returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        # The failed restart may have taken the gadget apart, so kvm-web follows kvm-usb on the way back.
+        self.assertEqual(self.restarts(), [("kvm-usb", "bbb"), ("kvm-usb", "aaa"), ("kvm-web", "aaa")])
+
+    def test_failed_activation_prunes_nothing(self):
+        for name in ("r1", "r2", "r3"):
+            self.run_script(str(self.make_tree(self.tmp / f"in-{name}", web=name)), name)
+        self.assertEqual(self.releases(), ["r2", "r3"])
+        self.env["FAIL_RESTART"] = "kvm-web r4"
+        self.run_script(str(self.make_tree(self.tmp / "in-r4", web="r4")), "r4", check=False)
+        self.assertEqual(self.running(), self.tmp / "releases" / "r3")
+        self.assertEqual(self.releases(), ["r2", "r3", "r4"])
+        self.assertEqual((self.tmp / "releases" / "previous").read_text().strip(), str(self.tmp / "releases" / "r2"))
+
+    def test_error_after_the_switch_switches_back(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        # Installing units fails once the link has moved: the unit folder is a file.
+        shutil.rmtree(self.tmp / "units")
+        (self.tmp / "units").write_text("")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        # Nothing had been restarted into bbb, so nothing is restarted to come back.
+        self.assertEqual(self.restarted(), [])
+
+    def test_rollback_fails_when_a_service_does_not_restart(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2", web="new page")), "bbb")
+        self.env["FAIL_RESTART"] = "kvm-web aaa"
+        result = self.run_script("--rollback", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kvm-web did not restart", result.stderr)
+        # A rollback has nowhere else to go, so it still restarts the other services into aaa.
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-web", "aaa"), ("kvm-hub", "aaa")])
 
     def test_rollback_returns_to_previous(self):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")

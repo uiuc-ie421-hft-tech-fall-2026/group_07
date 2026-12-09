@@ -24,7 +24,7 @@ CADDY_REFRESH=${CADDY_REFRESH:-1}
 # Services that run from /opt/pikvm, in the order they restart, and the paths whose change needs each
 # one restarted: everything it reads when it starts. A running service keeps the old release as its
 # working directory, so web/ changes need kvm-web restarted too, and start_stream.sh loads MediaMTX,
-# its config and the EDID once. kvm-usb comes before kvm-web, which restarts after it (restart_changed).
+# its config and the EDID once. kvm-usb restarts before kvm-web (see restart_services).
 SERVICES=(kvm-usb kvm-web kvm-stream kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http)
 declare -A WATCH=(
     [kvm-web]="build/kvm-web web config/hid_mappings.csv"
@@ -39,6 +39,8 @@ declare -A WATCH=(
 )
 UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net)
 UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
+WAS_ACTIVE=()      # filled by note_active before the switch
+RESTARTED=()       # filled by restart_services
 
 die() { echo "activate_release: $*" >&2; exit 1; }
 current() { readlink -f "$LINK" 2>/dev/null || true; }
@@ -49,17 +51,52 @@ switch_to() {
     mv -Tf "$tmp" "$LINK"
 }
 
-# Restart running services whose files or unit differ between two trees (all of them if either is
-# unknown). kvm-usb's restart rebuilds the USB gadget, but kvm-web keeps writing keyboard and mouse
-# reports to the HID devices it opened when it started, so a running kvm-web restarts after kvm-usb.
-restart_changed() {
-    local old=$1 new=$2 svc path changed restarted=()
+# Remember which services run before the switch. A failed restart leaves a service stopped, and it
+# must still be restarted when the old release comes back.
+note_active() {
+    local svc
+    WAS_ACTIVE=()
     for svc in "${SERVICES[@]}"; do
-        "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null || continue
+        if "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null; then
+            WAS_ACTIVE+=("$svc")
+        fi
+    done
+}
+
+# Restart these services in this order, and add each one tried to RESTARTED. kvm-usb's restart
+# rebuilds the USB gadget, but kvm-web keeps writing keyboard and mouse reports to the HID devices it
+# opened when it started, so a running kvm-web restarts after kvm-usb even when it is not listed.
+# Stops at the first service that does not restart, since its release has failed, unless the first
+# argument is --keep-going. Fails if any service did not restart.
+restart_services() {
+    local keep_going=0 svc failed=0 order=()
+    if [[ ${1:-} == --keep-going ]]; then keep_going=1; shift; fi
+    for svc in "$@"; do
+        order+=("$svc")
+        if [[ $svc == kvm-usb && " ${WAS_ACTIVE[*]} " == *" kvm-web "* && " $* " != *" kvm-web "* ]]; then
+            order+=(kvm-web)
+        fi
+    done
+    for svc in "${order[@]}"; do
+        echo "Restarting $svc"
+        RESTARTED+=("$svc")
+        if ! "$SYSTEMCTL" restart "$svc"; then
+            echo "activate_release: $svc did not restart; see journalctl -u $svc" >&2
+            failed=1
+            [[ $keep_going == 1 ]] || break
+        fi
+    done
+    return "$failed"
+}
+
+# Restart the services that were running whose files or unit differ between two trees (all of them
+# if either is unknown), in SERVICES order. Further arguments go to restart_services.
+restart_changed() {
+    local old=$1 new=$2 svc path changed list=()
+    shift 2
+    for svc in "${WAS_ACTIVE[@]}"; do
         changed=0
         if [[ -z "$old" || ! -d "$old" || " ${UNITS_CHANGED[*]} " == *" $svc "* ]]; then
-            changed=1
-        elif [[ $svc == kvm-web && " ${restarted[*]} " == *" kvm-usb "* ]]; then
             changed=1
         else
             for path in ${WATCH[$svc]}; do
@@ -69,12 +106,9 @@ restart_changed() {
                 fi
             done
         fi
-        if [[ $changed == 1 ]]; then
-            echo "Restarting $svc"
-            "$SYSTEMCTL" restart "$svc" || echo "Warning: $svc did not restart; see journalctl -u $svc" >&2
-            restarted+=("$svc")
-        fi
+        if [[ $changed == 1 ]]; then list+=("$svc"); fi
     done
+    restart_services "$@" "${list[@]}"
 }
 
 install_units() {
@@ -154,11 +188,14 @@ case "${1:-}" in
         old=$(current)
         echo "Rolling back: $old -> $target"
         make_secrets_dir
+        note_active
         switch_to "$target"
         printf '%s\n' "$old" > "$RELEASES/previous"
         install_units "$target"
-        restart_changed "$old" "$target"
+        restarted=0
+        restart_changed "$old" "$target" --keep-going || restarted=1
         refresh_caddy
+        [[ $restarted == 0 ]] || die "now on $target, but a service did not restart (above)"
         exit 0 ;;
     -h|--help|"") sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
@@ -192,12 +229,39 @@ else
     echo "Release $NAME already built; switching to it"
 fi
 
+# Once the link moves, any failure (a service that does not restart, or an error that stops this
+# script) puts back the release that was running, its units and its services, and prunes nothing.
+switch_back() {
+    local status=$?
+    local back=("${RESTARTED[@]}")
+    trap - EXIT
+    set +e
+    [[ $status != 0 ]] || status=1
+    if [[ -z "$OLD" || ! -d "$OLD" ]]; then
+        echo "activate_release: $NAME did not start, and there is no release to go back to" >&2
+        exit "$status"
+    fi
+    echo "activate_release: $NAME did not start; switching back to $OLD" >&2
+    switch_to "$OLD"
+    if [[ -n "$PREVIOUS" ]]; then printf '%s\n' "$PREVIOUS" > "$RELEASES/previous"; else rm -f "$RELEASES/previous"; fi
+    install_units "$OLD"
+    # Only what was restarted into $NAME needs restarting; everything else never left $OLD.
+    RESTARTED=()
+    restart_services --keep-going "${back[@]}" || echo "activate_release: $OLD did not fully come back either" >&2
+    refresh_caddy
+    exit "$status"
+}
+
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
 make_secrets_dir
+note_active
+PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
+trap switch_back EXIT
 [[ -z "$OLD" ]] || printf '%s\n' "$OLD" > "$RELEASES/previous"
 switch_to "$DEST"
 install_units "$DEST"
-restart_changed "$OLD" "$DEST"
+restart_changed "$OLD" "$DEST" || switch_back
 refresh_caddy
+trap - EXIT
 prune
 echo "Running $NAME. Undo with: sudo $DEST/scripts/activate_release.sh --rollback"
