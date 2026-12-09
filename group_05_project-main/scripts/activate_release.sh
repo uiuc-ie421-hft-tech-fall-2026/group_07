@@ -20,6 +20,12 @@ SYSTEMCTL=${SYSTEMCTL:-systemctl}
 MAKE=${MAKE:-make}
 KEEP=${KEEP_RELEASES:-5}
 CADDY_REFRESH=${CADDY_REFRESH:-1}
+CURL=${CURL:-curl}
+# kvm-web's public login page on loopback (system/kvm-web.service: LISTEN_ADDR, PORT).
+READY_URL=${READY_URL:-http://127.0.0.1:8000/login.html}
+READY_TIMEOUT=${READY_TIMEOUT:-30}
+# Shorter than the units' RestartSec (3 s or more), so a service that died on start is still down.
+READY_SETTLE=${READY_SETTLE:-2}
 
 # Services that run from /opt/pikvm, in the order they restart, and the paths whose change needs each
 # one restarted: everything it reads when it starts. A running service keeps the old release as its
@@ -40,6 +46,7 @@ declare -A WATCH=(
 UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net)
 UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
 WAS_ACTIVE=()      # filled by note_active before the switch
+WEB_ANSWERED=0     # set by note_active: kvm-web answered on loopback before the switch
 RESTARTED=()       # filled by restart_services
 
 die() { echo "activate_release: $*" >&2; exit 1; }
@@ -61,7 +68,12 @@ note_active() {
             WAS_ACTIVE+=("$svc")
         fi
     done
+    WEB_ANSWERED=0
+    if [[ " ${WAS_ACTIVE[*]} " == *" kvm-web "* ]] && web_answers; then WEB_ANSWERED=1; fi
 }
+
+# One request for kvm-web's login page, which needs no session (src/auth.cpp).
+web_answers() { "$CURL" -fsS -o /dev/null --max-time 2 "$READY_URL" 2>/dev/null; }
 
 # Restart these services in this order, and add each one tried to RESTARTED. kvm-usb's restart
 # rebuilds the USB gadget, but kvm-web keeps writing keyboard and mouse reports to the HID devices it
@@ -109,6 +121,39 @@ restart_changed() {
         if [[ $changed == 1 ]]; then list+=("$svc"); fi
     done
     restart_services "$@" "${list[@]}"
+}
+
+# The services just restarted still run, and kvm-web answers on loopback if it was restarted or
+# answered before the switch; one that was already wedged, or listens elsewhere, and was left alone
+# does not hold up every deploy. systemctl restart returns as soon as a Type=simple service is
+# forked, so a service that dies on start looks active at first: check after READY_SETTLE, while it
+# is failed or waiting to restart.
+verify_running() {
+    local svc down=() deadline
+    if (( ${#RESTARTED[@]} )); then
+        sleep "$READY_SETTLE"
+        for svc in "${RESTARTED[@]}"; do
+            "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null || down+=("$svc")
+        done
+        if (( ${#down[@]} )); then
+            echo "activate_release: not running after its restart: ${down[*]} (see journalctl -u ${down[0]})" >&2
+            return 1
+        fi
+    fi
+    if [[ " ${RESTARTED[*]} " != *" kvm-web "* && $WEB_ANSWERED != 1 ]]; then
+        if [[ " ${WAS_ACTIVE[*]} " == *" kvm-web "* ]]; then
+            echo "Note: kvm-web, not restarted, did not answer $READY_URL before the switch either" >&2
+        fi
+        return 0
+    fi
+    deadline=$((SECONDS + READY_TIMEOUT))
+    until web_answers; do
+        if (( SECONDS >= deadline )); then
+            echo "activate_release: kvm-web does not answer $READY_URL" >&2
+            return 1
+        fi
+        sleep 1
+    done
 }
 
 install_units() {
@@ -192,10 +237,11 @@ case "${1:-}" in
         switch_to "$target"
         printf '%s\n' "$old" > "$RELEASES/previous"
         install_units "$target"
-        restarted=0
-        restart_changed "$old" "$target" --keep-going || restarted=1
+        failed=0
+        restart_changed "$old" "$target" --keep-going || failed=1
+        verify_running || failed=1
         refresh_caddy
-        [[ $restarted == 0 ]] || die "now on $target, but a service did not restart (above)"
+        [[ $failed == 0 ]] || die "now on $target, but a service is not running (above)"
         exit 0 ;;
     -h|--help|"") sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
@@ -247,7 +293,8 @@ switch_back() {
     install_units "$OLD"
     # Only what was restarted into $NAME needs restarting; everything else never left $OLD.
     RESTARTED=()
-    restart_services --keep-going "${back[@]}" || echo "activate_release: $OLD did not fully come back either" >&2
+    restart_services --keep-going "${back[@]}" && verify_running ||
+        echo "activate_release: $OLD did not fully come back either" >&2
     refresh_caddy
     exit "$status"
 }
@@ -261,6 +308,7 @@ trap switch_back EXIT
 switch_to "$DEST"
 install_units "$DEST"
 restart_changed "$OLD" "$DEST" || switch_back
+verify_running || switch_back
 refresh_caddy
 trap - EXIT
 prune

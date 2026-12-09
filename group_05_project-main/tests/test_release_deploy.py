@@ -14,16 +14,32 @@ FAKE_SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$SYSTEMCTL_LOG"
 # A unit that loads credentials from a missing folder fails to start (kvm-bmc-video's secrets).
 [[ -d "$CONFIG_DIR/secrets" ]] || echo "$*" >> "$SYSTEMCTL_LOG.no-secrets"
+release=$(readlink -f "$PIKVM_LINK")
 if [[ "$1" == is-active ]]; then
+    # DOWN="SERVICE RELEASE": that service is down at once after a restart into RELEASE.
+    [[ "$DOWN" == "${@: -1} ${release##*/}" ]] && exit 3
+    # DIES="SERVICE RELEASE": restarted into RELEASE, it runs for half a second, then dies.
+    died="$SYSTEMCTL_LOG.dies-${@: -1}"
+    [[ -f "$died" ]] && (( $(date +%s%N) - $(cat "$died") > 500000000 )) && exit 3
     for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
     exit 3
 fi
 if [[ "$1" == restart ]]; then
-    release=$(readlink -f "$PIKVM_LINK")
+    rm -f "$SYSTEMCTL_LOG.dies-$2"
+    [[ "$DIES" == "$2 ${release##*/}" ]] && date +%s%N > "$SYSTEMCTL_LOG.dies-$2"
     echo "$2 ${release##*/}" >> "$SYSTEMCTL_LOG.where"
     # FAIL_RESTART="SERVICE RELEASE": that service does not restart while the link points at RELEASE.
     [[ "$FAIL_RESTART" == "$2 ${release##*/}" ]] && exit 1
 fi
+exit 0
+"""
+
+# kvm-web's answer on loopback: none while the link points at a release NO_ANSWER names, or at the
+# release DOWN names kvm-web in.
+FAKE_CURL = """#!/bin/bash
+release=$(readlink -f "$PIKVM_LINK")
+release=${release##*/}
+[[ "$DOWN" == "kvm-web $release" || " $NO_ANSWER " == *" $release "* ]] && exit 7
 exit 0
 """
 
@@ -36,6 +52,9 @@ class ActivateReleaseTest(unittest.TestCase):
         fake = self.tmp / "systemctl"
         fake.write_text(FAKE_SYSTEMCTL)
         fake.chmod(0o755)
+        fake_curl = self.tmp / "curl"
+        fake_curl.write_text(FAKE_CURL)
+        fake_curl.chmod(0o755)
         fake_make = self.tmp / "make"
         fake_make.write_text("#!/bin/bash\nmkdir -p build && cp src/kvm-web build/kvm-web\n")
         fake_make.chmod(0o755)
@@ -55,6 +74,12 @@ class ActivateReleaseTest(unittest.TestCase):
             ACTIVE="kvm-web kvm-hub kvm-usb",
             KEEP_RELEASES="2",
             FAIL_RESTART="",
+            DOWN="",
+            DIES="",
+            NO_ANSWER="",
+            CURL=str(fake_curl),
+            READY_TIMEOUT="0",
+            READY_SETTLE="0",
         )
         # The tree that runs before the first release: an edited checkout with an upload in it.
         self.old = self.tmp / "checkout"
@@ -232,6 +257,54 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
         # The failed restart may have taken the gadget apart, so kvm-web follows kvm-usb on the way back.
         self.assertEqual(self.restarts(), [("kvm-usb", "bbb"), ("kvm-usb", "aaa"), ("kvm-web", "aaa")])
+
+    def test_service_that_stops_after_its_restart_switches_back(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["DOWN"] = "kvm-hub bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not running after its restart: kvm-hub", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-hub", "bbb"), ("kvm-hub", "aaa")])
+
+    def test_service_that_dies_a_moment_after_its_restart_switches_back(self):
+        # systemctl restart returns once a Type=simple service is forked; it looks active until it dies.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env.update(DIES="kvm-hub bbb", READY_SETTLE="1")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+
+    def test_services_not_restarted_are_not_checked(self):
+        # Only what this activation restarted (and kvm-web's answer) decides; kvm-usb did not change.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["DOWN"] = "kvm-usb bbb"
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
+        self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
+
+    def test_web_that_does_not_answer_switches_back(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["NO_ANSWER"] = "bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kvm-web does not answer", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-web", "bbb"), ("kvm-web", "aaa")])
+
+    def test_web_left_running_is_checked_only_if_it_answered_before_the_switch(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        # It answered on aaa and stops answering once the link is on bbb, though only kvm-hub restarts.
+        self.env["NO_ANSWER"] = "bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kvm-web does not answer", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-hub", "bbb"), ("kvm-hub", "aaa")])
+        # One that did not answer before the switch either, and is not restarted, does not hold it up.
+        self.env["NO_ANSWER"] = "aaa bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b2", hub="v2")), "bbb")
+        self.assertIn("did not answer", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
 
     def test_failed_activation_prunes_nothing(self):
         for name in ("r1", "r2", "r3"):
