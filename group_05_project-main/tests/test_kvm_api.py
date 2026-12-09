@@ -386,6 +386,50 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
 
 
+class GadgetMediaSwitchTest(unittest.TestCase):
+    """An image switch cycles the USB gadget; a failure must not strand keyboard and mouse.
+
+    KVM_TEST_HID_DIR makes the test binary open hidg0/hidg1 there instead of /dev.
+    """
+
+    KEY_A = bytes([0, 0, 4, 0, 0, 0, 0, 0])
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hidg-")
+        self.addCleanup(directory.cleanup)
+        self.hid = Path(directory.name)
+        self.create_hid_nodes()
+        self.server = ServerFixture(extra_env={"KVM_TEST_HID_DIR": str(self.hid)}).start()
+        self.addCleanup(self.server.stop)
+
+    def create_hid_nodes(self):
+        for name in ("hidg0", "hidg1"):
+            (self.hid / name).write_bytes(b"")
+
+    def input_ready(self):
+        _, _, body = self.server.request("/api/agent/observation")
+        return json.loads(body)["input"]["ready"]
+
+    def key_reaches_keyboard(self):
+        keyboard = self.hid / "hidg0"
+        keyboard.write_bytes(b"")
+        ws = WebSocket(self.server.port, "/control")
+        try:
+            ws.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if self.KEY_A in keyboard.read_bytes():
+                    return True
+                time.sleep(0.02)
+            return False
+        finally:
+            ws.close()
+
+    def test_keyboard_reaches_the_stand_in_device(self):
+        self.assertTrue(self.input_ready())
+        self.assertTrue(self.key_reaches_keyboard())
+
+
 class InputEmulatorLinkTest(unittest.TestCase):
     """KVM_HID_UART sends framed reports to the RP2040 input emulator."""
 

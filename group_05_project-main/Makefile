@@ -110,7 +110,7 @@ $(BUILD_DIR)/tests/hardware_shim.o: tests/hardware_shim.c
 	$(CC) -Wall -Wextra -O2 -c $< -o $@
 
 $(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
-	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=system,--wrap=ioctl,--wrap=usleep
+	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=open64,--wrap=system,--wrap=ioctl,--wrap=usleep
 
 test-netboot: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
