@@ -299,7 +299,6 @@ same_upload() {
 # Runtime files kvm-web writes under its working directory live outside releases.
 link_state() {
     local dir=$1
-    migrate_uploads "$(current)"
     rm -rf -- "$dir/uploads"
     ln -s "$STATE/uploads" "$dir/uploads"
 }
@@ -379,6 +378,8 @@ switch_back() {
     exit "$status"
 }
 
+# Every activation, not only a first build: after --rollback to a checkout, kvm-web uploads there again.
+migrate_uploads "$OLD"
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
 make_secrets_dir
 note_active

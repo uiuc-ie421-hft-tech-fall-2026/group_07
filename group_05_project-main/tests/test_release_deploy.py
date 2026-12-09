@@ -555,6 +555,14 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertEqual(os.path.realpath(state / "win.iso"), os.path.realpath(self.old / "isos" / "win.iso"))
         self.assertEqual((state / "win.iso").read_text(), "windows")
 
+    def test_uploads_made_on_the_checkout_after_a_rollback_are_copied(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script("--rollback")
+        (self.old / "uploads" / "new.img").write_text("uploaded on the checkout")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-a2")), "aaa")
+        self.assertIn("already built", result.stdout)
+        self.assertEqual(self.digests(self.tmp / "state" / "uploads"), self.digests(self.old / "uploads"))
+
     def test_old_releases_pruned_but_running_and_previous_kept(self):
         for i, name in enumerate(["r1", "r2", "r3", "r4"]):
             self.run_script(str(self.make_tree(self.tmp / f"in-{name}", hub=f"v{i}")), name)
