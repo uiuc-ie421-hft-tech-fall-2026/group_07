@@ -75,6 +75,24 @@ class ActivateReleaseTest(unittest.TestCase):
         (path / "build" / "kvm-web").write_text(binary)
         return path
 
+    def stream_tree(self, name, **changes):
+        """A tree with what kvm-stream loads when it starts: its scripts, MediaMTX, its config, the EDID."""
+        path = self.make_tree(self.tmp / f"in-{name}")
+        files = {
+            "scripts/start_stream.sh": "start",
+            "scripts/stream_loop.sh": "loop",
+            "scripts/init_csi.sh": "csi",
+            "bin/mediamtx": "mediamtx",
+            "config/mediamtx.yml": "paths: {}\n",
+            "config/edid.txt": "edid",
+            "system/kvm-stream.service": "[Service]\n",
+        }
+        files.update(changes)
+        for rel, text in files.items():
+            (path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (path / rel).write_text(text)
+        return str(path)
+
     def run_script(self, *args, check=True):
         self.log.write_text("")
         result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True)
@@ -123,6 +141,18 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
         self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page")), "bbb")
         self.assertEqual(self.restarted(), ["kvm-web"])
+
+    def test_stream_restarts_when_mediamtx_its_config_or_the_edid_changes(self):
+        self.env["ACTIVE"] += " kvm-stream"
+        self.run_script(self.stream_tree("a"), "a")
+        self.run_script(self.stream_tree("b"), "b")
+        self.assertEqual(self.restarted(), [], "nothing kvm-stream loads changed")
+        for rel in ("bin/mediamtx", "config/mediamtx.yml", "config/edid.txt"):
+            name = rel.replace("/", "-")
+            self.run_script(self.stream_tree(name, **{rel: "changed"}), name)
+            self.assertEqual(self.restarted(), ["kvm-stream"], rel)
+            self.run_script(self.stream_tree(name + "-back"), name + "-back")
+            self.assertEqual(self.restarted(), ["kvm-stream"], rel)
 
     def test_rollback_returns_to_previous(self):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
