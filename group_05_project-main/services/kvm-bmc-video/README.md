@@ -31,10 +31,13 @@ without it. The unit loads every file in the folder, so keep only BMC password
 files there: anything else in it becomes readable by this browser-facing
 service.
 
-For `web = auto`, the bridge tries the target's HTTP and HTTPS web interfaces.
-An explicit URL uses only that transport. HTTPS uses kvm-mcp's TLS settings:
-with `verify_tls` on, certificates and host names are checked; with it off,
-they are not, and TLS 1.0 and old ciphers are allowed, since X9 firmware
+The web login sends the target's BMC password. For `web = auto`, the bridge
+tries the target's HTTP web interface first and then HTTPS, so the password can
+cross the network in clear text. An explicit URL uses only that transport:
+`web = https://<bmc>` keeps the login on TLS, and `web = http://<bmc>` is the
+exception for a BMC on an isolated management network. HTTPS uses kvm-mcp's TLS
+settings: with `verify_tls` on, certificates and host names are checked; with it
+off, they are not, and TLS 1.0 and old ciphers are allowed, since X9 firmware
 speaks only TLS 1.0. Handshake reads and cleanup have timeouts so a stalled BMC
 connection cannot retain a viewer indefinitely.
 
