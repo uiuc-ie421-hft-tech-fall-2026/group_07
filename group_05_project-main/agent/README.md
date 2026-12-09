@@ -4,6 +4,6 @@
 
 When the observation carries live BMC health and `bmc_sensors`, flagged sensors are used as evidence: a critical fan suggests `fan_failure`, a flagged temperature `overtemp`, and a critical supply or voltage rail `power_supply`, each with a read-only first test. Sensors are ignored when the BMC is stale or unreachable, and a target reported off is treated as a power-path question first, since stopped fans are expected then.
 
-This is a foundation for the supervised agent workflow. Live observation collection, test execution through authenticated APIs, session state, human takeover, approval tokens for sensitive actions, and outcome verification remain to be integrated. Keep `AUTO_REMEDIATE_AFTER_TRIAGE=0` and `AUTO_DESTRUCTIVE=0` until those gates exist.
+The console's **Run read-only first test** button now collects the live observation through the signed-in local API, runs one selected GET or BMC read, and stores the result in the hub's agent state directory. The operator can take over the session. A manual rescue EDAC test is recorded as needing an operator; the hub never runs it. This is one supervised first test, not a multi-step remediation workflow. Image interpretation and verified outcomes remain open. Keep `AUTO_REMEDIATE_AFTER_TRIAGE=0` and `AUTO_DESTRUCTIVE=0`.
 
 `triage-cases.json` lists observations with the expected cause and first test. `tests/test_triage.py` and the console copy of the rules in `web/triage_rules.js` are both checked against it, so change the rules in both places and extend the cases together.

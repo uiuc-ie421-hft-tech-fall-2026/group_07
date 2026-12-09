@@ -1,0 +1,100 @@
+"""One read-only first-test run, with durable operator takeover state."""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import threading
+import time
+import urllib.request
+
+TRIAGE_PATH = Path(__file__).resolve().parents[2] / "agent" / "triage.py"
+spec = importlib.util.spec_from_file_location("kvm_triage", TRIAGE_PATH)
+triage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(triage)
+
+
+class Playbook:
+    def __init__(self, hub, auth_url, state_dir):
+        self.hub = hub
+        self.auth_url = auth_url
+        self.path = Path(state_dir) / "playbook.json"
+        self.lock = threading.Lock()
+        try:
+            self.session = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            self.session = None
+
+    def current(self):
+        with self.lock:
+            return self.session
+
+    def _save(self, session):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(session, separators=(",", ":")))
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, self.path)
+        self.session = session
+
+    def start(self, cookie, actor):
+        # The signed-in session is forwarded only to the local kvm-web read API.
+        request = urllib.request.Request(self.auth_url + "/api/agent/observation",
+                                         headers={"Cookie": cookie})
+        with urllib.request.urlopen(request, timeout=8) as response:
+            observation = json.loads(response.read(1 << 20))
+        if not isinstance(observation, dict):
+            raise ValueError("observation endpoint returned an invalid object")
+        servers = list(self.hub.targets)
+        if len(servers) == 1:
+            try:
+                overview, _ = self.hub.call("server_overview", {"server": servers[0], "events": 0},
+                                            caller={"name": "playbook:" + actor, "access": "read"})
+                observation["bmc_health"] = {"reachable": True, "stale": False}
+                observation["bmc_sensors"] = (overview.get("sensors") or {}).get("problems", [])
+            except Exception:
+                observation["bmc_health"] = {"reachable": False, "stale": True}
+        decision = triage.recommend(observation)
+        test = decision["next_test"]
+        session = {"id": f"p{time.time_ns():x}", "started": time.time(), "actor": actor,
+                   "state": "running", "hypothesis": decision["hypotheses"][0],
+                   "test": test, "result": None}
+        with self.lock:
+            if self.session and self.session["state"] == "running":
+                raise ValueError("a diagnostic test is already running")
+            self._save(session)
+        try:
+            if test["method"] == "manual":
+                result = {"status": "needs_operator", "detail": "Run rescue-edac on the target rescue console."}
+            elif test["id"] == "check_power_state":
+                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    result = {"status": "observed", "data": json.loads(response.read(1 << 20))}
+            else:
+                if len(servers) != 1:
+                    result = {"status": "needs_operator", "detail": "Select a server before reading its BMC."}
+                else:
+                    tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
+                    data, _ = self.hub.call(tool, {"server": servers[0]},
+                                            caller={"name": "playbook:" + actor, "access": "read"})
+                    result = {"status": "observed", "server": servers[0], "data": data}
+        except Exception as error:
+            result = {"status": "failed", "detail": str(error)[:300]}
+        with self.lock:
+            # An operator may take over while the read is in progress.
+            if self.session["id"] == session["id"]:
+                finished = dict(self.session, result=result)
+                if finished["state"] != "taken_over":
+                    finished["state"] = "needs_operator" if result["status"] != "observed" else "observed"
+                self._save(finished)
+            return self.session
+
+    def takeover(self, session_id, actor):
+        with self.lock:
+            if not self.session or self.session["id"] != session_id:
+                raise ValueError("diagnostic session not found")
+            if self.session["state"] == "taken_over":
+                return self.session
+            session = dict(self.session, state="taken_over", taken_over_by=actor, taken_over_at=time.time())
+            self._save(session)
+            return session

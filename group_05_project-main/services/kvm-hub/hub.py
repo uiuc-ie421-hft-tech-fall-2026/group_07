@@ -49,6 +49,7 @@ from ipmi import IpmiError  # noqa: E402
 import targets as target_config  # noqa: E402
 from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
+from playbook import Playbook  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
 DEFAULT_LISTEN = "127.0.0.1:8003"
@@ -131,6 +132,7 @@ class HubService:
         self.auth_url = (auth_url or os.environ.get("KVM_WEB_URL") or "http://127.0.0.1:8000").rstrip("/")
         self.ca_path = ca_path or os.environ.get("KVM_CADDY_CA") or CADDY_CA
         self.network_conf = network_conf
+        self.playbook = Playbook(hub, self.auth_url, agents.state_dir)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -494,6 +496,22 @@ class Handler(BaseHTTPRequestHandler):
                 if started is None:
                     return self.send_json(409, {"error": "the hub agent is off; pick a model provider first"})
                 return self.send_json(202, {"started": True, "conversation": started})
+            if path == "agent/playbook" and method == "GET":
+                return self.send_json(200, {"session": service.playbook.current()})
+            if path == "agent/playbook" and method == "POST":
+                if not need("operator"):
+                    return
+                session = service.playbook.start(self.headers.get("Cookie", ""), name)
+                service.hub.audit({"tool": "playbook_first_test", "actor": name, "ok": True,
+                                   "arguments": {"test": session["test"]["id"], "state": session["state"]}})
+                return self.send_json(200, {"session": session})
+            if path == "agent/playbook/takeover" and method == "POST":
+                if not need("operator"):
+                    return
+                session = service.playbook.takeover(self.read_json().get("id"), name)
+                service.hub.audit({"tool": "playbook_takeover", "actor": name, "ok": True,
+                                   "arguments": {"session": session["id"]}})
+                return self.send_json(200, {"session": session})
             if path == "agent/chat" and method == "POST":
                 if not need("operator"):
                     return

@@ -1,0 +1,37 @@
+// An operator starts a single read-only test; the hub retains its result across restarts.
+document.addEventListener("DOMContentLoaded", () => {
+  const start = document.getElementById("playbook-start");
+  const takeover = document.getElementById("playbook-takeover");
+  const status = document.getElementById("playbook-status");
+  let current = null;
+  async function request(path, method = "GET", body) {
+    const response = await fetch("/hub/api/agent/playbook" + path, {
+      method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    return result.session;
+  }
+  function render(session) {
+    current = session;
+    start.disabled = session?.state === "running";
+    takeover.hidden = !session || session.state === "taken_over";
+    if (!session) { status.textContent = "No diagnostic session yet."; return; }
+    const data = session.result?.data;
+    const detail = session.result?.detail || (session.result?.status === "observed"
+      ? `${data?.state ? `Power: ${data.state}. ` : ""}Read-only result recorded in this session.` : "");
+    status.textContent = `${session.test.id}: ${session.state}. ${detail}`;
+  }
+  start.addEventListener("click", async () => {
+    start.disabled = true;
+    status.textContent = "Running the read-only test…";
+    try { render(await request("", "POST")); }
+    catch (error) { status.textContent = error.message; start.disabled = false; }
+  });
+  takeover.addEventListener("click", async () => {
+    try { render(await request("/takeover", "POST", { id: current.id })); }
+    catch (error) { status.textContent = error.message; }
+  });
+  request("").then(render).catch((error) => { status.textContent = error.message; });
+});

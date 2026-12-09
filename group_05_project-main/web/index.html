@@ -9,6 +9,7 @@
     <script src="edac_finding.js" defer></script>
     <script src="console_status.js?v=netboot1" defer></script>
     <script src="overview.js?v=bmc3" defer></script>
+    <script src="playbook.js" defer></script>
     <script src="power_controls.js" defer></script>
     <script src="audit.js" defer></script>
     <script src="video_health.js" defer></script>
@@ -223,6 +224,11 @@
                 <p id="triage-uncertainty" class="note"></p>
               </div>
               <p class="note">A recommendation is not a diagnosis. Nothing is run or actuated automatically; destructive actions always need an operator.</p>
+              <div class="hub-row">
+                <button class="btn" id="playbook-start" type="button">Run read-only first test</button>
+                <button class="btn btn-quiet" id="playbook-takeover" type="button" hidden>Take over</button>
+              </div>
+              <p class="note" id="playbook-status" role="status">No diagnostic session yet.</p>
             </section>
 
             <!-- ================= Control ================= -->

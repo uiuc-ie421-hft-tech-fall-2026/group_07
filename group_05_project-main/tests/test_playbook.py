@@ -1,0 +1,94 @@
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services/kvm-hub"))
+from playbook import Playbook  # noqa: E402
+
+
+class Response:
+    def __init__(self, value):
+        self.body = io.BytesIO(json.dumps(value).encode())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, size):
+        return self.body.read(size)
+
+
+class Hub:
+    targets = {}
+
+
+class BmcHub:
+    targets = {"x9": {}}
+
+    def __init__(self):
+        self.calls = []
+
+    def call(self, name, arguments, caller):
+        self.calls.append((name, arguments, caller))
+        if name == "server_overview":
+            return {"sensors": {"problems": [{"name": "VBAT", "unit": "V", "status": "critical"}]}}, []
+        if name == "get_event_log":
+            return {"events": [{"event": "VBAT low"}]}, []
+        raise AssertionError(name)
+
+
+class PlaybookTest(unittest.TestCase):
+    def test_runs_read_only_power_check_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+
+            def open_request(request, timeout):
+                calls.append((request.full_url, request.get_header("Cookie")))
+                if request.full_url.endswith("observation"):
+                    return Response({"power": {"state": "off"}})
+                return Response({"state": "off", "source": "gpio_led"})
+
+            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", side_effect=open_request):
+                session = playbook.start("sid=local", "operator")
+            self.assertEqual(session["state"], "observed")
+            self.assertEqual(session["test"]["id"], "check_power_state")
+            self.assertEqual(session["result"]["data"]["state"], "off")
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all(cookie == "sid=local" for _, cookie in calls))
+            self.assertNotIn("sid=local", (Path(directory) / "playbook.json").read_text())
+            restored = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            self.assertEqual(restored.current()["id"], session["id"])
+            self.assertEqual(restored.takeover(session["id"], "human")["state"], "taken_over")
+
+    def test_manual_test_does_not_run_a_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            observation = {"power": {"state": "on"}, "memory_finding": {
+                "confidence": 0.9, "evidence": ["ECC"]}}
+            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", return_value=Response(observation)) as opened:
+                session = playbook.start("sid=local", "operator")
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(session["state"], "needs_operator")
+            self.assertEqual(session["test"]["id"], "collect_edac")
+
+    def test_live_bmc_fault_runs_read_only_event_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", return_value=Response({"power": {"state": "on"}})):
+                session = playbook.start("sid=local", "operator")
+            self.assertEqual(session["test"]["id"], "read_bmc_events")
+            self.assertEqual(session["result"]["data"]["events"][0]["event"], "VBAT low")
+            self.assertEqual([call[0] for call in hub.calls], ["server_overview", "get_event_log"])
+            self.assertTrue(all(call[2]["access"] == "read" for call in hub.calls))
+
+
+if __name__ == "__main__":
+    unittest.main()
