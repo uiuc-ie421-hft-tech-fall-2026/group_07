@@ -62,6 +62,8 @@ The integration suite uses the real Argon2 login, session-cookie validation and 
 
 The portable upload and authentication suites can run on macOS with a POSIX C++ toolchain and Argon2 development files. The full server and system suite require Linux headers for NBD.
 
+To try the hub's pages and BMC tools with no hardware at all, run the [virtual lab](group_05_project-main/lab/README.md): the real `kvm-web`, `kvm-hub` and Caddy in Docker, beside four fake Redfish BMCs.
+
 ## Deploy on the Pi
 
 > **Platform note (2026-11-16):** these steps describe the single Raspberry Pi layout the code was written for. The target platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [plans/ARCHITECTURE.md](plans/ARCHITECTURE.md) and the platform change table in [plans/IMPLEMENTATION-STATUS.md](plans/IMPLEMENTATION-STATUS.md) for what has to change first.
