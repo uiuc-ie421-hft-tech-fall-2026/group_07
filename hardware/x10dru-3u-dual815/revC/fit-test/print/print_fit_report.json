@@ -90,8 +90,8 @@
     216.7,
     12.0
    ],
-   "volume_cm3": 22.2,
-   "pla_g": 27.5
+   "volume_cm3": 22.3,
+   "pla_g": 27.7
   },
   "PT06FR_mb_frame_tile": {
    "size_mm": [
@@ -99,8 +99,8 @@
     216.7,
     12.0
    ],
-   "volume_cm3": 16.5,
-   "pla_g": 20.4
+   "volume_cm3": 16.6,
+   "pla_g": 20.6
   },
   "PT06RL_mb_frame_tile": {
    "size_mm": [
@@ -108,8 +108,8 @@
     216.7,
     12.0
    ],
-   "volume_cm3": 21.9,
-   "pla_g": 27.1
+   "volume_cm3": 22.0,
+   "pla_g": 27.2
   },
   "PT06RR_mb_frame_tile": {
    "size_mm": [
@@ -118,7 +118,7 @@
     12.0
    ],
    "volume_cm3": 19.7,
-   "pla_g": 24.4
+   "pla_g": 24.5
   },
   "PT06s_mb_frame_splice_x12": {
    "size_mm": [
@@ -136,9 +136,19 @@
    "limit": 250.0,
    "ok": true
   },
+  "PT01_lane_mating_jig_one_piece": {
+   "value": 1,
+   "limit": 1,
+   "ok": true
+  },
   "PT01b_pcb_stand_fits_bed": {
    "value": 40.0,
    "limit": 250.0,
+   "ok": true
+  },
+  "PT01b_pcb_stand_one_piece": {
+   "value": 1,
+   "limit": 1,
    "ok": true
   },
   "PT01c_pcb_shims_fits_bed": {
@@ -146,9 +156,19 @@
    "limit": 250.0,
    "ok": true
   },
+  "PT01c_pcb_shims_one_piece": {
+   "value": 3,
+   "limit": 3,
+   "ok": true
+  },
   "PT02L_psu_bay_ring_fits_bed": {
    "value": 82.8,
    "limit": 250.0,
+   "ok": true
+  },
+  "PT02L_psu_bay_ring_one_piece": {
+   "value": 1,
+   "limit": 1,
    "ok": true
   },
   "PT02R_psu_bay_ring_fits_bed": {
@@ -156,9 +176,19 @@
    "limit": 250.0,
    "ok": true
   },
+  "PT02R_psu_bay_ring_one_piece": {
+   "value": 1,
+   "limit": 1,
+   "ok": true
+  },
   "PT03_rear_io_template_fits_bed": {
    "value": 235.6,
    "limit": 250.0,
+   "ok": true
+  },
+  "PT03_rear_io_template_one_piece": {
+   "value": 1,
+   "limit": 1,
    "ok": true
   },
   "PT04_control_plate_fits_bed": {
@@ -166,9 +196,19 @@
    "limit": 250.0,
    "ok": true
   },
+  "PT04_control_plate_one_piece": {
+   "value": 1,
+   "limit": 1,
+   "ok": true
+  },
   "PT05_drive_bay_lane_fits_bed": {
    "value": 179.8,
    "limit": 250.0,
+   "ok": true
+  },
+  "PT05_drive_bay_lane_one_piece": {
+   "value": 1,
+   "limit": 1,
    "ok": true
   },
   "PT05r_drive_bay_roof_fits_bed": {
@@ -176,9 +216,19 @@
    "limit": 250.0,
    "ok": true
   },
+  "PT05r_drive_bay_roof_one_piece": {
+   "value": 1,
+   "limit": 1,
+   "ok": true
+  },
   "PT06FL_mb_frame_tile_fits_bed": {
    "value": 219.2,
    "limit": 250.0,
+   "ok": true
+  },
+  "PT06FL_mb_frame_tile_one_piece": {
+   "value": 1,
+   "limit": 1,
    "ok": true
   },
   "PT06FR_mb_frame_tile_fits_bed": {
@@ -186,9 +236,19 @@
    "limit": 250.0,
    "ok": true
   },
+  "PT06FR_mb_frame_tile_one_piece": {
+   "value": 1,
+   "limit": 1,
+   "ok": true
+  },
   "PT06RL_mb_frame_tile_fits_bed": {
    "value": 219.2,
    "limit": 250.0,
+   "ok": true
+  },
+  "PT06RL_mb_frame_tile_one_piece": {
+   "value": 1,
+   "limit": 1,
    "ok": true
   },
   "PT06RR_mb_frame_tile_fits_bed": {
@@ -196,9 +256,19 @@
    "limit": 250.0,
    "ok": true
   },
+  "PT06RR_mb_frame_tile_one_piece": {
+   "value": 1,
+   "limit": 1,
+   "ok": true
+  },
   "PT06s_mb_frame_splice_x12_fits_bed": {
    "value": 20.0,
    "limit": 250.0,
+   "ok": true
+  },
+  "PT06s_mb_frame_splice_x12_one_piece": {
+   "value": 1,
+   "limit": 1,
    "ok": true
   },
   "psu_bay_L_width_margin": {

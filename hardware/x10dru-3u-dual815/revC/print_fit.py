@@ -38,6 +38,7 @@ OUT = os.path.join(HERE, "fit-test", "print")
 BED = 250.0                     # [DES] largest footprint allowed (user's printer: 256 mm each way)
 PRINT_CLR = 0.20                # [EST] per-side allowance for FDM shrink/elephant foot on sliding fits
 TICK_W, TICK_D = 0.5, 0.6       # engraved tick width / depth
+PIECES = {"PT01c_pcb_shims": 3}  # prints that are meant to be several loose pieces (the shim set)
 PLA_G_CM3 = 1.24
 
 
@@ -375,9 +376,10 @@ def pt06():
     # ledges under the board edge at standoff height (the fences only locate; these carry the board level,
     # so the hole marks and the edge readings are taken with the board where the standoffs will put it)
     ld, ll = PT06_LEDGE
-    pegs += [box(MB_X, MB_X + ll, MB_Y0, MB_Y0 + ld, 0, STANDOFF),
-             box(MB_X + MB_W - ll, MB_X + MB_W, MB_Y0, MB_Y0 + ld, 0, STANDOFF),
-             box(MB_X + (ua + ub) / 2 - ll / 2, MB_X + (ua + ub) / 2 + ll / 2, MB_Y1 - ld, MB_Y1, 0, STANDOFF)]
+    fc = PT06_FENCE_CLR                                          # ledges run out to the fence faces (joined)
+    pegs += [box(MB_X - fc, MB_X + ll, MB_Y0 - fc, MB_Y0 + ld, 0, STANDOFF),
+             box(MB_X + MB_W - ll, MB_X + MB_W + fc, MB_Y0 - fc, MB_Y0 + ld, 0, STANDOFF),
+             box(MB_X + (ua + ub) / 2 - ll / 2, MB_X + (ua + ub) / 2 + ll / 2, MB_Y1 - ld, MB_Y1 + fc, 0, STANDOFF)]
     # tick scales (1 mm, long every 5, +/-10) under the three estimated cut-out edges: read where the
     # board edge lands, looking straight down (M01; PSU-connector edge = M11)
     sw, sl, sh = PT06_SCALE
@@ -394,17 +396,17 @@ def pt06():
     # splice pads + pin holes across both seams (3 per seam half)
     pads, pinholes = [], []
     sp = 12.0
+    # one pad straddles the seam, so after the tile cut each half stays joined to its half of the seam
+    # rib (two separate pads 2 mm off the seam floated 0.5 mm clear of the 1.5 mm half-rib)
     for t in (0.2, 0.5, 0.8):
         for (ya, yb) in ((y0, ys), (ys, y1)):
             yy = ya + t * (yb - ya)
-            for xx in (xs - sp / 2, xs + sp / 2):
-                pads.append(box(xx - 4, xx + 4, yy - 4, yy + 4, 0, rh))
-                pinholes.append(cyl((xx, yy, -1), (xx, yy, rh + 1), 3.2))
+            pads.append(box(xs - sp / 2 - 4, xs + sp / 2 + 4, yy - 4, yy + 4, 0, rh))
+            pinholes += [cyl((xx, yy, -1), (xx, yy, rh + 1), 3.2) for xx in (xs - sp / 2, xs + sp / 2)]
         for (xa, xb) in ((x0, xs), (xs, x1)):
             xx = xa + t * (xb - xa)
-            for yy in (ys - sp / 2, ys + sp / 2):
-                pads.append(box(xx - 4, xx + 4, yy - 4, yy + 4, 0, rh))
-                pinholes.append(cyl((xx, yy, -1), (xx, yy, rh + 1), 3.2))
+            pads.append(box(xx - 4, xx + 4, ys - sp / 2 - 4, ys + sp / 2 + 4, 0, rh))
+            pinholes += [cyl((xx, yy, -1), (xx, yy, rh + 1), 3.2) for yy in (ys - sp / 2, ys + sp / 2)]
     frame = cut(union(ribs + fences + pegs + pads), pinholes + engr)
     tiles = {}
     for (nm, bx, by) in (("FL", (x0 - 1, xs), (y0 - 1, ys)), ("FR", (xs, x1 + 1), (y0 - 1, ys)),
@@ -484,6 +486,8 @@ def main():
         rep["parts"][name] = dict(size_mm=fp, volume_cm3=round(s.volume / 1000, 1),
                                   pla_g=round(s.volume / 1000 * PLA_G_CM3, 1))
         rep["checks"][f"{name}_fits_bed"] = dict(value=max(fp[0], fp[1]), limit=BED, ok=max(fp[0], fp[1]) <= BED)
+        n_pc = len(s.solids())          # every print must be one connected body (loose islands print as debris)
+        rep["checks"][f"{name}_one_piece"] = dict(value=n_pc, limit=PIECES.get(name, 1), ok=n_pc == PIECES.get(name, 1))
     rep["pt01"] = dict(pcb_front_face_y=round(J_PCB_Y0, 3), pcb_bottom_above_drive_bottom=round(J_PCB_Z, 3),
                        slot_floor=round(J_PCB_Z - SHIM_NOM, 3), shim_nominal=SHIM_NOM,
                        pcb_left_edge_x=round(J_PCB_X0, 3), pcb_right_edge_x_lane3=round(J_PCB_X1_L3, 3),
