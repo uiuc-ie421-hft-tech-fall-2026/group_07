@@ -260,11 +260,18 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     return response({ message: `Unexpected request: ${normalizedUrl}` }, { ok: false, status: 404 });
   };
 
+  const windowListeners = new Map();
+  const window = {
+    addEventListener(type, callback) { windowListeners.set(type, [...(windowListeners.get(type) || []), callback]); },
+    post(data, { source, origin = "http://kvm.local:8000" } = {}) {
+      for (const callback of windowListeners.get("message") || []) callback({ type: "message", data, source, origin });
+    },
+  };
   const context = {
     document,
-    window: {},
+    window,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
-    location: { hostname: "kvm.local", host: "kvm.local:8000" },
+    location: { hostname: "kvm.local", host: "kvm.local:8000", origin: "http://kvm.local:8000" },
     URL,
     URLSearchParams,
     fetch: defaultFetch,
@@ -290,7 +297,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
   async function settle() {
     for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
   }
-  return { document, elements, byId, calls, sockets, peerConnections, alerts, confirms, timers, settle, context, fileInput };
+  return { document, elements, byId, calls, sockets, peerConnections, alerts, confirms, timers, settle, context, fileInput, window };
 }
 
 function latestSocket(harness) { return harness.sockets[harness.sockets.length - 1]; }
@@ -409,12 +416,59 @@ test("rack landing defers WHEP and closes it when the console is left", async ()
   assert.equal(h.timers.size, 0);
 });
 
-test("BMC source opens a protected viewer instead of WHEP", async () => {
+// The BMC console page reports from its frame; load is the number in its URL fragment.
+function bmcReport(h, state, { load = "1", source = h.byId("bmc-video").contentWindow, origin } = {}) {
+  h.window.post({ type: "bmc-video", state, load }, { source, origin });
+}
+
+test("BMC source replaces capture video only once the BMC console draws a frame", async () => {
   const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
     { immediateTimerDelays: [] });
   await h.settle();
-  assert.equal(h.peerConnections.length, 0);
-  assert.equal(h.byId("bmc-video").src, "/bmc-console.html");
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  assert.equal(frame.src, "/bmc-console.html#1");
+  assert.equal(h.peerConnections.length, 1, "capture video runs while the BMC console connects");
+  assert.equal(h.peerConnections[0].closed, undefined);
+  assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
+  bmcReport(h, "active");
+  assert.equal(h.peerConnections[0].closed, true);
+  assert.equal(frame.hidden, false);
+  assert.equal(h.document.body.classList.contains("bmc-video-active"), true);
+});
+
+for (const state of ["failed", "busy"]) {
+  test(`a BMC console that reports ${state} hands the screen back to capture video`, async () => {
+    const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+      { immediateTimerDelays: [] });
+    await h.settle();
+    const frame = h.byId("bmc-video");
+    frame.contentWindow = {};
+    bmcReport(h, "active");
+    assert.equal(h.peerConnections.length, 1);
+    bmcReport(h, state);
+    await h.settle();
+    assert.equal(frame.src, "about:blank");
+    assert.equal(frame.hidden, true);
+    assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
+    assert.equal(h.peerConnections.length, 2, "capture video restarts");
+    assert.equal(h.peerConnections[1].closed, undefined);
+  });
+}
+
+test("BMC console reports from another window, origin or load are ignored", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+    { immediateTimerDelays: [] });
+  await h.settle();
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  bmcReport(h, "active", { source: {} });
+  bmcReport(h, "active", { origin: "https://evil.example" });
+  bmcReport(h, "active", { load: "0" });
+  bmcReport(h, "active", { load: "" });
+  assert.equal(h.peerConnections[0].closed, undefined);
+  assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
+  bmcReport(h, "active");
   assert.equal(h.document.body.classList.contains("bmc-video-active"), true);
 });
 
