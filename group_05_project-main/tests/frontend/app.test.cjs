@@ -477,6 +477,66 @@ test("USB file controls upload, mount, eject, and delete with their expected pay
   assert.equal(filesHarness.alerts.length, 0);
 });
 
+test("an image mount or eject that fails is reported as an error, not success", async () => {
+  let reply = null;
+  const h = createHarness((url) => {
+    if (url === "/api/files") return response(["rescue.img"]);
+    if (url === "/api/mount_file") return reply;
+    return response({});
+  });
+  await h.settle();
+  const status = h.byId("uploadStatus");
+
+  reply = response({ status: "error", error: "media_unchanged", input: "ready",
+                     message: "The media could not be changed; the previous media is still attached" },
+                   { ok: false, status: 500 });
+  await h.byId("fileList").children[0].children[1].children[0].fire("click");
+  await h.settle();
+  assert.equal(status.className, "status-message error");
+  assert.equal(status.textContent,
+    "Mount failed: The media could not be changed; the previous media is still attached");
+
+  reply = response({ status: "error", error: "usb_gadget_unavailable",
+                     message: "No USB gadget is set up on this board; check kvm-usb.service" },
+                   { ok: false, status: 503 });
+  await h.byId("eject-btn").fire("click");
+  await h.settle();
+  assert.equal(status.className, "status-message error");
+  assert.equal(status.textContent, "Eject failed: No USB gadget is set up on this board; check kvm-usb.service");
+
+  // A reply without a JSON body still names the failure.
+  reply = response(new Error("not JSON"), { ok: false, status: 502 });
+  await h.byId("eject-btn").fire("click");
+  await h.settle();
+  assert.equal(status.textContent, "Eject failed: HTTP 502");
+});
+
+test("a mount that loses the keyboard and mouse reads as mounted, not as failed", async () => {
+  let reply = null;
+  const h = createHarness((url) => {
+    if (url === "/api/files") return response(["rescue.img"]);
+    if (url === "/api/mount_file") return reply;
+    return response({});
+  });
+  await h.settle();
+  const status = h.byId("uploadStatus");
+
+  reply = response({ status: "error", error: "input_offline", input: "offline", mounted: "rescue.img",
+                     message: "The image was mounted, but the keyboard and mouse did not come back" },
+                   { ok: false, status: 500 });
+  await h.byId("fileList").children[0].children[1].children[0].fire("click");
+  await h.settle();
+  assert.equal(status.className, "status-message error");
+  assert.equal(status.textContent, "Mounted: rescue.img, but the keyboard and mouse did not come back");
+
+  reply = response({ status: "error", error: "input_offline", input: "offline", mounted: "",
+                     message: "The drive was ejected, but the keyboard and mouse did not come back" },
+                   { ok: false, status: 500 });
+  await h.byId("eject-btn").fire("click");
+  await h.settle();
+  assert.equal(status.textContent, "Drive ejected, but the keyboard and mouse did not come back");
+});
+
 test("network drives render status, mount selected path, and unmount", async () => {
   let mounted = false;
   const h = createHarness((url) => {

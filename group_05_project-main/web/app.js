@@ -419,12 +419,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         body: JSON.stringify({ filename }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      const done = filename === "" ? "Drive ejected" : "Mounted: " + (data.mounted || filename);
 
-      if (filename === "") {
-        showStatus("Drive ejected", "success");
+      if (res.ok) {
+        showStatus(done, "success");
+      } else if (data.error === "input_offline") {
+        // The media did change; only the keyboard and mouse are missing.
+        showStatus(`${done}, but the keyboard and mouse did not come back`, "error");
       } else {
-        showStatus("Mounted: " + (data.mounted || filename), "success");
+        const failed = filename === "" ? "Eject failed" : "Mount failed";
+        showStatus(`${failed}: ${data.message || data.error || `HTTP ${res.status}`}`, "error");
       }
     } catch (e) {
       showStatus("Error: " + e, "error");
