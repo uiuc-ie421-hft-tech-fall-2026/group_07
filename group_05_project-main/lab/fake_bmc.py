@@ -192,8 +192,11 @@ def make_handler(bmc, user, password):
                 self.send_header("Connection", "close")
             if status == 401:
                 self.send_header("WWW-Authenticate", 'Basic realm="fake-bmc"')
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(payload)))
+            if status == 405:  # only Systems/1 takes PATCH
+                self.send_header("Allow", "GET")
+            if status != 204:  # a 204 has no body, and HTTP forbids a Content-Length on one
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
 
