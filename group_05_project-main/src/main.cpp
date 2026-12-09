@@ -260,8 +260,20 @@ enum class UsbSwitch {
     Ok,                 // the requested media is attached and the gadget is back
     Refused,            // unsafe path or missing file; nothing was touched
     GadgetUnavailable,  // this board has no USB gadget; nothing was touched
-    Failed,             // a gadget command failed
+    MediaUnchanged,     // the LUN write failed; the gadget is back with its old media
+    UsbOffline,         // the gadget could not be rebound
 };
+
+// Bind the gadget to the board's UDC, once more after a short wait if that fails.
+static bool usb_rebind() {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (attempt > 0) usleep(500000);
+        if (system("ls /sys/class/udc | head -n 1 > /sys/kernel/config/usb_gadget/pikvm/UDC") == 0)
+            return true;
+        std::cerr << "Error: Failed to rebind UDC.\n";
+    }
+    return false;
+}
 
 static UsbSwitch usb_switch_image(const std::string& filename) {
     std::string full_path = "";
@@ -298,29 +310,23 @@ static UsbSwitch usb_switch_image(const std::string& filename) {
         if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
     }
 
-    // 2. Unbind UDC
+    // 2. Unbind UDC. This also fails when an earlier switch left the gadget
+    // unbound; the rebind below then brings it back.
     int ret = system("echo '' > /sys/kernel/config/usb_gadget/pikvm/UDC");
     if (ret != 0) std::cerr << "Warning: Failed to unbind UDC.\n";
     
     usleep(500000); 
 
-    // 3. Switch LUN
+    // 3. Switch LUN. A failed write leaves the old backing file in place.
     std::string cmd;
     if (full_path.empty()) cmd = "echo > " + std::string(s_usb_lun_file);
     else cmd = "echo '" + full_path + "' > " + std::string(s_usb_lun_file);
     
-    ret = system(cmd.c_str());
-    if (ret != 0) {
-        std::cerr << "Error: Failed to update LUN file.\n";
-        return UsbSwitch::Failed;
-    }
+    const bool media_changed = system(cmd.c_str()) == 0;
+    if (!media_changed) std::cerr << "Error: Failed to update LUN file; restoring the gadget.\n";
 
-    // 4. Rebind UDC
-    ret = system("ls /sys/class/udc | head -n 1 > /sys/kernel/config/usb_gadget/pikvm/UDC");
-    if (ret != 0) {
-        std::cerr << "Error: Failed to rebind UDC.\n";
-        return UsbSwitch::Failed;
-    }
+    // 4. Rebind UDC whatever step 3 did: the unbind also took the keyboard and mouse away.
+    const bool bound = usb_rebind();
 
     usleep(1000000); // Wait for stabilization
     
@@ -333,6 +339,9 @@ static UsbSwitch usb_switch_image(const std::string& filename) {
         g_mouse_fd = open("/dev/hidg1", O_WRONLY);
         if (g_mouse_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg1" << std::endl;
     }
+
+    if (!bound) return UsbSwitch::UsbOffline;
+    if (!media_changed) return UsbSwitch::MediaUnchanged;
 
     if (full_path.empty()) std::cout << "Success: Drive Ejected.\n";
     else std::cout << "Success: Drive Mounted: " << full_path << "\n";
@@ -417,6 +426,28 @@ static bool hid_output_ready() {
     if (hid_uart_enabled()) return hid_uart_ready();
     std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
     return g_kybd_fd >= 0 && g_mouse_fd >= 0;
+}
+
+// The reply to an image switch that did not complete. The message is built from
+// what is in place now, so it never contradicts the input field.
+static ActionReply usb_switch_failure_reply(UsbSwitch result) {
+    const bool input = hid_output_ready();
+    std::string error, message;
+    if (result == UsbSwitch::MediaUnchanged) {
+        error = "media_unchanged";
+        message = "The media could not be changed; the previous media is still attached";
+        if (!input) message += ", but keyboard and mouse are offline";
+    } else {
+        // When keyboard and mouse still work, the gadget may never have been
+        // unbound (a failed unbind makes the rebind fail too), so the media is
+        // not known to be offline.
+        error = "usb_offline";
+        message = input ? "The USB gadget could not be rebound, so the media may be offline; "
+                          "keyboard and mouse still work"
+                        : "The USB gadget did not come back; the media, keyboard and mouse are offline";
+    }
+    return ActionReply{500, "{\"status\":\"error\",\"error\":\"" + error + "\",\"input\":\"" +
+                            (input ? "ready" : "offline") + "\",\"message\":" + json_string(message) + "}\n"};
 }
 
 static void hid_keepalive_timer(void *) { hid_uart_keepalive(); }
@@ -726,7 +757,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                                             "\"message\":\"No USB gadget is set up on this board; check kvm-usb.service\"}\n"};
                 }
                 audit_log(user, action, target, "usb", "error");
-                return ActionReply{500, "{\"status\":\"error\"}\n"};
+                if (result == UsbSwitch::Refused) return ActionReply{500, "{\"status\":\"error\"}\n"};
+                return usb_switch_failure_reply(result);
             });
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {

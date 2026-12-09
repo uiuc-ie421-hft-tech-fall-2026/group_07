@@ -184,14 +184,6 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.request("/api/mount_file", "POST", {"filename": ""})[0], 200)
         self.assertIn("echo > /sys/", self.usb_commands()[4])
 
-    def test_mount_reports_lun_write_failure(self):
-        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
-        self.server.env["KVM_TEST_FAIL_COMMAND"] = "lun.0/file"
-        self.server.restart()
-        self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
-                         (500, {"status": "error"}))
-        self.assertEqual(len(self.usb_commands()), 2)
-
     def test_power_uses_configured_gpio_pulse_order(self):
         config = self.server.work / "config"
         config.mkdir()
@@ -407,6 +399,14 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         for name in ("hidg0", "hidg1"):
             (self.hid / name).write_bytes(b"")
 
+    def remove_hid_nodes(self):
+        for name in ("hidg0", "hidg1"):
+            (self.hid / name).unlink()
+
+    def fail_command(self, fragment):
+        self.server.env["KVM_TEST_FAIL_COMMAND"] = fragment
+        self.server.restart()
+
     def mount(self, filename="disk.img"):
         status, _, body = self.server.request("/api/mount_file", "POST", {"filename": filename})
         return status, json.loads(body)
@@ -459,6 +459,52 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         self.assertTrue(self.key_reaches_keyboard())
         self.assertEqual(self.audit_results(),
                          [("mount_file", "unavailable"), ("unmount_file", "unavailable")])
+
+    def test_failed_lun_write_rebinds_the_gadget_and_keeps_input(self):
+        self.fail_command("lun.0/file")
+        status, body = self.mount()
+        self.assertEqual((status, body["status"], body.get("error"), body.get("input")),
+                         (500, "error", "media_unchanged", "ready"))
+        self.assertEqual(body["message"],
+                         "The media could not be changed; the previous media is still attached")
+        commands = self.usb_commands()
+        self.assertEqual(len(commands), 3, commands)
+        self.assertIn("lun.0/file", commands[1])
+        self.assertIn("ls /sys/class/udc", commands[2])
+        self.assertTrue(self.input_ready())
+        self.assertTrue(self.key_reaches_keyboard())
+
+    def test_failed_rebind_is_retried_and_reported(self):
+        self.fail_command("ls /sys/class/udc")
+        # An unbound gadget takes its keyboard and mouse device nodes with it.
+        self.remove_hid_nodes()
+        status, body = self.mount()
+        self.assertEqual((status, body["status"], body.get("error"), body.get("input")),
+                         (500, "error", "usb_offline", "offline"))
+        self.assertEqual(body["message"],
+                         "The USB gadget did not come back; the media, keyboard and mouse are offline")
+        rebinds = [command for command in self.usb_commands() if "ls /sys/class/udc" in command]
+        self.assertEqual(len(rebinds), 2)
+        self.assertFalse(self.input_ready())
+
+    def test_failed_unbind_still_switches_and_rebinds(self):
+        # The unbind also fails when an earlier switch left the gadget unbound;
+        # the rebind is what brings it back.
+        self.fail_command("echo '' > /sys/kernel/config/usb_gadget/pikvm/UDC")
+        self.assertEqual(self.mount(), (200, {"status": "ok", "mounted": "disk.img"}))
+        self.assertEqual(len(self.usb_commands()), 3)
+        self.assertTrue(self.key_reaches_keyboard())
+
+    def test_gadget_left_bound_is_not_reported_as_losing_input(self):
+        # The unbind and both rebinds fail, so the gadget never went away and its
+        # device nodes stay: keyboard and mouse still work.
+        self.fail_command("pikvm/UDC")
+        status, body = self.mount()
+        self.assertEqual((status, body.get("error"), body.get("input")), (500, "usb_offline", "ready"))
+        self.assertEqual(body["message"], "The USB gadget could not be rebound, so the media may be "
+                                          "offline; keyboard and mouse still work")
+        self.assertEqual(len(self.usb_commands()), 4)
+        self.assertTrue(self.key_reaches_keyboard())
 
 
 class InputEmulatorLinkTest(unittest.TestCase):
