@@ -79,8 +79,10 @@ docker compose -f lab/compose.yaml exec hub env KVM_HUB_TOKENS=/lab/etc/hub-toke
     python3 /src/services/kvm-hub/hub.py token add laptop --access read
 ```
 
-The command prints setup steps written for a real hub (`https://kvm.lab`, a certificate to trust).
-In the lab, skip those and use `http://localhost:8080/mcp` with the token as a bearer token.
+The command prints setup steps written for a real hub (`https://kvm.lab`, a certificate to trust),
+and so do the Hub page's connect steps (`https://localhost/mcp` and a `.local` name). In the lab,
+skip those and use `http://localhost:8080/mcp` (or your `LAB_PORT`) with the token as a bearer
+token.
 
 To add or change a fake server, edit the list in `hub-start.sh` and the matching service in
 `compose.yaml`. `fake_bmc.py --help` lists the scenarios.
