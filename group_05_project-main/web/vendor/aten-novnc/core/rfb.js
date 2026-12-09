@@ -2783,9 +2783,6 @@ export default class RFB extends EventTargetMixin {
         switch (msgType) {
             case 0:  // FramebufferUpdate
                 ret = this._framebufferUpdate();
-                if (ret && this._rfbAtenIKVM) {
-                    this._atenLastFrameAt = Date.now();
-                }
                 if (ret && !this._enabledContinuousUpdates) {
                     RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
                                                  this._fbWidth, this._fbHeight);
@@ -3205,10 +3202,16 @@ export default class RFB extends EventTargetMixin {
         }
 
         try {
-            return decoder.decodeRect(this._FBU.x, this._FBU.y,
-                                      this._FBU.width, this._FBU.height,
-                                      this._sock, this._display,
-                                      this._fbDepth);
+            const complete = decoder.decodeRect(this._FBU.x, this._FBU.y,
+                                                this._FBU.width, this._FBU.height,
+                                                this._sock, this._display,
+                                                this._fbDepth);
+            if (complete && this._rfbAtenIKVM && decoder.painted) {
+                decoder.painted = false;
+                this._atenLastFrameAt = Date.now();
+                this.dispatchEvent(new CustomEvent('videoframe'));
+            }
+            return complete;
         } catch (err) {
             this._fail("Error decoding rect: " + err);
             return false;

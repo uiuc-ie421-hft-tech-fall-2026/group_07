@@ -10,11 +10,13 @@ export default class AtenAst2100DecoderWrapper {
     constructor() {
         this._atenLen = -1;
         this._decoder = null;
+        this.painted = false;
     }
 
     decodeRect(x, y, width, height, sock, display, depth) {
         // Phase 1: Read ATEN header
         if (this._atenLen === -1) {
+            this.painted = false;
             if (sock.rQwait("ATEN_AST2100 header", 8)) { return false; }
             sock.rQshift32(); // mysteryFlag
             this._atenLen = sock.rQshift32();
@@ -46,6 +48,7 @@ export default class AtenAst2100DecoderWrapper {
         if (!this._decoder) {
             this._decoder = new Ast2100Decoder(width, height, (bx, by, bw, bh, buf) => {
                 display.blitImage(bx, by, bw, bh, buf, 0);
+                this.painted = true;
             });
         }
 

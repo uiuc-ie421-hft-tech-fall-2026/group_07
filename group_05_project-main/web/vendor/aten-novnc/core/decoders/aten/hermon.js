@@ -13,11 +13,13 @@ export default class AtenHermonDecoder {
         this._atenLen = -1;
         this._atenType = -1;
         this._subrectBuf = null;
+        this.painted = false;
     }
 
     decodeRect(x, y, width, height, sock, display, depth) {
         // Phase 1: Read the ATEN header (mysteryFlag + data length)
         if (this._atenLen === -1) {
+            this.painted = false;
             if (sock.rQwait("ATEN_HERMON header", 8)) { return false; }
             sock.rQshift32(); // mysteryFlag
             this._atenLen = sock.rQshift32();
@@ -78,6 +80,7 @@ export default class AtenHermonDecoder {
                     rgba[i * 4 + 3] = 255;
                 }
                 display.blitImage(sx * 16, sy * 16, 16, 16, rgba, 0);
+                this.painted = true;
                 this._atenLen -= blockBytes;
             } else if (this._atenType === 1) {
                 // RAW mode - read line by line
@@ -95,6 +98,7 @@ export default class AtenHermonDecoder {
                 }
                 const curY = y + (height - Math.ceil(this._atenLen / bytesPerLine));
                 display.blitImage(x, curY, width, 1, rgba, 0);
+                this.painted = true;
                 this._atenLen -= bytesPerLine;
             } else {
                 Log.Error('Unknown ATEN_HERMON type: ' + this._atenType);
