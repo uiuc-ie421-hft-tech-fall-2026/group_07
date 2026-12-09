@@ -33,7 +33,7 @@ READY_SETTLE=${READY_SETTLE:-2}
 # its config and the EDID once. kvm-usb restarts before kvm-web (see restart_services).
 SERVICES=(kvm-usb kvm-web kvm-stream kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http kvm-monitor)
 declare -A WATCH=(
-    [kvm-web]="build/kvm-web web config/hid_mappings.csv"
+    [kvm-web]="build/kvm-web web config/hid_mappings.csv config/gpio_pinout.conf"
     [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh bin/mediamtx config/mediamtx.yml config/edid.txt"
     [kvm-usb]="scripts/usb_gadget.sh"
     [kvm-hub]="services/kvm-hub services/kvm-mcp agent/triage.py"

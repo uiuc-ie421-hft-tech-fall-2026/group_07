@@ -100,7 +100,7 @@ class ActivateReleaseTest(unittest.TestCase):
         (self.old / "uploads" / "disk.img").write_text("image")
         os.symlink(self.old, self.tmp / "pikvm")
 
-    def make_tree(self, path, hub="v1", binary="bin1", web="page"):
+    def make_tree(self, path, hub="v1", binary="bin1", web="page", pins="POWER_PIN=17\n"):
         for rel, text in {
             "Makefile": "all:\n",
             "services/kvm-hub/hub.py": hub,
@@ -109,6 +109,7 @@ class ActivateReleaseTest(unittest.TestCase):
             "web/index.html": web,
             "src/kvm-web": binary,
             "config/hid_mappings.csv": "map",
+            "config/gpio_pinout.conf": pins,
             "scripts/usb_gadget.sh": "usb",
             "system/kvm-hub.service": "[Service]\n",
         }.items():
@@ -192,6 +193,12 @@ class ActivateReleaseTest(unittest.TestCase):
     def test_web_change_restarts_web(self):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
         self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page")), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-web"])
+
+    def test_pin_map_change_restarts_web(self):
+        # kvm-web reads config/gpio_pinout.conf from its working directory when it starts.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script(str(self.make_tree(self.tmp / "in-b", pins="POWER_PIN=27\n")), "bbb")
         self.assertEqual(self.restarted(), ["kvm-web"])
 
     def test_usb_gadget_change_restarts_web_after_usb(self):
