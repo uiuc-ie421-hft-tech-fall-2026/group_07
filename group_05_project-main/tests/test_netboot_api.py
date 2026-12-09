@@ -435,6 +435,61 @@ class NetbootApiTest(unittest.TestCase):
         self.assertEqual(json.loads(self.request("/api/boot/current")[2])["image"]["id"], local["id"])
         self.assertEqual(len(json.loads(self.request("/api/boot-images")[2])["images"]), 2)
 
+    def test_every_record_the_api_stores_loads_after_a_restart(self):
+        # Startup refuses a whole catalog over one record it cannot use, so every record the API
+        # stores must pass the loader's checks. Each route gets inputs at the edges of those checks.
+        (self.images / "second.img").write_bytes(b"second image" * 64)
+        long_extension = "a." + "b" * 200
+        (self.remote / long_extension).write_bytes(b"long extension" * 64)
+
+        def upload(filename, name=None):
+            payload = {"filename": filename, "size": 6, **({} if name is None else {"name": name})}
+            status, _, body = self.request("/api/boot-images/upload/start", "POST", payload)
+            if status != 201:
+                return status
+            upload_id = json.loads(body)["uploadId"]
+            status, _, _ = self.request(f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset=0", "POST",
+                                        b"abcdef", {"Content-Type": "application/octet-stream"})
+            if status != 200:
+                return status
+            return self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})[0]
+
+        def download(url):
+            status, _, body = self.request("/api/boot-images/import", "POST", {"source": "url", "url": url})
+            return self.wait_for_job(json.loads(body)["job"]["id"])["status"] if status == 202 else status
+
+        quoted = 'Disk "quoted" \\ back/slash <tag> & co'.ljust(120, "x")
+        for payload in (
+            {"source": "local", "filename": "local.img", "name": quoted},
+            {"source": "local", "filename": "second.img", "name": "Ubuntu 24.04 — résumé ✓"},
+            {"source": "local", "filename": "local.img", "name": ""},
+            {"source": "iscsi", "name": "shell", "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:a"},
+            {"source": "iscsi", "name": "", "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:b"},
+            {"source": "ipxe", "name": "failed", "url": "http://192.168.66.1/rescue/alpine/boot.ipxe"},
+            {"source": "ipxe", "name": "é" * 60, "url": "https://boot.example/x-y_z/menu.ipxe"},
+        ):
+            with self.subTest(payload=payload):
+                status, _, body = self.request("/api/boot-images/import", "POST", payload)
+                self.assertEqual(status, 201, body)
+        self.assertEqual(upload("My Disk (v2) ü.img"), 201)
+        self.assertEqual(upload("n.img", "é" * 60), 201)
+        self.assertEqual(download(f"http://127.0.0.1:{self.source_port}/remote.iso?token=abc#frag"), "completed")
+        # These filenames reach the length limit. The API may refuse them, but a record it keeps
+        # has to load like any other.
+        upload("z" * 296 + ".iso")
+        upload(long_extension)
+        download(f"http://127.0.0.1:{self.source_port}/{long_extension}")
+
+        catalog = self.images / ".boot-catalog.json"
+        stored = catalog.read_bytes()
+        ids = [image["id"] for image in json.loads(self.request("/api/boot-images")[2])["images"]]
+        self.assertGreaterEqual(len(ids), 10)
+        self.server.restart()
+        netboot = json.loads(self.request("/api/netboot")[2])
+        self.assertEqual(netboot["catalogStatus"], "ok", netboot.get("catalogError"))
+        self.assertEqual([image["id"] for image in json.loads(self.request("/api/boot-images")[2])["images"]], ids)
+        self.assertEqual(catalog.read_bytes(), stored)
+
     def test_imports_default_names_and_redact_query_tokens(self):
         status, _, body = self.request("/api/boot-images/upload/start", "POST", {
             "filename": "unnamed.img", "size": 1
