@@ -34,6 +34,7 @@ CHASSIS = "/redfish/v1/Chassis/1"
 MANAGER = "/redfish/v1/Managers/1"
 RESET = SYSTEM + "/Actions/ComputerSystem.Reset"
 RESET_TYPES = ["On", "ForceOff", "GracefulShutdown", "ForceRestart", "PowerCycle"]
+SCENARIOS = ["healthy", "attention", "off", "down"]
 
 
 class Bmc:
@@ -249,13 +250,15 @@ def make_handler(bmc, user, password):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--scenario", choices=["healthy", "attention", "off", "down"],
-                        default=os.environ.get("SCENARIO", "healthy"))
+    parser.add_argument("--scenario", choices=SCENARIOS, default=os.environ.get("SCENARIO", "healthy"))
     parser.add_argument("--name", default=os.environ.get("BMC_NAME") or os.uname().nodename)
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     parser.add_argument("--user", default=os.environ.get("BMC_USER", "lab"))
     parser.add_argument("--password", default=os.environ.get("BMC_PASSWORD", "lab-bmc-password"))
     args = parser.parse_args()
+    # argparse checks --scenario against its choices, but not a default taken from SCENARIO.
+    if args.scenario not in SCENARIOS:
+        parser.error(f"SCENARIO={args.scenario!r} is not one of {', '.join(SCENARIOS)}")
     if args.scenario == "down":
         print(f"{args.name}: scenario 'down', not listening (the hub should report it unreachable)", flush=True)
         threading.Event().wait()
