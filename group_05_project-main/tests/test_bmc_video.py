@@ -676,9 +676,9 @@ class ViewersTest(BridgeCase):
         self.assertEqual(second.screen(), b">2 beside 1")
         self.assertEqual(self.aio.expired, [])
 
-    async def test_retry_cannot_take_an_active_viewer_but_reload_can(self):
-        # Through main()'s handler: an automatic retry must not steal the X9
-        # stream, while a deliberate page reload asks to take over.
+    async def handler(self):
+        """main()'s handler for each /bmc-vnc connection, with main() serving
+        TARGET until the test ends."""
         served = []
 
         @contextlib.asynccontextmanager
@@ -690,7 +690,12 @@ class ViewersTest(BridgeCase):
         self.patch("configuration", lambda: TARGET)
         self.launch(video.main())
         self.assertTrue(await until(lambda: served), "main() did not start serving")
-        handler = served[0]
+        return served[0]
+
+    async def test_retry_cannot_take_an_active_viewer_but_reload_can(self):
+        # Through main()'s handler: an automatic retry must not steal the X9
+        # stream, while a deliberate page reload asks to take over.
+        handler = await self.handler()
         bmc = await FakeBmc().start(self)
         first = FakeBrowser()
         retry = FakeBrowser()
@@ -710,6 +715,24 @@ class ViewersTest(BridgeCase):
         self.assertEqual(first.closed_code, 4009)
         self.assertTrue(await until(bmc.sessions[0].ended.is_set))
         await self.relay(takeover, bmc.sessions[1], b"new active")
+        self.assertFalse(two.done())
+        self.assertEqual(self.logins, [TARGET, TARGET])
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_the_x9_is_free_again_once_its_viewer_leaves(self):
+        # Without ?takeover=1, as a page's retry after a lost connection
+        # asks: the viewer that left must not keep it turned away.
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        first, later = FakeBrowser(), FakeBrowser()
+        one = self.launch(handler(first))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
+        first.outbox.put_nowait(None)  # the first viewer leaves
+        self.assertTrue(await finished(one), "the bridge outlived its browser")
+        two = self.launch(handler(later))
+        self.assertTrue(await until(lambda: bmc.ready(1) or two.done()), "the later viewer was left waiting")
+        self.assertIsNone(later.closed_code, "the later viewer was turned away")
+        await self.relay(later, bmc.sessions[1], b"after 1 left")
         self.assertFalse(two.done())
         self.assertEqual(self.logins, [TARGET, TARGET])
         self.assertEqual(self.aio.expired, [])
