@@ -193,7 +193,7 @@ test-jtag-probe:
 .PHONY: test-repo
 test: test-repo
 test-repo:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene test_plans_index
 
 NODE ?= node
 test-frontend:
