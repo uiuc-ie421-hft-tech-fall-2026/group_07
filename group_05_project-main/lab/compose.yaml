@@ -1,0 +1,57 @@
+# Virtual lab: the hub plus four fake BMC servers, no hardware. See lab/README.md.
+#
+#   docker compose -f lab/compose.yaml up --build      (from group_05_project-main/)
+#   open http://localhost:8080   ->  admin / lab-password-123
+name: ie421-lab
+
+x-fake-bmc: &fake-bmc
+  image: ie421-lab
+  command: ["python3", "/src/lab/fake_bmc.py"]
+  volumes:
+    - ..:/src:ro
+  depends_on:
+    hub-image:
+      condition: service_completed_successfully
+
+services:
+  # Builds the shared image once; the other services reuse it.
+  hub-image:
+    build: .
+    image: ie421-lab
+    command: ["true"]
+
+  hub:
+    image: ie421-lab
+    command: ["bash", "/src/lab/hub-start.sh"]
+    volumes:
+      - ..:/src:ro
+    ports:
+      # Loopback only: the lab uses a known password and plain HTTP.
+      - "127.0.0.1:${LAB_PORT:-8080}:8080"
+    environment:
+      LAB_PORT: ${LAB_PORT:-8080}
+      LAB_PASSWORD: ${LAB_PASSWORD:-lab-password-123}
+      # read keeps the hub's BMC tools read-only; set control to try power and boot actions on the fakes.
+      LAB_BMC_ACCESS: ${LAB_BMC_ACCESS:-read}
+      LAB_POLL_SECONDS: ${LAB_POLL_SECONDS:-20}
+    depends_on:
+      hub-image:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/login.html"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  bmc-a1:
+    <<: *fake-bmc
+    environment: { SCENARIO: healthy, BMC_NAME: rack-a1 }
+  bmc-a2:
+    <<: *fake-bmc
+    environment: { SCENARIO: attention, BMC_NAME: rack-a2 }
+  bmc-b1:
+    <<: *fake-bmc
+    environment: { SCENARIO: "off", BMC_NAME: rack-b1 }
+  bmc-b2:
+    <<: *fake-bmc
+    environment: { SCENARIO: down, BMC_NAME: rack-b2 }

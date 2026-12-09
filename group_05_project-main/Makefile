@@ -193,7 +193,7 @@ test-frontend:
 	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/fan_control_ui.test.cjs tests/inventory_ui.test.cjs tests/console_ui.test.cjs tests/hub_ui.test.cjs tests/servers_ui.test.cjs tests/rack_ui.test.cjs
 
 test-scripts:
-	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh; do bash -n "$$script" || exit; done
+	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh lab/*.sh; do bash -n "$$script" || exit; done
 
 test: test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-jtag-probe test-pico-hid test-frontend test-scripts
 
