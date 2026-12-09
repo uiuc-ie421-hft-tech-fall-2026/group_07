@@ -506,6 +506,37 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         self.assertEqual(len(self.usb_commands()), 4)
         self.assertTrue(self.key_reaches_keyboard())
 
+    def test_switch_that_loses_input_says_so_until_input_is_back(self):
+        self.remove_hid_nodes()
+        # Twice: the second switch starts with both endpoints closed and must not
+        # take that for a board without keyboard and mouse.
+        for _ in range(2):
+            status, body = self.mount()
+            self.assertEqual((status, body["status"], body.get("error"), body.get("mounted"),
+                              body.get("input")),
+                             (500, "error", "input_offline", "disk.img", "offline"))
+            self.assertEqual(body["message"],
+                             "The image was mounted, but the keyboard and mouse did not come back")
+        self.assertFalse(self.input_ready())
+        # Once the device nodes are back, the next key press reopens them.
+        self.create_hid_nodes()
+        self.assertTrue(self.key_reaches_keyboard())
+        self.assertTrue(self.input_ready())
+        self.assertEqual(self.mount(), (200, {"status": "ok", "mounted": "disk.img"}))
+        # The media did change each time, so the audit log does not call these errors.
+        self.assertEqual(self.audit_results(), [("mount_file", "input_offline")] * 2 + [("mount_file", "ok")])
+
+    def test_endpoints_that_never_opened_are_tried_again_only_by_a_switch(self):
+        # As on a board without a gadget: input events and status checks do not
+        # keep trying to open device nodes that have never existed.
+        self.remove_hid_nodes()
+        self.server.restart()
+        self.create_hid_nodes()
+        self.assertFalse(self.input_ready())
+        self.assertFalse(self.key_reaches_keyboard())
+        self.assertEqual(self.mount(), (200, {"status": "ok", "mounted": "disk.img"}))
+        self.assertTrue(self.key_reaches_keyboard())
+
 
 class InputEmulatorLinkTest(unittest.TestCase):
     """KVM_HID_UART sends framed reports to the RP2040 input emulator."""
