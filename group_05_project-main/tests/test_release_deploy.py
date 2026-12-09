@@ -1,5 +1,7 @@
 """scripts/activate_release.sh: releases, the /opt/pikvm switch, selective restarts, rollback."""
+import hashlib
 import os
+import resource
 import shutil
 import stat
 import subprocess
@@ -52,6 +54,13 @@ release=$(readlink -f "$PIKVM_LINK")
 release=${release##*/}
 [[ "$DOWN" == "kvm-web $release" || " $NO_ANSWER " == *" $release "* ]] && exit 7
 exit 0
+"""
+
+# cp, except that a copy to a .migrating- name comes out a byte short and still succeeds.
+SHORT_CP = """#!/bin/bash
+/bin/cp "$@" || exit
+dest=${@: -1}
+if [[ ${dest##*/} == .migrating-* ]]; then truncate -s -1 -- "$dest"; fi
 """
 
 
@@ -138,10 +147,11 @@ class ActivateReleaseTest(unittest.TestCase):
             (path / rel).write_text(text)
         return str(path)
 
-    def run_script(self, *args, check=True):
+    def run_script(self, *args, check=True, preexec_fn=None):
         self.log.write_text("")
         Path(str(self.log) + ".where").write_text("")
-        result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True)
+        result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True,
+                                preexec_fn=preexec_fn)
         if check:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
@@ -152,6 +162,10 @@ class ActivateReleaseTest(unittest.TestCase):
     def restarts(self):
         """(service, release the link pointed at) for each restart."""
         return [tuple(line.split()) for line in Path(str(self.log) + ".where").read_text().splitlines()]
+
+    @staticmethod
+    def digests(folder):
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()}
 
     def releases(self):
         return sorted(p.name for p in (self.tmp / "releases").iterdir() if (p / ".release").exists())
@@ -466,6 +480,80 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
         self.assertEqual((secrets / "x9-lab").read_text(), "password")
         self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o750)
+
+    def test_failed_upload_copy_stops_before_the_switch_and_a_retry_finishes(self):
+        (self.old / "uploads" / "big.img").write_bytes(os.urandom(256 * 1024))
+        src = str(self.make_tree(self.tmp / "in-a"))
+        uploads = self.tmp / "state" / "uploads"
+        # Writes past 64 KiB fail, as they do on a disk that fills up.
+        result = self.run_script(src, "aaa", check=False,
+                                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not copy", result.stderr)
+        self.assertEqual(self.running(), self.old)
+        self.assertNotIn("big.img", self.digests(uploads), "no partial file under the real name")
+        self.assertEqual([name for name in self.digests(uploads) if name.startswith(".")], [])
+        # A copy killed part way, as by a dropped SSH session, leaves its temporary file; the retry
+        # clears it.
+        (uploads / ".migrating-gone.img").write_text("part of an upload")
+        self.run_script(src, "aaa")
+        self.assertEqual(self.digests(uploads), self.digests(self.old / "uploads"))
+
+    def test_upload_copied_short_stops_before_the_switch(self):
+        # cp reports success, but the copy is a byte short (the file shrank as it was read, say).
+        fake_bin = self.tmp / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "cp").write_text(SHORT_CP)
+        (fake_bin / "cp").chmod(0o755)
+        self.env["PATH"] = f"{fake_bin}:{self.env['PATH']}"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not copy", result.stderr)
+        self.assertEqual(self.running(), self.old)
+        self.assertEqual(self.digests(self.tmp / "state" / "uploads"), {})
+
+    def test_uploads_merge_into_a_state_folder_that_has_files_and_keep_both_on_a_clash(self):
+        uploads = self.tmp / "state" / "uploads"
+        uploads.mkdir(parents=True)
+        (uploads / "disk.img").write_text("uploaded to a release")
+        (self.old / "uploads" / "extra.iso").write_text("extra")
+        # An upload kvm-web is still writing; it links the file to its name once it is complete.
+        (self.old / "uploads" / ".upload-abc123").write_text("half an upload")
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.assertEqual(sorted(self.digests(uploads)), ["disk.from-previous.img", "disk.img", "extra.iso"])
+        self.assertEqual((uploads / "disk.img").read_text(), "uploaded to a release")
+        self.assertEqual((uploads / "disk.from-previous.img").read_text(), "image")
+        self.assertEqual((uploads / "extra.iso").read_text(), "extra")
+        self.assertEqual((self.old / "uploads" / "disk.img").read_text(), "image", "the checkout keeps its files")
+
+    def test_uploads_symlink_is_copied_as_a_link_and_a_folder_stops_the_activation(self):
+        os.symlink("/srv/isos/big.iso", self.old / "uploads" / "big.iso")
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.assertEqual(os.readlink(self.tmp / "state" / "uploads" / "big.iso"), "/srv/isos/big.iso")
+        self.run_script("--rollback")
+        (self.old / "uploads" / "drivers").mkdir()
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("drivers is not a file", result.stderr)
+        self.assertEqual(self.running(), self.old)
+
+    def test_upload_links_are_copied_once_and_still_point_at_the_same_files(self):
+        uploads, state = self.old / "uploads", self.tmp / "state" / "uploads"
+        os.symlink("/srv/isos/big.iso", uploads / "big.iso")
+        (self.old / "isos").mkdir()
+        (self.old / "isos" / "win.iso").write_text("windows")
+        os.symlink("../isos/win.iso", uploads / "win.iso")
+        # Each new release copies the checkout's uploads again, after a rollback to the checkout.
+        for name in ("aaa", "bbb", "ccc"):
+            if name != "aaa":
+                self.run_script("--rollback")
+            self.run_script(str(self.make_tree(self.tmp / f"in-{name}")), name)
+            self.assertEqual(sorted(os.listdir(state)), ["big.iso", "disk.img", "win.iso"], name)
+        self.assertEqual(os.readlink(state / "big.iso"), "/srv/isos/big.iso")
+        # The relative link would point elsewhere from the state folder, so its copy points by full path.
+        self.assertTrue(os.readlink(state / "win.iso").startswith("/"))
+        self.assertEqual(os.path.realpath(state / "win.iso"), os.path.realpath(self.old / "isos" / "win.iso"))
+        self.assertEqual((state / "win.iso").read_text(), "windows")
 
     def test_old_releases_pruned_but_running_and_previous_kept(self):
         for i, name in enumerate(["r1", "r2", "r3", "r4"]):

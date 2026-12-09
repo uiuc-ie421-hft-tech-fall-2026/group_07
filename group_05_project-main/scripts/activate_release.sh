@@ -233,14 +233,73 @@ prune() {
     done
 }
 
+# kvm-web keeps uploads in uploads/ under its working directory; in a release that links to
+# $STATE/uploads. Files in a tree's own uploads/ (an install.sh checkout's) are copied there, each
+# through a temporary name: a copy that fails stops the activation and never leaves part of a file
+# under a real name, and a retry skips what is already there. When a different file of the same name
+# is already there, both are kept: the tree's copy is added as NAME.from-previous.EXT. A link is
+# copied as a link to the same place, never followed.
+migrate_uploads() {
+    local old=$1 src name dest tmp
+    install -d -m 0700 "$STATE/uploads"
+    # What a copy that was killed part way (a dropped SSH session, a power cut) left behind.
+    rm -f -- "$STATE/uploads"/.migrating-*
+    [[ -n "$old" && -d "$old/uploads" && ! -L "$old/uploads" ]] || return 0
+    while IFS= read -r -d '' src; do
+        name=${src##*/}
+        # kvm-web writes an upload as .upload-XXXXXX and links it to its name when complete.
+        [[ $name != .* ]] || continue
+        [[ -f $src || -L $src ]] || die "$src is not a file; copy it into $STATE/uploads yourself and retry"
+        dest=$STATE/uploads/$name
+        if [[ -e $dest || -L $dest ]] && ! same_upload "$src" "$dest"; then
+            if [[ $name == *.* ]]; then dest=$STATE/uploads/${name%.*}.from-previous.${name##*.}
+            else dest=$STATE/uploads/$name.from-previous; fi
+            if [[ -e $dest || -L $dest ]] && ! same_upload "$src" "$dest"; then
+                die "$src differs from $STATE/uploads/$name and from $dest; move one aside and retry"
+            fi
+        fi
+        if [[ -e $dest || -L $dest ]]; then continue; fi
+        if [[ -L $src ]]; then
+            ln -sT -- "$(link_target "$src")" "$dest"
+            echo "Linked upload $name as $dest -> $(readlink -- "$dest")"
+            continue
+        fi
+        tmp=$STATE/uploads/.migrating-$name
+        if cp -a -- "$src" "$tmp" && [[ $(stat -c %s -- "$src") == $(stat -c %s -- "$tmp") ]] &&
+            sync -- "$tmp"; then
+            mv -fT -- "$tmp" "$dest"
+            echo "Copied upload $name to $dest"
+        else
+            rm -f -- "$tmp"
+            die "could not copy $src into $STATE/uploads; $LINK still points at $old"
+        fi
+    done < <(find "$old/uploads" -mindepth 1 -maxdepth 1 -print0)
+}
+
+# Where an upload link points, as an absolute path: a relative target is read from the folder the
+# link is in, so that a copy of the link in $STATE/uploads still points at the same file.
+link_target() {
+    local target
+    target=$(readlink -- "$1")
+    if [[ $target != /* ]]; then target=$(realpath -m -s -- "${1%/*}/$target"); fi
+    printf '%s\n' "$target"
+}
+
+# Whether DEST already holds what migrate_uploads makes of SRC: a link to the same place (links are
+# compared, not followed, since a dangling one has nothing to read), or a file with the same bytes.
+same_upload() {
+    local src=$1 dest=$2
+    if [[ -L $src || -L $dest ]]; then
+        [[ -L $src && -L $dest && $(link_target "$src") == "$(link_target "$dest")" ]]
+    else
+        cmp -s -- "$src" "$dest"
+    fi
+}
+
 # Runtime files kvm-web writes under its working directory live outside releases.
 link_state() {
-    local dir=$1 old
-    install -d -m 0700 "$STATE/uploads"
-    old=$(current)
-    if [[ -n "$old" && -d "$old/uploads" && ! -L "$old/uploads" ]] && [[ -z "$(ls -A "$STATE/uploads")" ]]; then
-        cp -a "$old/uploads/." "$STATE/uploads/" 2>/dev/null || true
-    fi
+    local dir=$1
+    migrate_uploads "$(current)"
     rm -rf -- "$dir/uploads"
     ln -s "$STATE/uploads" "$dir/uploads"
 }
