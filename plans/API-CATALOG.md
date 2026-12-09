@@ -271,7 +271,7 @@ Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces gu
 | Path | Purpose | Auth |
 |---|---|---|
 | `/control` | **HID keyboard/mouse (canonical)** | Cookie on upgrade |
-| `/ws/client` | NBD | Cookie on upgrade |
+| `/ws/client` | NBD | Hub bearer token (`nbd`, `control` or `full`) over WSS; Caddy `forward_auth` asks kvm-hub's `/hub/nbd-auth` |
 | `/ws/telemetry` | sensors | Cookie |
 | `/ws/serial` | SOL | Cookie |
 | `/ws/agent` | triage/playbook events | Cookie |
