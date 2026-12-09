@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700">
+<rect width="1200" height="700" fill="#f6f8fb"/>
+<style>text{font-family:Arial,sans-serif;fill:#172d42}.s{font-size:11px}.m{font-size:14px}.t{font-size:20px;font-weight:bold}</style>
+<text x="24" y="32" class="t">KVM16 BMC: power and network</text>
+<text x="24" y="54" class="m">one controller (Pi 4B + BMC board) drives the 16:1 VGA tree and the 1-of-16 USB selector</text>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#566c82"/></marker></defs>
+<rect x="30" y="90" width="200" height="70" rx="8" fill="white" stroke="#c0392b" stroke-width="2"/>
+<text x="40" y="112" class="m" font-weight="bold">AUX 12 V DC IN</text>
+<text x="40" y="132" class="s">10.8-14 V, panel jack</text>
+<rect x="30" y="190" width="200" height="90" rx="8" fill="white" stroke="#c0392b" stroke-width="2"/>
+<text x="40" y="212" class="m" font-weight="bold">KVM / PoE IN (RJ45)</text>
+<text x="40" y="232" class="s">1U: 802.3at · 2U: 802.3bt</text>
+<text x="40" y="249" class="s">data passes through</text>
+<rect x="290" y="190" width="190" height="90" rx="8" fill="white" stroke="#c0392b" stroke-width="2"/>
+<text x="300" y="212" class="m" font-weight="bold">PoE splitter</text>
+<text x="300" y="232" class="s">12 V out + data out</text>
+<text x="300" y="249" class="s">(off-the-shelf in rev 0)</text>
+<rect x="540" y="90" width="250" height="190" rx="8" fill="white" stroke="#bf7425" stroke-width="2"/>
+<text x="550" y="112" class="m" font-weight="bold">BMC board</text>
+<text x="550" y="132" class="s">ideal-diode OR: AUX | PoE -&gt; 12 V bus</text>
+<text x="550" y="149" class="s">fuse, TVS, INA219 bus monitor</text>
+<text x="550" y="166" class="s">5 V / 5.5 A buck module</text>
+<text x="550" y="183" class="s">LVC244 control buffers</text>
+<text x="550" y="200" class="s">2 fan headers, LM75B</text>
+<text x="550" y="217" class="s">AUX/PoE present, LEDs, UART</text>
+<rect x="850" y="90" width="150" height="70" rx="8" fill="white" stroke="#9462b4" stroke-width="2"/>
+<text x="860" y="112" class="m" font-weight="bold">Pi 4B</text>
+<text x="860" y="132" class="s">5 V via header</text>
+<rect x="850" y="190" width="150" height="70" rx="8" fill="white" stroke="#9462b4" stroke-width="2"/>
+<text x="860" y="212" class="m" font-weight="bold">Capture</text>
+<text x="860" y="232" class="s">VGA-&gt;HDMI-&gt;CSI</text>
+<rect x="1030" y="90" width="150" height="70" rx="8" fill="white" stroke="#17836c" stroke-width="2"/>
+<text x="1040" y="112" class="m" font-weight="bold">USB 1-of-16</text>
+<text x="1040" y="132" class="s">Pi USB-C gadget</text>
+<rect x="1030" y="190" width="150" height="70" rx="8" fill="white" stroke="#2d6fbc" stroke-width="2"/>
+<text x="1040" y="212" class="m" font-weight="bold">VGA 16:1</text>
+<text x="1040" y="232" class="s">B1-B4 + M1</text>
+<polyline points="230,125 540,125" fill="none" stroke="#c0392b" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="230,235 290,235" fill="none" stroke="#c0392b" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="480,225 540,225" fill="none" stroke="#c0392b" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="790,120 850,120" fill="none" stroke="#bf7425" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="790,220 850,220" fill="none" stroke="#bf7425" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="1000,125 1030,125" fill="none" stroke="#17836c" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="1030,225 1000,225" fill="none" stroke="#2d6fbc" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="925,190 925,160" fill="none" stroke="#9462b4" stroke-width="2.5" marker-end="url(#a)"/>
+<polyline points="665,280 665,300 1105,300 1105,260" fill="none" stroke="#bf7425" stroke-width="2.5" stroke-dasharray="2 3" marker-end="url(#a)"/>
+<text x="790" y="296" class="s">S0-S3, EN_B1-4, EN_OUT, USB_REQUEST (buffered)</text>
+<polyline points="385,280 385,340 1015,340 1015,140 1000,140" fill="none" stroke="#3b6e8f" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="420" y="334" class="s">Pi Ethernet (data through the splitter)</text>
+<rect x="30" y="380" width="540" height="200" rx="8" fill="#eef3f7" stroke="#3b6e8f" stroke-width="2"/>
+<text x="40" y="402" class="m" font-weight="bold">1U: external BMC switch</text>
+<text x="40" y="422" class="s">KVM/PoE port cables to a switch that also holds</text>
+<text x="40" y="439" class="s">every server&#x27;s IPMI/BMC port and the hub&#x27;s BMC-side port.</text>
+<text x="40" y="456" class="s">Hub two-port mode: hub port B = this switch.</text>
+<text x="40" y="473" class="s">PoE source can be that switch (802.3at).</text>
+<text x="40" y="490" class="s"></text>
+<text x="40" y="507" class="s">rear: KVM/PoE + AUX DC column, 16 VGA in, USB leads</text>
+<text x="40" y="524" class="s">front: LEDs, VGA OUT, 2x 40 mm fans</text>
+<rect x="620" y="380" width="560" height="200" rx="8" fill="#eef3f7" stroke="#3b6e8f" stroke-width="2"/>
+<text x="630" y="402" class="m" font-weight="bold">2U: switch built into the rear</text>
+<text x="630" y="422" class="s">24-port GbE board on a rear shelf: ports 1-16 = server BMCs,</text>
+<text x="630" y="439" class="s">17-22 spare (hub, PDU), 23 = KVM jumper, 24 = uplink.</text>
+<text x="630" y="456" class="s">Mode A (aux power): short rear jumper KVM -&gt; port 23,</text>
+<text x="630" y="473" class="s">  one uplink cable from port 24.</text>
+<text x="630" y="490" class="s">Mode B (PoE power): KVM/PoE port to an 802.3bt PSE,</text>
+<text x="630" y="507" class="s">  port 24 to the hub&#x27;s BMC-side port.</text>
+<text x="630" y="524" class="s">rear: 16 VGA (2x8), switch jacks, USB entry, AUX, KVM</text>
+<text x="30" y="610" class="m">1U: 12 V bus 14.1 W · PoE needs 16.02 W at the PD (min at-4, planned at-4) · aux 12 V 2.0 A</text>
+<text x="30" y="634" class="m">2U: 12 V bus 30.1 W · PoE needs 34.2 W at the PD (min bt-5, planned bt-6) · aux 12 V 4.0 A</text>
+</svg>
