@@ -178,11 +178,12 @@ async def stop(task):
 
 
 class FakeBrowser:
-    """The browser end of /bmc-vnc as bridge() uses it. Frames put in
-    outbox go to the bridge in order, and None leaves; frames from the
-    bridge land in inbox. With flood, once outbox is empty the browser
-    sends that many bytes of input in frames of chunk bytes, as fast as the
-    bridge takes them."""
+    """The browser end of /bmc-vnc as bridge() and main()'s handler use it.
+    Frames put in outbox go to the bridge in order, and None leaves; frames
+    from the bridge land in inbox. With flood, once outbox is empty the
+    browser sends that many bytes of input in frames of chunk bytes, as fast
+    as the bridge takes them. closed is the code and reason the server
+    closed the connection with, if it did."""
 
     def __init__(self, frames=BROWSER_FRAMES, flood=0, chunk=65536):
         self.inbox = []
@@ -191,12 +192,18 @@ class FakeBrowser:
             self.outbox.put_nowait(frame)
         self.flood = flood
         self.chunk = chunk
+        self.request = types.SimpleNamespace(path="/bmc-vnc")
+        self.closed = None
 
     async def send(self, frame):
         self.inbox.append(bytes(frame))
 
     async def recv(self):
         return await self.outbox.get()
+
+    async def close(self, code=1000, reason=""):
+        if self.closed is None:
+            self.closed = (code, reason)
 
     def __aiter__(self):
         return self
@@ -464,9 +471,11 @@ class ViewersTest(BridgeCase):
         self.assertEqual(second.screen(), b">2 beside 1")
         self.assertEqual(self.aio.expired, [])
 
-    async def test_a_new_tab_opens_beside_the_one_already_open(self):
+    async def test_a_new_tab_leaves_the_open_one_running(self):
         # Through main()'s handler, not bridge() alone: before f8d72a1 the
         # handler cancelled the open viewer whenever a new tab connected.
+        # A new tab that does not ask to take over may get an X9 session of
+        # its own or be turned away; either way the open tab keeps its own.
         served = []
 
         @contextlib.asynccontextmanager
@@ -484,13 +493,14 @@ class ViewersTest(BridgeCase):
         one = self.launch(handler(first))
         self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
         two = self.launch(handler(second))
-        self.assertTrue(await until(lambda: bmc.ready(1)), "the new tab waited for the open one")
+        self.assertTrue(await until(lambda: bmc.ready(1) or two.done()), "the new tab was left waiting")
+        if two.done():
+            self.assertIsNone(two.exception(), "turning the new tab away failed")
         self.assertFalse(one.done(), "the new tab ended the open one")
-        self.assertEqual(self.logins, [TARGET, TARGET])  # main()'s target, once per viewer
-        await self.relay(first, bmc.sessions[0], b"1 beside 2")
-        await self.relay(second, bmc.sessions[1], b"2 beside 1")
+        self.assertIsNone(first.closed, "the new tab closed the open one")
+        self.assertEqual(self.logins[0], TARGET)  # main()'s target
+        await self.relay(first, bmc.sessions[0], b"1 after 2 came")
         self.assertFalse(one.done())
-        self.assertFalse(two.done())
         self.assertFalse(bmc.sessions[0].ended.is_set())
         self.assertEqual(self.aio.expired, [])
 
