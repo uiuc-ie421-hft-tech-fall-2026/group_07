@@ -43,7 +43,9 @@ log(f"{len(parts)} part records, {sum(len(p.solids) for p in parts)} solids")
 
 # ====================================================================== printed parts
 log("exporting printed parts")
-printed = {}            # none: the drive trays are Supermicro OEM (2026-12-08); fit-test prints: print_fit.py
+# Rev C.2: the PSU skids are printed (the drive trays are Supermicro OEM; fit-test prints: print_fit.py)
+printed = {p.name: p.extra["print_solid"] for p in parts if p.kind == "print"}
+print_qty = {p.name: p.qty for p in parts if p.kind == "print"}
 for f_ in os.listdir(OUT["print"]):
     if f_.startswith(("P01_", "P02_", "P03_", "P04_")):      # the retired printed sled
         os.remove(os.path.join(OUT["print"], f_))
@@ -53,7 +55,7 @@ for name, s in printed.items():
     export_step(s, os.path.join(OUT["print"], f"{name}.step"))
     pin_step(os.path.join(OUT["print"], f"{name}.step"))
     bb = s.bounding_box()
-    print_rows.append(dict(part=name, volume_cm3=round(s.volume / 1000, 2),
+    print_rows.append(dict(part=name, qty=print_qty[name], volume_cm3=round(s.volume / 1000, 2),
                            petg_g=round(s.volume / 1000 * 1.27, 1),
                            bbox_mm=f"{bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.1f}",
                            valid=bool(s.is_valid)))
@@ -364,6 +366,139 @@ log(f"angle: {len(cuts)} pieces, {total_angle/1000:.2f} m, {len(bars)} x 8 ft ba
 
 J07_Y = next(fp["outer"][1] for fp in SPECS["S07_front_band"].flange_hole_points() if fp["edge"] == "S")
 # ====================================================================== geometric checks
+# ====================================================================== joints and hardware
+def _slots(name):
+    fl = FLATS[name]
+    return sum(1 for h in fl["holes"] if len(h) > 2 and h[2] == "slot")
+
+
+def hp(prefix):
+    return sum(_slots(r["part"]) * r["qty"] for r in flat_rows if r["part"].startswith(prefix))
+
+
+lid_holes = sum(1 for f in SPECS["S05_lid"].features if f[0] == "circle")
+n_s15 = len(CH.bp_clip_screws())
+# ---- joint schedule (Rev C.1).  Tab-locked joints have NO fasteners: ----------------------
+tab_locked = [
+    ("T01", "Dividers -> floor (bottom tabs in slots) and -> roof (top tabs through slots, folded flat)",
+     sum(1 for r in CH.SLOT_REPORT if r["part"].startswith(("S09", "S10", "S11")))),
+    ("T02", "Fan wall -> floor (bottom tabs in slots)", sum(1 for r in CH.SLOT_REPORT if r["part"].startswith("S12"))),
+    ("T03", "PSU divider S13 + right guide S18 -> floor (bottom tabs) and -> PSU cage top (top tongues folded)",
+     sum(1 for r in CH.SLOT_REPORT if r["part"].startswith(("S13", "S18")))),
+]
+joints = [
+    # id, joint, qty, rivet version, screw version, access
+    ("J01", "S01 floor side flanges -> side skins", hp("S01"), "1/8 dome rivet, head outside",
+     "M3x5 button outside + washer + plain M3 nut inside, threadlocker (x5: a longer tip reaches the outer divider)", "inside, before the bay"),
+    ("J07", "S07 band bottom flange -> roof (beside each divider: the bay hangs from it); top flange ends -> rails", hp("S07"), "1/8 rivet",
+     "bottom: M3x6 wafer head under the roof + washer + nut on the flange; top: M3x4 button into tapped rail (a 6 mm tip reaches the lid)", "before the trays"),
+    ("J21", "S08 roof side flanges -> skins (the bay hangs from the skins as well as the band)", hp("S08"), "1/8 rivet",
+     "M3x5 button outside + washer + plain M3 nut inside, threadlocker (x5: tip clear of the outer divider)", "from above, before the lid"),
+    ("J09", "S06 rear panel side flanges -> skins", hp("S06"), "1/8 rivet",
+     "M3x6 button outside + washer + nut inside; one of them gets an internal-tooth washer under the head "
+     "(chassis bond, power review E8)", "inside, before the motherboard"),
+    ("J10", "S14 PSU-cage side flange -> right skin", hp("S14"), "1/8 rivet",
+     "M3x6 button outside + washer + nut inside", "before the PSUs"),
+]
+always_screw = [
+    ("J03", "Skins -> A01 front top rails (z 116, y 30-150)", len(CH.J03_Y) * 2, "M3x6 button into tapped rail web", "outside"),
+    ("J04", "Skins -> A06/A07 posts", len(CH.J04_Y) * len(CH.J04_Z) * 2, "M3x6 button into tapped post leg", "outside"),
+    ("J11", "Lid -> front rails, A04 BP bridge, A03 rear rail (tapped) + fan-wall top flange (speed nuts)",
+     lid_holes - 3 * len(BRIDGE_Y), "M3x6 wafer (head <= 1.0 mm, keeps the 3U height)", ""),
+    ("J12", "Lid -> its own A02 stiffeners (lid assembly)", 3 * len(BRIDGE_Y), "M3x6 wafer into tapped stiffener", ""),
+    ("J13", "A11 clip angles: A03/A04 ends (M3 to the skin under the lid flange, M4 to the bridge web), BP post feet (M4 to post, M3 wafer to floor)",
+     2 * CH.clip_angles(), "M3x8 button + nyloc / M4x10 + nyloc / M4x6 into tapped A03 / M3x4 wafer + nut", ""),
+    ("J14", "Fan wall -> fan posts", 6, "M4x10 + nyloc", ""),
+    ("J15", "Rack ears -> tapped front top rail (2 per ear, top)", 2 * len(EAR_BOLT_Z), f"M{EAR_BOLT_M}x8 flat head (countersunk in the ear) into tapped rail", "after the rails"),
+    ("J15b", "Rack ears -> skins (3 per ear, lower)", 2 * len(EAR_LOW_Z),
+     "M4x8 flat head (countersunk in the ear) + washer + DIN 439 low nut inside the skin (x8: a longer tip reaches the tray path)", "with the skins, BEFORE the bay (nuts unreachable later)"),
+    ("J20", "Rear panel top edge -> A03 rear rail web (tapped)", len(CH.REAR_TOP_X), "M3x6 button into tapped A03", "after A03"),
+    ("J16", "Backplane clips S15" + ("" if BP0_ON_FLOOR else "/S15b") + " -> tapped posts (row by row, from the front, BEFORE the bay)", n_s15,
+     "M3x4 wafer head (<= 1.0 mm) into the tapped post", "driven before the board above goes in; the head then sits in the 1.2 mm PCB-to-clip gap"),
+    ("J17", "Motherboard: M3x8 F-F standoffs on the floor", 15,
+     "M3x4 wafer from below (head <= 1 mm) + M3x6 pan through the board",
+     "standoff holes cut from params.MB_HOLES once M02 is measured (transfer-drilled until then)"),
+    ("J19", "Control bracket, card clamps", 12, "M3x8 button + nyloc (same screw as the J13 skin clips)", ""),
+]
+with open(os.path.join(HERE, "fastening_schedule.csv"), "w", newline="") as f:
+    wr = csv.writer(f)
+    wr.writerow(["id", "joint", "qty", "RIVET version", "SCREW version", "access / note"])
+    for j_ in tab_locked:
+        wr.writerow([j_[0], j_[1], j_[2], "tab-and-slot, no fastener", "tab-and-slot, no fastener",
+                     "waterjet slots set the position" + ("; fold the top tabs flat with pliers" if j_[0] != "T02" else "")])
+    for j_ in joints:
+        wr.writerow(j_)
+    for j_ in always_screw:
+        wr.writerow([j_[0], j_[1], j_[2], j_[3], j_[3], (j_[4] + "; " if j_[4] else "") + "screwed in both versions"])
+n_joint = sum(j_[2] for j_ in joints)
+n_screws_total = n_joint + sum(j_[2] for j_ in always_screw)
+q = {j_[0]: j_[2] for j_ in joints + [(a[0], a[1], a[2]) for a in always_screw]}
+common_hw = [
+    ("Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)", NR * NL,
+     "user's own OEM trays; drive screws come with them"),
+    ("M3 x 8 hex standoff F-F, steel", 15, "motherboard (J17)"),
+    ("M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm)", int((15 + n_s15 + 4) * 1.1),
+     "J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"),
+    ("M3 x 6 pan screw", 15, "motherboard to standoffs (#6 board holes)"),
+    ("M3 x 6 button-head screw (into tapped angle)", q["J03"] + q["J04"] + q["J20"], "J03, J04, J20"),
+    ("M3 x 4 button-head screw (into tapped rail)", 2, "J07 top: a 6 mm tip would reach the lid"),
+    ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", q["J11"] + q["J12"], "J11, J12 lid (keeps the 3U height)"),
+    ("M3 speed nut (U-clip) for 0.8 mm sheet", 3, "fan-wall top flange, lid screws"),
+    ("M4 x 10 screw + nyloc", 2 + 4 + 6, "J13 A04-end clips and post feet, J14 fan wall"),
+    ("M3 x 8 button screw + M3 nyloc", 4 + q["J19"], "J13 bridge-end clips to the skins, J19 control bracket and card clamps"),
+    ("M4 x 6 button screw", 2, "J13 A03-end clips into the tapped rear rail"),
+    ("M3 plain hex nut (J13 post feet)", 4, "same nut as the screw-version through-joints"),
+    *([(f"M{EAR_BOLT_M} x 8 flat-head screw, 90 deg (ISO 10642)", q["J15"], "J15 rack ears into the tapped rail, flush in the ear")]
+      if EAR_BOLT_M != 4 else []),
+    ("M4 x 8 flat-head screw, 90 deg (ISO 10642)", q["J15b"] + (q["J15"] if EAR_BOLT_M == 4 else 0),
+     "J15 rack ears into the tapped rail and J15b through the skin, flush in the ear (not longer: J15b tip)"),
+    ("M4 low hex nut DIN 439 + M4 washer", q["J15b"], "J15b, inside the skin"),
+    ("M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill" + ("; M5 tap + 4.2 mm drill" if EAR_BOLT_M == 5 else ""), 1,
+     "tapping the angle (a spiral-point machine tap in a cordless drill, cutting oil; aluminium angle taps easily)"),
+    ("90 deg countersink bit, 10 mm", 1, "rack-ear screw holes (flush heads)"),
+    ("hand seamer (sheet-metal folding pliers) + smooth-jaw pliers", 1, "perforated folds, 4 mm lips, folding tabs"),
+    ("insulating pad 2 mm (PCB to post), notched at the clips", 4 * NR, "rigid G10/FR4, not foam (a soft pad lets the "
+     "board move back and the drive under-mate, D4); on a copper-free land (M06)"),
+    ("12 mm momentary pushbutton, metal, NO", 1, "PWR (JF1 PWR_ON)"),
+    ("7 mm momentary pushbutton, NO", 2, "RST (recessed, JF1), UID (to the JUIDB2 header: JF1 has no UID switch pin)"),
+    ("3 mm LED + panel clip (green x4, amber/red x1, blue x1)", 6,
+     "one JF1 signal per LED (PWR, HDD, NIC1, NIC2, OH/fan/PWR-fail); check each pin's voltage first. Series resistor "
+     "330 ohm for green/amber on 5 V, 47-68 ohm for the blue UID LED (power review E5)"),
+    ("dual USB-A panel cable for the front USB3/4 header", 1,
+     "CHECK the header first: photo shows a 20-pin USB 3.0 header under the lower full-height card -> low-profile "
+     "right-angle 20-pin cable; a 2x5 USB 2.0 header -> 2x5 cable (board review B8)"),
+    ("JF1 harness length", 1, "JF1 is at the board's front-left corner: 0.9-1.0 m to the right-hand panel, routed under "
+     "the A04 bridge (13.9 mm) and over the roof; mock it with string first (B9, E9)"),
+    ("2x10 2.54 mm IDC/Dupont housing + wire", 1, "JF1 front-panel harness"),
+    ("BPN-SAS-815TQ backplane", 1, "THIRD board for the new 4x3 bay (two already owned)"),
+    ("Supermicro CBL-PWEX-0650 (8-pin JPW board header -> backplane power)", 1,
+     "third backplane; the board's JPW19/21/22/23 are 8-pin with an unpublished pinout: genuine cable only, meter "
+     "every JPW before plugging (a wrong 8-pin can put 12 V on 5 V). Budget 8-10 A per backplane at spin-up (E3)"),
+    ("forward breakout, 4-lane SATA (mini-SAS SFF-8087) to 4 x SATA with SGPIO sideband", 3,
+     "I-SATA0~3 and S-SATA0~3 are 4-lane connectors, not single ports; the sideband lead goes to the 815TQ so its "
+     "fault LEDs work (I-SGPIO2 -> JP51), third for the HBA (E6)"),
+    ("rubber edge grommet strip, 1 m", 1, "on every cable pass and perforated edge a cable crosses (E7)"),
+    ("M3 internal-tooth lock washer", 4, "chassis bond: one J09 screw, PSU-cage J10 screw (E8); check < 0.1 ohm"),
+    ("Kapton tape, 25 mm", 1, "under the bottom 815TQ, on every S15 clip face that touches a board (E4)"),
+    ("G10/FR4 sheet 0.25 and 0.5 mm", 1, "shim the bottom 815TQ to its design height (D8); rigid post pads (D4)"),
+    ("Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade)", 3,
+     "thermal review T1: the NF-A12x25 run near stall against this chassis (~32 CFM total); same 120 x 25 frame"),
+    ("light machine oil / rust preventive", 1, "waterjet-cut mild steel: dry and oil the same day"),
+]
+rivet_hw = [("1/8 in steel blind rivet, dome head, grip 1.6-3.2 mm + backup washers", int(n_joint * 1.15), "J01, J07, J09, J10 (+15%)"),
+            ("hand rivet tool + 3.4 mm (#29/#30) drill", 1, "")]
+n_btn_nut = q["J09"] + q["J10"]
+screw_hw = [
+    ("M3 x 5 button-head screw (ISO 7380)", int((q["J01"] + q["J21"]) * 1.1),
+     "J01 floor flanges, J21 roof flanges (+10%; not longer, the tip would reach the outer dividers)"),
+    ("M3 x 6 button-head screw (ISO 7380)", int(n_btn_nut * 1.1), "J09, J10 (+10%)"),
+    ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", len(CH.j07_x()), "J07 bottom"),
+    ("M3 plain hex nut", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "through-joints"),
+    ("M3 flat washer, 7 mm OD", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "over every flange slot (nut side)"),
+    ("medium-strength threadlocker (blue)", 1, "on every plain nut"),
+    ("2 mm hex key + 5.5 mm nut driver", 1, ""),
+]
+
 log("arithmetic checks")
 checks = {}
 def chk(name, value, limit, cmp, unit="mm", note=""):
@@ -466,8 +601,11 @@ chk("deck_sag_one_way_estimate", sag, 5.0, "<=",
          "board strain below. In the rack the chassis stands on a shelf (M17), which carries the floor")
 chk("board_strain_from_sag_ue", 8 * sag / (D - T - FAN_WALL_Y) ** 2 * PCB_T / 2 * 1e6, 300.0, "<=", unit="ue",
     note="PCB bending strain from the floor sag (BGA concern starts ~500-1000 ue)")
-chk("psu_on_skid_gap", (4.16 + REAR_DZ + 0.5) - (DECK_TOP + PSU_SKID_LAYERS * T), 0.0, ">=",
-    note=f"PSU on {PSU_SKID_LAYERS} stacked strips")
+chk("psu_on_skid_gap", CH.PSU_Z0 - CH.SKID_TOP, 0.0, ">=",
+    note=f"PSU underside over the printed skid top ({CH.SKID_TOP - DECK_TOP:.2f} mm skid)")
+chk("psu_skid_peg_inside_floor", T - PSU_SKID_PEG[1], 0.1, ">=",
+    note="skid pegs stop inside the floor sheet: nothing stands proud under the chassis")
+chk("psu_skid_peg_in_hole", HOLE_D - PSU_SKID_PEG[0], 0.2, ">=", note="peg clearance in the 3.4 floor hole")
 chk("roof_flange_to_top_rail", TOP_RAIL_Z0 - (ROOF_Z + CH.ROOF_FLANGE_L), BEND_TOL, ">=", note="roof slides/lowers under the rails")
 chk("outer_divider_to_J15b_tip", (DIV_X[0] - T_DIV / 2) - (-AT + CH.SCREW_L["J15b"]), 0.3, ">=",
     note="rack-ear screw tip vs the outer divider; falls if the 815TQ pitch (PITCH, M18) comes out large (bay review D1)")
@@ -496,6 +634,34 @@ chk("roof_hanger_deflection", P_div * L_cant ** 3 / (3 * E * (30.0 * T ** 3 / 12
 chk("floor_between_dividers", 5 * (9.0 / PITCH) * PITCH ** 4 / (384 * E * (140.0 * T ** 3 / 12)), 0.3, "<=",
     note="row-0 tray on the floor between two divider tab lines (140 mm strip)")
 # checks whose inputs are still [HOLD] measurements: "provisional" until those are measured (code review C4)
+# fabrication effort (Rev C.2, user 2026-12-09: "verify everything is very easy to fabricate")
+SPEED_NUTS = 3                                     # J11 lid screws into the fan-wall top flange
+TAPPED = {                                         # joint -> (metric size, hand-tapped holes in the angle)
+    "J03": (3, q["J03"]), "J04": (3, q["J04"]), "J07 top": (3, 2), "J11": (3, q["J11"] - SPEED_NUTS),
+    "J12": (3, q["J12"]), "J13 A03 ends": (4, 2), "J15": (EAR_BOLT_M, q["J15"]), "J20": (3, q["J20"]),
+    "J16": (3, q["J16"]),
+}
+tap_sizes = sorted({m for m, n in TAPPED.values() if n})
+n_tapped = sum(n for _, n in TAPPED.values())
+hw_types = sorted({n.split(" (")[0] for n, _, _ in common_hw + (screw_hw if FASTENING == "screw" else rivet_hw)
+                   if (n[:2] in ("M3", "M4", "M5") and " tap " not in n) or n.startswith("1/8 in steel blind rivet")})
+laminated = [sp.name for sp in SPECS.values() if getattr(sp, "layers", 1) > 1]
+print_fp = {n: max(sld.bounding_box().size.X, sld.bounding_box().size.Y) for n, sld in printed.items()}
+chk("fab_tap_sizes", len(tap_sizes), FAB_MAX_TAP_SIZES, "<=", unit="sizes",
+    note=f"taps needed: {', '.join(f'M{m}' for m in tap_sizes)}")
+chk("fab_tapped_holes", n_tapped, FAB_MAX_TAPPED_HOLES, "<=", unit="holes",
+    note="hand-tapped holes in the angle, by joint: " + ", ".join(f"{k} {n}" for k, (_, n) in TAPPED.items()))
+chk("fab_hardware_types", len(hw_types), FAB_MAX_HW_TYPES, "<=", unit="items",
+    note=f"distinct screws / nuts / washers / standoffs to buy ({FASTENING} version)")
+chk("fab_screws_total", n_screws_total, FAB_MAX_SCREWS, "<=", unit="screws",
+    note=f"{FASTENING} version, every joint in fastening_schedule.csv")
+chk("fab_laminated_sheet_parts", len(laminated), 0, "<=", unit="parts",
+    note="no part made of stacked sheet layers (the PSU skids are printed since Rev C.2)" + (f": {laminated}" if laminated else ""))
+chk("fab_printed_parts_fit_bed", max(print_fp.values(), default=0.0), FAB_PRINT_BED, "<=",
+    note="largest printed footprint: " + ", ".join(f"{n} {v:.1f}" for n, v in print_fp.items()))
+chk("psu_skid_printable_height", CH.SKID_TOP - DECK_TOP, 1.0, ">=",
+    note="printed skid at least 5 layers of 0.2 mm")
+
 PROVISIONAL = {
     "top_backplane_to_roof": "DRIVE_CONN_Z", "divider_to_backplane_face": "MATE_GAP", "bp_rear_to_fanwall": "MATE_GAP",
     "max_unsupported_lid_span": "MATE_GAP", "fan_to_motherboard_gap": "MB_REAR_GAP", "FH_card_front_to_DIMMs": "DIMM_V",
@@ -607,7 +773,7 @@ lab = [
     ("Lid stiffeners: screwed to the lid, lift out with it", (221, BRIDGE_Y[1] + 9, 131.2), (-50, -60)),
     ("PSU bay: 2 x PWS-751P-1R", (400, 600, 46.5), (40, -50)),
     ("Rear panel: CSE-119UTS layout (R1)", (150, D, 110), (-40, -50)),
-    ("Flat floor (no hats); PSUs on stacked skids", (0.5, 560, 0.5), (-40, 40)),
+    ("Flat floor (no hats); PSUs on printed skids", (0.5, 560, 0.5), (-40, 40)),
     ("Rack ear from 3/4 angle", (W + 15, 0, 125), (40, -30)),
     ("Tray withdrawn 40 mm, handle open", (lane_x(2) + 60, -40, ROW_BASE[1] + 20), (-60, 60)),
 ]
@@ -701,8 +867,7 @@ annotate_numbered(img, "Bay detail - section through lane 1",
 log("writing BOM and reports")
 bom = []
 for r in print_rows:
-    q = NR * NL
-    bom.append(dict(item=r["part"], qty=q, category="print", spec=f"PETG, {r['bbox_mm']}",
+    bom.append(dict(item=r["part"], qty=r["qty"], category="print", spec=f"PETG, {r['bbox_mm']}",
                     note=f"{r['petg_g']} g each"))
 for r in flat_rows:
     bom.append(dict(item=r["part"], qty=r["qty"], category=f"sheet {r['gauge']}", spec=f"flat {r['flat_w']} x {r['flat_h']}",
@@ -710,138 +875,6 @@ for r in flat_rows:
 for r in angle_rows:
     bom.append(dict(item=r["part"], qty=r["qty"], category="angle 3/4x3/4x1/8", spec=f"{r['length_mm']} mm",
                     note=r["note"]))
-def _slots(name):
-    fl = FLATS[name]
-    return sum(1 for h in fl["holes"] if len(h) > 2 and h[2] == "slot")
-
-
-def hp(prefix):
-    return sum(_slots(r["part"]) * r["qty"] for r in flat_rows if r["part"].startswith(prefix))
-
-
-lid_holes = sum(1 for f in SPECS["S05_lid"].features if f[0] == "circle")
-n_s15 = len(CH.bp_clip_screws())
-# ---- joint schedule (Rev C.1).  Tab-locked joints have NO fasteners: ----------------------
-tab_locked = [
-    ("T01", "Dividers -> floor (bottom tabs in slots) and -> roof (top tabs through slots, folded flat)",
-     sum(1 for r in CH.SLOT_REPORT if r["part"].startswith(("S09", "S10", "S11")))),
-    ("T02", "Fan wall -> floor (bottom tabs in slots)", sum(1 for r in CH.SLOT_REPORT if r["part"].startswith("S12"))),
-    ("T03", "PSU divider S13 + right guide S18 -> floor (bottom tabs) and -> PSU cage top (top tongues folded)",
-     sum(1 for r in CH.SLOT_REPORT if r["part"].startswith(("S13", "S18")))),
-]
-joints = [
-    # id, joint, qty, rivet version, screw version, access
-    ("J01", "S01 floor side flanges -> side skins", hp("S01"), "1/8 dome rivet, head outside",
-     "M3x5 button outside + washer + plain M3 nut inside, threadlocker (x5: a longer tip reaches the outer divider)", "inside, before the bay"),
-    ("J07", "S07 band bottom flange -> roof (beside each divider: the bay hangs from it); top flange ends -> rails", hp("S07"), "1/8 rivet",
-     "bottom: M3x6 wafer head under the roof + washer + nut on the flange; top: M3x4 button into tapped rail (a 6 mm tip reaches the lid)", "before the trays"),
-    ("J21", "S08 roof side flanges -> skins (the bay hangs from the skins as well as the band)", hp("S08"), "1/8 rivet",
-     "M3x5 button outside + washer + plain M3 nut inside, threadlocker (x5: tip clear of the outer divider)", "from above, before the lid"),
-    ("J09", "S06 rear panel side flanges -> skins", hp("S06"), "1/8 rivet",
-     "M3x6 button outside + washer + nut inside; one of them gets an internal-tooth washer under the head "
-     "(chassis bond, power review E8)", "inside, before the motherboard"),
-    ("J10", "S14 PSU-cage side flange -> right skin", hp("S14"), "1/8 rivet",
-     "M3x6 button outside + washer + nut inside", "before the PSUs"),
-]
-always_screw = [
-    ("J03", "Skins -> A01 front top rails (z 116, y 30-150)", len(CH.J03_Y) * 2, "M3x6 button into tapped rail web", "outside"),
-    ("J04", "Skins -> A06/A07 posts", len(CH.J04_Y) * len(CH.J04_Z) * 2, "M3x6 button into tapped post leg", "outside"),
-    ("J11", "Lid -> front rails, A04 BP bridge, A03 rear rail (tapped) + fan-wall top flange (speed nuts)",
-     lid_holes - 3 * len(BRIDGE_Y), "M3x6 wafer (head <= 1.0 mm, keeps the 3U height)", ""),
-    ("J12", "Lid -> its own A02 stiffeners (lid assembly)", 3 * len(BRIDGE_Y), "M3x6 wafer into tapped stiffener", ""),
-    ("J13", "A11 clip angles: A03/A04 ends (M3 to the skin under the lid flange, M4 to the bridge web), BP post feet (M4 to post, M3 wafer to floor)",
-     2 * CH.clip_angles(), "M3x8 button + nyloc / M4x10 + nyloc / M4x6 into tapped A03 / M3x4 wafer + nut", ""),
-    ("J14", "Fan wall -> fan posts", 6, "M4x10 + nyloc", ""),
-    ("J15", "Rack ears -> tapped front top rail (2 per ear, top)", 2 * len(EAR_BOLT_Z), "M5x10 flat head (countersunk in the ear) into tapped rail", "after the rails"),
-    ("J15b", "Rack ears -> skins (3 per ear, lower)", 2 * len(EAR_LOW_Z),
-     "M4x8 flat head (countersunk in the ear) + washer + DIN 439 low nut inside the skin (x8: a longer tip reaches the tray path)", "with the skins, BEFORE the bay (nuts unreachable later)"),
-    ("J20", "Rear panel top edge -> A03 rear rail web (tapped)", len(CH.REAR_TOP_X), "M3x6 button into tapped A03", "after A03"),
-    ("J16", "Backplane clips S15" + ("" if BP0_ON_FLOOR else "/S15b") + " -> tapped posts (row by row, from the front, BEFORE the bay)", n_s15,
-     "M3x4 wafer head (<= 1.0 mm) into the tapped post", "driven before the board above goes in; the head then sits in the 1.2 mm PCB-to-clip gap"),
-    ("J17", "Motherboard: M3x8 F-F standoffs on the floor", 15,
-     "M3x4 wafer from below (head <= 1 mm) + M3x6 pan through the board",
-     "standoff holes cut from params.MB_HOLES once M02 is measured (transfer-drilled until then)"),
-    ("J18", "PSU skids: 4 stacked strips per skid, 4 skids", 8,
-     "M3x3 wafer from below + DIN 439 M3 low nut recessed in the upper layers", "tip stays under the PSU"),
-    ("J19", "Control bracket, card clamps", 12, "M3x8 + nut", ""),
-]
-with open(os.path.join(HERE, "fastening_schedule.csv"), "w", newline="") as f:
-    wr = csv.writer(f)
-    wr.writerow(["id", "joint", "qty", "RIVET version", "SCREW version", "access / note"])
-    for j_ in tab_locked:
-        wr.writerow([j_[0], j_[1], j_[2], "tab-and-slot, no fastener", "tab-and-slot, no fastener",
-                     "waterjet slots set the position" + ("; fold the top tabs flat with pliers" if j_[0] != "T02" else "")])
-    for j_ in joints:
-        wr.writerow(j_)
-    for j_ in always_screw:
-        wr.writerow([j_[0], j_[1], j_[2], j_[3], j_[3], (j_[4] + "; " if j_[4] else "") + "screwed in both versions"])
-n_joint = sum(j_[2] for j_ in joints)
-n_screws_total = n_joint + sum(j_[2] for j_ in always_screw)
-q = {j_[0]: j_[2] for j_ in joints + [(a[0], a[1], a[2]) for a in always_screw]}
-common_hw = [
-    ("Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)", NR * NL,
-     "user's own OEM trays; drive screws come with them"),
-    ("M3 x 8 hex standoff F-F, steel", 15, "motherboard (J17)"),
-    ("M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm)", int((15 + n_s15 + 4) * 1.1),
-     "J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"),
-    ("M3 x 3 wafer / ultra-low-head screw", 10, "J18 PSU skids, from below"),
-    ("M3 low hex nut DIN 439 (1.8 mm)", 10, "J18 PSU skids (recessed)"),
-    ("M3 x 6 pan screw", 15, "motherboard to standoffs (#6 board holes)"),
-    ("M3 x 6 button-head screw (into tapped angle)", q["J03"] + q["J04"] + q["J20"], "J03, J04, J20"),
-    ("M3 x 4 button-head screw (into tapped rail)", 2, "J07 top: a 6 mm tip would reach the lid"),
-    ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", q["J11"] + q["J12"], "J11, J12 lid (keeps the 3U height)"),
-    ("M3 speed nut (U-clip) for 0.8 mm sheet", 3, "fan-wall top flange, lid screws"),
-    ("M3 x 8 screw + nut", q["J19"], "J19: control bracket, card clamps"),
-    ("M4 x 10 screw + nyloc", 2 + 4 + 6, "J13 A04-end clips and post feet, J14 fan wall"),
-    ("M3 x 8 button screw + M3 nyloc", 4, "J13 bridge-end clips to the skins"),
-    ("M4 x 6 button screw", 2, "J13 A03-end clips into the tapped rear rail"),
-    ("M3 plain nut (for J13 post feet)", 4, ""),
-    ("M5 x 10 flat-head screw, 90 deg (ISO 10642)", q["J15"], "J15 rack ears into the tapped rail, flush in the ear"),
-    ("M4 x 8 flat-head screw, 90 deg (ISO 10642)", q["J15b"], "J15b rack ears through the skin, flush in the ear (not longer)"),
-    ("M4 low hex nut DIN 439 + M4 washer", q["J15b"], "J15b, inside the skin"),
-    ("M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill; M5 tap + 4.2 mm drill", 1, "tapping the angle"),
-    ("hand seamer (sheet-metal folding pliers) + smooth-jaw pliers", 1, "perforated folds, 4 mm lips, folding tabs"),
-    ("insulating pad 2 mm (PCB to post), notched at the clips", 4 * NR, "rigid G10/FR4, not foam (a soft pad lets the "
-     "board move back and the drive under-mate, D4); on a copper-free land (M06)"),
-    ("12 mm momentary pushbutton, metal, NO", 1, "PWR (JF1 PWR_ON)"),
-    ("7 mm momentary pushbutton, NO", 2, "RST (recessed, JF1), UID (to the JUIDB2 header: JF1 has no UID switch pin)"),
-    ("3 mm LED + panel clip (green x4, amber/red x1, blue x1)", 6,
-     "one JF1 signal per LED (PWR, HDD, NIC1, NIC2, OH/fan/PWR-fail); check each pin's voltage first. Series resistor "
-     "330 ohm for green/amber on 5 V, 47-68 ohm for the blue UID LED (power review E5)"),
-    ("dual USB-A panel cable for the front USB3/4 header", 1,
-     "CHECK the header first: photo shows a 20-pin USB 3.0 header under the lower full-height card -> low-profile "
-     "right-angle 20-pin cable; a 2x5 USB 2.0 header -> 2x5 cable (board review B8)"),
-    ("JF1 harness length", 1, "JF1 is at the board's front-left corner: 0.9-1.0 m to the right-hand panel, routed under "
-     "the A04 bridge (13.9 mm) and over the roof; mock it with string first (B9, E9)"),
-    ("2x10 2.54 mm IDC/Dupont housing + wire", 1, "JF1 front-panel harness"),
-    ("BPN-SAS-815TQ backplane", 1, "THIRD board for the new 4x3 bay (two already owned)"),
-    ("Supermicro CBL-PWEX-0650 (8-pin JPW board header -> backplane power)", 1,
-     "third backplane; the board's JPW19/21/22/23 are 8-pin with an unpublished pinout: genuine cable only, meter "
-     "every JPW before plugging (a wrong 8-pin can put 12 V on 5 V). Budget 8-10 A per backplane at spin-up (E3)"),
-    ("forward breakout, 4-lane SATA (mini-SAS SFF-8087) to 4 x SATA with SGPIO sideband", 3,
-     "I-SATA0~3 and S-SATA0~3 are 4-lane connectors, not single ports; the sideband lead goes to the 815TQ so its "
-     "fault LEDs work (I-SGPIO2 -> JP51), third for the HBA (E6)"),
-    ("rubber edge grommet strip, 1 m", 1, "on every cable pass and perforated edge a cable crosses (E7)"),
-    ("M3 internal-tooth lock washer", 4, "chassis bond: one J09 screw, PSU-cage J10 screw (E8); check < 0.1 ohm"),
-    ("Kapton tape, 25 mm", 1, "under the bottom 815TQ, on every S15 clip face that touches a board (E4)"),
-    ("G10/FR4 sheet 0.25 and 0.5 mm", 1, "shim the bottom 815TQ to its design height (D8); rigid post pads (D4)"),
-    ("Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade)", 3,
-     "thermal review T1: the NF-A12x25 run near stall against this chassis (~32 CFM total); same 120 x 25 frame"),
-    ("light machine oil / rust preventive", 1, "waterjet-cut mild steel: dry and oil the same day"),
-]
-rivet_hw = [("1/8 in steel blind rivet, dome head, grip 1.6-3.2 mm + backup washers", int(n_joint * 1.15), "J01, J07, J09, J10 (+15%)"),
-            ("hand rivet tool + 3.4 mm (#29/#30) drill", 1, "")]
-n_btn_nut = q["J09"] + q["J10"]
-screw_hw = [
-    ("M3 x 5 button-head screw (ISO 7380)", int((q["J01"] + q["J21"]) * 1.1),
-     "J01 floor flanges, J21 roof flanges (+10%; not longer, the tip would reach the outer dividers)"),
-    ("M3 x 6 button-head screw (ISO 7380)", int(n_btn_nut * 1.1), "J09, J10 (+10%)"),
-    ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", len(CH.j07_x()), "J07 bottom"),
-    ("M3 plain hex nut", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "through-joints"),
-    ("M3 flat washer, 7 mm OD", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "over every flange slot (nut side)"),
-    ("medium-strength threadlocker (blue)", 1, "on every plain nut"),
-    ("2 mm hex key + 5.5 mm nut driver", 1, ""),
-]
 for name, qn, note in common_hw:
     bom.append(dict(item=name, qty=qn, category="hardware/purchase (both versions)", spec="", note=note))
 for name, qn, note in rivet_hw:
@@ -856,7 +889,8 @@ with open(os.path.join(HERE, "bom.csv"), "w", newline="") as f:
 shop = [dict(item=f"steel sheet {g}, {lab} in", qty=k, category="stock", spec=f"${next(cc[3] for cc in SHEET_CATALOG if cc[0] == lab):.2f} each",
              note=f"cheapest stocked combination that nests all parts incl. the fit test ({sheet_mass[g]} kg of chassis parts); see drawings/revC_sheet_nesting.png")
         for g in GAUGES for lab, k in purchase[g]["buy"].items() if k]
-shop.append(dict(item="angle 3/4 x 3/4 x 1/8 in, 8 ft", qty=len(bars), category="stock", spec="steel or aluminium",
+shop.append(dict(item="angle 3/4 x 3/4 x 1/8 in, 8 ft", qty=len(bars), category="stock",
+                 spec="aluminium 6061/6063 (recommended: far easier to saw, drill and tap than steel; steel also works)",
                  note=f"{total_angle / 1000:.2f} m cut; see cut/angle_stock_layout.csv"))
 shop += [b for b in bom if b["category"].startswith("hardware") and
          ("both" in b["category"] or FASTENING.upper() in b["category"])]
@@ -864,6 +898,27 @@ with open(os.path.join(HERE, f"shopping_list_{FASTENING}_version.csv"), "w", new
     wr = csv.DictWriter(f, fieldnames=["item", "qty", "category", "spec", "note"])
     wr.writeheader()
     wr.writerows(shop)
+
+# fabrication operations, by tool (Rev C.2): reports/fabrication_ops.csv
+n_notch = 2 * len(BRIDGE_Y) + 2 * 2 + len(CH.bp_post_x())
+fab_ops = [
+    ("waterjet", "sheet parts cut (every hole, slot, tab and fold perforation is cut by the jet)",
+     sum(r["qty"] for r in flat_rows), "OMAX; deburr, dry and oil the same day"),
+    ("hand seamer", "perforated folds + folded tabs (bend_table.csv)", len(bend_rows), "hand seamer, smooth-jaw pliers"),
+    ("tab-and-slot", "screwless tab joints (T01-T03)", sum(n for _, _, n in tab_locked), "pliers"),
+    ("saw", "angle pieces cut square", len(cuts), "hacksaw or chop saw + stop block"),
+    ("saw", "angle notches (A02 x2 ends, A03/A04 coped ends, A05 top)", n_notch, "two saw cuts + file each"),
+] + [("drill + tap", f"M{m} tapped holes in the angle", sum(n for mm, n in TAPPED.values() if mm == m),
+      f"{ {3: 2.5, 4: 3.3, 5: 4.2}[m]} mm drill, M{m} spiral-point tap")
+     for m in tap_sizes] + [
+    ("countersink", "rack-ear screw holes (flush heads)", 2 * (len(EAR_BOLT_Z) + len(EAR_LOW_Z)), "90 deg countersink"),
+    ("print", "printed parts (PETG)", sum(r["qty"] for r in print_rows), ", ".join(r["part"] for r in print_rows)),
+    ("assemble", f"screws ({FASTENING} version)", n_screws_total, f"{len(hw_types)} distinct hardware items"),
+]
+with open(os.path.join(OUT["reports"], "fabrication_ops.csv"), "w", newline="") as f:
+    wr = csv.writer(f)
+    wr.writerow(["tool", "operation", "count", "how"])
+    wr.writerows(fab_ops)
 
 report = dict(revision="C", generated_by="build_all.py", fabrication_release=False,
               params=dict(W=W, D=D, H=H, lanes=NL, rows=NR, lane_pitch=PITCH, row_pitch=ROW_P,
@@ -882,7 +937,10 @@ report = dict(revision="C", generated_by="build_all.py", fabrication_release=Fal
               tray_hook=SL.hook_report(), printed=print_rows,
               sheets=dict(purchase={g: {k: v for k, v in purchase[g].items()} for g in GAUGES},
                           steel_kg=sheet_mass, catalog=SHEET_CATALOG, parts=len(flat_rows)),
-              angle=dict(pieces=len(cuts), total_m=round(total_angle / 1000, 2), bars_8ft=len(bars)))
+              angle=dict(pieces=len(cuts), total_m=round(total_angle / 1000, 2), bars_8ft=len(bars)),
+              fabrication=dict(ops=[dict(tool=a, operation=b, count=c, how=d) for a, b, c, d in fab_ops],
+                               tapped_by_joint={k: dict(size=f"M{m}", holes=n) for k, (m, n) in TAPPED.items()},
+                               hardware_items=hw_types))
 json.dump(report, open(os.path.join(OUT["reports"], "checks.json"), "w"), indent=1, default=str)
 
 # ====================================================================== fit-test outputs (review S03)

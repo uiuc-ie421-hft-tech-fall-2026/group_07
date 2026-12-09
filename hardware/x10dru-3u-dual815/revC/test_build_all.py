@@ -30,6 +30,13 @@ FAULTS = {
     "trays too wide for the lanes": ({"TRAY_W": "107.6"}, "tray_side_clearance"),
     "fastener holes below the smallest pierce": ({"HOLE_D": "1.2"}, "DFM min_hole"),
     "tab slots narrower than the jet can pierce": ({"TAB_SLOT_W": "1.2"}, "DFM min_hole"),
+    # fabrication effort (Rev C.2)
+    "third tap size (M5 ear screws)": ({"EAR_BOLT_M": "5"}, "fab_tap_sizes"),
+    "printed skid taller than the PSU underside": ({"PSU_SKID_GAP": "-0.2"}, "psu_on_skid_gap"),
+    "skid peg pokes out under the floor": ({"PSU_SKID_PEG": "(3.0, 0.9)"}, "psu_skid_peg_inside_floor"),
+    "skid peg too fat for the floor hole": ({"PSU_SKID_PEG": "(3.3, 0.6)"}, "psu_skid_peg_in_hole"),
+    "printed part larger than the bed": ({"FAB_PRINT_BED": "150.0"}, "fab_printed_parts_fit_bed"),
+    "more tapped holes than allowed": ({"FAB_MAX_TAPPED_HOLES": "50"}, "fab_tapped_holes"),
 }
 
 

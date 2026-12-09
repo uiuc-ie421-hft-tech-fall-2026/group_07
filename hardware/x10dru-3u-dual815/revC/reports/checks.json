@@ -382,12 +382,28 @@
    "provisional": "PCB_T"
   },
   "psu_on_skid_gap": {
-   "value": 0.065,
+   "value": 0.15,
    "limit": 0.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": "PSU on 4 stacked strips"
+   "note": "PSU underside over the printed skid top (3.09 mm skid)"
+  },
+  "psu_skid_peg_inside_floor": {
+   "value": 0.194,
+   "limit": 0.1,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "skid pegs stop inside the floor sheet: nothing stands proud under the chassis"
+  },
+  "psu_skid_peg_in_hole": {
+   "value": 0.4,
+   "limit": 0.2,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "peg clearance in the 3.4 floor hole"
   },
   "roof_flange_to_top_rail": {
    "value": 2.713,
@@ -454,11 +470,67 @@
    "unit": "mm",
    "ok": true,
    "note": "row-0 tray on the floor between two divider tab lines (140 mm strip)"
+  },
+  "fab_tap_sizes": {
+   "value": 2,
+   "limit": 2,
+   "rule": "<=",
+   "unit": "sizes",
+   "ok": true,
+   "note": "taps needed: M3, M4"
+  },
+  "fab_tapped_holes": {
+   "value": 62,
+   "limit": 62,
+   "rule": "<=",
+   "unit": "holes",
+   "ok": true,
+   "note": "hand-tapped holes in the angle, by joint: J03 8, J04 12, J07 top 2, J11 10, J12 9, J13 A03 ends 2, J15 4, J20 3, J16 12"
+  },
+  "fab_hardware_types": {
+   "value": 16,
+   "limit": 16,
+   "rule": "<=",
+   "unit": "items",
+   "ok": true,
+   "note": "distinct screws / nuts / washers / standoffs to buy (screw version)"
+  },
+  "fab_screws_total": {
+   "value": 155,
+   "limit": 155,
+   "rule": "<=",
+   "unit": "screws",
+   "ok": true,
+   "note": "screw version, every joint in fastening_schedule.csv"
+  },
+  "fab_laminated_sheet_parts": {
+   "value": 0,
+   "limit": 0,
+   "rule": "<=",
+   "unit": "parts",
+   "ok": true,
+   "note": "no part made of stacked sheet layers (the PSU skids are printed since Rev C.2)"
+  },
+  "fab_printed_parts_fit_bed": {
+   "value": 179.5,
+   "limit": 250.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "largest printed footprint: P05_PSU_skid 179.5"
+  },
+  "psu_skid_printable_height": {
+   "value": 3.09,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "printed skid at least 5 layers of 0.2 mm"
   }
  },
  "assembly": {
   "fasteners": {
-   "envelopes": 197,
+   "envelopes": 181,
    "conflicts": []
   },
   "insertion": [
@@ -553,7 +625,7 @@
     "first_hit": null
    },
    {
-    "step": "13 PSU skids",
+    "step": "13 printed PSU skids, pegs into the floor holes",
     "ok": true,
     "first_hit": null
    },
@@ -633,7 +705,7 @@
  },
  "fastening": {
   "joints_rivet_or_screw": 39,
-  "screws_total": 163,
+  "screws_total": 155,
   "tab_locked": [
    {
     "id": "T01",
@@ -1644,7 +1716,16 @@
   "margin_z": 2.0,
   "ligament_to_divider_front": 26.0
  },
- "printed": [],
+ "printed": [
+  {
+   "part": "P05_PSU_skid",
+   "qty": 4,
+   "volume_cm3": 6.66,
+   "petg_g": 8.5,
+   "bbox_mm": "12.0 x 179.5 x 3.7",
+   "valid": true
+  }
+ ],
  "sheets": {
   "purchase": {
    "1/32 in": {
@@ -1653,7 +1734,7 @@
      "24x48": 0
     },
     "cost_usd": 110.94,
-    "parts_area_m2": 1.333,
+    "parts_area_m2": 1.28,
     "tried": [
      {
       "combo": [
@@ -1723,7 +1804,7 @@
    }
   },
   "steel_kg": {
-   "1/32 in": 7.22,
+   "1/32 in": 7.02,
    "1/64 in": 0.28
   },
   "catalog": [
@@ -1742,11 +1823,131 @@
     2
    ]
   ],
-  "parts": 21
+  "parts": 19
  },
  "angle": {
   "pieces": 29,
   "total_m": 4.08,
   "bars_8ft": 2
+ },
+ "fabrication": {
+  "ops": [
+   {
+    "tool": "waterjet",
+    "operation": "sheet parts cut (every hole, slot, tab and fold perforation is cut by the jet)",
+    "count": 31,
+    "how": "OMAX; deburr, dry and oil the same day"
+   },
+   {
+    "tool": "hand seamer",
+    "operation": "perforated folds + folded tabs (bend_table.csv)",
+    "count": 51,
+    "how": "hand seamer, smooth-jaw pliers"
+   },
+   {
+    "tool": "tab-and-slot",
+    "operation": "screwless tab joints (T01-T03)",
+    "count": 48,
+    "how": "pliers"
+   },
+   {
+    "tool": "saw",
+    "operation": "angle pieces cut square",
+    "count": 29,
+    "how": "hacksaw or chop saw + stop block"
+   },
+   {
+    "tool": "saw",
+    "operation": "angle notches (A02 x2 ends, A03/A04 coped ends, A05 top)",
+    "count": 14,
+    "how": "two saw cuts + file each"
+   },
+   {
+    "tool": "drill + tap",
+    "operation": "M3 tapped holes in the angle",
+    "count": 56,
+    "how": "2.5 mm drill, M3 spiral-point tap"
+   },
+   {
+    "tool": "drill + tap",
+    "operation": "M4 tapped holes in the angle",
+    "count": 6,
+    "how": "3.3 mm drill, M4 spiral-point tap"
+   },
+   {
+    "tool": "countersink",
+    "operation": "rack-ear screw holes (flush heads)",
+    "count": 10,
+    "how": "90 deg countersink"
+   },
+   {
+    "tool": "print",
+    "operation": "printed parts (PETG)",
+    "count": 4,
+    "how": "P05_PSU_skid"
+   },
+   {
+    "tool": "assemble",
+    "operation": "screws (screw version)",
+    "count": 155,
+    "how": "16 distinct hardware items"
+   }
+  ],
+  "tapped_by_joint": {
+   "J03": {
+    "size": "M3",
+    "holes": 8
+   },
+   "J04": {
+    "size": "M3",
+    "holes": 12
+   },
+   "J07 top": {
+    "size": "M3",
+    "holes": 2
+   },
+   "J11": {
+    "size": "M3",
+    "holes": 10
+   },
+   "J12": {
+    "size": "M3",
+    "holes": 9
+   },
+   "J13 A03 ends": {
+    "size": "M4",
+    "holes": 2
+   },
+   "J15": {
+    "size": "M4",
+    "holes": 4
+   },
+   "J20": {
+    "size": "M3",
+    "holes": 3
+   },
+   "J16": {
+    "size": "M3",
+    "holes": 12
+   }
+  },
+  "hardware_items": [
+   "M3 flat washer, 7 mm OD",
+   "M3 internal-tooth lock washer",
+   "M3 plain hex nut",
+   "M3 speed nut",
+   "M3 x 4 button-head screw",
+   "M3 x 4 wafer / ultra-low-head screw",
+   "M3 x 5 button-head screw",
+   "M3 x 6 button-head screw",
+   "M3 x 6 pan screw",
+   "M3 x 6 wafer / ultra-low-head screw",
+   "M3 x 8 button screw + M3 nyloc",
+   "M3 x 8 hex standoff F-F, steel",
+   "M4 low hex nut DIN 439 + M4 washer",
+   "M4 x 10 screw + nyloc",
+   "M4 x 6 button screw",
+   "M4 x 8 flat-head screw, 90 deg"
+  ]
  }
 }

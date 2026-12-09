@@ -35,7 +35,7 @@ No brake. Every panel bend is a perforated fold line, and the parts a die would 
    - The floor becomes a flat 1/32 sheet.
    - Two 3/4 in angles run along the bottom of the side skins. They replace the floor's 691 mm side flanges and stiffen its long edges. (The legs end at x = 3.97 and z = 3.97, which clears lane 0 (x ≥ 6.3), the bottom sleds (z ≥ 7.3) and the board edge (x 5.6 at z ≥ 8.8).)
    - The motherboard sits on M3 × 8 F-F standoffs screwed from below (M3 wafer heads, ≤1 mm under the floor). The board drops 0.56 mm, which raises the cooler-to-lid clearance from 1.85 to 2.41 mm.
-   - The PSUs drop by the same 0.56 mm and ride on flat skids: 4 stacked waterjet strips, plus the right bottom angle.
+   - The PSUs drop by the same 0.56 mm and ride on flat skids: 4 stacked waterjet strips, plus the right bottom angle (Rev C.2: one printed PETG skid per PSU side instead, pegged into the floor, no screws).
    - Dividers, backplane posts and the fan-wall foot screw to the floor instead of to hat crowns. No access holes are needed.
    - **Cost:** estimated motherboard-zone sag is about 1.4 mm under 40 N (floor + board, counted as separate plates, so this is the pessimistic case). With hats it was 0.2 mm. A 1.4 mm sag across 430 mm bends the board by about 60 µε, harmless for a PCB, but the floor will feel softer than the OEM's 1.2 mm embossed pan.
    - **Gain:** minus 56 bends, minus 252 screws and nuts, minus 15 access holes, and no hat orientation to get wrong.
@@ -61,7 +61,7 @@ Steps marked **gate** must pass before anything after them starts.
 | 1 | CAD update (**done 2026-11-14**) | Implement Rev C.1 (flat floor, bottom angles, 6 mm flanges, jig). Clear the open waterjet findings. Rerun `build_all.py`: re-nest with the 12.7 mm edge margin and spacing, write waterjet DXFs per part and per sheet, bend table, full assembly check with backplanes before the bay. | me | cut-ready files, checks.json |
 | 2 | **Measure** (gate for the parts they affect) | M02 board holes (floor standoff holes), M05/M06 backplane and mating depth (posts, slot range), M11 PSU latch (S14), M12 rear I/O (S06), M13 actual sheet thickness | you, with the hardware | measurements.csv filled |
 | 3 | **Test cut** (gate) | One small OMAX run: kerf coupon, hole/slot fit coupon (3.4 round, 3.4 × 4.2 slot, 1.6 tongue slot), bend coupons for the brake, one divider pair + a floor strip, lance-tab coupon. Print one sled. | you | measured kerf → OMAX Layout; K-factor; fit-test report |
-| 4 | Buy | Sheet per the re-nest, angle bars, hardware from `shopping_list_screw_version.csv`, hand seamer, M3/M4/M5 taps, 90° countersink, third 815TQ | you | parts on the bench |
+| 4 | Buy | Sheet per the re-nest, angle bars, hardware from `shopping_list_screw_version.csv`, hand seamer, M3/M4 taps (Rev C.2), 90° countersink, third 815TQ | you | parts on the bench |
 | 5 | Waterjet | Kerf compensation on; small parts micro-tabbed; weights or a sacrificial backer so 0.8 mm sheet doesn't flutter; check the first part of every sheet. **Dry and oil the parts the same day:** waterjet-cut mild steel flash-rusts. | you | ~25 flat parts |
 | 6 | Finish | Deburr every edge (the divider fronts most of all). Optional paint or primer: mask the screw lands and standoff seats so the chassis stays grounded. | you | |
 | 7 | Form | Follow `cut/bend_table.csv` in order: tabs, then short flanges, then long flanges. Check each flange after bending. | you | formed parts |

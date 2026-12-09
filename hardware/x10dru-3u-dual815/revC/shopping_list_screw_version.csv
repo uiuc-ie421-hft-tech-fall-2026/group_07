@@ -1,26 +1,23 @@
 item,qty,category,spec,note
-"steel sheet 1/32 in, 24x36 in",3,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (7.22 kg of chassis parts); see drawings/revC_sheet_nesting.png
+"steel sheet 1/32 in, 24x36 in",3,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (7.02 kg of chassis parts); see drawings/revC_sheet_nesting.png
 "steel sheet 1/64 in, 24x36 in",1,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (0.28 kg of chassis parts); see drawings/revC_sheet_nesting.png
-"angle 3/4 x 3/4 x 1/8 in, 8 ft",2,stock,steel or aluminium,4.08 m cut; see cut/angle_stock_layout.csv
+"angle 3/4 x 3/4 x 1/8 in, 8 ft",2,stock,"aluminium 6061/6063 (recommended: far easier to saw, drill and tap than steel; steel also works)",4.08 m cut; see cut/angle_stock_layout.csv
 "Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)",12,hardware/purchase (both versions),,user's own OEM trays; drive screws come with them
 "M3 x 8 hex standoff F-F, steel",15,hardware/purchase (both versions),,motherboard (J17)
 M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),34,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
-M3 x 3 wafer / ultra-low-head screw,10,hardware/purchase (both versions),,"J18 PSU skids, from below"
-M3 low hex nut DIN 439 (1.8 mm),10,hardware/purchase (both versions),,J18 PSU skids (recessed)
 M3 x 6 pan screw,15,hardware/purchase (both versions),,motherboard to standoffs (#6 board holes)
 M3 x 6 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20"
 M3 x 4 button-head screw (into tapped rail),2,hardware/purchase (both versions),,J07 top: a 6 mm tip would reach the lid
 M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),22,hardware/purchase (both versions),,"J11, J12 lid (keeps the 3U height)"
 M3 speed nut (U-clip) for 0.8 mm sheet,3,hardware/purchase (both versions),,"fan-wall top flange, lid screws"
-M3 x 8 screw + nut,12,hardware/purchase (both versions),,"J19: control bracket, card clamps"
 M4 x 10 screw + nyloc,12,hardware/purchase (both versions),,"J13 A04-end clips and post feet, J14 fan wall"
-M3 x 8 button screw + M3 nyloc,4,hardware/purchase (both versions),,J13 bridge-end clips to the skins
+M3 x 8 button screw + M3 nyloc,16,hardware/purchase (both versions),,"J13 bridge-end clips to the skins, J19 control bracket and card clamps"
 M4 x 6 button screw,2,hardware/purchase (both versions),,J13 A03-end clips into the tapped rear rail
-M3 plain nut (for J13 post feet),4,hardware/purchase (both versions),,
-"M5 x 10 flat-head screw, 90 deg (ISO 10642)",4,hardware/purchase (both versions),,"J15 rack ears into the tapped rail, flush in the ear"
-"M4 x 8 flat-head screw, 90 deg (ISO 10642)",6,hardware/purchase (both versions),,"J15b rack ears through the skin, flush in the ear (not longer)"
+M3 plain hex nut (J13 post feet),4,hardware/purchase (both versions),,same nut as the screw-version through-joints
+"M4 x 8 flat-head screw, 90 deg (ISO 10642)",10,hardware/purchase (both versions),,"J15 rack ears into the tapped rail and J15b through the skin, flush in the ear (not longer: J15b tip)"
 M4 low hex nut DIN 439 + M4 washer,6,hardware/purchase (both versions),,"J15b, inside the skin"
-M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill; M5 tap + 4.2 mm drill,1,hardware/purchase (both versions),,tapping the angle
+M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill,1,hardware/purchase (both versions),,"tapping the angle (a spiral-point machine tap in a cordless drill, cutting oil; aluminium angle taps easily)"
+"90 deg countersink bit, 10 mm",1,hardware/purchase (both versions),,rack-ear screw holes (flush heads)
 hand seamer (sheet-metal folding pliers) + smooth-jaw pliers,1,hardware/purchase (both versions),,"perforated folds, 4 mm lips, folding tabs"
 "insulating pad 2 mm (PCB to post), notched at the clips",12,hardware/purchase (both versions),,"rigid G10/FR4, not foam (a soft pad lets the board move back and the drive under-mate, D4); on a copper-free land (M06)"
 "12 mm momentary pushbutton, metal, NO",1,hardware/purchase (both versions),,PWR (JF1 PWR_ON)

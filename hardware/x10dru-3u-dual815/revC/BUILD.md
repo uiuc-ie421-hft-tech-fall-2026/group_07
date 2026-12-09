@@ -32,6 +32,10 @@ Then check a real tray with a drive in it:
 - **Printed lane PT05** (FIT_TEST.md §7): slides in all three rows, latch hook enters its window, drive-rear scale reads near 0.
 - **Waterjet rig T01–T04** (1/64 dividers): slide it on row 0 (on the base plate) and on row 1 (on the lanced tabs). The design clearance is only **0.23 mm per side** (OEM-like), so it must run freely without the dividers bowing. Cycle the handle 20 times.
 
+**Printed chassis parts (Rev C.2):** only the four PSU skids, `print/P05_PSU_skid.stl` (×4). Print in **PETG**, as exported (top face down, pegs up), 0.2 mm layers, 4 walls, 40 % infill, no supports. Check the height with calipers (`checks.json` → `psu_on_skid_gap` note; 3.09 mm today): the PSU must slide over with the stated gap. If B6/M11 move the PSU, change `PSU_SKID_GAP`, regenerate and reprint: the height is a slicer number now, not a count of sheet layers. The load is tiny (about 0.005 MPa under a 1 kg PSU), so PETG is fine at PSU-case temperatures; use ASA if you'd rather have more margin.
+
+**Printed chassis parts (Rev C.2):** only the four PSU skids, `print/P05_PSU_skid.stl` (×4). Print in **PETG**, as exported (top face down, pegs up), 0.2 mm layers, 4 walls, 40 % infill, no supports. Check the height with calipers (`checks.json` → `psu_on_skid_gap` note; 3.09 mm today): the PSU must slide over with the stated gap. If B6/M11 move the PSU, change `PSU_SKID_GAP`, regenerate and reprint: the height is a slicer number now, not a count of sheet layers. The load is tiny (about 0.005 MPa under a 1 kg PSU), so PETG is fine at PSU-case temperatures; use ASA if you'd rather have more margin.
+
 **Tools worth printing (PLA+, they never go in the chassis):** a lance-tab bending jig that slips over a divider row and levers each tab to 90°, and a fold block (a 30 mm wide bar) to push long perforated folds over evenly.
 
 ## 2. Folding on the perforated lines (no brake)
@@ -66,7 +70,7 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
   - every bend relieved;
   - every tab has a 1.6 mm slot that holds one face of the tab to 0.1 mm (alternating along each row) and 0.4 mm at each end.
 - **Mating holes are all cut**, so no drilling of sheet at assembly. Holes on folded flanges are 3.4 × 4.2 slots across the fold (bend tolerance ±0.4); the part they land on has the round hole that sets the position. Exception: the motherboard standoff holes (M02), until their positions are entered in `params.MB_HOLES`. After that the floor holes are cut too.
-- **Angle:** `cut/angle_cut_list.csv` / `angle_stock_layout.csv` (2 × 8 ft bars). Drill and tap the angle **through the waterjet holes** in the skins and lid: clamp, spot through with a 3.4 transfer punch, drill 2.5, tap M3.
+- **Angle:** `cut/angle_cut_list.csv` / `angle_stock_layout.csv` (2 × 8 ft bars). Buy **aluminium** angle (6061/6063): it saws, drills and taps far more easily than steel, and only two taps are needed (M3 and M4; `reports/fabrication_ops.csv` lists every operation). Buy **aluminium** angle (6061/6063): it saws, drills and taps far more easily than steel, and only two taps are needed (M3 and M4; `reports/fabrication_ops.csv` lists every operation). Drill and tap the angle **through the waterjet holes** in the skins and lid: clamp, spot through with a 3.4 transfer punch, drill 2.5, tap M3.
 
 ## 4. Fastening: screw version (default)
 
@@ -79,12 +83,12 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
 | Band to roof (J07) | M3 × 6 wafer under the roof + washer + nut, one beside each divider | The bay hangs from these. Top flange ends: M3 × 6 into the tapped rail |
 | Sheet to angle (skins to rails and posts, lid) | **M3 × 6 into a tapped hole** (2.5 mm drill, M3 tap) | |
 | Standoffs (J17) | **M3 × 8 F-F**, M3 × 4 wafer (≤ 1.0 mm head) from below | Holes cut from `params.MB_HOLES` (M02); until then a paper template |
-| PSU skids (J18) | M3 × 3 wafer from below + DIN 439 M3 low nut recessed in the upper layers | 4 stacked strips per skid, 4 skids; nothing stands proud under the PSU |
+| PSU skids (P05, Rev C.2) | **None.** Four printed PETG skids, each with two pegs that drop into the floor holes; the PSU on top holds them down | Replaces the 16 stacked sheet strips, 8 screws and 8 low nuts of J18 |
 | Backplane clips (J16) | **M3 × 4 wafer into the tapped post**, from the front | Each row's screws are driven before the board above drops in (§5 step 3); the bottom board stands on the floor (on Kapton) because with the OEM trays there is no room under it for a seat; lipless S15b seats come back only if M19 shows the drive sits higher (`params.BP0_ON_FLOOR`) |
 | Clip angles (J13) | Bridge-end clips: M3 × 8 button + nyloc to the skin (kept below the lid's side flange), M4 × 10 + nyloc to the A04 web, M4 × 6 into the tapped A03; post feet: M4 to the post, M3 × 4 wafer from below + nut | |
 | Fan wall to posts (J14) | M4 × 10 + nyloc | |
 | Lid (J11, J12) | **M3 × 6 wafer (head ≤ 1.0 mm)** into tapped rails, A04, A03 and its own stiffeners; speed nuts on the fan-wall top flange | Removable. Wafer heads keep the chassis inside 3U |
-| Rack ears (J15, J15b) | 2 × M5 × 10 flat head into the tapped front rail; 3 × M4 × **8** flat head through the skin + washer + DIN 439 low nut inside (a 10 mm screw reaches the tray path) | Countersink the ear leg (90°) so every head is flush: anything proud of the leg goes past the 450 mm rack opening. The M4 nuts are only reachable before the bay goes in |
+| Rack ears (J15, J15b) | 2 × M4 × 8 flat head into the tapped front rail (Rev C.2: was M5, one tap size less); 3 × M4 × **8** flat head through the skin + washer + DIN 439 low nut inside (a 10 mm screw reaches the tray path) | Countersink the ear leg (90°) so every head is flush: anything proud of the leg goes past the 450 mm rack opening. The M4 nuts are only reachable before the bay goes in |
 | Rear panel top (J20) | 3 × M3 × 6 button into the tapped A03 web | After A03 |
 
 Rules for 0.8 mm sheet: washer under every nut that sits on a slot; tighten snug (about 0.5 N·m for M3). The **rivet alternative** (same holes, 1/8 in dome blind rivets + backup washers) only covers J01/J07/J09/J10; set `FASTENING = "rivet"` for that shopping list.
@@ -97,7 +101,7 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
    - fold the floor's two side flanges and the skins' 4 mm lips;
    - screw the floor to the skins (J01: 8 a side);
    - screw the skin posts A06/A07 on (J04, tapped);
-   - countersink both rack ears and fit them with the three lower M4 bolts each (J15b), nuts and washers inside the skin; the upper M5 screws go in later, with the rails;
+   - countersink both rack ears and fit them with the three lower M4 bolts each (J15b), nuts and washers inside the skin; the upper M4 screws go in later, with the rails;
    - square the box so the diagonals agree within 1 mm.
 2. **Backplane frame:**
    - bolt the four A05 posts to the A04 bridge (2 × M4 each);
@@ -120,7 +124,7 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
    - bolt it to the fan posts (J14, M4);
    - lower the fans in behind it and screw them on from the front, airflow arrows rearward.
 8. **PSU bay:**
-   1. lay the four skids (4 strips each) and screw them from below (J18);
+   1. drop the four printed skids (P05) in, pegs into their floor holes (no screws);
    2. lower the PSU divider S13 and the right-bay guide S18 into their floor slots;
    3. lower the PSU cage top S14 over both parts' tongues and fold them flat;
    4. screw S14's side flange to the skin (J10).

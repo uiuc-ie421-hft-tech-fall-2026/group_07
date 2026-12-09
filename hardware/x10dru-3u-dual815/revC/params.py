@@ -245,7 +245,10 @@ PSU_BAY_Y0 = MB_Y1 - PSU_CONN_V + 1.0        # PSU-bay walls, skids and cage sto
 PSU_REAR_PROUD = PSU_Y0 + PSU["l"] - D       # how far a seated PSU stands out of the rear panel (handle end)
 REAR_DX = -1.0                  # R1 was laid out in a 445 panel; ours is 443 (centred OEM band)
 REAR_DZ = PCB_Z - 9.42          # rear ports keep their Rev C relation to the BOARD (was 9.354 / -0.066)
-PSU_SKID_LAYERS = 4             # [DES] PSUs ride on stacked 1/32 strips (no formed rails)
+PSU_SKID_GAP = 0.15             # [DES] skid top below the PSU underside. The skids are printed (Rev C.2): one
+                                #       PETG strip per PSU side, so the height is a slicer number, not a
+                                #       count of 0.8 mm sheet layers; reprint to suit once B6/M11 are measured
+PSU_SKID_PEG = (3.0, 0.6)       # [DES] locating peg under each skid end: d, length (< T: nothing below the floor)
 
 
 def rear_to_front(x_rear: float, w: float = 0.0) -> float:
@@ -280,12 +283,22 @@ EIA_HOLE_HALF = 465.1 / 2       # [PUB] EIA-310 hole spacing / 2
 RACK_OPENING = 450.0            # [PUB] EIA-310 minimum clear width between the rack rails
 RACK_RAIL_CLR = 0.0             # [DES] clearance a side to the rails. 0: no rack (user, 2026-12-08), so the ears
                                 #       only have to fit the bare EIA opening; use 1.0 if it ever goes in a rack
+EAR_BOLT_M = 4                  # [DES] metric size of the 2 ear screws into the tapped A01 rail (was 5: one
+                                #       more tap; the ear carries nothing without a rack)
 EAR_SLOT = (10.0, 6.6)          # [DES] rack-screw slot in the ear face: width across (x), height (z)
 EAR_EDGE_MIN = 1.5              # [DES] least web from the slot to the free edge of the ear face leg
 EAR_U0 = (H + HEAD_ABOVE_LID - HEAD_BELOW_FLOOR - U3) / 2   # rack-unit bottom in chassis z (-1.0)
 EAR_HOLE_Z = [EAR_U0 + z for z in (22.225, 66.675, 111.125)]   # [PUB] middle hole of each U
-EAR_BOLT_Z = (LID_IN - A + 4.0, LID_IN - AT - 3.5)             # M5 flat head into the tapped A01 web
+EAR_BOLT_Z = (LID_IN - A + 4.0, LID_IN - AT - 3.5)             # M4 flat head into the tapped A01 web (was M5:
+                                                               # Rev C.2 needs only M3 and M4 taps)
 EAR_LOW_Z = (20.0, 55.0, 90.0)  # [DES] M4 flat head through ear + skin, low nut inside (review V06)
+# ---- fabrication effort (Rev C.2, user 2026-12-09: 'verify everything is very easy to fabricate') ----
+FAB_MAX_TAP_SIZES = 2           # [DES] M3 + M4 taps only
+FAB_MAX_TAPPED_HOLES = 62       # [DES] hand-tapped holes in the angle (regression limit: do not add more)
+FAB_MAX_HW_TYPES = 16           # [DES] distinct screw / nut / washer / standoff items to buy (screw version;
+                                #       was 20 before Rev C.2)
+FAB_MAX_SCREWS = 155            # [DES] screws in the screw version (user prefers few; 163 before Rev C.2)
+FAB_PRINT_BED = 250.0           # [DES] largest printed footprint (user's printer: 256 mm)
 # ---- tab-and-slot fit (review V03) ---------------------------------------------------------
 TAB_SLOT_W = WJ_MIN_HOLE + 0.1  # slot width across the tab: the jet will not pierce narrower
 TAB_SLOT_END = 0.40             # [DES] clearance per end of a slot, along the tab

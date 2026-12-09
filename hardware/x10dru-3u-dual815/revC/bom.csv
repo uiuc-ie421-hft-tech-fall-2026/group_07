@@ -1,6 +1,7 @@
 item,qty,category,spec,note
+P05_PSU_skid,4,print,"PETG, 12.0 x 179.5 x 3.7",8.5 g each
 S01_floor_pan,1,sheet 1/32 in,flat 462.65 x 700.21,"Flat floor (OEM-style, no hats): side flanges to the skins (J01); locating slots for the dividers, fan wall and PSU divider; standoff holes transfer-drilled (M02)."
-S04_side_skin_L,1,sheet 1/32 in,flat 701.0 x 133.18,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M5 into the tapped top rail.
+S04_side_skin_L,1,sheet 1/32 in,flat 701.0 x 133.18,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M4 into the tapped top rail.
 S04_side_skin_R,1,sheet 1/32 in,flat 701.0 x 133.18,Mirror of left: the lip folds the other way.
 S05_lid,1,sheet 1/32 in,flat 462.83 x 703.59,"Lid assembly: carries the A02 stiffeners. Seats on the front rails, skin lips, BP bridge, fan-wall flange and rear rail."
 S06_rear_panel,1,sheet 1/32 in,flat 462.65 x 130.56,"R1 apertures (QRG/photo-scaled, +/-1..1.5 mm) shifted to the 443 body. Cardboard fit pattern first (M13)."
@@ -15,8 +16,6 @@ S12_fan_wall,1,sheet 1/32 in,flat 434.66 x 145.18,"1/32 fan bulkhead: bottom tab
 S13_PSU_divider,1,sheet 1/32 in,flat 187.5 x 47.93,"1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat."
 S18_PSU_guide_R,1,sheet 1/32 in,flat 187.5 x 47.93,"1/32 outer guide of the right PSU bay (0.5 mm from the PSU): bottom tabs in floor slots, top tongues through S14, folded flat. Same pattern as S13, no screws."
 S14_PSU_cage_top,1,sheet 1/32 in,flat 211.6 x 187.5,Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).
-S17a_PSU_skid_base,4,sheet 1/32 in,flat 12.0 x 179.5,Bottom layer of a PSU skid (M3 wafer screw from below).
-S17b_PSU_skid_layer,12,sheet 1/32 in,flat 12.0 x 179.5,Upper skid layers: 6.8 mm holes recess a DIN 439 M3 low nut below the PSU.
 S15_BP_clip,12,sheet 1/32 in,flat 12.0 x 18.63,"Gaps 1-3 (Z-clip): base stands above the tongue behind the upper board; M3 x 4 wafer into the tapped post, driven from the front before the upper board goes in; lip holds the lower board. Fold in a vise."
 S16_card_clamp_FH,2,sheet 1/32 in,flat 51.0 x 18.24,U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise.
 S16_card_clamp_LP,1,sheet 1/32 in,flat 33.0 x 18.24,U-channel clamp strip. Fold in a vise.
@@ -50,22 +49,19 @@ A12_riser_upright_HOLD,3,angle 3/4x3/4x1/8,60.0 mm,Riser PCB supports; length/ho
 "Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)",12,hardware/purchase (both versions),,user's own OEM trays; drive screws come with them
 "M3 x 8 hex standoff F-F, steel",15,hardware/purchase (both versions),,motherboard (J17)
 M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),34,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
-M3 x 3 wafer / ultra-low-head screw,10,hardware/purchase (both versions),,"J18 PSU skids, from below"
-M3 low hex nut DIN 439 (1.8 mm),10,hardware/purchase (both versions),,J18 PSU skids (recessed)
 M3 x 6 pan screw,15,hardware/purchase (both versions),,motherboard to standoffs (#6 board holes)
 M3 x 6 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20"
 M3 x 4 button-head screw (into tapped rail),2,hardware/purchase (both versions),,J07 top: a 6 mm tip would reach the lid
 M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),22,hardware/purchase (both versions),,"J11, J12 lid (keeps the 3U height)"
 M3 speed nut (U-clip) for 0.8 mm sheet,3,hardware/purchase (both versions),,"fan-wall top flange, lid screws"
-M3 x 8 screw + nut,12,hardware/purchase (both versions),,"J19: control bracket, card clamps"
 M4 x 10 screw + nyloc,12,hardware/purchase (both versions),,"J13 A04-end clips and post feet, J14 fan wall"
-M3 x 8 button screw + M3 nyloc,4,hardware/purchase (both versions),,J13 bridge-end clips to the skins
+M3 x 8 button screw + M3 nyloc,16,hardware/purchase (both versions),,"J13 bridge-end clips to the skins, J19 control bracket and card clamps"
 M4 x 6 button screw,2,hardware/purchase (both versions),,J13 A03-end clips into the tapped rear rail
-M3 plain nut (for J13 post feet),4,hardware/purchase (both versions),,
-"M5 x 10 flat-head screw, 90 deg (ISO 10642)",4,hardware/purchase (both versions),,"J15 rack ears into the tapped rail, flush in the ear"
-"M4 x 8 flat-head screw, 90 deg (ISO 10642)",6,hardware/purchase (both versions),,"J15b rack ears through the skin, flush in the ear (not longer)"
+M3 plain hex nut (J13 post feet),4,hardware/purchase (both versions),,same nut as the screw-version through-joints
+"M4 x 8 flat-head screw, 90 deg (ISO 10642)",10,hardware/purchase (both versions),,"J15 rack ears into the tapped rail and J15b through the skin, flush in the ear (not longer: J15b tip)"
 M4 low hex nut DIN 439 + M4 washer,6,hardware/purchase (both versions),,"J15b, inside the skin"
-M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill; M5 tap + 4.2 mm drill,1,hardware/purchase (both versions),,tapping the angle
+M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill,1,hardware/purchase (both versions),,"tapping the angle (a spiral-point machine tap in a cordless drill, cutting oil; aluminium angle taps easily)"
+"90 deg countersink bit, 10 mm",1,hardware/purchase (both versions),,rack-ear screw holes (flush heads)
 hand seamer (sheet-metal folding pliers) + smooth-jaw pliers,1,hardware/purchase (both versions),,"perforated folds, 4 mm lips, folding tabs"
 "insulating pad 2 mm (PCB to post), notched at the clips",12,hardware/purchase (both versions),,"rigid G10/FR4, not foam (a soft pad lets the board move back and the drive under-mate, D4); on a copper-free land (M06)"
 "12 mm momentary pushbutton, metal, NO",1,hardware/purchase (both versions),,PWR (JF1 PWR_ON)

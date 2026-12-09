@@ -132,7 +132,7 @@ def plan_insertion(parts, uniq):
     do("10 control bracket from behind the band", ["A10_control_bracket"], (0, -1, 0), 30, 0.7)
     do("11 fan wall lowered, tabs into floor slots", ["S12_fan_wall"], (0, 0, -1), 60, 0.7)
     do("12 fans lowered behind the fan wall", ["NF-A12x25_PWM"], (0, 0, -1), 140, 2.0)
-    do("13 PSU skids", pick("S17"), (0, 0, -1), 30, 0.5)
+    do("13 printed PSU skids, pegs into the floor holes", pick("P05"), (0, 0, -1), 30, 0.5)
     do("14 PSU divider + right guide lowered, tabs into floor slots", ["S13_PSU_divider", "S18_PSU_guide_R"], (0, 0, -1), 60, 0.7)
     do("15 PSU cage top lowered over the divider tongues", ["S14_PSU_cage_top"], (0, 0, -1), 60, 0.7)
     do("16 rear panel lowered", ["S06_rear_panel"], (0, 0, -1), 60, 1.0)

@@ -162,7 +162,7 @@ def psu_bays():
     skin_in = W - T
     if "S18_PSU_guide_R" in P:                               # right-bay guide wall (S18)
         skin_in = P["S18_PSU_guide_R"].origin[0]
-    skid_top = DECK_TOP + PSU_SKID_LAYERS * T
+    skid_top = CH.SKID_TOP
     s6 = P["S06_rear_panel"]
     win = [f for f in s6.features if f[0] == "rect" and f[3] - f[1] > 140][0]   # merged PSU window
     wx0, wz0, wx1, wz1 = win[1] + T, win[2], win[3] + T, win[4]

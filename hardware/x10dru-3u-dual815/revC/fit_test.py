@@ -76,7 +76,7 @@ specs = [
               features=[("circle", 8.0, 10.0, HOLE_D), ("rect", 16.0, 6.0, 16.0 + TAB_W + 2 * TAB_SLOT_END,
                                                           6.0 + CH.slot_width(T_DIV)),
                         ("circle", 38.0, 10.0, 6.8), ("circle", 50.0, 10.0, 4.5), ("rect", 5.0, 18.0, 55.0, 19.5)],
-              rivets=False, note="Kerf / fit coupon: M3 hole, tab slot, skid nut recess, M4 hole, 1.5 mm perf width."),
+              rivets=False, note="Kerf / fit coupon: M3 hole, tab slot, 6.8 mm clearance hole, M4 hole, 1.5 mm perf width."),
     SheetPart("T08_bend_coupon_4mm_lip", 1, 100.0, 25.0, (XR + 60, 80, 0), X, Y, flanges=dict(N=dict(L=SKIN_LIP)),
               rivets=False, note="Practice for the 4 mm skin / lid lips: fold with the hand seamer, check 4.0 +/-0.3 and straightness."),
 ] + ([SheetPart("T06_bend_coupon_1-64", 1, 60.0, 35.0, (XR + 140, 0, 0), X, Y, flanges=dict(N=dict(L=15.0)),

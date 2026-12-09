@@ -1,4 +1,6 @@
-# X10DRU-XLL 3U chassis — Revision C.1
+# X10DRU-XLL 3U chassis — Revision C.2
+
+**Rev C.2 (2026-12-09), easier to make:** the PSU skids are **printed** (4 PETG strips with locating pegs, no screws) instead of 16 stacked waterjet strips with 8 screws and 8 nuts. The rack-ear screws into the rail are **M4** instead of M5, so only **two taps** (M3, M4) are needed. Screw types dropped from 20 to **16** and screws from 163 to **155**. Aluminium angle is now the recommendation. `build_all.py` now checks fabrication effort too (tap sizes, tapped holes, hardware types, screw count, stacked sheet parts, printed parts on the bed) and writes every operation, by tool, to `reports/fabrication_ops.csv`; see *Fabrication effort* below.
 
 **Rev C.1 (2026-11-14):** cut on the user's **OMAX 2652 waterjet**; **no brake**, so every panel bend is a waterjet-perforated fold line. The floor is **flat** (no hats), the bay and fan wall go together by **tab-and-slot with no screws**, and every mating hole is cut instead of drilled: **161 screws in total** (Rev C needed about 490). Build plan and review: `BUILD_PLAN.md`; the 2026-11-17 design review and what was changed for it: `REVIEW_2026-11-17.md`.
 
@@ -15,14 +17,14 @@ Rev C is one integrated design. It replaces the Rev B full-chassis scene, drive 
 | Integration | Three separate modules, two coordinate systems, rear module not in the chassis | One model and one generator; front-view coordinates; R1 rear converted in |
 | Drive bay | 4 × 2, 53 mm row pitch, 42 mm sled fronts, eight printed cage cassettes, flat-bar crossbars, 3 mm tubes, M2 tie rods | **4 × 3 (12 bays)** at the 815TQ lane pitch (107.95), **32 mm row pitch**, built for the **Supermicro OEM 3.5" trays** (red push-button release; decided 2026-12-08). OEM-style 1/64 sheet dividers with lanced ledge tabs and no shelves. Nothing in the chassis is printed |
 | Stock | Used 19 × 3.2 flat bar, tubes, rods and 1.5 mm clamp strip, none of which are available | Only 3/4 × 3/4 × 1/8 angle and **one gauge of sheet: 1/32 steel** (OEM shells are about 1 mm). Corner joints can use cut angle clips or bought 3/4 in corner braces |
-| Sheet use | Flat waterjet panels, mostly doubled; floor needed a rack shelf | **Formed** sheet like OEM pressings, no doubled panels: 68 folds on **perforated fold lines** (no brake) plus 48 lanced tabs. **Flat 1/32 floor**, OEM-style; the board stands on M3 × 8 standoffs, the PSUs on stacked-strip skids |
-| Fastening | Rivets only, some joints unreachable | **Screws (chosen)**, 163 in total. Dividers, roof, fan wall and PSU divider are **tab-and-slot with no fasteners**. Mating holes are all waterjet-cut: the flange side is a 3.4 × 4.2 slot that absorbs fold tolerance, the other side is round and sets the position. See `fastening_schedule.csv` |
+| Sheet use | Flat waterjet panels, mostly doubled; floor needed a rack shelf | **Formed** sheet like OEM pressings, no doubled panels: 68 folds on **perforated fold lines** (no brake) plus 48 lanced tabs. **Flat 1/32 floor**, OEM-style; the board stands on M3 × 8 standoffs, the PSUs on printed skids (Rev C.2) |
+| Fastening | Rivets only, some joints unreachable | **Screws (chosen)**, 155 in total. Dividers, roof, fan wall and PSU divider are **tab-and-slot with no fasteners**. Mating holes are all waterjet-cut: the flange side is a 3.4 × 4.2 slot that absorbs fold tolerance, the other side is round and sets the position. See `fastening_schedule.csv` |
 | Front panel | Missing | OEM-position cluster at upper right: PWR, RST, UID buttons, 6 status LEDs, 2 × USB (JF1 + USB3/4 header) |
 | Width | 445 (ears made it 451, wider than the 450 rack opening) | **443**, so it measures 449.35 across the ear legs (ear screws countersunk flush). OEM SC836 is 437 |
 | Height | 132 | **131.35**, so the body plus 1 mm screw heads above and below is exactly 3U (133.35) |
 | Lid | Roof bridges placed by guess | Three angle stiffeners screwed **to the lid**, clear of the coolers; they lift out with the lid |
 | PSU bay | Guide angles only | Sheet cage (top plus left wall), a divider (S13) and a right-hand guide wall (S18), both tab-locked through the cage top (no fasteners inside the PSU slots) |
-| Validation | Arithmetic only, no solid render | **Assembly verified on the solids** (see below): 0 part interferences, 197 fastener clearances, **the whole build sequence simulated from the bare floor** (34 steps), 51/51 arithmetic checks (28 marked *provisional* until their HOLD measurement is in; `python test_build_all.py` injects 9 design mistakes and checks each one is caught), **0 waterjet design-rule findings** |
+| Validation | Arithmetic only, no solid render | **Assembly verified on the solids** (see below): 0 part interferences, 181 fastener clearances, **the whole build sequence simulated from the bare floor** (34 steps), 60/60 arithmetic checks (28 marked *provisional* until their HOLD measurement is in; `python test_build_all.py` injects 15 design mistakes and checks each one is caught), **0 waterjet design-rule findings** |
 
 Kept from Astra's work: the CSE-119UTS / LL1 rear aperture set (R1 reconstruction and uncertainties), NH-D9DX i4 3U coolers, 3 × NF-A12x25, adjustable backplane mounting, and the 815TQ scaled dimensions. The printed sled (cam handle, grille, fibre light paths) was replaced on 2026-12-08 by the real Supermicro tray, which has all of that built in.
 
@@ -42,9 +44,9 @@ Kept from Astra's work: the CSE-119UTS / LL1 rear aperture set (R1 reconstructio
 
 ## Materials: what is printed and why
 
-Nothing in the chassis is printed now. The drive trays are the user's **Supermicro OEM trays**, and everything else is metal: frame, floor, bay dividers, backplane support, PSU bay, fan wall and anything downstream of the CPU coolers (they exhaust at 50–60 °C under load). The printed parts are the **test-fit kit** in `fit-test/print/` (PLA+, it never goes in the chassis) and the bending tools in BUILD.md.
+Only the four **PSU skids** are printed (PETG, Rev C.2): they sit under the PSU cases, carry about 0.005 MPa and see PSU-case temperature, far below PETG's 80 °C softening point. The drive trays are the user's **Supermicro OEM trays**, and everything else is metal: frame, floor, bay dividers, backplane support, PSU bay, fan wall and anything downstream of the CPU coolers (they exhaust at 50–60 °C under load). The printed parts are the **test-fit kit** in `fit-test/print/` (PLA+, it never goes in the chassis) and the bending tools in BUILD.md.
 
-Later candidates for printing, upstream of the fans only and after a thermal log: blanking trays, the front intake band, cable clips and a fan-to-cooler duct. Do not print anything behind the CPU coolers, the PSU bay or the card risers.
+Later candidates for printing, upstream of the fans only and after a thermal log: blanking trays, the front intake band, cable clips and a fan-to-cooler duct. Do not print anything in the CPU-cooler exhaust or near the card risers; the skids are the one exception in the PSU bay because they are under the PSU case, not in its airflow.
 
 ## Drive trays (Supermicro OEM)
 
@@ -60,7 +62,7 @@ Later candidates for printing, upstream of the fans only and after a thermal log
 
 ![Bay section](drawings/revC_bay_detail.png)
 
-- **Floor (flat, Rev C.1):** one 1/32 sheet with two 12 mm perforated side flanges screwed to the skins (8 a side). The board stands on 15 M3 × 8 F-F standoffs (M3 wafer heads ≤ 1 mm under the floor; the floor holes are cut from `params.MB_HOLES` once M02 is measured, and until then come from a paper template). The PSUs ride on 4 skids of 4 stacked strips each. Row-0 trays slide on the floor itself. Estimated sag in the board zone is about 1.3 mm under 40 N (floor and board counted as separate plates; about 45 µε in the PCB). That is softer than the old hat deck (0.2 mm) but harmless; it was accepted to drop 56 bends and 252 screws.
+- **Floor (flat, Rev C.1):** one 1/32 sheet with two 12 mm perforated side flanges screwed to the skins (8 a side). The board stands on 15 M3 × 8 F-F standoffs (M3 wafer heads ≤ 1 mm under the floor; the floor holes are cut from `params.MB_HOLES` once M02 is measured, and until then come from a paper template). The PSUs ride on 4 printed PETG skids (one per PSU side), each held by two pegs in the floor holes, no screws. Row-0 trays slide on the floor itself. Estimated sag in the board zone is about 1.3 mm under 40 N (floor and board counted as separate plates; about 45 µε in the PCB). That is softer than the old hat deck (0.2 mm) but harmless; it was accepted to drop 56 bends and 252 screws.
 - **Bay box:** 5 flat dividers (S09–S11). Their bottom tabs pass through the floor and fold flat under it (0.8 mm, inside the 1 mm under-floor allowance); their top tabs pass through the roof (S08) and fold flat. The front top tab sits just behind the band's bottom flange, and the band is screwed to the roof beside every divider (J07), so **the bay hangs from the band**, a channel spanning the top rails (about 0.07 mm under all 12 drives). The rear of each divider is carried by the floor near the backplane post feet. These are hand estimates in `checks.json`; a shelf or side rails under the floor are still recommended (M17). Slots are 1.6 mm (the jet's minimum) but alternate which face of the tab they hold to 0.1 mm, so each divider is located to about ±0.23 mm with cut tolerance (see Drive trays for the 0.45 mm of tray play). Dividers are **1/64** (the rest of the sheet is 1/32), with 0.23 mm tray clearance per side. The front edges are single sheet; deburr and round them.
 - **Angle frame:** front top rails (over the bay only), backplane bridge, rear top rail, three lid stiffeners, four backplane posts, end and fan posts, rack ears, the control bracket and clip angles (or bought corner braces). In total 4.2 m of angle from **two 8 ft bars**. Behind the front rails the skins have a 4 mm inward lip as the lid seat. Full-length top rails would leave only 404 mm between their legs, and the 431.8 mm motherboard and 422.6 mm backplanes could not be lowered in.
 - **Backplanes:** each board is backed by four posts through 2 mm insulating pads, placed behind its connectors to take the insertion force. A formed clip in each gap between boards seats the upper board's bottom edge and holds the lower board's top edge. The left end post takes the 815TQ corner mounting hole. The board's depth is set by `MATE_GAP` (measure M05 and regenerate); its height can be trimmed ±1.3 mm in the clip slots.
@@ -73,7 +75,24 @@ Later candidates for printing, upstream of the fans only and after a thermal log
   - the 660 × 1321 mm envelope.
 
   All clear. Every tab gets a 1.6 mm slot that holds one face of the tab to 0.1 mm, alternating along the row, and 0.4 mm at each end. A slot that would come within 2 mm of a fold has only its fold-side edge trimmed (still ≥ 1.5 mm wide); this is what lets 1/64 dividers build clean. Kerf (0.85 mm) and part tolerance (±0.13 mm) are estimates until the fit-test cut.
-- **Fastening:** screws (`FASTENING = "screw"`), 163 in total. The lid uses wafer heads (≤ 1 mm) to stay inside 3U. Each rack ear has 2 × M5 into the tapped top rail and 3 × M4 through the skin, all countersunk flush. `shopping_list_screw_version.csv` is the purchase list; BUILD.md §4–5 covers the build. The four rivet-able joints (J01/J07/J09/J10) can use 1/8 in blind rivets in the same holes.
+- **Fastening:** screws (`FASTENING = "screw"`), 155 in total. The lid uses wafer heads (≤ 1 mm) to stay inside 3U. Each rack ear has 2 × M4 into the tapped top rail and 3 × M4 through the skin, all countersunk flush (one screw, M4 × 8 flat head, for all ten). `shopping_list_screw_version.csv` is the purchase list; BUILD.md §4–5 covers the build. The four rivet-able joints (J01/J07/J09/J10) can use 1/8 in blind rivets in the same holes.
+
+## Fabrication effort (Rev C.2)
+
+Every operation the build needs, by tool, from `reports/fabrication_ops.csv` (regenerated by `build_all.py`):
+
+| Tool | Operation | Count |
+|---|---|---|
+| Waterjet | sheet parts; every hole, slot, tab and fold perforation is cut by the jet | 31 |
+| Hand seamer | perforated folds and folded tabs | 51 |
+| Pliers | screwless tab-and-slot joints | 48 |
+| Saw | angle pieces cut square / notches (two cuts and a file each) | 29 / 14 |
+| Drill + tap | M3 / M4 holes in the angle (aluminium recommended) | 56 / 6 |
+| Countersink | rack-ear holes | 10 |
+| Printer | PETG PSU skids | 4 |
+| Assembly | screws, of 16 distinct hardware items | 155 |
+
+There is no brake, welding, riveting (unless you choose the rivet version), drilling of sheet (except the 15 standoff holes until M02 is measured) or stacked sheet. `build_all.py` fails the build if the design slides back: more than two tap sizes, more than 62 tapped holes, more than 16 hardware items, more than 155 screws, any stacked-sheet part, or a printed part larger than the 250 mm bed (`FAB_*` in `params.py`). The biggest remaining job is the 62 tapped holes; each is about 15 s in aluminium with a spiral-point tap in a cordless drill.
 
 ## Files
 
@@ -117,7 +136,7 @@ python build_all.py
 `python build_all.py` checks on the B-rep solids that the chassis can actually be put together, and **exits with an error if any check fails**:
 
 1. **No part overlaps another** in the finished assembly (306 candidate pairs, 0 overlaps). Every tab sits in a real slot.
-2. **Every fastener has room.** 197 head / nut / thread-tip clearance volumes, checked against every part: **0 conflicts**. That covers the flange screws, floor, skid and standoff screws (heads ≤ 1 mm under the floor), skin screws, clip angles and backplane clips.
+2. **Every fastener has room.** 181 head / nut / thread-tip clearance volumes, checked against every part: **0 conflicts**. That covers the flange screws, floor and standoff screws (heads ≤ 1 mm under the floor), skin screws, clip angles and backplane clips.
 3. **The whole BUILD.md sequence**, from the bare floor and skins up (34 steps). Every part moves in along its real direction and must not touch anything already installed:
    - posts, backplane frame and clip angles
    - backplanes **row by row with their clips**

@@ -19,7 +19,8 @@ PSU_TONGUE_Y = (PSU_BAY_Y0 + 55.0, PSU_BAY_Y0 + 110.0)   # bottom tabs of S13 / 
 PSU_TONGUE_W = 6.0
 PSU_TOP_TONGUE_Y = (PSU_BAY_Y0 + 12.0, PSU_BAY_Y0 + 140.0)  # fold over S14 (no fasteners inside the PSU slots)
 EAR_Y = 11.1                       # ear-to-skin fasteners, y (centre of the ear side leg)
-EAR_CSK = {5.3: 10.0, 4.5: 8.0}    # hole d -> 90 deg countersink head d (ISO 10642), flush in the 3.2 leg
+EAR_CSK = {4.5: 8.0, 5.3: 10.0}    # hole d -> 90 deg countersink head d (ISO 10642), flush in the 3.2 leg
+EAR_BOLT_D = {4: 4.5, 5: 5.3}[EAR_BOLT_M]
 EAR_NUT = (3.0, 9.0)               # M4 DIN 439 low nut + washer inside the skin (length, d)
 SCREW_L = dict(J01=5.0, J15b=8.0)  # under-head lengths of the skin screws beside the bay: tips stay
                                    # clear of the outer dividers (M3x5: 0.5 past the nut; M4x8: 1.0)
@@ -78,7 +79,7 @@ def sheet_parts():
     psu_div_x = PSU_DIV_X
 
     # ---- S04 side skins -----------------------------------------------------------
-    ear_bolts = [("circle", EAR_Y, z, 5.3) for z in EAR_BOLT_Z]
+    ear_bolts = [("circle", EAR_Y, z, EAR_BOLT_D) for z in EAR_BOLT_Z]           # J15 ear -> tapped A01
     ear_bolts += [("circle", EAR_Y, z, 4.5) for z in EAR_LOW_Z]                  # J15b ear -> skin, nut inside
     ear_bolts += [("circle", y, 116.0, HOLE_D) for y in J03_Y]                    # J03 -> tapped A01
     ear_bolts += [("circle", y, z, HOLE_D) for y in J04_Y for z in J04_Z]          # J04 -> tapped A06/A07
@@ -86,7 +87,7 @@ def sheet_parts():
     lip_span = (232.0, D - T - AT - A - 4.0)        # stops ahead of the A03 corner clips
     P.append(SheetPart("S04_side_skin_L", 1, D, LID_IN, (0, 0, 0), Y, X, features=list(ear_bolts),
                        flanges=dict(N=dict(L=SKIN_LIP, dir=+1, span=lip_span)),
-                       note="Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M5 into the tapped top rail.",
+                       note="Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M4 into the tapped top rail.",
                        color=C_SHEET, rivets=False))
     P.append(SheetPart("S04_side_skin_R", 1, D, LID_IN, (W - T, 0, 0), Y, X, features=list(ear_bolts),
                        flanges=dict(N=dict(L=SKIN_LIP, dir=-1, span=lip_span)),
@@ -322,19 +323,8 @@ def sheet_parts():
                        note="Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).",
                        color=C_SHEET2))
 
-    # ---- S17 PSU skids: 4 stacked flat strips under each PSU side ---------------------
-    sk_y0, sk_y1 = PSU_BAY_Y0 + 3.0, D - T - 5.0
-    places = [((x - SKID_W / 2, sk_y0, DECK_TOP), X, Z) for x in psu_skid_x()]
-    scr = [(SKID_W / 2, y - sk_y0) for y in (sk_y0 + 30.0, sk_y1 - 30.0)]
-    P.append(SheetPart("S17a_PSU_skid_base", 4, SKID_W, sk_y1 - sk_y0, *places[0],
-                       placements=places[1:], features=[("circle", u, v, HOLE_D) for u, v in scr],
-                       note="Bottom layer of a PSU skid (M3 wafer screw from below).", color=C_SHEET2))
-    places2 = [((x - SKID_W / 2, sk_y0, DECK_TOP + T), X, Z) for x in psu_skid_x()]
-    P.append(SheetPart("S17b_PSU_skid_layer", 4 * (PSU_SKID_LAYERS - 1), SKID_W, sk_y1 - sk_y0, *places2[0],
-                       placements=places2[1:], layers=PSU_SKID_LAYERS - 1,
-                       features=[("circle", u, v, 6.8) for u, v in scr],
-                       note="Upper skid layers: 6.8 mm holes recess a DIN 439 M3 low nut below the PSU.", color=C_SHEET2))
-    P[0].features += [("circle", x - T, sk_y0 + v, HOLE_D) for x in psu_skid_x() for (_, v) in scr]
+    # ---- P05 PSU skids (Rev C.2): printed, located by two pegs in the floor holes, no screws --
+    P[0].features += [("circle", x - T, y, HOLE_D) for (x, y) in psu_skid_pegs()]
 
     # ---- S15 backplane clips ----------------------------------------------------
     # (kept as a simple formed strip; see BUILD.md for the bend sequence)
@@ -531,6 +521,8 @@ def j07_x():
 
 SKID_W = 12.0
 PSU_Z0 = 4.16 + REAR_DZ + 0.5                     # PSU underside (R1 window + 0.5), on the skids
+SKID_TOP = PSU_Z0 - PSU_SKID_GAP                  # printed skid top (the PSUs slide over it)
+SKID_Y = (PSU_BAY_Y0 + 3.0, D - T - 5.0)
 
 
 def psu_skid_x():
@@ -539,6 +531,29 @@ def psu_skid_x():
         x0 = rear_to_front(xr, 74.5) + 0.5
         xs += [x0 + 10.0, x0 + PSU["w"] - 10.0]
     return xs
+
+
+def psu_skid_pegs():
+    """Floor holes the skid pegs drop into (the old J18 screw holes)."""
+    y0, y1 = SKID_Y
+    return [(x, y) for x in psu_skid_x() for y in (y0 + 30.0, y1 - 30.0)]
+
+
+def psu_skid_solid(x=None, print_pose=False):
+    """One P05 skid: a PETG strip SKID_W wide, floor top to SKID_TOP, two pegs into the floor.
+    print_pose: top face down on the bed, pegs up (flat, no supports)."""
+    y0, y1 = SKID_Y
+    h = SKID_TOP - DECK_TOP
+    pd, pl = PSU_SKID_PEG
+    if print_pose:
+        s = box(0, SKID_W, 0, y1 - y0, 0, h)
+        for v in (30.0, y1 - y0 - 30.0):
+            s = s + cyl((SKID_W / 2, v, h - 0.01), (SKID_W / 2, v, h + pl), pd)
+        return s
+    s = box(x - SKID_W / 2, x + SKID_W / 2, y0, y1, DECK_TOP, SKID_TOP)
+    for y in (y0 + 30.0, y1 - 30.0):
+        s = s + cyl((x, y, DECK_TOP + 0.01), (x, y, DECK_TOP - pl), pd)
+    return s
 
 
 def post_foot_xy():
@@ -567,10 +582,6 @@ def fastener_envelopes(specs):
             env.append(_env(h0, hax, hs))
             if n0 is not None:
                 env.append(_env(n0, nax, ns))
-    for x in psu_skid_x():                # J18 PSU skids: wafer head under the floor, low nut in the recess
-        for y in (PSU_BAY_Y0 + 33.0, D - T - 35.0):
-            env.append(cyl((x, y, -0.05), (x, y, -HEAD_WAFER[0]), HEAD_WAFER[1]))
-            env.append(cyl((x, y, DECK_TOP + T + 0.05), (x, y, DECK_TOP + T + 1.8), 6.4))
     for (xc, zs) in bp_clip_screws():     # J16 S15: M3 wafer head in front of the clip, tapped post
         env.append(cyl((xc, YB_POST - T - 0.05, zs), (xc, YB_POST - T - HEAD_WAFER[0], zs), HEAD_WAFER[1]))
     # thread tips past the nut for the screws driven in from outside the skins beside the bay
@@ -614,7 +625,7 @@ def angle_parts():
     for side, x, h in (("L", T, +1), ("R", W - T, -1)):
         s = angle_y(T, TOP_RAIL_Y1, x, LID_IN, dict(v=-1, h=h))
         add(f"A01_top_rail_{side}", s, "Front top rail over the bay only (ears, band, lid front).", TOP_RAIL_Y1 - T,
-            "tap M3: skin screws at z~116 (y 30..150 @40), 2 lid holes, band end hole; tap M5 x2 for the ear")
+            f"tap M3: skin screws at z~116 (y 30..150 @40), 2 lid holes, band end hole; tap M{EAR_BOLT_M} x2 for the ear")
 
     def bridge(name, yface, vert_front=True, note=""):
         """Transverse lid-support angle, flush with the top rails, coped ends."""
@@ -660,14 +671,14 @@ def angle_parts():
         xh = (W / 2 - EIA_HOLE_HALF) if side == "L" else (W / 2 + EIA_HOLE_HALF)
         for z in EAR_HOLE_Z:
             tools.append(box(xh - EAR_SLOT[0] / 2, xh + EAR_SLOT[0] / 2, -1, AT + 1, z - EAR_SLOT[1] / 2, z + EAR_SLOT[1] / 2))
-        for d, zs in ((5.3, EAR_BOLT_Z), (4.5, EAR_LOW_Z)):
+        for d, zs in ((EAR_BOLT_D, EAR_BOLT_Z), (4.5, EAR_LOW_Z)):
             for z in zs:              # through the side leg, countersunk on its outer face (flush heads)
                 tools.append(cyl((x - ax * 1, EAR_Y, z), (x + ax * (AT + 1), EAR_Y, z), d))
                 k = (EAR_CSK[d] - d) / 2
                 tools.append(cone((x + ax * (AT + 0.01), EAR_Y, z), (x + ax * (AT - k), EAR_Y, z), EAR_CSK[d], d))
         add(f"A09_rack_ear_{side}", cut(ear, tools),
             "Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450 (heads countersunk flush).",
-            H, "3 x 10x6.6 rack slots; 2 x M5 csk into the tapped rail, 3 x M4 csk through the skin")
+            H, f"3 x 10x6.6 rack slots; 2 x M{EAR_BOLT_M} csk into the tapped rail, 3 x M4 csk through the skin (90 deg)")
 
     # A10 control panel bracket (behind the band, right end)
     xb1 = W - T - 3.6
@@ -873,6 +884,10 @@ def build(open_lane=(1, 2)):
     parts.append(Part("S15_BP_clip", "sheet", len(bp_clips()), bp_clips(), C_SHEET2,
                       note="Seat tongue + lip at each inter-board gap on each interior post; slotted M3."))
     parts += angle_parts()
+    parts.append(Part("P05_PSU_skid", "print", len(psu_skid_x()), [psu_skid_solid(x) for x in psu_skid_x()],
+                      C_PRINT, note="Printed PETG skid, one per PSU side: two pegs drop into the floor holes; "
+                                    "the PSU on top holds it down. No screws (was 4 stacked sheet strips + J18).",
+                      extra=dict(print_solid=psu_skid_solid(print_pose=True))))
     sl, uniq = sled_set(open_lane)
     parts += sl
     parts += purchased()
