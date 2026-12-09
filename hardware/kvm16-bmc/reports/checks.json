@@ -1,7 +1,7 @@
 {
  "status": "PASS",
  "failed": 0,
- "total": 417,
+ "total": 449,
  "power": [
   {
    "variant": "1U",
@@ -692,7 +692,7 @@
    "group": "floor",
    "check": "1U: front:LED_PWR inside floor",
    "ok": true,
-   "detail": "x 72.0..78.0, y 0.0..12.0"
+   "detail": "x 72.0..78.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -704,7 +704,7 @@
    "group": "floor",
    "check": "1U: front:LED_AUX inside floor",
    "ok": true,
-   "detail": "x 82.0..88.0, y 0.0..12.0"
+   "detail": "x 82.0..88.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -716,7 +716,7 @@
    "group": "floor",
    "check": "1U: front:LED_POE inside floor",
    "ok": true,
-   "detail": "x 92.0..98.0, y 0.0..12.0"
+   "detail": "x 92.0..98.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -728,7 +728,7 @@
    "group": "floor",
    "check": "1U: front:LED_ACT inside floor",
    "ok": true,
-   "detail": "x 102.0..108.0, y 0.0..12.0"
+   "detail": "x 102.0..108.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -740,7 +740,7 @@
    "group": "floor",
    "check": "1U: front:VGA_OUT inside floor",
    "ok": true,
-   "detail": "x 124.5..155.5, y 0.0..16.0"
+   "detail": "x 124.5..155.5, y 3.0..19.0"
   },
   {
    "group": "floor",
@@ -752,7 +752,7 @@
    "group": "floor",
    "check": "1U: front:FAN1 inside floor",
    "ok": true,
-   "detail": "x 280.0..320.0, y 0.0..20.0"
+   "detail": "x 280.0..320.0, y 3.0..23.0"
   },
   {
    "group": "floor",
@@ -764,7 +764,7 @@
    "group": "floor",
    "check": "1U: front:FAN2 inside floor",
    "ok": true,
-   "detail": "x 330.0..370.0, y 0.0..20.0"
+   "detail": "x 330.0..370.0, y 3.0..23.0"
   },
   {
    "group": "floor",
@@ -776,7 +776,7 @@
    "group": "floor",
    "check": "1U: rear:AUX_DC inside floor",
    "ok": true,
-   "detail": "x 418.4..430.4, y 563.4..588.4"
+   "detail": "x 418.4..430.4, y 560.4..585.4"
   },
   {
    "group": "floor",
@@ -788,7 +788,7 @@
    "group": "floor",
    "check": "1U: rear:KVM_POE inside floor",
    "ok": true,
-   "detail": "x 415.9..432.9, y 540.4..588.4"
+   "detail": "x 415.9..432.9, y 537.4..585.4"
   },
   {
    "group": "floor",
@@ -800,7 +800,7 @@
    "group": "floor",
    "check": "1U: rear:VGA01 inside floor",
    "ok": true,
-   "detail": "x 397.1..409.7, y 572.4..588.4"
+   "detail": "x 397.1..409.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -812,7 +812,7 @@
    "group": "floor",
    "check": "1U: rear:VGA02 inside floor",
    "ok": true,
-   "detail": "x 373.1..385.7, y 572.4..588.4"
+   "detail": "x 373.1..385.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -824,7 +824,7 @@
    "group": "floor",
    "check": "1U: rear:VGA03 inside floor",
    "ok": true,
-   "detail": "x 349.1..361.7, y 572.4..588.4"
+   "detail": "x 349.1..361.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -836,7 +836,7 @@
    "group": "floor",
    "check": "1U: rear:VGA04 inside floor",
    "ok": true,
-   "detail": "x 325.1..337.7, y 572.4..588.4"
+   "detail": "x 325.1..337.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -848,7 +848,7 @@
    "group": "floor",
    "check": "1U: rear:VGA05 inside floor",
    "ok": true,
-   "detail": "x 301.1..313.7, y 572.4..588.4"
+   "detail": "x 301.1..313.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -860,7 +860,7 @@
    "group": "floor",
    "check": "1U: rear:VGA06 inside floor",
    "ok": true,
-   "detail": "x 277.1..289.7, y 572.4..588.4"
+   "detail": "x 277.1..289.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -872,7 +872,7 @@
    "group": "floor",
    "check": "1U: rear:VGA07 inside floor",
    "ok": true,
-   "detail": "x 253.1..265.7, y 572.4..588.4"
+   "detail": "x 253.1..265.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -884,7 +884,7 @@
    "group": "floor",
    "check": "1U: rear:VGA08 inside floor",
    "ok": true,
-   "detail": "x 229.1..241.7, y 572.4..588.4"
+   "detail": "x 229.1..241.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -896,7 +896,7 @@
    "group": "floor",
    "check": "1U: rear:VGA09 inside floor",
    "ok": true,
-   "detail": "x 205.1..217.7, y 572.4..588.4"
+   "detail": "x 205.1..217.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -908,7 +908,7 @@
    "group": "floor",
    "check": "1U: rear:VGA10 inside floor",
    "ok": true,
-   "detail": "x 181.1..193.7, y 572.4..588.4"
+   "detail": "x 181.1..193.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -920,7 +920,7 @@
    "group": "floor",
    "check": "1U: rear:VGA11 inside floor",
    "ok": true,
-   "detail": "x 157.1..169.7, y 572.4..588.4"
+   "detail": "x 157.1..169.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -932,7 +932,7 @@
    "group": "floor",
    "check": "1U: rear:VGA12 inside floor",
    "ok": true,
-   "detail": "x 133.1..145.7, y 572.4..588.4"
+   "detail": "x 133.1..145.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -944,7 +944,7 @@
    "group": "floor",
    "check": "1U: rear:VGA13 inside floor",
    "ok": true,
-   "detail": "x 109.1..121.7, y 572.4..588.4"
+   "detail": "x 109.1..121.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -956,7 +956,7 @@
    "group": "floor",
    "check": "1U: rear:VGA14 inside floor",
    "ok": true,
-   "detail": "x 85.1..97.7, y 572.4..588.4"
+   "detail": "x 85.1..97.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -968,7 +968,7 @@
    "group": "floor",
    "check": "1U: rear:VGA15 inside floor",
    "ok": true,
-   "detail": "x 61.1..73.7, y 572.4..588.4"
+   "detail": "x 61.1..73.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -980,7 +980,7 @@
    "group": "floor",
    "check": "1U: rear:VGA16 inside floor",
    "ok": true,
-   "detail": "x 37.1..49.7, y 572.4..588.4"
+   "detail": "x 37.1..49.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -992,7 +992,7 @@
    "group": "floor",
    "check": "1U: rear:USB_ENTRY inside floor",
    "ok": true,
-   "detail": "x 6.4..30.4, y 548.4..588.4"
+   "detail": "x 6.4..30.4, y 545.4..585.4"
   },
   {
    "group": "floor",
@@ -1700,7 +1700,7 @@
    "group": "floor",
    "check": "2U: SHELF inside floor",
    "ok": true,
-   "detail": "x 6.0..238.0, y 410.0..588.4"
+   "detail": "x 0.0..438.4, y 410.0..588.4"
   },
   {
    "group": "floor",
@@ -1712,7 +1712,7 @@
    "group": "floor",
    "check": "2U: front:LED_PWR inside floor",
    "ok": true,
-   "detail": "x 72.0..78.0, y 0.0..12.0"
+   "detail": "x 72.0..78.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -1724,7 +1724,7 @@
    "group": "floor",
    "check": "2U: front:LED_AUX inside floor",
    "ok": true,
-   "detail": "x 82.0..88.0, y 0.0..12.0"
+   "detail": "x 82.0..88.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -1736,7 +1736,7 @@
    "group": "floor",
    "check": "2U: front:LED_POE inside floor",
    "ok": true,
-   "detail": "x 92.0..98.0, y 0.0..12.0"
+   "detail": "x 92.0..98.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -1748,7 +1748,7 @@
    "group": "floor",
    "check": "2U: front:LED_ACT inside floor",
    "ok": true,
-   "detail": "x 102.0..108.0, y 0.0..12.0"
+   "detail": "x 102.0..108.0, y 3.0..15.0"
   },
   {
    "group": "floor",
@@ -1760,7 +1760,7 @@
    "group": "floor",
    "check": "2U: front:VGA_OUT inside floor",
    "ok": true,
-   "detail": "x 124.5..155.5, y 0.0..16.0"
+   "detail": "x 124.5..155.5, y 3.0..19.0"
   },
   {
    "group": "floor",
@@ -1772,7 +1772,7 @@
    "group": "floor",
    "check": "2U: front:FAN1 inside floor",
    "ok": true,
-   "detail": "x 270.0..330.0, y 0.0..25.0"
+   "detail": "x 270.0..330.0, y 3.0..28.0"
   },
   {
    "group": "floor",
@@ -1784,7 +1784,7 @@
    "group": "floor",
    "check": "2U: front:FAN2 inside floor",
    "ok": true,
-   "detail": "x 340.0..400.0, y 0.0..25.0"
+   "detail": "x 340.0..400.0, y 3.0..28.0"
   },
   {
    "group": "floor",
@@ -1796,7 +1796,7 @@
    "group": "floor",
    "check": "2U: rear:VGA01 inside floor",
    "ok": true,
-   "detail": "x 413.1..425.7, y 572.4..588.4"
+   "detail": "x 413.1..425.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1808,7 +1808,7 @@
    "group": "floor",
    "check": "2U: rear:VGA02 inside floor",
    "ok": true,
-   "detail": "x 389.1..401.7, y 572.4..588.4"
+   "detail": "x 389.1..401.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1820,7 +1820,7 @@
    "group": "floor",
    "check": "2U: rear:VGA03 inside floor",
    "ok": true,
-   "detail": "x 365.1..377.7, y 572.4..588.4"
+   "detail": "x 365.1..377.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1832,7 +1832,7 @@
    "group": "floor",
    "check": "2U: rear:VGA04 inside floor",
    "ok": true,
-   "detail": "x 341.1..353.7, y 572.4..588.4"
+   "detail": "x 341.1..353.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1844,7 +1844,7 @@
    "group": "floor",
    "check": "2U: rear:VGA05 inside floor",
    "ok": true,
-   "detail": "x 317.1..329.7, y 572.4..588.4"
+   "detail": "x 317.1..329.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1856,7 +1856,7 @@
    "group": "floor",
    "check": "2U: rear:VGA06 inside floor",
    "ok": true,
-   "detail": "x 293.1..305.7, y 572.4..588.4"
+   "detail": "x 293.1..305.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1868,7 +1868,7 @@
    "group": "floor",
    "check": "2U: rear:VGA07 inside floor",
    "ok": true,
-   "detail": "x 269.1..281.7, y 572.4..588.4"
+   "detail": "x 269.1..281.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1880,7 +1880,7 @@
    "group": "floor",
    "check": "2U: rear:VGA08 inside floor",
    "ok": true,
-   "detail": "x 245.1..257.7, y 572.4..588.4"
+   "detail": "x 245.1..257.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1892,7 +1892,7 @@
    "group": "floor",
    "check": "2U: rear:VGA09 inside floor",
    "ok": true,
-   "detail": "x 413.1..425.7, y 572.4..588.4"
+   "detail": "x 413.1..425.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1904,7 +1904,7 @@
    "group": "floor",
    "check": "2U: rear:VGA10 inside floor",
    "ok": true,
-   "detail": "x 389.1..401.7, y 572.4..588.4"
+   "detail": "x 389.1..401.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1916,7 +1916,7 @@
    "group": "floor",
    "check": "2U: rear:VGA11 inside floor",
    "ok": true,
-   "detail": "x 365.1..377.7, y 572.4..588.4"
+   "detail": "x 365.1..377.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1928,7 +1928,7 @@
    "group": "floor",
    "check": "2U: rear:VGA12 inside floor",
    "ok": true,
-   "detail": "x 341.1..353.7, y 572.4..588.4"
+   "detail": "x 341.1..353.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1940,7 +1940,7 @@
    "group": "floor",
    "check": "2U: rear:VGA13 inside floor",
    "ok": true,
-   "detail": "x 317.1..329.7, y 572.4..588.4"
+   "detail": "x 317.1..329.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1952,7 +1952,7 @@
    "group": "floor",
    "check": "2U: rear:VGA14 inside floor",
    "ok": true,
-   "detail": "x 293.1..305.7, y 572.4..588.4"
+   "detail": "x 293.1..305.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1964,7 +1964,7 @@
    "group": "floor",
    "check": "2U: rear:VGA15 inside floor",
    "ok": true,
-   "detail": "x 269.1..281.7, y 572.4..588.4"
+   "detail": "x 269.1..281.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1976,7 +1976,7 @@
    "group": "floor",
    "check": "2U: rear:VGA16 inside floor",
    "ok": true,
-   "detail": "x 245.1..257.7, y 572.4..588.4"
+   "detail": "x 245.1..257.7, y 569.4..585.4"
   },
   {
    "group": "floor",
@@ -1988,7 +1988,7 @@
    "group": "floor",
    "check": "2U: rear:USB_ENTRY inside floor",
    "ok": true,
-   "detail": "x 158.4..218.4, y 548.4..588.4"
+   "detail": "x 158.4..218.4, y 545.4..585.4"
   },
   {
    "group": "floor",
@@ -2000,7 +2000,7 @@
    "group": "floor",
    "check": "2U: rear:AUX_DC inside floor",
    "ok": true,
-   "detail": "x 132.4..144.4, y 563.4..588.4"
+   "detail": "x 132.4..144.4, y 560.4..585.4"
   },
   {
    "group": "floor",
@@ -2012,7 +2012,7 @@
    "group": "floor",
    "check": "2U: rear:KVM_POE inside floor",
    "ok": true,
-   "detail": "x 104.9..121.9, y 540.4..588.4"
+   "detail": "x 104.9..121.9, y 537.4..585.4"
   },
   {
    "group": "floor",
@@ -2168,7 +2168,7 @@
    "group": "rack",
    "check": "rack slot lies on the 3/4 angle ear leg",
    "ok": true,
-   "detail": "slot 9.30..15.80 mm from side, leg 19.05"
+   "detail": "10.0 wide slot 7.55..17.55 mm from side, leg 19.05, edge web 1.50"
   },
   {
    "group": "rack",
@@ -2217,6 +2217,198 @@
    "check": "lid returns notched clear of the ear legs",
    "ok": true,
    "detail": "notch 21.0 mm vs leg 19.05 mm"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C01_tray: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C01_tray: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C01_tray: fits a stocked sheet",
+   "ok": true,
+   "detail": "523.1 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C02_lid: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C02_lid: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C02_lid: fits a stocked sheet",
+   "ok": true,
+   "detail": "462.8 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C03_front_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C03_front_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C03_front_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "42.4 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C04_rear_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C04_rear_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U_C04_rear_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "42.4 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "1U: all parts nest on stocked sheets",
+   "ok": true,
+   "detail": "{'24x36': 0, '24x48': 1} $59.98"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C01_floor: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C01_floor: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C01_floor: fits a stocked sheet",
+   "ok": true,
+   "detail": "459.7 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C07_skin: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C07_skin: <= 3 folds",
+   "ok": true,
+   "detail": "0 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C07_skin: fits a stocked sheet",
+   "ok": true,
+   "detail": "87.3 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C02_lid: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C02_lid: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C02_lid: fits a stocked sheet",
+   "ok": true,
+   "detail": "462.8 x 590.0 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C03_front_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C03_front_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C03_front_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "86.8 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C04_rear_panel: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C04_rear_panel: <= 3 folds",
+   "ok": true,
+   "detail": "2 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C04_rear_panel: fits a stocked sheet",
+   "ok": true,
+   "detail": "86.8 x 465.1 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C06_shelf: waterjet and fold rules",
+   "ok": true,
+   "detail": "clear"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C06_shelf: <= 3 folds",
+   "ok": true,
+   "detail": "3 folds"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U_C06_shelf: fits a stocked sheet",
+   "ok": true,
+   "detail": "187.3 x 459.7 mm, usable width 584.2"
+  },
+  {
+   "group": "waterjet",
+   "check": "2U: all parts nest on stocked sheets",
+   "ok": true,
+   "detail": "{'24x36': 2, '24x48': 0} $73.96"
   },
   {
    "group": "power",

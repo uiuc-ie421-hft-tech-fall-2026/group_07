@@ -37,20 +37,20 @@
 <rect x="427.5" y="438.0" width="125.0" height="75.0" fill="#c0392b" fill-opacity="0.18" stroke="#c0392b"/>
 <text x="431.5" y="452.0" class="s">802.3bt splitter 12 V</text>
 <text x="431.5" y="465.0" class="s">h 32</text>
-<rect x="195.6" y="805.5" width="38.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="377.5" y="794.3" width="75.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="465.0" y="794.3" width="75.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="556.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="526.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="496.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="466.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="436.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="406.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="376.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="346.4" y="90.0" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="238.0" y="90.0" width="75.0" height="50.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="205.5" y="90.0" width="15.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
-<rect x="171.2" y="90.0" width="21.2" height="60.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="195.6" y="801.8" width="38.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="377.5" y="790.5" width="75.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="465.0" y="790.5" width="75.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="556.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="526.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="496.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="466.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="436.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="406.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="376.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="346.4" y="93.8" width="15.8" height="20.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="238.0" y="93.8" width="75.0" height="50.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="205.5" y="93.8" width="15.0" height="31.2" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
+<rect x="171.2" y="93.8" width="21.2" height="60.0" fill="#566c82" fill-opacity="0.18" stroke="#566c82"/>
 <text x="314" y="844" class="m" text-anchor="middle">FRONT</text>
 <text x="314" y="82" class="m" text-anchor="middle">REAR</text>
 <rect x="612.025" y="90" width="14" height="14" fill="#2d6fbc" fill-opacity="0.35" stroke="#2d6fbc"/>

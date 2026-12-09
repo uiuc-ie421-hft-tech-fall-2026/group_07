@@ -15,27 +15,66 @@ Drawings (generated from `design.json` by `tools/build.py`):
 - 1U: [front](../preview/1u-front-panel.svg), [rear](../preview/1u-rear-panel.svg), [floor](../preview/1u-floor.svg)
 - 2U: [front](../preview/2u-front-panel.svg), [rear](../preview/2u-rear-panel.svg), [lower deck](../preview/2u-floor.svg), [upper deck](../preview/2u-upper-deck.svg)
 
-They are allocation drawings, **not cutting templates**. Panel cut-outs get frozen into DXF only after the connectors, plugs and modules have been measured. That follows the same rule as `vga-switcher-16in/docs/MECHANICAL.md`.
+They are allocation drawings. The cut files are generated from the same numbers (see Construction), but the connector and module sizes are still estimates: cut the fit coupon and measure before cutting sheets, the same rule as `vga-switcher-16in/docs/MECHANICAL.md`.
 
 ### 1U rear packing
 
 The 1U rear is full. The KVM/PoE keystone (bottom) and AUX DC jack (top) are stacked in a 16 mm column at the left, seen from outside. The 16 VGA sockets follow at 24 mm pitch, and the 24 mm USB lead entry sits at the right. Neighbouring plug envelopes are 2 mm apart, and the USB entry cut ends 0.4 mm inside the 6 mm side margin. Nothing more fits on the 1U rear: VGA OUT, the LEDs and the fans stay on the front. The only rear airflow is the gap between plugs, so side-wall slots replace the rear vent field.
 
-## Construction (matched to the shop)
+## Construction (follows the 3U chassis's fabrication rules)
 
-All sheet parts are 1/32 in (0.79 mm) steel, waterjet cut, with perforated fold lines. Each part has at most two folds. Screws join the parts, and tab-and-slot locates them where it can.
+The sheet parts follow the rules the 3U chassis (`x10dru-3u-dual815/revC`, Rev C.1) uses for the user's OMAX 2652 waterjet. The rule values sit in `design.json` → `fab`, copied from `revC/params.py`:
 
-| Part | Description | Folds |
-| --- | --- | --- |
-| C01 tray | Floor plus both side walls. The side-wall top edges carry tabs for U-clip (speed) nuts, and the floor has locating slots for the panel tabs and module standoffs. | 2 |
-| C02 lid | A flat sheet whose two side returns fold down outside the walls, notched for the first 21 mm so they clear the ear legs. M3 button heads go into the speed nuts. Waterjet vent slots: see below. | 2 |
-| C03 / C04 front and rear panels | A flat panel with two side flanges, screwed to the walls. Bottom tabs drop into floor slots. Every port, grille and vent field is waterjet cut. | 2 |
-| C05 rack ears | **3/4 × 3/4 × 1/8 in angle**, 43 mm long (1U) or 87 mm (2U). One leg bolts to the side wall with 2 or 3 M4 screws and nylocs; the other leg is the ear. | — |
-| C06 shelf (2U) | A flat plate with two side flanges screwed to the walls. The rear panel's top flange carries its back edge. | 2 |
-| P01 | PETG comb that clamps the 16 USB leads one by one behind the entry | printed |
-| P02 | PLA+ LED holders | printed |
+- **Stock**: 1/32 in (0.79 mm) steel everywhere.
+- **Folds**: no brake, so every fold is a perforated line. The slots are 1.5 × 6 mm with 4 mm bridges and 3 mm solid at each end; folds under 25 mm go in a vise. Bend allowance assumes r = t and K = 0.44.
+- **Reliefs**: where a flange stops partway along an edge, a 1.5 mm relief is cut; where two flanges meet, the corner is notched.
+- **Holes**: every mating hole is cut, so nothing is drilled at assembly. The flange side is slotted 0.8 mm across the fold (3.4 × 4.2 for M3, 4.5 × 5.3 for M4); the other side is round and sets the position.
+- **Tab-and-slot**: 1.6 mm slots, snug on one face and alternating along the row.
+- **Design checks**: holes ≥ 1.5 mm, ≥ 2 mm of metal between cuts, holes ≥ 2 mm from a fold, a relief at every fold end, and the machine envelope.
+- **Nesting**: 12.7 mm sheet margin and ≥ 6 mm between parts. The cheapest stocked sheet combination is chosen from the same supplier quote as the 3U build.
 
-Ear check (in `tools/build.py`): the rack slot centre sits 12.55 mm out from the 440 mm body, so the 6.5 mm slot spans 9.3–15.8 mm on a 19.05 mm leg. With the angle heels the width over the ears is 446.4 mm, inside the 450 mm rail opening.
+`tools/build.py` generates every part from `design.json` (`tools/flats.py`), runs those rules on each flat as part of the normal checks, and nests the parts. Outputs:
+
+| Path | Contents |
+| --- | --- |
+| `cut/waterjet/<1U\|2U>/SHEET_n_<size>.dxf` | **What goes to the OMAX**: whole nested sheets. Layers: `CUT_OUTSIDE`, `CUT_INSIDE`, plus `SHEET_EDGE` and `LABEL_NO_CUT` (turn those two off). No fold lines |
+| `cut/waterjet/<variant>/<part>.dxf` | Single parts, for re-cuts |
+| `cut/waterjet/FIT_COUPON.dxf` | **Cut this first**, from any offcut ≥ 210 × 100 mm. It has one of each panel cut-out (DE-15 vertical and horizontal, keystone, DC jack, LED), the M3/M4 round holes and flange slots, a tab slot and a perforated fold. Try the real connectors, screws and a fold on it before cutting panels |
+| `cut/<variant>-sheet-nesting.svg` | Reference drawing with the fold lines (do not cut from it) |
+| `cut/sheet_parts.csv`, `bend_table.csv`, `sheet_nesting.csv`, `waterjet_dfm.csv`, `fastening_schedule.csv` | Flat sizes, every fold with its clamp line, placements, design-rule findings (none) and every joint |
+
+| Part | 1U | 2U | Folds |
+| --- | --- | --- | --- |
+| C01 | **One-piece tray**: floor plus both walls (523 × 590 flat) | **Floor pan** with 12 mm flanges up inside the skins. A one-piece tray would be 612 mm wide, wider than any stocked sheet, so it splits as the 3U floor does | 2 |
+| C07 skins | — | Two flat side skins (590 × 87), no folds | 0 |
+| C02 lid | Flat top with 12 mm returns that fold down outside the walls. The first 21 mm of each return is notched so it clears the ear legs; the waterjet vent slots are described below | same | 2 |
+| C03 / C04 front and rear panels | Flat panel with 15 mm side flanges folded inward. Bottom tabs drop into floor slots | same; the rear flanges are split around the shelf | 2 |
+| C06 shelf | — | Full-width plate with side flanges screwed to both walls, a 12 mm front lip, and 5 rear tabs locked in rear-panel slots between the VGA columns | 3 |
+| C05 rack ears | **3/4 × 3/4 × 1/8 in angle**, 43 mm long (1U) or 87 mm (2U). Cut the 10 × 6.6 mm EIA slot in the ear leg: drill two 6.6 mm holes 3.4 mm apart and file between them | same | — |
+| P01 | PETG comb that clamps the 16 USB leads one by one behind the entry | same | printed |
+| P02 | PLA+ LED holders | same | printed |
+
+**Sheet purchase** (cheapest stocked combination):
+- **1U**: one 24×48 in sheet, $59.98.
+- **2U**: two 24×36 in sheets, $73.96.
+
+The stock counts are the 3U build's supplier quote: 3 × 24×36 and 2 × 24×48. The 3U alone uses three 24×36, so building it and a 2U needs a fresh quote.
+
+**Fastening** (`cut/fastening_schedule.csv`; screws, the user's choice):
+- **Screw count**: 18 on the 1U, 40 on the 2U.
+- **J01, lid to walls**: M3 × 6 button heads into M3 U-clip (speed) nuts on the walls' top edges.
+- **J03, rack ears and front panel**: the M4 bolts go through the ear leg (countersunk flush), the wall and the front panel's flange, with a nyloc inside. The front panel needs no screws of its own.
+- **J02, J04, J05 (rear panel, 2U floor pan, 2U shelf)**: M3 × 6 button head outside, then a 7 mm washer and an M3 nut inside over the flange slot. Use blue threadlocker, as on the 3U.
+- **T01 / T02, no fasteners**: the panels locate in the floor by tab-and-slot, and the 2U shelf in the rear panel.
+- **Module mounting holes** in the floor are not cut yet, because the modules are not measured. Mark them from paper templates, as the 3U does for its motherboard, or add them to `design.json` once measured.
+
+**Panels sit 3 mm in from the floor edge** (`panel_setback`), so the floor keeps 2.6 mm of metal outside the tab slots. The panel checks and plug envelopes allow for it.
+
+**Same day**: dry the parts and wipe them with light oil. Waterjet-cut mild steel flash-rusts within hours. Micro-tab any part under 60 mm (only the fit coupon).
+
+**DE-15 cut-outs** are a D (17.6 / 15.4 × 9.1 mm) with two 3.2 mm jackscrew holes at 24.99 mm. These are standard front-mount values, still estimates: confirm them on the fit coupon with the real Amphenol socket. That leaves 2.1 mm of metal between the D and each hole.
+
+Ear check (in `tools/build.py`): the rack slot centre sits 12.55 mm out from the 440 mm body. The EIA slot is 10 mm wide horizontally (as on the 3U), so it spans 7.55–17.55 mm on the 19.05 mm leg. That leaves exactly the 1.5 mm minimum to the leg edge, with no margin: a narrower body or a 9.5 mm slot would add margin. With the angle heels the width over the ears is 446.4 mm, inside the 450 mm rail opening.
 
 The 0.79 mm floor is not stiff over 438 × 588 mm on its own. Rely on the closed box (the lid and both panels screwed in place) and **support the rear of the chassis** on rails or a shelf. Ears-only mounting is not qualified. A 3/4 angle cross-member would need 19 mm of height that the 1U does not have under its modules.
 
@@ -86,4 +125,5 @@ The heat sources are all in the front zone: Pi, capture chain, BMC buck and spli
 2. Trial-fit two real VGA cables at 24 mm pitch (already open in `vga-switcher-16in`). On the 2U, also check thumbscrew access between the two socket rows.
 3. Fit the keystone patch: the right-angle internal plug has to clear row A at the rear on both variants, as the check assumes.
 4. Measure the bundled USB lead entry for both variants.
-5. Freeze panel cut-outs and emit DXFs from the same numbers, following the 3U chassis's sheet-part generator conventions (`x10dru-3u-dual815/revC`).
+5. Cut `cut/waterjet/FIT_COUPON.dxf` first. Measure the kerf and fold one coupon on its perforated line. If the flange lands more than 0.3 mm off, adjust `fab.k_factor`, as on the 3U.
+6. Replace any connector dimensions the coupon disproves in `design.json`, rerun `python tools/build.py`, then cut the sheets.

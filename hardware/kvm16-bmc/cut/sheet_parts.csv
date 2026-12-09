@@ -1,0 +1,11 @@
+variant,part,qty,flat_w_mm,flat_h_mm,folds,holes,perf_slots,note
+1U,1U_C01_tray,1,523.1,590.0,2,26,116,"floor plus both side walls, folded up"
+1U,1U_C02_lid,1,462.8,590.0,2,169,112,returns fold down outside the walls; notched clear of the ear legs
+1U,1U_C03_front_panel,1,465.1,42.4,2,53,6,flanges fold inward; bottom tabs drop into floor slots (viewed from outside)
+1U,1U_C04_rear_panel,1,465.1,42.4,2,55,6,flanges fold inward; bottom tabs drop into floor slots (viewed from outside)
+2U,2U_C01_floor,1,459.7,590.0,2,22,108,floor pan; 12 mm flanges up inside the skins (revC S01 style)
+2U,2U_C07_skin,2,590.0,87.3,0,20,0,"flat side skin, no folds (L and R identical)"
+2U,2U_C02_lid,1,462.8,590.0,2,255,112,returns fold down outside the walls; notched clear of the ear legs
+2U,2U_C03_front_panel,1,465.1,86.8,2,79,16,flanges fold inward; bottom tabs drop into floor slots (viewed from outside)
+2U,2U_C04_rear_panel,1,465.1,86.8,2,74,10,flanges fold inward; bottom tabs drop into floor slots (viewed from outside)
+2U,2U_C06_shelf,1,459.7,187.3,3,6,74,flanges and front lip fold down; rear tabs lock into the rear panel

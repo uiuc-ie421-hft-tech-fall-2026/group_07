@@ -15,6 +15,9 @@ import sys
 from html import escape
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import flats  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 VARIANTS = ("1U", "2U")
 
@@ -86,10 +89,11 @@ def boxes(d, variant):
                 continue
             bw, bh, bd = it["body"]
             zc = it["y"] - g["t"]
+            sb = d["chassis"].get("panel_setback", 0.0)   # panels sit this far in from the floor edge
             if side == "front":
-                x0, y0 = it["x"] - bw / 2, 0.0
+                x0, y0 = it["x"] - bw / 2, sb
             else:
-                x0, y0 = g["Wi"] - it["x"] - bw / 2, g["Di"] - bd
+                x0, y0 = g["Wi"] - it["x"] - bw / 2, g["Di"] - sb - bd
             out.append((f"{side}:{it['id']}", "panel", (x0, y0, zc - bh / 2, x0 + bw, y0 + bd, zc + bh / 2)))
     return out
 
@@ -162,8 +166,9 @@ def check_rack(d, ck):
            f"{w + 2 * a['t']:.1f} vs {r['rail_opening_min']}")
     off = (r["hole_pitch_x"] - w) / 2
     ck.add("rack", "rack slot lies on the 3/4 angle ear leg",
-           off - r["hole_slot_d"] / 2 >= a["t"] and off + r["hole_slot_d"] / 2 <= a["leg"] - r["ear_edge_min"],
-           f"slot {off - r['hole_slot_d'] / 2:.2f}..{off + r['hole_slot_d'] / 2:.2f} mm from side, leg {a['leg']}")
+           off - r["hole_slot"][0] / 2 >= a["t"] and off + r["hole_slot"][0] / 2 <= a["leg"] - r["ear_edge_min"] + 1e-9,
+           f"{r['hole_slot'][0]} wide slot {off - r['hole_slot'][0] / 2:.2f}..{off + r['hole_slot'][0] / 2:.2f} mm from side, "
+           f"leg {a['leg']}, edge web {a['leg'] - off - r['hole_slot'][0] / 2:.2f}")
     for v in VARIANTS:
         h = c["variants"][v]["height_ext"]
         u = c["variants"][v]["units"] * r["u"]
@@ -295,6 +300,7 @@ def run(d):
         check_floor(d, v, ck)
         check_lid(d, v, ck)
     check_rack(d, ck)
+    flats.check(d, ck)
     budgets = check_power(d, ck)
     check_gpio(d, ck)
     return ck, budgets
@@ -486,6 +492,7 @@ def write_outputs(d, ck, budgets, render=True):
         (ROOT / "preview" / f"{v.lower()}-lid.svg").write_text(draw_lid(d, v), encoding="utf-8")
     (ROOT / "preview" / "2u-upper-deck.svg").write_text(draw_floor(d, "2U", "upper"), encoding="utf-8")
     (ROOT / "preview" / "system.svg").write_text(draw_system(budgets), encoding="utf-8")
+    flats.write_outputs(d)
 
 
 def main(argv):

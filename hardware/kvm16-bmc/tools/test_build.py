@@ -60,6 +60,23 @@ FAULTS = {
         lambda d: d["stock"]["angle"].update(leg=25.4),
     "1U too tall":
         lambda d: d["chassis"]["variants"]["1U"].update(height_ext=44.5),
+    # waterjet and fold rules (revC Rev C.1 rules, tools/flats.py)
+    "lid return too short for its screw slot":
+        lambda d: d["lid"].update(return_h=9.0),
+    "panels flush with the floor edge: no web outside the tab slots":
+        lambda d: d["chassis"].update(panel_setback=0.8),
+    "fan screw holes cut into the grille":
+        lambda d: d["panel_types"]["FAN40"]["shape"].update(hole_pitch=24),
+    "DE-15 jackscrew holes run into the D cut":
+        lambda d: d["panel_types"]["VGA_V"]["shape"].update(hole_pitch=22.0),
+    "tab slot narrower than the jet pierces":
+        lambda d: d["fab"].update(tab_slot_w=1.2),
+    "only one 24x36 sheet in stock":
+        lambda d: d["fab"].update(sheet_catalog=[["24x36", 609.6, 914.4, 36.98, 1]]),
+    "ear bolt slot too close to the panel fold":
+        lambda d: d["chassis"].update(panel_flange=10.0),
+    "rack slot past the ear-leg edge":
+        lambda d: d["rack"].update(hole_slot=[11.0, 6.6]),
 }
 
 

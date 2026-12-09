@@ -1,207 +1,1109 @@
 {
-  "name": "KVM16 BMC appliance: 16-server VGA-in / USB-out controller with 1U and 2U chassis",
-  "status": "concept: allocations and checks only, not a fabrication release",
-  "units": "mm, W, V, A",
-  "notes": [
-    "Every connector and module size here is an allocation to verify against the real part or a measurement.",
-    "Panel coordinates: viewed from OUTSIDE the panel, x from the panel's left inner edge, y from the chassis bottom outer face.",
-    "Floor coordinates: viewed from above, x from the left inner side wall as seen from the FRONT, y from the front panel's inner face, z from the floor's top face."
-  ],
-
-  "stock": {
-    "sheet_t": 0.79,
-    "sheet": "1/32 in (22 ga) steel, waterjet cut, perforated fold lines",
-    "angle": {"leg": 19.05, "t": 3.18, "desc": "3/4 x 3/4 x 1/8 in steel angle"}
-  },
-
-  "rack": {
-    "max_body_width": 449.0,
-    "rail_opening_min": 450.0,
-    "hole_pitch_x": 465.1,
-    "u": 44.45,
-    "hole_slot_d": 6.5,
-    "ear_edge_min": 1.5,
-    "panel_width": 482.6,
-    "rail_side_clearance": 1.0,
-    "button_head_h": 1.65,
-    "ear_screw": "M4 countersunk, flush in the ear leg"
-  },
-
-  "lid": {
-    "return_h": 10.0,
-    "ear_notch_y": 21.0,
-    "edge_margin_x": 20.0,
-    "edge_margin_y": 12.0,
-    "slot_w": 2.5,
-    "slot_pitch": 6.0,
-    "slot_l": 40.0,
-    "bridge": 6.0,
-    "slot_w_max": 3.0,
-    "keep_off_kinds": ["vga", "usb"],
-    "note": "slots run front-to-back; fields avoid the unmasked VGA and USB boards so a dropped part cannot land on exposed copper",
-    "vents": {
-      "1U": [
-        {"id": "V1", "x": 192, "y": 32,  "w": 91,  "d": 140, "over": "Pi, capture, converter"},
-        {"id": "V2", "x": 300, "y": 32,  "w": 115, "d": 98,  "over": "BMC board"},
-        {"id": "V3", "x": 318, "y": 248, "w": 94,  "d": 49,  "over": "PoE splitter"},
-        {"id": "V4", "x": 40,  "y": 542, "w": 360, "d": 32,  "over": "rear harness zone (exhaust)"}
-      ],
-      "2U": [
-        {"id": "V1", "x": 192, "y": 32,  "w": 91,  "d": 140, "over": "Pi, capture, converter"},
-        {"id": "V2", "x": 300, "y": 32,  "w": 115, "d": 98,  "over": "BMC board"},
-        {"id": "V3", "x": 308, "y": 248, "w": 104, "d": 64,  "over": "PoE splitter"},
-        {"id": "V4", "x": 244, "y": 542, "w": 156, "d": 32,  "over": "upper VGA row (exhaust)"},
-        {"id": "V5", "x": 22,  "y": 452, "w": 206, "d": 124, "over": "24-port switch board"}
-      ]
-    }
-  },
-
-  "chassis": {
-    "width_ext": 440.0,
-    "depth_ext": 590.0,
-    "min_panel_margin_x": 6.0,
-    "min_panel_margin_y": 3.0,
-    "lid_clearance": 1.0,
-    "variants": {
-      "1U": {"height_ext": 43.7, "units": 1, "ear_bolts": 2},
-      "2U": {"height_ext": 88.1, "units": 2, "ear_bolts": 3,
-             "shelf": {"x": [6.0, 238.0], "y": [410.0, 588.41], "z": 44.0, "desc": "rear upper shelf carrying the switch board"}}
-    }
-  },
-
-  "panel_types": {
-    "VGA_V":   {"cut": [10, 29],    "env": [22, 38],  "body": [12.6, 31, 16], "desc": "Amphenol L77HDE15S DE-15F solder cup, rotated 90 deg; env = assumed mating hood + thumbscrews"},
-    "VGA_H":   {"cut": [29, 10],    "env": [38, 22],  "body": [31, 12.6, 16], "desc": "Amphenol L77HDE15S DE-15F, horizontal (local VGA monitor out)"},
-    "USB_ENTRY_1U": {"cut": [24, 32], "env": [24, 32], "body": [24, 32, 40], "desc": "16 captive USB leads, split entry + individual strain relief (from vga-switcher-16in)"},
-    "USB_ENTRY_2U": {"cut": [60, 30], "env": [60, 30], "body": [60, 30, 40], "desc": "16 captive USB leads, larger 2U entry"},
-    "RJ45_KEYSTONE": {"cut": [14.6, 16.2], "env": [16, 18], "body": [17, 22, 48], "desc": "Cat6 keystone F/F coupler; body includes a right-angle internal patch plug"},
-    "DC_JACK": {"cut": [11, 11],     "env": [12, 12],  "body": [12, 12, 25],  "desc": "panel DC jack, 5.5 x 2.5 mm, >= 5 A, threaded bushing"},
-    "LED5":    {"cut": [6.2, 6.2],   "env": [8, 8],    "body": [6, 6, 12],    "desc": "5 mm LED in panel clip"},
-    "FAN40":   {"cut": [34, 34],     "env": null,      "body": [40, 40, 20],  "desc": "40x40x20 12 V PWM fan behind a waterjet grille (e.g. Noctua NF-A4x20 PWM)"},
-    "FAN60":   {"cut": [54, 54],     "env": null,      "body": [60, 60, 25],  "desc": "60x60x25 12 V PWM fan behind a waterjet grille (e.g. Noctua NF-A6x25 PWM)"},
-    "SW_JACKS_2x12": {"cut": [194, 30], "env": [192, 28], "body": null,     "desc": "window for the switch board's 2x12 ganged RJ45 block (body belongs to the SWITCH24 floor item)"},
-    "VENT":    {"cut": null,         "env": null,      "body": null,          "desc": "waterjet slot field; size given per item"}
-  },
-
-  "panels": {
-    "1U_front": [
-      {"id": "LED_PWR", "type": "LED5", "x": 75,  "y": 21.85, "label": "PWR", "label_above": true},
-      {"id": "LED_AUX", "type": "LED5", "x": 85,  "y": 21.85, "label": "AUX"},
-      {"id": "LED_POE", "type": "LED5", "x": 95,  "y": 21.85, "label": "PoE", "label_above": true},
-      {"id": "LED_ACT", "type": "LED5", "x": 105, "y": 21.85, "label": "ACT"},
-      {"id": "VGA_OUT", "type": "VGA_H", "x": 140, "y": 21.85, "label": "VGA OUT"},
-      {"id": "VENT_F1", "type": "VENT", "x": 225, "y": 21.85, "w": 70, "h": 30},
-      {"id": "FAN1",    "type": "FAN40", "x": 300, "y": 21.85},
-      {"id": "FAN2",    "type": "FAN40", "x": 350, "y": 21.85},
-      {"id": "VENT_F2", "type": "VENT", "x": 400, "y": 21.85, "w": 50, "h": 30}
-    ],
-    "1U_rear": [
-      {"id": "AUX_DC",  "type": "DC_JACK",       "x": 14, "y": 32,   "label": "AUX 12 V", "label_above": true},
-      {"id": "KVM_POE", "type": "RJ45_KEYSTONE", "x": 14, "y": 13.5, "label": "KVM/PoE"},
-      {"array": {"id": "VGA{n:02d}", "type": "VGA_V", "x0": 35, "pitch": 24, "count": 16, "y": 21.85, "label": "VGA {n}"}},
-      {"id": "USB_ENTRY", "type": "USB_ENTRY_1U", "x": 420, "y": 21.85, "label": "USB01-16"}
-    ],
-    "2U_front": [
-      {"id": "LED_PWR", "type": "LED5", "x": 75,  "y": 44, "label": "PWR", "label_above": true},
-      {"id": "LED_AUX", "type": "LED5", "x": 85,  "y": 44, "label": "AUX"},
-      {"id": "LED_POE", "type": "LED5", "x": 95,  "y": 44, "label": "PoE", "label_above": true},
-      {"id": "LED_ACT", "type": "LED5", "x": 105, "y": 44, "label": "ACT"},
-      {"id": "VGA_OUT", "type": "VGA_H", "x": 140, "y": 44, "label": "VGA OUT"},
-      {"id": "VENT_F1", "type": "VENT", "x": 215, "y": 44, "w": 90, "h": 60},
-      {"id": "FAN1",    "type": "FAN60", "x": 300, "y": 44},
-      {"id": "FAN2",    "type": "FAN60", "x": 370, "y": 44},
-      {"id": "VENT_F2", "type": "VENT", "x": 418, "y": 44, "w": 20, "h": 60}
-    ],
-    "2U_rear": [
-      {"array": {"id": "VGA{n:02d}", "type": "VGA_V", "x0": 19, "pitch": 24, "count": 8, "y": 23, "n0": 1, "label": "VGA {n}"}},
-      {"array": {"id": "VGA{n:02d}", "type": "VGA_V", "x0": 19, "pitch": 24, "count": 8, "y": 65, "n0": 9, "label": "VGA {n}"}},
-      {"id": "SW_PORTS", "type": "SW_JACKS_2x12", "x": 315, "y": 66, "label": "BMC SWITCH 1-24"},
-      {"id": "USB_ENTRY", "type": "USB_ENTRY_2U", "x": 250, "y": 22, "label": "USB01-16"},
-      {"id": "AUX_DC",  "type": "DC_JACK",       "x": 300, "y": 22, "label": "AUX 12 V"},
-      {"id": "KVM_POE", "type": "RJ45_KEYSTONE", "x": 325, "y": 22, "label": "KVM / PoE IN"},
-      {"id": "VENT_R",  "type": "VENT", "x": 387, "y": 23, "w": 80, "h": 30}
-    ]
-  },
-
-  "floor": {
-    "common": [
-      {"id": "B1", "kind": "vga", "x": 6.7,   "y": 391, "w": 135, "d": 145, "h": 27.6, "label": "B1 VGA 1-4"},
-      {"id": "B2", "kind": "vga", "x": 151.7, "y": 391, "w": 135, "d": 145, "h": 27.6, "label": "B2 VGA 5-8"},
-      {"id": "B3", "kind": "vga", "x": 296.7, "y": 391, "w": 135, "d": 145, "h": 27.6, "label": "B3 VGA 9-12"},
-      {"id": "B4", "kind": "vga", "x": 6.7,   "y": 236, "w": 135, "d": 145, "h": 27.6, "label": "B4 VGA 13-16"},
-      {"id": "M1", "kind": "vga", "x": 151.7, "y": 236, "w": 135, "d": 145, "h": 27.6, "label": "M1 final 4:1"},
-      {"id": "USB16", "kind": "usb", "x": 6.7, "y": 62, "w": 170, "d": 160, "h": 25, "label": "USB 1-of-16 selector"},
-      {"id": "PI4",   "kind": "compute", "x": 195, "y": 30, "w": 85, "d": 56, "h": 25, "label": "Pi 4B"},
-      {"id": "CAP",   "kind": "compute", "x": 195, "y": 95, "w": 65, "d": 30, "h": 15, "label": "TC358743 HDMI-CSI"},
-      {"id": "CONV",  "kind": "compute", "x": 195, "y": 135, "w": 75, "d": 35, "h": 15, "label": "VGA-HDMI converter"},
-      {"id": "BMC",   "kind": "bmc", "x": 300, "y": 30, "w": 120, "d": 100, "h": 28, "label": "BMC board"}
-    ],
-    "1U": [
-      {"id": "POE_AT", "kind": "power", "x": 320, "y": 250, "w": 90, "d": 45, "h": 25, "label": "802.3at splitter 12 V"}
-    ],
-    "2U": [
-      {"id": "POE_BT", "kind": "power", "x": 310, "y": 250, "w": 100, "d": 60, "h": 32, "label": "802.3bt splitter 12 V"},
-      {"id": "SWITCH24", "kind": "switch", "x": 13, "y": 448, "w": 220, "d": 140, "h": 35, "z0": 44.8, "label": "24-port GbE switch board"},
-      {"id": "SW_DCDC",  "kind": "power",  "x": 30, "y": 420, "w": 45, "d": 20, "h": 15, "z0": 44.8, "label": "12 V to switch rail"}
-    ]
-  },
-
-  "power": {
-    "bus_v": 12.0,
-    "rail_5v_eff": 0.88,
-    "poe_pd_eff": 0.88,
-    "aux_derate": 0.8,
-    "pi_header_feed_max_a": 2.0,
-    "buck_5v_max_a": 5.5,
-    "buck_5v_vin": [5.5, 50.0],
-    "aux_v_range": [10.8, 14.0],
-    "loads": [
-      {"id": "PI4",      "rail": "5V",  "W": 7.5,  "via_pi_header": true,  "note": "Pi 4B budget, host USB ports carry no bus-powered devices"},
-      {"id": "CAP",      "rail": "5V",  "W": 1.0,  "via_pi_header": true,  "note": "TC358743 board powered through the Pi CSI connector"},
-      {"id": "CONV",     "rail": "5V",  "W": 1.0,  "note": "VGA-HDMI converter, USB-powered"},
-      {"id": "VGA_MODS", "rail": "5V",  "W": 0.75, "note": "five 4:1 modules at J6 incl. 50 mA pin-9 EDID allowance"},
-      {"id": "USB16",    "rail": "5V",  "W": 0.5,  "note": "USB selector J19, 100 mA planning figure"},
-      {"id": "BMC_LOGIC","rail": "5V",  "W": 0.6,  "note": "buffers, sensors, LEDs, 3.3 V LDO"},
-      {"id": "FANS_1U",  "rail": "12V", "W": 1.2,  "variants": ["1U"], "note": "2x NF-A4x20 PWM max"},
-      {"id": "FANS_2U",  "rail": "12V", "W": 2.2,  "variants": ["2U"], "note": "2x NF-A6x25 PWM max"},
-      {"id": "SWITCH24", "rail": "12V", "W": 15.0, "variants": ["2U"], "note": "13.5 W max-class 24-port board / 0.9 rail converter"}
-    ],
-    "poe_classes": {"af-3": 12.95, "at-4": 25.5, "bt-5": 40.0, "bt-6": 51.0, "bt-7": 62.0, "bt-8": 71.3},
-    "variants": {
-      "1U": {"poe_class": "at-4", "aux_adapter_a": 2.0},
-      "2U": {"poe_class": "bt-6", "aux_adapter_a": 4.0}
-    }
-  },
-
-  "gpio": {
-    "board": "Raspberry Pi 4B 40-pin header, BCM numbering",
-    "reserved": {"0": "HAT ID_SD", "1": "HAT ID_SC", "17": "legacy power-button GPIO in kvm app config"},
-    "map": [
-      {"bcm": 2,  "pin": 3,  "dir": "i2c", "net": "I2C1_SDA", "use": "INA219, LM75B, J11 expansion"},
-      {"bcm": 3,  "pin": 5,  "dir": "i2c", "net": "I2C1_SCL", "use": "INA219, LM75B, J11 expansion"},
-      {"bcm": 4,  "pin": 7,  "dir": "in",  "net": "POE_PRESENT", "use": "PoE 12 V present (divider)"},
-      {"bcm": 5,  "pin": 29, "dir": "out", "net": "S0", "use": "VGA banks + USB address bit 0"},
-      {"bcm": 6,  "pin": 31, "dir": "out", "net": "S1", "use": "VGA banks + USB address bit 1"},
-      {"bcm": 23, "pin": 16, "dir": "out", "net": "S2", "use": "M1 + USB address bit 2 (moved from BCM12)"},
-      {"bcm": 24, "pin": 18, "dir": "out", "net": "S3", "use": "M1 + USB address bit 3 (moved from BCM13)"},
-      {"bcm": 16, "pin": 36, "dir": "out", "net": "EN_B1", "use": "VGA bank 1 enable"},
-      {"bcm": 18, "pin": 12, "dir": "out", "net": "EN_B2", "use": "VGA bank 2 enable"},
-      {"bcm": 19, "pin": 35, "dir": "out", "net": "EN_B3", "use": "VGA bank 3 enable"},
-      {"bcm": 26, "pin": 37, "dir": "out", "net": "EN_B4", "use": "VGA bank 4 enable"},
-      {"bcm": 20, "pin": 38, "dir": "out", "net": "EN_OUT", "use": "M1 enable"},
-      {"bcm": 21, "pin": 40, "dir": "out", "net": "USB_REQUEST", "use": "USB selector connect request"},
-      {"bcm": 22, "pin": 15, "dir": "in",  "net": "USB_HOST_ABSENT", "use": "low = selected host present"},
-      {"bcm": 12, "pin": 32, "dir": "pwm", "func": "PWM0", "net": "FAN1_PWM", "use": "fan 1, 25 kHz"},
-      {"bcm": 13, "pin": 33, "dir": "pwm", "func": "PWM1", "net": "FAN2_PWM", "use": "fan 2, 25 kHz"},
-      {"bcm": 25, "pin": 22, "dir": "in",  "net": "FAN1_TACH", "use": "fan 1 tach"},
-      {"bcm": 8,  "pin": 24, "dir": "in",  "net": "FAN2_TACH", "use": "fan 2 tach"},
-      {"bcm": 27, "pin": 13, "dir": "in",  "net": "AUX_PRESENT", "use": "aux 12 V present (divider)"},
-      {"bcm": 7,  "pin": 26, "dir": "out", "net": "LED_ACT", "use": "front ACT LED"},
-      {"bcm": 14, "pin": 8,  "dir": "uart", "net": "UART_TX", "use": "J13 debug console"},
-      {"bcm": 15, "pin": 10, "dir": "uart", "net": "UART_RX", "use": "J13 debug console"}
-    ],
-    "pwm_capable": {"12": "PWM0", "13": "PWM1", "18": "PWM0", "19": "PWM1"},
-    "default_pull_down": [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
-    "must_default_low": ["EN_B1", "EN_B2", "EN_B3", "EN_B4", "EN_OUT", "USB_REQUEST"]
+ "name": "KVM16 BMC appliance: 16-server VGA-in / USB-out controller with 1U and 2U chassis",
+ "status": "concept: allocations and checks only, not a fabrication release",
+ "units": "mm, W, V, A",
+ "notes": [
+  "Every connector and module size here is an allocation to verify against the real part or a measurement.",
+  "Panel coordinates: viewed from OUTSIDE the panel, x from the panel's left inner edge, y from the chassis bottom outer face.",
+  "Floor coordinates: viewed from above, x from the left inner side wall as seen from the FRONT, y from the front panel's inner face, z from the floor's top face."
+ ],
+ "stock": {
+  "sheet_t": 0.79,
+  "sheet": "1/32 in (22 ga) steel, waterjet cut, perforated fold lines",
+  "angle": {
+   "leg": 19.05,
+   "t": 3.18,
+   "desc": "3/4 x 3/4 x 1/8 in steel angle"
   }
+ },
+ "rack": {
+  "max_body_width": 449.0,
+  "rail_opening_min": 450.0,
+  "hole_pitch_x": 465.1,
+  "u": 44.45,
+  "ear_edge_min": 1.5,
+  "panel_width": 482.6,
+  "rail_side_clearance": 1.0,
+  "button_head_h": 1.65,
+  "ear_screw": "M4 countersunk, flush in the ear leg",
+  "hole_slot": [
+   10.0,
+   6.6
+  ]
+ },
+ "lid": {
+  "return_h": 12.0,
+  "ear_notch_y": 21.0,
+  "edge_margin_x": 20.0,
+  "edge_margin_y": 12.0,
+  "slot_w": 2.5,
+  "slot_pitch": 6.0,
+  "slot_l": 40.0,
+  "bridge": 6.0,
+  "slot_w_max": 3.0,
+  "keep_off_kinds": [
+   "vga",
+   "usb"
+  ],
+  "note": "slots run front-to-back; fields avoid the unmasked VGA and USB boards so a dropped part cannot land on exposed copper",
+  "vents": {
+   "1U": [
+    {
+     "id": "V1",
+     "x": 192,
+     "y": 32,
+     "w": 91,
+     "d": 140,
+     "over": "Pi, capture, converter"
+    },
+    {
+     "id": "V2",
+     "x": 300,
+     "y": 32,
+     "w": 115,
+     "d": 98,
+     "over": "BMC board"
+    },
+    {
+     "id": "V3",
+     "x": 318,
+     "y": 248,
+     "w": 94,
+     "d": 49,
+     "over": "PoE splitter"
+    },
+    {
+     "id": "V4",
+     "x": 40,
+     "y": 542,
+     "w": 360,
+     "d": 32,
+     "over": "rear harness zone (exhaust)"
+    }
+   ],
+   "2U": [
+    {
+     "id": "V1",
+     "x": 192,
+     "y": 32,
+     "w": 91,
+     "d": 140,
+     "over": "Pi, capture, converter"
+    },
+    {
+     "id": "V2",
+     "x": 300,
+     "y": 32,
+     "w": 115,
+     "d": 98,
+     "over": "BMC board"
+    },
+    {
+     "id": "V3",
+     "x": 308,
+     "y": 248,
+     "w": 104,
+     "d": 64,
+     "over": "PoE splitter"
+    },
+    {
+     "id": "V4",
+     "x": 244,
+     "y": 542,
+     "w": 156,
+     "d": 32,
+     "over": "upper VGA row (exhaust)"
+    },
+    {
+     "id": "V5",
+     "x": 22,
+     "y": 452,
+     "w": 206,
+     "d": 124,
+     "over": "24-port switch board"
+    }
+   ]
+  }
+ },
+ "chassis": {
+  "width_ext": 440.0,
+  "depth_ext": 590.0,
+  "min_panel_margin_x": 6.0,
+  "min_panel_margin_y": 3.0,
+  "lid_clearance": 1.0,
+  "variants": {
+   "1U": {
+    "height_ext": 43.7,
+    "units": 1,
+    "ear_bolts": 2,
+    "ear_bolt_z": [
+     11.0,
+     32.0
+    ]
+   },
+   "2U": {
+    "height_ext": 88.1,
+    "units": 2,
+    "ear_bolts": 3,
+    "shelf": {
+     "x": [
+      0.0,
+      438.42
+     ],
+     "y": [
+      410.0,
+      588.41
+     ],
+     "z": 44.0,
+     "desc": "rear upper shelf carrying the switch board: full width, side flanges screwed to both walls, front lip, rear tabs locked in rear-panel slots"
+    },
+    "ear_bolt_z": [
+     11.0,
+     44.0,
+     77.0
+    ]
+   }
+  },
+  "panel_setback": 3.0,
+  "panel_flange": 15.0,
+  "panel_clearance": [
+   0.3,
+   0.5
+  ]
+ },
+ "panel_types": {
+  "VGA_V": {
+   "cut": [
+    10,
+    29
+   ],
+   "env": [
+    22,
+    38
+   ],
+   "body": [
+    12.6,
+    31,
+    16
+   ],
+   "desc": "Amphenol L77HDE15S DE-15F solder cup, rotated 90 deg; env = assumed mating hood + thumbscrews",
+   "shape": {
+    "kind": "dsub",
+    "axis": "v",
+    "w_top": 17.6,
+    "w_bot": 15.4,
+    "h": 9.1,
+    "hole_pitch": 24.99,
+    "hole_d": 3.2,
+    "status": "EST: DE-15 front-mount cut-out; check on the fit coupon"
+   }
+  },
+  "VGA_H": {
+   "cut": [
+    29,
+    10
+   ],
+   "env": [
+    38,
+    22
+   ],
+   "body": [
+    31,
+    12.6,
+    16
+   ],
+   "desc": "Amphenol L77HDE15S DE-15F, horizontal (local VGA monitor out)",
+   "shape": {
+    "kind": "dsub",
+    "axis": "h",
+    "w_top": 17.6,
+    "w_bot": 15.4,
+    "h": 9.1,
+    "hole_pitch": 24.99,
+    "hole_d": 3.2,
+    "status": "EST: DE-15 front-mount cut-out; check on the fit coupon"
+   }
+  },
+  "USB_ENTRY_1U": {
+   "cut": [
+    24,
+    32
+   ],
+   "env": [
+    24,
+    32
+   ],
+   "body": [
+    24,
+    32,
+    40
+   ],
+   "desc": "16 captive USB leads, split entry + individual strain relief (from vga-switcher-16in)"
+  },
+  "USB_ENTRY_2U": {
+   "cut": [
+    60,
+    30
+   ],
+   "env": [
+    60,
+    30
+   ],
+   "body": [
+    60,
+    30,
+    40
+   ],
+   "desc": "16 captive USB leads, larger 2U entry"
+  },
+  "RJ45_KEYSTONE": {
+   "cut": [
+    14.6,
+    16.2
+   ],
+   "env": [
+    16,
+    18
+   ],
+   "body": [
+    17,
+    22,
+    48
+   ],
+   "desc": "Cat6 keystone F/F coupler; body includes a right-angle internal patch plug"
+  },
+  "DC_JACK": {
+   "cut": [
+    11,
+    11
+   ],
+   "env": [
+    12,
+    12
+   ],
+   "body": [
+    12,
+    12,
+    25
+   ],
+   "desc": "panel DC jack, 5.5 x 2.5 mm, >= 5 A, threaded bushing",
+   "shape": {
+    "kind": "circle"
+   }
+  },
+  "LED5": {
+   "cut": [
+    6.2,
+    6.2
+   ],
+   "env": [
+    8,
+    8
+   ],
+   "body": [
+    6,
+    6,
+    12
+   ],
+   "desc": "5 mm LED in panel clip",
+   "shape": {
+    "kind": "circle"
+   }
+  },
+  "FAN40": {
+   "cut": [
+    34,
+    34
+   ],
+   "env": null,
+   "body": [
+    40,
+    40,
+    20
+   ],
+   "desc": "40x40x20 12 V PWM fan behind a waterjet grille (e.g. Noctua NF-A4x20 PWM)",
+   "shape": {
+    "kind": "fan",
+    "grille_d": 34,
+    "hole_pitch": 32,
+    "hole_d": 3.4
+   }
+  },
+  "FAN60": {
+   "cut": [
+    54,
+    54
+   ],
+   "env": null,
+   "body": [
+    60,
+    60,
+    25
+   ],
+   "desc": "60x60x25 12 V PWM fan behind a waterjet grille (e.g. Noctua NF-A6x25 PWM)",
+   "shape": {
+    "kind": "fan",
+    "grille_d": 54,
+    "hole_pitch": 50,
+    "hole_d": 3.4
+   }
+  },
+  "SW_JACKS_2x12": {
+   "cut": [
+    194,
+    30
+   ],
+   "env": [
+    192,
+    28
+   ],
+   "body": null,
+   "desc": "window for the switch board's 2x12 ganged RJ45 block (body belongs to the SWITCH24 floor item)"
+  },
+  "VENT": {
+   "cut": null,
+   "env": null,
+   "body": null,
+   "desc": "waterjet slot field; size given per item"
+  }
+ },
+ "panels": {
+  "1U_front": [
+   {
+    "id": "LED_PWR",
+    "type": "LED5",
+    "x": 75,
+    "y": 21.85,
+    "label": "PWR",
+    "label_above": true
+   },
+   {
+    "id": "LED_AUX",
+    "type": "LED5",
+    "x": 85,
+    "y": 21.85,
+    "label": "AUX"
+   },
+   {
+    "id": "LED_POE",
+    "type": "LED5",
+    "x": 95,
+    "y": 21.85,
+    "label": "PoE",
+    "label_above": true
+   },
+   {
+    "id": "LED_ACT",
+    "type": "LED5",
+    "x": 105,
+    "y": 21.85,
+    "label": "ACT"
+   },
+   {
+    "id": "VGA_OUT",
+    "type": "VGA_H",
+    "x": 140,
+    "y": 21.85,
+    "label": "VGA OUT"
+   },
+   {
+    "id": "VENT_F1",
+    "type": "VENT",
+    "x": 225,
+    "y": 21.85,
+    "w": 70,
+    "h": 30
+   },
+   {
+    "id": "FAN1",
+    "type": "FAN40",
+    "x": 300,
+    "y": 21.85
+   },
+   {
+    "id": "FAN2",
+    "type": "FAN40",
+    "x": 350,
+    "y": 21.85
+   },
+   {
+    "id": "VENT_F2",
+    "type": "VENT",
+    "x": 400,
+    "y": 21.85,
+    "w": 50,
+    "h": 30
+   }
+  ],
+  "1U_rear": [
+   {
+    "id": "AUX_DC",
+    "type": "DC_JACK",
+    "x": 14,
+    "y": 32,
+    "label": "AUX 12 V",
+    "label_above": true
+   },
+   {
+    "id": "KVM_POE",
+    "type": "RJ45_KEYSTONE",
+    "x": 14,
+    "y": 13.5,
+    "label": "KVM/PoE"
+   },
+   {
+    "array": {
+     "id": "VGA{n:02d}",
+     "type": "VGA_V",
+     "x0": 35,
+     "pitch": 24,
+     "count": 16,
+     "y": 21.85,
+     "label": "VGA {n}"
+    }
+   },
+   {
+    "id": "USB_ENTRY",
+    "type": "USB_ENTRY_1U",
+    "x": 420,
+    "y": 21.85,
+    "label": "USB01-16"
+   }
+  ],
+  "2U_front": [
+   {
+    "id": "LED_PWR",
+    "type": "LED5",
+    "x": 75,
+    "y": 44,
+    "label": "PWR",
+    "label_above": true
+   },
+   {
+    "id": "LED_AUX",
+    "type": "LED5",
+    "x": 85,
+    "y": 44,
+    "label": "AUX"
+   },
+   {
+    "id": "LED_POE",
+    "type": "LED5",
+    "x": 95,
+    "y": 44,
+    "label": "PoE",
+    "label_above": true
+   },
+   {
+    "id": "LED_ACT",
+    "type": "LED5",
+    "x": 105,
+    "y": 44,
+    "label": "ACT"
+   },
+   {
+    "id": "VGA_OUT",
+    "type": "VGA_H",
+    "x": 140,
+    "y": 44,
+    "label": "VGA OUT"
+   },
+   {
+    "id": "VENT_F1",
+    "type": "VENT",
+    "x": 215,
+    "y": 44,
+    "w": 90,
+    "h": 60
+   },
+   {
+    "id": "FAN1",
+    "type": "FAN60",
+    "x": 300,
+    "y": 44
+   },
+   {
+    "id": "FAN2",
+    "type": "FAN60",
+    "x": 370,
+    "y": 44
+   },
+   {
+    "id": "VENT_F2",
+    "type": "VENT",
+    "x": 418,
+    "y": 44,
+    "w": 20,
+    "h": 60
+   }
+  ],
+  "2U_rear": [
+   {
+    "array": {
+     "id": "VGA{n:02d}",
+     "type": "VGA_V",
+     "x0": 19,
+     "pitch": 24,
+     "count": 8,
+     "y": 23,
+     "n0": 1,
+     "label": "VGA {n}"
+    }
+   },
+   {
+    "array": {
+     "id": "VGA{n:02d}",
+     "type": "VGA_V",
+     "x0": 19,
+     "pitch": 24,
+     "count": 8,
+     "y": 65,
+     "n0": 9,
+     "label": "VGA {n}"
+    }
+   },
+   {
+    "id": "SW_PORTS",
+    "type": "SW_JACKS_2x12",
+    "x": 315,
+    "y": 66,
+    "label": "BMC SWITCH 1-24"
+   },
+   {
+    "id": "USB_ENTRY",
+    "type": "USB_ENTRY_2U",
+    "x": 250,
+    "y": 22,
+    "label": "USB01-16"
+   },
+   {
+    "id": "AUX_DC",
+    "type": "DC_JACK",
+    "x": 300,
+    "y": 22,
+    "label": "AUX 12 V"
+   },
+   {
+    "id": "KVM_POE",
+    "type": "RJ45_KEYSTONE",
+    "x": 325,
+    "y": 22,
+    "label": "KVM / PoE IN"
+   },
+   {
+    "id": "VENT_R",
+    "type": "VENT",
+    "x": 387,
+    "y": 23,
+    "w": 80,
+    "h": 30
+   }
+  ]
+ },
+ "floor": {
+  "common": [
+   {
+    "id": "B1",
+    "kind": "vga",
+    "x": 6.7,
+    "y": 391,
+    "w": 135,
+    "d": 145,
+    "h": 27.6,
+    "label": "B1 VGA 1-4"
+   },
+   {
+    "id": "B2",
+    "kind": "vga",
+    "x": 151.7,
+    "y": 391,
+    "w": 135,
+    "d": 145,
+    "h": 27.6,
+    "label": "B2 VGA 5-8"
+   },
+   {
+    "id": "B3",
+    "kind": "vga",
+    "x": 296.7,
+    "y": 391,
+    "w": 135,
+    "d": 145,
+    "h": 27.6,
+    "label": "B3 VGA 9-12"
+   },
+   {
+    "id": "B4",
+    "kind": "vga",
+    "x": 6.7,
+    "y": 236,
+    "w": 135,
+    "d": 145,
+    "h": 27.6,
+    "label": "B4 VGA 13-16"
+   },
+   {
+    "id": "M1",
+    "kind": "vga",
+    "x": 151.7,
+    "y": 236,
+    "w": 135,
+    "d": 145,
+    "h": 27.6,
+    "label": "M1 final 4:1"
+   },
+   {
+    "id": "USB16",
+    "kind": "usb",
+    "x": 6.7,
+    "y": 62,
+    "w": 170,
+    "d": 160,
+    "h": 25,
+    "label": "USB 1-of-16 selector"
+   },
+   {
+    "id": "PI4",
+    "kind": "compute",
+    "x": 195,
+    "y": 30,
+    "w": 85,
+    "d": 56,
+    "h": 25,
+    "label": "Pi 4B"
+   },
+   {
+    "id": "CAP",
+    "kind": "compute",
+    "x": 195,
+    "y": 95,
+    "w": 65,
+    "d": 30,
+    "h": 15,
+    "label": "TC358743 HDMI-CSI"
+   },
+   {
+    "id": "CONV",
+    "kind": "compute",
+    "x": 195,
+    "y": 135,
+    "w": 75,
+    "d": 35,
+    "h": 15,
+    "label": "VGA-HDMI converter"
+   },
+   {
+    "id": "BMC",
+    "kind": "bmc",
+    "x": 300,
+    "y": 30,
+    "w": 120,
+    "d": 100,
+    "h": 28,
+    "label": "BMC board"
+   }
+  ],
+  "1U": [
+   {
+    "id": "POE_AT",
+    "kind": "power",
+    "x": 320,
+    "y": 250,
+    "w": 90,
+    "d": 45,
+    "h": 25,
+    "label": "802.3at splitter 12 V"
+   }
+  ],
+  "2U": [
+   {
+    "id": "POE_BT",
+    "kind": "power",
+    "x": 310,
+    "y": 250,
+    "w": 100,
+    "d": 60,
+    "h": 32,
+    "label": "802.3bt splitter 12 V"
+   },
+   {
+    "id": "SWITCH24",
+    "kind": "switch",
+    "x": 13,
+    "y": 448,
+    "w": 220,
+    "d": 140,
+    "h": 35,
+    "z0": 44.8,
+    "label": "24-port GbE switch board"
+   },
+   {
+    "id": "SW_DCDC",
+    "kind": "power",
+    "x": 30,
+    "y": 420,
+    "w": 45,
+    "d": 20,
+    "h": 15,
+    "z0": 44.8,
+    "label": "12 V to switch rail"
+   }
+  ]
+ },
+ "power": {
+  "bus_v": 12.0,
+  "rail_5v_eff": 0.88,
+  "poe_pd_eff": 0.88,
+  "aux_derate": 0.8,
+  "pi_header_feed_max_a": 2.0,
+  "buck_5v_max_a": 5.5,
+  "buck_5v_vin": [
+   5.5,
+   50.0
+  ],
+  "aux_v_range": [
+   10.8,
+   14.0
+  ],
+  "loads": [
+   {
+    "id": "PI4",
+    "rail": "5V",
+    "W": 7.5,
+    "via_pi_header": true,
+    "note": "Pi 4B budget, host USB ports carry no bus-powered devices"
+   },
+   {
+    "id": "CAP",
+    "rail": "5V",
+    "W": 1.0,
+    "via_pi_header": true,
+    "note": "TC358743 board powered through the Pi CSI connector"
+   },
+   {
+    "id": "CONV",
+    "rail": "5V",
+    "W": 1.0,
+    "note": "VGA-HDMI converter, USB-powered"
+   },
+   {
+    "id": "VGA_MODS",
+    "rail": "5V",
+    "W": 0.75,
+    "note": "five 4:1 modules at J6 incl. 50 mA pin-9 EDID allowance"
+   },
+   {
+    "id": "USB16",
+    "rail": "5V",
+    "W": 0.5,
+    "note": "USB selector J19, 100 mA planning figure"
+   },
+   {
+    "id": "BMC_LOGIC",
+    "rail": "5V",
+    "W": 0.6,
+    "note": "buffers, sensors, LEDs, 3.3 V LDO"
+   },
+   {
+    "id": "FANS_1U",
+    "rail": "12V",
+    "W": 1.2,
+    "variants": [
+     "1U"
+    ],
+    "note": "2x NF-A4x20 PWM max"
+   },
+   {
+    "id": "FANS_2U",
+    "rail": "12V",
+    "W": 2.2,
+    "variants": [
+     "2U"
+    ],
+    "note": "2x NF-A6x25 PWM max"
+   },
+   {
+    "id": "SWITCH24",
+    "rail": "12V",
+    "W": 15.0,
+    "variants": [
+     "2U"
+    ],
+    "note": "13.5 W max-class 24-port board / 0.9 rail converter"
+   }
+  ],
+  "poe_classes": {
+   "af-3": 12.95,
+   "at-4": 25.5,
+   "bt-5": 40.0,
+   "bt-6": 51.0,
+   "bt-7": 62.0,
+   "bt-8": 71.3
+  },
+  "variants": {
+   "1U": {
+    "poe_class": "at-4",
+    "aux_adapter_a": 2.0
+   },
+   "2U": {
+    "poe_class": "bt-6",
+    "aux_adapter_a": 4.0
+   }
+  }
+ },
+ "gpio": {
+  "board": "Raspberry Pi 4B 40-pin header, BCM numbering",
+  "reserved": {
+   "0": "HAT ID_SD",
+   "1": "HAT ID_SC",
+   "17": "legacy power-button GPIO in kvm app config"
+  },
+  "map": [
+   {
+    "bcm": 2,
+    "pin": 3,
+    "dir": "i2c",
+    "net": "I2C1_SDA",
+    "use": "INA219, LM75B, J11 expansion"
+   },
+   {
+    "bcm": 3,
+    "pin": 5,
+    "dir": "i2c",
+    "net": "I2C1_SCL",
+    "use": "INA219, LM75B, J11 expansion"
+   },
+   {
+    "bcm": 4,
+    "pin": 7,
+    "dir": "in",
+    "net": "POE_PRESENT",
+    "use": "PoE 12 V present (divider)"
+   },
+   {
+    "bcm": 5,
+    "pin": 29,
+    "dir": "out",
+    "net": "S0",
+    "use": "VGA banks + USB address bit 0"
+   },
+   {
+    "bcm": 6,
+    "pin": 31,
+    "dir": "out",
+    "net": "S1",
+    "use": "VGA banks + USB address bit 1"
+   },
+   {
+    "bcm": 23,
+    "pin": 16,
+    "dir": "out",
+    "net": "S2",
+    "use": "M1 + USB address bit 2 (moved from BCM12)"
+   },
+   {
+    "bcm": 24,
+    "pin": 18,
+    "dir": "out",
+    "net": "S3",
+    "use": "M1 + USB address bit 3 (moved from BCM13)"
+   },
+   {
+    "bcm": 16,
+    "pin": 36,
+    "dir": "out",
+    "net": "EN_B1",
+    "use": "VGA bank 1 enable"
+   },
+   {
+    "bcm": 18,
+    "pin": 12,
+    "dir": "out",
+    "net": "EN_B2",
+    "use": "VGA bank 2 enable"
+   },
+   {
+    "bcm": 19,
+    "pin": 35,
+    "dir": "out",
+    "net": "EN_B3",
+    "use": "VGA bank 3 enable"
+   },
+   {
+    "bcm": 26,
+    "pin": 37,
+    "dir": "out",
+    "net": "EN_B4",
+    "use": "VGA bank 4 enable"
+   },
+   {
+    "bcm": 20,
+    "pin": 38,
+    "dir": "out",
+    "net": "EN_OUT",
+    "use": "M1 enable"
+   },
+   {
+    "bcm": 21,
+    "pin": 40,
+    "dir": "out",
+    "net": "USB_REQUEST",
+    "use": "USB selector connect request"
+   },
+   {
+    "bcm": 22,
+    "pin": 15,
+    "dir": "in",
+    "net": "USB_HOST_ABSENT",
+    "use": "low = selected host present"
+   },
+   {
+    "bcm": 12,
+    "pin": 32,
+    "dir": "pwm",
+    "func": "PWM0",
+    "net": "FAN1_PWM",
+    "use": "fan 1, 25 kHz"
+   },
+   {
+    "bcm": 13,
+    "pin": 33,
+    "dir": "pwm",
+    "func": "PWM1",
+    "net": "FAN2_PWM",
+    "use": "fan 2, 25 kHz"
+   },
+   {
+    "bcm": 25,
+    "pin": 22,
+    "dir": "in",
+    "net": "FAN1_TACH",
+    "use": "fan 1 tach"
+   },
+   {
+    "bcm": 8,
+    "pin": 24,
+    "dir": "in",
+    "net": "FAN2_TACH",
+    "use": "fan 2 tach"
+   },
+   {
+    "bcm": 27,
+    "pin": 13,
+    "dir": "in",
+    "net": "AUX_PRESENT",
+    "use": "aux 12 V present (divider)"
+   },
+   {
+    "bcm": 7,
+    "pin": 26,
+    "dir": "out",
+    "net": "LED_ACT",
+    "use": "front ACT LED"
+   },
+   {
+    "bcm": 14,
+    "pin": 8,
+    "dir": "uart",
+    "net": "UART_TX",
+    "use": "J13 debug console"
+   },
+   {
+    "bcm": 15,
+    "pin": 10,
+    "dir": "uart",
+    "net": "UART_RX",
+    "use": "J13 debug console"
+   }
+  ],
+  "pwm_capable": {
+   "12": "PWM0",
+   "13": "PWM1",
+   "18": "PWM0",
+   "19": "PWM1"
+  },
+  "default_pull_down": [
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27
+  ],
+  "must_default_low": [
+   "EN_B1",
+   "EN_B2",
+   "EN_B3",
+   "EN_B4",
+   "EN_OUT",
+   "USB_REQUEST"
+  ]
+ },
+ "fab": {
+  "note": "Sheet-metal rules copied from hardware/x10dru-3u-dual815/revC/params.py (Rev C.1, the user's OMAX 2652 waterjet, no brake). Change them in both places.",
+  "machine": "OMAX 2652",
+  "envelope": [
+   1321.0,
+   660.0
+  ],
+  "kerf": 0.85,
+  "part_tol": 0.13,
+  "min_hole": 1.5,
+  "min_web": 2.0,
+  "hole_bend_min": 2.0,
+  "micro_tab_below": 60.0,
+  "k_factor": 0.44,
+  "bend_tol": 0.4,
+  "relief_w": 1.5,
+  "perf": {
+   "w": 1.5,
+   "l": 6.0,
+   "bridge": 4.0,
+   "end": 3.0,
+   "min_len": 25.0
+  },
+  "tab_w": 10.0,
+  "tab_slot_w": 1.6,
+  "tab_slot_end": 0.4,
+  "tab_slot_snug": 0.1,
+  "screw_hole": {
+   "M3": 3.4,
+   "M4": 4.5
+  },
+  "flange_slot_extra": 0.8,
+  "sheet_edge": 12.7,
+  "nest_gap_min": 6.0,
+  "nest_gap_max": 20.0,
+  "sheet_catalog": [
+   [
+    "24x36",
+    609.6,
+    914.4,
+    36.98,
+    3
+   ],
+   [
+    "24x48",
+    609.6,
+    1219.2,
+    59.98,
+    2
+   ]
+  ],
+  "catalog_note": "same 1/32 in steel supplier quote (2026-11-13) as the 3U chassis; the stock counts are shared with that build",
+  "max_folds": 3
+ }
 }
