@@ -14,7 +14,7 @@
   <div id="state" role="status">Connecting to BMC video…</div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-video-start";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-single-viewer";
     const status = document.getElementById("state");
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     let retryTimer;
@@ -39,9 +39,13 @@
         retryMs = 2000;
         status.textContent = "BMC video active";
       });
-      current.addEventListener("disconnect", () => {
+      current.addEventListener("disconnect", (event) => {
         if (viewer !== current) return;
         viewer = null;
+        if (event.detail.code === 4009) {
+          status.textContent = "BMC video opened elsewhere · reload to take over";
+          return;
+        }
         if (authFailed || document.hidden) return;
         status.textContent = "BMC video disconnected · reconnecting…";
         retryTimer = setTimeout(connect, retryMs);

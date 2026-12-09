@@ -189,6 +189,8 @@ async def check_ready(target):
 
 async def main():
     target = configuration()
+    admission = asyncio.Lock()
+    active = None
 
     async def process_request(connection, request):
         if request.path == "/bmc-video-ready":
@@ -203,7 +205,15 @@ async def main():
         return None
 
     async def handler(websocket):
-        # Each viewer owns its BMC session; a new tab must not cancel the others.
+        nonlocal active
+        current = asyncio.current_task()
+        async with admission:
+            if active is not None:
+                old_task, old_websocket = active
+                await old_websocket.close(code=4009, reason="Another viewer connected")
+                old_task.cancel()
+                await asyncio.gather(old_task, return_exceptions=True)
+            active = (current, websocket)
         try:
             await bridge(websocket, target)
         except asyncio.CancelledError:
@@ -211,6 +221,9 @@ async def main():
         except Exception as error:
             # Never log token values or raw frames.
             print("iKVM connection ended:", type(error).__name__, flush=True)
+        finally:
+            if active is not None and active[0] is current:
+                active = None
 
     async with serve(handler, "127.0.0.1", 8004, process_request=process_request,
                      subprotocols=["binary"], compression=None, max_size=1048576):
