@@ -1,6 +1,7 @@
 """scripts/activate_release.sh: releases, the /opt/pikvm switch, selective restarts, rollback."""
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ SCRIPT = ROOT / "scripts" / "activate_release.sh"
 
 FAKE_SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$SYSTEMCTL_LOG"
+# A unit that loads credentials from a missing folder fails to start (kvm-bmc-video's secrets).
+[[ -d "$CONFIG_DIR/secrets" ]] || echo "$*" >> "$SYSTEMCTL_LOG.no-secrets"
 if [[ "$1" == is-active ]]; then
     for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
     exit 3
@@ -36,6 +39,7 @@ class ActivateReleaseTest(unittest.TestCase):
             RELEASES_DIR=str(self.tmp / "releases"),
             PIKVM_LINK=str(self.tmp / "pikvm"),
             STATE_DIR=str(self.tmp / "state"),
+            CONFIG_DIR=str(self.tmp / "etc-kvm"),
             UNIT_DIR=str(self.tmp / "units"),
             SYSTEMCTL=str(fake),
             SYSTEMCTL_LOG=str(self.log),
@@ -132,6 +136,28 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertNotEqual(self.run_script(str(src), "../x", check=False).returncode, 0)
         self.run_script(str(src), "aaa")
         self.assertNotEqual(self.run_script(str(src), "aaa", check=False).returncode, 0)
+
+    def test_secrets_folder_is_made_before_any_systemctl_call(self):
+        # kvm-bmc-video gets the password files in it as systemd credentials.
+        secrets = self.tmp / "etc-kvm" / "secrets"
+        no_secrets = Path(str(self.log) + ".no-secrets")
+        self.env["ACTIVE"] += " kvm-bmc-video"
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o700)
+        self.assertIn("restart kvm-bmc-video", self.log.read_text())
+        self.assertFalse(no_secrets.exists(), "systemctl ran before the folder was there")
+        # A rollback makes it again.
+        shutil.rmtree(secrets)
+        self.run_script("--rollback")
+        self.assertIn("restart kvm-bmc-video", self.log.read_text())
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o700)
+        self.assertFalse(no_secrets.exists(), "systemctl ran before the folder was there")
+        # One already there is left as it is.
+        (secrets / "x9-lab").write_text("password")
+        secrets.chmod(0o750)
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
+        self.assertEqual((secrets / "x9-lab").read_text(), "password")
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o750)
 
     def test_old_releases_pruned_but_running_and_previous_kept(self):
         for i, name in enumerate(["r1", "r2", "r3", "r4"]):

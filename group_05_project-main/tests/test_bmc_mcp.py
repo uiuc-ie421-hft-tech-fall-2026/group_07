@@ -513,6 +513,40 @@ class TargetsTest(unittest.TestCase):
         self.assertEqual((target["password"], target["access"], target["driver"]), ("s3cret", "control", "auto"))
         self.assertNotIn("password", targets.public(target))
 
+    def test_password_file_folder_and_reader_hooks(self):
+        # kvm-bmc-video reads a copy of the ini under systemd: password_file is still relative to
+        # /etc/kvm, and the file comes through its own reader.
+        values = {"host": "192.168.67.10", "user": "ADMIN", "password_file": "secrets/x9-lab"}
+        asked = []
+
+        def reader(path):
+            asked.append(path)
+            return "s3cret\n"
+
+        target = targets.make_target("x9-lab", values, base_dir="/etc/kvm", read_file=reader)
+        self.assertEqual((target["password"], asked), ("s3cret", [Path("/etc/kvm/secrets/x9-lab")]))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "bmc-config")
+            path.write_text("[x9-lab]\nhost = 192.168.67.10\nuser = ADMIN\npassword_file = secrets/x9-lab\n")
+            path.chmod(0o600)
+            asked.clear()
+            config = targets.load_ini(path, base_dir="/etc/kvm", read_file=reader)
+        self.assertEqual((config["targets"]["x9-lab"]["password"], asked),
+                         ("s3cret", [Path("/etc/kvm/secrets/x9-lab")]))
+
+        def unreadable(path):
+            raise OSError("no copy")
+
+        def refused(path):
+            raise targets.ConfigError("password files must be in /etc/kvm/secrets")
+
+        with self.assertRaisesRegex(targets.ConfigError, r"^\[x9-lab\] cannot read password_file$"):
+            targets.make_target("x9-lab", values, read_file=unreadable)
+        # The reader's own reason, named after the target.
+        with self.assertRaisesRegex(targets.ConfigError,
+                                    r"^\[x9-lab\] password files must be in /etc/kvm/secrets$"):
+            targets.make_target("x9-lab", values, read_file=refused)
+
     def test_rejects_option_like_hosts_and_bad_access(self):
         with self.assertRaises(targets.ConfigError):
             targets.make_target("a", {"host": "-oProxyCommand=x"})

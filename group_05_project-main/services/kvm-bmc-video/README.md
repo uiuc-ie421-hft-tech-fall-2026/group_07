@@ -1,8 +1,9 @@
 # Supermicro X9 browser console bridge
 
 `kvm-bmc-video` serves the authenticated `/bmc-vnc` WebSocket on loopback. Caddy
-checks the hub session before proxying it. Each browser viewer gets a separate
-BMC iKVM session, so opening another console does not disconnect existing viewers.
+checks the hub session before proxying it. The X9 bridge keeps one active iKVM
+viewer. Opening the console in a new tab takes over; automatic reconnects cannot
+displace it. A displaced tab offers a reload to take over again.
 
 The bridge reads `/etc/kvm/bmc-targets.ini` through systemd's `bmc-config`
 credential. It uses the shared target parser, including `password_file`,
@@ -11,15 +12,39 @@ accepted and the ATEN handshake verifies compatibility. With multiple targets,
 one explicitly configured `supermicro-x9` target is selected if unique. To
 choose another target, set `KVM_BMC_VIDEO_TARGET=x9-lab` in
 `/etc/kvm/bmc-video.conf` and restart the service. Other drivers and `web = off`
-are rejected. A `password_file` must be readable by the service; with
-`DynamicUser=yes`, put it in a systemd credential accessible under
-`$CREDENTIALS_DIRECTORY` or use the target's inline password in the protected
-INI file. An ordinary root-only file under `/etc/kvm` is not readable directly
-by this service.
+are rejected.
+
+The service runs with `DynamicUser=yes` and cannot open `/etc/kvm`, so the unit
+also loads `/etc/kvm/secrets` (root, 0700) as the systemd credential
+`bmc-secrets`: each file there arrives as
+`bmc-secrets_<its path inside, with / as _>`. A `password_file` is relative to
+`/etc/kvm`, as it is for kvm-hub, so keep password files in that folder;
+`password_file = secrets/x9-lab` works for both. A `password_file` that names a
+credential the unit loads, such as `secret` from a drop-in's
+`LoadCredential=secret:...`, is read from that credential. Any other
+`password_file` stops the service with an error naming `/etc/kvm/secrets`; an
+inline password in the protected INI file also works. The service reads these
+copies when it starts, so after changing the INI file or a password file run
+`sudo systemctl restart kvm-bmc-video`. `install.sh` and
+`scripts/activate_release.sh` create the folder; the unit does not start
+without it. The unit loads every file in the folder, so keep only BMC password
+files there: anything else in it becomes readable by this browser-facing
+service.
 
 For `web = auto`, the bridge tries the target's HTTP and HTTPS web interfaces.
-An explicit URL uses only that transport. HTTPS certificate validation follows
-`verify_tls`. The readiness endpoint obtains an authenticated BMC web session
-and checks TCP port 5900; it returns 503 when either step fails. It does not
-prove that a target video frame will arrive. Handshake reads and cleanup have
-timeouts so a stalled BMC connection cannot retain a viewer indefinitely.
+An explicit URL uses only that transport. HTTPS uses kvm-mcp's TLS settings:
+with `verify_tls` on, certificates and host names are checked; with it off,
+they are not, and TLS 1.0 and old ciphers are allowed, since X9 firmware
+speaks only TLS 1.0. Handshake reads and cleanup have timeouts so a stalled BMC
+connection cannot retain a viewer indefinitely.
+
+The readiness endpoint `/bmc-video-ready` obtains an authenticated BMC web
+session and checks TCP port 5900; it returns 503 when either step fails. It does
+not prove that a target video frame will arrive. One check runs at a time, and
+its answer is kept for 30 s after a success and 10 s after a failure, so page
+loads do not each log in to the BMC. A request is answered within 9 s, under
+the 10 s websockets allows for the opening handshake: if the check is still
+running, the answer is 503 `Still checking the BMC iKVM` and the check finishes
+in the background for later requests. The console page keeps its first answer,
+so once a kept failure expires, a request waits up to 3 s for the new check
+before repeating the failure.

@@ -1,14 +1,24 @@
-"""Configuration and readiness checks for the ATEN browser bridge."""
+"""Configuration and readiness checks for the ATEN browser bridge, and the
+bridge itself between a fake browser and a fake X9 iKVM port on loopback."""
 
 import asyncio
+import contextlib
+import http.client
 import importlib.util
+import io
 import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from unittest.mock import patch
+# Before the loader below: modules first imported inside its patch.dict(sys.modules) are
+# dropped again, and a later import would replace the urllib.request SessionTest patches.
+import urllib.request  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 try:
@@ -65,6 +75,63 @@ class ConfigurationTest(unittest.TestCase):
                 self.assertEqual(video.configuration()["host"], "127.0.0.2")
 
 
+class CredentialPasswordFileTest(unittest.TestCase):
+    """Under systemd the service cannot open /etc/kvm: password files come from its credentials,
+    /etc/kvm/secrets as bmc-secrets_<path inside, with / as _>."""
+
+    def configuration(self, password_file, credentials):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text in credentials.items():
+                Path(directory, name).write_text(text)
+            config = Path(directory) / "bmc-config"
+            config.write_text("[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
+                              f"password_file = {password_file.format(credentials=directory)}\n"
+                              "driver = supermicro-x9\n")
+            config.chmod(0o600)
+            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
+                                      "KVM_BMC_VIDEO_TARGET": ""}):
+                return video.configuration()
+
+    def test_documented_relative_path(self):
+        # Relative to /etc/kvm, where kvm-hub reads the same file.
+        target = self.configuration("secrets/x9-lab", {"bmc-secrets_x9-lab": "from-secrets\n"})
+        self.assertEqual(target["password"], "from-secrets")
+
+    def test_absolute_path_in_secrets(self):
+        target = self.configuration("/etc/kvm/secrets/x9-lab", {"bmc-secrets_x9-lab": "from-secrets\n"})
+        self.assertEqual(target["password"], "from-secrets")
+
+    def test_nested_path_in_secrets(self):
+        target = self.configuration("secrets/lab/x9", {"bmc-secrets_lab_x9": "nested\n"})
+        self.assertEqual(target["password"], "nested")
+
+    def test_credential_a_drop_in_loads(self):
+        # By its name, as in test_password_file_auto_driver_and_https, or by its path.
+        for password_file in ("secret", "{credentials}/secret"):
+            with self.subTest(password_file=password_file):
+                target = self.configuration(password_file, {"secret": "drop-in\n"})
+                self.assertEqual(target["password"], "drop-in")
+
+    def test_file_in_secrets_without_its_copy(self):
+        with self.assertRaisesRegex(video.targets.ConfigError,
+                                    r"^\[x9-lab\] cannot read password_file$"):
+            self.configuration("secrets/x9-lab", {})
+
+    def test_path_outside_secrets(self):
+        with tempfile.TemporaryDirectory() as elsewhere:
+            outside = Path(elsewhere, "x9-password")
+            outside.write_text("outside-password\n")
+            for password_file in (str(outside), "x9-password", "../x9-password", "secrets/../auth.conf",
+                                  "/etc/kvm/secrets", "/etc/kvm/secrets-old/x9-lab"):
+                with self.subTest(password_file=password_file):
+                    with self.assertRaises(video.targets.ConfigError) as caught:
+                        self.configuration(password_file,
+                                           {"bmc-secrets_x9-password": "outside-password\n"})
+                    message = str(caught.exception)
+                    self.assertRegex(message, r"^\[x9-lab\] .*/etc/kvm/secrets")
+                    self.assertNotIn("outside-password", message)
+
+
 class SessionTest(unittest.TestCase):
     def test_uses_configured_https_base(self):
         target = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
@@ -73,9 +140,808 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(video.new_session(target), ("user", "pass"))
         create.assert_called_once_with("https://127.0.0.1", "127.0.0.1", "ADMIN", "test", True)
 
+    def test_https_login_uses_kvm_mcp_tls_context(self):
+        # web.ssl_context, as the X9 driver uses: without verify_tls it also takes TLS 1.0.
+        class Stop(Exception):
+            pass
+
+        contexts = []
+
+        def https_handler(context=None):
+            contexts.append(context)
+            raise Stop
+
+        for verify_tls in (False, True):
+            with self.subTest(verify_tls=verify_tls):
+                contexts.clear()
+                context = object()
+                with patch.object(video.web, "ssl_context", return_value=context) as made, \
+                        patch.object(video.urllib.request, "HTTPSHandler", https_handler):
+                    with self.assertRaises(Stop):
+                        video._new_session_at("https://127.0.0.1", "127.0.0.1", "ADMIN", "test",
+                                              verify_tls)
+                made.assert_called_once_with(verify_tls)
+                self.assertEqual(contexts, [context])
+
     def test_readiness_fails_when_authentication_fails(self):
         with patch.object(video, "new_session", side_effect=RuntimeError("login failed")):
             self.assertFalse(asyncio.run(video.check_ready({"host": "127.0.0.1"})))
+
+
+# The bridge itself, between a FakeBrowser and a FakeBmc on loopback.
+
+VERSION = b"RFB 003.008\n"  # the X9's protocol version
+# noVNC answers with the X9's version; this browser answers with another so
+# the tests can tell its answer from an echo of the X9's.
+REPLY = b"RFB 003.007\n"
+CHALLENGE = bytes(range(1, 25))  # what the X9 sends once ATEN is chosen
+ACCEPTED = b"\0\0\0\0"
+SERVER_INIT = b"ServerInit from the X9"
+HEARTBEAT = b"\x15\x00\x00\x00\x01\x00\x00\x00\x00"
+# The console page's noVNC logs in as "placeholder" with the password
+# "placeholder", so these are the 48 bytes it sends for the credentials.
+PLACEHOLDER = b"placeholder".ljust(24, b"\0") * 2
+CLIENT_INIT = b"\x01"  # a shared session
+# What the browser sends: its version, ATEN security (16) and the
+# placeholder, then, once the X9 accepts, ClientInit in a frame of its own.
+BROWSER_FRAMES = [REPLY, b"\x10", PLACEHOLDER, CLIENT_INIT]
+TARGET = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
+          "driver": "supermicro-x9", "web": "auto", "verify_tls": False}
+GUARD = 5  # seconds; far longer than any wait the tests expect to end
+FLOOD = 32 << 20  # bytes of input, far more than loopback buffers hold
+
+
+def token(number):
+    """The iKVM token the fake web login hands out at its number-th login."""
+    return f"ikvm-user-{number}", f"ikvm-pass-{number}"
+
+
+def credentials(number):
+    """What the X9 must get for that token: user and password, each padded
+    to 24 bytes, then ClientInit."""
+    user, password = token(number)
+    return user.encode().ljust(24, b"\0") + password.encode().ljust(24, b"\0") + CLIENT_INIT
+
+
+class BridgeAsyncio:
+    """Stands in for main.py's asyncio, whose time limits are literals: an
+    asyncio.wait_for limit there lasts scale times as long, and an
+    asyncio.sleep beat times. The limits that ran out are kept in expired,
+    and the sleeps in slept, in main.py's seconds. open_connection dials the
+    fake X9 instead and keeps the address the bridge asked for in dialed.
+    All else is asyncio's own."""
+
+    def __init__(self, scale, beat=0.01):
+        self.scale = scale
+        self.beat = beat
+        self.expired = []
+        self.slept = []
+        self.dialed = []
+        self.port = None  # the fake X9's
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    async def wait_for(self, awaitable, timeout):
+        try:
+            return await asyncio.wait_for(awaitable, timeout * self.scale)
+        except asyncio.TimeoutError:
+            self.expired.append(timeout)
+            raise
+
+    def sleep(self, delay, result=None):
+        self.slept.append(delay)
+        return asyncio.sleep(delay * self.beat, result)
+
+    async def open_connection(self, host, port):
+        self.dialed.append((host, port))
+        return await asyncio.open_connection("127.0.0.1", self.port)
+
+
+async def until(condition, within=GUARD):
+    """Poll until condition() holds; False if it never did."""
+    deadline = time.monotonic() + within
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
+
+
+async def finished(task, within=GUARD):
+    """True if task ends within that many seconds."""
+    done, _ = await asyncio.wait([task], timeout=within)
+    return task in done
+
+
+async def stop(task):
+    """Cancel task and wait for it, so asyncio does not log its error."""
+    task.cancel()
+    await asyncio.wait([task], timeout=GUARD)
+    if task.done() and not task.cancelled():
+        task.exception()
+
+
+class FakeBrowser:
+    """The browser end of /bmc-vnc as bridge() uses it. Frames put in
+    outbox go to the bridge in order, and None leaves; frames from the
+    bridge land in inbox. With flood, once outbox is empty the browser
+    sends that many bytes of input in frames of chunk bytes, as fast as the
+    bridge takes them."""
+
+    def __init__(self, frames=BROWSER_FRAMES, flood=0, chunk=65536, path="/bmc-vnc"):
+        self.inbox = []
+        self.request = types.SimpleNamespace(path=path)
+        self.closed_code = None
+        self.outbox = asyncio.Queue()
+        for frame in frames:
+            self.outbox.put_nowait(frame)
+        self.flood = flood
+        self.chunk = chunk
+
+    async def send(self, frame):
+        self.inbox.append(bytes(frame))
+
+    async def close(self, code, reason):
+        self.closed_code = code
+        self.outbox.put_nowait(None)
+
+    async def recv(self):
+        return await self.outbox.get()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self.flood and self.outbox.empty():
+            frame = bytes(min(self.flood, self.chunk))
+            self.flood -= len(frame)
+            return frame
+        frame = await self.outbox.get()
+        if frame is None:
+            raise StopAsyncIteration
+        return frame
+
+    def screen(self):
+        """What the X9 sent after ServerInit, however the bridge framed it."""
+        return b"".join(self.inbox[3:])[len(ACCEPTED + SERVER_INIT):]
+
+
+class Session:
+    """One connection to the fake X9 and what the bridge sent over it."""
+
+    def __init__(self, writer):
+        self.writer = writer
+        self.task = asyncio.current_task()
+        self.version = self.choice = self.credentials = self.mouse = None
+        self.received = bytearray()  # everything after the handshake
+        self.ready = asyncio.Event()  # handshake finished
+        self.resume = asyncio.Event()  # lets a held or stop-reading session go on
+        self.ended = asyncio.Event()  # the bridge hung up
+
+    def input(self):
+        """What the browser typed, without heartbeats."""
+        return bytes(self.received).replace(HEARTBEAT, b"")
+
+
+class FakeBmc:
+    """An X9 iKVM port on loopback that offers the security types in offer
+    and answers the credentials with result. Connection n follows
+    scripts[n], and the last script repeats:
+
+    normal          full handshake, then records input until the bridge hangs up
+    held            waits for session.resume before it sends its version
+    silent          accepts, then never sends its version
+    no-security     swaps versions, then never sends its security types
+    half-challenge  sends 12 of the 24 challenge bytes
+    no-result       takes the credentials but never answers them
+    no-server-init  accepts the credentials but sends no ServerInit
+    stop-reading    full handshake, then reads and sends nothing until session.resume
+
+    A script that stops sending still reads, so it sees the bridge hang up.
+    """
+
+    def __init__(self, *scripts, offer=b"\x10", result=ACCEPTED):
+        self.scripts = scripts or ("normal",)
+        self.offer = offer
+        self.result = result
+        self.sessions = []
+
+    async def start(self, case):
+        listener = socket.socket()
+        # A small receive window makes a BMC that stops reading back up fast.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        self.server = await asyncio.start_server(self.serve, sock=listener)
+        case.addAsyncCleanup(self.close)
+        case.aio.port = listener.getsockname()[1]
+        return self
+
+    def ready(self, index):
+        return len(self.sessions) > index and self.sessions[index].ready.is_set()
+
+    async def close(self):
+        self.server.close()
+        for session in self.sessions:
+            session.task.cancel()
+            session.writer.transport.abort()
+        if self.sessions:
+            await asyncio.wait([session.task for session in self.sessions], timeout=GUARD)
+
+    async def serve(self, reader, writer):
+        script = self.scripts[min(len(self.sessions), len(self.scripts) - 1)]
+        session = Session(writer)
+        self.sessions.append(session)
+        try:
+            if script == "held":
+                await session.resume.wait()
+            if script != "silent":
+                writer.write(VERSION)
+            session.version = await reader.readexactly(12)
+            if script != "no-security":
+                writer.write(bytes([len(self.offer)]) + self.offer)
+            session.choice = await reader.readexactly(1)
+            writer.write(CHALLENGE[:12] if script == "half-challenge" else CHALLENGE)
+            session.credentials = await reader.readexactly(49)
+            if script != "no-result":
+                accepted = self.result == ACCEPTED and script != "no-server-init"
+                writer.write(self.result + (SERVER_INIT if accepted else b""))
+            session.mouse = await reader.readexactly(3)
+            session.ready.set()
+            if script == "stop-reading":
+                writer.transport.pause_reading()
+                await session.resume.wait()
+                writer.transport.resume_reading()
+            while data := await reader.read(65536):
+                session.received += data
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            session.ended.set()
+
+
+class BridgeCase(unittest.IsolatedAsyncioTestCase):
+    """bridge() with a web login that hands out a new token each time and
+    records the target, and main.py's time limits scale times as long."""
+
+    scale = 1  # main.py's own limits: none of them should run out
+
+    def setUp(self):
+        self.logins = []
+
+        def new_session(target):
+            self.logins.append(target)
+            return token(len(self.logins))
+
+        self.patch("new_session", new_session)
+        self.aio = BridgeAsyncio(self.scale)
+        self.patch("asyncio", self.aio)
+
+    def patch(self, name, value):
+        patcher = patch.object(video, name, value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def launch(self, coroutine):
+        """Run coroutine as a task; it is stopped when the test ends."""
+        task = asyncio.create_task(coroutine)
+        self.addAsyncCleanup(stop, task)
+        return task
+
+    def spawn(self, browser):
+        """Start bridge() for browser; it is stopped when the test ends."""
+        return self.launch(video.bridge(browser, TARGET))
+
+
+class HandshakeTest(BridgeCase):
+    async def test_injects_the_pi_token_in_place_of_the_browser_placeholder(self):
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser()
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        self.assertEqual(self.logins, [TARGET])
+        self.assertEqual(self.aio.dialed, [("127.0.0.1", 5900)])
+        # The browser sees the X9's side of the handshake: its version, its
+        # security types, its challenge, then the result and ServerInit.
+        self.assertEqual(browser.inbox[:3], [VERSION, b"\x01\x10", CHALLENGE])
+        self.assertEqual(b"".join(browser.inbox[3:]), ACCEPTED + SERVER_INIT)
+        self.assertEqual(session.version, REPLY)
+        self.assertEqual(session.choice, b"\x10")
+        # The X9 gets the token from the Pi's own web login, never the
+        # browser's placeholder, with ClientInit at once: ATEN gives
+        # ClientInit too little time to wait for the browser's.
+        self.assertEqual(session.credentials, b"ikvm-user-1".ljust(24, b"\0")
+                         + b"ikvm-pass-1".ljust(24, b"\0") + b"\x01")
+        # Absolute mouse mode, as noVNC sends absolute coordinates.
+        self.assertEqual(session.mouse, b"\x36\x00\x01")
+        self.assertFalse(task.done())
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_passes_on_every_security_type_the_bmc_offers(self):
+        bmc = await FakeBmc(offer=b"\x02\x10").start(self)  # VNC authentication and ATEN
+        browser = FakeBrowser()
+        self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        self.assertEqual(browser.inbox[1], b"\x02\x02\x10")
+        self.assertEqual(bmc.sessions[0].choice, b"\x10")
+
+
+class RelayTest(BridgeCase):
+    async def test_relays_both_ways_until_the_browser_leaves(self):
+        bmc = await FakeBmc().start(self)
+        # The browser's first frame after the handshake starts with its
+        # ClientInit, which the X9 already has: that byte goes, the rest of
+        # the frame and every later frame go through whole.
+        browser = FakeBrowser(BROWSER_FRAMES[:3] + [CLIENT_INIT + b"pixel format", b"keys"])
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        session.writer.write(b"screen")
+        self.assertTrue(await until(lambda: session.input() == b"pixel formatkeys"),
+                        "the browser's input did not reach the X9")
+        self.assertTrue(await until(lambda: browser.screen() == b"screen"),
+                        "the X9's screen did not reach the browser")
+        # The browser leaving ends the bridge without an error, and the
+        # bridge hangs up on the X9.
+        browser.outbox.put_nowait(None)
+        self.assertTrue(await finished(task), "the bridge outlived the browser")
+        self.assertIsNone(task.exception())
+        self.assertTrue(await until(session.ended.is_set), "the X9 connection was left open")
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_bmc_hanging_up_ends_the_bridge_without_an_error(self):
+        bmc = await FakeBmc().start(self)
+        task = self.spawn(FakeBrowser())
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        bmc.sessions[0].writer.write_eof()
+        self.assertTrue(await finished(task), "the bridge outlived the X9's session")
+        self.assertIsNone(task.exception())
+        self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+        self.assertEqual(self.aio.expired, [])  # the close did not wait out its limit
+
+    async def test_sends_the_heartbeat_every_three_seconds(self):
+        # ATEN stops servicing input without the native viewer's heartbeat.
+        bmc = await FakeBmc().start(self)
+        self.spawn(FakeBrowser())
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        self.assertTrue(await until(lambda: session.received.count(HEARTBEAT) >= 3),
+                        "no heartbeats reached the X9")
+        self.assertEqual(session.input(), b"")  # whole heartbeats and nothing else
+        self.assertEqual(set(self.aio.slept), {3})
+
+
+class ViewersTest(BridgeCase):
+    async def relay(self, browser, session, text):
+        """text typed in browser reaches the X9 of session, and text drawn
+        by that X9 reaches browser."""
+        browser.outbox.put_nowait(b"<" + text)
+        session.writer.write(b">" + text)
+        self.assertTrue(await until(lambda: session.input().endswith(b"<" + text)),
+                        f"input {text} did not reach the X9")
+        self.assertTrue(await until(lambda: browser.screen().endswith(b">" + text)),
+                        f"screen {text} did not reach the browser")
+
+    async def test_two_viewers_each_have_their_own_bmc_session(self):
+        # The second X9 connection waits before its version until resumed.
+        bmc = await FakeBmc("normal", "held").start(self)
+        first, second = FakeBrowser(), FakeBrowser()
+        one = self.spawn(first)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
+        two = self.spawn(second)
+        self.assertTrue(await until(lambda: len(bmc.sessions) == 2), "the second viewer never dialed")
+        await self.relay(first, bmc.sessions[0], b"1 while 2 connects")
+        bmc.sessions[1].resume.set()
+        self.assertTrue(await until(lambda: bmc.ready(1)), "the second handshake did not finish")
+        # Each viewer logged in on its own and has its own token.
+        self.assertEqual(self.logins, [TARGET, TARGET])
+        self.assertEqual(bmc.sessions[0].credentials, credentials(1))
+        self.assertEqual(bmc.sessions[1].credentials, credentials(2))
+        await self.relay(first, bmc.sessions[0], b"1 beside 2")
+        await self.relay(second, bmc.sessions[1], b"2 beside 1")
+        second.outbox.put_nowait(None)
+        self.assertTrue(await finished(two), "the second bridge outlived its browser")
+        self.assertIsNone(two.exception())
+        self.assertTrue(await until(bmc.sessions[1].ended.is_set), "the second X9 connection was left open")
+        await self.relay(first, bmc.sessions[0], b"1 after 2 left")
+        self.assertFalse(one.done())
+        self.assertFalse(bmc.sessions[0].ended.is_set())
+        # Nothing crossed between the two sessions.
+        self.assertEqual(bmc.sessions[0].input(), b"<1 while 2 connects<1 beside 2<1 after 2 left")
+        self.assertEqual(bmc.sessions[1].input(), b"<2 beside 1")
+        self.assertEqual(first.screen(), b">1 while 2 connects>1 beside 2>1 after 2 left")
+        self.assertEqual(second.screen(), b">2 beside 1")
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_retry_cannot_take_an_active_viewer_but_reload_can(self):
+        # Through main()'s handler: an automatic retry must not steal the X9
+        # stream, while a deliberate page reload asks to take over.
+        served = []
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, *args, **kwargs):
+            served.append(handler)  # what each /bmc-vnc connection runs
+            yield
+
+        self.patch("serve", serve)
+        self.patch("configuration", lambda: TARGET)
+        self.launch(video.main())
+        self.assertTrue(await until(lambda: served), "main() did not start serving")
+        handler = served[0]
+        bmc = await FakeBmc().start(self)
+        first = FakeBrowser()
+        retry = FakeBrowser()
+        takeover = FakeBrowser(path="/bmc-vnc?takeover=1")
+        one = self.launch(handler(first))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
+        retry_task = self.launch(handler(retry))
+        self.assertTrue(await finished(retry_task))
+        self.assertEqual(retry.closed_code, 4010)
+        self.assertEqual(len(bmc.sessions), 1)
+        self.assertEqual(self.logins, [TARGET])
+        await self.relay(first, bmc.sessions[0], b"still active")
+
+        two = self.launch(handler(takeover))
+        self.assertTrue(await until(lambda: bmc.ready(1)), "reload did not take over")
+        self.assertTrue(await finished(one))
+        self.assertEqual(first.closed_code, 4009)
+        self.assertTrue(await until(bmc.sessions[0].ended.is_set))
+        await self.relay(takeover, bmc.sessions[1], b"new active")
+        self.assertFalse(two.done())
+        self.assertEqual(self.logins, [TARGET, TARGET])
+        self.assertEqual(self.aio.expired, [])
+
+
+class RefusalTest(BridgeCase):
+    async def assert_refused(self, bmc, browser, reason):
+        """bridge() ends with RuntimeError(reason) and hangs up on the X9."""
+        task = self.spawn(browser)
+        self.assertTrue(await finished(task), "the bridge did not end")
+        with self.assertRaisesRegex(RuntimeError, reason):
+            task.result()
+        self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_a_bmc_without_aten_security(self):
+        bmc = await FakeBmc(offer=b"\x01\x02").start(self)  # None and VNC authentication
+        browser = FakeBrowser()
+        await self.assert_refused(bmc, browser, "BMC did not offer ATEN security")
+        self.assertEqual(browser.inbox, [VERSION])
+        self.assertIsNone(bmc.sessions[0].choice)
+
+    async def test_a_browser_choosing_another_security_type(self):
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser([REPLY, b"\x02"])  # VNC authentication
+        await self.assert_refused(bmc, browser, "Browser did not choose ATEN security")
+        self.assertEqual(browser.inbox, [VERSION, b"\x01\x10"])
+        self.assertIsNone(bmc.sessions[0].choice)
+
+    async def test_a_placeholder_that_is_not_48_bytes(self):
+        for placeholder in (PLACEHOLDER[:47], PLACEHOLDER + CLIENT_INIT):
+            with self.subTest(len(placeholder)):
+                bmc = await FakeBmc().start(self)
+                browser = FakeBrowser([REPLY, b"\x10", placeholder])
+                await self.assert_refused(bmc, browser, "Malformed iKVM handshake")
+                self.assertIsNone(bmc.sessions[0].credentials)
+
+    async def test_a_bmc_rejecting_the_token(self):
+        bmc = await FakeBmc(result=b"\0\0\0\1").start(self)
+        browser = FakeBrowser()
+        await self.assert_refused(bmc, browser, "BMC rejected iKVM session")
+        self.assertEqual(browser.inbox, [VERSION, b"\x01\x10", CHALLENGE])
+        self.assertIsNone(bmc.sessions[0].mouse)
+
+    async def test_a_text_frame_after_the_handshake(self):
+        bmc = await FakeBmc().start(self)
+        await self.assert_refused(bmc, FakeBrowser(BROWSER_FRAMES + ["keys"]), "Unexpected text frame")
+        self.assertEqual(bmc.sessions[0].input(), b"")
+
+
+class StallTest(BridgeCase):
+    scale = 0.02  # a 10 s limit runs out after 0.2 s
+
+    async def assert_gives_up(self, browser, limit):
+        """bridge() ends with TimeoutError once main.py's limit of that
+        many seconds runs out, and no other."""
+        task = self.spawn(browser)
+        self.assertTrue(await finished(task), "the bridge kept waiting")
+        self.assertIsInstance(task.exception(), asyncio.TimeoutError)
+        self.assertEqual(self.aio.expired, [limit])
+
+    async def test_gives_up_on_a_bmc_that_stalls_in_the_handshake(self):
+        # What the browser has seen when each X9 stalls, and the limit.
+        for script, shown, limit in (
+                ("silent", [], 10),
+                ("no-security", [VERSION], 10),
+                ("half-challenge", [VERSION, b"\x01\x10"], 10),
+                ("no-result", [VERSION, b"\x01\x10", CHALLENGE], 10),
+                ("no-server-init", [VERSION, b"\x01\x10", CHALLENGE], 5)):
+            with self.subTest(script):
+                self.aio.expired.clear()
+                bmc = await FakeBmc(script).start(self)
+                browser = FakeBrowser()
+                await self.assert_gives_up(browser, limit)
+                self.assertEqual(browser.inbox, shown)
+                self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+
+    async def test_gives_up_on_a_bmc_that_never_accepts(self):
+        async def never(host, port):
+            self.aio.dialed.append((host, port))
+            await asyncio.Event().wait()
+
+        self.aio.open_connection = never
+        await self.assert_gives_up(FakeBrowser(), 8)
+        self.assertEqual(self.aio.dialed, [("127.0.0.1", 5900)])
+
+    async def test_gives_up_on_a_web_login_that_never_answers(self):
+        answer = threading.Event()
+        self.addCleanup(answer.set)  # the login thread must end before the loop
+
+        def new_session(target):
+            answer.wait(GUARD)
+            return token(1)
+
+        self.patch("new_session", new_session)
+        await self.assert_gives_up(FakeBrowser(), 30)
+        self.assertEqual(self.aio.dialed, [])
+
+    async def test_a_bmc_that_stops_drawing_ends_the_session(self):
+        # The console page asks for a whole frame after 6 s without one and
+        # gives up by itself after 30 s.
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser()
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        # A frame every 10 s keeps the session past the 30 s limit...
+        for frame in range(4):
+            await asyncio.sleep(10 * self.scale)
+            session.writer.write(b"frame %d" % frame)
+        self.assertTrue(await until(lambda: browser.screen().endswith(b"frame 3")))
+        self.assertFalse(task.done(), "the bridge ended while the X9 was still drawing")
+        # ...and 30 s without one end it, heartbeats and all.
+        self.assertTrue(await finished(task), "the bridge kept waiting for the screen")
+        self.assertIsInstance(task.exception(), asyncio.TimeoutError)
+        self.assertEqual(self.aio.expired, [30])
+        self.assertIn(HEARTBEAT, session.received)
+        self.assertTrue(await until(session.ended.is_set), "the X9 connection was left open")
+
+
+class TeardownTest(BridgeCase):
+    scale = 0.02  # a 30 s limit runs out after 0.6 s
+
+    async def test_close_gives_up_on_a_bmc_that_stopped_reading(self):
+        # The X9 stops reading and drawing while the browser floods it with
+        # input, so input backs up on the Pi and the close cannot finish.
+        bmc = await FakeBmc("stop-reading").start(self)
+        browser = FakeBrowser(flood=FLOOD)
+        task = self.spawn(browser)
+        self.assertTrue(await finished(task), "the bridge kept waiting to close")
+        self.assertIsInstance(task.exception(), asyncio.TimeoutError)
+        # 30 s without the screen ended the session; the close gave up
+        # after its 3 s, so the viewer still ends. The input relay and the
+        # heartbeat wait for the X9 to take their bytes with no limit of
+        # their own, so the screen read's 30 s runs out first; a limit on
+        # those waits would run out before it and change this list.
+        self.assertEqual(self.aio.expired, [30, 3])
+        self.assertGreater(browser.flood, 0, "the browser ran out of input first")
+        self.assertTrue(bmc.ready(0))
+
+
+class FakeConnection:
+    def respond(self, status, text):
+        return int(status), text
+
+
+class ReadinessTest(unittest.IsolatedAsyncioTestCase):
+    """/bmc-video-ready's answer around a stand-in for check_ready that finishes on release."""
+
+    async def asyncSetUp(self):
+        self.checks = 0
+        self.release = asyncio.Event()
+        self.result = True
+        patcher = patch.object(video, "check_ready", self.check_ready)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def check_ready(self, target):
+        self.checks += 1
+        await self.release.wait()
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+    async def test_a_slow_check_answers_still_checking_and_carries_on(self):
+        readiness = video.Readiness(TARGET)
+        loop = asyncio.get_running_loop()
+        with patch.object(video, "READY_BUDGET", 0.2):
+            started = loop.time()
+            self.assertIsNone(await readiness.answer())
+            self.assertGreater(loop.time() - started, 0.15)
+        # The next request, on the real budget, waits for that same check.
+        later = asyncio.create_task(readiness.answer())
+        await asyncio.sleep(0.05)
+        self.release.set()
+        self.assertIs(await later, True)
+        self.assertEqual(self.checks, 1)
+
+    async def test_requests_at_once_share_one_check(self):
+        readiness = video.Readiness(TARGET)
+        answers = asyncio.gather(*(readiness.answer() for _ in range(3)))
+        await asyncio.sleep(0.05)
+        self.release.set()
+        self.assertEqual(await answers, [True, True, True])
+        self.assertEqual(self.checks, 1)
+
+    async def test_a_request_that_stops_waiting_leaves_the_check_running(self):
+        readiness = video.Readiness(TARGET)
+        request = asyncio.create_task(readiness.answer())
+        await asyncio.sleep(0.05)
+        request.cancel()
+        await asyncio.wait([request])
+        self.assertFalse(readiness.running.done())
+        self.release.set()
+        self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 1)
+
+    async def test_an_error_check_ready_lets_through_is_a_failure(self):
+        # check_ready catches OSError, ValueError, RuntimeError and timeouts only.
+        self.result = http.client.BadStatusLine("garbage from the BMC")
+        self.release.set()
+        readiness = video.Readiness(TARGET)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.assertIs(await readiness.answer(), False)
+        self.assertIn("BadStatusLine", log.getvalue())
+        self.assertNotIn("garbage", log.getvalue())
+        self.assertIsNone(readiness.running)
+
+    async def test_an_answer_is_kept_30_s_after_success_and_10_s_after_failure(self):
+        self.release.set()
+        for result, kept in ((True, 30), (False, 10)):
+            with self.subTest(result=result):
+                self.result, self.checks, now = result, 0, [1000.0]
+                readiness = video.Readiness(TARGET, clock=lambda: now[0])
+                self.assertIs(await readiness.answer(), result)
+                now[0] += kept - 0.5
+                self.assertIs(await readiness.answer(), result)
+                self.assertEqual(self.checks, 1)
+                now[0] += 1
+                self.assertIs(await readiness.answer(), result)
+                self.assertEqual(self.checks, 2)
+
+    async def test_kept_from_when_the_check_finished(self):
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        request = asyncio.create_task(readiness.answer())
+        await asyncio.sleep(0.05)
+        now[0] = 20.0  # the check took 20 s
+        self.release.set()
+        self.assertIs(await request, True)
+        now[0] = 45.0
+        self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 1)
+
+    async def test_an_expired_success_is_not_given(self):
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        self.release.set()
+        self.assertIs(await readiness.answer(), True)
+        now[0] = 31.0
+        self.release.clear()
+        with patch.object(video, "READY_BUDGET", 0.1):
+            self.assertIsNone(await readiness.answer())
+        self.assertEqual(self.checks, 2)
+
+    async def test_an_expired_failure_gives_way_to_a_quick_recheck(self):
+        # web/app.js keeps its first answer for the life of the page.
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        self.result = False
+        self.release.set()
+        self.assertIs(await readiness.answer(), False)
+        now[0] = 11.0
+        self.result = True
+        self.release.clear()
+        asyncio.get_running_loop().call_later(0.05, self.release.set)  # a re-check of 0.05 s
+        self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 2)
+
+    async def test_an_expired_failure_is_given_after_a_short_wait(self):
+        now = [0.0]
+        readiness = video.Readiness(TARGET, clock=lambda: now[0])
+        self.result = False
+        self.release.set()
+        self.assertIs(await readiness.answer(), False)
+        now[0] = 11.0
+        self.release.clear()
+        loop = asyncio.get_running_loop()
+        with patch.object(video, "STALE_FAILURE_WAIT", 0.1), patch.object(video, "READY_BUDGET", 1):
+            started = loop.time()
+            self.assertIs(await readiness.answer(), False)
+            self.assertLess(loop.time() - started, 0.5)
+            # The re-check carries on, and the next request gets its answer.
+            self.result = True
+            self.release.set()
+            self.assertIs(await readiness.answer(), True)
+        self.assertEqual(self.checks, 2)
+
+    async def serve_main(self):
+        """main()'s process_request, from a stand-in for websockets' serve."""
+        served = asyncio.get_running_loop().create_future()
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, host, port, process_request=None, **options):
+            served.set_result(process_request)
+            yield None
+
+        with patch.object(video, "configuration", return_value=TARGET), \
+                patch.object(video, "serve", serve):
+            main = asyncio.create_task(video.main())
+            self.addCleanup(main.cancel)
+            process_request = await asyncio.wait_for(served, 5)
+        return lambda: process_request(FakeConnection(), types.SimpleNamespace(
+            path="/bmc-video-ready", headers={}))
+
+    async def test_endpoint_answers(self):
+        self.release.set()
+        for result, answer in ((True, (200, "BMC iKVM available")),
+                               (False, (503, "BMC iKVM unavailable"))):
+            with self.subTest(result=result):
+                self.result = result
+                ask = await self.serve_main()
+                self.assertEqual(await ask(), answer)
+        self.release.clear()
+        ask = await self.serve_main()
+        with patch.object(video, "READY_BUDGET", 0.1):
+            self.assertEqual(await ask(), (503, video.STILL_CHECKING))
+
+
+def ask_ready(port):
+    """GET /bmc-video-ready once the server listens: (status, body, seconds the answer took)."""
+    deadline = time.monotonic() + 5
+    while True:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        started = time.monotonic()
+        try:
+            connection.request("GET", "/bmc-video-ready")
+            response = connection.getresponse()
+            return response.status, response.read().decode(), time.monotonic() - started
+        except ConnectionRefusedError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+        finally:
+            connection.close()
+
+
+@unittest.skipIf(video.serve is None, "needs websockets 13 or later (websockets.asyncio.server)")
+class ServedReadinessTest(unittest.IsolatedAsyncioTestCase):
+    """main() under the real websockets server on loopback."""
+
+    async def test_an_answer_arrives_before_websockets_drops_the_request(self):
+        # websockets gives the opening handshake 10 s (open_timeout), then closes the
+        # connection with no response. The real budget, with a check that never finishes.
+        never = asyncio.Event()
+
+        async def check_ready(target):
+            await never.wait()
+
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        serve = video.serve
+        with patch.object(video, "configuration", return_value=TARGET), \
+                patch.object(video, "check_ready", check_ready), \
+                patch.object(video, "serve", lambda handler, host, _, **options:
+                             serve(handler, host, port, **options)):
+            main = asyncio.create_task(video.main())
+            self.addCleanup(main.cancel)
+            status, text, seconds = await asyncio.to_thread(ask_ready, port)
+        self.assertEqual((status, text), (503, video.STILL_CHECKING))
+        self.assertGreater(seconds, video.READY_BUDGET - 1)
+        self.assertLess(seconds, 10)
 
 
 if __name__ == "__main__":

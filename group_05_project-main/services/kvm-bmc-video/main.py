@@ -7,9 +7,9 @@ import asyncio
 from http import HTTPStatus
 import os
 from pathlib import Path
-import ssl
 import struct
 import sys
+import time
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -20,12 +20,43 @@ from websockets.asyncio.server import serve
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kvm-mcp"))
 import targets  # noqa: E402
+import web  # noqa: E402
+
+CONFIG_DIR = Path("/etc/kvm")
+# The unit loads this folder with LoadCredential=bmc-secrets: each file in it arrives as
+# credential bmc-secrets_<its path inside, with / as _>.
+SECRETS_DIR = CONFIG_DIR / "secrets"
+
+
+def credential_reader(credentials):
+    """targets' read_file under systemd, where this dynamic user cannot open /etc/kvm. A
+    password_file in /etc/kvm/secrets is read from its bmc-secrets_ copy, and one that names
+    a credential the unit loads (password_file = secret, or its path) from that credential.
+    The path is mapped as written and never opened; any other one is refused."""
+    credentials = Path(os.path.normpath(credentials))
+
+    def read(path):
+        path = Path(os.path.normpath(path))
+        if path != SECRETS_DIR and path.is_relative_to(SECRETS_DIR):
+            path = credentials / ("bmc-secrets_" + "_".join(path.relative_to(SECRETS_DIR).parts))
+        elif path.parent == CONFIG_DIR and (credentials / path.name).is_file():
+            path = credentials / path.name
+        elif path.parent != credentials:
+            raise targets.ConfigError(f"password_file must be in {SECRETS_DIR} "
+                                      "(or be one of kvm-bmc-video's credentials)")
+        return path.read_text()
+    return read
 
 
 def configuration():
     path = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/kvm"),
                         "bmc-config" if "CREDENTIALS_DIRECTORY" in os.environ else "bmc-targets.ini")
-    configured = targets.load_ini(path)["targets"]
+    hooks = {}
+    if "CREDENTIALS_DIRECTORY" in os.environ:
+        # A copy of /etc/kvm/bmc-targets.ini: password_file stays relative to /etc/kvm.
+        hooks = {"base_dir": CONFIG_DIR,
+                 "read_file": credential_reader(os.environ["CREDENTIALS_DIRECTORY"])}
+    configured = targets.load_ini(path, **hooks)["targets"]
     selected = os.environ.get("KVM_BMC_VIDEO_TARGET")
     if selected:
         if selected not in configured:
@@ -62,8 +93,8 @@ def _new_session_at(base, host, user, password, verify_tls):
     jar = http.cookiejar.CookieJar()
     handlers = [urllib.request.HTTPCookieProcessor(jar)]
     if base.startswith("https://"):
-        context = ssl.create_default_context() if verify_tls else ssl._create_unverified_context()
-        handlers.append(urllib.request.HTTPSHandler(context=context))
+        # The X9 driver's context: without verify_tls it also takes old firmware's TLS 1.0.
+        handlers.append(urllib.request.HTTPSHandler(context=web.ssl_context(verify_tls)))
     opener = urllib.request.build_opener(*handlers)
     data = urllib.parse.urlencode({"name": user, "pwd": password}).encode()
     opener.open(base + "/cgi/login.cgi", data, timeout=8).read()
@@ -187,15 +218,74 @@ async def check_ready(target):
         return False
 
 
+# websockets drops a request that process_request holds past its 10 s open_timeout, with no
+# response at all, so /bmc-video-ready answers within this many seconds.
+READY_BUDGET = 9
+STILL_CHECKING = "Still checking the BMC iKVM"
+# Seconds a finished check's answer is kept, so page loads do not each log in to the BMC web
+# interface (an X9 allows few web sessions) and connect to its iKVM port.
+READY_OK_TTL = 30
+READY_FAILED_TTL = 10
+# web/app.js keeps its first answer for the life of the page. Once a kept failure has expired, a
+# request waits this many seconds for the re-check before giving that failure again, so a BMC
+# that came back shows at the first page load after it, and one that stays down holds up
+# capture video by no more than this.
+STALE_FAILURE_WAIT = 3
+
+
+class Readiness:
+    """check_ready for /bmc-video-ready, answered within READY_BUDGET. One check runs at a time;
+    requests share it, and a request that stops waiting leaves it running for later ones. Its
+    answer is kept READY_OK_TTL s after a success and READY_FAILED_TTL s after a failure."""
+
+    def __init__(self, target, clock=time.monotonic):
+        self.target = target
+        self.clock = clock
+        self.kept = None  # (ready, until) from the last finished check
+        self.running = None
+
+    async def answer(self):
+        """True or False from check_ready, or None while it is still running and there is no
+        expired failure to give again."""
+        if self.kept is not None and self.clock() < self.kept[1]:
+            return self.kept[0]
+        stale_failure = self.kept is not None and not self.kept[0]
+        if self.running is None:
+            self.running = asyncio.create_task(self.run_check())
+        check = self.running
+        # Not wait_for: that would cancel the check when this request stops waiting.
+        await asyncio.wait([check], timeout=min(STALE_FAILURE_WAIT, READY_BUDGET)
+                           if stale_failure else READY_BUDGET)
+        if check.done():
+            return check.result()
+        return False if stale_failure else None
+
+    async def run_check(self):
+        try:
+            ready = await check_ready(self.target)
+        except Exception as error:
+            # check_ready lets some errors through, such as http.client.BadStatusLine.
+            print("BMC iKVM readiness check failed:", type(error).__name__, flush=True)
+            ready = False
+        finally:
+            self.running = None
+        self.kept = (ready, self.clock() + (READY_OK_TTL if ready else READY_FAILED_TTL))
+        return ready
+
+
 async def main():
     target = configuration()
+    readiness = Readiness(target)
     admission = asyncio.Lock()
     active = None
 
     async def process_request(connection, request):
         path = urllib.parse.urlsplit(request.path).path
         if path == "/bmc-video-ready":
-            if not await check_ready(target):
+            ready = await readiness.answer()
+            if ready is None:
+                return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, STILL_CHECKING)
+            if not ready:
                 return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "BMC iKVM unavailable")
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
         if path != "/bmc-vnc":
