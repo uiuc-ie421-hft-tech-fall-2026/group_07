@@ -342,6 +342,27 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertIn("did not answer", result.stderr)
         self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
 
+    def test_failed_caddy_refresh_switches_back(self):
+        self.env["CADDY_REFRESH"] = "1"
+        caddy_log = self.tmp / "caddy.log"
+        for name, status in (("a", 0), ("b", 1)):
+            tree = self.make_tree(self.tmp / f"in-{name}", hub=f"v{name}")
+            (tree / "scripts" / "hub_refresh.sh").write_text(f"echo {name} >> {caddy_log}; exit {status}\n")
+            if name == "a":
+                self.run_script(str(tree), "aaa")
+        result = self.run_script(str(tree), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Caddy config not refreshed", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        # The release that worked writes its own Caddy config back.
+        self.assertEqual(caddy_log.read_text().split(), ["a", "b", "a"])
+        # A rollback whose Caddy config does not apply stays where it went, and says it failed.
+        (self.old / "scripts" / "hub_refresh.sh").write_text(f"echo old >> {caddy_log}; exit 1\n")
+        result = self.run_script("--rollback", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Caddy config not refreshed", result.stderr)
+        self.assertEqual(self.running(), self.old)
+
     def test_failed_activation_prunes_nothing(self):
         for name in ("r1", "r2", "r3"):
             self.run_script(str(self.make_tree(self.tmp / f"in-{name}", web=name)), name)

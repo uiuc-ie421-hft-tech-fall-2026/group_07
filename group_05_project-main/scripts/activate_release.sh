@@ -195,9 +195,13 @@ make_secrets_dir() {
     [[ -d "$CONFIG/secrets" ]] || (umask 077 && mkdir -p "$CONFIG/secrets")
 }
 
+# Caddy routes the release's pages and APIs; a release whose Caddy config does not apply has failed.
 refresh_caddy() {
     [[ $CADDY_REFRESH == 1 ]] || return 0
-    bash "$LINK/scripts/hub_refresh.sh" || echo "Warning: Caddy config not refreshed; the old one stays" >&2
+    bash "$LINK/scripts/hub_refresh.sh" || {
+        echo "activate_release: Caddy config not refreshed (scripts/hub_refresh.sh failed)" >&2
+        return 1
+    }
 }
 
 list() {
@@ -256,8 +260,8 @@ case "${1:-}" in
         failed=0
         restart_changed "$old" "$target" --keep-going || failed=1
         verify_running || failed=1
-        refresh_caddy
-        [[ $failed == 0 ]] || die "now on $target, but a service is not running (above)"
+        refresh_caddy || failed=1
+        [[ $failed == 0 ]] || die "now on $target, but not everything came up (above)"
         exit 0 ;;
     -h|--help|"") sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
@@ -311,7 +315,7 @@ switch_back() {
     RESTARTED=()
     restart_services --keep-going "${back[@]}" && verify_running ||
         echo "activate_release: $OLD did not fully come back either" >&2
-    refresh_caddy
+    refresh_caddy || echo "activate_release: Caddy keeps the config it had" >&2
     exit "$status"
 }
 
@@ -325,7 +329,7 @@ switch_to "$DEST"
 install_units "$DEST"
 restart_changed "$OLD" "$DEST" || switch_back
 verify_running || switch_back
-refresh_caddy
+refresh_caddy || switch_back
 trap - EXIT
 prune
 echo "Running $NAME. Undo with: sudo $DEST/scripts/activate_release.sh --rollback"
