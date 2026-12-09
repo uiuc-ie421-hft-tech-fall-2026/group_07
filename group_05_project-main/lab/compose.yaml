@@ -6,6 +6,9 @@ name: ie421-lab
 
 x-fake-bmc: &fake-bmc
   image: ie421-lab
+  # A small init as PID 1 passes signals on, so `docker compose stop` takes effect at once
+  # instead of after the 10-second timeout: PID 1 ignores TERM unless it handles it.
+  init: true
   command: ["python3", "/src/lab/fake_bmc.py"]
   volumes:
     - ..:/src:ro
@@ -22,6 +25,7 @@ services:
 
   hub:
     image: ie421-lab
+    init: true
     command: ["bash", "/src/lab/hub-start.sh"]
     volumes:
       - ..:/src:ro

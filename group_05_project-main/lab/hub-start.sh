@@ -119,6 +119,11 @@ hub_pid=$!
 caddy run --config "$LAB/etc/Caddyfile" --adapter caddyfile 2>"$LAB/state/caddy.log" &
 caddy_pid=$!
 
+# `docker compose stop` sends TERM: pass it on to the three, and let them finish before exiting.
+stop_hub() { kill "$web_pid" "$hub_pid" "$caddy_pid" 2>/dev/null || true; wait; }
+trap 'stop_hub; exit 143' TERM
+trap 'stop_hub; exit 130' INT
+
 echo "lab: hub is starting. Open http://localhost:${LAB_PORT:-8080} and sign in as admin / $PASSWORD"
 # If any of the three exits, stop the container so the failure is visible in `docker compose ps`.
 ended= status=0
@@ -132,4 +137,5 @@ esac
 echo "lab: $name exited with status $status; stopping." >&2
 # kvm-web and kvm-hub log to the container; Caddy logs to a file.
 if [ "$ended" = "$caddy_pid" ]; then tail -n 20 "$LAB/state/caddy.log" >&2 || true; fi
+stop_hub
 exit 1
