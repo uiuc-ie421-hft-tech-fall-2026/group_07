@@ -370,6 +370,18 @@
       }
     },
     {
+      "name": "live VBAT warning checks current sensors",
+      "cause": "power_supply",
+      "next_test": "read_bmc_sensors",
+      "observation": {
+        "power": { "state": "unknown" },
+        "bmc_health": { "reachable": true, "stale": false },
+        "bmc_sensors": [
+          { "name": "VBAT", "value": 2.9, "unit": "V", "status": "warning" }
+        ]
+      }
+    },
+    {
       "name": "healthy sensors change nothing",
       "cause": "unknown",
       "next_test": "check_power_state",

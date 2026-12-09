@@ -19,8 +19,11 @@ document.addEventListener("DOMContentLoaded", () => {
     takeover.hidden = !session || session.state === "taken_over";
     if (!session) { status.textContent = "No diagnostic session yet."; return; }
     const data = session.result?.data;
+    const flagged = Array.isArray(data?.sensors) ? data.sensors.filter((item) =>
+      item && typeof item.status === "string" && !["ok", "unavailable"].includes(item.status.toLowerCase())) : [];
     const detail = session.result?.detail || (session.result?.status === "observed"
-      ? `${data?.state ? `Power: ${data.state}. ` : ""}Read-only result recorded in this session.` : "");
+      ? `${data?.state ? `Power: ${data.state}. ` : ""}${flagged.length ?
+        `${flagged.length} sensor warning or fault: ${flagged.slice(0, 3).map((item) => `${item.name} ${item.status}`).join(", ")}. ` : ""}Read-only result recorded in this session.` : "");
     status.textContent = `${session.test.id}: ${session.state}. ${detail}`;
   }
   start.addEventListener("click", async () => {

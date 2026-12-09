@@ -40,6 +40,8 @@ class BmcHub:
             return {"sensors": {"problems": [{"name": "VBAT", "unit": "V", "status": "critical"}]}}, []
         if name == "get_event_log":
             return {"events": [{"event": "VBAT low"}]}, []
+        if name == "get_sensors":
+            return {"sensors": [{"name": "VBAT", "unit": "V", "status": "warning"}]}, []
         raise AssertionError(name)
 
 
@@ -78,16 +80,29 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(session["state"], "needs_operator")
             self.assertEqual(session["test"]["id"], "collect_edac")
 
-    def test_live_bmc_fault_runs_read_only_event_log(self):
+    def test_live_bmc_warning_runs_read_only_sensor_read(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = BmcHub()
+            hub.call = self._warning_call(hub)
             playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", return_value=Response({"power": {"state": "on"}})):
                 session = playbook.start("sid=local", "operator")
-            self.assertEqual(session["test"]["id"], "read_bmc_events")
-            self.assertEqual(session["result"]["data"]["events"][0]["event"], "VBAT low")
-            self.assertEqual([call[0] for call in hub.calls], ["server_overview", "get_event_log"])
+            self.assertEqual(session["test"]["id"], "read_bmc_sensors")
+            self.assertEqual(session["result"]["data"]["sensors"][0]["status"], "warning")
+            self.assertEqual([call[0] for call in hub.calls], ["server_overview", "get_sensors"])
             self.assertTrue(all(call[2]["access"] == "read" for call in hub.calls))
+
+    @staticmethod
+    def _warning_call(hub):
+        original = hub.call
+
+        def call(name, arguments, caller):
+            result, extra = original(name, arguments, caller)
+            if name == "server_overview":
+                result["sensors"]["problems"][0]["status"] = "warning"
+            return result, extra
+
+        return call
 
 
 if __name__ == "__main__":

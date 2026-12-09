@@ -21,6 +21,8 @@ const TRIAGE_SENSOR_RULES = [
    "One hot sensor does not identify the cause; compare fans and neighbouring sensors."],
   ["warn", "fan", "fan_failure", "read_bmc_events",
    "A stopped tachometer can also be a failed sensor or an unpopulated header."],
+  ["warn", "power", "power_supply", "read_bmc_sensors",
+   "A low voltage warning can be a sensor or battery issue; compare current readings."],
 ];
 
 // Flagged BMC sensors as { level, kind, name, status }.
