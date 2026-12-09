@@ -9,10 +9,12 @@ const html = fs.readFileSync(path.join(__dirname, "../../web/bmc-console.html"),
 const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace(/^\s*import RFB from [^\n]*\n/m, "");
 
-// Runs the page's script. viewers holds every RFB it made, in order; timers the
-// setTimeout calls still pending, by id.
-function loadPage() {
+// Runs the page's script, in a frame of the dashboard unless framed is false, loaded
+// with hash as its URL fragment. viewers holds every RFB it made, in order; timers the
+// setTimeout calls still pending, by id; posted what it sent the dashboard.
+function loadPage({ framed = true, hash = "#1" } = {}) {
   const viewers = [];
+  const posted = [];
   const timers = new Map();
   let timerId = 0;
   const documentListeners = new Map();
@@ -39,15 +41,22 @@ function loadPage() {
       documentListeners.set(type, [...(documentListeners.get(type) || []), callback]);
     },
   };
+  const window = {};
+  // postMessage hands over a copy, as a browser does.
+  window.parent = framed ? { postMessage: (data, targetOrigin) => posted.push({ data: { ...data }, targetOrigin }) }
+    : window;
   vm.runInNewContext(`"use strict";\n${script}`, {
     RFB: FakeRFB,
     document,
-    location: { protocol: "https:", host: "kvm.lab" },
+    window,
+    location: { protocol: "https:", host: "kvm.lab", origin: "https://kvm.lab", hash },
     setTimeout: (callback, delay) => { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout: (id) => timers.delete(id),
   }, { filename: "web/bmc-console.html" });
   return {
     viewers,
+    posted,
+    states: () => posted.map((message) => message.data.state),
     delays: () => [...timers.values()].map((timer) => timer.delay),
     runTimer() {
       const [id, timer] = [...timers.entries()][0];
@@ -97,4 +106,46 @@ test("a tab shown again asks without taking over, and stays stopped when turned 
   page.viewers[1].fire("disconnect", { code: 4010, clean: true });
   assert.deepEqual(page.delays(), []);
   assert.equal(page.viewers.length, 2);
+});
+
+test("the page tells the dashboard once a viewer draws, with its load number, to its own origin", () => {
+  const page = loadPage({ hash: "#7" });
+  page.viewers[0].fire("connect");
+  assert.deepEqual(page.posted, []);
+  page.viewers[0].fire("videoframe", { full: false });
+  page.viewers[0].fire("videoframe", { full: true });
+  assert.deepEqual(page.posted, [
+    { data: { type: "bmc-video", state: "active", load: "7" }, targetOrigin: "https://kvm.lab" },
+  ]);
+});
+
+test("a viewer taken over or turned away tells the dashboard the BMC is busy", () => {
+  const page = loadPage();
+  page.viewers[0].fire("videoframe", { full: true });
+  page.viewers[0].fire("disconnect", { code: 4009, clean: true });
+  page.setHidden(true);
+  page.setHidden(false);
+  page.viewers[1].fire("disconnect", { code: 4010, clean: true });
+  assert.deepEqual(page.states(), ["active", "busy", "busy"]);
+});
+
+test("a connection that ends before drawing reports failed; one that drew retries quietly", () => {
+  const page = loadPage();
+  page.viewers[0].fire("disconnect", { code: 1006, clean: false });
+  assert.deepEqual(page.states(), ["failed"]);
+  page.runTimer();
+  page.viewers[1].fire("videoframe", { full: true });
+  page.viewers[1].fire("disconnect", { code: 1006, clean: false });
+  assert.deepEqual(page.states(), ["failed", "active"]);
+  page.runTimer();
+  page.viewers[2].fire("securityfailure", { status: 1 });
+  page.viewers[2].fire("disconnect", { code: 1000, clean: true });
+  assert.deepEqual(page.states(), ["failed", "active", "failed"]);
+});
+
+test("a page opened on its own, outside the dashboard, posts nothing", () => {
+  const page = loadPage({ framed: false });
+  page.viewers[0].fire("videoframe", { full: true });
+  page.viewers[0].fire("disconnect", { code: 4009, clean: true });
+  assert.deepEqual(page.posted, []);
 });
