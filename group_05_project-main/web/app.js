@@ -546,6 +546,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   let bootImages = [];
   let bootCatalogError = "";
+  // kvm-web found its boot catalog damaged and did not load it, so the next PXE boot is unknown.
+  let bootCatalogUnloaded = false;
   let selectedBootImageId = null;
   let bootMessageTimer = null;
   let configuredImageRoot = "";
@@ -704,7 +706,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!bootImageList) return;
     try {
       const data = await requestBootJson("/api/boot-images");
-      bootCatalogError = "";
+      bootCatalogError = data?.catalogStatus === "degraded" ? "Boot catalog not loaded, so its images are not listed" : "";
       bootImages = Array.isArray(data?.images) ? data.images : [];
       renderLocalFiles(Array.isArray(data?.localFiles) ? data.localFiles : []);
       renderBootImages();
@@ -721,7 +723,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!bootCurrentImage) return;
     if (!image) {
       selectedBootImageId = null;
-      bootCurrentImage.textContent = "No image selected";
+      bootCurrentImage.textContent = bootCatalogUnloaded ? "Unknown (boot catalog not loaded)" : "No image selected";
     } else {
       selectedBootImageId = image.id ?? null;
       const label = image.name || image.filename || "Image selected";
@@ -764,6 +766,15 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (configuredImageRoot) details.push(`Pi image directory: ${configuredImageRoot}`);
       if (enabled) details.unshift("Check kvm-netboot service for live DHCP/TFTP status");
       if (data?.controlStatus === "failed") details.unshift(data.controlError || "Netboot service change failed");
+      const catalogUnloaded = data?.catalogStatus === "degraded";
+      if (catalogUnloaded) {
+        details.unshift(`Boot catalog not loaded (${data.catalogError || "see the kvm-web log"}): it is kept unchanged, ` +
+                        "PXE clients get the previous menu, and catalog changes are refused until it is repaired and kvm-web restarts");
+      }
+      if (catalogUnloaded !== bootCatalogUnloaded) {
+        bootCatalogUnloaded = catalogUnloaded;
+        if (selectedBootImageId === null) renderCurrentBootImage(null);
+      }
       netbootServiceDetails.textContent = details.join(" · ") || "Network boot is disabled.";
       return data;
     } catch (error) {

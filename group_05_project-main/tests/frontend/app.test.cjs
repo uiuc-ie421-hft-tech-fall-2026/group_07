@@ -535,6 +535,27 @@ test("boot catalog marks unavailable images, selects an available image, and sho
   assert.equal(h.byId("boot-image-list").children[0].classList.contains("boot-image-selected"), true);
 });
 
+test("a boot catalog kvm-web could not load is named rather than shown as empty", async () => {
+  const unloaded = { catalogStatus: "degraded", catalogError: "the file is empty" };
+  const h = createHarness((url) => {
+    if (url === "/api/netboot") return response({ enabled: true, controlStatus: "idle", imageCount: 0, ...unloaded });
+    if (url === "/api/boot-images") return response({ images: [], localFiles: [], ...unloaded });
+    if (url === "/api/boot-images/import") {
+      return response({ error: "The boot catalog could not be loaded (the file is empty)." }, { ok: false, status: 503 });
+    }
+    return undefined;
+  });
+  await h.settle();
+  assert.match(h.byId("netboot-service-details").textContent, /^Boot catalog not loaded \(the file is empty\): it is kept unchanged/);
+  assert.equal(h.byId("boot-current-image").textContent, "Unknown (boot catalog not loaded)");
+  assert.match(h.byId("boot-image-list").children[0].textContent, /^Boot catalog not loaded, so its images are not listed/);
+  const form = h.byId("boot-iscsi-form");
+  form.fields.target.value = "iscsi:target";
+  await form.fire("submit");
+  await h.settle();
+  assert.match(h.byId("boot-source-status").textContent, /Could not add image: The boot catalog could not be loaded \(the file is empty\)\./);
+});
+
 test("netboot toggle sends a boolean and waits for service completion", async () => {
   let enabled = true;
   let controlStatus = "idle";

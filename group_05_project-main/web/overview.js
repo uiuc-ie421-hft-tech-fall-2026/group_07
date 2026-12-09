@@ -56,11 +56,15 @@ function overviewRows(state) {
   const current = netboot?.current;
   const currentName = typeof current === "string" ? current
     : current && typeof current === "object" ? (current.name || current.id || null) : null;
+  // A catalog kvm-web could not load lists no images, but PXE clients still get the previous menu.
+  const catalogUnloaded = netboot?.catalogStatus === "degraded";
   rows.push({
     id: "netboot", label: "Next boot", tab: "boot",
-    tone: !netboot ? "unknown" : netboot.controlStatus === "failed" ? "fault" : netboot.enabled ? "ok" : "unknown",
-    value: !netboot ? "Unknown" : !netboot.enabled ? "Netboot disabled" : currentName || "No image selected",
+    tone: !netboot ? "unknown" : catalogUnloaded || netboot.controlStatus === "failed" ? "fault" : netboot.enabled ? "ok" : "unknown",
+    value: !netboot ? "Unknown" : catalogUnloaded ? "Boot catalog not loaded"
+      : !netboot.enabled ? "Netboot disabled" : currentName || "No image selected",
     detail: !netboot ? "Netboot status unavailable"
+      : catalogUnloaded ? netboot.catalogError || "See the Boot section"
       : netboot.controlStatus === "failed" ? `Last change failed: ${netboot.controlError || "see Boot"}`
       : hardware?.netboot_interface && hardware.netboot_interface_present === false
         ? `Configured interface ${hardware.netboot_interface} is absent; connect a dedicated target network port`
