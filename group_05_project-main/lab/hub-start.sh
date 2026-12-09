@@ -55,7 +55,7 @@ exit 0
 EOF
 chmod 755 "$LAB/bin/pinctrl"
 
-# BMC targets: the fake BMC containers, read access only.
+# BMC targets: the fake BMC containers, at LAB_BMC_ACCESS (read unless set to control).
 {
     printf '[hub]\naudit_log = %s/state/bmc-mcp.jsonl\npoll_seconds = %s\n' "$LAB" "${LAB_POLL_SECONDS:-20}"
     while read -r name host description; do
