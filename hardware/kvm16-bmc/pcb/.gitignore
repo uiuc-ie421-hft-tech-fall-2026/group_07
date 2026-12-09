@@ -1,0 +1,9 @@
+__pycache__/
+*.kicad_prl
+*-backups/
+~*.lck
+kvm16-bmc-routing-base.*
+*.dsn
+*.ses
+reports/router*.log
+reports/drc-base.json

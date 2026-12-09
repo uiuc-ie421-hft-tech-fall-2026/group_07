@@ -1,0 +1,19 @@
+{
+    "$schema": "https://schemas.kicad.org/erc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-08T19:10:42-0600",
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "9.0.8",
+    "sheets": [
+        {
+            "path": "/",
+            "uuid_path": "/1c5326c9-47d0-5b11-949b-717c8897e668",
+            "violations": []
+        }
+    ],
+    "source": "kvm16-bmc.kicad_sch"
+}
