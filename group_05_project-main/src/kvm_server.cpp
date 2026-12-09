@@ -304,6 +304,9 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       g_client_ip = peer;
     }
     g_client_ws = c;
+    // A replacing client starts with no inventory: the previous client's
+    // disks are not this client's. It answers the list request below.
+    g_drive_cache.clear();
     const char *msg = "{\"cmd\": \"list\"}";
     mg_ws_send(c, msg, strlen(msg), WEBSOCKET_OP_TEXT);
     MG_INFO(("WS: Upgraded client connection"));

@@ -293,6 +293,40 @@ class KvmApiTest(unittest.TestCase):
         a.send({"type": "drives", "data": relisted})
         self.assertEqual(self.drives_until(lambda s: s["drives"] == relisted)["drives"], relisted)
 
+    def test_replacement_client_never_sees_previous_client_drives(self):
+        # Two disk clients on different PCs advertise disjoint drives.
+        a_drives = [{"path": "/dev/sdb", "label": "Client A disk"}]
+        b_drives = [{"path": "/dev/sdc", "label": "Client B disk"}]
+        a = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(a.close)
+        self.assertEqual(a.receive(), {"cmd": "list"})
+        a.send({"type": "drives", "data": a_drives})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == a_drives)["drives"], a_drives)
+
+        # B replaces A while A is still open. Until B lists its own drives,
+        # nothing of A's may be offered as B's.
+        b = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(b.close)
+        self.assertEqual(b.receive(), {"cmd": "list"})
+        _, first = self.json_request("/api/drives")
+        self.assertEqual((first["connected"], first["drives"]), (True, []))
+
+        b.send({"type": "drives", "data": b_drives})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == b_drives)["drives"], b_drives)
+
+        # A late list from A, then A leaving, must not touch B's state.
+        a.send({"type": "drives", "data": a_drives})
+        a.close()
+        settle = time.monotonic() + 0.3
+        while time.monotonic() < settle:
+            _, state = self.json_request("/api/drives")
+            self.assertEqual((state["connected"], state["drives"]), (True, b_drives))
+            time.sleep(0.02)
+
+        b.close()
+        state = self.drives_until(lambda s: not s["connected"])
+        self.assertEqual((state["connected"], state["drives"]), (False, []))
+
     def test_hid_control_socket_does_not_claim_drive_client(self):
         ws = WebSocket(self.server.port, "/control")
         self.addCleanup(ws.close)
