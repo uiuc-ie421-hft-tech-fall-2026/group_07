@@ -1,5 +1,5 @@
 item,qty,category,spec,note
-"steel sheet 1/32 in, 24x36 in",3,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (7.02 kg of chassis parts); see drawings/revC_sheet_nesting.png
+"steel sheet 1/32 in, 24x36 in",3,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (7.0 kg of chassis parts); see drawings/revC_sheet_nesting.png
 "steel sheet 1/64 in, 24x36 in",1,stock,$36.98 each,cheapest stocked combination that nests all parts incl. the fit test (0.28 kg of chassis parts); see drawings/revC_sheet_nesting.png
 "angle 3/4 x 3/4 x 1/8 in, 8 ft",2,stock,"aluminium 6061/6063 (recommended: far easier to saw, drill and tap than steel; steel also works)",4.08 m cut; see cut/angle_stock_layout.csv
 "Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)",12,hardware/purchase (both versions),,user's own OEM trays; drive screws come with them

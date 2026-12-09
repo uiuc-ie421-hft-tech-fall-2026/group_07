@@ -35,8 +35,6 @@ S18_PSU_guide_R,98,top tabs,"fold flat over the sheet they pass, at assembly",,p
 S14_PSU_cage_top,1,E flange,DOWN,12.0,12.21 = base-side edge of the slot row,flange outside = 12.00 +/-0.3
 S14_PSU_cage_top,2,W flange,DOWN,44.53,44.74 = base-side edge of the slot row,flange outside = 44.53 +/-0.3
 S15_BP_clip,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
-S16_card_clamp_FH,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
-S16_card_clamp_LP,1,all (small part),see DXF,,"vise, smooth jaws",against the drawing
 FIT:T01_test_divider_left,0,lanced tabs (all),TAB_+N/-N layers,2.0,pliers on the uncut side,tab top on its row height; straightedge along each row
 FIT:T01_test_divider_left,98,top tabs,"fold flat over the sheet they pass, at assembly",,pliers,"tight, no gap"
 FIT:T01_test_divider_left,99,bottom tabs,"fold flat under the floor, at assembly",,pliers,"tight, no gap"

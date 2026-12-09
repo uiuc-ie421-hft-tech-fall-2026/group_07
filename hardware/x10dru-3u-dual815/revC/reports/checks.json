@@ -517,7 +517,7 @@
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "largest printed footprint: P05_PSU_skid 179.5"
+   "note": "largest printed footprint: P05_PSU_skid 179.5, P06_card_clamp_FH 50.4, P06b_card_clamp_LP 31.5"
   },
   "psu_skid_printable_height": {
    "value": 3.09,
@@ -526,6 +526,62 @@
    "unit": "mm",
    "ok": true,
    "note": "printed skid at least 5 layers of 0.2 mm"
+  },
+  "print_heat_margin_P05": {
+   "value": 13.0,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "C",
+   "ok": true,
+   "note": "PETG (or PETG) HDT 68 C vs 55 C service [EST]"
+  },
+  "print_heat_margin_P06": {
+   "value": 13.0,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "C",
+   "ok": true,
+   "note": "PETG-GF (or PETG) HDT 68 C vs 55 C service [EST]"
+  },
+  "card_clamp_holes_on_panel": {
+   "value": 0.0,
+   "limit": 0.05,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "every P06 clamp hole sits on a 3.4 hole that S06 cuts (the S16 LP strip was 1.5 mm off)"
+  },
+  "card_clamp_FH_pair_identical": {
+   "value": 0.0,
+   "limit": 0.01,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "both FH clamps are printed from one P06_card_clamp_FH file"
+  },
+  "card_clamp_pocket_end_wall": {
+   "value": 0.48,
+   "limit": 0.4,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "wall between a nut pocket and the bar end (the low FH hole is close to the floor)"
+  },
+  "card_clamp_nut_captive": {
+   "value": 0.0,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the M3 nyloc sits wholly inside its hex pocket"
+  },
+  "card_clamp_thread_past_nyloc": {
+   "value": 1.206,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "M3x8 (J19 screw) through panel + bar web: thread showing past the nylon ring"
   }
  },
  "assembly": {
@@ -665,6 +721,11 @@
     "first_hit": null
    },
    {
+    "step": "18b printed card clamps lowered behind the board edge onto the card brackets",
+    "ok": true,
+    "first_hit": null
+   },
+   {
     "step": "19 DIMMs",
     "ok": true,
     "first_hit": null
@@ -734,9 +795,7 @@
   "findings": [],
   "perforation_slots": 746,
   "micro_tab_parts": [
-   "S15_BP_clip",
-   "S16_card_clamp_FH",
-   "S16_card_clamp_LP"
+   "S15_BP_clip"
   ],
   "mate_holes": [
    {
@@ -1721,8 +1780,27 @@
    "part": "P05_PSU_skid",
    "qty": 4,
    "volume_cm3": 6.66,
-   "petg_g": 8.5,
+   "material": "PETG",
+   "mass_g": 8.5,
    "bbox_mm": "12.0 x 179.5 x 3.7",
+   "valid": true
+  },
+  {
+   "part": "P06_card_clamp_FH",
+   "qty": 2,
+   "volume_cm3": 3.06,
+   "material": "PETG-GF",
+   "mass_g": 4.1,
+   "bbox_mm": "11.0 x 50.4 x 6.0",
+   "valid": true
+  },
+  {
+   "part": "P06b_card_clamp_LP",
+   "qty": 1,
+   "volume_cm3": 1.81,
+   "material": "PETG-GF",
+   "mass_g": 2.4,
+   "bbox_mm": "11.0 x 31.5 x 6.0",
    "valid": true
   }
  ],
@@ -1734,7 +1812,7 @@
      "24x48": 0
     },
     "cost_usd": 110.94,
-    "parts_area_m2": 1.28,
+    "parts_area_m2": 1.276,
     "tried": [
      {
       "combo": [
@@ -1804,7 +1882,7 @@
    }
   },
   "steel_kg": {
-   "1/32 in": 7.02,
+   "1/32 in": 7.0,
    "1/64 in": 0.28
   },
   "catalog": [
@@ -1823,7 +1901,7 @@
     2
    ]
   ],
-  "parts": 19
+  "parts": 17
  },
  "angle": {
   "pieces": 29,
@@ -1835,13 +1913,13 @@
    {
     "tool": "waterjet",
     "operation": "sheet parts cut (every hole, slot, tab and fold perforation is cut by the jet)",
-    "count": 31,
+    "count": 28,
     "how": "OMAX; deburr, dry and oil the same day"
    },
    {
     "tool": "hand seamer",
     "operation": "perforated folds + folded tabs (bend_table.csv)",
-    "count": 51,
+    "count": 49,
     "how": "hand seamer, smooth-jaw pliers"
    },
    {
@@ -1882,9 +1960,9 @@
    },
    {
     "tool": "print",
-    "operation": "printed parts (PETG)",
-    "count": 4,
-    "how": "P05_PSU_skid"
+    "operation": "printed parts",
+    "count": 7,
+    "how": "P05_PSU_skid x4 (PETG), P06_card_clamp_FH x2 (PETG-GF), P06b_card_clamp_LP x1 (PETG-GF)"
    },
    {
     "tool": "assemble",

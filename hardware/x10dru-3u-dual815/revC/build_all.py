@@ -43,11 +43,20 @@ log(f"{len(parts)} part records, {sum(len(p.solids) for p in parts)} solids")
 
 # ====================================================================== printed parts
 log("exporting printed parts")
-# Rev C.2: the PSU skids are printed (the drive trays are Supermicro OEM; fit-test prints: print_fit.py)
+# Rev C.2: the PSU skids are printed; Rev C.3 adds the PCIe card clamps (the drive trays are Supermicro OEM;
+# fit-test prints: print_fit.py). Material per part prefix: params.PRINT_MATERIAL.
+DENSITY = {"PETG": 1.27, "PETG-GF": 1.35}                 # g/cm3 [EST]
+
+
+def print_material(name):
+    return PRINT_MATERIAL[name[:3]]
+
+
+
 printed = {p.name: p.extra["print_solid"] for p in parts if p.kind == "print"}
 print_qty = {p.name: p.qty for p in parts if p.kind == "print"}
 for f_ in os.listdir(OUT["print"]):
-    if f_.startswith(("P01_", "P02_", "P03_", "P04_")):      # the retired printed sled
+    if f_.startswith(("P01_", "P02_", "P03_", "P04_")) or (f_.startswith("P") and f_.split(".")[0] not in printed):
         os.remove(os.path.join(OUT["print"], f_))
 print_rows = []
 for name, s in printed.items():
@@ -56,7 +65,8 @@ for name, s in printed.items():
     pin_step(os.path.join(OUT["print"], f"{name}.step"))
     bb = s.bounding_box()
     print_rows.append(dict(part=name, qty=print_qty[name], volume_cm3=round(s.volume / 1000, 2),
-                           petg_g=round(s.volume / 1000 * 1.27, 1),
+                           material=print_material(name),
+                           mass_g=round(s.volume / 1000 * DENSITY[print_material(name)], 1),
                            bbox_mm=f"{bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.1f}",
                            valid=bool(s.is_valid)))
 
@@ -106,7 +116,8 @@ for p in parts:
         g = GAUGE[p.spec.t]
         size = write_flat(p.name, fl, p.spec.qty, p.note, g)
         flat_rows.append(row(p.name, p.spec.qty, size, fl, g, p.note))
-# S15 / S15b / S16 are generated from the parameters with the bend deduction (review V08).
+# S15 / S15b are generated from the parameters with the bend deduction (review V08). The S16 card-clamp
+# strips became printed bars in Rev C.3 (P06, chassis.card_clamp_solid).
 from sheetpart import strip_flat
 CLIP_SEGS = (CH.CLIP_BASE + T / 2, BP_T + BP_PAD + T, 2.2 + T / 2)   # base, tongue, lip: outside lengths
 CLIP_SLOT_V = CH.CLIP_BASE - CH.CLIP_SCREW                            # slot centre from the base's free edge
@@ -126,15 +137,6 @@ else:                   # the bottom 815TQ stands on the floor on Kapton: no sea
     for f_ in ("S15b_BP_seat.dxf", "S15b_BP_seat.svg"):
         if os.path.exists(os.path.join(OUT["cut"], f_)):
             os.remove(os.path.join(OUT["cut"], f_))
-CLAMP_SEGS = (5.0, 11.0, 5.0)        # U-channel, outside lengths; 11 keeps the 3.4 holes 2 mm from both folds
-strip, bc_, _ = strip_flat(51.0, CLAMP_SEGS, ("UP", "UP"))
-strip["holes"] += [("circle", (4.0, round(sum(bc_) / 2, 4)), 3.4), ("circle", (47.0, round(sum(bc_) / 2, 4)), 3.4)]
-size = write_flat("S16_card_clamp_FH", strip, 2, "FH clamp")
-flat_rows.append(row("S16_card_clamp_FH", 2, size, strip, SHELL, "U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise."))
-strip2, bc_, _ = strip_flat(33.0, CLAMP_SEGS, ("UP", "UP"))
-strip2["holes"] += [("circle", (4.0, round(sum(bc_) / 2, 4)), 3.4), ("circle", (29.0, round(sum(bc_) / 2, 4)), 3.4)]
-size = write_flat("S16_card_clamp_LP", strip2, 1, "LP clamp")
-flat_rows.append(row("S16_card_clamp_LP", 1, size, strip2, SHELL, "U-channel clamp strip. Fold in a vise."))
 
 # ---- waterjet files, design-for-waterjet checks, bend table --------------------------------------
 dfm_rows, bend_rows = [], []
@@ -239,18 +241,31 @@ def _keepout(g):
 
 
 FIT_SHEET_GAUGE = {s: g for g, s in fit_sheets.items()}
+cut_runs = []
+
+
+def write_cut_run(sheet, gauge, stage, filename, label, width, height, rows, **options):
+    WJ.write_sheet(os.path.join(WJ_DIR, filename), label, width, height, rows, FLATS, **options)
+    cut_runs.append((stage, sheet, gauge, filename))
+
+
 for k, (lab_s, Wd, Ht) in enumerate(sheet_labels):
     stem = f"SHEET_{k + 1}_{lab_s.split(': ')[1].split()[0]}"
     rows_k = [n for n in nest if n["sheet"] == k + 1]
     if k + 1 in FIT_SHEET_GAUGE:
         g = FIT_SHEET_GAUGE[k + 1]
-        WJ.write_sheet(os.path.join(WJ_DIR, stem + "_RUN1_fit_test.dxf"), lab_s + " - RUN 1: fit-test block only",
-                       Wd, Ht, [n for n in rows_k if n["run"] == 1], FLATS)
-        WJ.write_sheet(os.path.join(WJ_DIR, stem + "_RUN2.dxf"), lab_s + " - RUN 2: after the fit test", Wd, Ht,
-                       [n for n in rows_k if n["run"] == 2], FLATS,
+        write_cut_run(k + 1, g, "fit test", stem + "_RUN1_fit_test.dxf", lab_s + " - RUN 1: fit-test block only",
+                       Wd, Ht, [n for n in rows_k if n["run"] == 1])
+        write_cut_run(k + 1, g, "production", stem + "_RUN2.dxf", lab_s + " - RUN 2: after the fit test", Wd, Ht,
+                       [n for n in rows_k if n["run"] == 2],
                        keepout=_keepout(g) + ("RUN 1 (fit test) - already cut, do not cut",))
     else:
-        WJ.write_sheet(os.path.join(WJ_DIR, stem + ".dxf"), lab_s, Wd, Ht, rows_k, FLATS)
+        write_cut_run(k + 1, rows_k[0]["gauge"], "production", stem + ".dxf", lab_s, Wd, Ht, rows_k)
+with open(os.path.join(OUT["cut"], "waterjet_runs.csv"), "w", newline="") as run_file:
+    writer = csv.writer(run_file, lineterminator="\n")
+    writer.writerow(("stage", "sheet", "gauge", "waterjet_file"))
+    writer.writerows(sorted(cut_runs))
+
 # each block on its own (origin = block corner) for cutting from an offcut, in fit-test/cut too
 for g, ((bw, bh), _pk) in FIT_BLOCKS.items():
     _blk = [dict(n, x=round(n["x"] - SHEET_EDGE, 2), y=round(n["y"] - SHEET_EDGE, 2))
@@ -418,7 +433,8 @@ always_screw = [
     ("J17", "Motherboard: M3x8 F-F standoffs on the floor", 15,
      "M3x4 wafer from below (head <= 1 mm) + M3x6 pan through the board",
      "standoff holes cut from params.MB_HOLES once M02 is measured (transfer-drilled until then)"),
-    ("J19", "Control bracket, card clamps", 12, "M3x8 button + nyloc (same screw as the J13 skin clips)", ""),
+    ("J19", "Control bracket, printed card clamps", 12, "M3x8 button + nyloc (same screw as the J13 skin clips)",
+     "card clamps: head outside the rear panel, the nyloc pressed into the bar's hex pocket (no wrench behind the cards)"),
 ]
 with open(os.path.join(HERE, "fastening_schedule.csv"), "w", newline="") as f:
     wr = csv.writer(f)
@@ -661,6 +677,28 @@ chk("fab_printed_parts_fit_bed", max(print_fp.values(), default=0.0), FAB_PRINT_
     note="largest printed footprint: " + ", ".join(f"{n} {v:.1f}" for n, v in print_fp.items()))
 chk("psu_skid_printable_height", CH.SKID_TOP - DECK_TOP, 1.0, ">=",
     note="printed skid at least 5 layers of 0.2 mm")
+# printed parts: heat, and the P06 card clamps against the holes S06 actually cuts (Rev C.3)
+for pre in sorted({n[:3] for n in printed}):
+    mat = PRINT_MATERIAL[pre]
+    worst = min(PRINT_HDT[mat], PRINT_HDT["PETG"])        # PETG-GF parts may be printed in plain PETG
+    chk(f"print_heat_margin_{pre}", worst - PRINT_SERVICE_C[pre], PRINT_HEAT_MARGIN, ">=", unit="C",
+        note=f"{mat} (or PETG) HDT {worst:.0f} C vs {PRINT_SERVICE_C[pre]:.0f} C service [EST]")
+_s06 = SPECS["S06_rear_panel"]
+_panel_holes = [(_s06.origin[0] + f[1], f[2]) for f in _s06.features if f[0] == "circle" and abs(f[3] - HOLE_D) < 1e-6]
+_clamp_holes = [h for hs in CH.rear_clamp_holes().values() for h in hs]
+chk("card_clamp_holes_on_panel", max(min(math.hypot(cx - px, cz - pz) for px, pz in _panel_holes)
+                                      for cx, cz in _clamp_holes), 0.05, "<=",
+    note="every P06 clamp hole sits on a 3.4 hole that S06 cuts (the S16 LP strip was 1.5 mm off)")
+_fh = [hs[1][1] - hs[0][1] for g, hs in CH.rear_clamp_holes().items() if g.startswith("FH")]
+chk("card_clamp_FH_pair_identical", max(_fh) - min(_fh), 0.01, "<=",
+    note="both FH clamps are printed from one P06_card_clamp_FH file")
+chk("card_clamp_pocket_end_wall", min(CH.card_clamp_end_low(hs) for hs in CH.rear_clamp_holes().values())
+    - (NYLOC3_AF + PRINT_POCKET_CLR) / 2, 0.4, ">=",
+    note="wall between a nut pocket and the bar end (the low FH hole is close to the floor)")
+chk("card_clamp_nut_captive", CARD_CLAMP["depth"] - CARD_CLAMP["web"] - NYLOC3_H, 0.0, ">=",
+    note="the M3 nyloc sits wholly inside its hex pocket")
+chk("card_clamp_thread_past_nyloc", 8.0 - (T + CARD_CLAMP["web"] + NYLOC3_H), 1.0, ">=",
+    note="M3x8 (J19 screw) through panel + bar web: thread showing past the nylon ring")
 
 PROVISIONAL = {
     "top_backplane_to_roof": "DRIVE_CONN_Z", "divider_to_backplane_face": "MATE_GAP", "bp_rear_to_fanwall": "MATE_GAP",
@@ -867,8 +905,8 @@ annotate_numbered(img, "Bay detail - section through lane 1",
 log("writing BOM and reports")
 bom = []
 for r in print_rows:
-    bom.append(dict(item=r["part"], qty=r["qty"], category="print", spec=f"PETG, {r['bbox_mm']}",
-                    note=f"{r['petg_g']} g each"))
+    bom.append(dict(item=r["part"], qty=r["qty"], category="print", spec=f"{r['material']}, {r['bbox_mm']}",
+                    note=f"{r['mass_g']} g each"))
 for r in flat_rows:
     bom.append(dict(item=r["part"], qty=r["qty"], category=f"sheet {r['gauge']}", spec=f"flat {r['flat_w']} x {r['flat_h']}",
                     note=r["note"]))
@@ -912,7 +950,8 @@ fab_ops = [
       f"{ {3: 2.5, 4: 3.3, 5: 4.2}[m]} mm drill, M{m} spiral-point tap")
      for m in tap_sizes] + [
     ("countersink", "rack-ear screw holes (flush heads)", 2 * (len(EAR_BOLT_Z) + len(EAR_LOW_Z)), "90 deg countersink"),
-    ("print", "printed parts (PETG)", sum(r["qty"] for r in print_rows), ", ".join(r["part"] for r in print_rows)),
+    ("print", "printed parts", sum(r["qty"] for r in print_rows),
+     ", ".join(f"{r['part']} x{r['qty']} ({r['material']})" for r in print_rows)),
     ("assemble", f"screws ({FASTENING} version)", n_screws_total, f"{len(hw_types)} distinct hardware items"),
 ]
 with open(os.path.join(OUT["reports"], "fabrication_ops.csv"), "w", newline="") as f:

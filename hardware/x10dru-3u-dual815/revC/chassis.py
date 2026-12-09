@@ -13,7 +13,7 @@ from params import outside_setback
 from geom import box, cyl, cone, angle_x, angle_y, angle_z, union, cut
 from sheetpart import SheetPart
 import sled as SL
-from build123d import Location, Axis
+from build123d import Location, Axis, Polygon, Pos, extrude
 
 PSU_TONGUE_Y = (PSU_BAY_Y0 + 55.0, PSU_BAY_Y0 + 110.0)   # bottom tabs of S13 / S18 (bay set by the board, B3)
 PSU_TONGUE_W = 6.0
@@ -126,7 +126,7 @@ def sheet_parts():
                 rects.append([xf, z0, xf + f["w"], z0 + f["h"]])
         elif f["shape"] == "circle":
             xf = rear_to_front(f["x"]) - T
-            dz_ = 1.5 if fid == "clamp_LP_23" else 0.0      # 2 mm web to the COM window
+            dz_ = CLAMP_LP_LIFT if fid == "clamp_LP_23" else 0.0      # 2 mm web to the COM window
             feats.append(("circle", xf, f["z"] + REAR_DZ + dz_, f["d"]))
         elif f["shape"] == "poly":
             feats.append(("poly", [(rear_to_front(p[0]) - T, p[1] + REAR_DZ) for p in f["points"]]))
@@ -556,6 +556,51 @@ def psu_skid_solid(x=None, print_pose=False):
     return s
 
 
+# ============================================================== P06 printed PCIe card clamps (Rev C.3)
+def rear_clamp_holes():
+    """{'LP' | 'FH_left' | 'FH_right': [(x, z) low, (x, z) high]}: the M3 clamp holes as S06 cuts them
+    (world x, z), including the CLAMP_LP_LIFT of clamp_LP_23. The clamp bars take their holes from here,
+    so a moved panel hole moves the clamp hole with it (the S16 strips had 25 mm against the panel's 23.5)."""
+    groups = {}
+    for f in json.load(open(R1_JSON))["features"]:
+        if f["id"].startswith("clamp_"):
+            g = f["id"][len("clamp_"):].rsplit("_", 1)[0]
+            dz_ = CLAMP_LP_LIFT if f["id"] == "clamp_LP_23" else 0.0
+            groups.setdefault(g, []).append((rear_to_front(f["x"]), f["z"] + REAR_DZ + dz_))
+    return {g: sorted(v, key=lambda p: p[1]) for g, v in groups.items()}
+
+
+def _hex_prism(cx, cy, z0, z1, af):
+    r = af / math.sqrt(3.0)
+    pts = [(cx + r * math.cos(math.radians(60 * k)), cy + r * math.sin(math.radians(60 * k))) for k in range(6)]
+    return Pos(0, 0, z0) * extrude(Polygon(*pts), amount=z1 - z0)
+
+
+def card_clamp_end_low(holes):
+    """Bar length below the low hole: CARD_CLAMP end, cut back to stand clear of the floor top."""
+    return min(CARD_CLAMP["end"], holes[0][1] - DECK_TOP - CARD_CLAMP["floor_clr"])
+
+
+def card_clamp_solid(holes, print_pose=False):
+    """One P06 clamp bar on the inside face of the rear panel, over the card brackets.
+    print_pose: panel face down on the bed, the two nut pockets open upward (no supports)."""
+    c = CARD_CLAMP
+    (x, za), (_, zb) = holes
+    lo = card_clamp_end_low(holes)                 # the low FH hole is 4.4 above the floor underside
+    L = zb - za + lo + c["end"]
+    if print_pose:
+        s = box(0, c["w"], 0, L, 0, c["depth"])
+        for v in (lo, L - c["end"]):
+            s = s - cyl((c["w"] / 2, v, -1.0), (c["w"] / 2, v, c["depth"] + 1.0), HOLE_D)
+            s = s - _hex_prism(c["w"] / 2, v, c["web"], c["depth"] + 1.0, NYLOC3_AF + PRINT_POCKET_CLR)
+        return s
+    y1 = D - T                                     # rear panel inside face
+    s = box(x - c["w"] / 2, x + c["w"] / 2, y1 - c["depth"], y1, za - lo, zb + c["end"])
+    for z in (za, zb):
+        s = s - cyl((x, y1 + 1.0, z), (x, y1 - c["depth"] - 1.0, z), HOLE_D)
+    return s
+
+
 def post_foot_xy():
     y0 = YB_POST + AT + 0.2
     return [(xc + POST_FOOT_DX, y0 + CLIP_L / 2) for xc in bp_post_x()]
@@ -888,6 +933,12 @@ def build(open_lane=(1, 2)):
                       C_PRINT, note="Printed PETG skid, one per PSU side: two pegs drop into the floor holes; "
                                     "the PSU on top holds it down. No screws (was 4 stacked sheet strips + J18).",
                       extra=dict(print_solid=psu_skid_solid(print_pose=True))))
+    clamps = rear_clamp_holes()
+    for name, groups in (("P06_card_clamp_FH", ("FH_left", "FH_right")), ("P06b_card_clamp_LP", ("LP",))):
+        parts.append(Part(name, "print", len(groups), [card_clamp_solid(clamps[g]) for g in groups], C_PRINT,
+                          note="Printed PCIe card clamp bar (was the folded S16 strip): M3x8 button from outside, "
+                               "nyloc pressed into the bar's hex pocket, so no wrench is needed behind the cards.",
+                          extra=dict(print_solid=card_clamp_solid(clamps[groups[0]], print_pose=True))))
     sl, uniq = sled_set(open_lane)
     parts += sl
     parts += purchased()

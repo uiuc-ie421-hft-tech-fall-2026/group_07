@@ -37,6 +37,9 @@ FAULTS = {
     "skid peg too fat for the floor hole": ({"PSU_SKID_PEG": "(3.3, 0.6)"}, "psu_skid_peg_in_hole"),
     "printed part larger than the bed": ({"FAB_PRINT_BED": "150.0"}, "fab_printed_parts_fit_bed"),
     "more tapped holes than allowed": ({"FAB_MAX_TAPPED_HOLES": "50"}, "fab_tapped_holes"),
+    "card clamp too hot for PETG": ({"PRINT_SERVICE_C": '{"P05": 55.0, "P06": 62.0}'}, "print_heat_margin_P06"),
+    "card clamp nut proud of its pocket": ({"CARD_CLAMP": "dict(w=11.0, depth=5.0, web=2.0, end=4.0, floor_clr=0.2)"},
+                                           "card_clamp_nut_captive"),
 }
 
 

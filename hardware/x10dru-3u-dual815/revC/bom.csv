@@ -1,5 +1,7 @@
 item,qty,category,spec,note
 P05_PSU_skid,4,print,"PETG, 12.0 x 179.5 x 3.7",8.5 g each
+P06_card_clamp_FH,2,print,"PETG-GF, 11.0 x 50.4 x 6.0",4.1 g each
+P06b_card_clamp_LP,1,print,"PETG-GF, 11.0 x 31.5 x 6.0",2.4 g each
 S01_floor_pan,1,sheet 1/32 in,flat 462.65 x 700.21,"Flat floor (OEM-style, no hats): side flanges to the skins (J01); locating slots for the dividers, fan wall and PSU divider; standoff holes transfer-drilled (M02)."
 S04_side_skin_L,1,sheet 1/32 in,flat 701.0 x 133.18,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M4 into the tapped top rail.
 S04_side_skin_R,1,sheet 1/32 in,flat 701.0 x 133.18,Mirror of left: the lip folds the other way.
@@ -17,8 +19,6 @@ S13_PSU_divider,1,sheet 1/32 in,flat 187.5 x 47.93,"1/32 wall between the PSU ba
 S18_PSU_guide_R,1,sheet 1/32 in,flat 187.5 x 47.93,"1/32 outer guide of the right PSU bay (0.5 mm from the PSU): bottom tabs in floor slots, top tongues through S14, folded flat. Same pattern as S13, no screws."
 S14_PSU_cage_top,1,sheet 1/32 in,flat 211.6 x 187.5,Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).
 S15_BP_clip,12,sheet 1/32 in,flat 12.0 x 18.63,"Gaps 1-3 (Z-clip): base stands above the tongue behind the upper board; M3 x 4 wafer into the tapped post, driven from the front before the upper board goes in; lip holds the lower board. Fold in a vise."
-S16_card_clamp_FH,2,sheet 1/32 in,flat 51.0 x 18.24,U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise.
-S16_card_clamp_LP,1,sheet 1/32 in,flat 33.0 x 18.24,U-channel clamp strip. Fold in a vise.
 A01_top_rail_L,1,angle 3/4x3/4x1/8,159.2 mm,"Front top rail over the bay only (ears, band, lid front)."
 A01_top_rail_R,1,angle 3/4x3/4x1/8,159.2 mm,"Front top rail over the bay only (ears, band, lid front)."
 A02_lid_stiffener_1,1,angle 3/4x3/4x1/8,432.6 mm,Screwed UNDER the lid (part of the lid assembly) outside the cooler footprints; lifts out with the lid.

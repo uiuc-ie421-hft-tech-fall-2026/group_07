@@ -299,6 +299,21 @@ FAB_MAX_HW_TYPES = 16           # [DES] distinct screw / nut / washer / standoff
                                 #       was 20 before Rev C.2)
 FAB_MAX_SCREWS = 155            # [DES] screws in the screw version (user prefers few; 163 before Rev C.2)
 FAB_PRINT_BED = 250.0           # [DES] largest printed footprint (user's printer: 256 mm)
+# ---- printed parts and materials (Rev C.3, user 2026-12-09: 'potential use for glass filled petg?') ----
+# Glass-filled PETG creeps less and holds size better, but it needs a hardened nozzle and is less tough.
+# Use it where a screw clamps the plastic, so creep would loosen the joint. Frame, posts, rails,
+# stiffeners and dividers stay metal: GF-PETG is about 1/15 as stiff as aluminium and is not a chassis bond.
+PRINT_MATERIAL = {"P05": "PETG", "P06": "PETG-GF"}   # [DES] by part prefix; PETG-GF falls back to PETG
+PRINT_HDT = {"PETG": 68.0, "PETG-GF": 74.0}          # [EST] heat deflection at 0.45 MPa, typical datasheets
+PRINT_SERVICE_C = {"P05": 55.0, "P06": 55.0}         # [EST] hottest surface touched at full load: PSU case,
+                                                     #       PCIe exhaust at the rear panel
+PRINT_HEAT_MARGIN = 10.0        # [DES] HDT minus service temperature, for the fallback material too
+CARD_CLAMP = dict(w=11.0, depth=6.0, web=2.0, end=4.0, floor_clr=0.2)   # [DES] P06 printed PCIe clamp bar
+                                # (was the S16 folded U-channel): width, depth off the panel, web under the nut
+                                # pocket, hole to bar end (less at the bottom, clear of the floor by floor_clr). M3x8 button from outside, nyloc captive in a hex pocket.
+CLAMP_LP_LIFT = 1.5             # [DES] S06 lifts the clamp_LP_23 hole: 2 mm web to the COM window
+NYLOC3_AF, NYLOC3_H = 5.5, 4.0  # [PUB] M3 nyloc (DIN 985) across flats, height
+PRINT_POCKET_CLR = 0.3          # [DES] hex pocket across flats over the nut (press the nut in)
 # ---- tab-and-slot fit (review V03) ---------------------------------------------------------
 TAB_SLOT_W = WJ_MIN_HOLE + 0.1  # slot width across the tab: the jet will not pierce narrower
 TAB_SLOT_END = 0.40             # [DES] clearance per end of a slot, along the tab
@@ -333,4 +348,4 @@ def lane_x(lane: int) -> float:
 # ---- fit-test block (review S02) -----------------------------------------------------------
 # Pin each gauge's block size here once its RUN 1 has been cut: the build then refuses to change
 # it, so RUN 2 stays nested against the real keep-out.  Empty = recompute the smallest block.
-FIT_BLOCK_PIN = {"1/32 in": (570.0, 164.0)}   # pinned 2026-11-17, before RUN 1 was cut
+FIT_BLOCK_PIN = {"1/32 in": (570.0, 164.0), "1/64 in": (450.0, 51.0)}

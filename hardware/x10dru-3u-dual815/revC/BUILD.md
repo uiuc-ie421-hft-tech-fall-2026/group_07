@@ -8,20 +8,20 @@ Read `README.md` first. Every dimension comes from `params.py`. When a measureme
 
 Use `measurements.csv`. The order matters because later parts depend on earlier ones:
 
-1. **Test cut (M13).** On the OMAX, cut **RUN 1 only**: `cut/waterjet/SHEET_3_24x36_RUN1_fit_test.dxf`, a 570 × 164 mm block in the corner of sheet 3 (or `FIT_BLOCK_570x164.dxf` on any offcut ≥ 596 × 190). Then follow `fit-test/FIT_TEST.md`. Measure:
+1. **Test cut (M13).** First complete the board, tray and backplane checks in the [fit-test order](fit-test/FIT_TEST.md#order-of-work-cheapest-and-riskiest-first). Cut both fit-test jobs in the [waterjet run list](cut/waterjet_runs.csv). Sheet 3 is 1/32 in and sheet 4 is 1/64 in. For offcuts, use the gauge-specific block files in [fit-test/cut](fit-test/cut/). Measure:
    - the kerf, and enter it in OMAX Layout and as `WJ_KERF`;
-   - the actual sheet thickness, as `T`;
+   - both sheet thicknesses, as `T` and `T_DIV`;
    - the T07 coupon: an M3 screw in the 3.4 hole, the divider tab in its slot, an M3 low nut in the 6.8 recess.
 
-   Fold T05 on its perforation line (step 2) and check the flange. If it is off by more than 0.3 mm, update `K_FACTOR`. Bend the T01/T02 ledge tabs and measure their top height (32.00 design): if it is off, enter the tab's real inside radius as `LANCE_R`. Fold T08 (the 4 mm lip) with the hand seamer and the spare S15 clip in the vise, to learn the two hardest folds on scrap.
+   Fold T05 and the thin-sheet T06 on their perforation lines (step 2) and check each flange. If either is off by more than 0.3 mm, update `K_FACTOR`. Bend the T01/T02 ledge tabs and measure their top height (32.00 design): if it is off, enter the tab's real inside radius as `LANCE_R`. Fold T08 (the 4 mm lip) with the hand seamer and the spare S15 clip in the vise, to learn the two hardest folds on scrap.
 
-   Rerun `build_all.py` after any change, then cut sheets 1–2 and sheet 3 RUN 2.
+   Record the coupon results and complete the assembled mating test. Rebuild after changing any measurement. Keep production jobs on hold until the relevant fit and interface holds in `measurements.csv` are cleared.
 2. **Backplane (M05, M06, M07).** Measure one 815TQ:
    - PCB height, outline notches, corner hole, rear-side component zones and LED positions;
    - seat a drive in a temporary carrier and measure the drive-rear-to-PCB mating gap (`MATE_GAP`) and the connector height (`DRIVE_CONN_Z`).
 
    Update `BP_*`, `BP_POST_FV` and `ROW_P` if the PCB is taller than about 30 mm.
-3. **Motherboard (M01–M04).** Trace the outline and PSU recess, and transfer all 15 holes to a paper template. Measure underside clearance (it must be < 8 mm standoff), PCB thickness, IHS height and socket centres. Once the holes are known, add them to the floor in `chassis.py` (or transfer-drill 3.4 mm through the template). Move `COOLER_XY` / `BRIDGE_Y` if the sockets differ.
+3. **Motherboard (M01–M04).** Trace the outline and PSU recess, and transfer all 15 holes to a paper template. Measure underside clearance (it must be < 8 mm standoff), PCB thickness, IHS height and socket centres. Once the holes are known, enter their measured coordinates in `params.MB_HOLES` (or transfer-drill 3.4 mm through the template). Update each socket in `params.CPU_UV` and check both cooler envelopes against the lid stiffeners.
 4. **Rear (M08–M12).** Cut `S06_rear_panel.svg` (printed at 100%) from cardboard first. Check the ports, risers and both PSUs (latch, stroke, connector seating, height on the skids) against it before cutting metal.
 
 ## 1. Drive trays (Supermicro OEM)
@@ -32,9 +32,12 @@ Then check a real tray with a drive in it:
 - **Printed lane PT05** (FIT_TEST.md §7): slides in all three rows, latch hook enters its window, drive-rear scale reads near 0.
 - **Waterjet rig T01–T04** (1/64 dividers): slide it on row 0 (on the base plate) and on row 1 (on the lanced tabs). The design clearance is only **0.23 mm per side** (OEM-like), so it must run freely without the dividers bowing. Cycle the handle 20 times.
 
-**Printed chassis parts (Rev C.2):** only the four PSU skids, `print/P05_PSU_skid.stl` (×4). Print in **PETG**, as exported (top face down, pegs up), 0.2 mm layers, 4 walls, 40 % infill, no supports. Check the height with calipers (`checks.json` → `psu_on_skid_gap` note; 3.09 mm today): the PSU must slide over with the stated gap. If B6/M11 move the PSU, change `PSU_SKID_GAP`, regenerate and reprint: the height is a slicer number now, not a count of sheet layers. The load is tiny (about 0.005 MPa under a 1 kg PSU), so PETG is fine at PSU-case temperatures; use ASA if you'd rather have more margin.
+**Printed chassis parts (Rev C.3):** seven, in `print/`. Print them as exported, flat face down, with no supports.
 
-**Printed chassis parts (Rev C.2):** only the four PSU skids, `print/P05_PSU_skid.stl` (×4). Print in **PETG**, as exported (top face down, pegs up), 0.2 mm layers, 4 walls, 40 % infill, no supports. Check the height with calipers (`checks.json` → `psu_on_skid_gap` note; 3.09 mm today): the PSU must slide over with the stated gap. If B6/M11 move the PSU, change `PSU_SKID_GAP`, regenerate and reprint: the height is a slicer number now, not a count of sheet layers. The load is tiny (about 0.005 MPa under a 1 kg PSU), so PETG is fine at PSU-case temperatures; use ASA if you'd rather have more margin.
+- **PSU skids** `P05_PSU_skid.stl` (×4), **PETG**: top face down, pegs up, 0.2 mm layers, 4 walls, 40 % infill. Check the height with calipers (`checks.json` → `psu_on_skid_gap` note; 3.09 mm today): the PSU must slide over with the stated gap. If B6/M11 move the PSU, change `PSU_SKID_GAP`, regenerate and reprint. The load is tiny (about 0.005 MPa under a 1 kg PSU), so plain PETG is enough; PETG-GF also works.
+- **PCIe card clamps** `P06_card_clamp_FH.stl` (×2) and `P06b_card_clamp_LP.stl` (×1), **PETG-GF** (glass-filled) preferred, plain PETG accepted: panel face down, nut pockets up, 0.2 mm layers, 100 % infill (they are 6 mm thick). Press an M3 nyloc into each hex pocket. The bar goes on the inside of the rear panel over the card brackets, and the M3 × 8 button screws go in from outside (J19). They replace the folded S16 strips. The holes now come from the panel holes, which fixes the LP strip: its holes were 25 mm apart against the panel's 23.5.
+
+**Glass-filled PETG, where and why:** PETG-GF creeps less and holds its size better than PETG, so use it where a screw clamps the plastic (the card clamps: plain PETG slowly relaxes under the screw and the cards loosen). It needs a **hardened-steel nozzle** (0.4 mm minimum, 0.6 mm is easier) because the glass wears a brass nozzle quickly; dry it first and use the filament maker's temperatures. It is also more brittle than PETG. It is **not** a substitute for the metal: GF-PETG is roughly 1/15 as stiff as aluminium, creeps under constant load at 50–60 °C, and cannot carry the chassis bond. The rails, posts, stiffeners, clip angles, dividers and backplane clips stay metal. The backplane clips also have to fit a 2.8 mm gap between the boards, too tight for a printed tongue. `build_all.py` checks every printed part's heat margin against plain PETG (`print_heat_margin_*`, `PRINT_*` in `params.py`), so a part specified in GF still works if you print it in PETG.
 
 **Tools worth printing (PLA+, they never go in the chassis):** a lance-tab bending jig that slips over a divider row and levers each tab to 90°, and a fold block (a 30 mm wide bar) to push long perforated folds over evenly.
 
@@ -45,7 +48,7 @@ Every panel bend has a row of 6 × 1.5 mm slots with 4 mm bridges on its bend ce
 1. **Long folds (floor, lid, band, fan wall, roof, rear panel, PSU cage):** clamp the blank between two lengths of angle, with the angle edge on the **base-side edge of the slot row** (the column `clamp_edge_from_flange_edge_mm` gives the same line measured from the flange edge). Clamp every ~100 mm. Fold the flange over with the printed fold block or a hardwood board, working along the length in 2–3 passes. Overbend about 2° for spring-back.
 2. **4 mm lips (skins, lid front):** too short to clamp and fold by hand; use the hand seamer along the slot row, working in from one end.
 3. **Lanced tabs (dividers, rows 1 and 2 only):** the red LANCE layer is an open U-cut. Bend each tab 90° with the printed jig, toward +n (TAB_+N) or −n (TAB_-N), hinging where the cut legs end. The cut is drawn so the tab's **top face** lands on the row height for an inside radius of about t; keep the bend tight and consistent. Check every row with a straightedge, because the tray rails ride on them.
-4. **Small parts (S15 clips, S16 clamps):** fold in a vise with smooth jaws.
+4. **Small parts (S15 clips):** fold in a vise with smooth jaws. (The card clamps are printed since Rev C.3.)
 5. **Locating tabs** (fan wall, PSU divider bottom) stay **straight**. The divider top and bottom tabs and the PSU divider top tongues are folded, and only at assembly.
 6. **Divider front edges** are single 1/64 sheet with no hem: a hem would use up the 0.23 mm tray clearance. Deburr them and round them with a fine file. Handle the 1/64 dividers flat until they are slotted in; they kink easily.
 
@@ -53,9 +56,9 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
 
 ## 3. Waterjet (OMAX 2652)
 
-- **Files:** `cut/waterjet/SHEET_1_24x36.dxf`, `SHEET_2_24x36.dxf` and sheet 3 in two runs (3 × 24×36 in, 1/32 steel). The 12.7 mm edge margin is drawn; the parts are about 16 mm apart.
-  - **Sheet 3 RUN 1** (`SHEET_3_24x36_RUN1_fit_test.dxf`): only the fit-test block, 570 × 164 mm in the lower-left corner inside the margin. Cut it first (§0).
-  - **Sheet 3 RUN 2** (`SHEET_3_24x36_RUN2.dxf`): the rest of sheet 3, cut after the fit test from the **same sheet corner** as RUN 1. The block is drawn on `LABEL_NO_CUT`, and the nearest RUN 2 part is ≥ 19 mm from it, so re-fixturing the sheet only needs to be good to a few mm. The block position and size are fixed in the build (`FIT_BLOCK_PIN`), so regenerating after the fit test keeps it clear; the build stops if a change would need a bigger block. `cut/waterjet/<part>.dxf` are the single parts, for re-cuts. `cut/*.dxf/.svg` are reference drawings with bend lines; **do not cut those**, the jet would cut the bend lines.
+- The [generated waterjet run list](cut/waterjet_runs.csv) gives the stock gauge and DXF for each job. It lists both fit runs first. Use the files from [cut/waterjet](cut/waterjet/).
+  - Mark the lower-left datum and squaring edges on sheets 3 and 4. Their RUN 1 files cut only the fit coupons. The reserved blocks are 570 × 164 mm on sheet 3 and 450 × 51 mm on sheet 4.
+  - After fit approval, run the production files for sheets 1 and 2 and the RUN 2 files for sheets 3 and 4. Re-register each partially cut sheet on its own original datum. Both RUN 2 files mark their reserved block on `LABEL_NO_CUT`. Use individual part DXFs under `cut/waterjet/` for recuts. The annotated drawings directly under `cut/` include bend lines and are reference drawings only.
 - **Layers:**
   - `CUT_OUTSIDE`: outline, kerf compensation to the outside.
   - `CUT_INSIDE`: holes, slots, perforations, kerf compensation to the inside.
@@ -84,6 +87,7 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
 | Sheet to angle (skins to rails and posts, lid) | **M3 × 6 into a tapped hole** (2.5 mm drill, M3 tap) | |
 | Standoffs (J17) | **M3 × 8 F-F**, M3 × 4 wafer (≤ 1.0 mm head) from below | Holes cut from `params.MB_HOLES` (M02); until then a paper template |
 | PSU skids (P05, Rev C.2) | **None.** Four printed PETG skids, each with two pegs that drop into the floor holes; the PSU on top holds them down | Replaces the 16 stacked sheet strips, 8 screws and 8 low nuts of J18 |
+| PCIe card clamps (J19, Rev C.3) | **M3 × 8 button from outside**, M3 nyloc pressed into the printed bar's hex pocket | No wrench is needed behind the cards; replaces the folded S16 strips |
 | Backplane clips (J16) | **M3 × 4 wafer into the tapped post**, from the front | Each row's screws are driven before the board above drops in (§5 step 3); the bottom board stands on the floor (on Kapton) because with the OEM trays there is no room under it for a seat; lipless S15b seats come back only if M19 shows the drive sits higher (`params.BP0_ON_FLOOR`) |
 | Clip angles (J13) | Bridge-end clips: M3 × 8 button + nyloc to the skin (kept below the lid's side flange), M4 × 10 + nyloc to the A04 web, M4 × 6 into the tapped A03; post feet: M4 to the post, M3 × 4 wafer from below + nut | |
 | Fan wall to posts (J14) | M4 × 10 + nyloc | |
@@ -132,7 +136,8 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
 10. **Motherboard:**
     1. screw the M3 × 8 standoffs down from below (J17);
     2. lower the board 6 mm forward of its seat, slide it back into the I/O cut-outs, and screw it down. It passes the skin lips with only 1.2–1.6 mm a side: spring the skins apart with a temporary spreader (a 445 mm stick) while lowering it;
-    3. fit the risers, cards and DIMMs.
+    3. fit the risers, cards and DIMMs;
+    4. drop the printed card clamps (P06) in behind the board edge, over the card brackets, and screw them from outside (J19).
 11. **Rear top rail A03** with its clips; screw the rear panel's top edge to it (J20, 3 × M3, tapped).
 12. Coolers, then the **PSUs** slid in from the rear over the skids until their card edges seat in the board's PSU connectors (the connector is the stop: push gently, the board is on standoffs). A seated PSU stands about 15 mm out of the rear panel (`PSU_REAR_PROUD`, M11). Then wiring (§6).
 13. **Lid assembly:** screw the three A02 stiffeners under the lid (J12), lower the lid, and screw it down (rails, A04, A03, fan-wall speed nuts). Use the wafer-head screws for both: button heads would put the chassis over 3U.
