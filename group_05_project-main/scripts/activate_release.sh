@@ -38,6 +38,7 @@ declare -A WATCH=(
     [kvm-boot-http]="scripts/boot_asset_server.py"
 )
 UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net)
+UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
 
 die() { echo "activate_release: $*" >&2; exit 1; }
 current() { readlink -f "$LINK" 2>/dev/null || true; }
@@ -48,15 +49,15 @@ switch_to() {
     mv -Tf "$tmp" "$LINK"
 }
 
-# Restart running services whose files differ between two trees (all of them if either is unknown).
-# kvm-usb's restart rebuilds the USB gadget, but kvm-web keeps writing keyboard and mouse reports to
-# the HID devices it opened when it started, so a running kvm-web restarts after kvm-usb as well.
+# Restart running services whose files or unit differ between two trees (all of them if either is
+# unknown). kvm-usb's restart rebuilds the USB gadget, but kvm-web keeps writing keyboard and mouse
+# reports to the HID devices it opened when it started, so a running kvm-web restarts after kvm-usb.
 restart_changed() {
     local old=$1 new=$2 svc path changed restarted=()
     for svc in "${SERVICES[@]}"; do
         "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null || continue
         changed=0
-        if [[ -z "$old" || ! -d "$old" ]]; then
+        if [[ -z "$old" || ! -d "$old" || " ${UNITS_CHANGED[*]} " == *" $svc "* ]]; then
             changed=1
         elif [[ $svc == kvm-web && " ${restarted[*]} " == *" kvm-usb "* ]]; then
             changed=1
@@ -77,16 +78,17 @@ restart_changed() {
 }
 
 install_units() {
-    local dir=$1 unit changed=0
+    local dir=$1 unit
+    UNITS_CHANGED=()
     for unit in "${UNITS[@]}"; do
         [[ -f "$dir/system/$unit.service" ]] || continue
         if ! cmp -s "$dir/system/$unit.service" "$UNIT_DIR/$unit.service"; then
             install -m 644 "$dir/system/$unit.service" "$UNIT_DIR/$unit.service"
             echo "Updated $unit.service"
-            changed=1
+            UNITS_CHANGED+=("$unit")
         fi
     done
-    if [[ $changed == 1 ]]; then
+    if (( ${#UNITS_CHANGED[@]} )); then
         "$SYSTEMCTL" daemon-reload
     fi
 }

@@ -168,6 +168,31 @@ class ActivateReleaseTest(unittest.TestCase):
             self.run_script(self.stream_tree(name + "-back"), name + "-back")
             self.assertEqual(self.restarted(), ["kvm-stream"], rel)
 
+    def test_unit_change_restarts_a_running_service_after_daemon_reload(self):
+        self.env["ACTIVE"] += " kvm-stream"
+        self.run_script(self.stream_tree("a"), "aaa")
+        self.run_script(self.stream_tree("b", **{"system/kvm-stream.service": "[Service]\nNice=-5\n"}), "bbb")
+        calls = self.log.read_text().splitlines()
+        self.assertEqual(self.restarted(), ["kvm-stream"])
+        self.assertLess(calls.index("daemon-reload"), calls.index("restart kvm-stream"))
+        # Rolling back puts the old unit back, and that restarts the service again.
+        self.run_script("--rollback")
+        self.assertEqual(self.restarted(), ["kvm-stream"])
+        self.assertEqual((self.tmp / "units" / "kvm-stream.service").read_text(), "[Service]\n")
+
+    def test_usb_unit_change_restarts_web_after_usb(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        src = self.make_tree(self.tmp / "in-b")
+        (src / "system" / "kvm-usb.service").write_text("[Service]\nType=oneshot\n")
+        self.run_script(str(src), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-usb", "kvm-web"])
+
+    def test_unit_change_leaves_a_stopped_service_stopped(self):
+        self.run_script(self.stream_tree("a"), "aaa")
+        self.run_script(self.stream_tree("b", **{"system/kvm-stream.service": "[Service]\nNice=-5\n"}), "bbb")
+        self.assertIn("daemon-reload", self.log.read_text())
+        self.assertEqual(self.restarted(), [])
+
     def test_rollback_returns_to_previous(self):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
         self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
