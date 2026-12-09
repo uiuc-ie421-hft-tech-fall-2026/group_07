@@ -33,6 +33,9 @@
         wsProtocols: ["binary"]
       });
       viewer = current;
+      // rfb.js asks ATEN for no cursor encoding and skips ATEN's own cursor message, so
+      // its cursor stays empty and the pointer would vanish over the screen: show a dot.
+      current.showDotCursor = true;
       current.scaleViewport = true;
       current.resizeSession = false;
       current.addEventListener("connect", () => {

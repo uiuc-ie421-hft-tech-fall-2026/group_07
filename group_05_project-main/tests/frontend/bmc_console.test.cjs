@@ -80,6 +80,13 @@ for (const [code, meaning] of [[4009, "taken over by another viewer"], [4010, "t
   });
 }
 
+test("every viewer shows noVNC's dot cursor, since rfb.js draws no cursor for ATEN", () => {
+  const page = loadPage();
+  page.viewers[0].fire("disconnect", { code: 1006, clean: false });
+  page.runTimer();
+  assert.deepEqual(page.viewers.map((viewer) => viewer.showDotCursor), [true, true]);
+});
+
 test("a tab shown again asks without taking over, and stays stopped when turned away", () => {
   const page = loadPage();
   page.viewers[0].fire("disconnect", { code: 4009, clean: true });
