@@ -31,7 +31,7 @@ READY_SETTLE=${READY_SETTLE:-2}
 # one restarted: everything it reads when it starts. A running service keeps the old release as its
 # working directory, so web/ changes need kvm-web restarted too, and start_stream.sh loads MediaMTX,
 # its config and the EDID once. kvm-usb restarts before kvm-web (see restart_services).
-SERVICES=(kvm-usb kvm-web kvm-stream kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http)
+SERVICES=(kvm-usb kvm-web kvm-stream kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http kvm-monitor)
 declare -A WATCH=(
     [kvm-web]="build/kvm-web web config/hid_mappings.csv"
     [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh bin/mediamtx config/mediamtx.yml config/edid.txt"
@@ -42,11 +42,12 @@ declare -A WATCH=(
     [kvm-bmc-video]="services/kvm-bmc-video services/kvm-mcp"
     [kvm-netboot]="scripts/netboot_setup.sh"
     [kvm-boot-http]="scripts/boot_asset_server.py"
+    [kvm-monitor]="services/kvm-monitor"
 )
-UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net)
+UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net kvm-monitor)
 # Services that exit 0 at once, which is not a failed start, when their config in /etc leaves them
-# nothing to run: kvm-hub-net in single-port mode (hub_network.py apply).
-MAY_EXIT=(kvm-hub-net)
+# nothing to run: kvm-hub-net in single-port mode (hub_network.py apply), kvm-monitor with ENABLED=0.
+MAY_EXIT=(kvm-hub-net kvm-monitor)
 UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
 WAS_ACTIVE=()      # filled by note_active before the switch
 WEB_ANSWERED=0     # set by note_active: kvm-web answered on loopback before the switch

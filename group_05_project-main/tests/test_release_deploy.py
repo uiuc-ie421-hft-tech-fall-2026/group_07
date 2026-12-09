@@ -208,6 +208,28 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(src), "ccc")
         self.assertEqual(self.restarted(), ["kvm-usb"])
 
+    def test_monitor_unit_installed_and_code_change_restarts_it(self):
+        self.env["ACTIVE"] += " kvm-monitor"
+
+        def tree(name, monitor):
+            path = self.make_tree(self.tmp / f"in-{name}")
+            for rel, text in {"services/kvm-monitor/monitor.py": monitor,
+                              "system/kvm-monitor.service": "[Service]\n"}.items():
+                (path / rel).parent.mkdir(parents=True, exist_ok=True)
+                (path / rel).write_text(text)
+            return str(path)
+
+        self.run_script(tree("a", "v1"), "aaa")
+        self.assertTrue((self.tmp / "units" / "kvm-monitor.service").exists())
+        self.run_script(tree("b", "v1"), "bbb")
+        self.assertNotIn("kvm-monitor", self.restarted())
+        self.run_script(tree("c", "v2"), "ccc")
+        self.assertEqual(self.restarted(), ["kvm-monitor"])
+        # With ENABLED=0 in /etc/kvm/monitor.conf it has nothing to do, and exits 0 at once.
+        self.env["CLEAN_EXIT"] = "kvm-monitor ddd"
+        self.run_script(tree("d", "v3"), "ddd")
+        self.assertEqual(self.running(), self.tmp / "releases" / "ddd")
+
     def test_stream_restarts_when_mediamtx_its_config_or_the_edid_changes(self):
         self.env["ACTIVE"] += " kvm-stream"
         self.run_script(self.stream_tree("a"), "a")
