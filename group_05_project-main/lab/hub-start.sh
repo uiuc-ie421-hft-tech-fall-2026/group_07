@@ -14,7 +14,9 @@ BMC_PASSWORD="${BMC_PASSWORD:-lab-bmc-password}"
 mkdir -p "$LAB"/{build,bin,etc,state/agent,state/sessions,state/audit,run/config,run/uploads,run/netboot/images}
 
 echo "lab: building kvm-web..."
-make -s -C "$SRC" -j"$(nproc)" BUILD_DIR="$LAB/build" all
+# From scratch every time, as install.sh does: `restart hub` keeps /lab/build, and the
+# Makefile does not list every header an object depends on.
+make -s -B -C "$SRC" -j"$(nproc)" BUILD_DIR="$LAB/build" all
 
 # Sign-in: the same Argon2id format scripts/gen_password.sh writes.
 hash_password() {
