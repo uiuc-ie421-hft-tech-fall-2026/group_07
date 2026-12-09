@@ -177,7 +177,8 @@ def make_handler(bmc, user, password):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt, *args):  # one line per write is enough for a lab
-            if self.command != "GET":
+            # command is None or "" (and path unset) when the request line could not be read.
+            if self.command and self.command != "GET":
                 print(f"{bmc.name}: {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}", flush=True)
 
         def _reply(self, status, body=None, content_type="application/json"):
