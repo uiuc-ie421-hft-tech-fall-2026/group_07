@@ -2,18 +2,18 @@
 
 Read `README.md` first. Every dimension comes from `params.py`. When a measurement changes a value, edit `params.py` and run `python build_all.py`. Do not hand-edit DXFs.
 
-**Rev C.1 (2026-11-14, user decisions):** no brake, so every panel bend is a **perforated fold line** cut by the waterjet. The floor is **flat** (no hats). Dividers, fan wall and PSU divider **locate in waterjet slots with no screws**. 150 screws in total (Rev C needed about 490).
+**Rev C.1 (2026-11-14, user decisions):** no brake, so every panel bend is a **perforated fold line** cut by the waterjet. The floor is **flat** (no hats). Dividers, fan wall and PSU divider **locate in waterjet slots with no screws**. 161 screws in total (Rev C needed about 490). Changes from the 2026-11-17 review are listed in `REVIEW_2026-11-17.md`.
 
 ## 0. Measure first (the HOLD items)
 
 Use `measurements.csv`. The order matters because later parts depend on earlier ones:
 
-1. **Test cut (M13).** On the OMAX, cut **RUN 1 only**: `cut/waterjet/SHEET_3_24x36_RUN1_fit_test.dxf`, a 560 × 164 mm block in the corner of sheet 3 (or `FIT_BLOCK_560x164.dxf` on any offcut ≥ 586 × 190). Then follow `fit-test/FIT_TEST.md`. Measure:
+1. **Test cut (M13).** On the OMAX, cut **RUN 1 only**: `cut/waterjet/SHEET_3_24x36_RUN1_fit_test.dxf`, a 570 × 164 mm block in the corner of sheet 3 (or `FIT_BLOCK_570x164.dxf` on any offcut ≥ 596 × 190). Then follow `fit-test/FIT_TEST.md`. Measure:
    - the kerf, and enter it in OMAX Layout and as `WJ_KERF`;
    - the actual sheet thickness, as `T`;
    - the T07 coupon: an M3 screw in the 3.4 hole, the divider tab in its slot, an M3 low nut in the 6.8 recess.
 
-   Fold T05 on its perforation line (step 2) and check the flange. If it is off by more than 0.3 mm, update `K_FACTOR`. Fold T08 (the 4 mm lip) with the hand seamer and the spare S15 clip in the vise, to learn the two hardest folds on scrap.
+   Fold T05 on its perforation line (step 2) and check the flange. If it is off by more than 0.3 mm, update `K_FACTOR`. Bend the T01/T02 ledge tabs and measure their top height (32.00 design): if it is off, enter the tab's real inside radius as `LANCE_R`. Fold T08 (the 4 mm lip) with the hand seamer and the spare S15 clip in the vise, to learn the two hardest folds on scrap.
 
    Rerun `build_all.py` after any change, then cut sheets 1–2 and sheet 3 RUN 2.
 2. **Backplane (M05, M06, M07).** Measure one 815TQ:
@@ -24,22 +24,13 @@ Use `measurements.csv`. The order matters because later parts depend on earlier 
 3. **Motherboard (M01–M04).** Trace the outline and PSU recess, and transfer all 15 holes to a paper template. Measure underside clearance (it must be < 8 mm standoff), PCB thickness, IHS height and socket centres. Once the holes are known, add them to the floor in `chassis.py` (or transfer-drill 3.4 mm through the template). Move `COOLER_XY` / `BRIDGE_Y` if the sockets differ.
 4. **Rear (M08–M12).** Cut `S06_rear_panel.svg` (printed at 100%) from cardboard first. Check the ports, risers and both PSUs (latch, stroke, connector seating, height on the skids) against it before cutting metal.
 
-## 1. Printing (PETG)
+## 1. Drive trays (Supermicro OEM)
 
-| Part | Qty | Orientation | Settings |
-|---|---|---|---|
-| P01 sled body | 12 | Upright, ribs on the bed | 0.2 mm layers, 5 walls, 40% gyroid, brim. No supports needed |
-| P02 handle | 12 | Face down | 4 walls; the pivot bore prints horizontal, so ream it to 3.3 |
-| P03 latch | 12 | Flat, red PETG | 100% infill (it is a flexure) |
-| P04 fibre spine | 12 | Flat, grooves up | PETG or PLA+ |
+The bay takes the **user's Supermicro 3.5" hot-swap trays** (black, red push-button release, MCP-220-00075-0B family). Nothing is printed for the drives, and the trays' own light pipes carry the 815TQ activity/fault LEDs to the front. The bay is modelled on tray dimensions taken from a replica, so **measure one real tray first** (M14, M19, M20 in `measurements.csv`). Enter the values in `params.TRAY_*` / `HOOK_WIN` and regenerate. The tray length and drive position also set where the backplanes sit and the chassis depth `D`.
 
-Print **one** set first. Fit a drive (4 × #6-32 × 3/16" flat head, flush). Then, in the fit-test rig (T01–T04):
-- Slide the sled on row 0, on the base plate, and on row 1, on the lanced tabs. Check that the 0.30 mm side clearance runs freely.
-- Cycle the handle 50 times, and repeat after an hour at about 50 °C (warm air or a drive in use).
-
-Only then print the other eleven.
-
-Light pipes: cut 1 mm PMMA end-glow fibre about 185 mm per path, two per sled. Polish the ends on 1000-grit paper. Thread each fibre from the bezel window back along the spine groove and down the pickup channel until it sits flush with the block's rear face. Fix it with a dab of CA at the spine.
+Then check a real tray with a drive in it:
+- **Printed lane PT05** (FIT_TEST.md §7): slides in all three rows, latch hook enters its window, drive-rear scale reads near 0.
+- **Waterjet rig T01–T04** (1/64 dividers): slide it on row 0 (on the base plate) and on row 1 (on the lanced tabs). The design clearance is only **0.23 mm per side** (OEM-like), so it must run freely without the dividers bowing. Cycle the handle 20 times.
 
 **Tools worth printing (PLA+, they never go in the chassis):** a lance-tab bending jig that slips over a divider row and levers each tab to 90°, and a fold block (a 30 mm wide bar) to push long perforated folds over evenly.
 
@@ -49,18 +40,18 @@ Every panel bend has a row of 6 × 1.5 mm slots with 4 mm bridges on its bend ce
 
 1. **Long folds (floor, lid, band, fan wall, roof, rear panel, PSU cage):** clamp the blank between two lengths of angle, with the angle edge on the **base-side edge of the slot row** (the column `clamp_edge_from_flange_edge_mm` gives the same line measured from the flange edge). Clamp every ~100 mm. Fold the flange over with the printed fold block or a hardwood board, working along the length in 2–3 passes. Overbend about 2° for spring-back.
 2. **4 mm lips (skins, lid front):** too short to clamp and fold by hand; use the hand seamer along the slot row, working in from one end.
-3. **Lanced tabs (dividers, rows 1 and 2 only):** the red LANCE layer is an open U-cut. Bend each tab 90° with the printed jig, toward +n (TAB_+N) or −n (TAB_-N). Check every row with a straightedge, because the sleds ride on them.
+3. **Lanced tabs (dividers, rows 1 and 2 only):** the red LANCE layer is an open U-cut. Bend each tab 90° with the printed jig, toward +n (TAB_+N) or −n (TAB_-N), hinging where the cut legs end. The cut is drawn so the tab's **top face** lands on the row height for an inside radius of about t; keep the bend tight and consistent. Check every row with a straightedge, because the tray rails ride on them.
 4. **Small parts (S15 clips, S16 clamps):** fold in a vise with smooth jaws.
-5. **Locating tabs** (dividers, fan wall, PSU divider) stay **straight**; only the divider top tabs and the PSU divider top tongues are folded, and only at assembly.
-6. **Divider front edges** are single sheet with no hem: a hem would use up the 0.30 mm sled clearance. Deburr them and round them with a fine file. The cam window sits 2 mm behind the edge, so do not file into that ligament.
+5. **Locating tabs** (fan wall, PSU divider bottom) stay **straight**. The divider top and bottom tabs and the PSU divider top tongues are folded, and only at assembly.
+6. **Divider front edges** are single 1/64 sheet with no hem: a hem would use up the 0.23 mm tray clearance. Deburr them and round them with a fine file. Handle the 1/64 dividers flat until they are slotted in; they kink easily.
 
 Order: lanced tabs → short folds → long folds. Corner reliefs (round) and bend reliefs (1.5 mm notches) are already cut.
 
 ## 3. Waterjet (OMAX 2652)
 
-- **Files:** `cut/waterjet/SHEET_1_24x36.dxf`, `SHEET_2_24x36.dxf` and sheet 3 in two runs (3 × 24×36 in, 1/32 steel). The 12.7 mm edge margin is drawn; the parts are about 19 mm apart.
-  - **Sheet 3 RUN 1** (`SHEET_3_24x36_RUN1_fit_test.dxf`): only the fit-test block, 560 × 164 mm in the lower-left corner inside the margin. Cut it first (§0).
-  - **Sheet 3 RUN 2** (`SHEET_3_24x36_RUN2.dxf`): the rest of sheet 3, cut after the fit test from the **same sheet corner** as RUN 1. The block is drawn on `LABEL_NO_CUT`, and the nearest RUN 2 part is ≥ 19 mm from it, so re-fixturing the sheet only needs to be good to a few mm. The block position is fixed in the build, so regenerating after the fit test keeps it clear. `cut/waterjet/<part>.dxf` are the single parts, for re-cuts. `cut/*.dxf/.svg` are reference drawings with bend lines; **do not cut those**, the jet would cut the bend lines.
+- **Files:** `cut/waterjet/SHEET_1_24x36.dxf`, `SHEET_2_24x36.dxf` and sheet 3 in two runs (3 × 24×36 in, 1/32 steel). The 12.7 mm edge margin is drawn; the parts are about 16 mm apart.
+  - **Sheet 3 RUN 1** (`SHEET_3_24x36_RUN1_fit_test.dxf`): only the fit-test block, 570 × 164 mm in the lower-left corner inside the margin. Cut it first (§0).
+  - **Sheet 3 RUN 2** (`SHEET_3_24x36_RUN2.dxf`): the rest of sheet 3, cut after the fit test from the **same sheet corner** as RUN 1. The block is drawn on `LABEL_NO_CUT`, and the nearest RUN 2 part is ≥ 19 mm from it, so re-fixturing the sheet only needs to be good to a few mm. The block position and size are fixed in the build (`FIT_BLOCK_PIN`), so regenerating after the fit test keeps it clear; the build stops if a change would need a bigger block. `cut/waterjet/<part>.dxf` are the single parts, for re-cuts. `cut/*.dxf/.svg` are reference drawings with bend lines; **do not cut those**, the jet would cut the bend lines.
 - **Layers:**
   - `CUT_OUTSIDE`: outline, kerf compensation to the outside.
   - `CUT_INSIDE`: holes, slots, perforations, kerf compensation to the inside.
@@ -73,8 +64,8 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
   - ≥ 2 mm of metal between any two cuts;
   - holes ≥ 2 mm from a bend tangent;
   - every bend relieved;
-  - every tab has a slot with 0.40 mm per side.
-- **Mating holes are all cut**, so no drilling of sheet at assembly. Holes on folded flanges are 3.4 × 4.2 slots across the fold (bend tolerance ±0.4); the part they land on has the round hole that sets the position. Exception: the motherboard standoff holes (M02).
+  - every tab has a 1.6 mm slot that holds one face of the tab to 0.1 mm (alternating along each row) and 0.4 mm at each end.
+- **Mating holes are all cut**, so no drilling of sheet at assembly. Holes on folded flanges are 3.4 × 4.2 slots across the fold (bend tolerance ±0.4); the part they land on has the round hole that sets the position. Exception: the motherboard standoff holes (M02), until their positions are entered in `params.MB_HOLES`. After that the floor holes are cut too.
 - **Angle:** `cut/angle_cut_list.csv` / `angle_stock_layout.csv` (2 × 8 ft bars). Drill and tap the angle **through the waterjet holes** in the skins and lid: clamp, spot through with a 3.4 transfer punch, drill 2.5, tap M3.
 
 ## 4. Fastening: screw version (default)
@@ -83,17 +74,18 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
 
 | Joint type | Hardware | Notes |
 |---|---|---|
-| **Tab-and-slot (T01–T03): dividers, fan wall, PSU divider** | none | Bottom tabs sit flush in floor slots. Divider top tabs pass through the roof and are folded flat with pliers; the PSU divider's top tongues fold over the PSU cage. The waterjet sets the lane width, so no spacer is needed |
-| Floor flanges, rear panel, PSU cage to the skins (J01, J09, J10) | **M3 × 6 button + 7 mm washer + plain M3 nut + blue threadlocker** | Head outside, nut and washer inside over the flange slot |
-| Band to roof (J07) | M3 × 6 wafer under the roof + washer + nut | Top flange ends: M3 × 6 into the tapped rail |
+| **Tab-and-slot (T01–T03): dividers, fan wall, PSU divider** | none | Divider bottom tabs pass through the floor and fold flat under it; divider top tabs pass through the roof and fold flat (pliers). Fan-wall and PSU-divider bottom tabs sit flush in floor slots; the PSU divider's top tongues fold over the PSU cage. The waterjet sets the lane width, so no spacer is needed |
+| Floor flanges, rear panel, PSU cage to the skins (J01, J09, J10) | **M3 × 6 button + 7 mm washer + plain M3 nut + blue threadlocker**; **M3 × 5 for the floor (J01)**, because a 6 mm tip reaches the outer dividers | Head outside, nut and washer inside over the flange slot |
+| Band to roof (J07) | M3 × 6 wafer under the roof + washer + nut, one beside each divider | The bay hangs from these. Top flange ends: M3 × 6 into the tapped rail |
 | Sheet to angle (skins to rails and posts, lid) | **M3 × 6 into a tapped hole** (2.5 mm drill, M3 tap) | |
-| Standoffs (J17) | **M3 × 8 F-F**, M3 × 4 wafer (≤ 1.0 mm head) from below | Holes from the M02 template |
+| Standoffs (J17) | **M3 × 8 F-F**, M3 × 4 wafer (≤ 1.0 mm head) from below | Holes cut from `params.MB_HOLES` (M02); until then a paper template |
 | PSU skids (J18) | M3 × 3 wafer from below + DIN 439 M3 low nut recessed in the upper layers | 4 stacked strips per skid, 4 skids; nothing stands proud under the PSU |
-| Backplane clips (J16) | **M3 × 4 wafer into the tapped post**, from the front | Each row's screws are driven before the board above drops in (§5 step 3); the bottom row uses lipless S15b seats, because a lip there would hit the SATA housings |
+| Backplane clips (J16) | **M3 × 4 wafer into the tapped post**, from the front | Each row's screws are driven before the board above drops in (§5 step 3); the bottom board stands on the floor (on Kapton) because with the OEM trays there is no room under it for a seat; lipless S15b seats come back only if M19 shows the drive sits higher (`params.BP0_ON_FLOOR`) |
 | Clip angles (J13) | Bridge-end clips: M3 × 8 button + nyloc to the skin (kept below the lid's side flange), M4 × 10 + nyloc to the A04 web, M4 × 6 into the tapped A03; post feet: M4 to the post, M3 × 4 wafer from below + nut | |
 | Fan wall to posts (J14) | M4 × 10 + nyloc | |
-| Lid | M3 × 6 into tapped rails, A04, A03 and its own stiffeners; speed nuts on the fan-wall top flange | Removable |
-| Rack ears | M5 × 10 into the tapped front rail | |
+| Lid (J11, J12) | **M3 × 6 wafer (head ≤ 1.0 mm)** into tapped rails, A04, A03 and its own stiffeners; speed nuts on the fan-wall top flange | Removable. Wafer heads keep the chassis inside 3U |
+| Rack ears (J15, J15b) | 2 × M5 × 10 flat head into the tapped front rail; 3 × M4 × **8** flat head through the skin + washer + DIN 439 low nut inside (a 10 mm screw reaches the tray path) | Countersink the ear leg (90°) so every head is flush: anything proud of the leg goes past the 450 mm rack opening. The M4 nuts are only reachable before the bay goes in |
+| Rear panel top (J20) | 3 × M3 × 6 button into the tapped A03 web | After A03 |
 
 Rules for 0.8 mm sheet: washer under every nut that sits on a slot; tighten snug (about 0.5 N·m for M3). The **rivet alternative** (same holes, 1/8 in dome blind rivets + backup washers) only covers J01/J07/J09/J10; set `FASTENING = "rivet"` for that shopping list.
 
@@ -105,6 +97,7 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
    - fold the floor's two side flanges and the skins' 4 mm lips;
    - screw the floor to the skins (J01: 8 a side);
    - screw the skin posts A06/A07 on (J04, tapped);
+   - countersink both rack ears and fit them with the three lower M4 bolts each (J15b), nuts and washers inside the skin; the upper M5 screws go in later, with the rails;
    - square the box so the diagonals agree within 1 mm.
 2. **Backplane frame:**
    - bolt the four A05 posts to the A04 bridge (2 × M4 each);
@@ -112,37 +105,40 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
    - fit the post foot clips to the floor (M3 wafer from below, nut on the clip).
 3. **Backplanes, row by row, from the front (the bay is still empty):**
    1. fit the insulating pads (notched at each clip);
-   2. slide the four S15b seats (no lip) in from the front, base up, and screw them loosely (M3 × 4 wafer into the tapped post);
-   3. lower board 0 onto them;
+   2. stand board 0 on the floor on Kapton tape, shimmed with G10 to its design height (PT01 shim reading); the build prints S15b seats instead only if `BP0_ON_FLOOR` turns false after M19. Put Kapton on every S15 clip face that touches a board;
+   3. square board 0 against its posts;
    4. slide the next four S15 Z-clips in over board 0: tongue on its top edge, lip down in front of it, base standing up behind where board 1 will go. Screw them from the front **now**: once board 1 is in, the screws are hidden behind it;
    5. lower board 1 onto their tongues; repeat for board 2, then the top clips;
    6. set each board's height with a drive mated (the clip slots give ±1.3 mm) before tightening; this means mating a drive by hand from the front before the dividers go in;
    7. screw the 815TQ corner hole to the left end post with an insulating shoulder washer.
-4. **Dividers:** lower all five so their bottom tabs drop into the floor slots. Rows 1–2 tabs must already be bent.
-5. **Roof:** lower it over the dividers' top tabs (they pass through its slots), then fold every top tab flat with pliers (fold length 4 mm). The bay is now a box, with no screws.
-6. **Front band** onto the roof (J07 bottom: 3 screws), then the **front top rails A01** (lowered over the band's top flange; J03, tapped), the **rack ears** (M5), and the **control bracket** behind the band (drill the control holes through both together).
+4. **Dividers:** lower all five so their bottom tabs pass through the floor slots. Rows 1–2 ledge tabs must already be bent. Stand the chassis on its rear end (or lift the front onto blocks) and fold every bottom tab flat under the floor with pliers, alternating the fold direction along each divider (fold length 4 mm).
+5. **Roof:** lower it over the dividers' top tabs (they pass through its slots), then fold every top tab flat with pliers (fold length 4 mm). Screw its two 12 mm side flanges to the skins (J21: 3 a side, M3 × 5 button outside, nut inside). The bay now hangs from the skins as well as from the band.
+6. **Front band** onto the roof (J07 bottom: 5 screws, one beside each divider), then the **front top rails A01** (lowered over the band's top flange; J03, tapped; the two band-top screws are **M3 × 4**, a 6 mm one reaches the lid), the upper **rack ear** screws (J15, M5 flat head), and the **control bracket** behind the band (drill the control holes through both together).
 7. **Fan wall:**
-   - lower it so its bottom tabs drop into the floor slots;
+   - **lay the backplane power and SATA cables first** (§6): the wall's cable passes are slots open at the floor, so the wall drops over the cables. Fit edge grommet on every pass;
+   - lower it so its bottom tabs drop into the floor slots, then fold the tabs flat under the floor (they carry the floor at the fan wall);
    - bolt it to the fan posts (J14, M4);
    - lower the fans in behind it and screw them on from the front, airflow arrows rearward.
 8. **PSU bay:**
    1. lay the four skids (4 strips each) and screw them from below (J18);
-   2. lower the PSU divider S13 into its floor slots;
-   3. lower the PSU cage top S14 over its tongues and fold them flat;
+   2. lower the PSU divider S13 and the right-bay guide S18 into their floor slots;
+   3. lower the PSU cage top S14 over both parts' tongues and fold them flat;
    4. screw S14's side flange to the skin (J10).
-9. **Rear panel** S06 to the skin flanges (J09).
+9. **Rear panel** S06 to the skin flanges (J09). Put an internal-tooth washer under one screw head: that is the chassis bond.
 10. **Motherboard:**
     1. screw the M3 × 8 standoffs down from below (J17);
-    2. lower the board 6 mm forward of its seat, slide it back into the I/O cut-outs, and screw it down;
+    2. lower the board 6 mm forward of its seat, slide it back into the I/O cut-outs, and screw it down. It passes the skin lips with only 1.2–1.6 mm a side: spring the skins apart with a temporary spreader (a 445 mm stick) while lowering it;
     3. fit the risers, cards and DIMMs.
-11. **Rear top rail A03** with its clips; screw the rear panel to it.
-12. Coolers, then the **PSUs** slid in from the rear over the skids, then wiring (§6).
-13. **Lid assembly:** screw the three A02 stiffeners under the lid (J12), lower the lid, and screw it down (rails, A04, A03, fan-wall speed nuts).
-14. **Sleds:** handle open, slide in, close. Row 0 runs on the floor; rows 1–2 run on the lanced tabs.
+11. **Rear top rail A03** with its clips; screw the rear panel's top edge to it (J20, 3 × M3, tapped).
+12. Coolers, then the **PSUs** slid in from the rear over the skids until their card edges seat in the board's PSU connectors (the connector is the stop: push gently, the board is on standoffs). A seated PSU stands about 15 mm out of the rear panel (`PSU_REAR_PROUD`, M11). Then wiring (§6).
+13. **Lid assembly:** screw the three A02 stiffeners under the lid (J12), lower the lid, and screw it down (rails, A04, A03, fan-wall speed nuts). Use the wafer-head screws for both: button heads would put the chassis over 3U.
+14. **Drive trays (Supermicro):** handle open, slide in, close until the red release clicks. Row 0 runs on the floor; rows 1–2 run on the lanced tabs. **Never leave a lane empty:** put an empty tray in it. It keeps the thin divider from bowing away from the next tray's hook and stops air bypassing the drives.
 
 ## 6. Wiring
 
 ### Front panel — JF1 (manual MNL-1689 p. 2-21)
+
+JF1 sits at the board's **front-left** corner and the panel is at the right, so the harness is about 0.9–1.0 m: from JF1 through the left fan-wall pass, behind the backplanes, up the right end and over the roof to the control bracket (13.9 mm under the A04 bridge). Mock the route with string before buying the cable.
 
 JF1 is a 2 × 10 header. Its signals are Power button, Reset button, Power LED, HDD LED, NIC1 link/activity LED, NIC2 link/activity LED, OH/Fan-fail/PWR-fail LED, blue UID LED cathode, NMI, 3.3 V, 3.3 V standby and grounds. **Take pin numbers from the JF1 figure on p. 2-21 and confirm the 3.3 V pins with a meter before connecting anything.** The text extraction of the manual used for this design does not reliably preserve pin order.
 
@@ -150,14 +146,14 @@ JF1 is a 2 × 10 header. Its signals are Power button, Reset button, Power LED, 
 |---|---|---|
 | PWR 12 mm button | Power button ↔ GND | Momentary NO |
 | RST 7 mm button (recessed) | Reset ↔ GND | Momentary NO |
-| UID 7 mm button | UID switch | Also on the rear UID button |
-| LED PWR / HDD / NIC1 / NIC2 | anode → 3.3 V pin, cathode → signal | Active low. Add a 330 Ω series resistor unless the board's own resistor is confirmed |
+| UID 7 mm button | **not on JF1**: wire it to the JUIDB2 header (or leave it out and use the BMC's identify) | JF1 has no UID switch pin |
+| LED PWR / HDD / NIC1 / NIC2 | anode → 3.3 V pin, cathode → signal | Active low, **one signal per LED** (NIC1 and NIC2 are separate pins). Measure each pin's supply first; 330 Ω for green on 5 V, less on 3.3 V |
 | LED INFO (red) | OH / Fan fail / PWR fail | |
-| LED UID (blue) | UID LED blue cathode | |
+| LED UID (blue) | UID LED blue cathode | 47–68 Ω: at 330 Ω a blue LED on 3.3 V is barely lit |
 
 ### Front USB — header USB3/4
 
-A 2 × 5 header (pin 10 keyed) with a USB 2.0 pinout (1/6 +5 V, 2/7 D−, 3/8 D+, 4/9 GND, 5 NC), despite the "3.0" name in the manual. A standard dual panel-jack cable for the 9-pin USB 2.0 header fits.
+**Check the header on your board before buying the cable.** The manual's pin table lists a 2 × 5 USB 2.0 pinout (1/6 +5 V, 2/7 D−, 3/8 D+, 4/9 GND, 5 NC), but the board photo shows a blue 20-pin USB 3.0 header (about 23 mm long) at u ≈ 102, v ≈ 210, under the lower full-height card. A straight plug there hits the card: use a low-profile right-angle cable, or go without front USB when both full-height cards are fitted.
 
 ### Drives (12 bays, three 815TQ)
 
@@ -170,15 +166,21 @@ The board has 10 onboard SATA ports (I-SATA0–5, S-SATA0–3) if the HBA is rem
 
 ### Backplane power
 
-The board has four storage-backplane power connectors (JPW19/21/22/23). Each 815TQ takes a 4-pin peripheral input (JP10: +12 V, GND, GND, +5 V). The original system's CBL-PWEX-0650 (8-pin to two 4-pin) is the reference harness. **Check the JPW pinout against the manual before plugging anything in.** Budget spin-up current per row (for example, 4 × 2 A at 12 V = 8 A) against the connector and wire rating, and enable staggered spin-up on the HBA.
+The board has four storage-backplane power connectors (JPW19/21/22/23). They are **8-pin**, and Supermicro doesn't publish their pinout. Each 815TQ takes a 4-pin peripheral input (JP10: +12 V, GND, GND, +5 V). Use only the genuine **CBL-PWEX-0650** (8-pin to 4-pin); a generic 8-pin cable can put 12 V on the 5 V pin. **Meter every JPW before plugging anything in.** Drives on the onboard SATA ports spin up together (8–10 A per backplane at 12 V): check the cable rating, and on the HBA enable staggered spin-up.
+
+The onboard I-SATA0~3 and S-SATA0~3 are 4-lane connectors, not single ports: use forward breakouts **with the SGPIO sideband lead** to the backplane (I-SGPIO2 → JP51), or the 815TQ fault LEDs won't work.
+
+Bond check: with everything screwed down, standoffs to chassis and chassis to PSU earth must read under 0.1 Ω. Waterjet-cut, oiled steel doesn't bond through tabs or skids; the internal-tooth washer on J09 and the PSU-cage screw are the intended bond.
 
 ### Fans
 
-FAN1–FAN8 are 4-pin PWM headers. Connect each NF-A12x25 and each cooler fan to its own header. Supermicro BMC default lower thresholds are set for high-RPM server fans. Lower them with `ipmitool sensor thresh FANx lower <lnr> <lc> <lnc>` (for example 100/200/300 RPM) or the BMC will cycle the fans to full speed.
+FAN1–FAN8 are 4-pin PWM headers. Connect each wall fan and each cooler fan to its own header. Supermicro BMC default lower thresholds are set for high-RPM server fans: set them with `ipmitool sensor thresh FANx lower 200 300 350` (thresholds at 100/200/300 never alarm before a stalled fan matters).
+
+The BMC controls fans from CPU temperature only; it doesn't see drive temperatures. Run the fans in Full mode, or let a script (smfc, or the management hub's agent) set the duty from the hottest drive. The NF-A12x25 run near stall against this chassis (about 32 CFM total at 100 %, thermal review T1); the NF-F12 industrialPPC-3000 PWM in the same frame moves about 59 CFM here.
 
 ## 7. Commissioning
 
 1. With the system unpowered, check for continuity from the standoffs to the chassis and from the chassis to PSU earth.
-2. Measure cooler-top-to-lid clearance with the lid screwed down. The design target is ≥ 1.5 mm (nominal 2.4 mm with the assumed stack).
+2. Measure cooler-top-to-lid clearance with the lid screwed down. The design target is ≥ 1.5 mm (nominal 1.8 mm with the assumed stack).
 3. Check each bay: insert, close the handle, check detection, open, then hot-remove while the drive is idle.
-4. Log CPU, DIMM, HDD and HBA temperatures under combined load for 1 h, with the lid on and in the rack. HDDs should stay under 45 °C. If the top row runs hot, add a printed blank over unused bays and seal the gaps around the fan wall.
+4. Log CPU, DIMM, HDD and HBA temperatures under combined load for 1 h, with the lid on and in the rack. Log **every row**: the middle and bottom rows run hottest (the three stacked backplanes block about 87 % of the bay; the airflow estimate gives row 1 ≈ 44 °C at 100 % fan and ≈ 58 °C at 50 %). HDDs should stay under 45 °C. If they don't: empty trays in every unused lane, a printed strip blanking the band grille above the bay (it bypasses about a third of the air), foam on the fan-wall top flange, then the faster fans.

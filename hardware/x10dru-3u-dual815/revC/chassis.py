@@ -10,16 +10,25 @@ import os
 from dataclasses import dataclass, field
 from params import *            # noqa: F401,F403
 from params import outside_setback
-from geom import box, cyl, angle_x, angle_y, angle_z, union, cut
+from geom import box, cyl, cone, angle_x, angle_y, angle_z, union, cut
 from sheetpart import SheetPart
 import sled as SL
 from build123d import Location, Axis
 
-PSU_TONGUE_Y = (570.0, 620.0)   # 6 mm tongues centred on the crowns at 570 / 620 (clear of the bend zones)
+PSU_TONGUE_Y = (PSU_BAY_Y0 + 55.0, PSU_BAY_Y0 + 110.0)   # bottom tabs of S13 / S18 (bay set by the board, B3)
 PSU_TONGUE_W = 6.0
-FIT_CLR = max(0.25, (WJ_MIN_HOLE + 0.1 - T) / 2)   # per side, tongue-in-slot (slot >= 1.6 wide to pierce)
-PSU_TOP_TONGUE_Y = (520.0, 640.0)  # fold over S14 (no fasteners inside the PSU slots)
-EAR_BOLT_Z = (116.0, 125.0)        # M5 into the tapped top rail web
+PSU_TOP_TONGUE_Y = (PSU_BAY_Y0 + 12.0, PSU_BAY_Y0 + 140.0)  # fold over S14 (no fasteners inside the PSU slots)
+EAR_Y = 11.1                       # ear-to-skin fasteners, y (centre of the ear side leg)
+EAR_CSK = {5.3: 10.0, 4.5: 8.0}    # hole d -> 90 deg countersink head d (ISO 10642), flush in the 3.2 leg
+EAR_NUT = (3.0, 9.0)               # M4 DIN 439 low nut + washer inside the skin (length, d)
+SCREW_L = dict(J01=5.0, J15b=8.0)  # under-head lengths of the skin screws beside the bay: tips stay
+                                   # clear of the outer dividers (M3x5: 0.5 past the nut; M4x8: 1.0)
+J07_DX = 6.0                       # band-to-roof screw beside each divider (review V01)
+ROOF_FLANGE_L = 12.0               # roof side flanges, screwed to the skins (structure review S2)
+ROOF_SKIN_SCREWS = [40.0, 100.0, 160.0]   # along the roof side flange, from its front edge (J21)
+SCREW_L["J21"] = 5.0               # M3x5: like J01 the tip must stop short of the outer divider
+BAND_FLANGE_L = 24.0               # band bottom flange: its screws clear the row-2 bezels (y <= 9)
+REAR_TOP_X = (W / 2 - 110.0, W / 2, W / 2 + 110.0)   # rear panel -> A03 screws (review V07)
 ROOF_Y1 = BP_Y - 6.5 - 1.0         # roof ends 1 mm ahead of the 815TQ connector housings (boards drop past it)
 NUT, NUT_BARE, HEAD_BTN, HEAD_WAFER, TIP_TF, SPEED = (2.9, 7.0), (2.4, 6.4), (1.65, 5.7), (1.0, 6.0), (2.4, 3.0), (2.0, 9.0)
 HEAD_BTN4, NYLOC4, WAFER4 = (2.2, 7.6), (5.0, 8.1), (1.5, 8.0)      # M4 button head, M4 nyloc, M4 wafer head
@@ -64,10 +73,13 @@ def sheet_parts():
 
     # ---- S01: A11 foot-clip screws (M3 wafer head under the floor, nut on the clip) ----
     P[0].features += [("circle", x - T, y, HOLE_D) for (x, y) in post_foot_xy()]
+    # ---- S01: J17 standoff holes, cut once MB_HOLES is measured (M02); until then transfer-drilled
+    P[0].features += [("circle", x - T, y, HOLE_D) for (x, y) in (mb_hole_xy(u, v) for (u, v) in MB_HOLES)]
     psu_div_x = PSU_DIV_X
 
     # ---- S04 side skins -----------------------------------------------------------
-    ear_bolts = [("circle", 11.1, z, 5.3) for z in EAR_BOLT_Z]
+    ear_bolts = [("circle", EAR_Y, z, 5.3) for z in EAR_BOLT_Z]
+    ear_bolts += [("circle", EAR_Y, z, 4.5) for z in EAR_LOW_Z]                  # J15b ear -> skin, nut inside
     ear_bolts += [("circle", y, 116.0, HOLE_D) for y in J03_Y]                    # J03 -> tapped A01
     ear_bolts += [("circle", y, z, HOLE_D) for y in J04_Y for z in J04_Z]          # J04 -> tapped A06/A07
     ear_bolts += [("circle", y, z, HOLE_D) for (y, z) in CLIP_SKIN_YZ]           # J13 A11 clips (M3)
@@ -82,16 +94,17 @@ def sheet_parts():
 
     # ---- S05 lid -------------------------------------------------------------------
     lid_holes = []
+    LID_CLR = 0.5                    # lid side flanges clear the skins / screw heads (structure review S4)
     for x in (T + A / 2 + T, W - T - A / 2 + T):
         for y in (40, 120):
-            lid_holes.append(("circle", x, y, 3.4))
+            lid_holes.append(("circle", x + LID_CLR, y, 3.4))
     for y in [b + A / 2 for b in BRIDGE_Y] + [BP_Y + BP_T + BP_PAD + AT + A / 2, D - T - A / 2]:
         for x in (W / 2 - 110, W / 2, W / 2 + 110):
-            lid_holes.append(("circle", x + T, y, 3.4))
-    P.append(SheetPart("S05_lid", 1, W + 2 * T, D, (-T, 0, H - T), X, Z,
-                       flanges=dict(W=dict(L=12.0, dir=-1, span=(A + 0.5, D)),
-                                    E=dict(L=12.0, dir=-1, span=(A + 0.5, D)),
-                                    S=dict(L=H - BAND_Z1, dir=-1, span=(2 * T, W))),
+            lid_holes.append(("circle", x + T + LID_CLR, y, 3.4))
+    P.append(SheetPart("S05_lid", 1, W + 2 * T + 2 * LID_CLR, D, (-T - LID_CLR, 0, H - T), X, Z,
+                       flanges=dict(W=dict(L=10.0, dir=-1, span=(A + 0.5, D)),
+                                    E=dict(L=10.0, dir=-1, span=(A + 0.5, D)),
+                                    S=dict(L=H - BAND_Z1, dir=-1, span=(2 * T + LID_CLR, W + LID_CLR))),
                        features=lid_holes, rivets=False,
                        note="Lid assembly: carries the A02 stiffeners. Seats on the front rails, skin lips, BP bridge, fan-wall flange and rear rail.",
                        color=C_SHEET))
@@ -116,10 +129,29 @@ def sheet_parts():
             feats.append(("circle", xf, f["z"] + REAR_DZ + dz_, f["d"]))
         elif f["shape"] == "poly":
             feats.append(("poly", [(rear_to_front(p[0]) - T, p[1] + REAR_DZ) for p in f["points"]]))
+    fixed = [f for f in feats]
+    def _clear(x0, z0, x1, z1, web=2.5):
+        for (nx0, nx1, nz) in notches:            # PSU windows open at the floor
+            if x0 < nx1 + web and nx0 - web < x1 and z0 < nz + web:
+                return False
+        for r_ in rects:
+            if x0 < r_[2] + web and r_[0] - web < x1 and z0 < r_[3] + web and r_[1] - web < z1:
+                return False
+        for f in fixed:
+            if f[0] == "circle":
+                r_ = f[3] / 2 + web
+                if x0 - r_ < f[1] < x1 + r_ and z0 - r_ < f[2] < z1 + r_:
+                    return False
+        return True
     for r, z0 in enumerate((56.0, 68.0, 80.0, 92.0)):
         for c in range(20):
             x0 = 14.0 + c * 20.6 + (10.3 if r % 2 else 0)
             if x0 + 14 < W_IN - 10:
+                feats.append(("rect", x0, z0, x0 + 14.0, z0 + 8.0))
+    for r, z0 in ((1, 45.5), (0, 102.0)):      # more exhaust (thermal review T8): only where nothing else is cut
+        for c in range(20):
+            x0 = 14.0 + c * 20.6 + (10.3 if r % 2 else 0)
+            if x0 + 14 < W_IN - 10 and _clear(x0, z0, x0 + 14.0, z0 + 8.0):
                 feats.append(("rect", x0, z0, x0 + 14.0, z0 + 8.0))
     rects.sort()
     mr = []
@@ -132,6 +164,7 @@ def sheet_parts():
         else:
             mr.append(list(r_))
     feats += [("rect", *r_) for r_ in mr]
+    feats += [("circle", x - T, REAR_TOP_Z, HOLE_D) for x in REAR_TOP_X]       # J20 -> tapped A03 web
     # D-sub shells + their jackscrew holes (1.2 mm web) -> one clearance window each
     polys = [f for f in feats if f[0] == "poly"]
     for pf in polys:
@@ -151,6 +184,8 @@ def sheet_parts():
         else:
             merged.append(list(n_))
     feats += [("notch_s", a, b, z1) for a, b, z1 in merged]
+    # (no bottom flange: the low card windows, clamp holes and IPMI/LAN ports leave no room for a
+    #  fold along the bottom edge; the floor's rear edge is free, see deck_sag in build_all)
     P.append(SheetPart("S06_rear_panel", 1, W_IN, LID_IN, (T, D, 0), X, NY,
                        flanges=dict(W=dict(L=12.0, dir=+1, span=(12.5, 108.0)),
                                     E=dict(L=12.0, dir=+1, span=(50.0, 108.0))),
@@ -179,18 +214,21 @@ def sheet_parts():
             if u0 + 20.0 < cp_left - T - AT:
                 bfeat.append(("rect", u0, v0, u0 + 20.0, v0 + 4.0))
     P.append(SheetPart("S07_front_band", 1, W_IN - 2 * AT, BAND_Z1 - BAND_Z0, (T + AT, T, BAND_Z0), X, NY,
-                       flanges=dict(S=dict(L=22.0, dir=-1, holes=[DIV_X[k] + PITCH / 2 - (T + AT) for k in range(3)]),
+                       flanges=dict(S=dict(L=BAND_FLANGE_L, dir=-1, holes=[x - (T + AT) for x in j07_x()]),
                                     N=dict(L=15.0, dir=-1, holes=[8.0, W_IN - 2 * AT - 8.0])),
                        fasten=dict(S=dict(inner=NUT, outer=HEAD_WAFER), N=dict(inner=HEAD_BTN)),
                        features=bfeat,
-                       note="Perforated intake strip above the bay + OEM-position control cluster at the right.",
+                       note="Perforated intake strip above the bay + OEM-position control cluster at the right. "
+                            "Bottom flange screwed to the roof beside every divider: the bay hangs from it.",
                        color=C_SHEET))
 
     # ---- S08 cage roof -------------------------------------------------------------
     P.append(SheetPart("S08_cage_roof", 1, W_IN, ROOF_Y1 - T, (T, T, ROOF_Z), X, Z,
-                       flanges=dict(W=dict(L=8.0, holes=[]), E=dict(L=8.0, holes=[]),
+                       flanges=dict(W=dict(L=ROOF_FLANGE_L, holes=ROOF_SKIN_SCREWS), E=dict(L=ROOF_FLANGE_L, holes=ROOF_SKIN_SCREWS),
                                     N=dict(L=8.0, holes=[])),
-                       note="Top of the bay box. Lowered onto the dividers; their top tabs pass through its slots and fold flat (no screws).",
+                       fasten=dict(W=dict(inner=NUT, outer=HEAD_BTN), E=dict(inner=NUT, outer=HEAD_BTN)),
+                       note="Top of the bay box. Lowered onto the dividers; their top tabs pass through its slots and fold flat. "
+                            "Side flanges screwed to the skins (J21): the bay hangs from the skins, not only from the band.",
                        color=C_SHEET2))
 
     # ---- S09/S10/S11 dividers -----------------------------------------------------
@@ -205,19 +243,22 @@ def sheet_parts():
                 if r > 0:                       # row 0 slides on the floor
                     for y in LEDGE_Y_RIGHT:
                         feats.append(("lance", y - DIV_Y0, y - DIV_Y0 + LEDGE_LEN, vb, LEDGE_PROTRUDE, +1))
+            # tray latch-hook window, in the divider on the hook side of each lane (M20)
+            if (right_lane and TRAY_HOOK["side"] < 0) or (left_lane and TRAY_HOOK["side"] > 0):
                 feats.append(("rect", HOOK_WIN["y0"] - DIV_Y0, vb + HOOK_WIN["dz0"],
                               HOOK_WIN["y1"] - DIV_Y0, vb + HOOK_WIN["dz1"]))
             if left_lane and r > 0:
                 for y in LEDGE_Y_LEFT:
                     feats.append(("lance", y - DIV_Y0, y - DIV_Y0 + LEDGE_LEN, vb, LEDGE_PROTRUDE, -1))
-        feats += [("tab_s", y - DIV_Y0 - TAB_W / 2, y - DIV_Y0 + TAB_W / 2, T) for y in DIV_TAB_Y_BOT]
+        feats += [("tab_s", y - DIV_Y0 - TAB_W / 2, y - DIV_Y0 + TAB_W / 2, T + DIV_TAB_FOLD_BOT) for y in DIV_TAB_Y_BOT]
         feats += [("tongue_n", y - DIV_Y0 - TAB_W / 2, y - DIV_Y0 + TAB_W / 2, T + DIV_TAB_FOLD) for y in DIV_TAB_Y_TOP]
         name = ("S10_divider_outer_L" if k == 0 else
                 "S11_divider_outer_R" if k == NL else f"S09_divider_inner_{k}")
         P.append(SheetPart(name, 1, DIV_Y1 - DIV_Y0, hgt, (xd - T_DIV / 2, DIV_Y0, DECK_TOP), Y, X, t=T_DIV,
                            features=feats,
-                           note="Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat "
-                                "(no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge.",
+                           note="Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof "
+                                "and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. "
+                                "Deburr/round the front edge.",
                            color=C_SHEET))
 
     # ---- S12 fan wall (pair) -------------------------------------------------------
@@ -233,14 +274,15 @@ def sheet_parts():
     for u in (A / 2, W_IN - A / 2):
         for v in (25.0, 65.0, 100.0):
             fw.append(("circle", u, v, 4.3))
-    for uc in (22.0, W_IN - 22.0):
-        fw.append(("notch_s", uc - 6.0, uc + 6.0, 9.0))           # side cable passes at floor level
-    for uc in ((FAN_X[0] + FAN_X[1]) / 2 - T, (FAN_X[1] + FAN_X[2]) / 2 - T):
-        fw.append(("rect", uc - 5.0, 4.0, uc + 5.0, 18.0))        # centre cable passes
+    for uc in (20.0, W_IN - 20.0):                                # (12 wide: 2.5 mm webs to the post and fan holes)
+        fw.append(("notch_s", uc - 6.0, uc + 6.0, 30.0))          # side cable passes, open at the floor so the
+    for uc in ((FAN_X[0] + FAN_X[1]) / 2 - T, (FAN_X[1] + FAN_X[2]) / 2 - T):   # cables are laid in before the
+        fw.append(("notch_s", uc - 7.0, uc + 7.0, 35.0))          # wall drops over them (power review E2); edge grommet
     fw = [(f[0], f[1] - AT - 0.2, *f[2:]) if f[0] == "circle" else
           (f[0], f[1] - AT - 0.2, f[2] - AT - 0.2, f[3]) if f[0] == "notch_s" else
           (f[0], f[1] - AT - 0.2, f[2], f[3] - AT - 0.2, f[4]) for f in fw]
-    fw += [("tab_s", u - TAB_W / 2, u + TAB_W / 2, T) for u in (45.0, 140.0, fw_w / 2, fw_w - 140.0, fw_w - 45.0)]
+    fw += [("tab_s", u - TAB_W / 2, u + TAB_W / 2, T + DIV_TAB_FOLD_BOT)        # folded under the floor: the
+           for u in (45.0, 110.0, fw_w / 2, fw_w - 110.0, fw_w - 45.0)]         # floor is carried here too (S3)
     P.append(SheetPart("S12_fan_wall", 1, fw_w, LID_IN - DECK_TOP, (T + AT + 0.2, FAN_WALL_Y + T, DECK_TOP), X, NY,
                        flanges=dict(N=dict(L=12.0, dir=+1, holes=[60.0, fw_w / 2, fw_w - 60.0])),
                        fasten=dict(N=dict(inner=SPEED, outer=HEAD_BTN)),
@@ -250,18 +292,30 @@ def sheet_parts():
                        color=C_SHEET2))
 
     # ---- S13 PSU divider (pair) and S14 PSU cage top -----------------------------
-    py0 = D - T - PSU["l"]
-    dy = py0 + 2.0
+    # The PSUs plug into card-edge connectors on the board (v PSU_CONN_V), so the bay is set by the
+    # board: walls, skids and cage run from 1 mm behind the PCB edge to the rear panel (review B3/E1).
+    py0 = PSU_BAY_Y0
+    dy = PSU_BAY_Y0
+    bay_l = D - T - PSU_BAY_Y0
     psu_top = PSU_Z0 + PSU["h"] + 0.5                 # PSUs ride on the skids now
-    P.append(SheetPart("S13_PSU_divider", 1, PSU["l"] - 2.0, psu_top - DECK_TOP,
+    P.append(SheetPart("S13_PSU_divider", 1, bay_l, psu_top - DECK_TOP,
                        (psu_div_x - T, dy, DECK_TOP), Y, X,
                        features=[("tab_s", y - TAB_W / 2 - dy, y + TAB_W / 2 - dy, T) for y in PSU_TONGUE_Y] +
                                 [("tongue_n", y - dy, y + 12.0 - dy, T + 3.0) for y in PSU_TOP_TONGUE_Y],
                        note="1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat.",
                        color=C_SHEET2))
+    # S18: the right PSU had S13 on its left but 6 mm of air to the skin on its right, so only the
+    # rear window steered its inner (connector) end.  Same screwless tab-and-tongue wall as S13.
+    P.append(SheetPart("S18_PSU_guide_R", 1, bay_l, psu_top - DECK_TOP,
+                       (PSU_GUIDE_X, dy, DECK_TOP), Y, X,
+                       features=[("tab_s", y - TAB_W / 2 - dy, y + TAB_W / 2 - dy, T) for y in PSU_TONGUE_Y] +
+                                [("tongue_n", y - dy, y + 12.0 - dy, T + 3.0) for y in PSU_TOP_TONGUE_Y],
+                       note="1/32 outer guide of the right PSU bay (0.5 mm from the PSU): bottom tabs in floor "
+                            "slots, top tongues through S14, folded flat. Same pattern as S13, no screws.",
+                       color=C_SHEET2))
     psu2_x0 = rear_to_front(84.221, 74.5)
     cage_x0 = psu2_x0 - T - 0.1
-    P.append(SheetPart("S14_PSU_cage_top", 1, W - T - cage_x0, PSU["l"],
+    P.append(SheetPart("S14_PSU_cage_top", 1, W - T - cage_x0, bay_l,
                        (cage_x0, py0, psu_top), X, Z,
                        flanges=dict(W=dict(L=psu_top - DECK_TOP + T, dir=-1, holes=[]), E=dict(L=12.0, dir=-1)),
                        fasten=dict(E=dict(inner=NUT, outer=HEAD_BTN)),
@@ -269,7 +323,7 @@ def sheet_parts():
                        color=C_SHEET2))
 
     # ---- S17 PSU skids: 4 stacked flat strips under each PSU side ---------------------
-    sk_y0, sk_y1 = py0 + 5.0, D - T - 5.0
+    sk_y0, sk_y1 = PSU_BAY_Y0 + 3.0, D - T - 5.0
     places = [((x - SKID_W / 2, sk_y0, DECK_TOP), X, Z) for x in psu_skid_x()]
     scr = [(SKID_W / 2, y - sk_y0) for y in (sk_y0 + 30.0, sk_y1 - 30.0)]
     P.append(SheetPart("S17a_PSU_skid_base", 4, SKID_W, sk_y1 - sk_y0, *places[0],
@@ -287,10 +341,15 @@ def sheet_parts():
     return P
 
 
-DIV_TAB_Y_BOT = (30.0, 90.0, 150.0)            # divider bottom tabs (floor slots)
-DIV_TAB_Y_TOP = (40.0, 95.0, 135.0)            # divider top tabs (through the roof, folded)
+DIV_TAB_Y_BOT = (8.0, 30.0, 90.0, 150.0)       # divider bottom tabs (through the floor, folded under it); the
+                                               # one at y 8 stiffens the front edge the tray rails enter (D7)
+DIV_TAB_Y_TOP = (31.0, 95.0, 135.0)            # divider top tabs (through the roof, folded); the front one sits
+                                               # just behind the band flange so the divider hangs from J07
 DIV_TAB_FOLD = 4.0                             # folded length lying on the roof
+DIV_TAB_FOLD_BOT = 4.0                         # folded length lying under the floor (0.8 thick < HEAD_BELOW_FLOOR)
+REAR_TOP_Z = LID_IN - (A + AT) / 2             # middle of the A03 vertical leg
 PSU_DIV_X = (rear_to_front(84.221, 74.5) + 74.5 + rear_to_front(7.746, 74.5)) / 2
+PSU_GUIDE_X = rear_to_front(7.746, 74.5) + 74.5 + 0.5   # S18 inner face: 0.5 mm outside the R1 PSU opening
 YB_POST = BP_Y + BP_T + BP_PAD                    # BP post front face
 POST_FOOT_DX = A / 2 - 2 * AT - (A - AT) / 2       # A11 foot-clip screw x, from the post centre
 J03_Y = (30.0, 70.0, 110.0, 150.0)
@@ -378,29 +437,58 @@ def add_mate_holes(specs):
     return rep_
 
 
-def _tab_boxes(sp):
-    """Global boxes (8 corners) of every straight / fold tab: S-edge tab_s, N-edge tongue_n."""
+def _tabs(sp):
+    """(kind, u0, u1, v0, v1) of every tab: S-edge tab_s, N-edge tongue_n (local coordinates)."""
     out = []
-    t, h = sp.t, sp.h
     for ft in sp.features:
         if ft[0] == "tab_s":
-            u0, u1, L = ft[1:]
-            v0, v1 = -L, 0.0
+            out.append((ft[0], ft[1], ft[2], -ft[3], 0.0))
         elif ft[0] == "tongue_n":
-            u0, u1, L = ft[1:]
-            v0, v1 = h, h + L
-        else:
-            continue
-        corners = [sp.to_global((u, v, n)) for u in (u0, u1) for v in (v0, v1) for n in (0.0, t)]
-        out.append((ft[0], corners))
+            out.append((ft[0], ft[1], ft[2], sp.h, sp.h + ft[3]))
     return out
 
 
+def slot_width(t):
+    return max(TAB_SLOT_W, t + 2 * TAB_SLOT_SNUG)
+
+
+def _trim_to_folds(tg, box_, tab):
+    """Keep a tab slot HOLE_BEND_MIN clear of the target's flange folds (waterjet DFM rule; the
+    flat's bend line sits outside_setback(t) in from the folded edge).  Only the slot's NARROW side
+    facing the fold moves, only while the slot stays >= WJ_MIN_HOLE wide and still clears the tab,
+    so the bearing face keeps TAB_SLOT_SNUG.  With 1/64 dividers this is what lets the two outer
+    dividers keep alternating slots next to the floor and roof side folds."""
+    from waterjet import HOLE_BEND_MIN
+    u_lo, u_hi, v_lo, v_hi = box_
+    tu = (min(q[0] for q in tab), max(q[0] for q in tab))
+    tv = (min(q[1] for q in tab), max(q[1] for q in tab))
+    lim = outside_setback(tg.t) + HOLE_BEND_MIN + 0.005
+    trim = 0.0
+    for edge in tg.flanges:
+        a, b = tg._span(edge)
+        if edge in "WE" and u_hi - u_lo < v_hi - v_lo and not (v_hi < a or v_lo > b):
+            if edge == "W" and u_lo < lim and u_hi - lim >= WJ_MIN_HOLE and lim <= tu[0] - 0.05:
+                trim += lim - u_lo; u_lo = lim
+            if edge == "E" and u_hi > tg.w - lim and tg.w - lim - u_lo >= WJ_MIN_HOLE and tg.w - lim >= tu[1] + 0.05:
+                trim += u_hi - (tg.w - lim); u_hi = tg.w - lim
+        if edge in "SN" and v_hi - v_lo < u_hi - u_lo and not (u_hi < a or u_lo > b):
+            if edge == "S" and v_lo < lim and v_hi - lim >= WJ_MIN_HOLE and lim <= tv[0] - 0.05:
+                trim += lim - v_lo; v_lo = lim
+            if edge == "N" and v_hi > tg.h - lim and tg.h - lim - v_lo >= WJ_MIN_HOLE and tg.h - lim >= tv[1] + 0.05:
+                trim += v_hi - (tg.h - lim); v_hi = tg.h - lim
+    return (u_lo, u_hi, v_lo, v_hi), trim
+
+
 def add_tab_slots(specs):
-    """Cut a slot (FIT_CLR per side) wherever a tab passes through another sheet part."""
+    """Cut a slot wherever a tab passes through another sheet part (review V03).  The slot is
+    TAB_SLOT_W wide (the jet's minimum) but NOT centred: along each tab row the slots alternate
+    which face of the tab they hold to TAB_SLOT_SNUG, so the part is located to +/-SNUG instead
+    of floating +/-(slot - t)/2.  TAB_SLOT_END clearance at each end along the tab."""
     rep_ = []
     for sp in specs:
-        for kind, corners in _tab_boxes(sp):
+        hits = []
+        for (kind, u0, u1, v0, v1) in _tabs(sp):
+            corners = [sp.to_global((u, v, n)) for u in (u0, u1) for v in (v0, v1) for n in (0.0, sp.t)]
             for tg in specs:
                 if tg is sp:
                     continue
@@ -409,12 +497,36 @@ def add_tab_slots(specs):
                 u_lo, u_hi = min(q[0] for q in loc), max(q[0] for q in loc)
                 v_lo, v_hi = min(q[1] for q in loc), max(q[1] for q in loc)
                 if n_lo <= 0.02 and n_hi >= tg.t - 0.02 and u_lo >= 0 and u_hi <= tg.w and v_lo >= 0 and v_hi <= tg.h:
-                    tg.features.append(("rect", round(u_lo - FIT_CLR, 3), round(v_lo - FIT_CLR, 3),
-                                        round(u_hi + FIT_CLR, 3), round(v_hi + FIT_CLR, 3)))
-                    rep_.append(dict(part=sp.name, tab=kind, target=tg.name,
-                                     slot_mm=[round(u_hi - u_lo + 2 * FIT_CLR, 2), round(v_hi - v_lo + 2 * FIT_CLR, 2)]))
+                    hits.append((tg, kind, u0, u1, v0, v1))
                     break
+        groups = {}
+        for h_ in hits:
+            groups.setdefault((h_[0].name, h_[1]), []).append(h_)
+        for _, hs in groups.items():
+            hs.sort(key=lambda h_: h_[2])
+            ws = slot_width(sp.t)
+            for i, (tg, kind, u0, u1, v0, v1) in enumerate(hs):
+                if i % 2 == 0:
+                    n0, n1, face = -TAB_SLOT_SNUG, -TAB_SLOT_SNUG + ws, "-n"
+                else:
+                    n0, n1, face = sp.t + TAB_SLOT_SNUG - ws, sp.t + TAB_SLOT_SNUG, "+n"
+                corners = [sp.to_global((u, v, n)) for u in (u0 - TAB_SLOT_END, u1 + TAB_SLOT_END)
+                           for v in (v0, v1) for n in (n0, n1)]
+                loc = [tg.to_local(g) for g in corners]
+                u_lo, u_hi = min(q[0] for q in loc), max(q[0] for q in loc)
+                v_lo, v_hi = min(q[1] for q in loc), max(q[1] for q in loc)
+                tab = [tg.to_local(sp.to_global((u, v, n))) for u in (u0, u1) for v in (v0, v1) for n in (0.0, sp.t)]
+                (u_lo, u_hi, v_lo, v_hi), trim = _trim_to_folds(tg, [u_lo, u_hi, v_lo, v_hi], tab)
+                tg.features.append(("rect", round(u_lo, 3), round(v_lo, 3), round(u_hi, 3), round(v_hi, 3)))
+                rep_.append(dict(part=sp.name, tab=kind, target=tg.name, bears_on=face,
+                                 slot_mm=[round(u_hi - u_lo, 2), round(v_hi - v_lo, 2)],
+                                 **({"trimmed_from_fold_mm": round(trim, 3)} if trim else {})))
     return rep_
+
+
+def j07_x():
+    """Band-to-roof screws: one beside each divider, on the lane side (inside the bay box)."""
+    return [xd + (J07_DX if k < NL else -J07_DX) for k, xd in enumerate(DIV_X)]
 
 
 SKID_W = 12.0
@@ -445,18 +557,43 @@ def fastener_envelopes(specs):
         for y in J04_Y:
             for z in J04_Z:
                 env.append(cyl((xs + sgn * 0.05, y, z), (xs + sgn * HEAD_BTN[0], y, z), HEAD_BTN[1]))
+    for xs, sgn in ((T, +1), (W - T, -1)):  # J15b ear bolts: low nut + washer inside the skin
+        for z in EAR_LOW_Z:
+            env.append(cyl((xs + sgn * 0.05, EAR_Y, z), (xs + sgn * EAR_NUT[0], EAR_Y, z), EAR_NUT[1]))
+    for x in REAR_TOP_X:                  # J20 rear panel -> A03: button head outside the panel
+        env.append(cyl((x, D + 0.05, REAR_TOP_Z), (x, D + HEAD_BTN[0], REAR_TOP_Z), HEAD_BTN[1]))
     for cd in clip_defs():                # J13 A11 clips: M4 heads and nylocs
         for (h0, hax, hs, n0, nax, ns) in cd["screws"]:
             env.append(_env(h0, hax, hs))
             if n0 is not None:
                 env.append(_env(n0, nax, ns))
-    py0 = D - T - PSU["l"]
     for x in psu_skid_x():                # J18 PSU skids: wafer head under the floor, low nut in the recess
-        for y in (py0 + 35.0, D - T - 35.0):
+        for y in (PSU_BAY_Y0 + 33.0, D - T - 35.0):
             env.append(cyl((x, y, -0.05), (x, y, -HEAD_WAFER[0]), HEAD_WAFER[1]))
             env.append(cyl((x, y, DECK_TOP + T + 0.05), (x, y, DECK_TOP + T + 1.8), 6.4))
     for (xc, zs) in bp_clip_screws():     # J16 S15: M3 wafer head in front of the clip, tapped post
         env.append(cyl((xc, YB_POST - T - 0.05, zs), (xc, YB_POST - T - HEAD_WAFER[0], zs), HEAD_WAFER[1]))
+    # thread tips past the nut for the screws driven in from outside the skins beside the bay
+    # (structure review 2026-12-08: at M3x6 / M4x10 they reached the outer dividers and the tray path)
+    P_ = {sp.name: sp for sp in specs}
+    for hp_ in P_["S01_floor_pan"].flange_hole_points():          # J01: button head outside the skin
+        gx, gy, gz = hp_["outer"]
+        ox = hp_["out"][0]
+        nut_end, tip = gx - ox * (T + NUT[0]), gx + ox * T - ox * SCREW_L["J01"]
+        if (tip - nut_end) * -ox > 0.05:
+            env.append(cyl((nut_end, gy, gz), (tip, gy, gz), 3.0))
+    for hp_ in P_["S08_cage_roof"].flange_hole_points():          # J21: button head outside the skin
+        gx, gy, gz = hp_["outer"]
+        ox = hp_["out"][0]
+        nut_end, tip = gx - ox * (T + NUT[0]), gx + ox * T - ox * SCREW_L["J21"]
+        if (tip - nut_end) * -ox > 0.05:
+            env.append(cyl((nut_end, gy, gz), (tip, gy, gz), 3.0))
+    for x_head, sgn in ((-AT, +1), (W + AT, -1)):                 # J15b: flat head flush in the ear leg
+        for z in EAR_LOW_Z:
+            nut_end = (T if sgn > 0 else W - T) + sgn * EAR_NUT[0]
+            tip = x_head + sgn * SCREW_L["J15b"]
+            if (tip - nut_end) * sgn > 0.05:
+                env.append(cyl((nut_end, EAR_Y, z), (tip, EAR_Y, z), 4.0))
     return env
 
 
@@ -487,7 +624,8 @@ def angle_parts():
         vert = box(xa, xb, y, y + hdir * AT, LID_IN - A, LID_IN - AT)
         vert = vert + box(T + A, W - T - A, y, y + hdir * AT, LID_IN - AT, LID_IN)
         hori = box(T + A, W - T - A, y, y + hdir * A, LID_IN - AT, LID_IN)
-        add(name, vert + hori, note, xb - xa, "end clips A10 x2; lid M3 holes x3")
+        add(name, vert + hori, note, xb - xa, "end clips A11 x2; lid M3 holes x3"
+            + ("; rear panel M3 x3 tapped in the vertical leg (J20)" if name.startswith("A03") else ""))
 
     for i, yb_ in enumerate(BRIDGE_Y):
         xa, xb = T + SKIN_LIP + 0.4, W - T - SKIN_LIP - 0.4      # clear the skin lips as the lid drops
@@ -521,12 +659,15 @@ def angle_parts():
         tools = []
         xh = (W / 2 - EIA_HOLE_HALF) if side == "L" else (W / 2 + EIA_HOLE_HALF)
         for z in EAR_HOLE_Z:
-            tools.append(box(xh - 5.0, xh + 5.0, -1, AT + 1, z - 3.3, z + 3.3))
-        for z in EAR_BOLT_Z:
-            tools.append(cyl((x - ax * 5, 11.1, z), (x + ax * 1, 11.1, z), 5.3))
+            tools.append(box(xh - EAR_SLOT[0] / 2, xh + EAR_SLOT[0] / 2, -1, AT + 1, z - EAR_SLOT[1] / 2, z + EAR_SLOT[1] / 2))
+        for d, zs in ((5.3, EAR_BOLT_Z), (4.5, EAR_LOW_Z)):
+            for z in zs:              # through the side leg, countersunk on its outer face (flush heads)
+                tools.append(cyl((x - ax * 1, EAR_Y, z), (x + ax * (AT + 1), EAR_Y, z), d))
+                k = (EAR_CSK[d] - d) / 2
+                tools.append(cone((x + ax * (AT + 0.01), EAR_Y, z), (x + ax * (AT - k), EAR_Y, z), EAR_CSK[d], d))
         add(f"A09_rack_ear_{side}", cut(ear, tools),
-            "Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450.",
-            H, "3 x 10x6.6 rack slots; 3 x M5 through skin")
+            "Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450 (heads countersunk flush).",
+            H, "3 x 10x6.6 rack slots; 2 x M5 csk into the tapped rail, 3 x M4 csk through the skin")
 
     # A10 control panel bracket (behind the band, right end)
     xb1 = W - T - 3.6
@@ -555,11 +696,14 @@ def clip_angles():
 
 
 def _bp_clip_z():
-    return [bp_z0(0) - T / 2] + [(bp_z0(r) + BP_H + bp_z0(r + 1)) / 2 for r in range(NR - 1)] + \
-           [bp_z0(NR - 1) + BP_H + 0.7]
+    """(gap, z) of every clip row fitted: gap 0 = the S15b seat under row 0 (none when the bottom
+    board stands on the floor, BP0_ON_FLOOR), gaps 1..NR = Z-clips above each board."""
+    zs = [] if BP0_ON_FLOOR else [(0, bp_z0(0) - T / 2)]
+    zs += [(r + 1, (bp_z0(r) + BP_H + bp_z0(r + 1)) / 2) for r in range(NR - 1)]
+    return zs + [(NR, bp_z0(NR - 1) + BP_H + 0.7)]
 
 
-CLIP_BASE, CLIP_SCREW = 14.0, 6.0      # S15 base height; screw 6 mm from the tongue (head clears it)
+CLIP_BASE, CLIP_SCREW = 14.0, 6.5      # S15 base height; screw 6.5 from the tongue: slot >= 2 mm from the fold (V08)
 
 
 def _clip_dir(i):
@@ -571,7 +715,7 @@ def _clip_dir(i):
 
 def bp_clip_screws():
     """(x, z) of each S15 screw: slot centre, CLIP_SCREW from the tongue on the base side."""
-    return [(xc, zc - _clip_dir(i) * CLIP_SCREW) for xc in bp_post_x() for i, zc in enumerate(_bp_clip_z())]
+    return [(xc, zc - _clip_dir(g) * CLIP_SCREW) for xc in bp_post_x() for g, zc in _bp_clip_z()]
 
 
 # ============================================================== backplane clips (sheet, small)
@@ -581,7 +725,7 @@ def bp_clips():
     yb = BP_Y + BP_T + BP_PAD
     zs = _bp_clip_z()
     for xc in bp_post_x():
-        for i, zc in enumerate(zs):
+        for i, zc in zs:
             s = _clip_dir(i)                       # one flat part; the bottom clip is fitted upside down
             base = box(xc - 6, xc + 6, yb - T, yb, zc + s * T / 2, zc - s * CLIP_BASE)
             tongue = box(xc - 6, xc + 6, BP_Y - T, yb - T, zc - T / 2, zc + T / 2)
@@ -594,15 +738,47 @@ def bp_clips():
 
 
 # ============================================================== purchased envelopes
+IO_OVERHANG = dict(LAN=4.4, USB=4.4, IPMI=4.4, DSUB=7.4)   # [EST] port face past the PCB rear edge (photo, B7)
+
+
+def io_ports():
+    """Rear I/O connector bodies on the board: each sits 1.0 mm inside its rear-panel window and
+    overhangs the PCB rear edge as in the photo, so step 17b (board slid back) checks them."""
+    out = []
+    r1 = json.load(open(R1_JSON))["features"]
+    for f in r1:
+        fid = f["id"]
+        kind = next((k for k in ("LAN", "USB", "IPMI") if fid.startswith(k)), None)
+        if kind and f.get("shape") == "rect":
+            x0 = rear_to_front(f["x"], f["w"]) + 1.0
+            z0 = f["z"] + REAR_DZ + 1.0
+            out.append(box(x0, x0 + f["w"] - 2.0, MB_Y1 - 14.0, MB_Y1 + IO_OVERHANG[kind],
+                           max(z0, PCB_Z + PCB_T), z0 + f["h"] - 2.0))
+        elif fid in ("COM", "VGA") and f.get("shape") == "poly":
+            xs = [rear_to_front(p[0]) for p in f["points"]]
+            zs = [p[1] + REAR_DZ for p in f["points"]]
+            out.append(box(min(xs) + 1.0, max(xs) - 1.0, MB_Y1 - 12.0, MB_Y1 + IO_OVERHANG["DSUB"],
+                           max(min(zs) + 1.0, PCB_Z + PCB_T), max(zs) - 1.0))
+    return out
+
+
 def purchased():
     out = []
-    # motherboard with PSU recess
-    py0 = D - T - PSU["l"]
-    psu2_x0 = rear_to_front(84.221, 74.5)
+    # motherboard: published 431.8 x 426.72 with the three cut-outs traced from the manual photo
     mb = box(MB_X, MB_X + MB_W, MB_Y0, MB_Y1, PCB_Z, PCB_Z + PCB_T)
-    mb = mb - box(psu2_x0 - 2.0, W, py0 - 2.0, D, PCB_Z - 1, PCB_Z + PCB_T + 1)
+    for (u0, u1, v0, v1) in MB_CUTOUTS:
+        mb = mb - box(MB_X + u0, MB_X + u1 + (1.0 if u1 >= MB_W else 0.0), MB_Y1 - v1,
+                      MB_Y1 - v0 + 1.0, PCB_Z - 1, PCB_Z + PCB_T + 1)
+    for (u0, u1) in PSU_CONN_U:          # PSU card-edge connectors, open toward the rear (B3)
+        mb = mb + box(MB_X + u0, MB_X + u1, MB_Y1 - PSU_CONN_V - PSU_CONN_DV, MB_Y1 - PSU_CONN_V,
+                      PCB_Z + PCB_T, PCB_Z + PCB_T + PSU_CONN_H)
+    mb = mb + union(io_ports())          # rear I/O overhang past the PCB edge (B7): step 17b now tests it
     out.append(Part("MB_X10DRU-XLL_envelope", "buy", 1, [mb], C_BUY["mb"],
-                    note="431.8 x 426.72 [PUB]; PSU recess outline is a placeholder (M01)."))
+                    note="431.8 x 426.72 [PUB] with the cut-outs, PSU connectors and rear ports [EST, M01/M11/M12]."))
+    sts = [cyl((x, y, DECK_TOP), (x, y, PCB_Z), 6.35) for (x, y) in (mb_hole_xy(u, v) for (u, v) in (MB_HOLES or MB_HOLES_EST))]
+    out.append(Part("MB_standoffs_M3x8", "buy", len(sts), sts, C_BUY["mb"],
+                    note=("at MB_HOLES" if MB_HOLES else "at the 10 photo-estimated holes MB_HOLES_EST (clash check only)")
+                    + "; 5.5 AF x 8 F-F, M3 wafer from below (J17)"))
     coolers = []
     for (xc, yc) in COOLER_XY:
         z0 = PCB_Z + PCB_T + IHS_ABOVE_PCB
@@ -613,19 +789,19 @@ def purchased():
     out.append(Part("NH-D9DX_i4_3U_envelope", "buy", 2, coolers, C_BUY["cooler"],
                     note="Socket centres are placeholders scaled from the OEM top photo (M04)."))
     dimms = []
-    for (xc, yc) in COOLER_XY:
-        for side in (-1, 1):
-            for i in range(4):
-                x = xc + side * (50.0 + i * 6.0)
-                dimms.append(box(x - 0.7, x + 0.7, yc - 70, yc + 70, PCB_Z + PCB_T, PCB_Z + PCB_T + 31.0))
+    for (u0, u1) in DIMM_U:              # 4 slots per group, from the manual photo [EST]
+        for i in range(4):
+            x = MB_X + u0 + 3.5 + i * (u1 - u0 - 7.0) / 3
+            dimms.append(box(x - 0.7, x + 0.7, MB_Y1 - DIMM_V[1], MB_Y1 - DIMM_V[0], PCB_Z + PCB_T, PCB_Z + PCB_T + 31.0))
     out.append(Part("DDR4_RDIMM_envelopes", "buy", 16, dimms, C_BUY["dimm"],
-                    note="Illustrative DIMM banks beside each socket (placeholder positions)."))
+                    note="16 RDIMMs in the 4 slot groups traced from the manual photo [EST]."))
     psus = []
     for xr in (7.746, 84.221):
         x0 = rear_to_front(xr, 74.5) + 0.5
         z0 = 4.16 + REAR_DZ + 0.5
-        psus.append(box(x0, x0 + PSU["w"], D - PSU["l"] + 2.0, D + 4.0, z0, z0 + PSU["h"]))
-    out.append(Part("PWS-751P-1R_envelope", "buy", 2, psus, C_BUY["psu"], note="73.5 x 40 x 203 [PUB]"))
+        psus.append(box(x0, x0 + PSU["w"], PSU_Y0, PSU_Y0 + PSU["l"], z0, z0 + PSU["h"]))
+    out.append(Part("PWS-751P-1R_envelope", "buy", 2, psus, C_BUY["psu"],
+                    note=f"73.5 x 40 x 203 [PUB]; seated in the board connectors, {PSU_REAR_PROUD:.1f} mm proud of the rear panel (M11)"))
     fans = []
     for xc in FAN_X:
         f = box(xc - 60, xc + 60, FAN_WALL_Y + T, FAN_WALL_Y + T + FAN["depth"], FAN_Z - 60, FAN_Z + 60)
@@ -656,33 +832,23 @@ def purchased():
     return out
 
 
-# ============================================================== sleds
+# ============================================================== drive trays (Supermicro OEM)
 def sled_set(open_lane=None):
-    body = SL.sled_body()
-    hnd = SL.handle(0.0)
-    hnd_open = SL.handle(SL.HANDLE_MAX_DEG)
-    lat = SL.latch()
-    spn = SL.fibre_spine()
+    """The 12 Supermicro trays with drives; open_lane=(row, lane) is drawn 40 mm out, handle open."""
+    t_closed, t_open = SL.tray(True), SL.tray(False)
     drv = SL.drive_envelope()
-    bodies, handles, latches, spines, drives = [], [], [], [], []
+    trays, drives = [], []
     for r in range(NR):
         for k in range(NL):
-            loc = Location((lane_x(k), 0.0, ROW_BASE[r]))
             pulled = (open_lane == (r, k))
-            dy = -40.0 if pulled else 0.0
-            l2 = Location((lane_x(k), dy, ROW_BASE[r]))
-            bodies.append(body.moved(l2))
-            handles.append((hnd_open if pulled else hnd).moved(l2))
-            latches.append(lat.moved(l2))
-            spines.append(spn.moved(l2))
+            l2 = Location((lane_x(k), -40.0 if pulled else 0.0, ROW_BASE[r]))
+            trays.append((t_open if pulled else t_closed).moved(l2))
             drives.append(drv.moved(l2))
     return [
-        Part("P01_sled_body", "print", NR * NL, bodies, C_PRINT, note="PETG, upright, 0.2 mm layers, 5 walls"),
-        Part("P02_handle", "print", NR * NL, handles, C_HANDLE, note="PETG, face down"),
-        Part("P03_latch", "print", NR * NL, latches, C_LATCH, note="PETG (red), flat; replaceable flexure"),
-        Part("P04_fibre_spine", "print", NR * NL, spines, C_PRINT, note="PETG/PLA+, flat; 2 x 1 mm PMMA fibre"),
-        Part("HDD_3.5in_envelope", "buy", NR * NL, drives, C_BUY["drive"], note="101.85 x 147 x 26.11 [PUB]"),
-    ], dict(body=body, handle=hnd, latch=lat, spine=spn)
+        Part("TRAY_SM_3.5in", "buy", NR * NL, trays, C_PRINT,
+             note="Supermicro 3.5in hot-swap tray, red push-button release (MCP-220-00075-0B family); envelope [HOLD M14/M19/M20]"),
+        Part("HDD_3.5in_envelope", "buy", NR * NL, drives, C_BUY["drive"], note="101.6 x 147 x 26.11 in the tray [PUB]"),
+    ], dict(tray=t_closed, tray_open=t_open, drive=drv)
 
 
 MATE_REPORT, SLOT_REPORT = [], []

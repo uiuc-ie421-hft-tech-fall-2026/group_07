@@ -2,6 +2,7 @@
 from __future__ import annotations
 import os
 import ezdxf
+from repro import pin_dxf
 
 LAYER_COL = {"CUT": 7, "LANCE": 1, "BEND_UP": 3, "BEND_DOWN": 5, "HEM": 6, "TAB_+N": 2, "TAB_-N": 4, "NOTE": 8}
 SVG_COL = {"CUT": "#000000", "LANCE": "#d00000", "UP": "#008800", "DOWN": "#0044cc", "HEM": "#aa00aa",
@@ -31,7 +32,7 @@ def write_flat(name, fl, qty, out_dir, gauge="1/32 in"):
     ys = [p[1] for p in fl["outline"]]
     msp.add_text(f"{name} QTY {qty}  t={gauge}", dxfattribs={"layer": "NOTE", "height": 4}).set_placement(
         (min(xs), min(ys) - 8))
-    doc.saveas(os.path.join(out_dir, f"{name}.dxf"))
+    pin_dxf(doc).saveas(os.path.join(out_dir, f"{name}.dxf"))
     x0, y0, x1, y1 = min(xs) - 10, min(ys) - 20, max(xs) + 10, max(ys) + 10
     w, h = x1 - x0, y1 - y0
 

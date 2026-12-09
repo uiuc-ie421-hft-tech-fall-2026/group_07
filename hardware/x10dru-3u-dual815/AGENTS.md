@@ -57,15 +57,15 @@ coordinates are converted with `params.rear_to_front()`. HOLD items live in
 
 ## Handoff 2026-11-16: where Rev C.1 stands, and the open OEM-tray question
 
-**State of the build (all checks passing at this point):** `build_all.py` → 0 DFM findings,
-35/35 checks, 0 nest overlaps, 148 fasteners / 0 conflicts, every assembly step OK. Purchase
-3 x 24x36 ($110.94), ~19 mm between parts. A full run takes ~4 min.
+**State of the build (2026-11-17, after the review fixes):** see the review section below for the
+current numbers. Purchase 3 x 24x36 ($110.94), ~19 mm between parts. A full run takes ~4-5 min
+and now exits 1 with a FAIL line if anything fails.
 
-**Fit test (cut first):** 8 parts in a fixed 560 x 164 block (`FIT_GAP = 12`): T01/T02 divider
+**Fit test (cut first):** 8 parts in a 570 x 164 block pinned in `FIT_BLOCK_PIN` (`FIT_GAP = 12`): T01/T02 divider
 coupons, T03 base, T04 top tie, T05 fold coupon, T07 hole/slot coupon, T08 4 mm lip coupon
 (new), and a spare S15 Z-clip (`FLATS["FIT:S15_BP_clip_sample"]`). Outputs:
 `cut/waterjet/SHEET_3_24x36_RUN1_fit_test.dxf`, `SHEET_3_24x36_RUN2.dxf` (block drawn on
-LABEL_NO_CUT), `FIT_BLOCK_560x164.dxf` (also in `revC/fit-test/cut/`). Code: `nest.block()`,
+LABEL_NO_CUT), `FIT_BLOCK_570x164.dxf` (also in `revC/fit-test/cut/`). Code: `nest.block()`,
 `reserve=` in `nest.pack/purchase/spread`, `keepout=` in `waterjet.write_sheet`. Procedure:
 `revC/fit-test/FIT_TEST.md` §0–§4. Nothing has been cut yet; kerf (0.85) and K-factor are
 still estimates (BUILD_PLAN R12).
@@ -97,24 +97,27 @@ sleds P01–P04 and light pipes, regenerate fit-test T01–T04 in 1/64 and add a
 tray-front datum, and the **815TQ connector pitch (now critical: 107.95 is an estimate,
 ±1.5)**. Do not cut T01–T04 until this is decided.
 
-**Review 2026-11-17: 9 design issues and 5 build-script issues found, none fixed.** The full
-list with evidence and fix directions is `revC/REVIEW_2026-11-17.md`; read it before changing
-geometry. The ones that change cut parts:
+**Review 2026-11-17: found and then fixed the same day** (user: "address the issues"). The
+status table at the top of `revC/REVIEW_2026-11-17.md` says what changed for each ID. Choices made
+without asking, which the user may want to revisit:
 
-- V01 (high): the bay floor's front edge is unsupported and `bay_box_deflection` models a beam
-  that does not exist.
-- V02 (high): lanced ledge tabs come out 0.3-0.8 mm above `ROW_BASE` (no bend setback on lances).
-- V03: divider slots allow +/-0.40 mm, more than the sled clearance.
-- V04: backplanes are held at the top edge only (all rows, not just row 0).
-- V05: lid screw heads put the chassis over 3U (134.65 vs 133.35).
-- V06 / V07: rack ears held by 2 x M5 at the top only; rear panel top edge not fastened to A03.
-- S01: the fit-test block asserts a single gauge, so 1/64 dividers stop the build.
+- V01: the bay now HANGS FROM THE BAND. Divider bottom tabs fold under the floor (chassis has to
+  be tipped at assembly step 4), the front top tab is at y = 31 behind a 24 mm band flange, and
+  J07 has a screw beside each divider. Alternatives were "require a shelf" or a floor front lip.
+- V05: `H` is now 131.35 (was 132) with wafer lid screws, so 3U holds over the heads; cooler-to-lid
+  dropped to 1.8 mm (limit 1.5). Everything z-related regenerated from params.
+- V06: 3 x M4 per ear through the skin (nuts inside, fitted before the bay); all ear heads
+  countersunk. V07: rear panel top edge -> A03 with 3 x M3 (J20).
+- V02: ledge reach 2.2 -> 2.5 and `LANCE_R` (assumed t) sets the lance so the tab top is on the
+  row height. V03: staggered 1.6 mm slots (0.1 mm on the bearing face). V08: S15/S16 flats
+  generated with the bend deduction (clip screw 6.0 -> 6.5, clamp middle 10 -> 11).
+- Screws 150 -> 161. Fit block 560 -> 570 wide, pinned.
 
-Fix V02 and V03 before cutting RUN 1 (they change T01-T04). The design choices in V01-V07 are
-the user's: ask first. Mark each ID fixed in the review file as it is done.
+Still open from the review: V04 (screw each backplane through its own holes, needs M06) and V09
+(side-to-side connector position, M18). With `T_DIV` = 1/64 the build stops on 6 hole-to-bend
+findings at the outer dividers' slots; fix that as part of the tray rework.
 
-**Still open from before:** kerf and K-factor from the fit test, HOLD items M01–M17, row-0
-backplane retention check.
+**Still open from before:** kerf, K-factor and `LANCE_R` from the fit test, HOLD items M01–M18.
 
 **Environment notes:** the build venv lived in a temp scratchpad (build123d + ezdxf + PIL +
 numpy; see `revC/requirements.txt`) and may be gone, so recreate it if needed. Treat

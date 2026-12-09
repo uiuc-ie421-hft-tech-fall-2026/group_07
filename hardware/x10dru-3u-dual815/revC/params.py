@@ -19,8 +19,9 @@ import math
 
 # ---------------------------------------------------------------- stock
 T = 0.79375             # [DES] SHELL sheet: 1/32 in steel (22 ga = 0.76 also fine; measure, M13)
-T_DIV = T               # [DES] bay dividers: same 1/32 gauge (one stock, one bend calibration).
-                        #       Set to 0.396875 to go back to 1/64 dividers.
+T_DIV = 0.396875        # [DES] bay dividers: 1/64 in (user decision 2026-12-08: the bay takes the
+                        #       real Supermicro trays, 107.1 over the rails, so at the 107.95 lane
+                        #       pitch only 0.85 mm is left between trays; 1/32 cannot fit).
 
 
 def gauge_name(t):
@@ -29,7 +30,9 @@ def gauge_name(t):
 
 GAUGE = {T: gauge_name(T), T_DIV: gauge_name(T_DIV)}
 HOLE_D = 3.4            # [DES] universal fastener hole: 1/8 in blind rivet OR M3 screw
-HEAD_BELOW_FLOOR = 1.0  # [DES] max head height under the floor (domed rivet / M3 wafer head)
+HEAD_BELOW_FLOOR = 1.0  # [DES] max head height under the floor (domed rivet / M3 wafer head / folded divider tab)
+HEAD_ABOVE_LID = 1.0    # [DES] max head height on top of the lid (M3 wafer heads, J11/J12)
+U3 = 133.35             # [PUB] EIA-310 3U pitch: body + heads above and below must fit in it
 FASTENING = "screw"     # [DES] user choice: "screw" (default) or "rivet"; same cut files either way
 SHEET_CATALOG = [       # [DES] supplier quote 2026-11-13: (label, W, H, price USD, in stock)
     ("24x36", 609.6, 914.4, 36.98, 3),
@@ -50,8 +53,7 @@ SHEET_EDGE = 12.7               # [DES] clamp / weight margin and sheared-edge t
 NEST_GAP_MIN = 6.0              # [DES] required part-to-part gap: kerf + lead-in/out + a skeleton
                                 #       stiff enough that 0.8 mm sheet does not flutter
 NEST_GAP_MAX = 20.0             # [DES] after choosing the purchase, parts are spread up to this
-NEST_GAP = NEST_GAP_MIN
-BEND_TOL = 0.4                  # [EST] +/- bend-line position on the angle-clamp brake
+BEND_TOL = 0.4                  # [EST] +/- fold position on a hand-folded perforated line
 SLOT_FLOAT = 2 * BEND_TOL       # [DES] flange holes are slotted this much along the bend normal;
                                 #       the mating flat hole is round and locates the joint
 RELIEF_W = 1.5                  # [DES] bend-relief notch width (>= kerf, >= t, >= WJ_MIN_HOLE)
@@ -61,7 +63,7 @@ RELIEF_W = 1.5                  # [DES] bend-relief notch width (>= kerf, >= t, 
 PERF_W = 1.5                    # [DES] slot width across the bend (>= WJ_MIN_HOLE)
 PERF_L = 6.0                    # [DES] slot length along the bend
 PERF_BRIDGE = 4.0               # [DES] metal left between slots: 60 % of the line removed
-PERF_END = 3.0                  # [DES] solid metal kept at each end of a bend
+PERF_END = 3.0                  # [DES] solid metal kept at each end of a bend (plus the relief reach at a corner relief)
 PERF_MIN_LEN = 25.0             # [DES] shorter bends (small parts) are folded in a vise
 TAB_W = 10.0                    # [DES] locating tab width (dividers, fan wall, PSU divider)
 TOP_RAIL_Y1 = 160.0     # [DES] top side rails stop here: the motherboard (431.8) and backplanes
@@ -69,12 +71,11 @@ TOP_RAIL_Y1 = 160.0     # [DES] top side rails stop here: the motherboard (431.8
 SKIN_LIP = 4.0          # [DES] inward top lip on the skins = lid seat behind the rails (< 5.6 board gap)
 A = 19.05               # [DES] 3/4 in angle leg
 AT = 3.175              # [DES] 1/8 in angle wall
-SHEET_STOCK = (609.6, 1219.2)   # [DES] nominal 24 x 48 in sheet, verify on purchase
 ANGLE_STOCK_LEN = 2438.4        # [DES] 8 ft angle lengths
 KERF = 3.0                      # [DES] saw kerf allowance
 
-# Bend allowance for hand-brake bends: inside radius ~= t, K = 0.44 (calibrate with the
-# fit-test coupons, one per gauge)
+# Bend allowance for hand folds: inside radius ~= t, K = 0.44 (calibrate with the fit-test
+# coupons, one per gauge)
 K_FACTOR = 0.44
 
 
@@ -98,8 +99,8 @@ BEND_DEDUCT_90 = bend_deduct(T)
 # ---------------------------------------------------------------- envelope
 W = 443.0               # [DES] OEM SC836 body is 437; +6 for the internal angle frame.
                         #       443 + 2*3.175 ear legs = 449.35 < 450 EIA-310 opening.
-D = 692.0               # [DES] (OEM CSE-119UTS is 704.85); set by bay+fan+board stack
-H = 132.0               # [DES] 3U = 133.35; 1.35 mm rack clearance
+H = U3 - HEAD_BELOW_FLOOR - HEAD_ABOVE_LID   # [DES] 131.35: body + 1 mm heads each side = exactly 3U
+                        #       (review V05: at 132 the lid screw heads made it 134.65)
 W_IN = W - 2 * T
 LID_IN = H - T          # underside of lid
 
@@ -115,34 +116,45 @@ PITCH = 107.95          # [EST] BPN-SAS-815TQ connector pitch (~108.0 +/-1.5 sca
 ROW_P = 32.0            # [DES] row pitch; >= 815TQ PCB height 29.2 [EST] + clips
 X0 = (W - NL * PITCH) / 2               # 5.6: centreline of left outer divider
 DIV_X = [X0 + k * PITCH for k in range(NL + 1)]
-SLIDE_CLR = 0.30        # [DES] per side, sled wall to divider face (1/32 dividers)
-SW = PITCH - T_DIV - 2 * SLIDE_CLR      # sled width 106.853
-SLED_X_OFF = T_DIV / 2 + SLIDE_CLR      # sled left edge from its left divider centreline
-BEZEL_CLR = 0.45        # [DES] extra per-side clearance at the bezel (divider hem)
-BEZEL_W = SW - 2 * BEZEL_CLR
+# ---- drive trays: Supermicro OEM 3.5in hot-swap trays (user decision 2026-12-08) ------------
+# Black tray with the red push-button release (MCP-220-00075-0B family; the user named
+# 05-SC82708-XX00C104). Values are from a printable replica (Thingiverse 5173252, reported to fit a
+# CSE-815) until the user's tray is measured (M14, M19, M20). Tray-local coordinates: x 0..TRAY_W left
+# to right seen from the front, y 0 = tray front face (= chassis front when latched), z 0 = underside
+# of the side rails (what rests on the floor / ledge tabs).
+TRAY_W = 107.1          # [HOLD] width over the side rails = width of the front (M14)
+TRAY_RAIL_W = (2.5, 3.0)        # [HOLD] left / right rail thickness beside the drive (M14)
+TRAY_FRONT_H = 28.0     # [HOLD] front (handle + grille) height (M14)
+TRAY_FRONT_D = 26.25    # [HOLD] front block depth (M14)
+TRAY_RAIL_H = 20.7      # [HOLD] side rail height (M14)
+TRAY_L = 180.0          # [HOLD] overall length to the rails' rear end (M19)
+TRAY_DRIVE_Y = 26.25    # [HOLD] drive front face behind the tray front (M19)
+TRAY_DRIVE_Z = 0.0      # [HOLD] drive bottom above the rail underside (replica: level) (M19)
+TRAY_HOOK = dict(side=-1, y0=TRAY_FRONT_D + 0.75, y1=TRAY_FRONT_D + 4.75, dz0=15.0, dz1=24.0,
+                 reach=0.2)     # [HOLD] latch hook when closed (M20): side -1 = it reaches into the
+                                #        LEFT divider of its lane; y/dz = hook extent (tray-local);
+                                #        reach = how far its tip may pass the divider's far face
+HOOK_WIN = dict(y0=TRAY_FRONT_D + 0.25, y1=TRAY_FRONT_D + 10.25, dz0=13.0, dz1=26.0)   # [HOLD] window in
+                                #        the hook-side divider (M20); its FRONT edge is the catch
+SLIDE_CLR = (PITCH - T_DIV - TRAY_W) / 2    # 0.227 per side, tray rail to divider face (OEM-like)
+SLED_X_OFF = T_DIV / 2 + SLIDE_CLR      # tray left edge from its left divider centreline
 
 DRIVE_W, DRIVE_L, DRIVE_H = 101.85, 147.0, 26.11   # [PUB] max envelope (Seagate example)
-DRIVE_SIDE_HOLES_Y = (28.5, 130.1)      # [PUB] SFF-8301 side holes from drive front
-DRIVE_SIDE_HOLE_Z = 6.35                # [PUB] above drive bottom
-DRIVE_INNER = 102.1                     # [DES] sled pocket width
-WALL_T = (SW - DRIVE_INNER) / 2         # 2.376 sled wall
-
-SLED_FLOOR = 1.2        # [DES] bottom cross-rib thickness under the drive
-SLED_WALL_H = 30.1      # [DES] wall top (fibre spine sits on the right wall)
-BEZEL_H = ROW_P - 1.0   # 31.0: 1 mm gap between bezels
-BEZEL_D = 9.0           # [DES] bezel depth (y)
-DRIVE_FRONT_Y = 10.0    # [DES] drive front face, sled-local y
-SLED_LEN = 163.0        # [DES] incl. rear light-pickup block
+DRIVE_INNER = 102.1                     # [DES] PT01 jig: bare-drive guide width
+DRIVE_FRONT_Y = TRAY_DRIVE_Y            # chassis y of the drive front (tray front at y = 0)
 
 ROW_BASE = [DECK_TOP + k * ROW_P for k in range(NR)]   # row 0 slides on the floor itself
-ROOF_Z = ROW_BASE[-1] + BEZEL_H + 1.0   # 103.5: underside of cage roof
-DIV_Y0, DIV_Y1 = 0.5, 163.5             # divider front/rear edge (rear: 2 mm ahead of the PCB face)
-DIV_HEM = 0.0                           # [DES] no hem: a hem would eat the 0.35 slide clearance
-LEDGE_PROTRUDE = 2.2                    # [DES] lanced ledge tab width into lane
+ROOF_Z = ROW_BASE[-1] + ROW_P           # 96.79: underside of cage roof
+DIV_HEM = 0.0                           # [DES] no hem: a hem would eat the 0.23 slide clearance
+LEDGE_PROTRUDE = 2.0                    # [DES] lanced ledge tab reach into the lane (beyond the divider face);
+                                        #   2.0 keeps the tab tip 0.7 inside the rail, clear of the drive (D6)
+LANCE_R = T_DIV                         # [EST] inside radius of a plier-bent ledge tab; measure on T01/T02
+                                        #       (FIT_TEST 3) and enter it here. The lance is drawn so the
+                                        #       tab TOP lands on ROW_BASE for this radius (review V02).
 LEDGE_LEN = 14.0
-LEDGE_Y_RIGHT = [16, 74, 128]           # tabs bent toward +x (lane on right)
-LEDGE_Y_LEFT = [34, 92, 146]            # tabs bent toward -x (lane on left)
-HOOK_WIN = dict(y0=2.5, y1=5.5, dz0=3.2, dz1=12.2)    # [DES] cam window (handle-bar height), 2.0 mm ligament ahead
+LEDGE_Y_RIGHT = [24, 80, 136]           # tabs bent toward +x (lane on right): under the tray's left rail; the
+                                        #   front one straddles the hook window and stiffens its edge (D2)
+LEDGE_Y_LEFT = [42, 100, 158]           # tabs bent toward -x (lane on left): under its right rail
 
 # Backplane (BPN-SAS-815TQ) [EST] from Astra's scaled manual reconstruction
 BP_W, BP_H, BP_T = 422.603, 29.183, 1.6
@@ -153,38 +165,84 @@ BP_LED_X = [96.303, 204.279, 312.438, 420.414]
 BP_LED_Z = (13.862, 19.334)                         # fault (D5..), activity (D12..)
 DRIVE_CONN_Z = 4.5      # [HOLD] SATA connector centreline above drive bottom (M05)
 MATE_GAP = 8.5          # [HOLD] drive rear face to PCB front face when mated (M05)
-BP_Y = DRIVE_FRONT_Y + DRIVE_L + MATE_GAP   # 165.5 PCB front face (slotted +/-3)
+BP_Y = DRIVE_FRONT_Y + DRIVE_L + MATE_GAP   # 181.75 PCB front face (set by MATE_GAP; not slotted)
+DIV_Y0, DIV_Y1 = 0.5, BP_Y - 2.0        # divider front/rear edge (rear: 2 mm ahead of the PCB face)
 BP_PAD = 2.0            # [DES] insulating pad between PCB and post
 # rear-side (cable side) clear zones read off the manual's placement drawing [EST]
 BP_POST_FV = [72.0, 185.0, 296.0, 374.5]   # post centres, from PCB left (front view)
+DRIVE_CONN_DX = 15.3    # [HOLD] SATA plug centre right of the drive centreline, seen from the front
+                        #       (M18; 15.3 is only what the scaled 815TQ implies)
 
 # ---------------------------------------------------------------- fans / airflow
 FAN = dict(size=120.0, depth=25.0, hole_pitch=105.0, hole_d=4.5, bore=116.0)  # [PUB]
 FAN_X = [W / 2 - 136.0, W / 2, W / 2 + 136.0]
-FAN_WALL_Y = 212.0
+BP_CABLE_SPACE = 41.0   # [DES] backplane rear face to fan wall: SATA/power cable space
+FAN_MB_GAP = 16.0       # [DES] fan rear face to the motherboard front edge: cable/bend space
+FAN_WALL_Y = BP_Y + BP_T + BP_CABLE_SPACE   # 224.35
 FAN_Z = DECK_TOP + 3.0 + FAN["size"] / 2   # fans clear the fan-wall flange screw heads
 
 # ---------------------------------------------------------------- motherboard
 MB_W, MB_D = 431.8, 426.72      # [PUB] X10DRU-X/XLL manual p.1-9
 MB_REAR_GAP = 7.0               # [HOLD] PCB rear edge to inside of rear panel
+# depth follows the front-to-rear stack (tray + 815TQ + cables + fans + board), whole mm
+# (OEM CSE-119UTS for this board is 704.85; 692 with the printed sleds)
+D = float(math.ceil(FAN_WALL_Y + T + FAN["depth"] + FAN_MB_GAP + MB_D + MB_REAR_GAP + T))   # 701
 MB_X = (W - MB_W) / 2
 MB_Y1 = D - T - MB_REAR_GAP
 MB_Y0 = MB_Y1 - MB_D
+MB_HOLES = []                   # [HOLD] (u, v) mm of each mounting-hole centre, u from the PCB LEFT edge
+                                #        (seen from the front), v forward from the PCB REAR (I/O) edge.
+                                #        Supermicro publishes no coordinates (M02). Once filled: the floor
+                                #        gets the standoff holes cut, and print kit PT06 gets a peg per hole.
+
+
+def mb_hole_xy(u: float, v: float):
+    """Chassis (x, y) of a motherboard hole given in MB_HOLES coordinates."""
+    return MB_X + u, MB_Y1 - v
+
+
+# Board shape and parts traced from the top-view photo in the X10DRU-X/XLL manual (rev 1.2a, p.1-3),
+# scaled to the published 431.8 x 426.72 outline (0.362 / 0.354 mm per pixel): +/-3-4 mm.  [EST] until
+# checked on the real board with the 1:1 paper template fit-test/board_check_letter.pdf (M01, M02, M04, M11).
+# u from the PCB LEFT edge (seen from the front), v forward from the REAR (I/O) edge, as MB_HOLES.
+# The left edge exists only at v > 259 and the rear edge only at u 97-241: u / v are measured from
+# those edge LINES extended.
+MB_CUTOUTS = [                    # (u0, u1, v0, v1) inside the 431.8 x 426.72 rectangle with no PCB
+    (0.0, 97.4, 0.0, 259.0),      # rear-left: the two full-height PCIe cards sit over it
+    (241.0, 278.0, 0.0, 64.0),    # notch beside the I/O block
+    (278.0, MB_W, 0.0, 181.5),    # rear-right: the two PSUs sit in it (PSU_CONN_V)
+]
+MB_HOLES_EST = [(105.0, 10.0), (235.0, 23.0), (261.0, 75.0), (212.0, 168.0), (115.0, 179.0),
+                (288.0, 208.0), (76.0, 265.0), (202.0, 315.0), (143.0, 420.0), (337.0, 420.0)]
+                                  # 10 of the 15 holes visible in the photo: template targets and the
+                                  # standoff clash check only; never cut from these (MB_HOLES does that)
+CPU_UV = [(104.0, 326.0), (298.0, 315.0)]      # [EST] CPU2 (left) / CPU1 (right) socket centres
+DIMM_U = [(21.0, 50.0), (169.0, 199.0), (216.0, 246.0), (364.0, 395.0)]   # [EST] 4 slots per group
+DIMM_V = (265.0, 418.0)                        # [EST] slot ends incl. latches
+PSU_CONN_V = 181.5                # [EST][HOLD M11] PCB edge at the two PSU card-edge connectors (their open face)
+PSU_CONN_U = [(283.0, 352.0), (361.0, 430.0)]  # [EST] PSU2 / PSU1 connector bodies
+PSU_CONN_DV, PSU_CONN_H = 22.5, 12.0           # [EST] connector body depth (v) and height above the PCB
 STANDOFF = 8.0                  # [DES] M3 x 8 F-F standoff on the flat floor, M3 wafer screw from below (<= 1 mm)
 PCB_T = 2.0                     # [HOLD] measure (M03)
 IHS_ABOVE_PCB = 8.0             # [HOLD] measure (M04)
 PCB_Z = DECK_TOP + STANDOFF
 COOLER = dict(w=95.0, d=95.0, h=110.0)          # [PUB] NH-D9DX i4 3U
-COOLER_XY = [(157.0, 350.0), (299.0, 350.0)]    # [HOLD] x scaled from the OEM top photo; y kept
-                                                #        ahead of the 266.7 mm FH cards (M04)
+COOLER_XY = [(MB_X + u, MB_Y1 - v) for (u, v) in CPU_UV]   # [EST] socket centres from the photo (M04);
+                                                #   the coolers are symmetric, so cooler centre = socket centre
 COOLER_TOP = PCB_Z + PCB_T + IHS_ABOVE_PCB + COOLER["h"]
 
 # ---------------------------------------------------------------- lid support bridges
-BRIDGE_Y = [275.0, 405.0, 540.0]   # [DES] front faces; outside cooler footprints (M04)
-TOP_RAIL_Z0 = LID_IN - A        # 112.55 bottom of top side rails
+BRIDGE_Y = [MB_Y1 - v for v in (409.2, 255.0, 144.2)]   # [DES] front faces, v from the PCB rear edge; outside
+                                                         #   the coolers (M04).  Bridge 2 moved 279.2 -> 255 so it
+                                                         #   clears the real CPU1 cooler and its exhaust (B2, T9)
+TOP_RAIL_Z0 = LID_IN - A        # 111.51 bottom of top side rails
 
 # ---------------------------------------------------------------- PSU / rear
 PSU = dict(w=73.5, h=40.0, l=203.0)   # [PUB] PWS-751P-1R
+PSU_SEAT_GAP = 1.0                # [HOLD M11] PSU body front face to the connector face when seated
+PSU_Y0 = MB_Y1 - PSU_CONN_V + PSU_SEAT_GAP   # chassis y of a seated PSU's front face: set by the board, not D
+PSU_BAY_Y0 = MB_Y1 - PSU_CONN_V + 1.0        # PSU-bay walls, skids and cage stop 1 mm behind the PCB edge
+PSU_REAR_PROUD = PSU_Y0 + PSU["l"] - D       # how far a seated PSU stands out of the rear panel (handle end)
 REAR_DX = -1.0                  # R1 was laid out in a 445 panel; ours is 443 (centred OEM band)
 REAR_DZ = PCB_Z - 9.42          # rear ports keep their Rev C relation to the BOARD (was 9.354 / -0.066)
 PSU_SKID_LAYERS = 4             # [DES] PSUs ride on stacked 1/32 strips (no formed rails)
@@ -197,7 +255,7 @@ def rear_to_front(x_rear: float, w: float = 0.0) -> float:
 
 # ---------------------------------------------------------------- front control panel
 BAND_Z0 = ROOF_Z + T            # front band (intake + controls) bottom
-BAND_Z1 = 128.0                 # band face top (lid front flange covers to 132)
+BAND_Z1 = LID_IN - AT          # band face top = underside of the A01 rail flange (lid front flange covers to H)
 CP_X1 = W - 8.0                 # right end of the control cluster
 # Control panel items (front view, x centre measured from W, z centre): [DES]
 CONTROLS = [
@@ -219,22 +277,47 @@ SKIN_POST_Z0 = 12.5          # posts on the skin start above the 12 mm floor-pan
 
 # ---------------------------------------------------------------- rack ears
 EIA_HOLE_HALF = 465.1 / 2       # [PUB] EIA-310 hole spacing / 2
-EAR_HOLE_Z = [22.225 - 0.675, 66.675 - 0.675, 111.125 - 0.675]   # centred 3U, 132 body
+RACK_OPENING = 450.0            # [PUB] EIA-310 minimum clear width between the rack rails
+RACK_RAIL_CLR = 0.0             # [DES] clearance a side to the rails. 0: no rack (user, 2026-12-08), so the ears
+                                #       only have to fit the bare EIA opening; use 1.0 if it ever goes in a rack
+EAR_SLOT = (10.0, 6.6)          # [DES] rack-screw slot in the ear face: width across (x), height (z)
+EAR_EDGE_MIN = 1.5              # [DES] least web from the slot to the free edge of the ear face leg
+EAR_U0 = (H + HEAD_ABOVE_LID - HEAD_BELOW_FLOOR - U3) / 2   # rack-unit bottom in chassis z (-1.0)
+EAR_HOLE_Z = [EAR_U0 + z for z in (22.225, 66.675, 111.125)]   # [PUB] middle hole of each U
+EAR_BOLT_Z = (LID_IN - A + 4.0, LID_IN - AT - 3.5)             # M5 flat head into the tapped A01 web
+EAR_LOW_Z = (20.0, 55.0, 90.0)  # [DES] M4 flat head through ear + skin, low nut inside (review V06)
+# ---- tab-and-slot fit (review V03) ---------------------------------------------------------
+TAB_SLOT_W = WJ_MIN_HOLE + 0.1  # slot width across the tab: the jet will not pierce narrower
+TAB_SLOT_END = 0.40             # [DES] clearance per end of a slot, along the tab
+TAB_SLOT_SNUG = 0.10            # [DES] clearance on the BEARING face; slots alternate which face of
+                                #       the tab bears, so a part is held to +/-(SNUG + part tol)
 
-# ---------------------------------------------------------------- printed sled
-GRILLE_COLS, GRILLE_ROWS = 5, 3         # [DES] user choice: 5 wide x 3 tall, in the FIXED bezel
-GRILLE_SLOT = (13.0, 3.4)               #       above the handle bar (OEM arrangement).
-GRILLE_PITCH = (15.0, 4.6)              #       GRILLE_ROWS = 4 gives 2.4 mm slots (0.8 mm ribs)
-FIBRE_D = 1.0                           # [DES] 1.0 mm PMMA end-glow fibre, x2 per sled
-SIDE_SCREW = "6-32 x 3/16 in 82 deg flat head"   # [PUB] check drive penetration <= 3.56
 
 # ---------------------------------------------------------------- rows/backplane derived
+BP_FLOOR_TAPE = 0.1    # [DES] Kapton under the bottom 815TQ when it stands on the floor
+
+
+def bp_z0_design(row: int) -> float:
+    """PCB bottom edge for a row, from the drive bottom + connector offsets."""
+    return ROW_BASE[row] + TRAY_DRIVE_Z + DRIVE_CONN_Z - BP_CONN_Z
+
+
+# With the tray's drive bottom level with its rails (TRAY_DRIVE_Z = 0) the bottom board's edge is
+# only ~0.03 above the floor: no room for an S15b seat under it, so it stands on the floor on tape.
+BP0_ON_FLOOR = bp_z0_design(0) - DECK_TOP < T + 0.3
+
+
 def bp_z0(row: int) -> float:
-    """PCB bottom edge for a row, from drive bottom + connector offsets."""
-    drive_bottom = ROW_BASE[row] + SLED_FLOOR
-    return drive_bottom + DRIVE_CONN_Z - BP_CONN_Z
+    """PCB bottom edge for a row as built (row 0 on the floor when BP0_ON_FLOOR)."""
+    if row == 0 and BP0_ON_FLOOR:
+        return DECK_TOP + BP_FLOOR_TAPE
+    return bp_z0_design(row)
 
 
 def lane_x(lane: int) -> float:
-    """Sled-left-edge x in chassis coordinates for a lane."""
+    """Tray-left-edge x in chassis coordinates for a lane."""
     return DIV_X[lane] + SLED_X_OFF
+# ---- fit-test block (review S02) -----------------------------------------------------------
+# Pin each gauge's block size here once its RUN 1 has been cut: the build then refuses to change
+# it, so RUN 2 stays nested against the real keep-out.  Empty = recompute the smallest block.
+FIT_BLOCK_PIN = {"1/32 in": (570.0, 164.0)}   # pinned 2026-11-17, before RUN 1 was cut

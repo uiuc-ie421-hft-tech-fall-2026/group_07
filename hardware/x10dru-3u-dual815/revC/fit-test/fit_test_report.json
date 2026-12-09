@@ -4,27 +4,184 @@
   113.55,
   221.5
  ],
- "divider_inner_face_gap": 107.156,
- "sled_width": 106.556,
- "expected_side_clearance": 0.3,
+ "divider_gauge": "1/64 in",
+ "divider_inner_face_gap": 107.553,
+ "tray_width": 107.1,
+ "expected_side_clearance": 0.227,
  "tab_top_above_base": [
   0.0,
   32.0
  ],
- "hold_down_gap_above_wall": 1.106,
- "cam": {
-  "stroke_mm": 4.098,
-  "engages_below_deg": 25,
-  "handle_max_deg": 35.0
+ "ledge_reach": 2.0,
+ "lance_inside_radius_assumed": 0.397,
+ "slots": [
+  {
+   "part": "T01_test_divider_left",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T01_test_divider_left",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "+n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T01_test_divider_left",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T01_test_divider_left",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "+n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T01_test_divider_left",
+   "tab": "tongue_n",
+   "target": "T04_test_top_tie",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T01_test_divider_left",
+   "tab": "tongue_n",
+   "target": "T04_test_top_tie",
+   "bears_on": "+n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T01_test_divider_left",
+   "tab": "tongue_n",
+   "target": "T04_test_top_tie",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T02_test_divider_right",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T02_test_divider_right",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "+n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T02_test_divider_right",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T02_test_divider_right",
+   "tab": "tab_s",
+   "target": "T03_test_base",
+   "bears_on": "+n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T02_test_divider_right",
+   "tab": "tongue_n",
+   "target": "T04_test_top_tie",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T02_test_divider_right",
+   "tab": "tongue_n",
+   "target": "T04_test_top_tie",
+   "bears_on": "+n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  },
+  {
+   "part": "T02_test_divider_right",
+   "tab": "tongue_n",
+   "target": "T04_test_top_tie",
+   "bears_on": "-n",
+   "slot_mm": [
+    1.6,
+    10.8
+   ]
+  }
+ ],
+ "row1_ledge_above_tray_front": 3.603,
+ "hook": {
+  "side": "left",
+  "window_y": [
+   26.5,
+   36.5
+  ],
+  "window_dz": [
+   13.0,
+   26.0
+  ],
+  "hook_y": [
+   27.0,
+   31.0
+  ],
+  "hook_dz": [
+   15.0,
+   24.0
+  ],
+  "catch_margin_front": 0.5,
+  "travel_margin_rear": 5.5,
+  "margin_z": 2.0,
+  "ligament_to_divider_front": 26.0
  },
  "interference_closed": [],
  "interference_withdrawn_open": [],
- "print": {
-  "P01T_bezel_coupon": {
-   "volume_cm3": 15.38,
-   "petg_g": 19.5
-  }
- },
  "bend_coupons": {
   "1/32 in": {
    "flat_length": 48.62,
@@ -35,6 +192,16 @@
    "assumed_bend_deduction": 1.38,
    "K": 0.44,
    "t": 0.79375
+  },
+  "1/64 in": {
+   "flat_length": 49.31,
+   "expected_legs": [
+    35.0,
+    15.0
+   ],
+   "assumed_bend_deduction": 0.69,
+   "K": 0.44,
+   "t": 0.396875
   }
  }
 }

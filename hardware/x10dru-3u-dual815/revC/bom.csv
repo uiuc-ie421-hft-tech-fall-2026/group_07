@@ -1,29 +1,25 @@
 item,qty,category,spec,note
-P01_sled_body,12,print,"PETG, 106.6 x 163.0 x 31.0",35.0 g each
-P02_handle,12,print,"PETG, 95.2 x 10.2 x 10.0",4.3 g each
-P03_latch,12,print,"PETG, 12.6 x 8.3 x 9.9",0.6 g each
-P04_fibre_spine,12,print,"PETG, 8.1 x 148.4 x 2.5",3.1 g each
-S01_floor_pan,1,sheet 1/32 in,flat 462.65 x 691.21,"Flat floor (OEM-style, no hats): side flanges to the skins (J01); locating slots for the dividers, fan wall and PSU divider; standoff holes transfer-drilled (M02)."
-S04_side_skin_L,1,sheet 1/32 in,flat 692.0 x 133.83,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M5 into the tapped top rail.
-S04_side_skin_R,1,sheet 1/32 in,flat 692.0 x 133.83,Mirror of left: the lip folds the other way.
-S05_lid,1,sheet 1/32 in,flat 465.83 x 694.62,"Lid assembly: carries the A02 stiffeners. Seats on the front rails, skin lips, BP bridge, fan-wall flange and rear rail."
-S06_rear_panel,1,sheet 1/32 in,flat 462.65 x 131.21,"R1 apertures (QRG/photo-scaled, +/-1..1.5 mm) shifted to the 443 body. Cardboard fit pattern first (M13)."
-S07_front_band,1,sheet 1/32 in,flat 435.06 x 64.65,Perforated intake strip above the bay + OEM-position control cluster at the right.
-S08_cage_roof,1,sheet 1/32 in,flat 454.65 x 163.83,Top of the bay box. Lowered onto the dividers; their top tabs pass through its slots and fold flat (no screws).
-S10_divider_outer_L,1,sheet 1/32 in,flat 163.0 x 101.19,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S09_divider_inner_1,1,sheet 1/32 in,flat 163.0 x 101.19,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S09_divider_inner_2,1,sheet 1/32 in,flat 163.0 x 101.19,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S09_divider_inner_3,1,sheet 1/32 in,flat 163.0 x 101.19,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S11_divider_outer_R,1,sheet 1/32 in,flat 163.0 x 101.19,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S12_fan_wall,1,sheet 1/32 in,flat 434.66 x 141.83,"1/32 fan bulkhead: bottom tabs in floor slots, 6 x M4 to the fan posts, top flange to the lid. 3 x NF-A12x25 on the rear face, pulling through."
-S13_PSU_divider,1,sheet 1/32 in,flat 201.0 x 47.93,"1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat."
-S14_PSU_cage_top,1,sheet 1/32 in,flat 211.6 x 203.0,Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).
-S17a_PSU_skid_base,4,sheet 1/32 in,flat 12.0 x 193.0,Bottom layer of a PSU skid (M3 wafer screw from below).
-S17b_PSU_skid_layer,12,sheet 1/32 in,flat 12.0 x 193.0,Upper skid layers: 6.8 mm holes recess a DIN 439 M3 low nut below the PSU.
-S15_BP_clip,12,sheet 1/32 in,flat 12 x 19.8,"Gaps 1-3 (Z-clip): base stands above the tongue behind the upper board; M3 x 4 wafer into the tapped post, driven from the front before the upper board goes in; lip holds the lower board. Fold in a vise."
-S15b_BP_seat,4,sheet 1/32 in,flat 12 x 17.6,"Under row 0: seat tongue only, fitted base-up (a lip would hit the SATA housings). Fold in a vise."
-S16_card_clamp_FH,2,sheet 1/32 in,flat 51 x 20,U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise.
-S16_card_clamp_LP,1,sheet 1/32 in,flat 33 x 20,U-channel clamp strip. Fold in a vise.
+S01_floor_pan,1,sheet 1/32 in,flat 462.65 x 700.21,"Flat floor (OEM-style, no hats): side flanges to the skins (J01); locating slots for the dividers, fan wall and PSU divider; standoff holes transfer-drilled (M02)."
+S04_side_skin_L,1,sheet 1/32 in,flat 701.0 x 133.18,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M5 into the tapped top rail.
+S04_side_skin_R,1,sheet 1/32 in,flat 701.0 x 133.18,Mirror of left: the lip folds the other way.
+S05_lid,1,sheet 1/32 in,flat 462.83 x 703.59,"Lid assembly: carries the A02 stiffeners. Seats on the front rails, skin lips, BP bridge, fan-wall flange and rear rail."
+S06_rear_panel,1,sheet 1/32 in,flat 462.65 x 130.56,"R1 apertures (QRG/photo-scaled, +/-1..1.5 mm) shifted to the 443 body. Cardboard fit pattern first (M13)."
+S07_front_band,1,sheet 1/32 in,flat 435.06 x 66.03,Perforated intake strip above the bay + OEM-position control cluster at the right. Bottom flange screwed to the roof beside every divider: the bay hangs from it.
+S08_cage_roof,1,sheet 1/32 in,flat 462.65 x 180.08,"Top of the bay box. Lowered onto the dividers; their top tabs pass through its slots and fold flat. Side flanges screwed to the skins (J21): the bay hangs from the skins, not only from the band."
+S10_divider_outer_L,1,sheet 1/64 in,flat 179.25 x 105.39,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S09_divider_inner_1,1,sheet 1/64 in,flat 179.25 x 105.39,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S09_divider_inner_2,1,sheet 1/64 in,flat 179.25 x 105.39,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S09_divider_inner_3,1,sheet 1/64 in,flat 179.25 x 105.39,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S11_divider_outer_R,1,sheet 1/64 in,flat 179.25 x 105.39,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S12_fan_wall,1,sheet 1/32 in,flat 434.66 x 145.18,"1/32 fan bulkhead: bottom tabs in floor slots, 6 x M4 to the fan posts, top flange to the lid. 3 x NF-A12x25 on the rear face, pulling through."
+S13_PSU_divider,1,sheet 1/32 in,flat 187.5 x 47.93,"1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat."
+S18_PSU_guide_R,1,sheet 1/32 in,flat 187.5 x 47.93,"1/32 outer guide of the right PSU bay (0.5 mm from the PSU): bottom tabs in floor slots, top tongues through S14, folded flat. Same pattern as S13, no screws."
+S14_PSU_cage_top,1,sheet 1/32 in,flat 211.6 x 187.5,Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).
+S17a_PSU_skid_base,4,sheet 1/32 in,flat 12.0 x 179.5,Bottom layer of a PSU skid (M3 wafer screw from below).
+S17b_PSU_skid_layer,12,sheet 1/32 in,flat 12.0 x 179.5,Upper skid layers: 6.8 mm holes recess a DIN 439 M3 low nut below the PSU.
+S15_BP_clip,12,sheet 1/32 in,flat 12.0 x 18.63,"Gaps 1-3 (Z-clip): base stands above the tongue behind the upper board; M3 x 4 wafer into the tapped post, driven from the front before the upper board goes in; lip holds the lower board. Fold in a vise."
+S16_card_clamp_FH,2,sheet 1/32 in,flat 51.0 x 18.24,U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise.
+S16_card_clamp_LP,1,sheet 1/32 in,flat 33.0 x 18.24,U-channel clamp strip. Fold in a vise.
 A01_top_rail_L,1,angle 3/4x3/4x1/8,159.2 mm,"Front top rail over the bay only (ears, band, lid front)."
 A01_top_rail_R,1,angle 3/4x3/4x1/8,159.2 mm,"Front top rail over the bay only (ears, band, lid front)."
 A02_lid_stiffener_1,1,angle 3/4x3/4x1/8,432.6 mm,Screwed UNDER the lid (part of the lid assembly) outside the cooler footprints; lifts out with the lid.
@@ -31,16 +27,16 @@ A02_lid_stiffener_2,1,angle 3/4x3/4x1/8,432.6 mm,Screwed UNDER the lid (part of 
 A02_lid_stiffener_3,1,angle 3/4x3/4x1/8,432.6 mm,Screwed UNDER the lid (part of the lid assembly) outside the cooler footprints; lifts out with the lid.
 A03_rear_top_rail,1,angle 3/4x3/4x1/8,435.1 mm,"Rear top cross rail, fitted AFTER the motherboard; clip angles to the skins."
 A04_BP_bridge,1,angle 3/4x3/4x1/8,435.1 mm,Backplane bridge; the BP posts bolt to its web.
-A05_BP_post_1,1,angle 3/4x3/4x1/8,127.2 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
-A05_BP_post_2,1,angle 3/4x3/4x1/8,127.2 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
-A05_BP_post_3,1,angle 3/4x3/4x1/8,127.2 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
-A05_BP_post_4,1,angle 3/4x3/4x1/8,127.2 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
-A06_BP_end_post_L,1,angle 3/4x3/4x1/8,99.7 mm,End post on the skin; left one takes the 815TQ corner mounting hole.
-A06_BP_end_post_R,1,angle 3/4x3/4x1/8,99.7 mm,End post on the skin; left one takes the 815TQ corner mounting hole.
-A07_fan_post_L,1,angle 3/4x3/4x1/8,99.7 mm,Fan wall bolts to the inward leg; outer leg riveted to the skin.
-A07_fan_post_R,1,angle 3/4x3/4x1/8,99.7 mm,Fan wall bolts to the inward leg; outer leg riveted to the skin.
-A09_rack_ear_L,1,angle 3/4x3/4x1/8,132.0 mm,Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450.
-A09_rack_ear_R,1,angle 3/4x3/4x1/8,132.0 mm,Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450.
+A05_BP_post_1,1,angle 3/4x3/4x1/8,126.6 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A05_BP_post_2,1,angle 3/4x3/4x1/8,126.6 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A05_BP_post_3,1,angle 3/4x3/4x1/8,126.6 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A05_BP_post_4,1,angle 3/4x3/4x1/8,126.6 mm,Backs the backplanes through insulating pads; clip-angle foot to the deck.
+A06_BP_end_post_L,1,angle 3/4x3/4x1/8,99.0 mm,End post on the skin; left one takes the 815TQ corner mounting hole.
+A06_BP_end_post_R,1,angle 3/4x3/4x1/8,99.0 mm,End post on the skin; left one takes the 815TQ corner mounting hole.
+A07_fan_post_L,1,angle 3/4x3/4x1/8,99.0 mm,Fan wall bolts to the inward leg; outer leg riveted to the skin.
+A07_fan_post_R,1,angle 3/4x3/4x1/8,99.0 mm,Fan wall bolts to the inward leg; outer leg riveted to the skin.
+A09_rack_ear_L,1,angle 3/4x3/4x1/8,131.3 mm,Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450 (heads countersunk flush).
+A09_rack_ear_R,1,angle 3/4x3/4x1/8,131.3 mm,Ear flange in front of the rack post; side leg (behind) keeps 449.35 mm < 450 (heads countersunk flush).
 A10_control_bracket,1,angle 3/4x3/4x1/8,122.0 mm,3.2 mm aluminium panel behind the band: gives switch/USB nuts real thread engagement.
 A11_clip_A04_L,1,angle 3/4x3/4x1/8,15.7 mm,Clip angle (or bought 3/4 in corner brace): 2 x M4.
 A11_clip_A03_L,1,angle 3/4x3/4x1/8,15.7 mm,Clip angle (or bought 3/4 in corner brace): 2 x M4.
@@ -51,40 +47,48 @@ A11_clip_post_foot_2,1,angle 3/4x3/4x1/8,15.7 mm,Clip angle (or bought 3/4 in co
 A11_clip_post_foot_3,1,angle 3/4x3/4x1/8,15.7 mm,Clip angle (or bought 3/4 in corner brace): 2 x M4.
 A11_clip_post_foot_4,1,angle 3/4x3/4x1/8,15.7 mm,Clip angle (or bought 3/4 in corner brace): 2 x M4.
 A12_riser_upright_HOLD,3,angle 3/4x3/4x1/8,60.0 mm,Riser PCB supports; length/holes set at fit-up
-#6-32 x 3/16 in 82 deg flat-head screw,56,hardware/purchase (both versions),,drive side screws
+"Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)",12,hardware/purchase (both versions),,user's own OEM trays; drive screws come with them
 "M3 x 8 hex standoff F-F, steel",15,hardware/purchase (both versions),,motherboard (J17)
-M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),38,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
+M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),34,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
 M3 x 3 wafer / ultra-low-head screw,10,hardware/purchase (both versions),,"J18 PSU skids, from below"
 M3 low hex nut DIN 439 (1.8 mm),10,hardware/purchase (both versions),,J18 PSU skids (recessed)
 M3 x 6 pan screw,15,hardware/purchase (both versions),,motherboard to standoffs (#6 board holes)
-M3 x 16 screw + nyloc (handle pivot),12,hardware/purchase (both versions),,or 3 mm shoulder pin
-M2 x 6 self-tapping screw,60,hardware/purchase (both versions),,latch (2) + spine (3) per sled
-1.0 mm PMMA end-glow optical fibre,4.8,hardware/purchase (both versions),,metres; 2 per sled
-M3 x 6 button-head screw (into tapped angle),44,hardware/purchase (both versions),,"J03, J04, J07 top, J11, J12"
+M3 x 6 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20"
+M3 x 4 button-head screw (into tapped rail),2,hardware/purchase (both versions),,J07 top: a 6 mm tip would reach the lid
+M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),22,hardware/purchase (both versions),,"J11, J12 lid (keeps the 3U height)"
 M3 speed nut (U-clip) for 0.8 mm sheet,3,hardware/purchase (both versions),,"fan-wall top flange, lid screws"
 M3 x 8 screw + nut,12,hardware/purchase (both versions),,"J19: control bracket, card clamps"
 M4 x 10 screw + nyloc,12,hardware/purchase (both versions),,"J13 A04-end clips and post feet, J14 fan wall"
 M3 x 8 button screw + M3 nyloc,4,hardware/purchase (both versions),,J13 bridge-end clips to the skins
 M4 x 6 button screw,2,hardware/purchase (both versions),,J13 A03-end clips into the tapped rear rail
 M3 plain nut (for J13 post feet),4,hardware/purchase (both versions),,
-M5 x 10 screw,4,hardware/purchase (both versions),,J15 rack ears into the tapped rail
+"M5 x 10 flat-head screw, 90 deg (ISO 10642)",4,hardware/purchase (both versions),,"J15 rack ears into the tapped rail, flush in the ear"
+"M4 x 8 flat-head screw, 90 deg (ISO 10642)",6,hardware/purchase (both versions),,"J15b rack ears through the skin, flush in the ear (not longer)"
+M4 low hex nut DIN 439 + M4 washer,6,hardware/purchase (both versions),,"J15b, inside the skin"
 M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill; M5 tap + 4.2 mm drill,1,hardware/purchase (both versions),,tapping the angle
 hand seamer (sheet-metal folding pliers) + smooth-jaw pliers,1,hardware/purchase (both versions),,"perforated folds, 4 mm lips, folding tabs"
-"insulating pad 2 mm (PCB to post), notched at the clips",12,hardware/purchase (both versions),,"e.g. silicone/Nomex, component-free land"
+"insulating pad 2 mm (PCB to post), notched at the clips",12,hardware/purchase (both versions),,"rigid G10/FR4, not foam (a soft pad lets the board move back and the drive under-mate, D4); on a copper-free land (M06)"
 "12 mm momentary pushbutton, metal, NO",1,hardware/purchase (both versions),,PWR (JF1 PWR_ON)
-"7 mm momentary pushbutton, NO",2,hardware/purchase (both versions),,"RST (recessed), UID"
-"3 mm LED + panel clip (green x4, amber/red x1, blue x1)",6,hardware/purchase (both versions),,JF1 LEDs; series resistor 330 ohm if JF1 pin is unbuffered
-dual USB-A panel jack to 2x5 2.54 mm header cable,1,hardware/purchase (both versions),,board header USB3/4 (USB 2.0 pinout)
+"7 mm momentary pushbutton, NO",2,hardware/purchase (both versions),,"RST (recessed, JF1), UID (to the JUIDB2 header: JF1 has no UID switch pin)"
+"3 mm LED + panel clip (green x4, amber/red x1, blue x1)",6,hardware/purchase (both versions),,"one JF1 signal per LED (PWR, HDD, NIC1, NIC2, OH/fan/PWR-fail); check each pin's voltage first. Series resistor 330 ohm for green/amber on 5 V, 47-68 ohm for the blue UID LED (power review E5)"
+dual USB-A panel cable for the front USB3/4 header,1,hardware/purchase (both versions),,CHECK the header first: photo shows a 20-pin USB 3.0 header under the lower full-height card -> low-profile right-angle 20-pin cable; a 2x5 USB 2.0 header -> 2x5 cable (board review B8)
+JF1 harness length,1,hardware/purchase (both versions),,"JF1 is at the board's front-left corner: 0.9-1.0 m to the right-hand panel, routed under the A04 bridge (13.9 mm) and over the roof; mock it with string first (B9, E9)"
 2x10 2.54 mm IDC/Dupont housing + wire,1,hardware/purchase (both versions),,JF1 front-panel harness
 BPN-SAS-815TQ backplane,1,hardware/purchase (both versions),,THIRD board for the new 4x3 bay (two already owned)
-4-pin peripheral power cable for backplane,1,hardware/purchase (both versions),,third JPW connector (JPW19/21/22/23 on board)
-SATA cables (4) or SFF-8643 to 4 x SATA forward breakout,1,hardware/purchase (both versions),,row 3; see BUILD.md wiring
+Supermicro CBL-PWEX-0650 (8-pin JPW board header -> backplane power),1,hardware/purchase (both versions),,"third backplane; the board's JPW19/21/22/23 are 8-pin with an unpublished pinout: genuine cable only, meter every JPW before plugging (a wrong 8-pin can put 12 V on 5 V). Budget 8-10 A per backplane at spin-up (E3)"
+"forward breakout, 4-lane SATA (mini-SAS SFF-8087) to 4 x SATA with SGPIO sideband",3,hardware/purchase (both versions),,"I-SATA0~3 and S-SATA0~3 are 4-lane connectors, not single ports; the sideband lead goes to the 815TQ so its fault LEDs work (I-SGPIO2 -> JP51), third for the HBA (E6)"
+"rubber edge grommet strip, 1 m",1,hardware/purchase (both versions),,on every cable pass and perforated edge a cable crosses (E7)
+M3 internal-tooth lock washer,4,hardware/purchase (both versions),,"chassis bond: one J09 screw, PSU-cage J10 screw (E8); check < 0.1 ohm"
+"Kapton tape, 25 mm",1,hardware/purchase (both versions),,"under the bottom 815TQ, on every S15 clip face that touches a board (E4)"
+G10/FR4 sheet 0.25 and 0.5 mm,1,hardware/purchase (both versions),,shim the bottom 815TQ to its design height (D8); rigid post pads (D4)
+Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade),3,hardware/purchase (both versions),,thermal review T1: the NF-A12x25 run near stall against this chassis (~32 CFM total); same 120 x 25 frame
 light machine oil / rust preventive,1,hardware/purchase (both versions),,waterjet-cut mild steel: dry and oil the same day
-"1/8 in steel blind rivet, dome head, grip 1.6-3.2 mm + backup washers",35,hardware: RIVET version,,"J01, J07, J09, J10 (+15%)"
+"1/8 in steel blind rivet, dome head, grip 1.6-3.2 mm + backup washers",44,hardware: RIVET version,,"J01, J07, J09, J10 (+15%)"
 hand rivet tool + 3.4 mm (#29/#30) drill,1,hardware: RIVET version,,
-M3 x 6 button-head screw (ISO 7380),28,hardware: SCREW version,,"J01, J09, J10 (+10%)"
-M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),4,hardware: SCREW version,,J07 bottom
-M3 plain hex nut,31,hardware: SCREW version,,through-joints
-"M3 flat washer, 7 mm OD",31,hardware: SCREW version,,over every flange slot (nut side)
+M3 x 5 button-head screw (ISO 7380),24,hardware: SCREW version,,"J01 floor flanges, J21 roof flanges (+10%; not longer, the tip would reach the outer dividers)"
+M3 x 6 button-head screw (ISO 7380),11,hardware: SCREW version,,"J09, J10 (+10%)"
+M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),5,hardware: SCREW version,,J07 bottom
+M3 plain hex nut,40,hardware: SCREW version,,through-joints
+"M3 flat washer, 7 mm OD",40,hardware: SCREW version,,over every flange slot (nut side)
 medium-strength threadlocker (blue),1,hardware: SCREW version,,on every plain nut
 2 mm hex key + 5.5 mm nut driver,1,hardware: SCREW version,,

@@ -18,6 +18,7 @@ sys.path.insert(0, HERE)
 
 from params import *          # noqa: F401,F403
 import params as PR
+from repro import pin_step
 import chassis as CH
 import sled as SL
 from build123d import Compound, export_step, export_stl, Color
@@ -26,6 +27,8 @@ OUT = {k: os.path.join(HERE, k) for k in ("cad", "print", "cut", "drawings", "re
 for p in OUT.values():
     os.makedirs(p, exist_ok=True)
 FAST = "--fast" in sys.argv
+CHECKS_ONLY = "--checks-only" in sys.argv   # arithmetic + DFM checks, then stop (test_build_all.py)
+FAST = FAST or CHECKS_ONLY
 t0 = time.time()
 
 
@@ -40,12 +43,15 @@ log(f"{len(parts)} part records, {sum(len(p.solids) for p in parts)} solids")
 
 # ====================================================================== printed parts
 log("exporting printed parts")
-printed = {"P01_sled_body": uniq["body"], "P02_handle": uniq["handle"],
-           "P03_latch": uniq["latch"], "P04_fibre_spine": uniq["spine"]}
+printed = {}            # none: the drive trays are Supermicro OEM (2026-12-08); fit-test prints: print_fit.py
+for f_ in os.listdir(OUT["print"]):
+    if f_.startswith(("P01_", "P02_", "P03_", "P04_")):      # the retired printed sled
+        os.remove(os.path.join(OUT["print"], f_))
 print_rows = []
 for name, s in printed.items():
     export_stl(s, os.path.join(OUT["print"], f"{name}.stl"), tolerance=0.02, angular_tolerance=0.15)
     export_step(s, os.path.join(OUT["print"], f"{name}.step"))
+    pin_step(os.path.join(OUT["print"], f"{name}.step"))
     bb = s.bounding_box()
     print_rows.append(dict(part=name, volume_cm3=round(s.volume / 1000, 2),
                            petg_g=round(s.volume / 1000 * 1.27, 1),
@@ -64,6 +70,8 @@ for _f in _glob.glob(os.path.join(OUT["cut"], "*")):      # every file here is g
         _sh.rmtree(_f)
     else:
         os.remove(_f)
+for _f in _glob.glob(os.path.join(HERE, "fit-test", "cut", "*")):
+    os.remove(_f)
 WJ_DIR = os.path.join(OUT["cut"], "waterjet")
 os.makedirs(WJ_DIR, exist_ok=True)
 SPECS = {p.name: p.spec for p in parts if p.kind == "sheet" and p.spec is not None}
@@ -96,24 +104,33 @@ for p in parts:
         g = GAUGE[p.spec.t]
         size = write_flat(p.name, fl, p.spec.qty, p.note, g)
         flat_rows.append(row(p.name, p.spec.qty, size, fl, g, p.note))
-clip = dict(outline=[(0, 0), (12, 0), (12, 14 + 3.6 + 2.2), (0, 14 + 3.6 + 2.2)],
-            holes=[("poly", [(4.3, 5.0), (7.7, 5.0), (7.7, 11.0), (4.3, 11.0)])], opens=[],
-            bends=[((0, 14.0), (12, 14.0), "UP"), ((0, 14 + 3.6), (12, 14 + 3.6), "DOWN")])
+# S15 / S15b / S16 are generated from the parameters with the bend deduction (review V08).
+from sheetpart import strip_flat
+CLIP_SEGS = (CH.CLIP_BASE + T / 2, BP_T + BP_PAD + T, 2.2 + T / 2)   # base, tongue, lip: outside lengths
+CLIP_SLOT_V = CH.CLIP_BASE - CH.CLIP_SCREW                            # slot centre from the base's free edge
+clip_slot = ("poly", [(4.3, CLIP_SLOT_V - 3.0), (7.7, CLIP_SLOT_V - 3.0), (7.7, CLIP_SLOT_V + 3.0), (4.3, CLIP_SLOT_V + 3.0)])
+clip, CLIP_BC, _ = strip_flat(12.0, CLIP_SEGS, ("UP", "DOWN"))
+clip["holes"].append(clip_slot)
 size = write_flat("S15_BP_clip", clip, 12, "bp clip")
 flat_rows.append(row("S15_BP_clip", 12, size, clip, SHELL,
                      "Gaps 1-3 (Z-clip): base stands above the tongue behind the upper board; M3 x 4 wafer into the tapped post, driven from the front before the upper board goes in; lip holds the lower board. Fold in a vise."))
-seat = dict(outline=[(0, 0), (12, 0), (12, 14 + 3.6), (0, 14 + 3.6)],
-            holes=[("poly", [(4.3, 5.0), (7.7, 5.0), (7.7, 11.0), (4.3, 11.0)])], opens=[],
-            bends=[((0, 14.0), (12, 14.0), "UP")])
-size = write_flat("S15b_BP_seat", seat, 4, "bp seat")
-flat_rows.append(row("S15b_BP_seat", 4, size, seat, SHELL,
-                     "Under row 0: seat tongue only, fitted base-up (a lip would hit the SATA housings). Fold in a vise."))
-strip = dict(outline=[(0, 0), (51, 0), (51, 20), (0, 20)], holes=[("circle", (4, 10), 3.4), ("circle", (47, 10), 3.4)],
-             opens=[], bends=[((0, 5), (51, 5), "UP"), ((0, 15), (51, 15), "UP")])
+if not BP0_ON_FLOOR:
+    seat, _, _ = strip_flat(12.0, CLIP_SEGS[:2], ("UP",))
+    seat["holes"].append(clip_slot)
+    size = write_flat("S15b_BP_seat", seat, 4, "bp seat")
+    flat_rows.append(row("S15b_BP_seat", 4, size, seat, SHELL,
+                         "Under row 0: seat tongue only, fitted base-up (a lip would hit the SATA housings). Fold in a vise."))
+else:                   # the bottom 815TQ stands on the floor on Kapton: no seats
+    for f_ in ("S15b_BP_seat.dxf", "S15b_BP_seat.svg"):
+        if os.path.exists(os.path.join(OUT["cut"], f_)):
+            os.remove(os.path.join(OUT["cut"], f_))
+CLAMP_SEGS = (5.0, 11.0, 5.0)        # U-channel, outside lengths; 11 keeps the 3.4 holes 2 mm from both folds
+strip, bc_, _ = strip_flat(51.0, CLAMP_SEGS, ("UP", "UP"))
+strip["holes"] += [("circle", (4.0, round(sum(bc_) / 2, 4)), 3.4), ("circle", (47.0, round(sum(bc_) / 2, 4)), 3.4)]
 size = write_flat("S16_card_clamp_FH", strip, 2, "FH clamp")
 flat_rows.append(row("S16_card_clamp_FH", 2, size, strip, SHELL, "U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise."))
-strip2 = dict(outline=[(0, 0), (33, 0), (33, 20), (0, 20)], holes=[("circle", (4, 10), 3.4), ("circle", (29, 10), 3.4)],
-              opens=[], bends=[((0, 5), (33, 5), "UP"), ((0, 15), (33, 15), "UP")])
+strip2, bc_, _ = strip_flat(33.0, CLAMP_SEGS, ("UP", "UP"))
+strip2["holes"] += [("circle", (4.0, round(sum(bc_) / 2, 4)), 3.4), ("circle", (29.0, round(sum(bc_) / 2, 4)), 3.4)]
 size = write_flat("S16_card_clamp_LP", strip2, 1, "LP clamp")
 flat_rows.append(row("S16_card_clamp_LP", 1, size, strip2, SHELL, "U-channel clamp strip. Fold in a vise."))
 
@@ -162,22 +179,33 @@ log(f"waterjet: {len(FLATS)} parts, {len(dfm_fail)} DFM findings, {n_perf} perfo
 import nest as NEST
 FIT_GAP = 12.0                       # [DES] between fit-test parts inside their block
 FLATS["FIT:S15_BP_clip_sample"] = FLATS["S15_BP_clip"]     # one extra Z-clip to practise the small folds
-fit_items = []
+fit_items = {}                       # gauge -> [(name, w, h)]: one block per gauge (review S01)
 for name in [n for n in FLATS if n.startswith("FIT:")]:
     fl = FLATS[name]
     xs = [q[0] for q in fl["outline"]]; ys = [q[1] for q in fl["outline"]]
     g_ = GAUGE[next((sp.t for sp in FT.specs if "FIT:" + sp.name == name), T)]
-    fit_items.append((g_, name, max(xs) - min(xs), max(ys) - min(ys)))
-FIT_GAUGE = SHELL
-assert all(g_ == FIT_GAUGE for (g_, *_r) in fit_items)
-FIT_BLOCK, fit_pack = NEST.block([(n, w, h) for (_, n, w, h) in fit_items], FIT_GAP)
+    fit_items.setdefault(g_, []).append((name, max(xs) - min(xs), max(ys) - min(ys)))
+FIT_BLOCKS = {}                      # gauge -> ((w, h), packing)
+for g_, its in fit_items.items():
+    pin = FIT_BLOCK_PIN.get(g_)
+    if pin:                          # review S02: once RUN 1 is cut the block must not move or grow
+        pk_ = NEST.pack(its, [("B", pin[0], pin[1])], FIT_GAP, 0.0)
+        if pk_ is None:
+            raise SystemExit(f"the {g_} fit-test parts no longer fit the pinned {pin[0]:.0f} x {pin[1]:.0f} block "
+                             f"(FIT_BLOCK_PIN): RUN 2 would be nested against the wrong keep-out")
+        FIT_BLOCKS[g_] = ((float(pin[0]), float(pin[1])), pk_)
+    else:
+        FIT_BLOCKS[g_] = NEST.block(its, FIT_GAP)
+    if g_ not in GAUGES:
+        GAUGES.append(g_)
+MULTI_FIT = len(FIT_BLOCKS) > 1
 purchase = {}
 nest = []
 sheet_labels = []          # (label, W, H)
-fit_sheet = None
+fit_sheets = {}            # gauge -> sheet number that carries its RUN 1 block
 for g in GAUGES:
     items = [(r["part"], r["flat_w"], r["flat_h"]) for r in flat_rows if r["gauge"] == g for _ in range(r["qty"])]
-    rsv = FIT_BLOCK if g == FIT_GAUGE else None
+    rsv = FIT_BLOCKS[g][0] if g in FIT_BLOCKS else None
     best, tried = NEST.purchase(items, SHEET_CATALOG, NEST_GAP_MIN, SHEET_EDGE, reserve=rsv)
     if best is None:
         raise SystemExit(f"no stocked sheet combination fits the {g} parts")
@@ -192,31 +220,46 @@ for g in GAUGES:
         nest.append(dict(sheet=base + pl["sheet"], gauge=g, sheet_type=pl["sheet_type"], part=pl["part"],
                          x=pl["x"], y=pl["y"], w=pl["w"], h=pl["h"], rotated=pl["rotated"], run=2))
     if rsv is not None:
-        fit_sheet = len(sheet_labels)
-        for pl in fit_pack["placements"]:
-            nest.append(dict(sheet=fit_sheet, gauge=g, sheet_type=best["sheets"][-1][0], part=pl["part"],
+        fit_sheets[g] = len(sheet_labels)
+        for pl in FIT_BLOCKS[g][1]["placements"]:
+            nest.append(dict(sheet=fit_sheets[g], gauge=g, sheet_type=best["sheets"][-1][0], part=pl["part"],
                              x=round(pl["x"] + SHEET_EDGE, 2), y=round(pl["y"] + SHEET_EDGE, 2), w=pl["w"], h=pl["h"],
                              rotated=pl["rotated"], run=1))
-FIT_KEEPOUT = (SHEET_EDGE, SHEET_EDGE, SHEET_EDGE + FIT_BLOCK[0], SHEET_EDGE + FIT_BLOCK[1])
+
+
+def _gtag(g):
+    return ("_" + g.split()[0].replace("/", "-")) if MULTI_FIT else ""
+
+
+def _keepout(g):
+    b = FIT_BLOCKS[g][0]
+    return (SHEET_EDGE, SHEET_EDGE, SHEET_EDGE + b[0], SHEET_EDGE + b[1])
+
+
+FIT_SHEET_GAUGE = {s: g for g, s in fit_sheets.items()}
 for k, (lab_s, Wd, Ht) in enumerate(sheet_labels):
     stem = f"SHEET_{k + 1}_{lab_s.split(': ')[1].split()[0]}"
     rows_k = [n for n in nest if n["sheet"] == k + 1]
-    if k + 1 == fit_sheet:
+    if k + 1 in FIT_SHEET_GAUGE:
+        g = FIT_SHEET_GAUGE[k + 1]
         WJ.write_sheet(os.path.join(WJ_DIR, stem + "_RUN1_fit_test.dxf"), lab_s + " - RUN 1: fit-test block only",
                        Wd, Ht, [n for n in rows_k if n["run"] == 1], FLATS)
         WJ.write_sheet(os.path.join(WJ_DIR, stem + "_RUN2.dxf"), lab_s + " - RUN 2: after the fit test", Wd, Ht,
                        [n for n in rows_k if n["run"] == 2], FLATS,
-                       keepout=FIT_KEEPOUT + ("RUN 1 (fit test) - already cut, do not cut",))
+                       keepout=_keepout(g) + ("RUN 1 (fit test) - already cut, do not cut",))
     else:
         WJ.write_sheet(os.path.join(WJ_DIR, stem + ".dxf"), lab_s, Wd, Ht, rows_k, FLATS)
-# the same block on its own (origin = block corner) for cutting from an offcut, in fit-test/cut too
-_blk = [dict(n, x=round(n["x"] - SHEET_EDGE, 2), y=round(n["y"] - SHEET_EDGE, 2)) for n in nest if n["run"] == 1]
-_blk_name = f"FIT_BLOCK_{FIT_BLOCK[0]:.0f}x{FIT_BLOCK[1]:.0f}.dxf"
-for d_ in (WJ_DIR, os.path.join(HERE, "fit-test", "cut")):
-    WJ.write_sheet(os.path.join(d_, _blk_name), f"Fit-test block {FIT_BLOCK[0]:.0f} x {FIT_BLOCK[1]:.0f} mm {FIT_GAUGE} "
-                   f"(add {SHEET_EDGE} mm margin each side)", FIT_BLOCK[0], FIT_BLOCK[1], _blk, FLATS)
-log(f"fit-test block {FIT_BLOCK[0]:.0f} x {FIT_BLOCK[1]:.0f} mm ({len(fit_items)} parts) in the lower-left corner of "
-    f"sheet {fit_sheet}: cut first as RUN 1")
+# each block on its own (origin = block corner) for cutting from an offcut, in fit-test/cut too
+for g, ((bw, bh), _pk) in FIT_BLOCKS.items():
+    _blk = [dict(n, x=round(n["x"] - SHEET_EDGE, 2), y=round(n["y"] - SHEET_EDGE, 2))
+            for n in nest if n["run"] == 1 and n["gauge"] == g]
+    _blk_name = f"FIT_BLOCK{_gtag(g)}_{bw:.0f}x{bh:.0f}.dxf"
+    for d_ in (WJ_DIR, os.path.join(HERE, "fit-test", "cut")):
+        WJ.write_sheet(os.path.join(d_, _blk_name), f"Fit-test block {bw:.0f} x {bh:.0f} mm {g} "
+                       f"(add {SHEET_EDGE} mm margin each side)", bw, bh, _blk, FLATS)
+    log(f"fit-test block {g}: {bw:.0f} x {bh:.0f} mm ({len(fit_items[g])} parts"
+        f"{', pinned' if FIT_BLOCK_PIN.get(g) else ', NOT pinned: pin it in FIT_BLOCK_PIN once RUN 1 is cut'}) "
+        f"in the lower-left corner of sheet {fit_sheets[g]}: cut first as RUN 1")
 sheet_count = {g: sum(purchase[g]["buy"].values()) for g in GAUGES}
 with open(os.path.join(OUT["cut"], "sheet_nesting.csv"), "w", newline="") as f:
     wr = csv.DictWriter(f, fieldnames=list(nest[0].keys()))
@@ -242,10 +285,12 @@ for (lab_s, Wd, Ht) in sheet_labels:
     dr.rectangle([ox, 80, ox + Wd * S, 80 + Ht * S], outline=(120, 120, 120), width=2, fill=(236, 239, 242))
     dr.rectangle([ox + SHEET_EDGE * S, 80 + SHEET_EDGE * S, ox + (Wd - SHEET_EDGE) * S, 80 + (Ht - SHEET_EDGE) * S],
                  outline=(190, 190, 190), width=1)
-    dr.text((ox, 80 + Ht * S + 8), lab_s + ("   (orange = RUN 1, fit test, cut first)" if len(sheet_ox) == fit_sheet else ""),
+    _fg = FIT_SHEET_GAUGE.get(len(sheet_ox))
+    dr.text((ox, 80 + Ht * S + 8), lab_s + ("   (orange = RUN 1, fit test, cut first)" if _fg else ""),
             fill=(60, 60, 60), font=_font(22))
-    if len(sheet_ox) == fit_sheet:
-        dr.rectangle([ox + FIT_KEEPOUT[0] * S, 80 + FIT_KEEPOUT[1] * S, ox + FIT_KEEPOUT[2] * S, 80 + FIT_KEEPOUT[3] * S],
+    if _fg:
+        ko = _keepout(_fg)
+        dr.rectangle([ox + ko[0] * S, 80 + ko[1] * S, ox + ko[2] * S, 80 + ko[3] * S],
                      outline=(200, 120, 20), width=3, fill=(255, 244, 214))
     ox += Wd * S + 40
 for n in nest:
@@ -317,6 +362,7 @@ with open(os.path.join(OUT["cut"], "angle_stock_layout.csv"), "w", newline="") a
 total_angle = sum(L for _, L in cuts)
 log(f"angle: {len(cuts)} pieces, {total_angle/1000:.2f} m, {len(bars)} x 8 ft bars")
 
+J07_Y = next(fp["outer"][1] for fp in SPECS["S07_front_band"].flange_hole_points() if fp["edge"] == "S")
 # ====================================================================== geometric checks
 log("arithmetic checks")
 checks = {}
@@ -324,21 +370,61 @@ def chk(name, value, limit, cmp, unit="mm", note=""):
     ok = value >= limit if cmp == ">=" else value <= limit
     checks[name] = dict(value=round(value, 3), limit=limit, rule=cmp, unit=unit, ok=bool(ok), note=note)
 
-chk("rack_width_behind_ears", W + 2 * AT, 450.0, "<=", note="EIA-310 opening")
-chk("height_incl_heads_under_floor", H + HEAD_BELOW_FLOOR, 133.35, "<=", note="3U incl. domed rivet / wafer screw heads")
+# rack width at every section (checks ported from the KVM16 chassis): everything that goes through the
+# rail opening must clear it by RACK_RAIL_CLR a side, not just fit the bare 450
+RACK_LIM = RACK_OPENING - 2 * RACK_RAIL_CLR
+chk("rack_width_behind_ears", W + 2 * AT, RACK_LIM, "<=",
+    note=f"ear heel legs (flush M4/M5 heads) in the {RACK_OPENING:.0f} EIA-310 opening less {RACK_RAIL_CLR} a side "
+         "(structure review S5: 0.33 a side to the bare opening at W 443)")
+_xlo, _xhi, _who = math.inf, -math.inf, ["", ""]
+for p_ in parts:                         # every part and fastener envelope except the ears themselves
+    if p_.name.startswith("A09_rack_ear"):
+        continue
+    for s_ in p_.solids:
+        bb_ = s_.bounding_box()
+        if bb_.min.X < _xlo:
+            _xlo, _who[0] = bb_.min.X, p_.name
+        if bb_.max.X > _xhi:
+            _xhi, _who[1] = bb_.max.X, p_.name
+chk("rack_width_over_outside_heads", _xhi - _xlo, RACK_LIM, "<=",
+    note=f"widest solid or screw-head envelope behind the ears: {_who[0]} / {_who[1]} "
+         "(button heads 1.65 on J01/J03/J09/J10/J21 and the clip angles, lid flange + its heads)")
+_eia = EIA_HOLE_HALF - W / 2                 # rack-hole centre from the skin face
+chk("eia_slot_clear_of_ear_heel", _eia - EAR_SLOT[0] / 2 - AT, 0.0, ">=",
+    note=f"rack slot ({_eia - EAR_SLOT[0] / 2:.2f}..{_eia + EAR_SLOT[0] / 2:.2f} from the skin) must sit on the ear face, past the heel leg")
+chk("eia_slot_web_to_ear_edge", A - (_eia + EAR_SLOT[0] / 2), EAR_EDGE_MIN, ">=",
+    note="web from the rack slot to the free edge of the ear face leg")
+chk("height_incl_heads", H + HEAD_BELOW_FLOOR + HEAD_ABOVE_LID, U3, "<=",
+    note="3U incl. wafer heads / folded divider tabs under the floor and wafer lid screws on top (review V05)")
 chk("overall_width_over_ears", W + 2 * A, 482.6, "<=")
 chk("cooler_to_lid_clearance", LID_IN - COOLER_TOP, 1.5, ">=", note="nominal stack, PCB 2.0 / IHS 8.0 assumed (M03/M04)")
-chk("bezel_gap_between_rows", ROW_P - BEZEL_H, 0.8, ">=")
-chk("top_bezel_to_roof", ROOF_Z - (ROW_BASE[-1] + BEZEL_H), 0.8, ">=")
-chk("drive_top_to_next_ledge", ROW_P - T_DIV - (SLED_FLOOR + DRIVE_H), 3.0, ">=", note="airflow gap above each drive")
-chk("sled_wall_to_next_ledge", ROW_P - T_DIV - SLED_WALL_H, 1.0, ">=")
+chk("tray_front_gap_between_rows", ROW_P - TRAY_FRONT_H, 0.8, ">=")
+chk("drive_top_to_next_ledge", ROW_P - T_DIV - (TRAY_DRIVE_Z + DRIVE_H), 3.0, ">=", note="airflow gap above each drive")
+chk("tray_front_to_next_ledge", ROW_P - T_DIV - TRAY_FRONT_H, 1.0, ">=", note="next row's ledge tabs pass over the tray front")
 chk("backplane_vertical_gap", ROW_P - BP_H, 2.0, ">=", note="815TQ height is an estimate")
+chk("bp0_connector_height_error", abs(bp_z0(0) - bp_z0_design(0)), 0.5, "<=",
+    note=("bottom 815TQ stands on the floor on Kapton (no S15b seat): its connector sits this far from the drive plug"
+          if BP0_ON_FLOOR else "bottom 815TQ on S15b seats"))
 chk("top_backplane_to_roof", ROOF_Z - (bp_z0(NR - 1) + BP_H), 1.0, ">=")
-chk("sled_side_clearance", SLIDE_CLR, 0.3, ">=")
-chk("sled_wall_thickness", WALL_T, 2.2, ">=")
-chk("drive_screw_engagement_max", 4.763 - WALL_T, 3.56, "<=", note="#6-32 x 3/16 FH, Seagate max penetration")
-chk("drive_screw_engagement_min", 4.763 - WALL_T, 1.8, ">=", note=">= ~3 threads")
-chk("ledge_bearing_under_wall", LEDGE_PROTRUDE - SLIDE_CLR, 1.5, ">=")
+chk("tray_side_clearance", SLIDE_CLR, 0.2, ">=", note="per side, OEM-like; tray width is HOLD (M14)")
+chk("ledge_bearing_under_rail", LEDGE_PROTRUDE - max(LANCE_R, SLIDE_CLR), 1.5, ">=",
+    note="flat part of the bent tab under the tray rail (the bend radius is round, review V02)")
+chk("ledge_inside_rail", min(TRAY_RAIL_W) - (LEDGE_PROTRUDE - SLIDE_CLR), 0.1, ">=",
+    note="the tab stays under the rail, clear of the drive")
+_wc = 2 * SLIDE_CLR - 2 * (TAB_SLOT_SNUG + WJ_PART_TOL)
+chk("lane_clearance_stack_rss", 2 * SLIDE_CLR - (2 * TAB_SLOT_SNUG + 2 ** 0.5 * WJ_PART_TOL), 0.05, ">=",
+    note=f"designed snug faces worst case + the two cut tolerances RSS; plain worst case {_wc:.3f} mm "
+         "(the 1/64 dividers are held only at their tabs and flex aside; checked on T01-T04 and PT05)")
+_hk = SL.hook_report()
+chk("hook_catch_margin", _hk["catch_margin_front"], 0.25, ">=", note="hook to the window's front (catch) edge, M20")
+chk("hook_travel_margin", _hk["travel_margin_rear"], 0.5, ">=", note="window room behind the hook, M20")
+chk("hook_window_margin_z", _hk["margin_z"], 1.0, ">=")
+chk("tray_rail_end_to_backplane", BP_Y - TRAY_L, 1.0, ">=", note="tray rails' rear end vs the 815TQ PCB face (M19)")
+_cx = [BP_X + cx for cx in BP_CONN_X]
+chk("bp_connector_pitch_vs_lane_pitch", max(abs((b - a) - PITCH) for a, b in zip(_cx, _cx[1:])), 0.5, "<=",
+    note="815TQ connector spacing (scaled estimate) against the divider pitch")
+chk("bp_connector_to_drive_plug", max(abs(_cx[k] - (DIV_X[k] + PITCH / 2 + DRIVE_CONN_DX)) for k in range(NL)), 1.0, "<=",
+    note="side-to-side connector misalignment; DRIVE_CONN_DX and BP_CONN_X are HOLD/EST (M06, M18, review V09)")
 chk("fan_to_skin_post", FAN_X[0] - 60 - (T + A), 2.0, ">=")
 chk("fan_top_to_lid", LID_IN - (FAN_Z + 60), 2.0, ">=")
 chk("fan_to_motherboard_gap", MB_Y0 - (FAN_WALL_Y + T + FAN["depth"]), 15.0, ">=", note="cable/bend space")
@@ -352,15 +438,20 @@ for i, by in enumerate(BRIDGE_Y):
 spans = sorted([0.0, FAN_WALL_Y, BP_Y + BP_T + BP_PAD + AT] + list(BRIDGE_Y) + [D - T - A])
 chk("max_unsupported_lid_span", max(b - a for a, b in zip(spans, spans[1:])), 200.0, "<=")
 fh = next(f for f in json.load(open(CH.R1_JSON))["features"] if f["id"] == "PCIe_FH_lower")
-chk("FH_card_front_to_DIMMs", (D - T - 266.7) - (COOLER_XY[0][1] + 70), 3.0, ">=", note="DIMM placeholder +/-70")
+chk("FH_card_front_to_DIMMs", (D - T - 266.7) - (MB_Y1 - DIMM_V[0]), 3.0, ">=", note="DIMM slot ends from the photo [EST]")
+chk("psu_bay_clear_of_pcb", PSU_BAY_Y0 - (MB_Y1 - PSU_CONN_V), 0.5, ">=",
+    note="PSU walls / skids / cage stop behind the PCB edge at the PSU connectors (B3)")
+chk("psu_rear_proud", PSU_REAR_PROUD, 25.0, "<=", note="seated PSU handle end past the rear panel (M11)")
+for i, (xc, yc) in enumerate(COOLER_XY):
+    cu0, cu1 = xc - COOLER["w"] / 2 - MB_X, xc + COOLER["w"] / 2 - MB_X
+    chk(f"cooler_{i + 1}_to_DIMM_slots", min(min(abs(cu0 - g1), abs(g0 - cu1)) if (g1 <= cu0 or g0 >= cu1) else -1.0
+                                             for (g0, g1) in DIMM_U), 3.0, ">=", note="side clearance [EST]")
 # lanced tabs: keep >= 3 mm of sheet to the divider ends and between neighbouring lances
 spans = sorted([(y, y + LEDGE_LEN) for y in LEDGE_Y_RIGHT + LEDGE_Y_LEFT])
 chk("lance_margin_rear_edge", DIV_Y1 - spans[-1][1], 3.0, ">=")
 chk("lance_margin_front_edge", spans[0][0] - DIV_Y0, 3.0, ">=")
 chk("lance_web_between_tabs", min(b[0] - a[1] for a, b in zip(spans, spans[1:])), 3.0, ">=")
 chk("divider_to_backplane_face", BP_Y - DIV_Y1, 1.5, ">=")
-cam = SL.cam_report()
-chk("cam_assisted_seating_stroke", cam["stroke_at_disengage"], 2.0, ">=", note="before the hook leaves the window")
 # deck stiffness (composite sandwich, rivet-connected), uniform load across the width
 E = 200000.0
 # flat floor (no hats): plate estimate, motherboard zone simply supported on skins / fan wall /
@@ -368,21 +459,65 @@ E = 200000.0
 D_floor = E * T ** 3 / (12 * (1 - 0.3 ** 2))
 D_board = 20000.0 * PCB_T ** 3 / (12 * (1 - 0.15 ** 2))
 q_mb = 40.0 / (W_IN * (D - T - FAN_WALL_Y))
-sag = 0.00406 * q_mb * W_IN ** 4 / (D_floor + D_board)
-chk("deck_sag_plate_estimate", sag, 2.0, "<=",
-    note="40 N board+coolers+RAM, flat 1/32 floor + PCB as separate plates (accepted trade for no hats)")
+sag = 5.0 / 384.0 * q_mb * W_IN ** 4 / (D_floor + D_board)       # one-way span between the skins (S3)
+chk("deck_sag_one_way_estimate", sag, 5.0, "<=",
+    note="40 N board+coolers+RAM on the flat 1/32 floor + PCB, spanning skin to skin (J01) with the rear edge free: "
+         "the honest worst case (structure review S3; the old 4-edge plate estimate gave ~1.3). The real limit is the "
+         "board strain below. In the rack the chassis stands on a shelf (M17), which carries the floor")
 chk("board_strain_from_sag_ue", 8 * sag / (D - T - FAN_WALL_Y) ** 2 * PCB_T / 2 * 1e6, 300.0, "<=", unit="ue",
     note="PCB bending strain from the floor sag (BGA concern starts ~500-1000 ue)")
 chk("psu_on_skid_gap", (4.16 + REAR_DZ + 0.5) - (DECK_TOP + PSU_SKID_LAYERS * T), 0.0, ">=",
     note=f"PSU on {PSU_SKID_LAYERS} stacked strips")
-chk("roof_flange_to_top_rail", TOP_RAIL_Z0 - (ROOF_Z + 8.0), BEND_TOL, ">=", note="roof slides/lowers under the rails")
+chk("roof_flange_to_top_rail", TOP_RAIL_Z0 - (ROOF_Z + CH.ROOF_FLANGE_L), BEND_TOL, ">=", note="roof slides/lowers under the rails")
+chk("outer_divider_to_J15b_tip", (DIV_X[0] - T_DIV / 2) - (-AT + CH.SCREW_L["J15b"]), 0.3, ">=",
+    note="rack-ear screw tip vs the outer divider; falls if the 815TQ pitch (PITCH, M18) comes out large (bay review D1)")
+chk("outer_divider_to_J01_J21_tip", (DIV_X[0] - T_DIV / 2) - max(CH.SCREW_L["J01"], CH.SCREW_L["J21"]), 0.3, ">=",
+    note="floor / roof flange screw tips vs the outer divider")
+chk("hook_tip_to_neighbour_rail", SLIDE_CLR - TRAY_HOOK["reach"], 0.0, ">=",
+    note="hook reach past the divider vs the next tray's rail; HOLD M20 (the real rail may have a relief there, bay review D3)")
 chk("folded_divider_tab_to_rail", TOP_RAIL_Z0 - (ROOF_Z + 2 * T), 1.0, ">=")
-# bay box as a beam (roof + deck flanges, dividers as webs)
-I_cage = 2 * (BP_Y - 1) * T * ((ROOF_Z - DECK_TOP) / 2) ** 2
-load = NR * NL * 9.0
-chk("bay_box_deflection", 5 * (load / W_IN) * W_IN ** 4 / (384 * E * I_cage), 0.2, "<=", note="12 x 0.9 kg drives+sleds")
+# bay load path (review V01): floor -> divider bottom tabs (folded under the floor) -> dividers ->
+# top tabs (front one just behind the band flange) -> roof -> J07 screws beside each divider -> band
+# channel -> top rails.  Hand estimates; the rear of each divider is assumed carried by the floor
+# near the A05 post feet, and the skins carry the floor's side flanges.
+load = NR * NL * 9.0                                   # 12 x 0.9 kg drives + trays
+hw = BAND_Z1 - BAND_Z0
+segs_ = [(hw * T, hw / 2, T * hw ** 3 / 12),          # web: (area, centroid z, own I)
+         (CH.BAND_FLANGE_L * T, 0.0, 0.0), (15.0 * T, hw, 0.0)]
+zc_ = sum(a * z for a, z, _ in segs_) / sum(a for a, _, _ in segs_)
+I_band = sum(i + a * (z - zc_) ** 2 for a, z, i in segs_)
+L_band = W_IN - 2 * AT
+chk("band_beam_deflection", 5 * (load / L_band) * L_band ** 4 / (384 * E * I_band), 0.2, "<=",
+    note="band channel spanning the top rails with the whole bay hung from it")
+L_cant = CH.DIV_TAB_Y_TOP[0] - TAB_W / 2 - J07_Y
+P_div = NR * 9.0 / 2                                    # front half of one inner divider's share
+chk("roof_hanger_deflection", P_div * L_cant ** 3 / (3 * E * (30.0 * T ** 3 / 12)), 0.3, "<=",
+    note="roof strip from the J07 screw to the front divider tab, 30 mm effective width")
+chk("floor_between_dividers", 5 * (9.0 / PITCH) * PITCH ** 4 / (384 * E * (140.0 * T ** 3 / 12)), 0.3, "<=",
+    note="row-0 tray on the floor between two divider tab lines (140 mm strip)")
+# checks whose inputs are still [HOLD] measurements: "provisional" until those are measured (code review C4)
+PROVISIONAL = {
+    "top_backplane_to_roof": "DRIVE_CONN_Z", "divider_to_backplane_face": "MATE_GAP", "bp_rear_to_fanwall": "MATE_GAP",
+    "max_unsupported_lid_span": "MATE_GAP", "fan_to_motherboard_gap": "MB_REAR_GAP", "FH_card_front_to_DIMMs": "DIMM_V",
+    "lid_bridge_1_to_cooler": "CPU_UV", "lid_bridge_2_to_cooler": "CPU_UV", "lid_bridge_3_to_cooler": "CPU_UV",
+    "deck_sag_one_way_estimate": "PCB_T", "board_strain_from_sag_ue": "PCB_T", "cooler_to_lid_clearance": "PCB_T, IHS_ABOVE_PCB",
+    "tray_side_clearance": "TRAY_W", "lane_clearance_stack_rss": "TRAY_W", "hook_catch_margin": "TRAY_HOOK",
+    "hook_travel_margin": "TRAY_HOOK", "hook_tip_to_neighbour_rail": "TRAY_HOOK", "outer_divider_to_J15b_tip": "PITCH",
+    "bp_connector_pitch_vs_lane_pitch": "BP_CONN_X", "bp_connector_to_drive_plug": "BP_CONN_X, DRIVE_CONN_DX",
+    "psu_bay_clear_of_pcb": "PSU_CONN_V", "psu_rear_proud": "PSU_CONN_V, PSU_SEAT_GAP",
+    "cooler_1_to_DIMM_slots": "CPU_UV, DIMM_U", "cooler_2_to_DIMM_slots": "CPU_UV, DIMM_U",
+    "bp0_connector_height_error": "TRAY_DRIVE_Z", "tray_rail_end_to_backplane": "TRAY_L",
+    "rack_width_behind_ears": "RACK_RAIL_CLR (M17)", "rack_width_over_outside_heads": "RACK_RAIL_CLR (M17)",
+}
+for k_, hold_ in PROVISIONAL.items():
+    if k_ in checks:
+        checks[k_]["provisional"] = hold_
 fails = [k for k, v in checks.items() if not v["ok"]]
 log(f"arithmetic checks: {len(checks)} run, failing: {fails or 'none'}")
+if CHECKS_ONLY:
+    print("CHECKS_JSON " + json.dumps(dict(checks=checks, failed=fails,
+                                           dfm=[f"{r['part']} {r['rule']}" for r in dfm_fail])), flush=True)
+    sys.exit(1 if (fails or dfm_fail) else 0)
 
 # ====================================================================== solid interference
 inter = []
@@ -446,6 +581,7 @@ if not FAST:
     asm = Compound(children=children)
     asm.label = "X10DRU_3U_RevC"
     export_step(asm, os.path.join(OUT["cad"], "X10DRU_3U_RevC_assembly.step"))
+    pin_step(os.path.join(OUT["cad"], "X10DRU_3U_RevC_assembly.step"))
 
 # ====================================================================== renders
 log("rendering")
@@ -462,28 +598,28 @@ no_lid = lambda p: p.name not in ("S05_lid", "S04_side_skin_L")
 sc = scene(no_lid)
 img, info = sc.render(-38, 28, 2000, 1250)
 lab = [
-    ("4 x 3 bay of 3.5in hot-swap sleds (printed PETG)", (60, 0, 50), (-30, -60)),
+    ("4 x 3 bay of Supermicro 3.5in hot-swap trays", (60, 0, 50), (-30, -60)),
     ("Control panel: PWR / RST / UID buttons, 6 LEDs, 2 x USB", (W - 60, 0, 118), (30, -70)),
-    ("3 x BPN-SAS-815TQ backplanes, 107.95 lane pitch", (300, 166, 101.5), (40, -80)),
-    ("Backplane posts + bridge (angle)", (BP_X + BP_POST_FV[2], 172, 126), (-40, -70)),
-    ("Fan bulkhead, 3 x NF-A12x25", (FAN_X[2], 213, 126), (40, -60)),
+    ("3 x BPN-SAS-815TQ backplanes, 107.95 lane pitch", (300, BP_Y, 101.5), (40, -80)),
+    ("Backplane posts + bridge (angle)", (BP_X + BP_POST_FV[2], BP_Y + 7, 126), (-40, -70)),
+    ("Fan bulkhead, 3 x NF-A12x25", (FAN_X[2], FAN_WALL_Y + 1, 126), (40, -60)),
     ("NH-D9DX i4 3U coolers (2)", (COOLER_XY[1][0], COOLER_XY[1][1], 129.5), (40, -60)),
     ("Lid stiffeners: screwed to the lid, lift out with it", (221, BRIDGE_Y[1] + 9, 131.2), (-50, -60)),
     ("PSU bay: 2 x PWS-751P-1R", (400, 600, 46.5), (40, -50)),
-    ("Rear panel: CSE-119UTS layout (R1)", (150, 692, 110), (-40, -50)),
+    ("Rear panel: CSE-119UTS layout (R1)", (150, D, 110), (-40, -50)),
     ("Flat floor (no hats); PSUs on stacked skids", (0.5, 560, 0.5), (-40, 40)),
     ("Rack ear from 3/4 angle", (W + 15, 0, 125), (40, -30)),
-    ("Sled withdrawn, cam handle open", (lane_x(2) + 60, -40, ROW_BASE[1] + 20), (-60, 60)),
+    ("Tray withdrawn 40 mm, handle open", (lane_x(2) + 60, -40, ROW_BASE[1] + 20), (-60, 60)),
 ]
 from render import annotate_numbered
 annotate_numbered(img, "X10DRU-XLL 3U chassis - Rev C",
-                  "Lid sheet and left skin hidden (lid stiffeners shown). Sheet = 1/32 in formed, frame = 3/4 x 1/8 angle, dark = PETG.",
+                  "Lid sheet and left skin hidden (lid stiffeners shown). Sheet = 1/32 in (dividers 1/64), frame = 3/4 x 1/8 angle, dark = trays.",
                   lab, info, notes=("Rendered from the build123d B-rep solids; purchased parts are envelopes.",)
                   ).save(os.path.join(OUT["drawings"], "revC_assembly.png"))
 
 sc_full = scene(lambda p: True)
 img, info = sc_full.render(-30, 22, 1800, 1000)
-annotate(img, "Rev C - enclosed", "Lid, both skins, rack ears. One sled shown withdrawn with its handle open.",
+annotate(img, "Rev C - enclosed", "Lid, both skins, rack ears. One tray shown withdrawn with its handle open.",
          [], info).save(os.path.join(OUT["drawings"], "revC_enclosed.png"))
 
 img, info = sc_full.render(0, 0, 2000, 700, edge=True)
@@ -503,51 +639,62 @@ img, info = sc_top.render(0, 90, 1400, 2000)
 annotate(img, "Rev C - plan, lid removed", "Front at the bottom. Lid bridges, fan wall, BP posts and PSU bay.", [], info
          ).save(os.path.join(OUT["drawings"], "revC_plan.png"))
 
-# single sled close-up
+# single tray close-up: one lane of the bay with its Supermicro tray (envelope) and drive
 ss = Scene()
 from build123d import Location
-ss.add(uniq["body"], CH.C_PRINT, 0.05)
-ss.add(SL.handle(SL.HANDLE_MAX_DEG), CH.C_HANDLE, 0.05)
-ss.add(uniq["latch"], CH.C_LATCH, 0.05)
-ss.add(uniq["spine"], "#4a5056", 0.05)
+from geom import box as _bx
+_x0 = DIV_X[0] - 3
+_clip = _bx(_x0, DIV_X[1] + 3, -1, BP_Y + 3, -1, ROW_BASE[1])
+for p in parts:
+    if p.name.startswith(("S10", "S09_divider_inner_1", "S01")):
+        for s_ in p.solids:
+            pc = s_ & _clip
+            if pc is not None and pc.volume > 1e-3:
+                ss.add(pc, p.color, 0.08)
+_loc = Location((lane_x(0), 0, ROW_BASE[0]))
+ss.add(uniq["tray"].moved(_loc), CH.C_PRINT, 0.05)
+ss.add(uniq["drive"].moved(_loc), "#c7ccd1", 0.05)
 img, info = ss.render(-35, 30, 1600, 1100)
-annotate(img, "P01-P04 printed sled (PETG)", f"{SW:.2f} wide x {BEZEL_H:.0f} high bezel; handle shown {SL.HANDLE_MAX_DEG:.0f} deg (fully) open; drive omitted.",
-         [("pivot: M3 pin", (SL.PIVOT[0], SL.PIVOT[1], BEZEL_H), (-60, -80)),
-          ("cam hook -> divider window", (-1.0, 5.0, 15.5), (-80, 80)),
-          ("release latch", (SW - 8, 0, 14), (-60, 120)),
-          ("2 x 1 mm fibre spine", (SW - 3, 80, SL.SPINE_TOP), (60, -60)),
-          ("LED pickup block", (100.5, 160, 20), (60, -40)),
-          ("#6-32 FH countersinks", (0, SL.SCREW_Y[1], SL.SCREW_Z), (90, 70))],
-         info, notes=(f"Print: body upright on the ribs; handle face-down; latch & spine flat. "
-                      f"Body {print_rows[0]['petg_g']} g PETG.",)).save(os.path.join(OUT["drawings"], "revC_sled.png"))
+_h = SL.hook_report()
+annotate(img, "Supermicro 3.5in tray in lane 0, row 0 (envelope)",
+         f"{TRAY_W} over the rails x {TRAY_FRONT_H} front x {TRAY_L} long; {SLIDE_CLR:.2f} mm per side to the 1/64 dividers.",
+         [("front block (handle + red release)", (lane_x(0) + 60, 0, TRAY_FRONT_H), (-60, -80)),
+          (f"latch hook -> {_h['side']} divider window", (lane_x(0) - 0.3, TRAY_HOOK["y0"], ROW_BASE[0] + 20), (-80, 80)),
+          ("side rail on the floor / ledge tabs", (lane_x(0) + 1, 120, ROW_BASE[0] + TRAY_RAIL_H), (60, -60)),
+          ("drive", (lane_x(0) + 50, 120, ROW_BASE[0] + DRIVE_H), (60, -40))],
+         info, notes=("All tray dimensions are HOLD (replica-derived) until measured: M14, M19, M20.",)
+         ).save(os.path.join(OUT["drawings"], "revC_tray.png"))
+_old = os.path.join(OUT["drawings"], "revC_sled.png")
+if os.path.exists(_old):
+    os.remove(_old)
 
 # bay detail: true section through the middle of lane 1 (x = 165)
 from geom import box as _box
-clipper = _box(-30, 165, -60, 205, -1, 140)
+clipper = _box(-30, 165, -60, BP_Y + 40, -1, 140)
 sb = Scene()
 keep = ("S09", "S10", "S08", "S01", "S02", "S03", "S07", "S04_side_skin_L", "A09_rack_ear_L", "A01_top_rail_L",
-        "A04", "A05", "A06_BP_end_post_L", "S15", "P0", "BPN")
+        "A04", "A05", "A06_BP_end_post_L", "S15", "TRAY", "BPN")
 for p in parts:
     if not p.name.startswith(keep):
         continue
     for s in p.solids:
         bb = s.bounding_box()
-        if bb.min.X > 165 or bb.min.Y > 205:
+        if bb.min.X > 165 or bb.min.Y > BP_Y + 40:
             continue
-        piece = s if (bb.max.X <= 165 and bb.max.Y <= 205) else (s & clipper)
+        piece = s if (bb.max.X <= 165 and bb.max.Y <= BP_Y + 40) else (s & clipper)
         if piece is None or piece.volume < 1e-3:
             continue
         sb.add(piece, "#c7ccd1" if p.name.startswith("HDD") else p.color, 0.08)
 img, info = sb.render(52, 24, 1900, 1200)
 annotate_numbered(img, "Bay detail - section through lane 1",
-                  "Cut at x = 165 mm (mid-lane). Row 0 on the floor, rows 1-2 on lanced tabs; no screws in the bay.",
-                  [("Lanced ledge tab under each sled wall (2.2 mm)", (DIV_X[1] + 1.2, LEDGE_Y_RIGHT[1] + 7, ROW_BASE[1] - 0.2), (60, 60)),
-                   ("Divider front with cam-hook window (2 mm ligament)", (DIV_X[1], 1.0, ROW_BASE[2] + 15), (-60, -70)),
-                   ("Next row's tabs also hold the sled below down", (DIV_X[1] + 1.2, LEDGE_Y_RIGHT[2] + 7, ROW_BASE[2] - 0.2), (60, -60)),
+                  "Cut at x = 165 mm (mid-lane). Row 0 on the floor, rows 1-2 on lanced 1/64 tabs; the bay hangs from the band.",
+                  [(f"Lanced ledge tab under each tray rail ({LEDGE_PROTRUDE} mm)", (DIV_X[1] + 1.2, LEDGE_Y_RIGHT[1] + 7, ROW_BASE[1] - 0.2), (60, 60)),
+                   ("Tray latch-hook window in the divider", (DIV_X[1], (HOOK_WIN["y0"] + HOOK_WIN["y1"]) / 2, ROW_BASE[2] + HOOK_WIN["dz1"]), (-60, -70)),
+                   ("Supermicro tray + drive (envelope)", (DIV_X[1] + 50, 60, ROW_BASE[2] + TRAY_FRONT_H), (60, -60)),
                    ("815TQ board on padded posts; clip seat + lip per gap", (BP_X + BP_POST_FV[0], BP_Y - 0.2, bp_z0(1) - 1.4), (70, 40)),
                    ("Divider top tabs pass the roof and fold flat (no screws)", (DIV_X[1], CH.DIV_TAB_Y_TOP[1], ROOF_Z + T), (40, -60)),
                    ("Cage roof; intake band + controls above", (100, 60, ROOF_Z + T), (-40, -60)),
-                   ("Flat floor: row 0 slides on it; divider tabs in floor slots", (160, 120, DECK_TOP), (60, 40))],
+                   ("Flat floor: row 0 slides on it; divider tabs fold under it", (160, 120, DECK_TOP), (60, 40))],
                   info).save(os.path.join(OUT["drawings"], "revC_bay_detail.png"))
 
 # ====================================================================== BOM / reports
@@ -579,17 +726,20 @@ tab_locked = [
     ("T01", "Dividers -> floor (bottom tabs in slots) and -> roof (top tabs through slots, folded flat)",
      sum(1 for r in CH.SLOT_REPORT if r["part"].startswith(("S09", "S10", "S11")))),
     ("T02", "Fan wall -> floor (bottom tabs in slots)", sum(1 for r in CH.SLOT_REPORT if r["part"].startswith("S12"))),
-    ("T03", "PSU divider -> floor (bottom tabs) and -> PSU cage top (top tongues folded)",
-     sum(1 for r in CH.SLOT_REPORT if r["part"].startswith("S13"))),
+    ("T03", "PSU divider S13 + right guide S18 -> floor (bottom tabs) and -> PSU cage top (top tongues folded)",
+     sum(1 for r in CH.SLOT_REPORT if r["part"].startswith(("S13", "S18")))),
 ]
 joints = [
     # id, joint, qty, rivet version, screw version, access
     ("J01", "S01 floor side flanges -> side skins", hp("S01"), "1/8 dome rivet, head outside",
-     "M3x6 button outside + washer + plain M3 nut inside, threadlocker", "inside, before the bay"),
-    ("J07", "S07 band bottom flange -> roof (mid-lane 0-2); top flange ends -> rails", hp("S07"), "1/8 rivet",
-     "bottom: M3x6 wafer head under the roof + washer + nut on the flange; top: M3x6 button into tapped rail", "before the sleds"),
+     "M3x5 button outside + washer + plain M3 nut inside, threadlocker (x5: a longer tip reaches the outer divider)", "inside, before the bay"),
+    ("J07", "S07 band bottom flange -> roof (beside each divider: the bay hangs from it); top flange ends -> rails", hp("S07"), "1/8 rivet",
+     "bottom: M3x6 wafer head under the roof + washer + nut on the flange; top: M3x4 button into tapped rail (a 6 mm tip reaches the lid)", "before the trays"),
+    ("J21", "S08 roof side flanges -> skins (the bay hangs from the skins as well as the band)", hp("S08"), "1/8 rivet",
+     "M3x5 button outside + washer + plain M3 nut inside, threadlocker (x5: tip clear of the outer divider)", "from above, before the lid"),
     ("J09", "S06 rear panel side flanges -> skins", hp("S06"), "1/8 rivet",
-     "M3x6 button outside + washer + nut inside", "inside, before the motherboard"),
+     "M3x6 button outside + washer + nut inside; one of them gets an internal-tooth washer under the head "
+     "(chassis bond, power review E8)", "inside, before the motherboard"),
     ("J10", "S14 PSU-cage side flange -> right skin", hp("S14"), "1/8 rivet",
      "M3x6 button outside + washer + nut inside", "before the PSUs"),
 ]
@@ -597,16 +747,20 @@ always_screw = [
     ("J03", "Skins -> A01 front top rails (z 116, y 30-150)", len(CH.J03_Y) * 2, "M3x6 button into tapped rail web", "outside"),
     ("J04", "Skins -> A06/A07 posts", len(CH.J04_Y) * len(CH.J04_Z) * 2, "M3x6 button into tapped post leg", "outside"),
     ("J11", "Lid -> front rails, A04 BP bridge, A03 rear rail (tapped) + fan-wall top flange (speed nuts)",
-     lid_holes - 3 * len(BRIDGE_Y), "M3x6 button", ""),
-    ("J12", "Lid -> its own A02 stiffeners (lid assembly)", 3 * len(BRIDGE_Y), "M3x6 button into tapped stiffener", ""),
+     lid_holes - 3 * len(BRIDGE_Y), "M3x6 wafer (head <= 1.0 mm, keeps the 3U height)", ""),
+    ("J12", "Lid -> its own A02 stiffeners (lid assembly)", 3 * len(BRIDGE_Y), "M3x6 wafer into tapped stiffener", ""),
     ("J13", "A11 clip angles: A03/A04 ends (M3 to the skin under the lid flange, M4 to the bridge web), BP post feet (M4 to post, M3 wafer to floor)",
      2 * CH.clip_angles(), "M3x8 button + nyloc / M4x10 + nyloc / M4x6 into tapped A03 / M3x4 wafer + nut", ""),
     ("J14", "Fan wall -> fan posts", 6, "M4x10 + nyloc", ""),
-    ("J15", "Rack ears -> tapped front top rail (z 116 / 125)", 4, "M5x10 into tapped rail", ""),
-    ("J16", "Backplane clips S15/S15b -> tapped posts (row by row, from the front, BEFORE the bay)", n_s15,
+    ("J15", "Rack ears -> tapped front top rail (2 per ear, top)", 2 * len(EAR_BOLT_Z), "M5x10 flat head (countersunk in the ear) into tapped rail", "after the rails"),
+    ("J15b", "Rack ears -> skins (3 per ear, lower)", 2 * len(EAR_LOW_Z),
+     "M4x8 flat head (countersunk in the ear) + washer + DIN 439 low nut inside the skin (x8: a longer tip reaches the tray path)", "with the skins, BEFORE the bay (nuts unreachable later)"),
+    ("J20", "Rear panel top edge -> A03 rear rail web (tapped)", len(CH.REAR_TOP_X), "M3x6 button into tapped A03", "after A03"),
+    ("J16", "Backplane clips S15" + ("" if BP0_ON_FLOOR else "/S15b") + " -> tapped posts (row by row, from the front, BEFORE the bay)", n_s15,
      "M3x4 wafer head (<= 1.0 mm) into the tapped post", "driven before the board above goes in; the head then sits in the 1.2 mm PCB-to-clip gap"),
     ("J17", "Motherboard: M3x8 F-F standoffs on the floor", 15,
-     "M3x4 wafer from below (head <= 1 mm) + M3x6 pan through the board", "standoff holes transfer-drilled (M02)"),
+     "M3x4 wafer from below (head <= 1 mm) + M3x6 pan through the board",
+     "standoff holes cut from params.MB_HOLES once M02 is measured (transfer-drilled until then)"),
     ("J18", "PSU skids: 4 stacked strips per skid, 4 skids", 8,
      "M3x3 wafer from below + DIN 439 M3 low nut recessed in the upper layers", "tip stays under the PSU"),
     ("J19", "Control bracket, card clamps", 12, "M3x8 + nut", ""),
@@ -625,46 +779,66 @@ n_joint = sum(j_[2] for j_ in joints)
 n_screws_total = n_joint + sum(j_[2] for j_ in always_screw)
 q = {j_[0]: j_[2] for j_ in joints + [(a[0], a[1], a[2]) for a in always_screw]}
 common_hw = [
-    ("#6-32 x 3/16 in 82 deg flat-head screw", 4 * NR * NL + 8, "drive side screws"),
+    ("Supermicro 3.5in hot-swap drive tray, red push-button release (MCP-220-00075-0B family)", NR * NL,
+     "user's own OEM trays; drive screws come with them"),
     ("M3 x 8 hex standoff F-F, steel", 15, "motherboard (J17)"),
     ("M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm)", int((15 + n_s15 + 4) * 1.1),
      "J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"),
     ("M3 x 3 wafer / ultra-low-head screw", 10, "J18 PSU skids, from below"),
     ("M3 low hex nut DIN 439 (1.8 mm)", 10, "J18 PSU skids (recessed)"),
     ("M3 x 6 pan screw", 15, "motherboard to standoffs (#6 board holes)"),
-    ("M3 x 16 screw + nyloc (handle pivot)", NR * NL, "or 3 mm shoulder pin"),
-    ("M2 x 6 self-tapping screw", 5 * NR * NL, "latch (2) + spine (3) per sled"),
-    ("1.0 mm PMMA end-glow optical fibre", round(NR * NL * 2 * 0.2, 1), "metres; 2 per sled"),
-    ("M3 x 6 button-head screw (into tapped angle)", q["J03"] + q["J04"] + q["J11"] + q["J12"] + 2,
-     "J03, J04, J07 top, J11, J12"),
+    ("M3 x 6 button-head screw (into tapped angle)", q["J03"] + q["J04"] + q["J20"], "J03, J04, J20"),
+    ("M3 x 4 button-head screw (into tapped rail)", 2, "J07 top: a 6 mm tip would reach the lid"),
+    ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", q["J11"] + q["J12"], "J11, J12 lid (keeps the 3U height)"),
     ("M3 speed nut (U-clip) for 0.8 mm sheet", 3, "fan-wall top flange, lid screws"),
     ("M3 x 8 screw + nut", q["J19"], "J19: control bracket, card clamps"),
     ("M4 x 10 screw + nyloc", 2 + 4 + 6, "J13 A04-end clips and post feet, J14 fan wall"),
     ("M3 x 8 button screw + M3 nyloc", 4, "J13 bridge-end clips to the skins"),
     ("M4 x 6 button screw", 2, "J13 A03-end clips into the tapped rear rail"),
     ("M3 plain nut (for J13 post feet)", 4, ""),
-    ("M5 x 10 screw", 4, "J15 rack ears into the tapped rail"),
+    ("M5 x 10 flat-head screw, 90 deg (ISO 10642)", q["J15"], "J15 rack ears into the tapped rail, flush in the ear"),
+    ("M4 x 8 flat-head screw, 90 deg (ISO 10642)", q["J15b"], "J15b rack ears through the skin, flush in the ear (not longer)"),
+    ("M4 low hex nut DIN 439 + M4 washer", q["J15b"], "J15b, inside the skin"),
     ("M3 tap + 2.5 mm drill; M4 tap + 3.3 mm drill; M5 tap + 4.2 mm drill", 1, "tapping the angle"),
     ("hand seamer (sheet-metal folding pliers) + smooth-jaw pliers", 1, "perforated folds, 4 mm lips, folding tabs"),
-    ("insulating pad 2 mm (PCB to post), notched at the clips", 4 * NR, "e.g. silicone/Nomex, component-free land"),
+    ("insulating pad 2 mm (PCB to post), notched at the clips", 4 * NR, "rigid G10/FR4, not foam (a soft pad lets the "
+     "board move back and the drive under-mate, D4); on a copper-free land (M06)"),
     ("12 mm momentary pushbutton, metal, NO", 1, "PWR (JF1 PWR_ON)"),
-    ("7 mm momentary pushbutton, NO", 2, "RST (recessed), UID"),
-    ("3 mm LED + panel clip (green x4, amber/red x1, blue x1)", 6, "JF1 LEDs; series resistor 330 ohm if JF1 pin is unbuffered"),
-    ("dual USB-A panel jack to 2x5 2.54 mm header cable", 1, "board header USB3/4 (USB 2.0 pinout)"),
+    ("7 mm momentary pushbutton, NO", 2, "RST (recessed, JF1), UID (to the JUIDB2 header: JF1 has no UID switch pin)"),
+    ("3 mm LED + panel clip (green x4, amber/red x1, blue x1)", 6,
+     "one JF1 signal per LED (PWR, HDD, NIC1, NIC2, OH/fan/PWR-fail); check each pin's voltage first. Series resistor "
+     "330 ohm for green/amber on 5 V, 47-68 ohm for the blue UID LED (power review E5)"),
+    ("dual USB-A panel cable for the front USB3/4 header", 1,
+     "CHECK the header first: photo shows a 20-pin USB 3.0 header under the lower full-height card -> low-profile "
+     "right-angle 20-pin cable; a 2x5 USB 2.0 header -> 2x5 cable (board review B8)"),
+    ("JF1 harness length", 1, "JF1 is at the board's front-left corner: 0.9-1.0 m to the right-hand panel, routed under "
+     "the A04 bridge (13.9 mm) and over the roof; mock it with string first (B9, E9)"),
     ("2x10 2.54 mm IDC/Dupont housing + wire", 1, "JF1 front-panel harness"),
     ("BPN-SAS-815TQ backplane", 1, "THIRD board for the new 4x3 bay (two already owned)"),
-    ("4-pin peripheral power cable for backplane", 1, "third JPW connector (JPW19/21/22/23 on board)"),
-    ("SATA cables (4) or SFF-8643 to 4 x SATA forward breakout", 1, "row 3; see BUILD.md wiring"),
+    ("Supermicro CBL-PWEX-0650 (8-pin JPW board header -> backplane power)", 1,
+     "third backplane; the board's JPW19/21/22/23 are 8-pin with an unpublished pinout: genuine cable only, meter "
+     "every JPW before plugging (a wrong 8-pin can put 12 V on 5 V). Budget 8-10 A per backplane at spin-up (E3)"),
+    ("forward breakout, 4-lane SATA (mini-SAS SFF-8087) to 4 x SATA with SGPIO sideband", 3,
+     "I-SATA0~3 and S-SATA0~3 are 4-lane connectors, not single ports; the sideband lead goes to the 815TQ so its "
+     "fault LEDs work (I-SGPIO2 -> JP51), third for the HBA (E6)"),
+    ("rubber edge grommet strip, 1 m", 1, "on every cable pass and perforated edge a cable crosses (E7)"),
+    ("M3 internal-tooth lock washer", 4, "chassis bond: one J09 screw, PSU-cage J10 screw (E8); check < 0.1 ohm"),
+    ("Kapton tape, 25 mm", 1, "under the bottom 815TQ, on every S15 clip face that touches a board (E4)"),
+    ("G10/FR4 sheet 0.25 and 0.5 mm", 1, "shim the bottom 815TQ to its design height (D8); rigid post pads (D4)"),
+    ("Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade)", 3,
+     "thermal review T1: the NF-A12x25 run near stall against this chassis (~32 CFM total); same 120 x 25 frame"),
     ("light machine oil / rust preventive", 1, "waterjet-cut mild steel: dry and oil the same day"),
 ]
 rivet_hw = [("1/8 in steel blind rivet, dome head, grip 1.6-3.2 mm + backup washers", int(n_joint * 1.15), "J01, J07, J09, J10 (+15%)"),
             ("hand rivet tool + 3.4 mm (#29/#30) drill", 1, "")]
-n_btn_nut = q["J01"] + q["J09"] + q["J10"]
+n_btn_nut = q["J09"] + q["J10"]
 screw_hw = [
-    ("M3 x 6 button-head screw (ISO 7380)", int(n_btn_nut * 1.1), "J01, J09, J10 (+10%)"),
-    ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", 4, "J07 bottom"),
-    ("M3 plain hex nut", int((n_btn_nut + 3) * 1.1), "through-joints"),
-    ("M3 flat washer, 7 mm OD", int((n_btn_nut + 3) * 1.1), "over every flange slot (nut side)"),
+    ("M3 x 5 button-head screw (ISO 7380)", int((q["J01"] + q["J21"]) * 1.1),
+     "J01 floor flanges, J21 roof flanges (+10%; not longer, the tip would reach the outer dividers)"),
+    ("M3 x 6 button-head screw (ISO 7380)", int(n_btn_nut * 1.1), "J09, J10 (+10%)"),
+    ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", len(CH.j07_x()), "J07 bottom"),
+    ("M3 plain hex nut", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "through-joints"),
+    ("M3 flat washer, 7 mm OD", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "over every flange slot (nut side)"),
     ("medium-strength threadlocker (blue)", 1, "on every plain nut"),
     ("2 mm hex key + 5.5 mm nut driver", 1, ""),
 ]
@@ -693,7 +867,8 @@ with open(os.path.join(HERE, f"shopping_list_{FASTENING}_version.csv"), "w", new
 
 report = dict(revision="C", generated_by="build_all.py", fabrication_release=False,
               params=dict(W=W, D=D, H=H, lanes=NL, rows=NR, lane_pitch=PITCH, row_pitch=ROW_P,
-                          sled_width=round(SW, 3), bezel_height=BEZEL_H, deck_top=round(DECK_TOP, 3),
+                          tray_width=TRAY_W, tray_side_clearance=round(SLIDE_CLR, 3), tray_front_height=TRAY_FRONT_H,
+                          divider_gauge=gauge_name(T_DIV), deck_top=round(DECK_TOP, 3),
                           cooler_top=round(COOLER_TOP, 3), lid_inside=round(LID_IN, 3)),
               arithmetic_checks=checks,
               assembly=assembly,
@@ -704,9 +879,32 @@ report = dict(revision="C", generated_by="build_all.py", fabrication_release=Fal
                             min_web_mm=WJ_MIN_WEB, findings=dfm_fail, perforation_slots=n_perf,
                             micro_tab_parts=[r["part"] for r in dfm_rows if r["rule"] == "micro_tab"],
                             mate_holes=CH.MATE_REPORT, tab_slots=CH.SLOT_REPORT), interference=inter if not FAST else "skipped (--fast)",
-              cam=cam, printed=print_rows,
+              tray_hook=SL.hook_report(), printed=print_rows,
               sheets=dict(purchase={g: {k: v for k, v in purchase[g].items()} for g in GAUGES},
                           steel_kg=sheet_mass, catalog=SHEET_CATALOG, parts=len(flat_rows)),
               angle=dict(pieces=len(cuts), total_m=round(total_angle / 1000, 2), bars_8ft=len(bars)))
 json.dump(report, open(os.path.join(OUT["reports"], "checks.json"), "w"), indent=1, default=str)
-log("done")
+
+# ====================================================================== fit-test outputs (review S03)
+log("fit test: cut files, report, rig render, letter templates")
+ft_rep = FT.main()
+log("board check: 1:1 paper template (fit-test/board_check_letter.pdf)")
+import board_check as BC
+BC.main()
+log("printed test-fit kit PT01-PT06 (fit-test/print/)")
+import print_fit as PF
+print_kit = PF.main()
+
+# ====================================================================== pass / fail (review S04)
+problems = [f"check {k}" for k in fails] + [f"DFM {r['part']} {r['rule']}" for r in dfm_fail]
+problems += [f"print kit {k}" for k, v in print_kit["checks"].items() if not v["ok"]]
+problems += [f"fit-test rig {k}: {v}" for k in ("interference_closed", "interference_withdrawn_open")
+             for v in (ft_rep or {}).get(k, [])]          # code review C7
+if not FAST:
+    problems += [f"overlap {i['a']} / {i['b']}" for i in inter if not i["expected"]]
+    problems += [f"assembly {s_['step']}" for s_ in assembly["insertion"] if not s_["ok"]]
+    problems += [f"fastener {c_['hits']} at {c_['at']}" for c_ in assembly["fasteners"]["conflicts"]]
+if problems:
+    log(f"FAIL: {len(problems)} problem(s): " + "; ".join(problems[:12]))
+    sys.exit(1)
+log("done: all checks pass")

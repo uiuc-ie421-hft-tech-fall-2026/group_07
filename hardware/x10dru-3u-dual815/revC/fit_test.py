@@ -1,11 +1,11 @@
-"""Rev C first-article fit test: one sled in one lane, plus a bend-calibration coupon.
+"""Rev C first-article fit test: one Supermicro tray in one lane, plus bend-calibration coupons.
 
     python fit_test.py
 
-Writes revC/fit-test/: DXF/SVG cut files, a 1:1 letter-size PDF template, the bezel
-print coupon, a render of the rig and a solid interference report.  Every dimension
-comes from params.py, so the test reproduces the production lane exactly: the same
-divider pitch, ledge tabs, cam window, sled and handle.
+Writes revC/fit-test/: DXF/SVG cut files, a 1:1 letter-size PDF template, a render of the rig
+and a solid interference report.  Every dimension comes from params.py, so the test reproduces
+the production lane exactly: the same 1/64 dividers at the same pitch, ledge tabs and latch-hook
+window, with the user's real Supermicro tray (envelope from params.TRAY_*).
 """
 from __future__ import annotations
 import json
@@ -38,17 +38,17 @@ BASE_X0, BASE_X1 = XL - 15.0, XR + 15.0
 
 def divider(name, xd, side):
     """Short divider with the production features: row 0 rides on the base, row-1 lanced tabs,
-    bottom tabs into base slots, top tabs through the tie (folded) - exactly like the chassis."""
+    bottom tabs through the base and top tabs through the tie, both folded - exactly like the chassis."""
     feats = []
     ys = LEDGE_Y_RIGHT if side > 0 else LEDGE_Y_LEFT
     vb = ROW_BASE[1] - DECK_TOP
     for y in ys:
         feats.append(("lance", y - DIV_Y0, y - DIV_Y0 + LEDGE_LEN, vb, LEDGE_PROTRUDE, side))
-    if side > 0:          # cam window lives on the lane's LEFT divider
+    if (side > 0) == (TRAY_HOOK["side"] < 0):     # hook window on the lane's hook-side divider
         vb = ROW_BASE[0] - DECK_TOP
         feats.append(("rect", HOOK_WIN["y0"] - DIV_Y0, vb + HOOK_WIN["dz0"],
                       HOOK_WIN["y1"] - DIV_Y0, vb + HOOK_WIN["dz1"]))
-    feats += [("tab_s", y - DIV_Y0 - TAB_W / 2, y - DIV_Y0 + TAB_W / 2, T) for y in CH.DIV_TAB_Y_BOT]
+    feats += [("tab_s", y - DIV_Y0 - TAB_W / 2, y - DIV_Y0 + TAB_W / 2, T + CH.DIV_TAB_FOLD_BOT) for y in CH.DIV_TAB_Y_BOT]
     feats += [("tongue_n", y - DIV_Y0 - TAB_W / 2, y - DIV_Y0 + TAB_W / 2, T + CH.DIV_TAB_FOLD)
               for y in CH.DIV_TAB_Y_TOP]
     return SheetPart(name, 1, DIV_Y1 - DIV_Y0, H_TEST, (xd - T_DIV / 2, DIV_Y0, DECK_TOP), Y, X, t=T_DIV,
@@ -73,8 +73,8 @@ specs = [
     SheetPart("T05_bend_coupon_1-32", 1, 60.0, 35.0, (XR + 60, 0, 0), X, Y, flanges=dict(N=dict(L=15.0)),
               rivets=False, note="1/32 shell gauge: fold once on the perforated line; measure both legs (FIT_TEST.md)."),
     SheetPart("T07_hole_fit_coupon", 1, 60.0, 30.0, (XR + 140, 0, 0), X, Y,
-              features=[("circle", 8.0, 10.0, HOLE_D), ("rect", 16.0, 6.0, 16.0 + TAB_W + 2 * CH.FIT_CLR,
-                                                          6.0 + T + 2 * CH.FIT_CLR),
+              features=[("circle", 8.0, 10.0, HOLE_D), ("rect", 16.0, 6.0, 16.0 + TAB_W + 2 * TAB_SLOT_END,
+                                                          6.0 + CH.slot_width(T_DIV)),
                         ("circle", 38.0, 10.0, 6.8), ("circle", 50.0, 10.0, 4.5), ("rect", 5.0, 18.0, 55.0, 19.5)],
               rivets=False, note="Kerf / fit coupon: M3 hole, tab slot, skid nut recess, M4 hole, 1.5 mm perf width."),
     SheetPart("T08_bend_coupon_4mm_lip", 1, 100.0, 25.0, (XR + 60, 80, 0), X, Y, flanges=dict(N=dict(L=SKIN_LIP)),
@@ -92,24 +92,19 @@ def main():
         flats[sp.name] = fl
         flatio.write_flat(sp.name, fl, sp.qty, os.path.join(OUT, "cut"), GAUGE[sp.t])
 
-    # ------------------------------------------------------------------ print coupon + production sled parts
-    body = SL.sled_body()
-    coupon = body & box(-1, SW + 1, -1, 24.0, -1, BEZEL_H + 1)
-    export_stl(coupon, os.path.join(OUT, "print", "P01T_bezel_coupon.stl"), tolerance=0.02, angular_tolerance=0.15)
-    export_step(coupon, os.path.join(OUT, "print", "P01T_bezel_coupon.step"))
-    print_info = dict(P01T_bezel_coupon=dict(volume_cm3=round(coupon.volume / 1000, 2),
-                                             petg_g=round(coupon.volume / 1000 * 1.27, 1)))
+    # ------------------------------------------------------------------ production tray (envelope)
+    for f_ in os.listdir(os.path.join(OUT, "print")):          # retired printed-sled coupon
+        if f_.startswith("P01T_"):
+            os.remove(os.path.join(OUT, "print", f_))
 
     # ------------------------------------------------------------------ rig solids + interference
     rig = {sp.name: sp.solids()[0] for sp in specs if "bend_coupon" not in sp.name}
     lx = lane_x(LANE)
 
 
-    def sled_parts(dy=0.0, angle=0.0):
+    def tray_parts(dy=0.0, closed=True):
         loc = Location((lx, dy, ROW_BASE[0]))
-        return {"P01_sled_body": body.moved(loc), "P02_handle": SL.handle(angle).moved(loc),
-                "P03_latch": SL.latch().moved(loc), "P04_fibre_spine": SL.fibre_spine().moved(loc),
-                "HDD_envelope": SL.drive_envelope().moved(loc)}
+        return {"TRAY_SM_3.5in": SL.tray(closed).moved(loc), "HDD_envelope": SL.drive_envelope().moved(loc)}
 
 
     def interference(solids):
@@ -124,42 +119,43 @@ def main():
         return hits
 
 
-    closed = dict(rig, **sled_parts())
-    pulled = dict(rig, **sled_parts(-40.0, SL.HANDLE_MAX_DEG))
+    closed = dict(rig, **tray_parts())
+    pulled = dict(rig, **tray_parts(-40.0, closed=False))
     report = dict(
-        lane=LANE, divider_centrelines=[round(XL, 3), round(XR, 3)],
-        divider_inner_face_gap=round(XR - XL - T_DIV, 3), sled_width=round(SW, 3),
-        expected_side_clearance=SLIDE_CLR,
+        lane=LANE, divider_centrelines=[round(XL, 3), round(XR, 3)], divider_gauge=gauge_name(T_DIV),
+        divider_inner_face_gap=round(XR - XL - T_DIV, 3), tray_width=TRAY_W,
+        expected_side_clearance=round(SLIDE_CLR, 3),
         tab_top_above_base=[round(ROW_BASE[r] - DECK_TOP, 3) for r in (0, 1)],
-        hold_down_gap_above_wall=round(ROW_BASE[1] - T_DIV - (ROW_BASE[0] + SLED_WALL_H), 3),
-        cam=dict(stroke_mm=SL.cam_report()["stroke_at_disengage"], engages_below_deg=SL.cam_report()["hook_leaves_window_deg"],
-                 handle_max_deg=SL.HANDLE_MAX_DEG),
+        ledge_reach=LEDGE_PROTRUDE, lance_inside_radius_assumed=round(LANCE_R, 3),
+        slots=[dict(s) for s in SLOTS],
+        row1_ledge_above_tray_front=round(ROW_BASE[1] - T_DIV - (ROW_BASE[0] + TRAY_FRONT_H), 3),
+        hook=SL.hook_report(),
         interference_closed=interference(closed),
         interference_withdrawn_open=interference(pulled),
-        print=print_info,
         bend_coupons={GAUGE[t]: dict(flat_length=round(35 + 15 - bend_deduct(t), 3), expected_legs=[35.0, 15.0],
                                       assumed_bend_deduction=round(bend_deduct(t), 3), K=K_FACTOR, t=t)
                       for t in dict.fromkeys((T, T_DIV))},
     )
     json.dump(report, open(os.path.join(OUT, "fit_test_report.json"), "w"), indent=1)
     print("interference closed:", report["interference_closed"])
+    return report
     print("interference withdrawn/open:", report["interference_withdrawn_open"])
 
     # ------------------------------------------------------------------ render
     from render import Scene, annotate_numbered
     sc = Scene()
-    col = {"T0": "#a9b4bd", "P01": "#2f3438", "P02": "#3a4046", "P03": "#c0392b", "P04": "#4a5056", "HDD": "#c7ccd1"}
-    for n, s in dict(rig, **sled_parts(-25.0, SL.HANDLE_MAX_DEG)).items():
+    col = {"T0": "#a9b4bd", "TRAY": "#2f3438", "HDD": "#c7ccd1"}
+    for n, s in dict(rig, **tray_parts(-25.0, closed=False)).items():
         sc.add(s, next(v for k, v in col.items() if n.startswith(k)), 0.08)
     img, info = sc.render(-40, 26, 1800, 1150)
-    annotate_numbered(img, "Rev C fit test - one lane, one sled",
-                      "T01/T02 dividers at the production 107.95 pitch on a T03 base and T04 tie; sled shown 25 mm out, handle open.",
-                      [("T01 left divider: row-1 ledge tabs + cam window", (XL, 4.0, ROW_BASE[0] + 15), (-60, -60)),
-                       ("T02 right divider: row-1 ledge tabs (row-0 hold-down)", (XR, 120, ROW_BASE[1]), (60, -60)),
-                       ("T03 base (legs down) = floor, with tab slots", (XR + 10, 150, DECK_TOP), (60, 40)),
+    annotate_numbered(img, "Rev C fit test - one lane, one Supermicro tray",
+                      f"T01/T02 1/64 dividers at the production {PITCH} pitch on a T03 base and T04 tie; tray shown 25 mm out, handle open.",
+                      [("T01 left divider: row-1 ledge tabs + latch-hook window", (XL, HOOK_WIN["y0"], ROW_BASE[0] + HOOK_WIN["dz1"]), (-60, -60)),
+                       ("T02 right divider: row-1 ledge tabs", (XR, 120, ROW_BASE[1]), (60, -60)),
+                       ("T03 base (legs down) = floor; divider tabs fold under it", (XR + 10, 150, DECK_TOP), (60, 40)),
                        ("T04 top tie with viewing window", (XL + 60, 100, DECK_TOP + H_TEST), (40, -60)),
-                       ("P01-P04 sled with a drive (or a 3.5in dummy)", (lx + 60, 40, ROW_BASE[0] + 31), (-40, -80)),
-                       ("Handle open 35 deg; close to cam the sled in", (lx + 40, -25 - 30, ROW_BASE[0] + 20), (-60, 60))],
+                       ("Your Supermicro tray with a drive (envelope shown)", (lx + 60, 40, ROW_BASE[0] + TRAY_FRONT_H), (-40, -80)),
+                       ("Slide in with the handle open, close it: the hook must enter the window", (lx + 40, -25, ROW_BASE[0] + 14), (-60, 60))],
                       info).save(os.path.join(OUT, "drawings", "fit_test_rig.png"))
 
     # ------------------------------------------------------------------ 1:1 letter templates
@@ -273,9 +269,11 @@ def main():
                         ("T02_test_divider_right", f"T02 right divider, {GAUGE[T_DIV]}  (front edge = LEFT end; this face = away from lane)")):
             w, h = draw_flat(pg, flats[nm], 14.0, y, lab)
             y += h + 14
-        draw_flat(pg, flats["T05_bend_coupon_1-32"], 14.0, y, "T05 coupon, 1/32 sheet")
+        w5, h5 = draw_flat(pg, flats["T05_bend_coupon_1-32"], 14.0, y, "T05 fold coupon, 1/32")
+        draw_flat(pg, flats["T07_hole_fit_coupon"], 84.0, y, "T07 hole / slot coupon")
         if "T06_bend_coupon_1-64" in flats:
-            draw_flat(pg, flats["T06_bend_coupon_1-64"], 104.0, y, "T06 coupon, 1/64 sheet")
+            draw_flat(pg, flats["T06_bend_coupon_1-64"], 150.0, y, "T06 fold coupon, 1/64")
+        draw_flat(pg, flats["T08_bend_coupon_4mm_lip"], 14.0, y + h5 + 12, "T08 4 mm lip coupon")
 
 
     pages_pdf, pages_png = [], []
@@ -283,7 +281,7 @@ def main():
         pdf_pg, png_pg = PdfPage(), PngPage()
         for pg in (pdf_pg, png_pg):
             if k == 0:
-                frame(pg, f"Rev C fit test - sheet 1/3: dividers + bend coupon, all {GAUGE[T]} (glue templates to the sheet)")
+                frame(pg, f"Rev C fit test - sheet 1/3: dividers + coupons (glue templates to the sheet)")
                 list(layout(pg))
             else:
                 frame(pg, f"Rev C fit test - sheet {t}: {nm} (1/32 sheet)")

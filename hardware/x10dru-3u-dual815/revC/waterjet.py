@@ -18,6 +18,7 @@ import math
 import os
 import numpy as np
 import ezdxf
+from repro import pin_dxf
 from params import (WJ_ENVELOPE, WJ_KERF, WJ_MIN_HOLE, WJ_MIN_WEB, WJ_TAB_BELOW, WJ_PART_TOL,
                     bend_allow, outside_setback, bend_deduct)
 
@@ -175,7 +176,7 @@ def write_part(name, fl, out_dir):
     ys = [p[1] for p in fl["outline"]]
     x0, y0 = min(xs), min(ys)
     _add(doc.modelspace(), fl, lambda p: (p[0] - x0, p[1] - y0))
-    doc.saveas(os.path.join(out_dir, f"{name}.dxf"))
+    pin_dxf(doc).saveas(os.path.join(out_dir, f"{name}.dxf"))
 
 
 def write_sheet(path, label, Wd, Ht, placements, flats, keepout=None):
@@ -203,40 +204,35 @@ def write_sheet(path, label, Wd, Ht, placements, flats, keepout=None):
         msp.add_text(n["part"].replace("FIT:", "FIT "), dxfattribs={"layer": "LABEL_NO_CUT", "height": 5}
                      ).set_placement((n["x"] + 3, n["y"] + 3))
     msp.add_text(label, dxfattribs={"layer": "LABEL_NO_CUT", "height": 8}).set_placement((5, Ht + 5))
-    doc.saveas(path)
+    pin_dxf(doc).saveas(path)
 
 
 # ------------------------------------------------------------------ bend table
-def bend_rows(name, spec=None, fl=None, t=None, hat=None):
-    """Clamp-edge positions for the angle-clamp brake (BUILD.md section 2).  The clamp edge goes on
-    the BASE side of the bend: clamp_from_flange_edge = L - OSB + BA (outside flange length L)."""
+def bend_rows(name, spec):
+    """One row per fold of a sheet part, in folding order (BUILD.md section 2): lanced tabs first,
+    then flanges shortest first, then the tabs that are folded only at assembly.  The clamp edge
+    goes on the BASE side of the bend: clamp_from_flange_edge = L - OSB + BA (outside length L)."""
     rows = []
-    if spec is not None:
-        t = spec.t
-        osb, ba = outside_setback(t), bend_allow(t)
-        for k, (edge, f) in enumerate(sorted(spec.flanges.items(), key=lambda e: e[1]["L"])):
-            L = f["L"]
-            perf = getattr(spec, "perforate", False)
-            rows.append(dict(part=name, order=k + 1, bend=f"{edge} flange", direction="UP" if f.get("dir", 1) > 0 else "DOWN",
-                             outside_flange_mm=round(L, 2),
-                             clamp_edge_from_flange_edge_mm=(f"{L - osb + ba:.2f} = base-side edge of the slot row"
-                                                             if perf else round(L - osb + ba, 2)),
-                             check_after_bend=f"flange outside = {L:.2f} +/-0.3"))
-        for ft in spec.features:
-            if ft[0] == "lance":
-                rows.append(dict(part=name, order=0, bend="lanced tabs (all)", direction="TAB_+N/-N layers",
-                                 outside_flange_mm=ft[4], clamp_edge_from_flange_edge_mm="pliers on the uncut side",
-                                 check_after_bend="straightedge along each row"))
-                break
-            if ft[0] == "tongue_n":
-                rows.append(dict(part=name, order=99, bend="top tongues", direction="fold flat over S14 at assembly",
-                                 outside_flange_mm="", clamp_edge_from_flange_edge_mm="", check_after_bend=""))
-                break
-    elif hat is not None:
-        t = hat["t"]
-        osb, ba = outside_setback(t), bend_allow(t)
-        for k, (seg, d) in enumerate(hat["segs"]):
-            rows.append(dict(part=name, order=k + 1, bend=seg, direction=d, outside_flange_mm=hat["L"][k],
-                             clamp_edge_from_flange_edge_mm=round(hat["clamp"][k], 2),
-                             check_after_bend=hat["check"][k]))
+    t = spec.t
+    osb, ba = outside_setback(t), bend_allow(t)
+    kinds = {ft[0] for ft in spec.features}
+    if "lance" in kinds:
+        reach = next(ft[4] for ft in spec.features if ft[0] == "lance")
+        rows.append(dict(part=name, order=0, bend="lanced tabs (all)", direction="TAB_+N/-N layers",
+                         outside_flange_mm=reach, clamp_edge_from_flange_edge_mm="pliers on the uncut side",
+                         check_after_bend="tab top on its row height; straightedge along each row"))
+    perf = getattr(spec, "perforate", False)
+    for k, (edge, f) in enumerate(sorted(spec.flanges.items(), key=lambda e: e[1]["L"])):
+        L = f["L"]
+        rows.append(dict(part=name, order=k + 1, bend=f"{edge} flange", direction="UP" if f.get("dir", 1) > 0 else "DOWN",
+                         outside_flange_mm=round(L, 2),
+                         clamp_edge_from_flange_edge_mm=(f"{L - osb + ba:.2f} = base-side edge of the slot row"
+                                                         if perf else round(L - osb + ba, 2)),
+                         check_after_bend=f"flange outside = {L:.2f} +/-0.3"))
+    if "tongue_n" in kinds:
+        rows.append(dict(part=name, order=98, bend="top tabs", direction="fold flat over the sheet they pass, at assembly",
+                         outside_flange_mm="", clamp_edge_from_flange_edge_mm="pliers", check_after_bend="tight, no gap"))
+    if any(ft[0] == "tab_s" and ft[3] > t + 1.0 for ft in spec.features):
+        rows.append(dict(part=name, order=99, bend="bottom tabs", direction="fold flat under the floor, at assembly",
+                         outside_flange_mm="", clamp_edge_from_flange_edge_mm="pliers", check_after_bend="tight, no gap"))
     return rows

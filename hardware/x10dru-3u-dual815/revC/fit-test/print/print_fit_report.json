@@ -1,0 +1,310 @@
+{
+ "generated_by": "print_fit.py",
+ "bed_limit_mm": 250.0,
+ "print_clearance_mm": 0.2,
+ "parts": {
+  "PT01_lane_mating_jig": {
+   "size_mm": [
+    110.5,
+    176.3,
+    11.0
+   ],
+   "volume_cm3": 70.3,
+   "pla_g": 87.2
+  },
+  "PT01b_pcb_stand": {
+   "size_mm": [
+    40.0,
+    8.4,
+    10.1
+   ],
+   "volume_cm3": 2.0,
+   "pla_g": 2.5
+  },
+  "PT01c_pcb_shims": {
+   "size_mm": [
+    20.0,
+    50.0,
+    1.4
+   ],
+   "volume_cm3": 0.5,
+   "pla_g": 0.6
+  },
+  "PT02L_psu_bay_ring": {
+   "size_mm": [
+    82.8,
+    51.7,
+    12.0
+   ],
+   "volume_cm3": 13.3,
+   "pla_g": 16.5
+  },
+  "PT02R_psu_bay_ring": {
+   "size_mm": [
+    84.0,
+    51.7,
+    12.0
+   ],
+   "volume_cm3": 13.5,
+   "pla_g": 16.7
+  },
+  "PT03_rear_io_template": {
+   "size_mm": [
+    235.6,
+    235.6,
+    3.0
+   ],
+   "volume_cm3": 21.7,
+   "pla_g": 26.9
+  },
+  "PT04_control_plate": {
+   "size_mm": [
+    118.5,
+    29.8,
+    4.0
+   ],
+   "volume_cm3": 12.1,
+   "pla_g": 15.0
+  },
+  "PT05_drive_bay_lane": {
+   "size_mm": [
+    112.4,
+    179.8,
+    98.4
+   ],
+   "volume_cm3": 129.7,
+   "pla_g": 160.8
+  },
+  "PT05r_drive_bay_roof": {
+   "size_mm": [
+    116.4,
+    173.8,
+    7.0
+   ],
+   "volume_cm3": 43.4,
+   "pla_g": 53.8
+  },
+  "PT06FL_mb_frame_tile": {
+   "size_mm": [
+    219.2,
+    216.7,
+    12.0
+   ],
+   "volume_cm3": 12.2,
+   "pla_g": 15.1
+  },
+  "PT06FR_mb_frame_tile": {
+   "size_mm": [
+    219.2,
+    216.7,
+    12.0
+   ],
+   "volume_cm3": 12.2,
+   "pla_g": 15.1
+  },
+  "PT06RL_mb_frame_tile": {
+   "size_mm": [
+    219.2,
+    216.7,
+    12.0
+   ],
+   "volume_cm3": 12.8,
+   "pla_g": 15.9
+  },
+  "PT06RR_mb_frame_tile": {
+   "size_mm": [
+    219.2,
+    216.7,
+    12.0
+   ],
+   "volume_cm3": 9.9,
+   "pla_g": 12.3
+  },
+  "PT06s_mb_frame_splice_x12": {
+   "size_mm": [
+    20.0,
+    8.0,
+    3.4
+   ],
+   "volume_cm3": 0.3,
+   "pla_g": 0.4
+  }
+ },
+ "checks": {
+  "PT01_lane_mating_jig_fits_bed": {
+   "value": 176.3,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT01b_pcb_stand_fits_bed": {
+   "value": 40.0,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT01c_pcb_shims_fits_bed": {
+   "value": 50.0,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT02L_psu_bay_ring_fits_bed": {
+   "value": 82.8,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT02R_psu_bay_ring_fits_bed": {
+   "value": 84.0,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT03_rear_io_template_fits_bed": {
+   "value": 235.6,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT04_control_plate_fits_bed": {
+   "value": 118.5,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT05_drive_bay_lane_fits_bed": {
+   "value": 179.8,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT05r_drive_bay_roof_fits_bed": {
+   "value": 173.8,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT06FL_mb_frame_tile_fits_bed": {
+   "value": 219.2,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT06FR_mb_frame_tile_fits_bed": {
+   "value": 219.2,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT06RL_mb_frame_tile_fits_bed": {
+   "value": 219.2,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT06RR_mb_frame_tile_fits_bed": {
+   "value": 219.2,
+   "limit": 250.0,
+   "ok": true
+  },
+  "PT06s_mb_frame_splice_x12_fits_bed": {
+   "value": 20.0,
+   "limit": 250.0,
+   "ok": true
+  },
+  "psu_bay_L_width_margin": {
+   "value": 1.294,
+   "limit": 0.4,
+   "ok": true
+  },
+  "psu_bay_L_height_margin": {
+   "value": 0.565,
+   "limit": 0.4,
+   "ok": true
+  },
+  "psu_bay_R_width_margin": {
+   "value": 2.488,
+   "limit": 0.4,
+   "ok": true
+  },
+  "psu_bay_R_height_margin": {
+   "value": 0.565,
+   "limit": 0.4,
+   "ok": true
+  },
+  "pt05_tray_fits_printed_lane": {
+   "value": 0.0,
+   "limit": 0.05,
+   "ok": true
+  }
+ },
+ "pt01": {
+  "pcb_front_face_y": 155.5,
+  "pcb_bottom_above_drive_bottom": 0.1,
+  "slot_floor": -0.9,
+  "shim_nominal": 1.0,
+  "pcb_left_edge_x": -49.377,
+  "pcb_right_edge_x_lane3": 49.376,
+  "connector_x": 15.19,
+  "mate_gap": 8.5,
+  "drive_conn_z": 4.5,
+  "drive_conn_dx": 15.3,
+  "read": "depth tick d at the drive front (+ = further back): MATE_GAP_real = MATE_GAP - d; PCB-edge tick r (+ = right, front view): BP_X must move by r for lane 0 (M18); shim s that mates freely: DRIVE_CONN_Z - BP_CONN_Z is off by s - 1.0 (M05)"
+ },
+ "pt02": [
+  {
+   "name": "L",
+   "x0": 285.179,
+   "x1": 359.973,
+   "z0": 3.969,
+   "z1": 44.534,
+   "wx0": 285.279,
+   "wx1": 359.973,
+   "wz0": 3.534,
+   "wz1": 44.534,
+   "skids": [
+    295.779,
+    349.279
+   ]
+  },
+  {
+   "name": "R",
+   "x0": 360.767,
+   "x1": 436.754,
+   "z0": 3.969,
+   "z1": 44.534,
+   "wx0": 360.767,
+   "wx1": 436.254,
+   "wz0": 3.534,
+   "wz1": 44.534,
+   "skids": [
+    372.254,
+    425.754
+   ]
+  }
+ ],
+ "pt03_apertures": 27,
+ "pt04_controls": 11,
+ "pt05": {
+  "lane_inner_gap": 107.553,
+  "tray_width_hold": 107.1,
+  "design_side_clearance": 0.227,
+  "hook_window_y": [
+   26.5,
+   36.5
+  ],
+  "hook_window_dz": [
+   13.0,
+   26.0
+  ],
+  "drive_rear_scale_zero_y": 173.25,
+  "ledge_tops": [
+   32.794,
+   64.794
+  ],
+  "roof_underside": 96.794,
+  "band_screw_heads_under_roof": 1,
+  "tray_overlap_mm3": 0.0
+ },
+ "pt06": {
+  "x0": 2.3,
+  "x1": 440.7,
+  "y0": 263.19,
+  "y1": 696.51,
+  "recess": [
+   283.279,
+   495.20624999999995
+  ],
+  "holes": 0,
+  "status": "MB_HOLES is empty (M02 HOLD): outline fences + lattice only; measure the 15 holes from the fence faces, enter them in params.MB_HOLES and rebuild to get the pegs"
+ }
+}

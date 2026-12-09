@@ -1,22 +1,22 @@
 part,qty,gauge,flat_w,flat_h,bends,lanced_tabs,rivet_holes,steel_kg_each,note
-S01_floor_pan,1,1/32 in,462.65,691.21,2,0,12,1.993,"Flat floor (OEM-style, no hats): side flanges to the skins (J01); locating slots for the dividers, fan wall and PSU divider; standoff holes transfer-drilled (M02)."
-S04_side_skin_L,1,1/32 in,692.0,133.83,1,0,23,0.573,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M5 into the tapped top rail.
-S04_side_skin_R,1,1/32 in,692.0,133.83,1,0,27,0.573,Mirror of left: the lip folds the other way.
-S05_lid,1,1/32 in,465.83,694.62,3,0,22,2.013,"Lid assembly: carries the A02 stiffeners. Seats on the front rails, skin lips, BP bridge, fan-wall flange and rear rail."
-S06_rear_panel,1,1/32 in,462.65,131.21,2,0,6,0.371,"R1 apertures (QRG/photo-scaled, +/-1..1.5 mm) shifted to the 443 body. Cardboard fit pattern first (M13)."
-S07_front_band,1,1/32 in,435.06,64.65,2,0,0,0.175,Perforated intake strip above the bay + OEM-position control cluster at the right.
-S08_cage_roof,1,1/32 in,454.65,163.83,3,0,3,0.463,Top of the bay box. Lowered onto the dividers; their top tabs pass through its slots and fold flat (no screws).
-S10_divider_outer_L,1,1/32 in,163.0,101.19,3,6,0,0.098,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S09_divider_inner_1,1,1/32 in,163.0,101.19,3,12,0,0.098,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S09_divider_inner_2,1,1/32 in,163.0,101.19,3,12,0,0.098,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S09_divider_inner_3,1,1/32 in,163.0,101.19,3,12,0,0.098,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S11_divider_outer_R,1,1/32 in,163.0,101.19,3,6,0,0.098,"Flat divider: bottom tabs locate in floor slots, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
-S12_fan_wall,1,1/32 in,434.66,141.83,1,0,0,0.381,"1/32 fan bulkhead: bottom tabs in floor slots, 6 x M4 to the fan posts, top flange to the lid. 3 x NF-A12x25 on the rear face, pulling through."
-S13_PSU_divider,1,1/32 in,201.0,47.93,2,0,0,0.055,"1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat."
-S14_PSU_cage_top,1,1/32 in,211.6,203.0,2,0,0,0.268,Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).
-S17a_PSU_skid_base,4,1/32 in,12.0,193.0,0,0,2,0.014,Bottom layer of a PSU skid (M3 wafer screw from below).
-S17b_PSU_skid_layer,12,1/32 in,12.0,193.0,0,0,0,0.014,Upper skid layers: 6.8 mm holes recess a DIN 439 M3 low nut below the PSU.
-S15_BP_clip,12,1/32 in,12,19.8,2,0,0,0.001,"Gaps 1-3 (Z-clip): base stands above the tongue behind the upper board; M3 x 4 wafer into the tapped post, driven from the front before the upper board goes in; lip holds the lower board. Fold in a vise."
-S15b_BP_seat,4,1/32 in,12,17.6,1,0,0,0.001,"Under row 0: seat tongue only, fitted base-up (a lip would hit the SATA housings). Fold in a vise."
-S16_card_clamp_FH,2,1/32 in,51,20,2,0,2,0.006,U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise.
-S16_card_clamp_LP,1,1/32 in,33,20,2,0,2,0.004,U-channel clamp strip. Fold in a vise.
+S01_floor_pan,1,1/32 in,462.65,700.21,2,0,12,2.019,"Flat floor (OEM-style, no hats): side flanges to the skins (J01); locating slots for the dividers, fan wall and PSU divider; standoff holes transfer-drilled (M02)."
+S04_side_skin_L,1,1/32 in,701.0,133.18,1,0,26,0.577,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M5 into the tapped top rail.
+S04_side_skin_R,1,1/32 in,701.0,133.18,1,0,30,0.577,Mirror of left: the lip folds the other way.
+S05_lid,1,1/32 in,462.83,703.59,3,0,22,2.027,"Lid assembly: carries the A02 stiffeners. Seats on the front rails, skin lips, BP bridge, fan-wall flange and rear rail."
+S06_rear_panel,1,1/32 in,462.65,130.56,2,0,9,0.369,"R1 apertures (QRG/photo-scaled, +/-1..1.5 mm) shifted to the 443 body. Cardboard fit pattern first (M13)."
+S07_front_band,1,1/32 in,435.06,66.03,2,0,0,0.179,Perforated intake strip above the bay + OEM-position control cluster at the right. Bottom flange screwed to the roof beside every divider: the bay hangs from it.
+S08_cage_roof,1,1/32 in,462.65,180.08,3,0,5,0.518,"Top of the bay box. Lowered onto the dividers; their top tabs pass through its slots and fold flat. Side flanges screwed to the skins (J21): the bay hangs from the skins, not only from the band."
+S10_divider_outer_L,1,1/64 in,179.25,105.39,7,6,0,0.055,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S09_divider_inner_1,1,1/64 in,179.25,105.39,7,12,0,0.055,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S09_divider_inner_2,1,1/64 in,179.25,105.39,7,12,0,0.055,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S09_divider_inner_3,1,1/64 in,179.25,105.39,7,12,0,0.055,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S11_divider_outer_R,1,1/64 in,179.25,105.39,7,6,0,0.055,"Flat divider: bottom tabs pass the floor and fold flat under it, top tabs pass the roof and fold flat (no screws; lane width set by the waterjet). Lanced tabs carry rows 1-2. Deburr/round the front edge."
+S12_fan_wall,1,1/32 in,434.66,145.18,6,0,0,0.371,"1/32 fan bulkhead: bottom tabs in floor slots, 6 x M4 to the fan posts, top flange to the lid. 3 x NF-A12x25 on the rear face, pulling through."
+S13_PSU_divider,1,1/32 in,187.5,47.93,2,0,0,0.052,"1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat."
+S18_PSU_guide_R,1,1/32 in,187.5,47.93,2,0,0,0.052,"1/32 outer guide of the right PSU bay (0.5 mm from the PSU): bottom tabs in floor slots, top tongues through S14, folded flat. Same pattern as S13, no screws."
+S14_PSU_cage_top,1,1/32 in,211.6,187.5,2,0,0,0.247,Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).
+S17a_PSU_skid_base,4,1/32 in,12.0,179.5,0,0,2,0.013,Bottom layer of a PSU skid (M3 wafer screw from below).
+S17b_PSU_skid_layer,12,1/32 in,12.0,179.5,0,0,0,0.013,Upper skid layers: 6.8 mm holes recess a DIN 439 M3 low nut below the PSU.
+S15_BP_clip,12,1/32 in,12.0,18.63,2,0,0,0.001,"Gaps 1-3 (Z-clip): base stands above the tongue behind the upper board; M3 x 4 wafer into the tapped post, driven from the front before the upper board goes in; lip holds the lower board. Fold in a vise."
+S16_card_clamp_FH,2,1/32 in,51.0,18.24,2,0,2,0.006,U-channel clamp strip (replaces R1's 1.5 mm strip). Fold in a vise.
+S16_card_clamp_LP,1,1/32 in,33.0,18.24,2,0,2,0.004,U-channel clamp strip. Fold in a vise.

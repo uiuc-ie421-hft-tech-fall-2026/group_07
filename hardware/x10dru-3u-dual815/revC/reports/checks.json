@@ -4,17 +4,19 @@
  "fabrication_release": false,
  "params": {
   "W": 443.0,
-  "D": 692.0,
-  "H": 132.0,
+  "D": 701.0,
+  "H": 131.35,
   "lanes": 4,
   "rows": 3,
   "lane_pitch": 107.95,
   "row_pitch": 32.0,
-  "sled_width": 106.556,
-  "bezel_height": 31.0,
+  "tray_width": 107.1,
+  "tray_side_clearance": 0.227,
+  "tray_front_height": 28.0,
+  "divider_gauge": "1/64 in",
   "deck_top": 0.794,
   "cooler_top": 128.794,
-  "lid_inside": 131.206
+  "lid_inside": 130.556
  },
  "arithmetic_checks": {
   "rack_width_behind_ears": {
@@ -23,15 +25,41 @@
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "EIA-310 opening"
+   "note": "ear heel legs (flush M4/M5 heads) in the 450 EIA-310 opening less 0.0 a side (structure review S5: 0.33 a side to the bare opening at W 443)",
+   "provisional": "RACK_RAIL_CLR (M17)"
   },
-  "height_incl_heads_under_floor": {
-   "value": 133.0,
+  "rack_width_over_outside_heads": {
+   "value": 446.3,
+   "limit": 450.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "widest solid or screw-head envelope behind the ears: FASTENER_ENVELOPES / FASTENER_ENVELOPES (button heads 1.65 on J01/J03/J09/J10/J21 and the clip angles, lid flange + its heads)",
+   "provisional": "RACK_RAIL_CLR (M17)"
+  },
+  "eia_slot_clear_of_ear_heel": {
+   "value": 2.875,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "rack slot (6.05..16.05 from the skin) must sit on the ear face, past the heel leg"
+  },
+  "eia_slot_web_to_ear_edge": {
+   "value": 3.0,
+   "limit": 1.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "web from the rack slot to the free edge of the ear face leg"
+  },
+  "height_incl_heads": {
+   "value": 133.35,
    "limit": 133.35,
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "3U incl. domed rivet / wafer screw heads"
+   "note": "3U incl. wafer heads / folded divider tabs under the floor and wafer lid screws on top (review V05)"
   },
   "overall_width_over_ears": {
    "value": 481.1,
@@ -42,23 +70,16 @@
    "note": ""
   },
   "cooler_to_lid_clearance": {
-   "value": 2.413,
+   "value": 1.763,
    "limit": 1.5,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": "nominal stack, PCB 2.0 / IHS 8.0 assumed (M03/M04)"
+   "note": "nominal stack, PCB 2.0 / IHS 8.0 assumed (M03/M04)",
+   "provisional": "PCB_T, IHS_ABOVE_PCB"
   },
-  "bezel_gap_between_rows": {
-   "value": 1.0,
-   "limit": 0.8,
-   "rule": ">=",
-   "unit": "mm",
-   "ok": true,
-   "note": ""
-  },
-  "top_bezel_to_roof": {
-   "value": 1.0,
+  "tray_front_gap_between_rows": {
+   "value": 4.0,
    "limit": 0.8,
    "rule": ">=",
    "unit": "mm",
@@ -66,20 +87,20 @@
    "note": ""
   },
   "drive_top_to_next_ledge": {
-   "value": 3.896,
+   "value": 5.493,
    "limit": 3.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
    "note": "airflow gap above each drive"
   },
-  "sled_wall_to_next_ledge": {
-   "value": 1.106,
+  "tray_front_to_next_ledge": {
+   "value": 3.603,
    "limit": 1.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": ""
+   "note": "next row's ledge tabs pass over the tray front"
   },
   "backplane_vertical_gap": {
    "value": 2.817,
@@ -89,53 +110,110 @@
    "ok": true,
    "note": "815TQ height is an estimate"
   },
+  "bp0_connector_height_error": {
+   "value": 0.069,
+   "limit": 0.5,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "bottom 815TQ stands on the floor on Kapton (no S15b seat): its connector sits this far from the drive plug",
+   "provisional": "TRAY_DRIVE_Z"
+  },
   "top_backplane_to_roof": {
-   "value": 1.586,
+   "value": 2.786,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "",
+   "provisional": "DRIVE_CONN_Z"
+  },
+  "tray_side_clearance": {
+   "value": 0.227,
+   "limit": 0.2,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "per side, OEM-like; tray width is HOLD (M14)",
+   "provisional": "TRAY_W"
+  },
+  "ledge_bearing_under_rail": {
+   "value": 1.603,
+   "limit": 1.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "flat part of the bent tab under the tray rail (the bend radius is round, review V02)"
+  },
+  "ledge_inside_rail": {
+   "value": 0.727,
+   "limit": 0.1,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the tab stays under the rail, clear of the drive"
+  },
+  "lane_clearance_stack_rss": {
+   "value": 0.069,
+   "limit": 0.05,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "designed snug faces worst case + the two cut tolerances RSS; plain worst case -0.007 mm (the 1/64 dividers are held only at their tabs and flex aside; checked on T01-T04 and PT05)",
+   "provisional": "TRAY_W"
+  },
+  "hook_catch_margin": {
+   "value": 0.5,
+   "limit": 0.25,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "hook to the window's front (catch) edge, M20",
+   "provisional": "TRAY_HOOK"
+  },
+  "hook_travel_margin": {
+   "value": 5.5,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "window room behind the hook, M20",
+   "provisional": "TRAY_HOOK"
+  },
+  "hook_window_margin_z": {
+   "value": 2.0,
    "limit": 1.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
    "note": ""
   },
-  "sled_side_clearance": {
-   "value": 0.3,
-   "limit": 0.3,
+  "tray_rail_end_to_backplane": {
+   "value": 1.75,
+   "limit": 1.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": ""
+   "note": "tray rails' rear end vs the 815TQ PCB face (M19)",
+   "provisional": "TRAY_L"
   },
-  "sled_wall_thickness": {
-   "value": 2.228,
-   "limit": 2.2,
-   "rule": ">=",
-   "unit": "mm",
-   "ok": true,
-   "note": ""
-  },
-  "drive_screw_engagement_max": {
-   "value": 2.535,
-   "limit": 3.56,
+  "bp_connector_pitch_vs_lane_pitch": {
+   "value": 0.117,
+   "limit": 0.5,
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "#6-32 x 3/16 FH, Seagate max penetration"
+   "note": "815TQ connector spacing (scaled estimate) against the divider pitch",
+   "provisional": "BP_CONN_X"
   },
-  "drive_screw_engagement_min": {
-   "value": 2.535,
-   "limit": 1.8,
-   "rule": ">=",
+  "bp_connector_to_drive_plug": {
+   "value": 0.11,
+   "limit": 1.0,
+   "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": ">= ~3 threads"
-  },
-  "ledge_bearing_under_wall": {
-   "value": 1.9,
-   "limit": 1.5,
-   "rule": ">=",
-   "unit": "mm",
-   "ok": true,
-   "note": ""
+   "note": "side-to-side connector misalignment; DRIVE_CONN_DX and BP_CONN_X are HOLD/EST (M06, M18, review V09)",
+   "provisional": "BP_CONN_X, DRIVE_CONN_DX"
   },
   "fan_to_skin_post": {
    "value": 5.656,
@@ -146,7 +224,7 @@
    "note": ""
   },
   "fan_top_to_lid": {
-   "value": 7.413,
+   "value": 6.763,
    "limit": 2.0,
    "rule": ">=",
    "unit": "mm",
@@ -154,63 +232,106 @@
    "note": ""
   },
   "fan_to_motherboard_gap": {
-   "value": 19.692,
+   "value": 16.342,
    "limit": 15.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": "cable/bend space"
+   "note": "cable/bend space",
+   "provisional": "MB_REAR_GAP"
   },
   "bp_rear_to_fanwall": {
-   "value": 44.9,
+   "value": 41.0,
    "limit": 40.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": "SATA/power cable space"
+   "note": "SATA/power cable space",
+   "provisional": "MATE_GAP"
   },
   "lid_bridge_1_to_cooler": {
-   "value": 8.45,
+   "value": 16.65,
    "limit": 3.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": ""
+   "note": "",
+   "provisional": "CPU_UV"
   },
   "lid_bridge_2_to_cooler": {
-   "value": 7.5,
+   "value": 12.5,
    "limit": 3.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": ""
+   "note": "",
+   "provisional": "CPU_UV"
   },
   "lid_bridge_3_to_cooler": {
-   "value": 142.5,
+   "value": 123.3,
    "limit": 3.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": ""
+   "note": "",
+   "provisional": "CPU_UV"
   },
   "max_unsupported_lid_span": {
-   "value": 172.275,
+   "value": 188.525,
    "limit": 200.0,
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": ""
+   "note": "",
+   "provisional": "MATE_GAP"
   },
   "FH_card_front_to_DIMMs": {
-   "value": 4.506,
+   "value": 5.3,
    "limit": 3.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": "DIMM placeholder +/-70"
+   "note": "DIMM slot ends from the photo [EST]",
+   "provisional": "DIMM_V"
+  },
+  "psu_bay_clear_of_pcb": {
+   "value": 1.0,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "PSU walls / skids / cage stop behind the PCB edge at the PSU connectors (B3)",
+   "provisional": "PSU_CONN_V"
+  },
+  "psu_rear_proud": {
+   "value": 14.706,
+   "limit": 25.0,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "seated PSU handle end past the rear panel (M11)",
+   "provisional": "PSU_CONN_V, PSU_SEAT_GAP"
+  },
+  "cooler_1_to_DIMM_slots": {
+   "value": 6.5,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "side clearance [EST]",
+   "provisional": "CPU_UV, DIMM_U"
+  },
+  "cooler_2_to_DIMM_slots": {
+   "value": 4.5,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "side clearance [EST]",
+   "provisional": "CPU_UV, DIMM_U"
   },
   "lance_margin_rear_edge": {
-   "value": 3.5,
+   "value": 7.75,
    "limit": 3.0,
    "rule": ">=",
    "unit": "mm",
@@ -218,7 +339,7 @@
    "note": ""
   },
   "lance_margin_front_edge": {
-   "value": 15.5,
+   "value": 23.5,
    "limit": 3.0,
    "rule": ">=",
    "unit": "mm",
@@ -239,31 +360,26 @@
    "rule": ">=",
    "unit": "mm",
    "ok": true,
-   "note": ""
+   "note": "",
+   "provisional": "MATE_GAP"
   },
-  "cam_assisted_seating_stroke": {
-   "value": 4.098,
-   "limit": 2.0,
-   "rule": ">=",
-   "unit": "mm",
-   "ok": true,
-   "note": "before the hook leaves the window"
-  },
-  "deck_sag_plate_estimate": {
-   "value": 1.278,
-   "limit": 2.0,
+  "deck_sag_one_way_estimate": {
+   "value": 4.129,
+   "limit": 5.0,
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "40 N board+coolers+RAM, flat 1/32 floor + PCB as separate plates (accepted trade for no hats)"
+   "note": "40 N board+coolers+RAM on the flat 1/32 floor + PCB, spanning skin to skin (J01) with the rear edge free: the honest worst case (structure review S3; the old 4-edge plate estimate gave ~1.3). The real limit is the board strain below. In the rack the chassis stands on a shelf (M17), which carries the floor",
+   "provisional": "PCB_T"
   },
   "board_strain_from_sag_ue": {
-   "value": 44.537,
+   "value": 145.872,
    "limit": 300.0,
    "rule": "<=",
    "unit": "ue",
    "ok": true,
-   "note": "PCB bending strain from the floor sag (BGA concern starts ~500-1000 ue)"
+   "note": "PCB bending strain from the floor sag (BGA concern starts ~500-1000 ue)",
+   "provisional": "PCB_T"
   },
   "psu_on_skid_gap": {
    "value": 0.065,
@@ -274,38 +390,90 @@
    "note": "PSU on 4 stacked strips"
   },
   "roof_flange_to_top_rail": {
-   "value": 7.363,
+   "value": 2.713,
    "limit": 0.4,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
    "note": "roof slides/lowers under the rails"
   },
+  "outer_divider_to_J15b_tip": {
+   "value": 0.577,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "rack-ear screw tip vs the outer divider; falls if the 815TQ pitch (PITCH, M18) comes out large (bay review D1)",
+   "provisional": "PITCH"
+  },
+  "outer_divider_to_J01_J21_tip": {
+   "value": 0.402,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "floor / roof flange screw tips vs the outer divider"
+  },
+  "hook_tip_to_neighbour_rail": {
+   "value": 0.027,
+   "limit": 0.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "hook reach past the divider vs the next tray's rail; HOLD M20 (the real rail may have a relief there, bay review D3)",
+   "provisional": "TRAY_HOOK"
+  },
   "folded_divider_tab_to_rail": {
-   "value": 13.775,
+   "value": 13.125,
    "limit": 1.0,
    "rule": ">=",
    "unit": "mm",
    "ok": true,
    "note": ""
   },
-  "bay_box_deflection": {
-   "value": 0.001,
+  "band_beam_deflection": {
+   "value": 0.069,
    "limit": 0.2,
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "12 x 0.9 kg drives+sleds"
+   "note": "band channel spanning the top rails with the whole bay hung from it"
+  },
+  "roof_hanger_deflection": {
+   "value": 0.041,
+   "limit": 0.3,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "roof strip from the J07 screw to the front divider tab, 30 mm effective width"
+  },
+  "floor_between_dividers": {
+   "value": 0.126,
+   "limit": 0.3,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "row-0 tray on the floor between two divider tab lines (140 mm strip)"
   }
  },
  "assembly": {
   "fasteners": {
-   "envelopes": 148,
+   "envelopes": 197,
    "conflicts": []
   },
   "insertion": [
    {
     "step": "1 skin posts A06/A07 lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "1b left rack ear on the skin (lower M4 bolts: nuts inside, reachable only now)",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "1c right rack ear on the skin",
     "ok": true,
     "first_hit": null
    },
@@ -316,11 +484,6 @@
    },
    {
     "step": "3 A11 clips (A04 ends, post feet)",
-    "ok": true,
-    "first_hit": null
-   },
-   {
-    "step": "4.0a clips at gap 0 slid in from the front (screwed before the next board)",
     "ok": true,
     "first_hit": null
    },
@@ -375,16 +538,6 @@
     "first_hit": null
    },
    {
-    "step": "9 rack ears from the sides",
-    "ok": true,
-    "first_hit": null
-   },
-   {
-    "step": "9b right rack ear from the side",
-    "ok": true,
-    "first_hit": null
-   },
-   {
     "step": "10 control bracket from behind the band",
     "ok": true,
     "first_hit": null
@@ -405,7 +558,7 @@
     "first_hit": null
    },
    {
-    "step": "14 PSU divider lowered, tabs into floor slots",
+    "step": "14 PSU divider + right guide lowered, tabs into floor slots",
     "ok": true,
     "first_hit": null
    },
@@ -416,6 +569,11 @@
    },
    {
     "step": "16 rear panel lowered",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "16b motherboard standoffs screwed to the floor",
     "ok": true,
     "first_hit": null
    },
@@ -460,7 +618,7 @@
     "first_hit": null
    },
    {
-    "step": "24 all 12 sleds slid in from the front (handle open)",
+    "step": "24 all 12 trays slid in from the front (handle open)",
     "ok": true,
     "first_hit": null,
     "failures": 0
@@ -474,13 +632,13 @@
   "ok": true
  },
  "fastening": {
-  "joints_rivet_or_screw": 31,
-  "screws_total": 150,
+  "joints_rivet_or_screw": 39,
+  "screws_total": 163,
   "tab_locked": [
    {
     "id": "T01",
     "joint": "Dividers -> floor (bottom tabs in slots) and -> roof (top tabs through slots, folded flat)",
-    "tabs": 30
+    "tabs": 35
    },
    {
     "id": "T02",
@@ -489,8 +647,8 @@
    },
    {
     "id": "T03",
-    "joint": "PSU divider -> floor (bottom tabs) and -> PSU cage top (top tongues folded)",
-    "tabs": 4
+    "joint": "PSU divider S13 + right guide S18 -> floor (bottom tabs) and -> PSU cage top (top tongues folded)",
+    "tabs": 8
    }
   ],
   "schedule": "fastening_schedule.csv"
@@ -502,10 +660,9 @@
   "min_hole_mm": 1.5,
   "min_web_mm": 2.0,
   "findings": [],
-  "perforation_slots": 737,
+  "perforation_slots": 746,
   "micro_tab_parts": [
    "S15_BP_clip",
-   "S15b_BP_seat",
    "S16_card_clamp_FH",
    "S16_card_clamp_LP"
   ],
@@ -691,7 +848,7 @@
     "edge": "W",
     "at": [
      0.79,
-     685.21,
+     694.21,
      22.5
     ],
     "target": "S04_side_skin_L",
@@ -702,7 +859,7 @@
     "edge": "W",
     "at": [
      0.79,
-     685.21,
+     694.21,
      60.25
     ],
     "target": "S04_side_skin_L",
@@ -713,7 +870,7 @@
     "edge": "W",
     "at": [
      0.79,
-     685.21,
+     694.21,
      98.0
     ],
     "target": "S04_side_skin_L",
@@ -724,7 +881,7 @@
     "edge": "E",
     "at": [
      442.21,
-     685.21,
+     694.21,
      60.0
     ],
     "target": "S04_side_skin_R",
@@ -735,7 +892,7 @@
     "edge": "E",
     "at": [
      442.21,
-     685.21,
+     694.21,
      98.0
     ],
     "target": "S04_side_skin_R",
@@ -745,8 +902,8 @@
     "part": "S07_front_band",
     "edge": "S",
     "at": [
-     59.57,
-     11.79,
+     11.6,
+     12.79,
      97.59
     ],
     "target": "S08_cage_roof",
@@ -756,8 +913,8 @@
     "part": "S07_front_band",
     "edge": "S",
     "at": [
-     167.53,
-     11.79,
+     119.55,
+     12.79,
      97.59
     ],
     "target": "S08_cage_roof",
@@ -767,8 +924,30 @@
     "part": "S07_front_band",
     "edge": "S",
     "at": [
-     275.48,
-     11.79,
+     227.5,
+     12.79,
+     97.59
+    ],
+    "target": "S08_cage_roof",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "S",
+    "at": [
+     335.45,
+     12.79,
+     97.59
+    ],
+    "target": "S08_cage_roof",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S07_front_band",
+    "edge": "S",
+    "at": [
+     431.4,
+     12.79,
      97.59
     ],
     "target": "S08_cage_roof",
@@ -780,7 +959,7 @@
     "at": [
      11.97,
      8.29,
-     128.0
+     127.38
     ],
     "target": "angle/tapped (transfer-drill)",
     "replaced_hole_offset_mm": null
@@ -791,9 +970,75 @@
     "at": [
      431.03,
      8.29,
-     128.0
+     127.38
     ],
     "target": "angle/tapped (transfer-drill)",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "W",
+    "at": [
+     0.79,
+     40.79,
+     103.59
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "W",
+    "at": [
+     0.79,
+     100.79,
+     103.59
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "W",
+    "at": [
+     0.79,
+     160.79,
+     103.59
+    ],
+    "target": "S04_side_skin_L",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "E",
+    "at": [
+     442.21,
+     40.79,
+     103.59
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "E",
+    "at": [
+     442.21,
+     100.79,
+     103.59
+    ],
+    "target": "S04_side_skin_R",
+    "replaced_hole_offset_mm": null
+   },
+   {
+    "part": "S08_cage_roof",
+    "edge": "E",
+    "at": [
+     442.21,
+     160.79,
+     103.59
+    ],
+    "target": "S04_side_skin_R",
     "replaced_hole_offset_mm": null
    },
    {
@@ -801,8 +1046,8 @@
     "edge": "N",
     "at": [
      64.17,
-     206.0,
-     131.21
+     218.35,
+     130.56
     ],
     "target": "S05_lid",
     "replaced_hole_offset_mm": null
@@ -812,8 +1057,8 @@
     "edge": "N",
     "at": [
      221.5,
-     206.0,
-     131.21
+     218.35,
+     130.56
     ],
     "target": "S05_lid",
     "replaced_hole_offset_mm": null
@@ -823,8 +1068,8 @@
     "edge": "N",
     "at": [
      378.83,
-     206.0,
-     131.21
+     218.35,
+     130.56
     ],
     "target": "S05_lid",
     "replaced_hole_offset_mm": null
@@ -834,7 +1079,7 @@
     "edge": "E",
     "at": [
      442.21,
-     498.21,
+     522.71,
      38.53
     ],
     "target": "S04_side_skin_R",
@@ -845,7 +1090,7 @@
     "edge": "E",
     "at": [
      442.21,
-     543.96,
+     564.58,
      38.53
     ],
     "target": "S04_side_skin_R",
@@ -856,7 +1101,7 @@
     "edge": "E",
     "at": [
      442.21,
-     589.71,
+     606.46,
      38.53
     ],
     "target": "S04_side_skin_R",
@@ -867,7 +1112,7 @@
     "edge": "E",
     "at": [
      442.21,
-     635.46,
+     648.33,
      38.53
     ],
     "target": "S04_side_skin_R",
@@ -878,7 +1123,7 @@
     "edge": "E",
     "at": [
      442.21,
-     681.21,
+     690.21,
      38.53
     ],
     "target": "S04_side_skin_R",
@@ -890,278 +1135,366 @@
     "part": "S10_divider_outer_L",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S10_divider_outer_L",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S10_divider_outer_L",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S10_divider_outer_L",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S10_divider_outer_L",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "+n",
     "slot_mm": [
-     1.6,
-     10.81
-    ]
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
    },
    {
     "part": "S10_divider_outer_L",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
-    ]
-   },
-   {
-    "part": "S10_divider_outer_L",
-    "tab": "tongue_n",
-    "target": "S08_cage_roof",
-    "slot_mm": [
-     1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_1",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_1",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_1",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_1",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_1",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_1",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_1",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_2",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_2",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_2",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_2",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_2",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_2",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_2",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_3",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_3",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_3",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
+    ]
+   },
+   {
+    "part": "S09_divider_inner_3",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_3",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_3",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S09_divider_inner_3",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S11_divider_outer_R",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S11_divider_outer_R",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
-     1.6,
-     10.81
-    ]
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
    },
    {
     "part": "S11_divider_outer_R",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S11_divider_outer_R",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
+   },
+   {
+    "part": "S11_divider_outer_R",
+    "tab": "tongue_n",
+    "target": "S08_cage_roof",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S11_divider_outer_R",
     "tab": "tongue_n",
     "target": "S08_cage_roof",
+    "bears_on": "-n",
     "slot_mm": [
-     1.6,
-     10.81
-    ]
-   },
-   {
-    "part": "S11_divider_outer_R",
-    "tab": "tongue_n",
-    "target": "S08_cage_roof",
-    "slot_mm": [
-     1.6,
-     10.81
-    ]
+     1.51,
+     10.8
+    ],
+    "trimmed_from_fold_mm": 0.088
    },
    {
     "part": "S12_fan_wall",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
-     10.81,
+     10.8,
      1.6
     ]
    },
@@ -1169,8 +1502,9 @@
     "part": "S12_fan_wall",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
-     10.81,
+     10.8,
      1.6
     ]
    },
@@ -1178,8 +1512,9 @@
     "part": "S12_fan_wall",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
-     10.81,
+     10.8,
      1.6
     ]
    },
@@ -1187,8 +1522,9 @@
     "part": "S12_fan_wall",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
-     10.81,
+     10.8,
      1.6
     ]
    },
@@ -1196,8 +1532,9 @@
     "part": "S12_fan_wall",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
-     10.81,
+     10.8,
      1.6
     ]
    },
@@ -1205,334 +1542,109 @@
     "part": "S13_PSU_divider",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S13_PSU_divider",
     "tab": "tab_s",
     "target": "S01_floor_pan",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     10.81
+     10.8
     ]
    },
    {
     "part": "S13_PSU_divider",
     "tab": "tongue_n",
     "target": "S14_PSU_cage_top",
+    "bears_on": "-n",
     "slot_mm": [
      1.6,
-     12.81
+     12.8
     ]
    },
    {
     "part": "S13_PSU_divider",
     "tab": "tongue_n",
     "target": "S14_PSU_cage_top",
+    "bears_on": "+n",
     "slot_mm": [
      1.6,
-     12.81
+     12.8
+    ]
+   },
+   {
+    "part": "S18_PSU_guide_R",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S18_PSU_guide_R",
+    "tab": "tab_s",
+    "target": "S01_floor_pan",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     10.8
+    ]
+   },
+   {
+    "part": "S18_PSU_guide_R",
+    "tab": "tongue_n",
+    "target": "S14_PSU_cage_top",
+    "bears_on": "-n",
+    "slot_mm": [
+     1.6,
+     12.8
+    ]
+   },
+   {
+    "part": "S18_PSU_guide_R",
+    "tab": "tongue_n",
+    "target": "S14_PSU_cage_top",
+    "bears_on": "+n",
+    "slot_mm": [
+     1.6,
+     12.8
     ]
    }
   ]
  },
  "interference": [],
- "cam": {
-  "pivot": [
-   9.0,
-   4.0
+ "tray_hook": {
+  "side": "left",
+  "window_y": [
+   26.5,
+   36.5
   ],
-  "contact_radius": 9.697,
-  "table": [
-   {
-    "open_deg": 0,
-    "hook_x": -0.697,
-    "hook_y": 4.0,
-    "sled_travel_out": 0.0,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 1,
-    "hook_x": -0.695,
-    "hook_y": 4.169,
-    "sled_travel_out": 0.169,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 2,
-    "hook_x": -0.691,
-    "hook_y": 4.338,
-    "sled_travel_out": 0.338,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 3,
-    "hook_x": -0.684,
-    "hook_y": 4.507,
-    "sled_travel_out": 0.507,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 4,
-    "hook_x": -0.673,
-    "hook_y": 4.676,
-    "sled_travel_out": 0.676,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 5,
-    "hook_x": -0.66,
-    "hook_y": 4.845,
-    "sled_travel_out": 0.845,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 6,
-    "hook_x": -0.644,
-    "hook_y": 5.014,
-    "sled_travel_out": 1.014,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 7,
-    "hook_x": -0.625,
-    "hook_y": 5.182,
-    "sled_travel_out": 1.182,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 8,
-    "hook_x": -0.603,
-    "hook_y": 5.35,
-    "sled_travel_out": 1.35,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 9,
-    "hook_x": -0.577,
-    "hook_y": 5.517,
-    "sled_travel_out": 1.517,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 10,
-    "hook_x": -0.55,
-    "hook_y": 5.684,
-    "sled_travel_out": 1.684,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 11,
-    "hook_x": -0.519,
-    "hook_y": 5.85,
-    "sled_travel_out": 1.85,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 12,
-    "hook_x": -0.485,
-    "hook_y": 6.016,
-    "sled_travel_out": 2.016,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 13,
-    "hook_x": -0.448,
-    "hook_y": 6.181,
-    "sled_travel_out": 2.181,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 14,
-    "hook_x": -0.409,
-    "hook_y": 6.346,
-    "sled_travel_out": 2.346,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 15,
-    "hook_x": -0.366,
-    "hook_y": 6.51,
-    "sled_travel_out": 2.51,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 16,
-    "hook_x": -0.321,
-    "hook_y": 6.673,
-    "sled_travel_out": 2.673,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 17,
-    "hook_x": -0.273,
-    "hook_y": 6.835,
-    "sled_travel_out": 2.835,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 18,
-    "hook_x": -0.222,
-    "hook_y": 6.996,
-    "sled_travel_out": 2.996,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 19,
-    "hook_x": -0.169,
-    "hook_y": 7.157,
-    "sled_travel_out": 3.157,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 20,
-    "hook_x": -0.112,
-    "hook_y": 7.317,
-    "sled_travel_out": 3.317,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 21,
-    "hook_x": -0.053,
-    "hook_y": 7.475,
-    "sled_travel_out": 3.475,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 22,
-    "hook_x": 0.009,
-    "hook_y": 7.633,
-    "sled_travel_out": 3.633,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 23,
-    "hook_x": 0.074,
-    "hook_y": 7.789,
-    "sled_travel_out": 3.789,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 24,
-    "hook_x": 0.141,
-    "hook_y": 7.944,
-    "sled_travel_out": 3.944,
-    "hook_in_window": true
-   },
-   {
-    "open_deg": 25,
-    "hook_x": 0.212,
-    "hook_y": 8.098,
-    "sled_travel_out": 4.098,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 26,
-    "hook_x": 0.285,
-    "hook_y": 8.251,
-    "sled_travel_out": 4.251,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 27,
-    "hook_x": 0.36,
-    "hook_y": 8.402,
-    "sled_travel_out": 4.402,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 28,
-    "hook_x": 0.438,
-    "hook_y": 8.552,
-    "sled_travel_out": 4.552,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 29,
-    "hook_x": 0.519,
-    "hook_y": 8.701,
-    "sled_travel_out": 4.701,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 30,
-    "hook_x": 0.602,
-    "hook_y": 8.848,
-    "sled_travel_out": 4.848,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 31,
-    "hook_x": 0.688,
-    "hook_y": 8.994,
-    "sled_travel_out": 4.994,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 32,
-    "hook_x": 0.777,
-    "hook_y": 9.139,
-    "sled_travel_out": 5.139,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 33,
-    "hook_x": 0.868,
-    "hook_y": 9.281,
-    "sled_travel_out": 5.281,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 34,
-    "hook_x": 0.961,
-    "hook_y": 9.422,
-    "sled_travel_out": 5.422,
-    "hook_in_window": false
-   },
-   {
-    "open_deg": 35,
-    "hook_x": 1.057,
-    "hook_y": 9.562,
-    "sled_travel_out": 5.562,
-    "hook_in_window": false
-   }
+  "window_dz": [
+   13.0,
+   26.0
   ],
-  "hook_leaves_window_deg": 25,
-  "stroke_at_disengage": 4.098
+  "hook_y": [
+   27.0,
+   31.0
+  ],
+  "hook_dz": [
+   15.0,
+   24.0
+  ],
+  "catch_margin_front": 0.5,
+  "travel_margin_rear": 5.5,
+  "margin_z": 2.0,
+  "ligament_to_divider_front": 26.0
  },
- "printed": [
-  {
-   "part": "P01_sled_body",
-   "volume_cm3": 27.55,
-   "petg_g": 35.0,
-   "bbox_mm": "106.6 x 163.0 x 31.0",
-   "valid": true
-  },
-  {
-   "part": "P02_handle",
-   "volume_cm3": 3.36,
-   "petg_g": 4.3,
-   "bbox_mm": "95.2 x 10.2 x 10.0",
-   "valid": true
-  },
-  {
-   "part": "P03_latch",
-   "volume_cm3": 0.49,
-   "petg_g": 0.6,
-   "bbox_mm": "12.6 x 8.3 x 9.9",
-   "valid": true
-  },
-  {
-   "part": "P04_fibre_spine",
-   "volume_cm3": 2.42,
-   "petg_g": 3.1,
-   "bbox_mm": "8.1 x 148.4 x 2.5",
-   "valid": true
-  }
- ],
+ "printed": [],
  "sheets": {
   "purchase": {
    "1/32 in": {
@@ -1541,7 +1653,7 @@
      "24x48": 0
     },
     "cost_usd": 110.94,
-    "parts_area_m2": 1.403,
+    "parts_area_m2": 1.333,
     "tried": [
      {
       "combo": [
@@ -1584,13 +1696,35 @@
       "result": "fits"
      }
     ],
-    "heuristic": "perim/blsf",
-    "part_gap_mm": 19.1,
+    "heuristic": "area/bssf",
+    "part_gap_mm": 20.0,
+    "edge_margin_mm": 12.7
+   },
+   "1/64 in": {
+    "buy": {
+     "24x36": 1,
+     "24x48": 0
+    },
+    "cost_usd": 36.98,
+    "parts_area_m2": 0.129,
+    "tried": [
+     {
+      "combo": [
+       1,
+       0
+      ],
+      "cost": 36.98,
+      "result": "fits"
+     }
+    ],
+    "heuristic": "area/bssf",
+    "part_gap_mm": 20.0,
     "edge_margin_mm": 12.7
    }
   },
   "steel_kg": {
-   "1/32 in": 7.61
+   "1/32 in": 7.22,
+   "1/64 in": 0.28
   },
   "catalog": [
    [
@@ -1612,7 +1746,7 @@
  },
  "angle": {
   "pieces": 29,
-  "total_m": 4.09,
+  "total_m": 4.08,
   "bars_8ft": 2
  }
 }

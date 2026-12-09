@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32.00mm" height="47.60mm" viewBox="0 0 32.000 47.600">
-<g fill="none" stroke-width="0.2">
-<polygon stroke="#000000" points="10.000,27.600 22.000,27.600 22.000,10.000 10.000,10.000"/>
-<polygon stroke="#000" points="14.300,22.600 17.700,22.600 17.700,16.600 14.300,16.600"/>
-<line stroke="#008800" stroke-dasharray="3,2" x1="10.000" y1="13.600" x2="22.000" y2="13.600"/>
-</g>
-<text x="2" y="43.6" font-size="4" font-family="Arial">S15b_BP_seat  QTY 4  1/32 in steel  1:1 mm - print at 100%. Black=cut, red=lance, green=bend up, blue=bend down, orange/teal=tab</text>
-</svg>

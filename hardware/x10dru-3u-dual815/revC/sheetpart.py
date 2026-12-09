@@ -6,9 +6,12 @@ Flanges are 90 deg bends on base edges:
     value: dict(L=outside length, dir=+1/-1 (toward +n or -n), span=(a, b) optional)
 Hems are 180 deg folds (flat back against the base) on an edge.
 Features on the base: ('circle', u, v, d) ('rect', u0, v0, u1, v1) ('poly', [(u,v)..])
-                      ('lance', u0, u1, v_bend, depth, side)  -> tab bent toward side*n
+                      ('lance', u0, u1, v_top, reach, side)  -> tab bent toward side*n; its TOP
+                                                    face lands on v_top and it reaches `reach` past
+                                                    the sheet face, for inside radius LANCE_R
                       ('tongue', u0, u1, length)   -> tab extending past the S edge, bent -n
-                      ('tab_s', u0, u1, length)    -> STRAIGHT locating tab past the S edge
+                      ('tab_s', u0, u1, length)    -> locating tab past the S edge; if longer than
+                                                    the mating sheet it is folded flat at assembly
                       ('tongue_n', u0, u1, length) -> tab past the N edge, folded at assembly
                       ('notch_s', u0, u1, depth)   -> open notch into the S edge
 Rivet holes (d 3.3, 1/8 in blind rivet) are generated along flanges automatically.
@@ -21,19 +24,34 @@ from geom import box, cut, cyl
 from build123d import Location, Plane, Solid, Vector, Cylinder, Align, Polyline, make_face, extrude
 
 from params import HOLE_D, SLOT_FLOAT, RELIEF_W, WJ_KERF, PERF_W, PERF_L, PERF_BRIDGE, PERF_END, PERF_MIN_LEN
+from params import K_FACTOR
 RIVET_D = HOLE_D        # 3.4: fits a 1/8 in blind rivet or an M3 screw
 
 
-def perf_slots(s0, s1):
-    """(start, end) of each perforation slot on a bend running s0..s1, centred, PERF_END kept."""
+def lance_geom(v_top, reach, t, r=None):
+    """Lanced ledge tab drawn so that, bent 90 deg with inside radius r, its top face lands on
+    v_top and it reaches `reach` past the sheet face (review V02).  The tab hinges where the
+    U-cut legs end, so the legs stop at the lower bend tangent.  Returns
+    (v_hinge, v_cut_top, v_bend_centre)."""
+    from params import LANCE_R
+    r = LANCE_R if r is None else r
+    ba = math.pi / 2 * (r + K_FACTOR * t)
+    v_hinge = v_top - r - t                  # lower tangent: arc of radius r + t lifts the top face here
+    flat = (reach - r) + ba                  # straight part past the arc + the arc itself
+    return v_hinge, v_hinge + flat, v_hinge + ba / 2
+
+
+def perf_slots(s0, s1, e0=PERF_END, e1=PERF_END):
+    """(start, end) of each perforation slot on a bend running s0..s1, e0 / e1 solid metal kept at
+    the ends (PERF_END, more where a corner relief cuts into the bend end)."""
     L = s1 - s0
     if L < PERF_MIN_LEN:
         return []
-    n = int((L - 2 * PERF_END + PERF_BRIDGE) // (PERF_L + PERF_BRIDGE))
+    n = int((L - e0 - e1 + PERF_BRIDGE) // (PERF_L + PERF_BRIDGE))
     if n < 1:
         return []
     used = n * PERF_L + (n - 1) * PERF_BRIDGE
-    a = s0 + (L - used) / 2
+    a = s0 + e0 + (L - e0 - e1 - used) / 2
     return [(a + i * (PERF_L + PERF_BRIDGE), a + i * (PERF_L + PERF_BRIDGE) + PERF_L) for i in range(n)]
 
 
@@ -123,7 +141,7 @@ class SheetPart:
                 tools.append(extrude(face, amount=T + 4))
             elif k == "lance":
                 _, u0, u1, vb, depth, side = ft
-                tools.append(box(u0, u1, vb, vb + depth + 0.4, -2, T + 2))
+                tools.append(box(u0, u1, vb, lance_geom(vb, depth, T)[1] + 0.1, -2, T + 2))
                 n0, n1 = (T, T + depth) if side > 0 else (-depth, 0)
                 adds.append(box(u0 + 0.3, u1 - 0.3, vb - T, vb, n0, n1))
             elif k == "tongue":
@@ -298,10 +316,14 @@ class SheetPart:
                     else:
                         holes.append(("circle", (cx, cy), RIVET_D))
         if self.perforate:
+            rel_ext = cb + r_c                 # how far a corner relief reaches along the bend
             for edge, f in self.flanges.items():
                 a, b = self._span(edge)
                 s0, s1 = s_span(edge, a, b)
-                for (sa, sb) in perf_slots(s0, s1):
+                k = order.index(edge)
+                e0 = PERF_END + (rel_ext if corner_relief(k) and s0 < 1e-6 else 0.0)
+                e1 = PERF_END + (rel_ext if corner_relief((k + 1) % 4) and s1 > Ledge[edge] - 1e-6 else 0.0)
+                for (sa, sb) in perf_slots(s0, s1, e0, e1):
                     sc = (sa + sb) / 2
                     p = E2(edge, sc, cb)
                     holes.append(("poly", stadium(p[0], p[1], PERF_W, PERF_L, edge in ("S", "N")), "perf"))
@@ -331,10 +353,12 @@ class SheetPart:
                 holes.append(("poly", [P(*p) for p in ft[1]]))
             elif k == "lance":
                 _, u0, u1, vb, depth, side = ft
-                top = vb + depth + WJ_KERF / 2       # cut on the line: the jet removes kerf/2 of the tab tip
-                leg = T                               # legs run past the bend line = bend relief
-                opens.append([P(u0, vb - leg), P(u0, top), P(u1, top), P(u1, vb - leg)])
-                bends.append((P(u0, vb), P(u1, vb), "TAB_+N" if side > 0 else "TAB_-N"))
+                v_h, v_tip, v_bc = lance_geom(vb, depth, T)
+                top = v_tip + WJ_KERF / 2            # cut on the line: the jet removes kerf/2 of the tab tip
+                opens.append([P(u0, v_h), P(u0, top), P(u1, top), P(u1, v_h)])
+                bends.append((P(u0, v_bc), P(u1, v_bc), "TAB_+N" if side > 0 else "TAB_-N"))
+            elif k == "tab_s" and ft[3] > T + 1.0:   # long bottom tab: fold line just past the mating sheet
+                bends.append((P(ft[1], -T - 0.2), P(ft[2], -T - 0.2), "DOWN"))   # 0.2 past it, not 1.0 (S6)
         return dict(outline=clean, holes=holes, opens=opens, bends=bends)
 
     def flange_hole_ts(self, edge):
@@ -434,71 +458,15 @@ class SheetPart:
         return (min(xs), min(ys), max(xs), max(ys))
 
 
-def hat_section(name, qty, length, origin, note=""):
-    """Formed hat stiffener running along +x from origin (flanges down on the floor)."""
-    from params import HAT_H, HAT_CROWN, HAT_FLANGE
-    return dict(name=name, qty=qty, length=length, origin=origin, note=note,
-                profile=[HAT_FLANGE, HAT_H, HAT_CROWN, HAT_H, HAT_FLANGE])
-
-
-def hat_solid(length, x0, yc, z0, crown=()):
-    """Hat running along +x from x0, centred on y = yc, flanges down on z0.  `crown` holds
-    crown cut-outs in hat coordinates: ('circle', x, dy, d) / ('rect', x0, x1, dy0, dy1)."""
-    from params import HAT_H, HAT_CROWN, HAT_FLANGE
-    wtot = 2 * HAT_FLANGE + HAT_CROWN
-    y0 = yc - wtot / 2
-    parts = [box(x0, x0 + length, y0, y0 + HAT_FLANGE, z0, z0 + T),
-             box(x0, x0 + length, y0 + HAT_FLANGE - T, y0 + HAT_FLANGE, z0, z0 + HAT_H),
-             box(x0, x0 + length, y0 + HAT_FLANGE - T, y0 + HAT_FLANGE + HAT_CROWN, z0 + HAT_H - T, z0 + HAT_H),
-             box(x0, x0 + length, y0 + HAT_FLANGE + HAT_CROWN - T, y0 + HAT_FLANGE + HAT_CROWN, z0, z0 + HAT_H),
-             box(x0, x0 + length, y0 + HAT_FLANGE + HAT_CROWN - T, y0 + wtot, z0, z0 + T)]
-    s = parts[0]
-    for p in parts[1:]:
-        s = s + p
-    tools = []
-    zc0, zc1 = z0 + HAT_H - T - 0.5, z0 + HAT_H + 0.5
-    for f in crown:
-        if f[0] == "circle":
-            tools.append(cyl((x0 + f[1], yc + f[2], zc0), (x0 + f[1], yc + f[2], zc1), f[3]))
-        else:
-            tools.append(box(x0 + f[1], x0 + f[2], yc + f[3], yc + f[4], zc0, zc1))
-    return cut(s, tools)
-
-
-HAT_NOTCH = 2.5          # orientation notch: flat corner (x=0, front flange) = LEFT end, FRONT side
-
-
-def hat_flat(length, crown=()):
-    """Flat strip for a hat: 4 bends (DOWN, UP, UP, DOWN as seen from the crown side).
-    Flange holes are slotted across the bends (bend tolerance); the floor holes are round."""
-    from params import HAT_H, HAT_CROWN, HAT_FLANGE
-    segs = [HAT_FLANGE, HAT_H, HAT_CROWN, HAT_H, HAT_FLANGE]
-    wflat = sum(segs) - 4 * BEND_DEDUCT_90
-    bends = []
-    acc = 0.0
-    dirs = ["UP", "DOWN", "DOWN", "UP"]
-    for i, s in enumerate(segs[:-1]):
-        acc += s - (BEND_DEDUCT_90 if i > 0 else BEND_DEDUCT_90 / 2)
-        bends.append(((0, round(acc, 4)), (length, round(acc, 4)), dirs[i]))
-    n_ = HAT_NOTCH
-    outline = [(n_, 0), (length, 0), (length, round(wflat, 4)), (0, round(wflat, 4)), (0, n_), (n_, n_)]
-    holes = []
-    m = 25.0                 # keep heads under the floor clear of the rack-rail contact strips
-    n = int(math.ceil((length - 2 * m) / RIVET_PITCH)) + 1
-    yh = (HAT_FLANGE - OUTSIDE_SETBACK) / 2
-    for i in range(n):
-        x = round(m + i * (length - 2 * m) / (n - 1), 4)
-        for y in (yh, wflat - yh):
-            if SLOT_FLOAT > 0:
-                holes.append(("poly", stadium(x, round(y, 4), RIVET_D, RIVET_D + SLOT_FLOAT, False), "slot"))
-            else:
-                holes.append(("circle", (x, round(y, 4)), RIVET_D))
-    yc = wflat / 2
-    for f in crown:
-        if f[0] == "circle":
-            holes.append(("circle", (round(f[1], 4), round(yc + f[2], 4)), f[3]))
-        else:
-            x0, x1, d0, d1 = f[1:]
-            holes.append(("poly", [(round(x0, 4), round(yc + d0, 4)), (round(x1, 4), round(yc + d0, 4)),
-                                   (round(x1, 4), round(yc + d1, 4)), (round(x0, 4), round(yc + d1, 4))]))
-    return dict(outline=outline, holes=holes, opens=[], bends=bends)
+def strip_flat(width, segs, dirs, t=None):
+    """Flat for a small strip folded across its width (S15 clips, S16 clamps; review V08).
+    segs: OUTSIDE lengths of the formed segments, the first measured from the free edge at v = 0;
+    dirs: 'UP'/'DOWN' per bend.  Returns (flat dict, bend-centre v list, total flat length)."""
+    t = T if t is None else t
+    osb, ba = outside_setback(t), bend_allow(t)
+    n = len(segs) - 1
+    total = sum(segs) - n * (2 * osb - ba)
+    bc = [sum(segs[:i + 1]) - (2 * i + 1) * osb + i * ba + ba / 2 for i in range(n)]
+    fl = dict(outline=[(0.0, 0.0), (width, 0.0), (width, round(total, 4)), (0.0, round(total, 4))],
+              holes=[], opens=[], bends=[((0.0, round(b, 4)), (width, round(b, 4)), d) for b, d in zip(bc, dirs)])
+    return fl, bc, total

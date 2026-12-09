@@ -1,18 +1,22 @@
 id,item,what to measure,feeds params.py,status
-M01,Motherboard outline,"PCB polygon incl. PSU recess, from rear edge and left edge",purchased() recess; A08 position,HOLD
-M02,Motherboard holes,"15 hole x/y (#6 screws, manual p.2-5), plating lands",HAT_Y (each hole on a hat crown),HOLD
-M03,Board underside,"PCB thickness, tallest underside part, CPU backplate",PCB_T; STANDOFF,HOLD
-M04,CPU stack,"IHS height above PCB, socket centres, DIMM extents",IHS_ABOVE_PCB; COOLER_XY; BRIDGE_Y,HOLD
-M05,Drive mating,"drive-rear to PCB-face gap when fully mated; SATA connector centre above drive bottom",MATE_GAP; DRIVE_CONN_Z,HOLD
-M06,815TQ board,"PCB height/outline/notches, corner hole, rear component zones",BP_H; BP_POST_FV; ROW_P,HOLD
+M01,Motherboard outline,"Board check sheet (fit-test/board_check_letter.pdf): mark where the real edges are, esp. the rear-left card cut-out (est u 0-97.4, v 0-259), the I/O notch (est u 241-278, v 0-64) and the PSU cut-out (est u 278-431.8, v 0-181.5)",MB_CUTOUTS -> board envelope; PT06 fences,HOLD
+M02,Motherboard holes,"15 hole x/y (#6 screws, manual p.2-5), plating lands: u from the PCB left edge, v from the rear (I/O) edge",MB_HOLES -> floor standoff holes (S01) and PT06 pegs; until then a paper template,HOLD
+M03,Board underside,"PCB thickness, tallest underside part, CPU backplate. Printed check: PT06 pegs at standoff height (FIT_TEST 7)",PCB_T; STANDOFF,HOLD
+M04,CPU stack,"IHS height above PCB; socket centres on the board check sheet (est CPU2 u 104 v 326, CPU1 u 298 v 315); DIMM slot ends (est v 265-418)",IHS_ABOVE_PCB; CPU_UV -> COOLER_XY; DIMM_U / DIMM_V; BRIDGE_Y,HOLD
+M05,Drive mating,"drive-rear to PCB-face gap when fully mated; SATA connector centre above drive bottom. Printed check: PT01 jig (FIT_TEST 7)",MATE_GAP; DRIVE_CONN_Z,HOLD
+M06,815TQ board,"PCB height/outline/notches, ALL mounting holes (x/z, size), rear component zones, connector x from the PCB left edge. Pitch: PT01 r vs r3 (FIT_TEST 7)","BP_H; BP_CONN_X; BP_POST_FV; ROW_P; a screw per board through its own holes (review V04)",HOLD
 M07,815TQ LEDs,"activity/fault LED x/z per lane",BP_LED_X; BP_LED_Z (sled pickup block),HOLD
 M08,FH riser RSC-R1UW-2E16,"PCB holes, card planes, bracket tails",A12 risers; rear FH apertures,HOLD
 M09,LP riser RSC-R1UW-E8R,"PCB holes, bracket",A12; rear LP aperture,HOLD
 M10,Ultra NIC + 3108 HBA,"mount holes, cable bend envelope",A12; cable route,HOLD
-M11,PSU PWS-751P-1R,"latch shape/position, connector seating stroke, guide height",S14 latch slot; S13 position,HOLD
-M12,Rear I/O,"port centres against cardboard S06",R1 features (rear_dimensions.json),HOLD
-M13,Sheet + bend,"actual thickness of 1/32 and 1/64 stock; T05/T06 coupon bend deductions",T; T_DIV; K_FACTOR,HOLD
-M14,Printed fit,"sled width vs divider gap; handle cam engagement",SLIDE_CLR; HOOK_WIN,HOLD
+M11,PSU PWS-751P-1R,"PCB edge at the two PSU card-edge connectors (board check sheet, est v 181.5) and their ends (est u 283-352, 361-430); seated PSU: body front to that edge (PSU_SEAT_GAP) and how far it stands out of the rear (est 14.7); finger height above the PSU underside vs connector slot height above the PCB; latch position. Printed check: PT02 rings (FIT_TEST 7)",PSU_CONN_V / PSU_CONN_U / PSU_SEAT_GAP -> PSU bay walls S13/S18/S14 + skids; S14 latch slot,HOLD
+M12,Rear I/O,"port centres against cardboard S06. Printed check: PT03 template on the board (FIT_TEST 7)",R1 features (rear_dimensions.json),HOLD
+M13,Sheet + bend,"actual thickness of the sheet (and of 1/64 if the dividers go thin); T05 (T06) fold deduction; inside radius of a bent T01/T02 ledge tab (tab top vs 32.00)",T; T_DIV; K_FACTOR; LANCE_R,HOLD
+M14,Supermicro tray body,"on the user's real tray (red release): width over the side rails, left/right rail thickness beside the drive, rail height, front height and depth. Printed check: PT05 lane (FIT_TEST 7)",TRAY_W; TRAY_RAIL_W; TRAY_RAIL_H; TRAY_FRONT_H; TRAY_FRONT_D,HOLD
 M15,Storage power,"JPW19/21/22/23 pinout and rating; harness",BUILD.md wiring,HOLD
 M16,JF1 pinout,"pin numbers from manual figure p.2-21; meter 3.3 V pins",BUILD.md wiring,HOLD
 M17,Rack,"rail/shelf type and usable depth",ears; D,HOLD
+M18,Drive plug position,"SATA plug centre to the drive centreline (side to side), on a real drive; compare with the 815TQ connector x. Printed check: PT01 PCB-edge scale (FIT_TEST 7)",DRIVE_CONN_DX; BP_X (review V09),HOLD
+M19,Supermicro tray with a drive,"drive front face behind the tray front; drive bottom above the rail underside; overall length to the rails' rear end. Printed check: PT05 drive-rear scale (FIT_TEST 7)",TRAY_DRIVE_Y; TRAY_DRIVE_Z; TRAY_L (moves the backplanes and sets D),HOLD
+M20,Supermicro tray latch hook,"handle closed: which side the hook comes out, its y extent behind the tray front and z extent above the rail underside, how far it reaches past the tray side; the catch edge it pulls against. Printed check: PT05 windows in both walls (FIT_TEST 7)",TRAY_HOOK; HOOK_WIN,HOLD
+M21,Tray light pipes,"rear end of each tray light pipe: x from the tray left edge, z above the rail underside, y behind the tray front; compare with the 815TQ LED positions (est 46.9 right of the lane centre)",BP_LED_X / BP_LED_Z check,HOLD
