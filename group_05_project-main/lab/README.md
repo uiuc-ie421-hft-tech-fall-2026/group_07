@@ -46,8 +46,8 @@ Your checkout is mounted read-only, so:
 
 ## What is not here
 
-- **Video and keyboard/mouse.** The console shows "No signal" and "Input unavailable". There is no
-  capture node, MediaMTX or Pico in the lab.
+- **Video and keyboard/mouse.** The console shows "No signal" and the alert "Keyboard and mouse
+  output unavailable". There is no capture node, MediaMTX or Pico in the lab.
 - **Netboot.** It stays off; the lab never starts DHCP or TFTP.
 - **HTTPS.** The lab is plain HTTP on loopback, so the Hub page's certificate steps and `/ca.crt`
   report that there is no certificate authority.
@@ -56,8 +56,9 @@ Your checkout is mounted read-only, so:
   are not exercised. Passing here says nothing about a real X9 or iDRAC.
 - **The BMC console, sidecar and monitor.** `kvm-bmc-video` (the browser console for an X9's
   iKVM), the BMC sidecar `kvm-bmc` (sensor cache and fan control) and `kvm-monitor` are not
-  started. `KVM_BMC_VERIFIED` stays 0, so `/api/bmc/*` answers `bmc_unavailable`, the console
-  shows no BMC readings or fan panel, and nobody is told about the fake servers' problems.
+  started. With no sidecar, `/api/bmc/*` answers `bmc_unavailable`; with `KVM_BMC_VERIFIED` left
+  at 0, the console shows no BMC readings or fan panel; and with no monitor, nobody is told about
+  the fake servers' problems.
 - **The hub agent** is off until you set it up on the Hub page with your own model key or endpoint.
 
 ## Settings
