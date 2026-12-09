@@ -6,7 +6,7 @@ Rev C is one integrated design. It replaces the Rev B full-chassis scene, drive 
 
 ![Assembly](drawings/revC_assembly.png)
 
-**Status: prototype CAD, `fabrication_release = false`.** The geometry is complete and self-consistent. Proprietary interfaces are still marked HOLD until measured. Those are the motherboard hole map, the backplane mating depth, the riser and PSU latch details and the exact rear port positions (see `measurements.csv`). Cut the fit-test block first (sheet 3, RUN 1: `cut/waterjet/SHEET_3_24x36_RUN1_fit_test.dxf`), measure one of your Supermicro trays (FIT_TEST.md §1) and work through `fit-test/FIT_TEST.md` before cutting the rest. The printed test-fit kit (`fit-test/print/PT01..PT06`, FIT_TEST.md §7, every part ≤ 250 mm for a 256 mm bed) checks the drive/backplane mating, the PSU bay, the rear ports, the control-panel parts, a full drive-bay lane with your Supermicro tray, and the motherboard outline and mounting holes against the real hardware, for about 460 g of PLA.
+**Status: prototype CAD, `fabrication_release = false`.** The geometry is complete and self-consistent. Proprietary interfaces are still marked HOLD until measured. Those are the motherboard hole map, the backplane mating depth, the riser and PSU latch details and the exact rear port positions (see `measurements.csv`). Cut the fit-test block first (sheet 3, RUN 1: `cut/waterjet/SHEET_3_24x36_RUN1_fit_test.dxf`), measure one of your Supermicro trays (FIT_TEST.md §1) and work through `fit-test/FIT_TEST.md` before cutting the rest. The printed test-fit kit (`fit-test/print/PT01..PT06`, FIT_TEST.md §7, every part ≤ 250 mm for a 256 mm bed) checks the drive/backplane mating, the PSU bay, the rear ports, the control-panel parts, a full drive-bay lane with your Supermicro tray, and the motherboard outline and mounting holes against the real hardware, for about 485 g of PLA. **For the board, print PT06 first:** it carries the real board at standoff height with a target pad under each estimated mounting hole and tick scales under the cut-out edges.
 
 ## What changed from the earlier work
 
@@ -96,7 +96,7 @@ Later candidates for printing, upstream of the fans only and after a thermal log
 | `BUILD.md` | Fabrication, bending, screw fastening rules, assembly, wiring (JF1, USB, SATA, power, fans) and commissioning |
 | `shopping_list_screw_version.csv` | Everything to buy for the screw build: sheet, angle, hardware, electronics extras |
 | `fit_test.py` → `fit-test/` | **Do this first.** One-lane fit-test rig: 1/64 divider coupons, base and tie, bend coupons (both gauges), a 1:1 letter PDF template and `FIT_TEST.md` checklist. `build_all.py` regenerates it |
-| `print_fit.py` → `fit-test/print/PT*` | Printed test-fit kit: PT01 lane mating jig, PT02 PSU bay rings, PT03 rear I/O template (one piece, turned 45°), PT04 control plate, PT05 drive-bay lane + roof, PT06 motherboard frame (4 tiles + splices, pegs from `MB_HOLES`); `print_fit_report.json`, `fit-test/drawings/print_kit.png`. `build_all.py` regenerates it |
+| `print_fit.py` → `fit-test/print/PT*` | Printed test-fit kit: PT01 lane mating jig, PT02 PSU bay rings, PT03 rear I/O template (one piece, turned 45°), PT04 control plate, PT05 drive-bay lane + roof, PT06 motherboard frame (4 tiles + splices: hole targets and edge scales until `MB_HOLES` is measured, then pegs); `print_fit_report.json`, `fit-test/drawings/print_kit.png`. `build_all.py` regenerates it |
 
 Regenerate:
 

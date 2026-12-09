@@ -314,6 +314,9 @@ PT06_FENCE = (3.0, 12.0, 40.0)                 # corner fence: width, height, le
 PT06_FENCE_CLR = 0.3                           # fence inner face outside the PCB edge
 PT06_PITCH = 54.0                              # lattice spacing
 PT06_PEG = (6.0, 3.0, 2.0)                     # peg OD (standoff), pin d (#6 / M3 hole), pin length
+PT06_TARGET = (20.0, 0.5, (2.0, 4.0, 6.0, 8.0))  # hole target pad: size, gap under the board, ring radii
+PT06_LEDGE = (4.0, 25.0)                       # board-edge ledge at standoff height: depth under the PCB, length
+PT06_SCALE = (16.0, 26.0, 2.0)                 # edge scale pad: width, length (across the edge), height
 
 
 def pt06():
@@ -344,13 +347,50 @@ def pt06():
         fences.append(box(ex + sx * fw, ex - sx * fl, ey, ey + sy * fw, 0, fh))
     ua, ub = MB_CUTOUTS[0][1] + 15.0, MB_CUTOUTS[1][0] - 15.0
     fences.append(box(MB_X + ua, MB_X + ub, MB_Y1 + PT06_FENCE_CLR, MB_Y1 + PT06_FENCE_CLR + fw, 0, fh))
-    pegs = []
+    pegs, engr = [], []
+    def tie(hx, hy):                                             # tie a feature to the nearest lattice rib
+        gx = min([x0, x1 - rw] + [x0 + i * (x1 - x0) / nx for i in range(1, nx)], key=lambda g: abs(g - hx))
+        return box(min(hx, gx), max(hx, gx), hy - rw / 2, hy + rw / 2, 0, rh)
     for (u, v) in MB_HOLES:
         hx, hy = mb_hole_xy(u, v)
         pegs.append(cyl((hx, hy, 0), (hx, hy, STANDOFF), PT06_PEG[0]))
         pegs.append(cyl((hx, hy, STANDOFF), (hx, hy, STANDOFF + PT06_PEG[2]), PT06_PEG[1]))
-        gx = min([x0, x1 - rw] + [x0 + i * (x1 - x0) / nx for i in range(1, nx)], key=lambda g: abs(g - hx))
-        pegs.append(box(min(hx, gx), max(hx, gx), hy - rw / 2, hy + rw / 2, 0, rh))     # tie to the nearest rib
+        pegs.append(tie(hx, hy))
+    if not MB_HOLES:
+        # Hole targets at the photo estimates (M02 not measured yet): a pad 0.5 mm under the board,
+        # crosshair on the estimate, rings every 2 mm. Mark through each board hole with a fine marker,
+        # lift the board and read the mark: u+ is right, v+ is toward the front (FIT_TEST 7, PT06).
+        ts, tg, rings = PT06_TARGET
+        zt = STANDOFF - tg
+        for k, (u, v) in enumerate(MB_HOLES_EST):
+            hx, hy = mb_hole_xy(u, v)
+            pegs += [box(hx - ts / 2, hx + ts / 2, hy - ts / 2, hy + ts / 2, 0, zt), tie(hx, hy)]
+            engr += [box(hx - ts / 2 - 1, hx + ts / 2 + 1, hy - TICK_W / 2, hy + TICK_W / 2, zt - TICK_D, zt + 0.01),
+                     box(hx - TICK_W / 2, hx + TICK_W / 2, hy - ts / 2 - 1, hy + ts / 2 + 1, zt - TICK_D, zt + 0.01)]
+            for r_ in rings:
+                engr.append(cut(cyl((hx, hy, zt - TICK_D), (hx, hy, zt + 0.01), 2 * r_ + TICK_W),
+                                [cyl((hx, hy, zt - TICK_D - 1), (hx, hy, zt + 1), 2 * r_ - TICK_W)]))
+            engr += [label(f"H{k + 1}", 2.5, hx - 7.0, hy + 7.5, zt), label("u+", 2.2, hx + 7.5, hy + 1.8, zt),
+                     label("v+", 2.2, hx + 1.8, hy - 8.0, zt)]
+    # ledges under the board edge at standoff height (the fences only locate; these carry the board level,
+    # so the hole marks and the edge readings are taken with the board where the standoffs will put it)
+    ld, ll = PT06_LEDGE
+    pegs += [box(MB_X, MB_X + ll, MB_Y0, MB_Y0 + ld, 0, STANDOFF),
+             box(MB_X + MB_W - ll, MB_X + MB_W, MB_Y0, MB_Y0 + ld, 0, STANDOFF),
+             box(MB_X + (ua + ub) / 2 - ll / 2, MB_X + (ua + ub) / 2 + ll / 2, MB_Y1 - ld, MB_Y1, 0, STANDOFF)]
+    # tick scales (1 mm, long every 5, +/-10) under the three estimated cut-out edges: read where the
+    # board edge lands, looking straight down (M01; PSU-connector edge = M11)
+    sw, sl, sh = PT06_SCALE
+    scales = [("y", MB_X + (MB_CUTOUTS[2][0] + MB_W) / 2, MB_Y1 - MB_CUTOUTS[2][3], "PSU edge"),   # front edge of the PSU cut-out
+              ("y", MB_X + MB_CUTOUTS[0][1] / 2, MB_Y1 - MB_CUTOUTS[0][3], "card cut-out"),         # front edge of the card cut-out
+              ("x", MB_X + MB_CUTOUTS[0][1], MB_Y1 - MB_CUTOUTS[0][3] / 2, "cut-out side")]         # its right edge
+    for ax_, cx, cy, txt in scales:
+        if ax_ == "y":
+            pegs += [box(cx - sw / 2, cx + sw / 2, cy - sl / 2, cy + sl / 2, 0, sh), tie(cx, cy)]
+            engr += ticks_y(cy, cx - sw / 2, sh, n=10, along_x=+1) + [label("0 = est", 2.0, cx + 3.0, cy + 2.5, sh)]
+        else:
+            pegs += [box(cx - sl / 2, cx + sl / 2, cy - sw / 2, cy + sw / 2, 0, sh), tie(cx, cy)]
+            engr += ticks_x(cx, cy - sw / 2, sh, n=10, along_y=+1) + [label("0", 2.0, cx + 2.5, cy + 4.5, sh)]
     # splice pads + pin holes across both seams (3 per seam half)
     pads, pinholes = [], []
     sp = 12.0
@@ -365,14 +405,15 @@ def pt06():
             for yy in (ys - sp / 2, ys + sp / 2):
                 pads.append(box(xx - 4, xx + 4, yy - 4, yy + 4, 0, rh))
                 pinholes.append(cyl((xx, yy, -1), (xx, yy, rh + 1), 3.2))
-    frame = cut(union(ribs + fences + pegs + pads), pinholes)
+    frame = cut(union(ribs + fences + pegs + pads), pinholes + engr)
     tiles = {}
     for (nm, bx, by) in (("FL", (x0 - 1, xs), (y0 - 1, ys)), ("FR", (xs, x1 + 1), (y0 - 1, ys)),
                          ("RL", (x0 - 1, xs), (ys, y1 + 1)), ("RR", (xs, x1 + 1), (ys, y1 + 1))):
         tiles[nm] = frame & box(bx[0], bx[1], by[0], by[1], -1, 30)
     splice = union([box(-sp / 2 - 4, sp / 2 + 4, -4, 4, 0, 2.0)] +
                    [cyl((x, 0, 2.0), (x, 0, 2.0 + rh - 0.2), 3.0) for x in (-sp / 2, sp / 2)])   # pins stop above the bench
-    return tiles, splice, dict(x0=x0, x1=x1, y0=y0, y1=y1, recess=(recess_x0, py0 - 2.0), holes=len(MB_HOLES))
+    return tiles, splice, dict(x0=x0, x1=x1, y0=y0, y1=y1, recess=(recess_x0, py0 - 2.0), holes=len(MB_HOLES),
+                               hole_targets=0 if MB_HOLES else len(MB_HOLES_EST), edge_scales=len(scales))
 
 
 # ------------------------------------------------------------------ preview
@@ -466,8 +507,9 @@ def main():
     rep["checks"]["pt05_tray_fits_printed_lane"] = dict(value=sled_overlap, limit=0.05, ok=sled_overlap <= 0.05)
     rep["pt06"] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in mb.items()}
     rep["pt06"]["status"] = ("pegs at every MB_HOLES entry" if MB_HOLES else
-                             "MB_HOLES is empty (M02 HOLD): outline fences + lattice only; measure the 15 holes from "
-                             "the fence faces, enter them in params.MB_HOLES and rebuild to get the pegs")
+                             "MB_HOLES is empty (M02 HOLD): target pads at the 10 photo-estimated holes (mark through "
+                             "each board hole, read the offset), edge scales under the cut-outs; enter the measured "
+                             "holes in params.MB_HOLES and rebuild to get pegs")
     json.dump(rep, open(os.path.join(OUT, "print_fit_report.json"), "w"), indent=1)
     preview(placed)
     bad = [k for k, v in rep["checks"].items() if not v["ok"]]

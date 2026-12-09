@@ -90,8 +90,8 @@
     216.7,
     12.0
    ],
-   "volume_cm3": 12.2,
-   "pla_g": 15.1
+   "volume_cm3": 22.2,
+   "pla_g": 27.5
   },
   "PT06FR_mb_frame_tile": {
    "size_mm": [
@@ -99,8 +99,8 @@
     216.7,
     12.0
    ],
-   "volume_cm3": 12.2,
-   "pla_g": 15.1
+   "volume_cm3": 16.5,
+   "pla_g": 20.4
   },
   "PT06RL_mb_frame_tile": {
    "size_mm": [
@@ -108,8 +108,8 @@
     216.7,
     12.0
    ],
-   "volume_cm3": 12.8,
-   "pla_g": 15.9
+   "volume_cm3": 21.9,
+   "pla_g": 27.1
   },
   "PT06RR_mb_frame_tile": {
    "size_mm": [
@@ -117,8 +117,8 @@
     216.7,
     12.0
    ],
-   "volume_cm3": 9.9,
-   "pla_g": 12.3
+   "volume_cm3": 19.7,
+   "pla_g": 24.4
   },
   "PT06s_mb_frame_splice_x12": {
    "size_mm": [
@@ -305,6 +305,8 @@
    495.20624999999995
   ],
   "holes": 0,
-  "status": "MB_HOLES is empty (M02 HOLD): outline fences + lattice only; measure the 15 holes from the fence faces, enter them in params.MB_HOLES and rebuild to get the pegs"
+  "hole_targets": 10,
+  "edge_scales": 3,
+  "status": "MB_HOLES is empty (M02 HOLD): target pads at the 10 photo-estimated holes (mark through each board hole, read the offset), edge scales under the cut-outs; enter the measured holes in params.MB_HOLES and rebuild to get pegs"
  }
 }
