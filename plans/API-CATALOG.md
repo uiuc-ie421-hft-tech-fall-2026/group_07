@@ -123,15 +123,17 @@ Agent tool `mount_media` → `/api/mount_file` / upload flows.
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/api/netboot` | — → `{enabled,status,controlStatus,controlError?,host,menuUrl,imageRoot,imageCount,current}`. `controlStatus` is `idle`, `applying`, `succeeded`, or `failed`. |
+| GET | `/api/netboot` | — → `{enabled,status,controlStatus,controlError?,host,menuUrl,imageRoot,imageCount,catalogStatus,catalogError?,current}`. `controlStatus` is `idle`, `applying`, `succeeded`, or `failed`. `catalogStatus` is `ok`, or `degraded` when kvm-web found the catalog file damaged at startup and did not load it; `catalogError` says why. |
 | PATCH | `/api/netboot` | `{enabled: bool}` | Returns 202 while the isolated systemd service change runs; poll GET until completion. A concurrent change returns 409. Replaces old split `status`/`enable`. |
-| GET | `/api/boot-images` | Netboot/PXE catalog (not USB uploads) |
+| GET | `/api/boot-images` | Netboot/PXE catalog (not USB uploads) → `{images[],localFiles[],maxImageBytes,catalogStatus,catalogError?}` |
 | POST | `/api/boot-images/import` | `{source:"local"|"url"|"iscsi"|"ipxe", name, filename?|url?|target?}`. `ipxe` registers a plain HTTP(S) `.ipxe` URL and chains it at boot; reachability is unverified. |
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |
 | GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"}}`. File presence is a preparation check, not proof of a live NFS export or target persistence. |
 | GET/POST | `/api/iscsi/luns` | |
+
+While `catalogStatus` is `degraded`, `images` is empty and `current` is null. The catalog file is left as it was, and `menu.ipxe` keeps the menu from before the restart (or one with no images, if it was missing or empty). Every catalog change returns **503** with the reason: POST `/api/boot-images/import`, POST `/api/boot-images/upload/*`, POST `/api/boot/select` and DELETE `/api/boot-images/:id`. This check comes before each route's own checks, so every DELETE under `/api/boot-images/` and every POST under `/api/boot-images/upload/` gets 503. Repairing the file and restarting kvm-web clears it; see `docs/NETBOOT-CONTROL.md`.
 
 Deprecated aliases (do not use in new code): `/api/images`, `/api/netboot/status`, `/api/netboot/enable`.
 
