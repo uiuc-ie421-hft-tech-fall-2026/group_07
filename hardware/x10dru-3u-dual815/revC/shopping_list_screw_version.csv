@@ -6,7 +6,7 @@ item,qty,category,spec,note
 "M3 x 8 hex standoff F-F, steel",15,hardware/purchase (both versions),,motherboard (J17)
 M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),34,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
 M3 x 6 pan screw,15,hardware/purchase (both versions),,motherboard to standoffs (#6 board holes)
-M3 x 6 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20"
+M3 x 5 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20 (Rev C.3: one button length for every sheet joint, x6 retired)"
 M3 x 4 button-head screw (into tapped rail),2,hardware/purchase (both versions),,J07 top: a 6 mm tip would reach the lid
 M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),22,hardware/purchase (both versions),,"J11, J12 lid (keeps the 3U height)"
 M3 speed nut (U-clip) for 0.8 mm sheet,3,hardware/purchase (both versions),,"fan-wall top flange, lid screws"
@@ -35,8 +35,7 @@ M3 internal-tooth lock washer,4,hardware/purchase (both versions),,"chassis bond
 G10/FR4 sheet 0.25 and 0.5 mm,1,hardware/purchase (both versions),,shim the bottom 815TQ to its design height (D8); rigid post pads (D4)
 Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade),3,hardware/purchase (both versions),,thermal review T1: the NF-A12x25 run near stall against this chassis (~32 CFM total); same 120 x 25 frame
 light machine oil / rust preventive,1,hardware/purchase (both versions),,waterjet-cut mild steel: dry and oil the same day
-M3 x 5 button-head screw (ISO 7380),24,hardware: SCREW version,,"J01 floor flanges, J21 roof flanges (+10%; not longer, the tip would reach the outer dividers)"
-M3 x 6 button-head screw (ISO 7380),11,hardware: SCREW version,,"J09, J10 (+10%)"
+M3 x 5 button-head screw (ISO 7380),35,hardware: SCREW version,,"J01 floor flanges, J21 roof flanges, J09, J10 (+10%; not longer, the J01/J21 tips would reach the outer dividers)"
 M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),5,hardware: SCREW version,,J07 bottom
 M3 plain hex nut,40,hardware: SCREW version,,through-joints
 "M3 flat washer, 7 mm OD",40,hardware: SCREW version,,over every flange slot (nut side)

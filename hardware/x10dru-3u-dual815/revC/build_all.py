@@ -410,14 +410,14 @@ joints = [
     ("J21", "S08 roof side flanges -> skins (the bay hangs from the skins as well as the band)", hp("S08"), "1/8 rivet",
      "M3x5 button outside + washer + plain M3 nut inside, threadlocker (x5: tip clear of the outer divider)", "from above, before the lid"),
     ("J09", "S06 rear panel side flanges -> skins", hp("S06"), "1/8 rivet",
-     "M3x6 button outside + washer + nut inside; one of them gets an internal-tooth washer under the head "
+     "M3x5 button outside + washer + nut inside; one of them gets an internal-tooth washer under the head "
      "(chassis bond, power review E8)", "inside, before the motherboard"),
     ("J10", "S14 PSU-cage side flange -> right skin", hp("S14"), "1/8 rivet",
-     "M3x6 button outside + washer + nut inside", "before the PSUs"),
+     "M3x5 button outside + washer + nut inside", "before the PSUs"),
 ]
 always_screw = [
-    ("J03", "Skins -> A01 front top rails (z 116, y 30-150)", len(CH.J03_Y) * 2, "M3x6 button into tapped rail web", "outside"),
-    ("J04", "Skins -> A06/A07 posts", len(CH.J04_Y) * len(CH.J04_Z) * 2, "M3x6 button into tapped post leg", "outside"),
+    ("J03", "Skins -> A01 front top rails (z 116, y 30-150)", len(CH.J03_Y) * 2, "M3x5 button into tapped rail web", "outside"),
+    ("J04", "Skins -> A06/A07 posts", len(CH.J04_Y) * len(CH.J04_Z) * 2, "M3x5 button into tapped post leg", "outside"),
     ("J11", "Lid -> front rails, A04 BP bridge, A03 rear rail (tapped) + fan-wall top flange (speed nuts)",
      lid_holes - 3 * len(BRIDGE_Y), "M3x6 wafer (head <= 1.0 mm, keeps the 3U height)", ""),
     ("J12", "Lid -> its own A02 stiffeners (lid assembly)", 3 * len(BRIDGE_Y), "M3x6 wafer into tapped stiffener", ""),
@@ -427,7 +427,7 @@ always_screw = [
     ("J15", "Rack ears -> tapped front top rail (2 per ear, top)", 2 * len(EAR_BOLT_Z), f"M{EAR_BOLT_M}x8 flat head (countersunk in the ear) into tapped rail", "after the rails"),
     ("J15b", "Rack ears -> skins (3 per ear, lower)", 2 * len(EAR_LOW_Z),
      "M4x8 flat head (countersunk in the ear) + washer + DIN 439 low nut inside the skin (x8: a longer tip reaches the tray path)", "with the skins, BEFORE the bay (nuts unreachable later)"),
-    ("J20", "Rear panel top edge -> A03 rear rail web (tapped)", len(CH.REAR_TOP_X), "M3x6 button into tapped A03", "after A03"),
+    ("J20", "Rear panel top edge -> A03 rear rail web (tapped)", len(CH.REAR_TOP_X), "M3x5 button into tapped A03", "after A03"),
     ("J16", "Backplane clips S15" + ("" if BP0_ON_FLOOR else "/S15b") + " -> tapped posts (row by row, from the front, BEFORE the bay)", n_s15,
      "M3x4 wafer head (<= 1.0 mm) into the tapped post", "driven before the board above goes in; the head then sits in the 1.2 mm PCB-to-clip gap"),
     ("J17", "Motherboard: M3x8 F-F standoffs on the floor", 15,
@@ -456,7 +456,8 @@ common_hw = [
     ("M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm)", int((15 + n_s15 + 4) * 1.1),
      "J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"),
     ("M3 x 6 pan screw", 15, "motherboard to standoffs (#6 board holes)"),
-    ("M3 x 6 button-head screw (into tapped angle)", q["J03"] + q["J04"] + q["J20"], "J03, J04, J20"),
+    ("M3 x 5 button-head screw (into tapped angle)", q["J03"] + q["J04"] + q["J20"],
+     "J03, J04, J20 (Rev C.3: one button length for every sheet joint, x6 retired)"),
     ("M3 x 4 button-head screw (into tapped rail)", 2, "J07 top: a 6 mm tip would reach the lid"),
     ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", q["J11"] + q["J12"], "J11, J12 lid (keeps the 3U height)"),
     ("M3 speed nut (U-clip) for 0.8 mm sheet", 3, "fan-wall top flange, lid screws"),
@@ -505,9 +506,8 @@ rivet_hw = [("1/8 in steel blind rivet, dome head, grip 1.6-3.2 mm + backup wash
             ("hand rivet tool + 3.4 mm (#29/#30) drill", 1, "")]
 n_btn_nut = q["J09"] + q["J10"]
 screw_hw = [
-    ("M3 x 5 button-head screw (ISO 7380)", int((q["J01"] + q["J21"]) * 1.1),
-     "J01 floor flanges, J21 roof flanges (+10%; not longer, the tip would reach the outer dividers)"),
-    ("M3 x 6 button-head screw (ISO 7380)", int(n_btn_nut * 1.1), "J09, J10 (+10%)"),
+    ("M3 x 5 button-head screw (ISO 7380)", int((q["J01"] + q["J21"] + n_btn_nut) * 1.1),
+     "J01 floor flanges, J21 roof flanges, J09, J10 (+10%; not longer, the J01/J21 tips would reach the outer dividers)"),
     ("M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm)", len(CH.j07_x()), "J07 bottom"),
     ("M3 plain hex nut", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "through-joints"),
     ("M3 flat washer, 7 mm OD", int((n_btn_nut + q["J01"] + q["J21"] + len(CH.j07_x())) * 1.1), "over every flange slot (nut side)"),
@@ -692,6 +692,12 @@ chk("card_clamp_holes_on_panel", max(min(math.hypot(cx - px, cz - pz) for px, pz
 _fh = [hs[1][1] - hs[0][1] for g, hs in CH.rear_clamp_holes().items() if g.startswith("FH")]
 chk("card_clamp_FH_pair_identical", max(_fh) - min(_fh), 0.01, "<=",
     note="both FH clamps are printed from one P06_card_clamp_FH file")
+# Rev C.3: every M3 button screw on a sheet joint is x5 (the x6 looked the same and was easy to swap)
+WASHER_T = 0.5
+chk("m3x5_thread_in_tapped_angle", 5.0 - T, AT, ">=",
+    note="J03 / J04 / J20: skin + M3x5 still engages the full 3.2 mm angle leg")
+chk("m3x5_past_nut_two_sheets", 5.0 - (2 * T + WASHER_T + CH.NUT_BARE[0]), 0.3, ">=",
+    note="J01 / J09 / J10 / J21: two sheets + washer + plain nut, thread showing past the nut")
 chk("card_clamp_pocket_end_wall", min(CH.card_clamp_end_low(hs) for hs in CH.rear_clamp_holes().values())
     - (NYLOC3_AF + PRINT_POCKET_CLR) / 2, 0.4, ">=",
     note="wall between a nut pocket and the bar end (the low FH hole is close to the floor)")
@@ -753,6 +759,17 @@ if not FAST:
                                   expected=frozenset((a[0], b[0])) in expected))
     log(f"interference: {n_pairs} candidate pairs, {len(inter)} overlaps "
         f"({sum(1 for i in inter if not i['expected'])} unexpected)")
+
+# ====================================================================== one piece, and attached
+connect = "skipped (--fast)"
+if not FAST:
+    log("one-piece and attachment check (every made part touches the frame)")
+    import connect_check as CC
+    connect = dict(one_piece=CC.one_piece(parts, WJ_DIR), contacts=CC.contacts(parts))
+    _c = connect["contacts"]
+    log(f"connected: {_c['parts']} made parts, {_c['contacts']} contacts, {_c['groups']} group(s), "
+        f"{len(_c['isolated'])} isolated; {len(connect['one_piece']['split'])} split part(s) "
+        f"of {connect['one_piece']['flats']} flats")
 
 # ====================================================================== assembly feasibility
 assembly = "skipped (--fast)"
@@ -965,7 +982,7 @@ report = dict(revision="C", generated_by="build_all.py", fabrication_release=Fal
                           divider_gauge=gauge_name(T_DIV), deck_top=round(DECK_TOP, 3),
                           cooler_top=round(COOLER_TOP, 3), lid_inside=round(LID_IN, 3)),
               arithmetic_checks=checks,
-              assembly=assembly,
+              assembly=assembly, connect=(connect if FAST else dict(one_piece=connect["one_piece"], contacts={k: v for k, v in connect["contacts"].items() if k != "neighbours"}, neighbours=connect["contacts"]["neighbours"])),
               fastening=dict(joints_rivet_or_screw=n_joint, screws_total=n_screws_total,
                              tab_locked=[dict(id=a, joint=b, tabs=n) for a, b, n in tab_locked],
                              schedule="fastening_schedule.csv"),
@@ -1001,6 +1018,12 @@ if not FAST:
     problems += [f"overlap {i['a']} / {i['b']}" for i in inter if not i["expected"]]
     problems += [f"assembly {s_['step']}" for s_ in assembly["insertion"] if not s_["ok"]]
     problems += [f"fastener {c_['hits']} at {c_['at']}" for c_ in assembly["fasteners"]["conflicts"]]
+    problems += [f"split {x}" for x in connect["one_piece"]["split"]]
+    problems += [f"floating part {x}" for x in connect["contacts"]["isolated"]]
+    problems += [f"detached group {g}" for g in connect["contacts"]["detached"]]
+    log("picture sheets: drawings/revC_cut_parts.png, revC_printed_parts.png")
+    import parts_atlas
+    parts_atlas.main()
 if problems:
     log(f"FAIL: {len(problems)} problem(s): " + "; ".join(problems[:12]))
     sys.exit(1)

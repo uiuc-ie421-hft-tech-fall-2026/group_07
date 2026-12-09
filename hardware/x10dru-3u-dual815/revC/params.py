@@ -295,8 +295,8 @@ EAR_LOW_Z = (20.0, 55.0, 90.0)  # [DES] M4 flat head through ear + skin, low nut
 # ---- fabrication effort (Rev C.2, user 2026-12-09: 'verify everything is very easy to fabricate') ----
 FAB_MAX_TAP_SIZES = 2           # [DES] M3 + M4 taps only
 FAB_MAX_TAPPED_HOLES = 62       # [DES] hand-tapped holes in the angle (regression limit: do not add more)
-FAB_MAX_HW_TYPES = 16           # [DES] distinct screw / nut / washer / standoff items to buy (screw version;
-                                #       was 20 before Rev C.2)
+FAB_MAX_HW_TYPES = 15           # [DES] distinct screw / nut / washer / standoff items to buy (screw version;
+                                #       20 before Rev C.2, 16 before Rev C.3 retired the M3x6 button)
 FAB_MAX_SCREWS = 155            # [DES] screws in the screw version (user prefers few; 163 before Rev C.2)
 FAB_PRINT_BED = 250.0           # [DES] largest printed footprint (user's printer: 256 mm)
 # ---- printed parts and materials (Rev C.3, user 2026-12-09: 'potential use for glass filled petg?') ----

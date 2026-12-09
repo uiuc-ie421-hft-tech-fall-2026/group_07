@@ -1,6 +1,6 @@
 # X10DRU-XLL 3U chassis — Revision C.2
 
-**Rev C.3 (2026-12-09), glass-filled PETG where it helps:** the three PCIe card clamps are **printed** (PETG-GF, with a captive nyloc) instead of folded S16 strips. Their holes now come from the rear-panel holes, which fixes the low-profile clamp: its strip holes were 25 mm apart against the panel's 23.5, so both screws could not go in. Every printed part's material and heat margin is checked; see *Materials* below.
+**Rev C.3 (2026-12-09), glass-filled PETG where it helps:** the three PCIe card clamps are **printed** (PETG-GF, with a captive nyloc) instead of folded S16 strips. Their holes now come from the rear-panel holes, which fixes the low-profile clamp: its strip holes were 25 mm apart against the panel's 23.5, so both screws could not go in. Every printed part's material and heat margin is checked; see *Materials* below. **Easier to assemble:** the standoffs go on the bare floor and the fan wall goes in before the dividers, so the chassis is tipped once (while light) instead of three times. Every M3 × 6 button screw is now M3 × 5, leaving one button length on sheet joints and 15 hardware items instead of 16. The build also checks that every made part is one piece and touches the rest of the chassis (`connect_check.py`). It draws every waterjet flat and printed part to scale, in `drawings/revC_cut_parts.png` and `drawings/revC_printed_parts.png`.
 
 **Rev C.2 (2026-12-09), easier to make:** the PSU skids are **printed** (4 PETG strips with locating pegs, no screws) instead of 16 stacked waterjet strips with 8 screws and 8 nuts. The rack-ear screws into the rail are **M4** instead of M5, so only **two taps** (M3, M4) are needed. Screw types dropped from 20 to **16** and screws from 163 to **155**. Aluminium angle is now the recommendation. `build_all.py` now checks fabrication effort too (tap sizes, tapped holes, hardware types, screw count, stacked sheet parts, printed parts on the bed) and writes every operation, by tool, to `reports/fabrication_ops.csv`; see *Fabrication effort* below.
 
@@ -92,9 +92,9 @@ Every operation the build needs, by tool, from `reports/fabrication_ops.csv` (re
 | Drill + tap | M3 / M4 holes in the angle (aluminium recommended) | 56 / 6 |
 | Countersink | rack-ear holes | 10 |
 | Printer | PSU skids (PETG) ×4, PCIe card clamps (PETG-GF) ×3 | 7 |
-| Assembly | screws, of 16 distinct hardware items | 155 |
+| Assembly | screws, of 15 distinct hardware items; the chassis is tipped once | 155 |
 
-There is no brake, welding, riveting (unless you choose the rivet version), drilling of sheet (except the 15 standoff holes until M02 is measured) or stacked sheet. `build_all.py` fails the build if the design slides back: more than two tap sizes, more than 62 tapped holes, more than 16 hardware items, more than 155 screws, any stacked-sheet part, or a printed part larger than the 250 mm bed (`FAB_*` in `params.py`). The biggest remaining job is the 62 tapped holes; each is about 15 s in aluminium with a spiral-point tap in a cordless drill.
+There is no brake, welding, riveting (unless you choose the rivet version), drilling of sheet (except the 15 standoff holes until M02 is measured) or stacked sheet. `build_all.py` fails the build if the design slides back: more than two tap sizes, more than 62 tapped holes, more than 15 hardware items, more than 155 screws, any stacked-sheet part, or a printed part larger than the 250 mm bed (`FAB_*` in `params.py`). The biggest remaining job is the 62 tapped holes; each is about 15 s in aluminium with a spiral-point tap in a cordless drill.
 
 ## Files
 
@@ -118,6 +118,8 @@ There is no brake, welding, riveting (unless you choose the rivet version), dril
 | `shopping_list_screw_version.csv` | Everything to buy for the screw build: sheet, angle, hardware, electronics extras |
 | `fit_test.py` → `fit-test/` | **Do this first.** One-lane fit-test rig: 1/64 divider coupons, base and tie, bend coupons (both gauges), a 1:1 letter PDF template and `FIT_TEST.md` checklist. `build_all.py` regenerates it |
 | `print_fit.py` → `fit-test/print/PT*` | Printed test-fit kit: PT01 lane mating jig, PT02 PSU bay rings, PT03 rear I/O template (one piece, turned 45°), PT04 control plate, PT05 drive-bay lane + roof, PT06 motherboard frame (4 tiles + splices: hole targets and edge scales until `MB_HOLES` is measured, then pegs); `print_fit_report.json`, `fit-test/drawings/print_kit.png`. `build_all.py` regenerates it |
+| `parts_atlas.py` → `drawings/revC_cut_parts.png`, `revC_printed_parts.png` | Every waterjet flat (one scale) and every printed part as it sits on the bed, for checking by eye |
+| `connect_check.py` | Every made part is one solid, every flat has one outside contour, and every part touches the rest of the chassis (one connected group); the build fails otherwise |
 
 Regenerate:
 

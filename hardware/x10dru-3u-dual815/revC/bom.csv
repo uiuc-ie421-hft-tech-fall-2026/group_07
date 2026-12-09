@@ -50,7 +50,7 @@ A12_riser_upright_HOLD,3,angle 3/4x3/4x1/8,60.0 mm,Riser PCB supports; length/ho
 "M3 x 8 hex standoff F-F, steel",15,hardware/purchase (both versions),,motherboard (J17)
 M3 x 4 wafer / ultra-low-head screw (head <= 1.0 mm),34,hardware/purchase (both versions),,"J17 standoffs from below, J16 backplane clips, J13 post feet (+10%)"
 M3 x 6 pan screw,15,hardware/purchase (both versions),,motherboard to standoffs (#6 board holes)
-M3 x 6 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20"
+M3 x 5 button-head screw (into tapped angle),23,hardware/purchase (both versions),,"J03, J04, J20 (Rev C.3: one button length for every sheet joint, x6 retired)"
 M3 x 4 button-head screw (into tapped rail),2,hardware/purchase (both versions),,J07 top: a 6 mm tip would reach the lid
 M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),22,hardware/purchase (both versions),,"J11, J12 lid (keeps the 3U height)"
 M3 speed nut (U-clip) for 0.8 mm sheet,3,hardware/purchase (both versions),,"fan-wall top flange, lid screws"
@@ -81,8 +81,7 @@ Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade),3,hardware/purchase (bot
 light machine oil / rust preventive,1,hardware/purchase (both versions),,waterjet-cut mild steel: dry and oil the same day
 "1/8 in steel blind rivet, dome head, grip 1.6-3.2 mm + backup washers",44,hardware: RIVET version,,"J01, J07, J09, J10 (+15%)"
 hand rivet tool + 3.4 mm (#29/#30) drill,1,hardware: RIVET version,,
-M3 x 5 button-head screw (ISO 7380),24,hardware: SCREW version,,"J01 floor flanges, J21 roof flanges (+10%; not longer, the tip would reach the outer dividers)"
-M3 x 6 button-head screw (ISO 7380),11,hardware: SCREW version,,"J09, J10 (+10%)"
+M3 x 5 button-head screw (ISO 7380),35,hardware: SCREW version,,"J01 floor flanges, J21 roof flanges, J09, J10 (+10%; not longer, the J01/J21 tips would reach the outer dividers)"
 M3 x 6 wafer / ultra-low-head screw (head <= 1.0 mm),5,hardware: SCREW version,,J07 bottom
 M3 plain hex nut,40,hardware: SCREW version,,through-joints
 "M3 flat washer, 7 mm OD",40,hardware: SCREW version,,over every flange slot (nut side)

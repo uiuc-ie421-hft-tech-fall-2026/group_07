@@ -488,8 +488,8 @@
    "note": "hand-tapped holes in the angle, by joint: J03 8, J04 12, J07 top 2, J11 10, J12 9, J13 A03 ends 2, J15 4, J20 3, J16 12"
   },
   "fab_hardware_types": {
-   "value": 16,
-   "limit": 16,
+   "value": 15,
+   "limit": 15,
    "rule": "<=",
    "unit": "items",
    "ok": true,
@@ -559,6 +559,22 @@
    "ok": true,
    "note": "both FH clamps are printed from one P06_card_clamp_FH file"
   },
+  "m3x5_thread_in_tapped_angle": {
+   "value": 4.206,
+   "limit": 3.175,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "J03 / J04 / J20: skin + M3x5 still engages the full 3.2 mm angle leg"
+  },
+  "m3x5_past_nut_two_sheets": {
+   "value": 0.513,
+   "limit": 0.3,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "J01 / J09 / J10 / J21: two sheets + washer + plain nut, thread showing past the nut"
+  },
   "card_clamp_pocket_end_wall": {
    "value": 0.48,
    "limit": 0.4,
@@ -590,6 +606,11 @@
    "conflicts": []
   },
   "insertion": [
+   {
+    "step": "0 motherboard standoffs screwed to the bare floor from below",
+    "ok": true,
+    "first_hit": null
+   },
    {
     "step": "1 skin posts A06/A07 lowered",
     "ok": true,
@@ -646,6 +667,16 @@
     "first_hit": null
    },
    {
+    "step": "4c fan wall lowered over the backplane cables, tabs into floor slots",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "4d fans lowered behind the fan wall",
+    "ok": true,
+    "first_hit": null
+   },
+   {
     "step": "5 dividers lowered, bottom tabs into floor slots",
     "ok": true,
     "first_hit": null
@@ -671,16 +702,6 @@
     "first_hit": null
    },
    {
-    "step": "11 fan wall lowered, tabs into floor slots",
-    "ok": true,
-    "first_hit": null
-   },
-   {
-    "step": "12 fans lowered behind the fan wall",
-    "ok": true,
-    "first_hit": null
-   },
-   {
     "step": "13 printed PSU skids, pegs into the floor holes",
     "ok": true,
     "first_hit": null
@@ -697,11 +718,6 @@
    },
    {
     "step": "16 rear panel lowered",
-    "ok": true,
-    "first_hit": null
-   },
-   {
-    "step": "16b motherboard standoffs screwed to the floor",
     "ok": true,
     "first_hit": null
    },
@@ -763,6 +779,399 @@
    }
   ],
   "ok": true
+ },
+ "connect": {
+  "one_piece": {
+   "split": [],
+   "flats": 17
+  },
+  "contacts": {
+   "parts": 71,
+   "contacts": 118,
+   "isolated": [],
+   "groups": 1,
+   "detached": []
+  },
+  "neighbours": {
+   "S01_floor_pan": [
+    "A05_BP_post_1",
+    "A05_BP_post_2",
+    "A05_BP_post_3",
+    "A05_BP_post_4",
+    "A11_clip_post_foot_1",
+    "A11_clip_post_foot_2",
+    "A11_clip_post_foot_3",
+    "A11_clip_post_foot_4",
+    "MB_standoffs_M3x8[0]",
+    "MB_standoffs_M3x8[1]",
+    "MB_standoffs_M3x8[2]",
+    "MB_standoffs_M3x8[3]",
+    "MB_standoffs_M3x8[4]",
+    "MB_standoffs_M3x8[5]",
+    "MB_standoffs_M3x8[6]",
+    "MB_standoffs_M3x8[7]",
+    "MB_standoffs_M3x8[8]",
+    "MB_standoffs_M3x8[9]",
+    "P05_PSU_skid[0]",
+    "P05_PSU_skid[1]",
+    "P05_PSU_skid[2]",
+    "P05_PSU_skid[3]",
+    "P06_card_clamp_FH[0]",
+    "P06_card_clamp_FH[1]",
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S06_rear_panel",
+    "S09_divider_inner_1",
+    "S09_divider_inner_2",
+    "S09_divider_inner_3",
+    "S10_divider_outer_L",
+    "S11_divider_outer_R",
+    "S12_fan_wall",
+    "S13_PSU_divider",
+    "S14_PSU_cage_top",
+    "S18_PSU_guide_R"
+   ],
+   "S04_side_skin_L": [
+    "A01_top_rail_L",
+    "A06_BP_end_post_L",
+    "A07_fan_post_L",
+    "A09_rack_ear_L",
+    "A11_clip_A03_L",
+    "A11_clip_A04_L",
+    "S01_floor_pan",
+    "S05_lid",
+    "S06_rear_panel",
+    "S08_cage_roof"
+   ],
+   "S04_side_skin_R": [
+    "A01_top_rail_R",
+    "A06_BP_end_post_R",
+    "A07_fan_post_R",
+    "A09_rack_ear_R",
+    "A11_clip_A03_R",
+    "A11_clip_A04_R",
+    "S01_floor_pan",
+    "S05_lid",
+    "S06_rear_panel",
+    "S08_cage_roof",
+    "S14_PSU_cage_top"
+   ],
+   "S05_lid": [
+    "A01_top_rail_L",
+    "A01_top_rail_R",
+    "A02_lid_stiffener_1",
+    "A02_lid_stiffener_2",
+    "A02_lid_stiffener_3",
+    "A03_rear_top_rail",
+    "A04_BP_bridge",
+    "A09_rack_ear_L",
+    "A09_rack_ear_R",
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S06_rear_panel",
+    "S07_front_band",
+    "S12_fan_wall"
+   ],
+   "S06_rear_panel": [
+    "A03_rear_top_rail",
+    "P06_card_clamp_FH[0]",
+    "P06_card_clamp_FH[1]",
+    "P06b_card_clamp_LP",
+    "S01_floor_pan",
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S05_lid",
+    "S13_PSU_divider",
+    "S14_PSU_cage_top",
+    "S18_PSU_guide_R"
+   ],
+   "S07_front_band": [
+    "A01_top_rail_L",
+    "A01_top_rail_R",
+    "A10_control_bracket",
+    "S05_lid",
+    "S08_cage_roof"
+   ],
+   "S08_cage_roof": [
+    "S04_side_skin_L",
+    "S04_side_skin_R",
+    "S07_front_band",
+    "S09_divider_inner_1",
+    "S09_divider_inner_2",
+    "S09_divider_inner_3",
+    "S10_divider_outer_L",
+    "S11_divider_outer_R"
+   ],
+   "S10_divider_outer_L": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S09_divider_inner_1": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S09_divider_inner_2": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S09_divider_inner_3": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S11_divider_outer_R": [
+    "S01_floor_pan",
+    "S08_cage_roof"
+   ],
+   "S12_fan_wall": [
+    "A07_fan_post_L",
+    "A07_fan_post_R",
+    "S01_floor_pan",
+    "S05_lid"
+   ],
+   "S13_PSU_divider": [
+    "S01_floor_pan",
+    "S06_rear_panel",
+    "S14_PSU_cage_top"
+   ],
+   "S18_PSU_guide_R": [
+    "S01_floor_pan",
+    "S06_rear_panel",
+    "S14_PSU_cage_top"
+   ],
+   "S14_PSU_cage_top": [
+    "S01_floor_pan",
+    "S04_side_skin_R",
+    "S06_rear_panel",
+    "S13_PSU_divider",
+    "S18_PSU_guide_R"
+   ],
+   "S15_BP_clip[0]": [
+    "A05_BP_post_1"
+   ],
+   "S15_BP_clip[1]": [
+    "A05_BP_post_1"
+   ],
+   "S15_BP_clip[2]": [
+    "A05_BP_post_1"
+   ],
+   "S15_BP_clip[3]": [
+    "A05_BP_post_2"
+   ],
+   "S15_BP_clip[4]": [
+    "A05_BP_post_2"
+   ],
+   "S15_BP_clip[5]": [
+    "A05_BP_post_2"
+   ],
+   "S15_BP_clip[6]": [
+    "A05_BP_post_3"
+   ],
+   "S15_BP_clip[7]": [
+    "A05_BP_post_3"
+   ],
+   "S15_BP_clip[8]": [
+    "A05_BP_post_3"
+   ],
+   "S15_BP_clip[9]": [
+    "A05_BP_post_4"
+   ],
+   "S15_BP_clip[10]": [
+    "A05_BP_post_4"
+   ],
+   "S15_BP_clip[11]": [
+    "A05_BP_post_4"
+   ],
+   "A01_top_rail_L": [
+    "S04_side_skin_L",
+    "S05_lid",
+    "S07_front_band"
+   ],
+   "A01_top_rail_R": [
+    "A10_control_bracket",
+    "S04_side_skin_R",
+    "S05_lid",
+    "S07_front_band"
+   ],
+   "A02_lid_stiffener_1": [
+    "S05_lid"
+   ],
+   "A02_lid_stiffener_2": [
+    "S05_lid"
+   ],
+   "A02_lid_stiffener_3": [
+    "S05_lid"
+   ],
+   "A03_rear_top_rail": [
+    "A11_clip_A03_L",
+    "A11_clip_A03_R",
+    "S05_lid",
+    "S06_rear_panel"
+   ],
+   "A04_BP_bridge": [
+    "A05_BP_post_1",
+    "A05_BP_post_2",
+    "A05_BP_post_3",
+    "A05_BP_post_4",
+    "A06_BP_end_post_L",
+    "A06_BP_end_post_R",
+    "A11_clip_A04_L",
+    "A11_clip_A04_R",
+    "S05_lid"
+   ],
+   "A05_BP_post_1": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_1",
+    "S01_floor_pan",
+    "S15_BP_clip[0]",
+    "S15_BP_clip[1]",
+    "S15_BP_clip[2]"
+   ],
+   "A05_BP_post_2": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_2",
+    "S01_floor_pan",
+    "S15_BP_clip[3]",
+    "S15_BP_clip[4]",
+    "S15_BP_clip[5]"
+   ],
+   "A05_BP_post_3": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_3",
+    "S01_floor_pan",
+    "S15_BP_clip[6]",
+    "S15_BP_clip[7]",
+    "S15_BP_clip[8]"
+   ],
+   "A05_BP_post_4": [
+    "A04_BP_bridge",
+    "A11_clip_post_foot_4",
+    "S01_floor_pan",
+    "S15_BP_clip[10]",
+    "S15_BP_clip[11]",
+    "S15_BP_clip[9]"
+   ],
+   "A06_BP_end_post_L": [
+    "A04_BP_bridge",
+    "A11_clip_A04_L",
+    "S04_side_skin_L"
+   ],
+   "A06_BP_end_post_R": [
+    "A04_BP_bridge",
+    "A11_clip_A04_R",
+    "S04_side_skin_R"
+   ],
+   "A07_fan_post_L": [
+    "A11_clip_A04_L",
+    "S04_side_skin_L",
+    "S12_fan_wall"
+   ],
+   "A07_fan_post_R": [
+    "A11_clip_A04_R",
+    "S04_side_skin_R",
+    "S12_fan_wall"
+   ],
+   "A09_rack_ear_L": [
+    "S04_side_skin_L",
+    "S05_lid"
+   ],
+   "A09_rack_ear_R": [
+    "S04_side_skin_R",
+    "S05_lid"
+   ],
+   "A10_control_bracket": [
+    "A01_top_rail_R",
+    "S07_front_band"
+   ],
+   "A11_clip_A04_L": [
+    "A04_BP_bridge",
+    "A06_BP_end_post_L",
+    "A07_fan_post_L",
+    "S04_side_skin_L"
+   ],
+   "A11_clip_A03_L": [
+    "A03_rear_top_rail",
+    "S04_side_skin_L"
+   ],
+   "A11_clip_A04_R": [
+    "A04_BP_bridge",
+    "A06_BP_end_post_R",
+    "A07_fan_post_R",
+    "S04_side_skin_R"
+   ],
+   "A11_clip_A03_R": [
+    "A03_rear_top_rail",
+    "S04_side_skin_R"
+   ],
+   "A11_clip_post_foot_1": [
+    "A05_BP_post_1",
+    "S01_floor_pan"
+   ],
+   "A11_clip_post_foot_2": [
+    "A05_BP_post_2",
+    "S01_floor_pan"
+   ],
+   "A11_clip_post_foot_3": [
+    "A05_BP_post_3",
+    "S01_floor_pan"
+   ],
+   "A11_clip_post_foot_4": [
+    "A05_BP_post_4",
+    "S01_floor_pan"
+   ],
+   "P05_PSU_skid[0]": [
+    "S01_floor_pan"
+   ],
+   "P05_PSU_skid[1]": [
+    "S01_floor_pan"
+   ],
+   "P05_PSU_skid[2]": [
+    "S01_floor_pan"
+   ],
+   "P05_PSU_skid[3]": [
+    "S01_floor_pan"
+   ],
+   "P06_card_clamp_FH[0]": [
+    "S01_floor_pan",
+    "S06_rear_panel"
+   ],
+   "P06_card_clamp_FH[1]": [
+    "S01_floor_pan",
+    "S06_rear_panel"
+   ],
+   "P06b_card_clamp_LP": [
+    "S06_rear_panel"
+   ],
+   "MB_standoffs_M3x8[0]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[1]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[2]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[3]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[4]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[5]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[6]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[7]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[8]": [
+    "S01_floor_pan"
+   ],
+   "MB_standoffs_M3x8[9]": [
+    "S01_floor_pan"
+   ]
+  }
  },
  "fastening": {
   "joints_rivet_or_screw": 39,
@@ -1968,7 +2377,7 @@
     "tool": "assemble",
     "operation": "screws (screw version)",
     "count": 155,
-    "how": "16 distinct hardware items"
+    "how": "15 distinct hardware items"
    }
   ],
   "tapped_by_joint": {
@@ -2017,7 +2426,6 @@
    "M3 x 4 button-head screw",
    "M3 x 4 wafer / ultra-low-head screw",
    "M3 x 5 button-head screw",
-   "M3 x 6 button-head screw",
    "M3 x 6 pan screw",
    "M3 x 6 wafer / ultra-low-head screw",
    "M3 x 8 button screw + M3 nyloc",

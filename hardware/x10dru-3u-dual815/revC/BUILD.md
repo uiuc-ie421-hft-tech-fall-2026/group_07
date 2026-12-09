@@ -82,9 +82,9 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
 | Joint type | Hardware | Notes |
 |---|---|---|
 | **Tab-and-slot (T01–T03): dividers, fan wall, PSU divider** | none | Divider bottom tabs pass through the floor and fold flat under it; divider top tabs pass through the roof and fold flat (pliers). Fan-wall and PSU-divider bottom tabs sit flush in floor slots; the PSU divider's top tongues fold over the PSU cage. The waterjet sets the lane width, so no spacer is needed |
-| Floor flanges, rear panel, PSU cage to the skins (J01, J09, J10) | **M3 × 6 button + 7 mm washer + plain M3 nut + blue threadlocker**; **M3 × 5 for the floor (J01)**, because a 6 mm tip reaches the outer dividers | Head outside, nut and washer inside over the flange slot |
-| Band to roof (J07) | M3 × 6 wafer under the roof + washer + nut, one beside each divider | The bay hangs from these. Top flange ends: M3 × 6 into the tapped rail |
-| Sheet to angle (skins to rails and posts, lid) | **M3 × 6 into a tapped hole** (2.5 mm drill, M3 tap) | |
+| Floor flanges, rear panel, PSU cage to the skins (J01, J09, J10) | **M3 × 5 button + 7 mm washer + plain M3 nut + blue threadlocker** (Rev C.3: the only button length on sheet joints; a 6 mm tip would reach the outer dividers) | Head outside, nut and washer inside over the flange slot |
+| Band to roof (J07) | M3 × 6 wafer under the roof + washer + nut, one beside each divider | The bay hangs from these. Top flange ends: M3 × 4 button into the tapped rail |
+| Sheet to angle (skins to rails and posts) | **M3 × 5 button into a tapped hole** (2.5 mm drill, M3 tap); it still engages the full 3.2 mm leg | The lid uses wafer heads, below |
 | Standoffs (J17) | **M3 × 8 F-F**, M3 × 4 wafer (≤ 1.0 mm head) from below | Holes cut from `params.MB_HOLES` (M02); until then a paper template |
 | PSU skids (P05, Rev C.2) | **None.** Four printed PETG skids, each with two pegs that drop into the floor holes; the PSU on top holds them down | Replaces the 16 stacked sheet strips, 8 screws and 8 low nuts of J18 |
 | PCIe card clamps (J19, Rev C.3) | **M3 × 8 button from outside**, M3 nyloc pressed into the printed bar's hex pocket | No wrench is needed behind the cards; replaces the folded S16 strips |
@@ -93,13 +93,15 @@ Order: lanced tabs → short folds → long folds. Corner reliefs (round) and be
 | Fan wall to posts (J14) | M4 × 10 + nyloc | |
 | Lid (J11, J12) | **M3 × 6 wafer (head ≤ 1.0 mm)** into tapped rails, A04, A03 and its own stiffeners; speed nuts on the fan-wall top flange | Removable. Wafer heads keep the chassis inside 3U |
 | Rack ears (J15, J15b) | 2 × M4 × 8 flat head into the tapped front rail (Rev C.2: was M5, one tap size less); 3 × M4 × **8** flat head through the skin + washer + DIN 439 low nut inside (a 10 mm screw reaches the tray path) | Countersink the ear leg (90°) so every head is flush: anything proud of the leg goes past the 450 mm rack opening. The M4 nuts are only reachable before the bay goes in |
-| Rear panel top (J20) | 3 × M3 × 6 button into the tapped A03 web | After A03 |
+| Rear panel top (J20) | 3 × M3 × 5 button into the tapped A03 web | After A03 |
 
 Rules for 0.8 mm sheet: washer under every nut that sits on a slot; tighten snug (about 0.5 N·m for M3). The **rivet alternative** (same holes, 1/8 in dome blind rivets + backup washers) only covers J01/J07/J09/J10; set `FASTENING = "rivet"` for that shopping list.
 
 ## 5. Assembly sequence
 
-This is the exact sequence `assembly_check.py` simulates, from the bare floor up (every part moved in along its real direction, see `reports/checks.json`):
+This is the exact sequence `assembly_check.py` simulates, from the bare floor up (every part moved in along its real direction, see `reports/checks.json`). **Rev C.3 order:** all work under the floor happens while the chassis is light. The standoffs go on the bare floor first, and the fan wall goes in before the dividers, so every under-floor tab is folded in **one** tip of the chassis (step 4). The loaded chassis is never turned over.
+
+0. **Standoffs on the bare floor:** lay the floor flat, upside down. Drill the standoff holes from the paper template if M02 is still open (much easier in a flat sheet than in the box), then screw the 15 M3 × 8 standoffs on from below (J17, M3 × 4 wafer).
 
 1. **Floor and skins:**
    - fold the floor's two side flanges and the skins' 4 mm lips;
@@ -110,7 +112,7 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
 2. **Backplane frame:**
    - bolt the four A05 posts to the A04 bridge (2 × M4 each);
    - fit the A04 end clips (A11) to the skins;
-   - fit the post foot clips to the floor (M3 wafer from below, nut on the clip).
+   - fit the post foot clips to the floor (M3 wafer from below, nut on the clip; lift the front onto blocks, the box is still light).
 3. **Backplanes, row by row, from the front (the bay is still empty):**
    1. fit the insulating pads (notched at each clip);
    2. stand board 0 on the floor on Kapton tape, shimmed with G10 to its design height (PT01 shim reading); the build prints S15b seats instead only if `BP0_ON_FLOOR` turns false after M19. Put Kapton on every S15 clip face that touches a board;
@@ -119,14 +121,14 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
    5. lower board 1 onto their tongues; repeat for board 2, then the top clips;
    6. set each board's height with a drive mated (the clip slots give ±1.3 mm) before tightening; this means mating a drive by hand from the front before the dividers go in;
    7. screw the 815TQ corner hole to the left end post with an insulating shoulder washer.
-4. **Dividers:** lower all five so their bottom tabs pass through the floor slots. Rows 1–2 ledge tabs must already be bent. Stand the chassis on its rear end (or lift the front onto blocks) and fold every bottom tab flat under the floor with pliers, alternating the fold direction along each divider (fold length 4 mm).
-5. **Roof:** lower it over the dividers' top tabs (they pass through its slots), then fold every top tab flat with pliers (fold length 4 mm). Screw its two 12 mm side flanges to the skins (J21: 3 a side, M3 × 5 button outside, nut inside). The bay now hangs from the skins as well as from the band.
-6. **Front band** onto the roof (J07 bottom: 5 screws, one beside each divider), then the **front top rails A01** (lowered over the band's top flange; J03, tapped; the two band-top screws are **M3 × 4**, a 6 mm one reaches the lid), the upper **rack ear** screws (J15, M5 flat head), and the **control bracket** behind the band (drill the control holes through both together).
-7. **Fan wall:**
+4. **Fan wall, then dividers (one tip for both):**
    - **lay the backplane power and SATA cables first** (§6): the wall's cable passes are slots open at the floor, so the wall drops over the cables. Fit edge grommet on every pass;
-   - lower it so its bottom tabs drop into the floor slots, then fold the tabs flat under the floor (they carry the floor at the fan wall);
-   - bolt it to the fan posts (J14, M4);
-   - lower the fans in behind it and screw them on from the front, airflow arrows rearward.
+   - lower the fan wall so its bottom tabs drop into the floor slots, bolt it to the fan posts (J14, M4), and lower the fans in behind it, screwed on from the front, airflow arrows rearward;
+   - lower all five dividers so their bottom tabs pass through the floor slots. Rows 1–2 ledge tabs must already be bent;
+   - stand the chassis on its rear end (or lift the front onto blocks) **once**, and fold every bottom tab flat under the floor with pliers: the dividers' (alternating the fold direction along each divider) and the fan wall's (they carry the floor at the fan wall). Fold length 4 mm.
+5. **Roof:** lower it over the dividers' top tabs (they pass through its slots), then fold every top tab flat with pliers (fold length 4 mm). Screw its two 12 mm side flanges to the skins (J21: 3 a side, M3 × 5 button outside, nut inside). The bay now hangs from the skins as well as from the band.
+6. **Front band** onto the roof (J07 bottom: 5 screws, one beside each divider), then the **front top rails A01** (lowered over the band's top flange; J03, tapped; the two band-top screws are **M3 × 4**, a 6 mm one reaches the lid), the upper **rack ear** screws (J15, M4 flat head), and the **control bracket** behind the band (drill the control holes through both together).
+7. *(Fan wall: moved into step 4 in Rev C.3.)*
 8. **PSU bay:**
    1. drop the four printed skids (P05) in, pegs into their floor holes (no screws);
    2. lower the PSU divider S13 and the right-bay guide S18 into their floor slots;
@@ -134,7 +136,7 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
    4. screw S14's side flange to the skin (J10).
 9. **Rear panel** S06 to the skin flanges (J09). Put an internal-tooth washer under one screw head: that is the chassis bond.
 10. **Motherboard:**
-    1. screw the M3 × 8 standoffs down from below (J17);
+    1. (the standoffs are already on the floor, step 0);
     2. lower the board 6 mm forward of its seat, slide it back into the I/O cut-outs, and screw it down. It passes the skin lips with only 1.2–1.6 mm a side: spring the skins apart with a temporary spreader (a 445 mm stick) while lowering it;
     3. fit the risers, cards and DIMMs;
     4. drop the printed card clamps (P06) in behind the board edge, over the card brackets, and screw them from outside (J19).

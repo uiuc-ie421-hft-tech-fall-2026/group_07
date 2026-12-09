@@ -106,6 +106,9 @@ def plan_insertion(parts, uniq):
 
     pick = lambda *pre: [n for n in by if n.startswith(pre) and by[n].collide]
     install(["S01_floor_pan", "S04_side_skin_L", "S04_side_skin_R"])
+    # Rev C.3: the standoffs go on the BARE floor (screws from below, holes drilled flat if M02 is still
+    # open), so the loaded chassis is never turned over for them
+    do("0 motherboard standoffs screwed to the bare floor from below", ["MB_standoffs_M3x8"], (0, 0, -1), 20, 0.5)
     do("1 skin posts A06/A07 lowered", pick("A06_", "A07_"), (0, 0, -1), 60, 1.0)
     do("1b left rack ear on the skin (lower M4 bolts: nuts inside, reachable only now)", ["A09_rack_ear_L"], (1, 0, 0), 30, 1.0)
     do("1c right rack ear on the skin", ["A09_rack_ear_R"], (-1, 0, 0), 30, 1.0)
@@ -125,18 +128,19 @@ def plan_insertion(parts, uniq):
             run(f"4.{r}b backplane row {r} lowered", [("BPN-SAS-815TQ_envelope", bps[r])], (0, 0, -1), 140, 1.0)
             install_solids([("BPN-SAS-815TQ_envelope", bps[r])])
     done.update(["S15_BP_clip", "BPN-SAS-815TQ_envelope"])
+    # Rev C.3: fan wall before the dividers, so its bottom tabs and the dividers' are folded under the
+    # floor in ONE tip of the chassis (step 5)
+    do("4c fan wall lowered over the backplane cables, tabs into floor slots", ["S12_fan_wall"], (0, 0, -1), 60, 0.7)
+    do("4d fans lowered behind the fan wall", ["NF-A12x25_PWM"], (0, 0, -1), 140, 2.0)
     do("5 dividers lowered, bottom tabs into floor slots", pick("S09_", "S10_", "S11_"), (0, 0, -1), 120, 1.0)
     do("6 roof lowered over the divider top tabs", ["S08_cage_roof"], (0, 0, -1), 60, 0.7)
     do("7 front band lowered onto the roof", ["S07_front_band"], (0, 0, -1), 40, 0.7)
     do("8 front top rails A01 lowered", pick("A01_"), (0, 0, -1), 40, 0.7)
     do("10 control bracket from behind the band", ["A10_control_bracket"], (0, -1, 0), 30, 0.7)
-    do("11 fan wall lowered, tabs into floor slots", ["S12_fan_wall"], (0, 0, -1), 60, 0.7)
-    do("12 fans lowered behind the fan wall", ["NF-A12x25_PWM"], (0, 0, -1), 140, 2.0)
     do("13 printed PSU skids, pegs into the floor holes", pick("P05"), (0, 0, -1), 30, 0.5)
     do("14 PSU divider + right guide lowered, tabs into floor slots", ["S13_PSU_divider", "S18_PSU_guide_R"], (0, 0, -1), 60, 0.7)
     do("15 PSU cage top lowered over the divider tongues", ["S14_PSU_cage_top"], (0, 0, -1), 60, 0.7)
     do("16 rear panel lowered", ["S06_rear_panel"], (0, 0, -1), 60, 1.0)
-    do("16b motherboard standoffs screwed to the floor", ["MB_standoffs_M3x8"], (0, 0, -1), 20, 0.5)
     do("17 motherboard lowered 6 mm forward of its seat", ["MB_X10DRU-XLL_envelope"], (0, 0, -1), 140, 1.0,
        extra_offset=(0, -6.0, 0))
     installed[:] = [o for o in installed if o[0] != "MB_X10DRU-XLL_envelope"]
