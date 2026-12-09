@@ -253,7 +253,15 @@ class KvmApiTest(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertFalse(state["connected"])
+        # The departed client's disks must not be offered once it has gone,
+        # neither on their own nor to the next client before it lists its own.
+        self.assertEqual(state["drives"], [])
         self.assertEqual(self.request("/api/mount", "POST", {"path": "/dev/mock"})[0], 503)
+        successor = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(successor.close)
+        self.assertEqual(successor.receive(), {"cmd": "list"})
+        _, state = self.json_request("/api/drives")
+        self.assertEqual((state["connected"], state["drives"]), (True, []))
 
     def test_hid_control_socket_does_not_claim_drive_client(self):
         ws = WebSocket(self.server.port, "/control")
