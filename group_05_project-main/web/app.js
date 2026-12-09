@@ -1361,6 +1361,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   // 6. KVM NETWORK DRIVE UI
   // ==========================================
 
+  // A client that has just connected has not listed its drives yet: ask
+  // again a few times rather than take its empty list as the answer.
+  const DRIVE_LIST_RETRY_MS = 1500;
+  const DRIVE_LIST_RETRIES = 5;
+  let driveListRetries = 0;
+  let driveListRetry = null;
+
   async function refreshDrives() {
     if (!driveStatus || !driveSelect) return;
     driveStatus.textContent = "Refreshing...";
@@ -1369,6 +1376,15 @@ document.addEventListener("DOMContentLoaded", async () => {
       const res = await fetch("/api/drives");
       if (!res.ok) throw new Error("drives fetch failed: " + res.status);
       const data = await res.json();
+      const pending = data.pending === true;
+      clearTimeout(driveListRetry);
+      driveListRetry = null;
+      if (!pending) {
+        driveListRetries = 0;
+      } else if (driveListRetries < DRIVE_LIST_RETRIES) {
+        driveListRetries += 1;
+        driveListRetry = setTimeout(refreshDrives, DRIVE_LIST_RETRY_MS);
+      }
 
       const available = data.available !== false;
       if (driveAvailability) {
@@ -1382,6 +1398,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       } else if (data.mounted) {
         driveStatus.textContent = "Mounted";
         driveStatus.classList.add("connected");
+      } else if (pending) {
+        driveStatus.textContent = "Waiting for drive list";
+        driveStatus.classList.add("connected");
       } else if (data.connected) {
         driveStatus.textContent = "Connected";
         driveStatus.classList.add("connected");
@@ -1391,13 +1410,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       driveSelect.innerHTML = "";
       const drives = data.drives || [];
-      if (mountBtn) mountBtn.disabled = !available || !data.connected || data.mounted || !drives.length;
+      if (mountBtn) mountBtn.disabled = !available || !data.connected || data.mounted || pending || !drives.length;
       if (unmountBtn) unmountBtn.disabled = !data.mounted;
 
       if (!drives.length) {
         const opt = document.createElement("option");
         opt.value = "";
-        opt.textContent = data.connected ? "(no drives reported)" : "(connect client first)";
+        opt.textContent = pending ? "(waiting for the client's drive list)" :
+          data.connected ? "(no drives reported)" : "(connect client first)";
         driveSelect.appendChild(opt);
         return;
       }
@@ -1458,6 +1478,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (refreshBtn) {
     refreshBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      driveListRetries = 0;
       refreshDrives();
     });
   }

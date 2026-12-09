@@ -509,6 +509,59 @@ test("network drives render status, mount selected path, and unmount", async () 
   assert.equal(h.byId("drive-status").textContent, "Connected");
 });
 
+function driveListHarness(state) {
+  return createHarness((url) => url === "/api/drives" ? response(state.pending
+    ? { available: true, connected: true, mounted: false, pending: true, drives: [] }
+    : { available: true, connected: true, mounted: false, pending: false,
+      drives: [{ path: "/dev/sdc", label: "Install stick" }] }) : undefined);
+}
+
+// Drive list retries wait 1500 ms, so the harness never runs them by itself.
+function driveListRetries(h) {
+  return [...h.timers.entries()].filter(([, timer]) => timer.delay === 1500);
+}
+
+async function fireDriveListRetry(h) {
+  const retries = driveListRetries(h);
+  assert.equal(retries.length, 1);
+  h.timers.delete(retries[0][0]);
+  retries[0][1].callback();
+  await h.settle();
+}
+
+test("network drives wait for a new client's own list before offering a mount", async () => {
+  const state = { pending: true };
+  const h = driveListHarness(state);
+  await h.settle();
+  assert.equal(h.byId("drive-status").textContent, "Waiting for drive list");
+  assert.equal(h.byId("drive-select").options[0].textContent, "(waiting for the client's drive list)");
+  assert.equal(h.byId("mount-drive").disabled, true);
+  // Refreshing by hand replaces the scheduled retry instead of adding one.
+  await h.byId("refresh-drives").fire("click");
+  await h.settle();
+  assert.equal(driveListRetries(h).length, 1);
+  state.pending = false;
+  await fireDriveListRetry(h);
+  assert.equal(h.byId("drive-status").textContent, "Connected");
+  assert.equal(h.byId("drive-select").options[0].textContent, "Install stick — /dev/sdc");
+  assert.equal(h.byId("mount-drive").disabled, false);
+  assert.equal(driveListRetries(h).length, 0);
+});
+
+test("network drives stop asking after five retries until refreshed by hand", async () => {
+  const state = { pending: true };
+  const h = driveListHarness(state);
+  await h.settle();
+  for (let i = 0; i < 5; i += 1) await fireDriveListRetry(h);
+  assert.equal(requestCalls(h, "/api/drives").length, 6);
+  assert.equal(driveListRetries(h).length, 0);
+  assert.equal(h.byId("mount-drive").disabled, true);
+  await h.byId("refresh-drives").fire("click");
+  await h.settle();
+  await fireDriveListRetry(h);
+  assert.equal(requestCalls(h, "/api/drives").length, 8);
+});
+
 test("network drive mount is unavailable without the NBD device", async () => {
   const h = createHarness((url) => url === "/api/drives" ?
     response({ available: false, connected: true, mounted: false,
