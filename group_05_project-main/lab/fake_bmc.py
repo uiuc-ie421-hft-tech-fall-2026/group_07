@@ -184,6 +184,8 @@ def make_handler(bmc, user, password):
         def _reply(self, status, body=None, content_type="application/json"):
             payload = b"" if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(status)
+            if self.close_connection:
+                self.send_header("Connection", "close")
             if status == 401:
                 self.send_header("WWW-Authenticate", 'Basic realm="fake-bmc"')
             self.send_header("Content-Type", content_type)
@@ -198,9 +200,14 @@ def make_handler(bmc, user, password):
             return self.headers.get("Authorization") == expected
 
         def _body(self):
+            length = self.headers.get("Content-Length") or "0"
+            digits = length.lstrip("0") or "0"  # sized before int(), which refuses 4300+ digits
+            if not (length.isascii() and length.isdigit()) or len(digits) > 5 or int(digits) > 65536:
+                # Not read, so it must not be taken for the next request: close after replying.
+                self.close_connection = True
+                return None
             try:
-                length = min(int(self.headers.get("Content-Length") or 0), 65536)
-                value = json.loads(self.rfile.read(length) or b"{}")
+                value = json.loads(self.rfile.read(int(length)) or b"{}")
             except ValueError:
                 return None
             return value if isinstance(value, dict) else None
