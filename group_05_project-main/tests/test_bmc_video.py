@@ -471,11 +471,13 @@ class ViewersTest(BridgeCase):
         self.assertEqual(second.screen(), b">2 beside 1")
         self.assertEqual(self.aio.expired, [])
 
-    async def test_a_new_tab_leaves_the_open_one_running(self):
+    async def test_a_viewer_that_does_not_take_over_leaves_the_open_one_running(self):
         # Through main()'s handler, not bridge() alone: before f8d72a1 the
-        # handler cancelled the open viewer whenever a new tab connected.
-        # A new tab that does not ask to take over may get an X9 session of
-        # its own or be turned away; either way the open tab keeps its own.
+        # handler cancelled the open viewer on every new connection. A viewer
+        # that connects without ?takeover=1, such as a retry or a tab shown
+        # again, gets an X9 session of its own (viewers side by side) or is
+        # turned away with 4010 (one viewer at a time). Either way the open
+        # viewer keeps its own.
         served = []
 
         @contextlib.asynccontextmanager
@@ -493,13 +495,25 @@ class ViewersTest(BridgeCase):
         one = self.launch(handler(first))
         self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
         two = self.launch(handler(second))
-        self.assertTrue(await until(lambda: bmc.ready(1) or two.done()), "the new tab was left waiting")
-        if two.done():
-            self.assertIsNone(two.exception(), "turning the new tab away failed")
-        self.assertFalse(one.done(), "the new tab ended the open one")
-        self.assertIsNone(first.closed, "the new tab closed the open one")
-        self.assertEqual(self.logins[0], TARGET)  # main()'s target
+        self.assertTrue(await until(lambda: bmc.ready(1) or two.done()), "the new viewer was left waiting")
+        refused = two.done()
+        if refused:
+            # Turned away: told so, and never reached the X9.
+            self.assertIsNone(two.exception(), "turning the new viewer away failed")
+            self.assertIsNotNone(second.closed, "the new viewer was not told it was turned away")
+            self.assertEqual(second.closed[0], 4010)
+            self.assertEqual(self.logins, [TARGET], "the turned-away viewer logged in")
+            self.assertEqual(len(bmc.sessions), 1, "the turned-away viewer dialed the X9")
+        else:
+            # Let in: a session of its own, left open. main()'s target, once per viewer.
+            self.assertIsNone(second.closed, "the new viewer was closed but kept on")
+            self.assertEqual(self.logins, [TARGET, TARGET])
+        self.assertFalse(one.done(), "the new viewer ended the open one")
+        self.assertIsNone(first.closed, "the new viewer closed the open one")
         await self.relay(first, bmc.sessions[0], b"1 after 2 came")
+        if not refused:
+            await self.relay(second, bmc.sessions[1], b"2 beside 1")
+            self.assertFalse(two.done(), "the new viewer's bridge ended")
         self.assertFalse(one.done())
         self.assertFalse(bmc.sessions[0].ended.is_set())
         self.assertEqual(self.aio.expired, [])
