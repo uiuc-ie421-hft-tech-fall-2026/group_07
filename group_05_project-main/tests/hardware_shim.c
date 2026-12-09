@@ -57,6 +57,22 @@ int __wrap_open64(const char *path, int flags, ...) {
     return shim_open(__real_open64, path, flags, mode);
 }
 
+int __real_access(const char *path, int mode);
+
+/* The server checks for the gadget's UDC attribute before switching media. The
+ * gadget is there unless KVM_TEST_NO_USB_GADGET is set, since system() reports
+ * every gadget command as done; nothing else under /sys exists. */
+int __wrap_access(const char *path, int mode) {
+    if (!strncmp(path, "/sys/", 5)) {
+        const char *no_gadget = getenv("KVM_TEST_NO_USB_GADGET");
+        if (!strcmp(path, "/sys/kernel/config/usb_gadget/pikvm/UDC") && !(no_gadget && *no_gadget))
+            return 0;
+        errno = ENOENT;
+        return -1;
+    }
+    return __real_access(path, mode);
+}
+
 int __wrap_system(const char *command) {
     if (!command) return 1;
     const char *log = getenv("KVM_TEST_COMMAND_LOG");

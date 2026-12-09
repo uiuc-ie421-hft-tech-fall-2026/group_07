@@ -49,6 +49,8 @@ static const char *s_upload_dir = "uploads";
 static const char *s_config_file = "config/gpio_pinout.conf"; 
 
 static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file";
+// Present once kvm-usb has set the gadget up; it binds the gadget to the board's UDC.
+static const char *s_usb_udc_file = "/sys/kernel/config/usb_gadget/pikvm/UDC";
 
 static volatile std::sig_atomic_t s_running = 1;
 static void stop_server(int) { s_running = 0; }
@@ -253,7 +255,15 @@ std::string get_server_ip() {
 }
 
 // --- Helper: Hot-swap the USB Image ---
-bool set_usb_image(const std::string& filename) {
+// What an image switch left in place, so the API can say more than "error".
+enum class UsbSwitch {
+    Ok,                 // the requested media is attached and the gadget is back
+    Refused,            // unsafe path or missing file; nothing was touched
+    GadgetUnavailable,  // this board has no USB gadget; nothing was touched
+    Failed,             // a gadget command failed
+};
+
+static UsbSwitch usb_switch_image(const std::string& filename) {
     std::string full_path = "";
     
     if (!filename.empty()) {
@@ -263,12 +273,19 @@ bool set_usb_image(const std::string& filename) {
         // The path is placed inside a single-quoted shell word below.
         if (full_path.find('\'') != std::string::npos || full_path.find('\n') != std::string::npos) {
             std::cerr << "Error: Refusing unsafe image path" << std::endl;
-            return false;
+            return UsbSwitch::Refused;
         }
         if (full_path.find("/dev/") != 0 && access(full_path.c_str(), F_OK) == -1) {
             std::cerr << "Error: File does not exist: " << full_path << std::endl;
-            return false;
+            return UsbSwitch::Refused;
         }
+    }
+
+    // kvm-usb.service skips boards without a USB device controller, so there
+    // may be no gadget to switch. Check before closing or unbinding anything.
+    if (access(s_usb_udc_file, F_OK) != 0) {
+        std::cerr << "Error: No USB gadget (" << s_usb_udc_file << " is missing)" << std::endl;
+        return UsbSwitch::GadgetUnavailable;
     }
 
     std::lock_guard<std::mutex> usb_lock(s_usb_mutex);
@@ -295,14 +312,14 @@ bool set_usb_image(const std::string& filename) {
     ret = system(cmd.c_str());
     if (ret != 0) {
         std::cerr << "Error: Failed to update LUN file.\n";
-        return false;
+        return UsbSwitch::Failed;
     }
 
     // 4. Rebind UDC
     ret = system("ls /sys/class/udc | head -n 1 > /sys/kernel/config/usb_gadget/pikvm/UDC");
     if (ret != 0) {
         std::cerr << "Error: Failed to rebind UDC.\n";
-        return false;
+        return UsbSwitch::Failed;
     }
 
     usleep(1000000); // Wait for stabilization
@@ -320,7 +337,11 @@ bool set_usb_image(const std::string& filename) {
     if (full_path.empty()) std::cout << "Success: Drive Ejected.\n";
     else std::cout << "Success: Drive Mounted: " << full_path << "\n";
 
-    return true;
+    return UsbSwitch::Ok;
+}
+
+bool set_usb_image(const std::string& filename) {
+    return usb_switch_image(filename) == UsbSwitch::Ok;
 }
 
 // --- Helper: List files ---
@@ -694,12 +715,18 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             run_hardware_action(c, filename.empty() ? "image eject" : "image mount",
                                 [filename, action, user] {
                 const std::string target = filename.empty() ? "(eject)" : filename;
-                if (!set_usb_image(filename)) {
-                    audit_log(user, action, target, "usb", "error");
-                    return ActionReply{500, "{\"status\":\"error\"}\n"};
+                const UsbSwitch result = usb_switch_image(filename);
+                if (result == UsbSwitch::Ok) {
+                    audit_log(user, action, target, "usb", "ok");
+                    return action_ok("{\"status\":\"ok\",\"mounted\":" + json_string(filename) + "}");
                 }
-                audit_log(user, action, target, "usb", "ok");
-                return action_ok("{\"status\":\"ok\",\"mounted\":" + json_string(filename) + "}");
+                if (result == UsbSwitch::GadgetUnavailable) {
+                    audit_log(user, action, target, "usb", "unavailable");
+                    return ActionReply{503, "{\"status\":\"error\",\"error\":\"usb_gadget_unavailable\","
+                                            "\"message\":\"No USB gadget is set up on this board; check kvm-usb.service\"}\n"};
+                }
+                audit_log(user, action, target, "usb", "error");
+                return ActionReply{500, "{\"status\":\"error\"}\n"};
             });
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {

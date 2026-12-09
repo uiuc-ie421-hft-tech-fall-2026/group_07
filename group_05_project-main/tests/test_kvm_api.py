@@ -401,10 +401,26 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         self.create_hid_nodes()
         self.server = ServerFixture(extra_env={"KVM_TEST_HID_DIR": str(self.hid)}).start()
         self.addCleanup(self.server.stop)
+        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
 
     def create_hid_nodes(self):
         for name in ("hidg0", "hidg1"):
             (self.hid / name).write_bytes(b"")
+
+    def mount(self, filename="disk.img"):
+        status, _, body = self.server.request("/api/mount_file", "POST", {"filename": filename})
+        return status, json.loads(body)
+
+    def usb_commands(self):
+        if not self.server.command_log.exists():
+            return []
+        return [line for line in self.server.command_log.read_text().splitlines()
+                if not line.startswith("pinctrl ")]
+
+    def audit_results(self):
+        path = self.server.root / "audit.jsonl"
+        records = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [(record["action"], record["result"]) for record in records]
 
     def input_ready(self):
         _, _, body = self.server.request("/api/agent/observation")
@@ -428,6 +444,21 @@ class GadgetMediaSwitchTest(unittest.TestCase):
     def test_keyboard_reaches_the_stand_in_device(self):
         self.assertTrue(self.input_ready())
         self.assertTrue(self.key_reaches_keyboard())
+
+    def test_board_without_a_usb_gadget_refuses_the_switch_and_keeps_input(self):
+        self.server.env["KVM_TEST_NO_USB_GADGET"] = "1"
+        self.server.restart()
+        for filename in ("disk.img", ""):
+            with self.subTest(filename=filename):
+                status, body = self.mount(filename)
+                self.assertEqual((status, body["status"], body.get("error")),
+                                 (503, "error", "usb_gadget_unavailable"))
+        # Nothing was unbound, and the keyboard and mouse were never closed.
+        self.assertEqual(self.usb_commands(), [])
+        self.assertTrue(self.input_ready())
+        self.assertTrue(self.key_reaches_keyboard())
+        self.assertEqual(self.audit_results(),
+                         [("mount_file", "unavailable"), ("unmount_file", "unavailable")])
 
 
 class InputEmulatorLinkTest(unittest.TestCase):
