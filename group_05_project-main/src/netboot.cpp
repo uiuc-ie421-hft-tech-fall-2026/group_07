@@ -63,6 +63,9 @@ static std::string g_control_status = "idle";
 static std::string g_control_error;
 static std::vector<BootImage> g_images;
 static bool g_initialized = false;
+// Set when startup could not load an existing catalog file. Until it is repaired and kvm-web
+// restarts, neither that file nor the boot menu is rewritten, and catalog changes are refused.
+static std::string g_catalog_error;
 
 struct UploadSession {
     int fd = -1;
@@ -324,7 +327,13 @@ static bool write_atomic_file(const std::string &path, const std::string &conten
 }
 
 static bool persist_catalog() {
+    if (!g_catalog_error.empty()) return false;
     return write_atomic_file(g_catalog_path, catalog_json() + "\n", 0640);
+}
+
+static void add_catalog_status(cJSON *body) {
+    add_string(body, "catalogStatus", g_catalog_error.empty() ? "ok" : "degraded");
+    if (!g_catalog_error.empty()) add_string(body, "catalogError", g_catalog_error);
 }
 
 static std::string ipxe_escape_label(const std::string &raw) {
@@ -390,6 +399,8 @@ static std::string build_menu() {
 }
 
 static bool write_menu() {
+    // Without a loaded catalog the menu would list no images, so keep the one already there.
+    if (!g_catalog_error.empty()) return false;
     fs::path parent = fs::path(g_menu_path).parent_path();
     std::error_code ec;
     fs::create_directories(parent, ec);
@@ -562,45 +573,85 @@ static bool read_local_regular_file(const std::string &filename, uint64_t *size)
     return ok;
 }
 
-static void read_catalog() {
-    std::ifstream in(g_catalog_path, std::ios::binary);
-    if (!in) return;
-    std::ostringstream buf;
-    buf << in.rdbuf();
-    std::string data = buf.str();
-    cJSON *root = cJSON_ParseWithLength(data.data(), data.size());
-    if (!root || !cJSON_IsObject(root)) { cJSON_Delete(root); return; }
-    g_selected_id = json_string(root, "currentId");
-    const cJSON *items = cJSON_GetObjectItemCaseSensitive(root, "images");
-    if (cJSON_IsArray(items)) {
-        const cJSON *item = nullptr;
-        cJSON_ArrayForEach(item, items) {
-            BootImage image;
-            image.id = json_string(item, "id");
-            image.name = json_string(item, "name");
-            image.filename = json_string(item, "filename");
-            image.source = json_string(item, "source");
-            image.source_url = json_string(item, "sourceUrl");
-            image.iscsi_target = json_string(item, "iscsiTarget");
-            const cJSON *size = cJSON_GetObjectItemCaseSensitive(item, "size");
-            const cJSON *created = cJSON_GetObjectItemCaseSensitive(item, "createdAt");
-            if (cJSON_IsNumber(size) && size->valuedouble >= 0) image.size = static_cast<uint64_t>(size->valuedouble);
-            if (cJSON_IsNumber(created)) image.created_at = static_cast<int64_t>(created->valuedouble);
-            if (!safe_id(image.id) || image.name.empty() || !valid_display_name(image.name)) continue;
-            if (image.source != "upload" && image.source != "url" && image.source != "local" && image.source != "iscsi" && image.source != "ipxe") continue;
-            if (image.source == "iscsi") {
-                if (!valid_iscsi_target(image.iscsi_target)) continue;
-            } else if (image.source == "ipxe") {
-                if (!valid_ipxe_script_url(image.source_url)) continue;
-            } else if (!safe_basename(image.filename)) {
-                continue;
-            }
-            if (std::none_of(g_images.begin(), g_images.end(), [&](const BootImage &seen) { return seen.id == image.id; })) g_images.push_back(image);
-        }
+static bool valid_catalog_record(const BootImage &image) {
+    if (!safe_id(image.id) || image.name.empty() || !valid_display_name(image.name)) return false;
+    if (image.source == "iscsi") return valid_iscsi_target(image.iscsi_target);
+    if (image.source == "ipxe") return valid_ipxe_script_url(image.source_url);
+    if (image.source != "upload" && image.source != "url" && image.source != "local") return false;
+    return safe_basename(image.filename);
+}
+
+enum class CatalogLoad { missing, loaded, damaged };
+
+// Parse into temporary state and publish it only when every record is usable. A missing
+// file is a first start. Any other failure leaves the file and the in-memory catalog alone.
+// A selection whose image is unknown or unavailable is dropped, and *selection_dropped says so.
+static CatalogLoad read_catalog(std::string *error, bool *selection_dropped) {
+    int fd = open(g_catalog_path.c_str(), O_RDONLY | O_CLOEXEC);
+    int read_errno = fd < 0 ? errno : 0;
+    if (read_errno == ENOENT) return CatalogLoad::missing;
+    std::string data;
+    char chunk[8192];
+    while (fd >= 0) {
+        ssize_t n = read(fd, chunk, sizeof(chunk));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) read_errno = errno;
+        if (n <= 0) break;
+        data.append(chunk, static_cast<size_t>(n));
     }
-    auto selected = std::find_if(g_images.begin(), g_images.end(), [&](const BootImage &i) { return i.id == g_selected_id; });
-    if (!safe_id(g_selected_id) || selected == g_images.end() || !image_available(*selected)) g_selected_id.clear();
+    if (fd >= 0) close(fd);
+    if (read_errno != 0) {
+        *error = std::string("the file could not be read: ") + std::strerror(read_errno);
+        return CatalogLoad::damaged;
+    }
+    if (data.empty()) {
+        *error = "the file is empty";
+        return CatalogLoad::damaged;
+    }
+    cJSON *root = cJSON_ParseWithLength(data.data(), data.size());
+    if (!root) {
+        *error = "the file is not valid JSON, so it may be truncated";
+        return CatalogLoad::damaged;
+    }
+    const cJSON *items = cJSON_IsObject(root) ? cJSON_GetObjectItemCaseSensitive(root, "images") : nullptr;
+    const cJSON *current = cJSON_IsObject(root) ? cJSON_GetObjectItemCaseSensitive(root, "currentId") : nullptr;
+    if (!cJSON_IsArray(items) || (current && !cJSON_IsString(current))) {
+        cJSON_Delete(root);
+        *error = "the file is valid JSON but not a boot catalog";
+        return CatalogLoad::damaged;
+    }
+    std::vector<BootImage> images;
+    size_t index = 0;
+    const cJSON *item = nullptr;
+    cJSON_ArrayForEach(item, items) {
+        ++index;
+        BootImage image;
+        image.id = json_string(item, "id");
+        image.name = json_string(item, "name");
+        image.filename = json_string(item, "filename");
+        image.source = json_string(item, "source");
+        image.source_url = json_string(item, "sourceUrl");
+        image.iscsi_target = json_string(item, "iscsiTarget");
+        const cJSON *size = cJSON_GetObjectItemCaseSensitive(item, "size");
+        const cJSON *created = cJSON_GetObjectItemCaseSensitive(item, "createdAt");
+        if (cJSON_IsNumber(size) && size->valuedouble >= 0) image.size = static_cast<uint64_t>(size->valuedouble);
+        if (cJSON_IsNumber(created)) image.created_at = static_cast<int64_t>(created->valuedouble);
+        bool valid = cJSON_IsObject(item) && valid_catalog_record(image);
+        if (!valid || std::any_of(images.begin(), images.end(), [&](const BootImage &seen) { return seen.id == image.id; })) {
+            cJSON_Delete(root);
+            *error = "image record " + std::to_string(index) + (valid ? " repeats an earlier id" : " is not a valid boot image");
+            return CatalogLoad::damaged;
+        }
+        images.push_back(image);
+    }
+    std::string selected_id = json_string(root, "currentId");
     cJSON_Delete(root);
+    auto selected = std::find_if(images.begin(), images.end(), [&](const BootImage &i) { return i.id == selected_id; });
+    bool selection_usable = safe_id(selected_id) && selected != images.end() && image_available(*selected);
+    *selection_dropped = !selected_id.empty() && !selection_usable;
+    g_images = std::move(images);
+    g_selected_id = selection_usable ? selected_id : "";
+    return CatalogLoad::loaded;
 }
 
 static const BootImage *find_image(const std::string &id) {
@@ -1048,6 +1099,7 @@ static bool route_list(struct mg_connection *c) {
         closedir(dir);
     }
     cJSON_AddNumberToObject(body, "maxImageBytes", static_cast<double>(g_max_image_bytes));
+    add_catalog_status(body);
     reply_json(c, 200, print_json(body));
     return true;
 }
@@ -1088,6 +1140,7 @@ static bool route_netboot(struct mg_connection *c) {
     add_string(body, "menuUrl", "http://" + g_http_host + "/boot/menu.ipxe");
     add_string(body, "imageRoot", g_image_root);
     cJSON_AddNumberToObject(body, "imageCount", static_cast<double>(g_images.size()));
+    add_catalog_status(body);
     cJSON *current = nullptr;
     const BootImage *image = find_image(g_selected_id);
     if (image) current = image_to_json(*image);
@@ -1237,11 +1290,30 @@ bool netboot_init() {
         return false;
     }
     g_catalog_path = g_image_root + "/.boot-catalog.json";
-    read_catalog();
-    if (!persist_catalog()) std::fprintf(stderr, "Netboot: warning: could not persist initial catalog\n");
-    if (!write_menu()) std::fprintf(stderr, "Netboot: warning: could not generate iPXE menu\n");
+    g_catalog_error.clear();
+    std::string catalog_error;
+    bool selection_dropped = false;
+    CatalogLoad load = read_catalog(&catalog_error, &selection_dropped);
+    // Startup writes the catalog only to create it, or to save that it dropped a selection whose
+    // image is gone. A catalog it loaded is otherwise left exactly as it was.
+    if ((load == CatalogLoad::missing || selection_dropped) && !persist_catalog())
+        std::fprintf(stderr, "Netboot: warning: could not persist initial catalog\n");
+    // A catalog that did not load keeps the menu it last produced, so PXE clients still get the
+    // previous menu and default while an operator repairs it. Only a missing or empty menu is
+    // replaced, by one that lists no images.
+    struct stat menu_st{};
+    bool menu_usable = stat(g_menu_path.c_str(), &menu_st) == 0 && S_ISREG(menu_st.st_mode) && menu_st.st_size > 0;
+    if ((load != CatalogLoad::damaged || !menu_usable) && !write_menu())
+        std::fprintf(stderr, "Netboot: warning: could not generate iPXE menu\n");
     g_initialized = true;
-    std::printf("Netboot catalog ready: %s (%zu images)\n", g_image_root.c_str(), g_images.size());
+    if (load == CatalogLoad::damaged) {
+        // From here on persist_catalog() and write_menu() refuse, and the API refuses catalog changes.
+        g_catalog_error = catalog_error;
+        std::fprintf(stderr, "Netboot: boot catalog %s was not loaded: %s. It is left unchanged, and catalog changes are refused until it is repaired and kvm-web restarts.\n",
+                     g_catalog_path.c_str(), catalog_error.c_str());
+    } else {
+        std::printf("Netboot catalog ready: %s (%zu images)\n", g_image_root.c_str(), g_images.size());
+    }
     return true;
 }
 
@@ -1250,6 +1322,14 @@ bool netboot_enabled() { return g_enabled; }
 bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     if (!g_initialized) netboot_init();
     std::string uri = uri_string(hm);
+    bool changes_catalog = (method_is(hm, "POST") && (uri == "/api/boot-images/import" || uri == "/api/boot/select" ||
+                                                      starts_with(uri, "/api/boot-images/upload/"))) ||
+                           (method_is(hm, "DELETE") && starts_with(uri, "/api/boot-images/"));
+    if (changes_catalog && !g_catalog_error.empty()) {
+        reply_error(c, 503, "The boot catalog could not be loaded (" + g_catalog_error +
+                    "). It was left unchanged. Repair or restore " + g_catalog_path + ", then restart kvm-web.");
+        return true;
+    }
     if (uri == "/api/boot-images") {
         if (method_is(hm, "GET")) return route_list(c);
         reply_error(c, 405, "Method not allowed");
