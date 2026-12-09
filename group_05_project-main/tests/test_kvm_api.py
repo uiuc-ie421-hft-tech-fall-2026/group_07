@@ -222,7 +222,8 @@ class KvmApiTest(unittest.TestCase):
 
     def test_network_drive_disconnected_responses(self):
         self.assertEqual(self.json_request("/api/drives"),
-                         (200, {"available": False, "connected": False, "mounted": False, "pending": False, "drives": []}))
+                         (200, {"available": False, "connected": False, "mounted": False, "pending": False,
+                                "client": 0, "drives": []}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
                          (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
@@ -241,7 +242,8 @@ class KvmApiTest(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertEqual((status, state),
-                         (200, {"available": False, "connected": True, "mounted": False, "pending": False, "drives": drives}))
+                         (200, {"available": False, "connected": True, "mounted": False, "pending": False,
+                                "client": 1, "drives": drives}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
                          (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.request("/api/unmount", "POST")[0], 200)
@@ -339,6 +341,36 @@ class KvmApiTest(unittest.TestCase):
         state = self.drives_until(lambda s: not s["pending"])
         self.assertEqual((state["connected"], state["pending"], state["drives"]), (True, False, []))
 
+    def test_mount_picked_from_previous_client_list_is_refused(self):
+        a_drives = [{"path": "/dev/sdb", "label": "Client A disk"}]
+        a = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(a.close)
+        self.assertEqual(a.receive(), {"cmd": "list"})
+        a.send({"type": "drives", "data": a_drives})
+        seen = self.drives_until(lambda s: s["drives"] == a_drives)
+
+        # B replaces A. A page that still shows A's list asks for A's disk,
+        # which may be another disk, or none, on B's PC.
+        b = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(b.close)
+        self.assertEqual(b.receive(), {"cmd": "list"})
+        _, current = self.json_request("/api/drives")
+        self.assertNotEqual(current["client"], seen["client"])
+        self.assertEqual(
+            self.json_request("/api/mount", "POST", {"path": "/dev/sdb", "client": seen["client"]}),
+            (409, {"error": "The disk client has changed; refresh the drive list"}))
+
+        # Naming B, or no client as older pages do, passes this check. Here
+        # such a mount then stops at the missing NBD device.
+        unavailable = (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"})
+        self.assertEqual(
+            self.json_request("/api/mount", "POST", {"path": "/dev/sdb", "client": current["client"]}),
+            unavailable)
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}), unavailable)
+        records = map(json.loads, Path(self.server.env["KVM_AUDIT_PATH"]).read_text().splitlines())
+        self.assertEqual([record["result"] for record in records if record["action"] == "mount"],
+                         ["stale", "unavailable", "unavailable"])
+
     def test_hid_control_socket_does_not_claim_drive_client(self):
         ws = WebSocket(self.server.port, "/control")
         self.addCleanup(ws.close)
@@ -347,7 +379,8 @@ class KvmApiTest(unittest.TestCase):
                         {"type": "unknown"}, {}):
             ws.send(message)
         self.assertEqual(self.json_request("/api/drives"),
-                         (200, {"available": False, "connected": False, "mounted": False, "pending": False, "drives": []}))
+                         (200, {"available": False, "connected": False, "mounted": False, "pending": False,
+                                "client": 0, "drives": []}))
         # Without an emulator link or gadget endpoints, input is reported as not ready.
         status, observation = self.json_request("/api/agent/observation")
         self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
