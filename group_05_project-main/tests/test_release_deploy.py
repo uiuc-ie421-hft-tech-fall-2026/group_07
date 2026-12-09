@@ -60,6 +60,7 @@ class ActivateReleaseTest(unittest.TestCase):
         for rel, text in {
             "Makefile": "all:\n",
             "services/kvm-hub/hub.py": hub,
+            "agent/triage.py": "rules-v1",
             "services/kvm-mcp/server.py": "mcp",
             "web/index.html": web,
             "src/kvm-web": binary,
@@ -110,6 +111,13 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
         self.assertEqual(self.restarted(), ["kvm-hub"])
         self.assertNotIn("daemon-reload", self.log.read_text())
+
+    def test_triage_rule_change_restarts_hub(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        changed = self.make_tree(self.tmp / "in-b")
+        (changed / "agent/triage.py").write_text("rules-v2")
+        self.run_script(str(changed), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-hub"])
 
     def test_web_change_restarts_web(self):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
