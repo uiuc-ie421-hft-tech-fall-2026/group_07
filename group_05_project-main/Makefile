@@ -148,6 +148,12 @@ test-hub-gateway:
 test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy
 
+# install.sh builds before it stops or replaces anything.
+.PHONY: test-install-scripts
+test: test-install-scripts
+test-install-scripts:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts
+
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy
 

@@ -28,6 +28,7 @@ or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
 | `make test-hub-gateway` | Hub gateway: one/two-port network roles and DHCP config, bearer tokens, MCP over HTTP with per-token access caps, the Hub page API behind the console sign-in, and the hosted agent (Claude via a fake SDK client and a fake OpenAI-compatible endpoint, approvals, health-check alerts), and the fleet view (every server's snapshot, worst first, and the agent-written summary with its auto-rewrite rules). |
 | `make test-frontend` | Real app.js with browser doubles: WHEP/HID, media, boot catalog and controls. Console views with DOM doubles: status pills, overview, triage parity with the agent, power/reset/CMOS confirmation, EDAC drafting, inventory, memory findings, BMC. Hub and Servers page helpers. |
 | `make test-scripts` | Bash syntax validation for installation and device scripts. |
+| `make test-install-scripts` | `install.sh` with a fake `sudo` and `make`: a failed build stops nothing and keeps the running binary. |
 
 The API fixture starts `build/kvm-web-test`, which links the production server
 objects with test-only hardware wrappers. The wrappers deny device opens and
