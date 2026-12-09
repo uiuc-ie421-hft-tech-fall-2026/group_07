@@ -39,6 +39,11 @@ docker compose -f lab/compose.yaml down
 | Servers page | Four servers: `rack-a1` healthy, `rack-a2` with a critical slot temperature and a PCI error, `rack-b1` powered off, `rack-b2` unreachable |
 | Front-panel pins | A fake `pinctrl`. The console's power on/off works against a pretend target and the power LED follows it; reset and CMOS clear are logged to `/lab/state/pinctrl.log` in the hub container |
 
+The fakes are the only servers the hub manages, but the container can reach your network. The BMC
+tools' `discover_bmcs` sends an IPMI ping (UDP 623) to every address of a network you name, your
+LAN included, and with `fingerprint` reads each answering BMC's web page; without a network it
+sweeps the hub's /24 on the lab's own Docker network. The hub agent can call it too.
+
 Your checkout is mounted read-only, so:
 
 - a change under `web/` shows up on the next browser refresh;

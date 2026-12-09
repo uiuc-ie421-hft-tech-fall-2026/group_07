@@ -1,8 +1,9 @@
 #!/bin/bash
 # Start the hub inside the lab container: build kvm-web from the mounted checkout, then run
 # kvm-web, kvm-hub and Caddy the way the systemd units do, with lab-only state under /lab.
-# Nothing here touches hardware: the front-panel pins are a fake `pinctrl`, netboot stays off,
-# and the BMCs are the fake_bmc.py containers named in compose.yaml.
+# No hardware is driven: the front-panel pins are a fake `pinctrl`, netboot stays off, and the
+# managed BMCs are the fake_bmc.py containers in compose.yaml. The network is real, though:
+# discover_bmcs can ping and fingerprint any network the container reaches (see README.md).
 set -euo pipefail
 
 SRC=/src
