@@ -50,7 +50,7 @@ Quiet, slow fans (Noctua and similar) can run below a Supermicro BMC's default l
 | `FAN_BACKEND` | Writes |
 |---|---|
 | `auto` (default) | The hub's shared BMC drivers in `services/kvm-mcp` detect the board once and use its own commands: Supermicro X9 `raw 0x30 0x91 0x5A 0x03 <zone> <0-255>`, Supermicro X10 to X12 `raw 0x30 0x70 0x66 0x01 <zone> <duty>`, Dell iDRAC 7/8 `raw 0x30 0x30` (one zone, 0). A `FAN_ZONES` zone the board does not have rides on its first zone, which takes the higher of the two duties, so a Dell still cools the disks that the default zone 1 watches. A failed detection is retried after 30 s, not on every poll. Fan mode is read and set with `0x30 0x45` on Supermicro; the iDRAC cannot report its mode, so the controller treats it as automatic. `FAN_DRIVER` (auto, supermicro-x9, supermicro, dell) skips detection. A BMC with no known fan commands (generic IPMI, Redfish only, iDRAC 9 firmware 3.30+) is refused, and the controller stays in advise mode. |
-| `supermicro-ipmi` | `ipmitool -I lanplus` over the BMC network: `raw 0x30 0x45 0x00/0x01` to read and set the fan mode, `raw 0x30 0x70 0x66 0x01 <zone> <duty>` to set a zone. Supermicro X10 to X12 only (including the X10DRU-i+); X9 boards take a different duty command, so use `auto` for them. |
+| `supermicro-ipmi` | `ipmitool -I lanplus` over the BMC network: `raw 0x30 0x45 0x00/0x01` to read and set the fan mode, `raw 0x30 0x70 0x66 0x01 <zone> <duty>` to set a zone. Supermicro X10 to X12 only (including the X10DRU-i+); X9 boards take a different duty command, which `auto` has. The controller still cannot drive an X9: it reads temperatures only from the sidecar's Redfish snapshot, and X9 boards have no Redfish. The hub's X9 test board (firmware 3.19) also refuses the X9 duty write. |
 | `dry-run` | Records what it would write; for trying the controller on a board whose commands are not confirmed. |
 
 Both IPMI backends pass the password to `ipmitool` in its environment (`-E`), never on the command line.
@@ -64,7 +64,7 @@ The probe reads temperatures and fans from `Chassis/Sensors` or, on older BMCs s
 | `GET /api/bmc/fans` | Controller state: `mode`, `profile`, `control_enabled`, `engaged`, `bmc_mode`, `fault`, `override`, `min_duty`, `zones[{zone,label,duty,written,pressure,hottest,reason}]`, `fan_power_pct`, `warnings[]`, `decisions[]`. |
 | `POST /api/bmc/fans` `{mode?, profile?}` | Change mode and/or profile. `mode:"auto"` needs an admin (403 otherwise) and `FAN_CONTROL=1` (the sidecar answers 403 `fan_control_disabled`). Audited as `fan_control` via `bmc`. |
 
-Both need the BMC to be verified (`KVM_BMC_VERIFIED=1`), like the rest of the BMC tab.
+`POST` needs the BMC to be verified (`KVM_BMC_VERIFIED=1`); otherwise the console answers 503 `bmc_unavailable`. `GET` goes to the sidecar either way, but the BMC tab shows fan control only on a verified BMC.
 
 ## Trying it on the server
 
