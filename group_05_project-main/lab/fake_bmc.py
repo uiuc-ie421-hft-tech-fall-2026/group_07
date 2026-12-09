@@ -91,7 +91,9 @@ class Bmc:
             power_control = [{"Name": "System Power", "PowerConsumedWatts": int(self._drift(610 if hot else 380, 12))}]
         gpu = SYSTEM + "/PCIeDevices/gpu0"
         nic = SYSTEM + "/PCIeDevices/nic0"
-        return {
+        entries = MANAGER + "/LogServices/SEL/Entries"
+        events = [{"@odata.id": f"{entries}/{event['Id']}", **event} for event in self.events]
+        tree = {
             "/redfish/v1": {
                 "@odata.id": "/redfish/v1/", "RedfishVersion": "1.11.0", "Vendor": "LabFake",
                 "Product": "Virtual lab BMC", "Name": f"Fake BMC {self.name}",
@@ -140,10 +142,12 @@ class Bmc:
                 "@odata.id": MANAGER, "FirmwareVersion": "0.1-lab", "Manufacturer": "LabFake", "Model": "FakeBMC",
                 "LogServices": {"@odata.id": MANAGER + "/LogServices"}},
             MANAGER + "/LogServices": {"Members": [{"@odata.id": MANAGER + "/LogServices/SEL"}]},
-            MANAGER + "/LogServices/SEL": {"Entries": {"@odata.id": MANAGER + "/LogServices/SEL/Entries"}},
-            MANAGER + "/LogServices/SEL/Entries": {
-                "Members@odata.count": len(self.events), "Members": list(self.events)},
+            MANAGER + "/LogServices/SEL": {"Entries": {"@odata.id": entries}},
+            entries: {"Members@odata.count": len(events), "Members": events},
         }
+        # Each entry is its own resource too, as Redfish has it.
+        tree.update({event["@odata.id"]: event for event in events})
+        return tree
 
     def log(self, message, sensor="System Event"):
         self.events.append({"Id": str(len(self.events) + 1),
