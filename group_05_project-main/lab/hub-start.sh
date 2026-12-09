@@ -81,7 +81,7 @@ def swap(old, new):
         sys.exit(f"lab: config/Caddyfile no longer contains {old!r}; update lab/hub-start.sh")
     text = text.replace(old, new, 1)
 swap("kvm.lab {", "http://:8080 {")
-swap("\ttls internal\n", "")
+swap("\ttls internal\n\n", "")
 # install.sh links web/hid_mappings.csv to config/; the mount is read-only, so serve it from there.
 swap("\t\t\thandle {\n\t\t\t\troot * /opt/pikvm/web\n",
      "\t\t\thandle /hid_mappings.csv {\n\t\t\t\troot * /src/config\n\t\t\t\tfile_server\n\t\t\t}\n\n"
