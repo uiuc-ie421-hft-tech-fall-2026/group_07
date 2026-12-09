@@ -12,6 +12,7 @@ It polls the same read-only status the console uses: `/api/capabilities`, `/api/
 | No fresh video while the target is not known to be off | warn |
 | Keyboard and mouse output unavailable | warn |
 | Netboot change failed | fault |
+| Boot catalog not loaded (kvm-web left a damaged catalog unchanged) | fault |
 | BMC unreachable / BMC readings stale | fault / warn |
 | A BMC sensor flagged warning or critical (up to five, then a count) | warn or fault |
 | An unresolved memory finding with confidence 0.7 or more | fault |

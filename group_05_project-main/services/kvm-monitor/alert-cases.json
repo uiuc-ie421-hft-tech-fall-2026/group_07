@@ -6,7 +6,7 @@
       "state": {
         "capabilities": {"bmc": true},
         "observation": {"power": {"state": "on"}, "video_health": {"ok": true}, "input": {"transport": "uart", "ready": true}, "memory_finding": null},
-        "netboot": {"enabled": true, "controlStatus": "idle"},
+        "netboot": {"enabled": true, "controlStatus": "idle", "catalogStatus": "ok"},
         "bmc": {"reachable": true, "stale": false},
         "bmcSensors": {"sensors": [{"id": "cpu1", "name": "CPU1 Temp", "value": 54, "unit": "C", "status": "ok"}]}
       },
@@ -52,6 +52,16 @@
       "name": "failed netboot change without an error text",
       "state": {"netboot": {"controlStatus": "failed"}},
       "expected": [["netboot_failed", "fault", "Netboot change failed", "See the Boot section."]]
+    },
+    {
+      "name": "boot catalog that kvm-web could not load and left unchanged",
+      "state": {"netboot": {"enabled": true, "controlStatus": "idle", "catalogStatus": "degraded", "catalogError": "the file is empty"}},
+      "expected": [["netboot_catalog", "fault", "Boot catalog not loaded", "the file is empty"]]
+    },
+    {
+      "name": "boot catalog not loaded, without a reason",
+      "state": {"netboot": {"enabled": false, "catalogStatus": "degraded"}},
+      "expected": [["netboot_catalog", "fault", "Boot catalog not loaded", "See the Boot section."]]
     },
     {
       "name": "BMC not answering",
