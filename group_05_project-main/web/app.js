@@ -1367,6 +1367,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   const DRIVE_LIST_RETRIES = 5;
   let driveListRetries = 0;
   let driveListRetry = null;
+  // The disk client whose list the picker shows. A mount names it, and the
+  // server refuses the mount if another client has taken over since.
+  let driveClient = null;
 
   async function refreshDrives() {
     if (!driveStatus || !driveSelect) return;
@@ -1377,6 +1380,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!res.ok) throw new Error("drives fetch failed: " + res.status);
       const data = await res.json();
       const pending = data.pending === true;
+      driveClient = typeof data.client === "number" ? data.client : null;
       clearTimeout(driveListRetry);
       driveListRetry = null;
       if (!pending) {
@@ -1445,8 +1449,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       const res = await fetch("/api/mount", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify(driveClient === null ? { path } : { path, client: driveClient }),
       });
+      if (res.status === 409) {
+        alert("The disk client has changed since this drive list was loaded. Check the new list, then mount again.");
+        driveListRetries = 0;
+        await refreshDrives();
+        return;
+      }
       if (!res.ok) throw new Error("mount failed");
       driveStatus.textContent = "Mount requested";
       setTimeout(refreshDrives, 2000);
