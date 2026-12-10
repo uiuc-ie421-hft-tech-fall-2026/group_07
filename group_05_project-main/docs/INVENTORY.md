@@ -10,4 +10,17 @@ After mounting verified work storage on the rescue target, run `rescue-work inve
 
 On the hub, mount the matching rescue export at its reviewed server path (normally `/srv/kvm-rescue`). Set `/etc/kvm/rescue-inventory.conf` to `RESCUE_INVENTORY_EXPORT=/srv/kvm-rescue`, then run `sudo systemctl enable --now kvm-rescue-inventory.timer`. The timer checks once a minute. `sudo systemctl start kvm-rescue-inventory.service` runs one import immediately; `journalctl -u kvm-rescue-inventory` shows its result. The timer is opt-in because the export and its permissions must be reviewed on each hub.
 
-The importer reads only regular `inventory.json` files in slug-named target directories, refuses symlinks and oversized files, validates the target ID and bounded DMI fields, and appends only observations newer than the latest stored observation for that machine. Imported records have `recorded_by: rescue_nfs`. Manual imports remain available; a newer manual review is not replaced by an older rescue snapshot. NFS `sec=sys` and the isolated boot network do not independently authenticate a target, so treat the imported fields as observations. A BMC/SMBIOS merge remains planned.
+The importer reads only regular `inventory.json` files in slug-named target directories, refuses symlinks and oversized files, validates the target ID and bounded DMI fields, and appends only observations newer than the latest stored observation for that machine. Imported records have `recorded_by: rescue_nfs`. Manual imports remain available; a newer manual review is not replaced by an older rescue snapshot. NFS `sec=sys` and the isolated boot network do not independently authenticate a target, so treat the imported fields as observations.
+
+## Read-only BMC comparison
+
+Set `inventory_id = <machine_id>` in a server's protected
+`/etc/kvm/bmc-targets.ini` section after confirming that the BMC and rescue
+snapshot refer to the same physical server. Restart `kvm-hub` after changing
+the config. An authenticated `GET /hub/api/inventory/merged/<server>` then
+reads that DMI record from kvm-web and calls the BMC `get_inventory` read tool.
+It returns both original records and a `fields` comparison with the preferred
+value, source, and a conflict flag. Missing DMI is reported as null; a BMC
+read failure returns 503. Without an explicit link it returns 409. This
+endpoint does not write or reconcile the inventory store. The BMC firmware
+version is kept separate from the host BIOS version.

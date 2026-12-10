@@ -29,6 +29,7 @@ import agent as hosted  # noqa: E402
 import fleet as fleet_module  # noqa: E402
 import hub  # noqa: E402
 import hub_network  # noqa: E402
+from inventory_merge import merge as merge_inventory  # noqa: E402
 import server as mcp  # noqa: E402
 import targets  # noqa: E402
 from test_bmc_mcp import Workspace  # noqa: E402
@@ -189,6 +190,9 @@ class FakeConsole:
 
     USERS = {"session=admin": {"user": "alice", "role": "admin"},
              "session=op": {"user": "bob", "role": "operator"}}
+    INVENTORY = {"machine_id": "target-01", "source": "linux_dmi",
+                 "system": {"vendor": "Example", "product": "Server", "serial": "DMI-1"},
+                 "board": {"name": "Board A", "serial": "BOARD-1"}, "bios": {"version": "2.0"}}
 
     def __init__(self):
         users = self.USERS
@@ -196,7 +200,9 @@ class FakeConsole:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 user = users.get(self.headers.get("Cookie", ""))
-                body = json.dumps(user or {"error": "unauthorized"}).encode()
+                inventory = self.path == "/api/inventory/target-01"
+                body = json.dumps((FakeConsole.INVENTORY if inventory else user)
+                                  if user else {"error": "unauthorized"}).encode()
                 self.send_response(200 if user else 401)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -306,6 +312,28 @@ class GatewayCase(unittest.TestCase):
 
     def mcp(self, token, message, **headers):
         return self.json_request("POST", "/mcp", message, {"Authorization": f"Bearer {token}", **headers})
+
+
+class MergedInventoryTest(GatewayCase):
+    def test_explicit_link_and_conflicts_preserve_both_sources(self):
+        path = "/hub/api/inventory/merged/x9-lab"
+        self.assertEqual(self.json_request("GET", path, headers={"Cookie": "session=op"})[0], 409)
+        self.service.hub.targets["x9-lab"]["inventory_id"] = "target-01"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        status, merged = self.json_request("GET", path, headers={"Cookie": "session=op"})
+        self.assertEqual(status, 200)
+        self.assertEqual(merged["linked_by"], "explicit_config")
+        self.assertEqual(merged["dmi"]["system"]["serial"], "DMI-1")
+        self.assertEqual(merged["fields"]["serial"]["value"], "DMI-1")
+        self.assertEqual(merged["fields"]["serial"]["source"], "linux_dmi")
+        self.assertEqual(merged["fields"]["bios_version"]["bmc"], None)
+
+    def test_different_serials_are_flagged_without_losing_either_value(self):
+        merged = merge_inventory("x9-lab", "target-01", FakeConsole.INVENTORY,
+                                 {"fru": {"Product Serial": "FRU-2"}})
+        self.assertEqual(merged["fields"]["serial"],
+                         {"value": "DMI-1", "source": "linux_dmi", "dmi": "DMI-1",
+                          "bmc": "FRU-2", "conflict": True})
 
 
 class McpHttpTest(GatewayCase):

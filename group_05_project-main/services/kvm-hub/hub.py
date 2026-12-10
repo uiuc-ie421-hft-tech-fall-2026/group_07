@@ -50,6 +50,7 @@ import targets as target_config  # noqa: E402
 from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
 from playbook import Playbook  # noqa: E402
+from inventory_merge import merge as merge_inventory  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
 DEFAULT_LISTEN = "127.0.0.1:8003"
@@ -383,6 +384,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
                 return self.send_json(200, service.fleet.status())
+            match = re.fullmatch(r"inventory/merged/([A-Za-z0-9_.-]{1,64})", path)
+            if match and method == "GET":
+                server = match.group(1)
+                target = service.hub.targets.get(server)
+                if not target:
+                    return self.send_json(404, {"error": "server not found"})
+                machine_id = target.get("inventory_id")
+                if not machine_id:
+                    return self.send_json(409, {"error": "set inventory_id for this BMC target first"})
+                request = urllib.request.Request(service.auth_url + "/api/inventory/" + machine_id,
+                                                 headers={"Cookie": self.headers.get("Cookie", "")})
+                try:
+                    with urllib.request.urlopen(request, timeout=8) as response:
+                        dmi = json.loads(response.read(1 << 20))
+                except urllib.error.HTTPError as error:
+                    if error.code != 404:
+                        return self.send_json(503, {"error": "rescue inventory read failed"})
+                    dmi = None
+                except (OSError, ValueError):
+                    return self.send_json(503, {"error": "rescue inventory read failed"})
+                try:
+                    bmc, _ = service.hub.call("get_inventory", {"server": server},
+                                              caller={"name": "console:" + name, "access": "read"})
+                except (IpmiError, mcp.ToolError):
+                    return self.send_json(503, {"error": "BMC inventory read failed"})
+                return self.send_json(200, merge_inventory(server, machine_id, dmi, bmc))
             match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(sensors|events)", path)
             if match and method == "GET":
                 server, kind = match.groups()

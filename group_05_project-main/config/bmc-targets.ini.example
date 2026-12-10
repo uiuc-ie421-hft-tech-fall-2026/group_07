@@ -11,6 +11,9 @@ audit_log = /var/log/kvm/bmc-mcp.jsonl
 
 [x9-lab]
 description = Supermicro X9 test box on the management switch
+# Optional explicit link to a reviewed rescue inventory machine_id. Do not
+# infer this from a BMC serial: board FRU data can differ from host SMBIOS.
+# inventory_id = x9debian
 host = 192.168.67.10
 user = ADMIN
 password = ADMIN

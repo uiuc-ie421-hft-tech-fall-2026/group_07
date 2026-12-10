@@ -15,7 +15,8 @@ check. The configured `192.168.66.1` boot network is disabled; inventory
 collection, rescue boot, persistence, and target identity are still unverified.
 
 Remaining code work called out by the plans includes BMC/SMBIOS inventory
-merge, a supervised non-destructive agent playbook with outcome verification,
+presentation and reconciliation after explicit target linking, a multi-step
+supervised agent playbook with recovery verification,
 and the optional capture/BMC source switch. The optional Vite migration,
 USB NCM, CAD/FRU map, thermal preview, 5G/WireGuard, and science primer are
 separate stretch or research work. Physical capture/Pico wiring, GPIO polarity,

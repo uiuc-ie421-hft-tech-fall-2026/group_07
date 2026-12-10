@@ -552,6 +552,10 @@ class TargetsTest(unittest.TestCase):
             targets.make_target("a", {"host": "-oProxyCommand=x"})
         with self.assertRaises(targets.ConfigError):
             targets.make_target("a", {"host": "10.0.0.1", "access": "root"})
+        target = targets.make_target("a", {"host": "10.0.0.1", "inventory_id": "target-01"})
+        self.assertEqual(target["inventory_id"], "target-01")
+        with self.assertRaisesRegex(targets.ConfigError, "inventory_id"):
+            targets.make_target("a", {"host": "10.0.0.1", "inventory_id": "../other"})
 
     def test_legacy_sidecar_config(self):
         with tempfile.TemporaryDirectory() as temp:

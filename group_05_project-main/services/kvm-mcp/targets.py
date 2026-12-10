@@ -122,6 +122,9 @@ def make_target(name, values, base_dir=None, read_file=None):
     floor = values.get("min_fan_duty", "25")
     if not floor.isdecimal() or not 0 <= int(floor) <= 100:
         raise ConfigError(f"[{name}] min_fan_duty must be 0 to 100")
+    inventory_id = values.get("inventory_id", "").strip()
+    if inventory_id and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", inventory_id):
+        raise ConfigError(f"[{name}] inventory_id must be a rescue inventory machine ID")
     return {
         "name": name,
         "host": host,
@@ -130,6 +133,7 @@ def make_target(name, values, base_dir=None, read_file=None):
         "access": access,
         "driver": driver,
         "description": values.get("description", ""),
+        "inventory_id": inventory_id,
         "ipmi_port": _port(values.get("ipmi_port"), "ipmi_port", 623),
         "interface": interface,
         "cipher_suite": int(cipher) if cipher else None,
