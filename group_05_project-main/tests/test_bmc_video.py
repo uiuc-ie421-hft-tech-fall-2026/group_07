@@ -4,11 +4,15 @@ bridge itself between a fake browser and a fake X9 iKVM port on loopback."""
 import asyncio
 import contextlib
 import http.client
+import http.server
 import importlib.util
 import io
 import os
 from pathlib import Path
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,6 +20,7 @@ import time
 import types
 import unittest
 from unittest.mock import patch
+import warnings
 # Before the loader below: modules first imported inside its patch.dict(sys.modules) are
 # dropped again, and a later import would replace the urllib.request SessionTest patches.
 import urllib.request  # noqa: F401
@@ -166,6 +171,122 @@ class SessionTest(unittest.TestCase):
     def test_readiness_fails_when_authentication_fails(self):
         with patch.object(video, "new_session", side_effect=RuntimeError("login failed")):
             self.assertFalse(asyncio.run(video.check_ready({"host": "127.0.0.1"})))
+
+
+# The web login against an X9's web CGIs on loopback, over TLS with a
+# self-signed certificate, as an X9 serves it.
+
+DESCRIPTOR = (b"<jnlp><application-desc><argument>127.0.0.1</argument>"
+              b"<argument>ikvm-user</argument><argument>ikvm-pass</argument>"
+              b"<argument>x</argument><argument>5900</argument></application-desc></jnlp>")
+
+
+class FakeBmcWeb:
+    """The X9 web CGIs the login uses (login.cgi, then url_redirect.cgi for
+    the iKVM descriptor) on 127.0.0.1 over TLS with context. Each request it
+    answers is kept in requests as (path, body)."""
+
+    def __init__(self, requests, context):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, body):
+                self.send_response(200)
+                self.send_header("Set-Cookie", "SID=fake; path=/")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                requests.append((self.path, body))
+                self.reply(b"ok")
+
+            def do_GET(self):
+                requests.append((self.path, ""))
+                self.reply(DESCRIPTOR if "url_name=ikvm&" in self.path else b"ok")
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        self.port = self.server.server_address[1]
+        self.url = f"https://127.0.0.1:{self.port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs the openssl command for a self-signed certificate")
+class HttpsLoginTest(unittest.TestCase):
+    """new_session() against FakeBmcWeb with a self-signed certificate."""
+
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.certificate = (os.path.join(directory.name, "cert.pem"),
+                           os.path.join(directory.name, "key.pem"))
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-out", cls.certificate[0], "-keyout", cls.certificate[1],
+                        "-subj", "/CN=bmc.invalid", "-days", "1"], check=True, capture_output=True)
+
+    def setUp(self):
+        self.requests = []
+
+    def server_context(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(*self.certificate)
+        return context
+
+    def serve(self, context):
+        """Start FakeBmcWeb; it stops when the test ends."""
+        bmc = FakeBmcWeb(self.requests, context)
+        self.addCleanup(bmc.close)
+        return bmc
+
+    def login(self, url, verify_tls):
+        return video.new_session({"host": "127.0.0.1", "user": "ADMIN", "password": "s3cret",
+                                  "web": url, "verify_tls": verify_tls})
+
+    def test_verify_tls_refuses_a_self_signed_certificate_before_the_password_goes(self):
+        bmc = self.serve(self.server_context())
+        with self.assertRaisesRegex(RuntimeError, "BMC web session unavailable") as caught:
+            self.login(bmc.url, True)
+        self.assertIsInstance(caught.exception.__cause__.reason, ssl.SSLCertVerificationError)
+        self.assertEqual(self.requests, [])
+
+    def test_without_verify_tls_the_login_still_goes_over_tls(self):
+        bmc = self.serve(self.server_context())
+        self.assertEqual(self.login(bmc.url, False), ("ikvm-user", "ikvm-pass"))
+        self.assertEqual(self.requests[0], ("/cgi/login.cgi", "name=ADMIN&pwd=s3cret"))
+
+    def test_without_verify_tls_a_tls_1_0_bmc_is_reached(self):
+        # X9 firmware speaks only TLS 1.0, which OpenSSL 3 refuses by default.
+        context = self.server_context()
+        client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        client.check_hostname = False
+        client.verify_mode = ssl.CERT_NONE
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1
+                client.minimum_version = ssl.TLSVersion.TLSv1
+            context.set_ciphers("ALL:@SECLEVEL=0")
+            client.set_ciphers("ALL:@SECLEVEL=0")
+        except (ssl.SSLError, ValueError):
+            self.skipTest("this OpenSSL cannot be set to TLS 1.0")
+        bmc = self.serve(context)
+        # Whether this OpenSSL completes a TLS 1.0 handshake at all, with a
+        # client that allows it: if not, there is nothing to test here.
+        try:
+            with socket.create_connection(("127.0.0.1", bmc.port), timeout=5) as raw:
+                client.wrap_socket(raw).close()
+        except OSError:
+            self.skipTest("this OpenSSL does not complete a TLS 1.0 handshake")
+        self.assertEqual(self.login(bmc.url, False), ("ikvm-user", "ikvm-pass"))
+        self.assertEqual(self.requests[0], ("/cgi/login.cgi", "name=ADMIN&pwd=s3cret"))
 
 
 # The bridge itself, between a FakeBrowser and a FakeBmc on loopback.
@@ -555,9 +676,9 @@ class ViewersTest(BridgeCase):
         self.assertEqual(second.screen(), b">2 beside 1")
         self.assertEqual(self.aio.expired, [])
 
-    async def test_retry_cannot_take_an_active_viewer_but_reload_can(self):
-        # Through main()'s handler: an automatic retry must not steal the X9
-        # stream, while a deliberate page reload asks to take over.
+    async def handler(self):
+        """main()'s handler for each /bmc-vnc connection, with main() serving
+        TARGET until the test ends."""
         served = []
 
         @contextlib.asynccontextmanager
@@ -569,7 +690,12 @@ class ViewersTest(BridgeCase):
         self.patch("configuration", lambda: TARGET)
         self.launch(video.main())
         self.assertTrue(await until(lambda: served), "main() did not start serving")
-        handler = served[0]
+        return served[0]
+
+    async def test_retry_cannot_take_an_active_viewer_but_reload_can(self):
+        # Through main()'s handler: an automatic retry must not steal the X9
+        # stream, while a deliberate page reload asks to take over.
+        handler = await self.handler()
         bmc = await FakeBmc().start(self)
         first = FakeBrowser()
         retry = FakeBrowser()
@@ -589,6 +715,24 @@ class ViewersTest(BridgeCase):
         self.assertEqual(first.closed_code, 4009)
         self.assertTrue(await until(bmc.sessions[0].ended.is_set))
         await self.relay(takeover, bmc.sessions[1], b"new active")
+        self.assertFalse(two.done())
+        self.assertEqual(self.logins, [TARGET, TARGET])
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_the_x9_is_free_again_once_its_viewer_leaves(self):
+        # Without ?takeover=1, as a page's retry after a lost connection
+        # asks: the viewer that left must not keep it turned away.
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        first, later = FakeBrowser(), FakeBrowser()
+        one = self.launch(handler(first))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
+        first.outbox.put_nowait(None)  # the first viewer leaves
+        self.assertTrue(await finished(one), "the bridge outlived its browser")
+        two = self.launch(handler(later))
+        self.assertTrue(await until(lambda: bmc.ready(1) or two.done()), "the later viewer was left waiting")
+        self.assertIsNone(later.closed_code, "the later viewer was turned away")
+        await self.relay(later, bmc.sessions[1], b"after 1 left")
         self.assertFalse(two.done())
         self.assertEqual(self.logins, [TARGET, TARGET])
         self.assertEqual(self.aio.expired, [])

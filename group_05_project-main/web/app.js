@@ -221,20 +221,32 @@ document.addEventListener("DOMContentLoaded", async () => {
     videoEl.srcObject = null;
   }
 
+  // Capture video starts first. The BMC console loads hidden beside it and replaces it only once
+  // it reports a drawn frame; when it reports busy or failed, capture video comes back. Each load
+  // of the console page gets a number in its URL fragment, and only the current load's reports
+  // count, so a late report from a page already unloaded changes nothing.
+  let bmcLoad = 0;
+
   async function startVideo() {
     if (!consoleVisible()) return;
+    if (!window.__bmcVideoSource) startWhep();
     if (bmcAvailable === null) {
       try { bmcAvailable = (await fetch("/bmc-video-ready", { credentials: "same-origin" })).ok; }
       catch { bmcAvailable = false; }
     }
-    if (!consoleVisible()) return;
-    if (!bmcAvailable || !bmcFrame) { startWhep(); return; }
+    if (!consoleVisible() || !bmcAvailable || !bmcFrame) return;
+    if (!bmcFrame.src || bmcFrame.src === "about:blank") {
+      bmcLoad += 1;
+      bmcFrame.src = `/bmc-console.html#${bmcLoad}`;
+    }
+  }
+
+  function showBmcVideo() {
     window.__bmcVideoSource = true;
     document.dispatchEvent(new CustomEvent("bmc:source"));
     stopWhep();
     document.body.classList.add("bmc-video-active");
     bmcFrame.hidden = false;
-    if (!bmcFrame.src || bmcFrame.src === "about:blank") bmcFrame.src = "/bmc-console.html";
     if (connectionStatus) connectionStatus.innerText = "BMC console";
     const ipDisplay = document.getElementById("ip-display");
     if (ipDisplay) ipDisplay.textContent = location.host;
@@ -242,12 +254,38 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (captureStatus) captureStatus.textContent = "Keyboard and mouse are handled by the BMC console";
   }
 
+  function unloadBmcVideo() {
+    if (bmcFrame) { bmcFrame.src = "about:blank"; bmcFrame.hidden = true; }
+    document.body.classList.remove("bmc-video-active");
+    if (window.__bmcVideoSource) {
+      window.__bmcVideoSource = false;
+      document.dispatchEvent(new CustomEvent("bmc:source"));
+    }
+  }
+
+  // The BMC cannot show video here (another viewer holds it, or its console never drew):
+  // capture video takes the screen back until the page is reloaded.
+  function backToCapture() {
+    bmcAvailable = false;
+    unloadBmcVideo();
+    document.getElementById("video-health-status")?.removeAttribute("hidden");
+    if (consoleVisible() && !currentPeerConnection) startWhep();
+  }
+
+  window.addEventListener("message", (event) => {
+    if (!bmcFrame || event.source !== bmcFrame.contentWindow || event.origin !== location.origin) return;
+    const data = event.data;
+    if (data?.type !== "bmc-video" || data.load !== String(bmcLoad)) return;
+    if (bmcFrame.src === "about:blank" || !consoleVisible()) return;
+    if (data.state === "active") showBmcVideo();
+    else if (data.state === "busy" || data.state === "failed") backToCapture();
+  });
+
   document.addEventListener("rack:view", () => {
     if (consoleVisible()) startVideo();
     else {
       stopWhep();
-      if (bmcFrame) { bmcFrame.src = "about:blank"; bmcFrame.hidden = true; }
-      document.body.classList.remove("bmc-video-active");
+      unloadBmcVideo();
     }
   });
 

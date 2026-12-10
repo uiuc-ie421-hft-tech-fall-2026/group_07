@@ -22,6 +22,14 @@
     let viewer = null;
     let firstAttempt = true;
     let authFailed = false;
+    // Tells the console page (web/app.js) whether this viewer shows the BMC, so it can keep
+    // capture video until the BMC draws and go back to it when the BMC cannot. load is the
+    // number app.js gave this page in its URL fragment, so it can tell an unloaded page's
+    // late report from this one's.
+    function report(state) {
+      if (window.parent === window) return;
+      window.parent.postMessage({ type: "bmc-video", state, load: location.hash.slice(1) }, location.origin);
+    }
     function connect() {
       if (document.hidden || authFailed || viewer) return;
       retryTimer = null;
@@ -33,6 +41,10 @@
         wsProtocols: ["binary"]
       });
       viewer = current;
+      let drew = false;
+      // rfb.js asks ATEN for no cursor encoding and skips ATEN's own cursor message, so
+      // its cursor stays empty and the pointer would vanish over the screen: show a dot.
+      current.showDotCursor = true;
       current.scaleViewport = true;
       current.resizeSession = false;
       current.addEventListener("connect", () => {
@@ -42,14 +54,18 @@
         retryMs = 2000;
         status.textContent = event.detail.full ? "BMC video active" :
           "BMC video updating · waiting for full frame…";
+        if (!drew) report("active");
+        drew = true;
       });
       current.addEventListener("disconnect", (event) => {
         if (viewer !== current) return;
         viewer = null;
         if (event.detail.code === 4009 || event.detail.code === 4010) {
           status.textContent = "BMC video in use elsewhere · reload to take over";
+          report("busy");
           return;
         }
+        if (!drew) report("failed");
         if (authFailed || document.hidden) return;
         status.textContent = "BMC video disconnected · reconnecting…";
         retryTimer = setTimeout(connect, retryMs);
