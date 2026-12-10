@@ -343,6 +343,8 @@ class MergedInventoryTest(GatewayCase):
                          ["strong", "placeholder", "weak", "conflict"])
         self.assertEqual(found[0]["status"], "strong")
         self.assertEqual(found[-1]["conflicts"], ["serial"])
+        self.assertEqual(found[-1]["fields"]["serial"],
+                         {"dmi": "SN-2", "bmc": "SN-1", "conflict": True})
         self.assertEqual(found[2]["status"], "insufficient")
         self.assertNotIn("inventory_id", found[0])
 

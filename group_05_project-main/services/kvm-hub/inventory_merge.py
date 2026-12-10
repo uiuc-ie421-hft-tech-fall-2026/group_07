@@ -49,6 +49,9 @@ def candidates(server, machines, bmc):
         status = "conflict" if conflicts else "strong" if strong else "possible" if len(matches) >= 2 else "insufficient"
         found.append({"machine_id": machine["machine_id"], "status": status,
                       "matches": matches, "conflicts": conflicts,
+                      "fields": {name: {"dmi": field["dmi"], "bmc": field["bmc"],
+                                        "conflict": field["conflict"]}
+                                 for name, field in comparable.items()},
                       "product": (machine.get("system") or {}).get("product"),
                       "observed_at": machine.get("observed_at")})
     order = {"strong": 0, "possible": 1, "insufficient": 2, "conflict": 3}
