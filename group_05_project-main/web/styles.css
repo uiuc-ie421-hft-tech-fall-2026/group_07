@@ -295,6 +295,9 @@ kbd {
   white-space: nowrap;
 }
 
+.video-source-label { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); white-space: nowrap; }
+.video-source-label select { color: var(--text); background: var(--bg-panel); border: 1px solid var(--border); border-radius: 3px; font: inherit; }
+
 .capture-status {
   color: var(--text-faint);
   display: flex;

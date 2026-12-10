@@ -130,7 +130,7 @@ function makeForm(fields) {
 
 function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHidden = false } = {}) {
   const ids = [
-    "video", "bmc-video", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
+    "video", "bmc-video", "video-source", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
     "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
@@ -146,6 +146,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     elements.set("console-view", consoleView);
   }
   const byId = (id) => elements.get(id) || null;
+  byId("video-source").value = "auto";
   const documentListeners = new Map();
   const sockets = [];
   const peerConnections = [];
@@ -470,6 +471,33 @@ test("BMC console reports from another window, origin or load are ignored", asyn
   assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
   bmcReport(h, "active");
   assert.equal(h.document.body.classList.contains("bmc-video-active"), true);
+});
+
+test("video source selector keeps capture and can retry a failed BMC viewer", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+    { immediateTimerDelays: [] });
+  await h.settle();
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  const select = h.byId("video-source");
+  assert.equal(frame.src, "/bmc-console.html#1");
+
+  select.value = "capture";
+  await select.fire("change");
+  assert.equal(frame.src, "about:blank");
+  bmcReport(h, "active");
+  assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
+
+  select.value = "bmc";
+  await select.fire("change");
+  await h.settle();
+  assert.equal(frame.src, "/bmc-console.html#2");
+  bmcReport(h, "busy", { load: "2" });
+  assert.equal(frame.src, "about:blank");
+  select.value = "bmc";
+  await select.fire("change");
+  await h.settle();
+  assert.equal(frame.src, "/bmc-console.html#3");
 });
 
 test("WHEP errors expose failed connection state and schedule a retry", async () => {

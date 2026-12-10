@@ -205,6 +205,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   let serverIpKnown = false;
   let whepGeneration = 0;
   const bmcFrame = document.getElementById("bmc-video");
+  const videoSource = document.getElementById("video-source");
+  let videoSourcePreference = videoSource?.value || "auto";
   let bmcAvailable = null;
   const consoleVisible = () => {
     const view = document.getElementById("console-view");
@@ -229,12 +231,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   async function startVideo() {
     if (!consoleVisible()) return;
-    if (!window.__bmcVideoSource) startWhep();
+    if (!window.__bmcVideoSource && !currentPeerConnection) startWhep();
+    if (videoSourcePreference === "capture") return;
     if (bmcAvailable === null) {
       try { bmcAvailable = (await fetch("/bmc-video-ready", { credentials: "same-origin" })).ok; }
       catch { bmcAvailable = false; }
     }
-    if (!consoleVisible() || !bmcAvailable || !bmcFrame) return;
+    if (!consoleVisible() || videoSourcePreference === "capture" || !bmcAvailable || !bmcFrame) return;
     if (!bmcFrame.src || bmcFrame.src === "about:blank") {
       bmcLoad += 1;
       bmcFrame.src = `/bmc-console.html#${bmcLoad}`;
@@ -277,8 +280,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     const data = event.data;
     if (data?.type !== "bmc-video" || data.load !== String(bmcLoad)) return;
     if (bmcFrame.src === "about:blank" || !consoleVisible()) return;
-    if (data.state === "active") showBmcVideo();
+    if (data.state === "active" && videoSourcePreference !== "capture") showBmcVideo();
     else if (data.state === "busy" || data.state === "failed") backToCapture();
+  });
+
+  videoSource?.addEventListener("change", () => {
+    videoSourcePreference = videoSource.value;
+    if (videoSourcePreference === "capture") {
+      unloadBmcVideo();
+      if (consoleVisible() && !currentPeerConnection) startWhep();
+    } else {
+      // Retry readiness and a fresh viewer when the operator asks for BMC again.
+      bmcAvailable = null;
+      startVideo();
+    }
   });
 
   document.addEventListener("rack:view", () => {
