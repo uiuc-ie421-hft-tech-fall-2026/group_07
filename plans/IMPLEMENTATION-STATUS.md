@@ -1,6 +1,13 @@
 # Implementation status and integration order
 
-## Recheck at `ec0d6bb` (2026-12-10)
+## Recheck at `fe0235a` (2026-12-10)
+
+Three focused commits through `fe0235a` added an operator-triggered, read-only
+outcome recheck of the first diagnostic observation. It persists the new
+reading and reports unchanged, changed, or inconclusive without claiming a
+repair. The full suite passed and the Pi runs `fe0235a`. The live console
+rechecked the VBAT warning and reported unchanged. The operator still has to
+decide and perform any supported remediation; no target action was taken.
 
 Two later focused video commits (`1603456`, `ec0d6bb`) disconnect a connected
 X9 viewer if it has no full frame after 20 seconds and identify that condition
@@ -27,8 +34,9 @@ itself remains absent.
 
 The BMC/SMBIOS comparison exists for explicitly linked records, but no reviewed
 rescue DMI snapshot exists on the Pi, so a live comparison remains untested.
-The supervised playbook provides two read-only steps; recovery actions and
-outcome verification still need a supported, authorized target test. No target
+The supervised playbook provides two read-only steps and a post-work outcome
+recheck; a recovery action and proof of recovery still need a supported,
+authorized target test. No target
 reboot or password reset was performed. The remaining hardware and research
 gaps below remain open.
 
