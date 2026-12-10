@@ -24,7 +24,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const detail = session.result?.detail || (session.result?.status === "observed"
       ? `${data?.state ? `Power: ${data.state}. ` : ""}${flagged.length ?
         `${flagged.length} sensor warning or fault: ${flagged.slice(0, 3).map((item) => `${item.name} ${item.status}`).join(", ")}. ` : ""}Read-only result recorded in this session.` : "");
-    status.textContent = `${session.test.id}: ${session.state}. ${detail}`;
+    const verification = session.verification;
+    const followup = verification && verification.status !== "not_run"
+      ? ` Follow-up: ${verification.status}. ${verification.detail || ""}` : "";
+    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followup}`;
   }
   start.addEventListener("click", async () => {
     start.disabled = true;

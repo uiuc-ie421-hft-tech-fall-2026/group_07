@@ -37,6 +37,32 @@ class Playbook:
         os.replace(temporary, self.path)
         self.session = session
 
+    def _verify(self, test, result, cookie, actor, servers):
+        """Repeat a read after the first test; never infer that a fault was repaired."""
+        if result["status"] != "observed":
+            return {"status": "not_run", "detail": "The first test produced no observation."}
+        try:
+            if test["id"] == "check_power_state":
+                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    repeated = json.loads(response.read(1 << 20))
+                first = result["data"]
+                if not isinstance(repeated, dict) or not isinstance(first, dict):
+                    raise ValueError("power endpoint returned an invalid object")
+                stable = repeated.get("state") == first.get("state") and repeated.get("source") == first.get("source")
+                return {"status": "confirmed" if stable else "changed", "data": repeated,
+                        "detail": "Power reading repeated." if stable else "Power reading changed between checks."}
+            if len(servers) != 1:
+                return {"status": "not_run", "detail": "No single BMC target was selected."}
+            tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
+            repeated, _ = self.hub.call(tool, {"server": servers[0]},
+                                        caller={"name": "playbook:" + actor, "access": "read"})
+            return {"status": "confirmed" if repeated == result["data"] else "changed",
+                    "data": repeated, "detail": "BMC reading repeated." if repeated == result["data"]
+                    else "BMC reading changed between checks."}
+        except Exception as error:
+            return {"status": "inconclusive", "detail": str(error)[:300]}
+
     def start(self, cookie, actor):
         # The signed-in session is forwarded only to the local kvm-web read API.
         request = urllib.request.Request(self.auth_url + "/api/agent/observation",
@@ -80,10 +106,11 @@ class Playbook:
                     result = {"status": "observed", "server": servers[0], "data": data}
         except Exception as error:
             result = {"status": "failed", "detail": str(error)[:300]}
+        verification = self._verify(test, result, cookie, actor, servers)
         with self.lock:
             # An operator may take over while the read is in progress.
             if self.session["id"] == session["id"]:
-                finished = dict(self.session, result=result)
+                finished = dict(self.session, result=result, verification=verification)
                 if finished["state"] != "taken_over":
                     finished["state"] = "needs_operator" if result["status"] != "observed" else "observed"
                 self._save(finished)

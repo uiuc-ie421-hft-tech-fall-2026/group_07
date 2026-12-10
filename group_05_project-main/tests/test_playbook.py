@@ -62,7 +62,8 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(session["state"], "observed")
             self.assertEqual(session["test"]["id"], "check_power_state")
             self.assertEqual(session["result"]["data"]["state"], "off")
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(session["verification"]["status"], "confirmed")
             self.assertTrue(all(cookie == "sid=local" for _, cookie in calls))
             self.assertNotIn("sid=local", (Path(directory) / "playbook.json").read_text())
             restored = Playbook(Hub(), "http://127.0.0.1:8000", directory)
@@ -79,6 +80,7 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(opened.call_count, 1)
             self.assertEqual(session["state"], "needs_operator")
             self.assertEqual(session["test"]["id"], "collect_edac")
+            self.assertEqual(session["verification"]["status"], "not_run")
 
     def test_live_bmc_warning_runs_read_only_sensor_read(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -89,8 +91,25 @@ class PlaybookTest(unittest.TestCase):
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(session["test"]["id"], "read_bmc_sensors")
             self.assertEqual(session["result"]["data"]["sensors"][0]["status"], "warning")
-            self.assertEqual([call[0] for call in hub.calls], ["server_overview", "get_sensors"])
+            self.assertEqual([call[0] for call in hub.calls], ["server_overview", "get_sensors", "get_sensors"])
+            self.assertEqual(session["verification"]["status"], "confirmed")
             self.assertTrue(all(call[2]["access"] == "read" for call in hub.calls))
+
+    def test_changed_power_reading_is_not_claimed_as_confirmed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            readings = iter([{"state": "off", "source": "gpio_led"},
+                             {"state": "unknown", "source": "gpio_led"}])
+
+            def open_request(request, timeout):
+                if request.full_url.endswith("observation"):
+                    return Response({"power": {"state": "off"}})
+                return Response(next(readings))
+
+            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", side_effect=open_request):
+                session = playbook.start("sid=local", "operator")
+            self.assertEqual(session["verification"]["status"], "changed")
+            self.assertEqual(session["verification"]["data"]["state"], "unknown")
 
     @staticmethod
     def _warning_call(hub):

@@ -6,4 +6,10 @@ When the observation carries live BMC health and `bmc_sensors`, flagged sensors 
 
 The console's **Run read-only first test** button now collects the live observation through the signed-in local API, runs one selected GET or BMC read, and stores the result in the hub's agent state directory. The operator can take over the session. A manual rescue EDAC test is recorded as needing an operator; the hub never runs it. This is one supervised first test, not a multi-step remediation workflow. Image interpretation and verified outcomes remain open. Keep `AUTO_REMEDIATE_AFTER_TRIAGE=0` and `AUTO_DESTRUCTIVE=0`.
 
+For an automatic read-only first test, the hub repeats the same read and records
+`verification.status` as `confirmed`, `changed`, or `inconclusive`. A manual test
+records `not_run`. A repeated reading only checks consistency at that moment;
+it does not establish recovery or a fault diagnosis. The console shows this
+follow-up state and the session retains both readings across a restart.
+
 `triage-cases.json` lists observations with the expected cause and first test. `tests/test_triage.py` and the console copy of the rules in `web/triage_rules.js` are both checked against it, so change the rules in both places and extend the cases together.
