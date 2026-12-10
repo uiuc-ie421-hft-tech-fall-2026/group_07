@@ -348,6 +348,20 @@ class MergedInventoryTest(GatewayCase):
 
 
 class PlaybookPreviewApiTest(GatewayCase):
+    def test_outcome_route_requires_operator_and_uses_session(self):
+        seen = []
+
+        def verify_outcome(session_id, cookie, actor):
+            seen.append((session_id, cookie, actor))
+            return {"id": session_id, "outcome": {"status": "unchanged"}}
+
+        self.service.playbook.verify_outcome = verify_outcome
+        path = "/hub/api/agent/playbook/verify"
+        self.assertEqual(self.json_request("POST", path, {"id": "p1"})[0], 401)
+        status, body = self.json_request("POST", path, {"id": "p1"}, {"Cookie": "session=op"})
+        self.assertEqual((status, body["session"]["outcome"]["status"]), (200, "unchanged"))
+        self.assertEqual(seen, [("p1", "session=op", "bob")])
+
     def test_preview_requires_console_session_and_returns_hub_decision(self):
         seen = []
 
