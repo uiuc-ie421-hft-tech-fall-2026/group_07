@@ -161,6 +161,52 @@ class Playbook:
                 self._save(finished)
             return self.session
 
+    def verify_outcome(self, session_id, cookie, actor):
+        """Re-read the first observation after operator work; never claim a repair."""
+        with self.lock:
+            session = self.session
+            if not session or session["id"] != session_id or session["state"] not in (
+                    "observed", "taken_over", "needs_operator"):
+                raise ValueError("diagnostic session is not ready for an outcome check")
+            first = (session.get("steps") or [{"test": session["test"], "result": session["result"]}])[0]
+            if first["result"]["status"] != "observed":
+                raise ValueError("the first test has no observation to compare")
+            self._save(dict(session, state="verifying"))
+        result = self._run_test(first["test"], cookie, actor, list(self.hub.targets))
+        if result["status"] != "observed":
+            outcome = {"status": "inconclusive", "detail": "The follow-up read failed.", "result": result}
+        else:
+            before, after = first["result"]["data"], result["data"]
+            same = None
+            if not isinstance(before, dict) or not isinstance(after, dict):
+                pass
+            elif first["test"]["id"] == "check_power_state":
+                same = (before.get("state"), before.get("source")) == (
+                    after.get("state"), after.get("source"))
+            elif first["test"]["id"] == "read_bmc_sensors":
+                def flagged(data):
+                    return {(str(item.get("name")), str(item.get("status")))
+                            for item in (data.get("sensors") or [])
+                            if isinstance(item, dict) and str(item.get("status", "")).lower()
+                            not in ("ok", "unavailable")}
+                same = flagged(before) == flagged(after)
+            else:
+                same = before == after
+            if same is None:
+                outcome = {"status": "inconclusive", "detail": "A reading was not an object.",
+                           "result": result}
+            else:
+                outcome = {"status": "unchanged" if same else "changed",
+                           "detail": "The first observation is unchanged." if same else
+                           "The first observation changed; review both readings before concluding why.",
+                           "result": result}
+        outcome.update(checked_at=time.time(), checked_by=actor)
+        with self.lock:
+            if self.session["id"] == session_id:
+                state = "taken_over" if self.session.get("taken_over_by") else session["state"]
+                self._save(dict(self.session, state=state, outcome=outcome))
+            return self.session
+
     def takeover(self, session_id, actor):
         with self.lock:
             if not self.session or self.session["id"] != session_id:

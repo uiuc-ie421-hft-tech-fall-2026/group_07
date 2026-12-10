@@ -120,6 +120,25 @@ class PlaybookTest(unittest.TestCase):
             restored = Playbook(hub, "http://127.0.0.1:8000", directory)
             self.assertEqual(len(restored.current()["steps"]), 2)
 
+    def test_outcome_rechecks_first_warning_without_claiming_repair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            hub.call = self._warning_call(hub)
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *args, **kwargs: Response({"power": {"state": "on"}})):
+                first = playbook.start("sid=local", "operator")
+            with self.assertRaisesRegex(ValueError, "not ready"):
+                playbook.verify_outcome(first["id"], "sid=local", "operator")
+            playbook.continue_test(first["id"], "read_bmc_events", "sid=local", "operator")
+            checked = playbook.verify_outcome(first["id"], "sid=local", "operator")
+            self.assertEqual(checked["outcome"]["status"], "unchanged")
+            self.assertEqual(checked["outcome"]["result"]["data"]["sensors"][0]["status"], "warning")
+            self.assertEqual(checked["state"], "observed")
+            self.assertEqual(len(checked["steps"]), 2)
+            self.assertEqual(Playbook(hub, "http://127.0.0.1:8000", directory)
+                             .current()["outcome"]["status"], "unchanged")
+
     def test_preview_uses_same_bmc_context_and_stale_choice_runs_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = BmcHub()
