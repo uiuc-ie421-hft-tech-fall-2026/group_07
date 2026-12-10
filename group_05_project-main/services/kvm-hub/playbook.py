@@ -15,6 +15,14 @@ spec.loader.exec_module(triage)
 
 
 class Playbook:
+    @staticmethod
+    def sensor_warning_states(data):
+        if not isinstance(data, dict) or not isinstance(data.get("sensors"), list):
+            raise ValueError("sensor endpoint returned an invalid list")
+        return {(str(item.get("name")), str(item.get("status"))) for item in data["sensors"]
+                if isinstance(item, dict) and str(item.get("status", "")).lower()
+                not in ("ok", "unavailable")}
+
     def __init__(self, hub, auth_url, state_dir):
         self.hub = hub
         self.auth_url = auth_url
@@ -57,9 +65,11 @@ class Playbook:
             tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
             repeated, _ = self.hub.call(tool, {"server": servers[0]},
                                         caller={"name": "playbook:" + actor, "access": "read"})
-            return {"status": "confirmed" if repeated == result["data"] else "changed",
-                    "data": repeated, "detail": "BMC reading repeated." if repeated == result["data"]
-                    else "BMC reading changed between checks."}
+            stable = (self.sensor_warning_states(repeated) ==
+                      self.sensor_warning_states(result["data"])) if tool == "get_sensors" else repeated == result["data"]
+            subject = "Sensor warning states" if tool == "get_sensors" else "BMC event log"
+            return {"status": "confirmed" if stable else "changed", "data": repeated,
+                    "detail": f"{subject} repeated." if stable else f"{subject} changed between checks."}
         except Exception as error:
             return {"status": "inconclusive", "detail": str(error)[:300]}
 
@@ -184,12 +194,10 @@ class Playbook:
                     after.get("state"), after.get("source"))
                 subject = "power state"
             elif isinstance(before, dict) and isinstance(after, dict) and first["test"]["id"] == "read_bmc_sensors":
-                def flagged(data):
-                    return {(str(item.get("name")), str(item.get("status")))
-                            for item in (data.get("sensors") or [])
-                            if isinstance(item, dict) and str(item.get("status", "")).lower()
-                            not in ("ok", "unavailable")}
-                same = flagged(before) == flagged(after)
+                try:
+                    same = self.sensor_warning_states(before) == self.sensor_warning_states(after)
+                except ValueError:
+                    same = None
                 subject = "sensor warning states"
             elif isinstance(before, dict) and isinstance(after, dict):
                 same = before == after

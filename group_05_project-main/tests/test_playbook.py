@@ -98,6 +98,27 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(session["state"], "awaiting_next_test")
             self.assertEqual(session["next_test"]["id"], "read_bmc_events")
 
+    def test_sensor_value_drift_does_not_change_a_stable_warning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            hub.call = self._warning_call(hub)
+            original = hub.call
+            sensor_reads = iter([2.91, 2.90])
+
+            def call(name, arguments, caller):
+                result, extra = original(name, arguments, caller)
+                if name == "get_sensors":
+                    result["sensors"][0]["reading"] = next(sensor_reads)
+                return result, extra
+
+            hub.call = call
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *args, **kwargs: Response({"power": {"state": "on"}})):
+                session = playbook.start("sid=local", "operator")
+            self.assertEqual(session["verification"]["status"], "confirmed")
+            self.assertIn("Sensor warning states", session["verification"]["detail"])
+
     def test_operator_runs_one_followup_and_history_survives_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = BmcHub()
