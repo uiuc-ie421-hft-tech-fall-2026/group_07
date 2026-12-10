@@ -1,6 +1,24 @@
 # Implementation status and integration order
 
-## Recheck at `bb6489c` (2026-12-10)
+## Recheck at `4f903cb` (2026-12-10)
+
+Eight focused commits since `bb6489c` added a hub-selected supervised first
+test, a guarded console action, read-only BMC inventory without a rescue
+snapshot, a second BMC diagnostic step, and explicit fallback when BMC video
+stalls. The full suite passed after each feature, and `main` and the Pi release
+are at `4f903cb`. In the live console, the selected VBAT sensor test ran,
+repeated its reading, and offered and completed an event-log follow-up. The
+Inventory tab read X9 BMC firmware and board data without a DMI snapshot.
+The BMC viewer connected but produced no frame during this check; the console
+reported stale video and returned to the capture fallback. Capture hardware
+itself remains absent.
+
+The BMC/SMBIOS comparison exists for explicitly linked records, but no reviewed
+rescue DMI snapshot exists on the Pi, so a live comparison remains untested.
+The supervised playbook provides two read-only steps; recovery actions and
+outcome verification still need a supported, authorized target test. No target
+reboot or password reset was performed. The remaining hardware and research
+gaps below remain open.
 
 The `virtual-lab`, `workspace-review-fixes`, `workspace-review-release`, and
 `workspace-review-console` tips are already ancestors of `main`. The attached
