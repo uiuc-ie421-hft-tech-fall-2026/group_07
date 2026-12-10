@@ -67,9 +67,10 @@ bool append(const std::string &data) {
     int fd = open(path().c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     struct stat st{};
+    const std::string line = data + "\n";
     bool okay = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-                write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) &&
-                write(fd, "\n", 1) == 1 && fsync(fd) == 0;
+                write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) &&
+                fsync(fd) == 0;
     close(fd);
     return okay;
 }
