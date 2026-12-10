@@ -23,7 +23,8 @@ test("reviewed inventory form imports JSON and renders machine identity as text"
   vm.runInNewContext(script, { document, JSON, Array, CustomEvent: CustomEventDouble,
     fetch: async (url, options) => {
       calls.push([url, options]);
-      return { ok: true, json: async () => url === "/api/inventory" ? { machines: [snapshot] } : snapshot };
+      return { ok: true, json: async () => url === "/api/inventory" ? { machines: [snapshot] }
+        : url === "/hub/api/servers" ? { servers: [] } : snapshot };
     },
   });
   await document.ready();
@@ -37,12 +38,38 @@ test("reviewed inventory form imports JSON and renders machine identity as text"
   assert.doesNotMatch(rendered, /Serial|null/);
 
   await form.listeners.submit({ preventDefault() {} });
-  assert.equal(calls[1][0], "/api/inventory/manual");
-  assert.equal(calls[1][1].credentials, "same-origin");
-  assert.equal(JSON.parse(calls[1][1].body).machine_id, "target-01");
+  assert.equal(calls[2][0], "/api/inventory/manual");
+  assert.equal(calls[2][1].credentials, "same-origin");
+  assert.equal(JSON.parse(calls[2][1].body).machine_id, "target-01");
   assert.equal(form.resetCalled, true);
   assert.equal(button.disabled, false);
   assert.deepEqual(document.events.map((event) => event.type), ["console:refresh"]);
+});
+
+test("linked inventory offers a read-only BMC comparison and shows conflicts", async () => {
+  const form = Object.assign(element("form"), { elements: {}, querySelector() { return null; } });
+  const nodes = { "inventory-import-form": form, "inventory-status": element(),
+                  "inventory-machines": element("ul") };
+  const calls = [];
+  const document = documentDouble(nodes);
+  const machine = { machine_id: "target-01", system: { product: "Server", serial: "DMI-1" } };
+  vm.runInNewContext(script, { document, JSON, Array, CustomEvent: CustomEventDouble,
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      return { ok: true, json: async () => url === "/api/inventory" ? { machines: [machine] }
+        : url === "/hub/api/servers" ? { servers: [{ name: "x9-lab", inventory_id: "target-01" }] }
+        : { fields: { serial: { value: "DMI-1", source: "linux_dmi", bmc: "FRU-2", conflict: true } } } };
+    },
+  });
+  await document.ready();
+  await settle();
+  const item = nodes["inventory-machines"].children[0];
+  const compare = item.children.find((child) => child.tag === "button");
+  assert.match(compare.textContent, /Compare with BMC x9-lab/);
+  await compare.listeners.click();
+  assert.equal(calls[2][0], "/hub/api/inventory/merged/x9-lab");
+  assert.match(text(item), /conflict with BMC: FRU-2/);
+  assert.equal(compare.disabled, false);
 });
 
 test("inventory form rejects JSON that is not a rescue-inventory snapshot", async () => {

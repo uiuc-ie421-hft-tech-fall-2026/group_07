@@ -345,7 +345,8 @@ class Hub:
         servers = []
         for name, target in sorted(self.targets.items()):
             entry = {"name": name, "host": target["host"], "access": target["access"],
-                     "description": target["description"], "driver": target["driver"]}
+                     "description": target["description"], "driver": target["driver"],
+                     "inventory_id": target.get("inventory_id") or None}
             found = self.detections.get(name)
             if found:
                 entry.update({"detected": found.get("family"), "vendor": found.get("vendor"),

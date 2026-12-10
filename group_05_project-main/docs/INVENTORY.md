@@ -24,3 +24,8 @@ value, source, and a conflict flag. Missing DMI is reported as null; a BMC
 read failure returns 503. Without an explicit link it returns 409. This
 endpoint does not write or reconcile the inventory store. The BMC firmware
 version is kept separate from the host BIOS version.
+
+In the Inventory tab, a reviewed DMI record with an explicit BMC link offers
+**Compare with BMC**. It displays the preferred value, its source, and any
+different BMC value. The button performs a fresh read; it does not change the
+saved snapshot or resolve a conflict automatically.

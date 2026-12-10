@@ -11,6 +11,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = await response.json();
       list.replaceChildren();
       const machines = Array.isArray(data?.machines) ? data.machines : [];
+      let linked = [];
+      if (machines.length) {
+        try {
+          const servers = await fetch("/hub/api/servers", { credentials: "same-origin" });
+          if (servers.ok) linked = (await servers.json()).servers || [];
+        } catch { /* DMI records still render if the hub is unavailable. */ }
+      }
       for (const machine of machines) {
         const item = document.createElement("li");
         const product = machine?.system?.product || machine?.board?.name || "Unknown model";
@@ -39,6 +46,33 @@ document.addEventListener("DOMContentLoaded", () => {
           fields.append(term, data);
         }
         item.append(heading, meta, fields);
+        for (const server of linked.filter((entry) => entry.inventory_id === machine.machine_id)) {
+          const compare = document.createElement("button");
+          compare.type = "button";
+          compare.className = "btn btn-quiet";
+          compare.textContent = `Compare with BMC ${server.name}`;
+          const comparison = document.createElement("p");
+          comparison.className = "record-meta";
+          compare.addEventListener("click", async () => {
+            compare.disabled = true;
+            comparison.textContent = "Reading BMC inventory…";
+            try {
+              const reply = await fetch(`/hub/api/inventory/merged/${encodeURIComponent(server.name)}`,
+                { credentials: "same-origin" });
+              if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+              const merged = await reply.json();
+              const lines = Object.entries(merged.fields || {}).filter(([, field]) => field.value).map(
+                ([label, field]) => `${label.replaceAll("_", " ")}: ${field.value} (${field.source})` +
+                  (field.conflict ? `; conflict with BMC: ${field.bmc}` : ""));
+              comparison.textContent = lines.join(" · ") || "No comparable identity fields returned.";
+            } catch (error) {
+              comparison.textContent = `BMC comparison unavailable: ${error.message}`;
+            } finally {
+              compare.disabled = false;
+            }
+          });
+          item.append(compare, comparison);
+        }
         list.appendChild(item);
       }
       if (!machines.length) {

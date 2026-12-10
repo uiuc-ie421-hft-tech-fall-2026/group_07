@@ -15,7 +15,7 @@ check. The configured `192.168.66.1` boot network is disabled; inventory
 collection, rescue boot, persistence, and target identity are still unverified.
 
 Remaining code work called out by the plans includes BMC/SMBIOS inventory
-presentation and reconciliation after explicit target linking, a multi-step
+reconciliation after explicit target linking, a multi-step
 supervised agent playbook with recovery verification. The optional capture/BMC
 source switch is already implemented in `7f19cfd` (Auto, BMC, Capture, with a
 retry path for a busy viewer). The optional Vite migration,
