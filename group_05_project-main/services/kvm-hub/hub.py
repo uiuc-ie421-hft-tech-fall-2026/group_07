@@ -384,6 +384,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
                 return self.send_json(200, service.fleet.status())
+            match = re.fullmatch(r"inventory/bmc/([A-Za-z0-9_.-]{1,64})", path)
+            if match and method == "GET":
+                server = match.group(1)
+                if server not in service.hub.targets:
+                    return self.send_json(404, {"error": "server not found"})
+                try:
+                    bmc, _ = service.hub.call("get_inventory", {"server": server},
+                                              caller={"name": "console:" + name, "access": "read"})
+                except (IpmiError, mcp.ToolError):
+                    return self.send_json(503, {"error": "BMC inventory read failed"})
+                return self.send_json(200, bmc)
             match = re.fullmatch(r"inventory/merged/([A-Za-z0-9_.-]{1,64})", path)
             if match and method == "GET":
                 server = match.group(1)

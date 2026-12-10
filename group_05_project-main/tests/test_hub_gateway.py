@@ -315,6 +315,17 @@ class GatewayCase(unittest.TestCase):
 
 
 class MergedInventoryTest(GatewayCase):
+    def test_bmc_inventory_is_readable_without_a_rescue_snapshot(self):
+        path = "/hub/api/inventory/bmc/x9-lab"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        self.assertEqual(self.json_request("GET", "/hub/api/inventory/bmc/missing",
+                                           headers={"Cookie": "session=op"})[0], 404)
+        status, body = self.json_request("GET", path, headers={"Cookie": "session=op"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["server"], "x9-lab")
+        self.assertIn("fru", body)
+        self.assertIn("bmc", body)
+
     def test_explicit_link_and_conflicts_preserve_both_sources(self):
         path = "/hub/api/inventory/merged/x9-lab"
         self.assertEqual(self.json_request("GET", path, headers={"Cookie": "session=op"})[0], 409)

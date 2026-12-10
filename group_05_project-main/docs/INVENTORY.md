@@ -14,6 +14,11 @@ The importer reads only regular `inventory.json` files in slug-named target dire
 
 ## Read-only BMC comparison
 
+An authenticated `GET /hub/api/inventory/bmc/<server>` reads the configured
+BMC's inventory through the hub without requiring a rescue snapshot. It
+returns BMC firmware and FRU identity only; host BIOS and DIMM details still
+require a target-side observation.
+
 Set `inventory_id = <machine_id>` in a server's protected
 `/etc/kvm/bmc-targets.ini` section after confirming that the BMC and rescue
 snapshot refer to the same physical server. Restart `kvm-hub` after changing
