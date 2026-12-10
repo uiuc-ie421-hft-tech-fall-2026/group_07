@@ -1,5 +1,23 @@
 # Implementation status and integration order
 
+## Current software and hardware gap check (2026-12-09)
+
+The software branch review after `99d3e35` merged the console video fallback, virtual-lab fixes, release rollback checks, and boot/media/NBD fixes. These are code and test results; the hardware acceptance below still needs direct evidence. The dated [2026-12-08 verification](VERIFICATION-2026-12-08.md) remains a snapshot of its earlier deployment.
+
+| Plan | Now in the code | Still missing or unverified |
+|---|---|---|
+| M1 security | Authenticated console, TLS proxy, audit, and mutation gates. | Live denial checks for every mutation and video/control proxy path. |
+| M2 GPIO | Reset, power LED, and CMOS interlock APIs with hardware-shim tests. | Confirm pin map, electrical isolation, polarity, and target behavior. Do not overwrite the Pi's local pinout configuration. |
+| M3 netboot | Catalog, isolated boot assets, toggle API; a damaged catalog now stays intact and visibly degraded. | Dedicated boot interface or isolated VLAN, DHCP isolation, image deployment, and BIOS/UEFI target boot. |
+| M4 rescue | Alpine builder and NFS work-storage helper. | Build/deploy one rescue image and NFS export, then verify a target boot and persistent marker. Storage hardware is still undecided. |
+| M5 console | Rack and console, BMC bridge, media and NBD controls; capture remains visible until the BMC draws a frame. | Capture-node link, Pico HID parity, and repeated physical video/input checks. |
+| M6 BMC | X9 IPMI telemetry, power controls behind capability gates, iKVM bridge and read-only fleet view. | Supervised power-mutation acceptance, SOL, virtual media, other vendors, and long-run iKVM reliability. X9 fan duty is not usable with the present driver and firmware. |
+| M7 agent | Live read-only first-test playbook, persisted result and operator takeover; hosted agent approval machinery. | Multi-step supervised remediation, image interpretation, outcome verification, and reliable live model summary. |
+| M8 evaluation | Scorer and synthetic tests. | Two documented injected-fault runs with TTR and first-test correctness. |
+| Extended 6–13 | JTAG probe, EDAC/DMI collectors, inventory import, memory findings, monitor and rack view exist in varying degrees. | USB NCM enumeration, collector-to-API bridge, per-DIMM/CAD map, thermal camera, 5G/WireGuard, and the cited science primer are not accepted. The Vite/TypeScript migration remains optional. |
+
+The next software-only work with a clear backend is automatic rescue inventory ingestion and a BMC/SMBIOS merge. The MVP hardware path needs the capture/Pico wiring and an isolated boot network before software tests can prove parity or rescue boot acceptance.
+
 Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and all remote branch tips. This is a code and documentation inventory, not a claim of hardware acceptance. `main` was then the original prototype; it now contains this work through the Pi integration branch (e6f04be).
 
 | MVP | Code status | Remaining evidence or work |
