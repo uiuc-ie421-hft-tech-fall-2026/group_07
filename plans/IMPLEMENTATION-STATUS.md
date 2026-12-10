@@ -1,6 +1,15 @@
 # Implementation status and integration order
 
-## Recheck at `8258e86` (2026-12-10)
+## Recheck at `733065b` (2026-12-10)
+
+Five focused commits through `733065b` added read-only BMC/rescue identity
+candidate review and made repeated agent sensor checks compare warning states
+instead of changing numeric readings. The full suite passed; the Pi runs
+`733065b`. Live, the Inventory tab reported no reviewed rescue snapshots,
+and the supervised agent completed the VBAT sensor read, event-log follow-up,
+and unchanged warning-state recheck. The Pi's fleet summary currently has a
+successful OpenAI result; the older API 400 note below is dated evidence.
+No target action or automatic inventory link was made.
 
 Three focused commits through `fe0235a` added an operator-triggered, read-only
 outcome recheck of the first diagnostic observation. It persists the new

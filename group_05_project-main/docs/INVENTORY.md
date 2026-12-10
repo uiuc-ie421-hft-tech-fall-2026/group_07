@@ -21,6 +21,14 @@ require a target-side observation.
 The Inventory tab offers **Read BMC inventory** for each configured BMC target,
 including when no rescue snapshot has been recorded.
 
+For an unlinked BMC, **Review rescue matches** calls authenticated, read-only
+`GET /hub/api/inventory/candidates/<server>`. It compares the current BMC FRU
+with each reviewed rescue snapshot and shows matching and conflicting identity
+values. Exact serial or board serial agreement ranks as strong evidence;
+multiple other matching fields rank as possible evidence. Placeholder fields
+do not count. This ranking never writes `inventory_id` or asserts that two
+records are the same machine. If no rescue snapshots exist, the tab says so.
+
 Set `inventory_id = <machine_id>` in a server's protected
 `/etc/kvm/bmc-targets.ini` section after confirming that the BMC and rescue
 snapshot refer to the same physical server. Restart `kvm-hub` after changing

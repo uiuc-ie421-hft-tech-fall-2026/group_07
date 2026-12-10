@@ -3,3 +3,13 @@
 Authenticated `GET /api/agent/observation` returns an observation timestamp, the current GPIO power LED state and source, and video heartbeat health. It reads existing signals and performs no control action. Missing video produces `ok: false` with a null age. `input` reports which keyboard and mouse transport is selected (`gadget` or `uart`) and whether the hub could open it; see `docs/HID-LINK.md`. The power reading comes from a background sampler that refreshes it every second while anyone is polling, so this request never waits on the LED; interlocks always read it fresh. `action_in_progress` names the slow hardware action running now (`"power cycle"`, `"image mount"`, …) or is `null`; see `docs/GPIO.md`. `memory_finding` is the latest stored finding with its `recorded_at` and `recorded_by`, or `null`; it is recorded evidence, not a live measurement. BMC health is not included here: the console adds `bmc_health` from the authenticated `/api/bmc/health` proxy when the BMC is verified.
 
 The JSON shape can be passed directly to `agent/triage.py` for an offline first-test recommendation (`triage.py -` reads it from standard input). The console applies the same rules in `web/triage_rules.js` and shows the result on the Overview tab. A recommendation is not a diagnosis and does not run the test. The endpoint does not create an agent session or call a model.
+
+The hub's supervised playbook previews the first test against the same live
+BMC context it will use when the operator starts it. For a single configured
+BMC, it can run a read-only sensor check followed by an operator-triggered
+event-log check (or the reverse). It repeats each read, comparing sensor
+warning states rather than raw numeric drift. After the checks, the operator
+can recheck the first observation; unchanged, changed, and inconclusive
+describe observations, not whether a repair occurred. Session steps and the
+latest outcome persist across hub restarts. A manual rescue EDAC test remains
+an operator task and is never run by the hub agent.
