@@ -2,6 +2,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   const start = document.getElementById("playbook-start");
   const followup = document.getElementById("playbook-continue");
+  const verify = document.getElementById("playbook-verify");
   const takeover = document.getElementById("playbook-takeover");
   const status = document.getElementById("playbook-status");
   let current = null;
@@ -26,6 +27,10 @@ document.addEventListener("DOMContentLoaded", () => {
     followup.hidden = session?.state !== "awaiting_next_test" || !session.next_test?.id;
     followup.disabled = false;
     if (!followup.hidden) followup.textContent = `Run ${session.next_test.id}`;
+    const firstResult = session?.steps?.[0]?.result || session?.result;
+    verify.hidden = !["observed", "taken_over", "needs_operator"].includes(session?.state) ||
+      firstResult?.status !== "observed";
+    verify.disabled = false;
     takeover.hidden = !session || session.state === "taken_over";
     if (!session) { status.textContent = "No diagnostic session yet."; return; }
     const data = session.result?.data;
@@ -37,7 +42,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const verification = session.verification;
     const followupText = verification && verification.status !== "not_run"
       ? ` Follow-up: ${verification.status}. ${verification.detail || ""}` : "";
-    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}`;
+    const outcome = session.outcome ? ` Outcome check: ${session.outcome.status}. ${session.outcome.detail}` : "";
+    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}${outcome}`;
   }
   start.addEventListener("click", async () => {
     start.disabled = true;
@@ -57,6 +63,13 @@ document.addEventListener("DOMContentLoaded", () => {
       id: current.id, expected_test: current.next_test.id,
     })); }
     catch (error) { status.textContent = error.message; followup.disabled = false; }
+  });
+  verify.addEventListener("click", async () => {
+    if (!current?.id) return;
+    verify.disabled = true;
+    status.textContent = "Rechecking the first observation…";
+    try { render(await request("/verify", "POST", { id: current.id })); }
+    catch (error) { status.textContent = error.message; verify.disabled = false; }
   });
   takeover.addEventListener("click", async () => {
     try { render(await request("/takeover", "POST", { id: current.id })); }

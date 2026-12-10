@@ -9,6 +9,7 @@ const script = fs.readFileSync(path.join(__dirname, "../web/playbook.js"), "utf8
 
 test("first test runs only the hub preview the operator saw", async () => {
   const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-verify": element("button"),
                   "playbook-takeover": element("button"),
                   "playbook-status": element() };
   const calls = [];
@@ -35,6 +36,7 @@ test("first test runs only the hub preview the operator saw", async () => {
 
 test("operator can run one offered follow-up and sees both steps complete", async () => {
   const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-verify": element("button"),
                   "playbook-takeover": element("button"), "playbook-status": element() };
   const calls = [];
   const document = documentDouble(nodes);
@@ -56,4 +58,31 @@ test("operator can run one offered follow-up and sees both steps complete", asyn
   assert.equal(JSON.parse(calls[1][1].body).expected_test, "read_bmc_events");
   assert.equal(nodes["playbook-continue"].hidden, true);
   assert.match(nodes["playbook-status"].textContent, /read_bmc_events: observed/);
+  assert.equal(nodes["playbook-verify"].hidden, false);
+});
+
+test("operator can recheck the first observation without claiming repair", async () => {
+  const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-verify": element("button"), "playbook-takeover": element("button"),
+                  "playbook-status": element() };
+  const calls = [];
+  const document = documentDouble(nodes);
+  const first = { id: "p3", state: "observed", test: { id: "read_bmc_events" },
+                  result: { status: "observed" }, steps: [{ test: { id: "read_bmc_sensors" },
+                    result: { status: "observed" } }] };
+  vm.runInNewContext(script, { document, CustomEvent: CustomEventDouble,
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      return { ok: true, json: async () => ({ session: url.endsWith("/verify")
+        ? { ...first, outcome: { status: "unchanged", detail: "The first observation is unchanged." } }
+        : first }) };
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.equal(nodes["playbook-verify"].hidden, false);
+  await nodes["playbook-verify"].listeners.click();
+  assert.equal(calls[1][0], "/hub/api/agent/playbook/verify");
+  assert.equal(JSON.parse(calls[1][1].body).id, "p3");
+  assert.match(nodes["playbook-status"].textContent, /Outcome check: unchanged/);
 });
