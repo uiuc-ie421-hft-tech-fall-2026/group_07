@@ -9,7 +9,7 @@ fail() {
 }
 
 usage() {
-    printf 'Usage: rescue-work mount | status | probe-write TOKEN | probe-check TOKEN\n' >&2
+    printf 'Usage: rescue-work mount | status | inventory | probe-write TOKEN | probe-check TOKEN\n' >&2
     exit 2
 }
 
@@ -55,12 +55,14 @@ CONFIG=/etc/kvm-rescue.conf
 MOUNTS=/proc/mounts
 MOUNT_COMMAND=/bin/mount
 SYNC_COMMAND=/bin/sync
+INVENTORY_COMMAND=/usr/local/sbin/rescue-inventory
 WORK_DIR=/work
 if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
     CONFIG=${RESCUE_WORK_TEST_CONFIG:?Missing test config}
     MOUNTS=${RESCUE_WORK_TEST_MOUNTS:?Missing test mounts fixture}
     MOUNT_COMMAND=${RESCUE_WORK_TEST_MOUNT:?Missing fake mount command}
     SYNC_COMMAND=${RESCUE_WORK_TEST_SYNC:?Missing fake sync command}
+    INVENTORY_COMMAND=${RESCUE_WORK_TEST_INVENTORY:-$INVENTORY_COMMAND}
 fi
 
 [ -r "$CONFIG" ] || fail "Cannot read $CONFIG"
@@ -107,7 +109,7 @@ fi
 
 command=${1:-}
 case "$command" in
-    mount | status) [ "$#" -eq 1 ] || usage ;;
+    mount | status | inventory) [ "$#" -eq 1 ] || usage ;;
     probe-write | probe-check)
         [ "$#" -eq 2 ] || usage
         TOKEN=$2
@@ -201,12 +203,26 @@ fi
 target_dir=$WORK_DIR/$TARGET_ID
 check_no_symlinks "$target_dir"
 cd -P "$WORK_DIR" || fail "Cannot enter work mount"
-if [ "$command" = probe-write ] && [ ! -d "$TARGET_ID" ]; then
+if { [ "$command" = probe-write ] || [ "$command" = inventory ]; } && [ ! -d "$TARGET_ID" ]; then
     mkdir -m 0700 "$TARGET_ID" || fail "Cannot create target directory"
 fi
 [ -d "$TARGET_ID" ] && [ ! -L "$TARGET_ID" ] || fail "Missing or unsafe target directory"
 cd -P "$TARGET_ID" || fail "Cannot enter target directory"
 [ "$(pwd -P)" = "$target_dir" ] || fail "Target directory resolved outside work storage"
+if [ "$command" = inventory ]; then
+    [ ! -L inventory.json ] || fail "Refusing symlink inventory snapshot"
+    snapshot=$(mktemp .inventory.XXXXXXXX) || fail "Cannot stage inventory snapshot"
+    trap 'rm -f -- "$snapshot"' EXIT HUP INT TERM
+    if ! "$INVENTORY_COMMAND" > "$snapshot"; then fail "Inventory collection failed"; fi
+    [ -s "$snapshot" ] || fail "Inventory collector returned no data"
+    require_mount
+    "$SYNC_COMMAND" || fail "Could not flush staged inventory"
+    mv -f -- "$snapshot" inventory.json || fail "Cannot publish inventory snapshot"
+    trap - EXIT HUP INT TERM
+    "$SYNC_COMMAND" || fail "Could not flush published inventory"
+    printf 'Inventory saved: %s/inventory.json\n' "$target_dir"
+    exit 0
+fi
 probe_dir=.rescue-probe-$TOKEN
 if [ "$command" = probe-write ]; then
     mkdir -m 0700 "$probe_dir" || fail "Probe already exists or cannot be created; choose a new token"
