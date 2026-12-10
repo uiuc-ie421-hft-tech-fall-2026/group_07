@@ -205,6 +205,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   let serverIpKnown = false;
   let whepGeneration = 0;
   const bmcFrame = document.getElementById("bmc-video");
+  const bmcVideoNote = document.getElementById("bmc-video-note");
   const videoSource = document.getElementById("video-source");
   let videoSourcePreference = videoSource?.value || "auto";
   let bmcAvailable = null;
@@ -229,6 +230,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   // count, so a late report from a page already unloaded changes nothing.
   let bmcLoad = 0;
 
+  function bmcNote(message) {
+    if (!bmcVideoNote) return;
+    bmcVideoNote.textContent = message || "";
+    bmcVideoNote.hidden = !message;
+  }
+
   async function startVideo() {
     if (!consoleVisible()) return;
     if (!window.__bmcVideoSource && !currentPeerConnection) startWhep();
@@ -237,6 +244,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       try { bmcAvailable = (await fetch("/bmc-video-ready", { credentials: "same-origin" })).ok; }
       catch { bmcAvailable = false; }
     }
+    if (!bmcAvailable) bmcNote("BMC video unavailable; capture selected.");
     if (!consoleVisible() || videoSourcePreference === "capture" || !bmcAvailable || !bmcFrame) return;
     if (!bmcFrame.src || bmcFrame.src === "about:blank") {
       bmcLoad += 1;
@@ -245,6 +253,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   function showBmcVideo() {
+    bmcNote("");
     window.__bmcVideoSource = true;
     document.dispatchEvent(new CustomEvent("bmc:source"));
     stopWhep();
@@ -268,9 +277,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // The BMC cannot show video here (another viewer holds it, or its console never drew):
   // capture video takes the screen back until the page is reloaded.
-  function backToCapture() {
+  function backToCapture(reason) {
     bmcAvailable = false;
     unloadBmcVideo();
+    bmcNote(reason === "busy" ? "BMC video in use elsewhere; capture selected." :
+      "BMC video disconnected; capture selected.");
     document.getElementById("video-health-status")?.removeAttribute("hidden");
     if (consoleVisible() && !currentPeerConnection) startWhep();
   }
@@ -281,11 +292,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (data?.type !== "bmc-video" || data.load !== String(bmcLoad)) return;
     if (bmcFrame.src === "about:blank" || !consoleVisible()) return;
     if (data.state === "active" && videoSourcePreference !== "capture") showBmcVideo();
-    else if (data.state === "busy" || data.state === "failed") backToCapture();
+    else if (data.state === "busy" || data.state === "failed") backToCapture(data.state);
   });
 
   videoSource?.addEventListener("change", () => {
     videoSourcePreference = videoSource.value;
+    bmcNote("");
     if (videoSourcePreference === "capture") {
       unloadBmcVideo();
       if (consoleVisible() && !currentPeerConnection) startWhep();

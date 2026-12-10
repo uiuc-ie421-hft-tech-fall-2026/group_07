@@ -130,7 +130,7 @@ function makeForm(fields) {
 
 function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHidden = false } = {}) {
   const ids = [
-    "video", "bmc-video", "video-source", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
+    "video", "bmc-video", "bmc-video-note", "video-source", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
     "upload-btn", "uploadStatus", "fileList", "eject-btn", "boot-image-list", "boot-source-status",
     "refresh-boot-images", "boot-current-image", "netboot-service-status", "netboot-service-details", "netboot-toggle",
@@ -452,6 +452,7 @@ for (const state of ["failed", "busy"]) {
     assert.equal(frame.src, "about:blank");
     assert.equal(frame.hidden, true);
     assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
+    assert.match(h.byId("bmc-video-note").textContent, state === "busy" ? /in use elsewhere/ : /disconnected/);
     assert.equal(h.peerConnections.length, 2, "capture video restarts");
     assert.equal(h.peerConnections[1].closed, undefined);
   });
@@ -498,6 +499,17 @@ test("video source selector keeps capture and can retry a failed BMC viewer", as
   await select.fire("change");
   await h.settle();
   assert.equal(frame.src, "/bmc-console.html#3");
+});
+
+test("unready BMC source explains why capture stays selected", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready"
+    ? response(null, { ok: false, status: 503 }) : undefined, { immediateTimerDelays: [] });
+  await h.settle();
+  assert.match(h.byId("bmc-video-note").textContent, /BMC video unavailable/);
+  assert.equal(h.byId("bmc-video").src || "", "");
+  h.byId("video-source").value = "capture";
+  await h.byId("video-source").fire("change");
+  assert.equal(h.byId("bmc-video-note").hidden, true);
 });
 
 test("WHEP errors expose failed connection state and schedule a retry", async () => {
