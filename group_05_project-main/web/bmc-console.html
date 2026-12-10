@@ -55,7 +55,7 @@
           viewer = null;
           current.disconnect();
           status.textContent = "BMC connected but sent no full video frame";
-          report("failed");
+          report("no-frame");
           if (!document.hidden) {
             retryTimer = setTimeout(connect, retryMs);
             retryMs = Math.min(retryMs * 2, 30000);

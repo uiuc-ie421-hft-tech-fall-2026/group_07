@@ -281,6 +281,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     bmcAvailable = false;
     unloadBmcVideo();
     bmcNote(reason === "busy" ? "BMC video in use elsewhere; capture selected." :
+      reason === "no-frame" ? "BMC connected but sent no full frame; capture selected." :
       "BMC video disconnected; capture selected.");
     document.getElementById("video-health-status")?.removeAttribute("hidden");
     if (consoleVisible() && !currentPeerConnection) startWhep();
@@ -292,7 +293,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (data?.type !== "bmc-video" || data.load !== String(bmcLoad)) return;
     if (bmcFrame.src === "about:blank" || !consoleVisible()) return;
     if (data.state === "active" && videoSourcePreference !== "capture") showBmcVideo();
-    else if (data.state === "busy" || data.state === "failed") backToCapture(data.state);
+    else if (["busy", "failed", "no-frame"].includes(data.state)) backToCapture(data.state);
   });
 
   videoSource?.addEventListener("change", () => {

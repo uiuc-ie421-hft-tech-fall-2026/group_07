@@ -438,7 +438,7 @@ test("BMC source replaces capture video only once the BMC console draws a frame"
   assert.equal(h.document.body.classList.contains("bmc-video-active"), true);
 });
 
-for (const state of ["failed", "busy"]) {
+for (const state of ["failed", "busy", "no-frame"]) {
   test(`a BMC console that reports ${state} hands the screen back to capture video`, async () => {
     const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
       { immediateTimerDelays: [] });
@@ -452,7 +452,8 @@ for (const state of ["failed", "busy"]) {
     assert.equal(frame.src, "about:blank");
     assert.equal(frame.hidden, true);
     assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
-    assert.match(h.byId("bmc-video-note").textContent, state === "busy" ? /in use elsewhere/ : /disconnected/);
+    assert.match(h.byId("bmc-video-note").textContent,
+      state === "busy" ? /in use elsewhere/ : state === "no-frame" ? /no full frame/ : /disconnected/);
     assert.equal(h.peerConnections.length, 2, "capture video restarts");
     assert.equal(h.peerConnections[1].closed, undefined);
   });

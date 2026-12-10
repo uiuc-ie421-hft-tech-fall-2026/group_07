@@ -127,9 +127,9 @@ test("a connected viewer that never draws a full frame releases the X9 slot", ()
   assert.deepEqual(page.delays(), [20000]);
   page.runTimer();
   assert.equal(page.viewers[0].disconnected, true);
-  assert.deepEqual(page.states(), ["failed"]);
+  assert.deepEqual(page.states(), ["no-frame"]);
   page.viewers[0].fire("videoframe", { full: true });
-  assert.deepEqual(page.states(), ["failed"]);
+  assert.deepEqual(page.states(), ["no-frame"]);
 });
 
 test("a viewer taken over or turned away tells the dashboard the BMC is busy", () => {
