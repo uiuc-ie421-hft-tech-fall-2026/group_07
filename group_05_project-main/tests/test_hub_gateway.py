@@ -362,6 +362,21 @@ class PlaybookPreviewApiTest(GatewayCase):
         self.assertEqual((status, body["next_test"]["id"]), (200, "read_bmc_sensors"))
         self.assertEqual(seen, [("session=op", "bob")])
 
+    def test_followup_route_passes_expected_test_to_supervised_session(self):
+        seen = []
+
+        def continue_test(session_id, expected_test, cookie, actor):
+            seen.append((session_id, expected_test, cookie, actor))
+            return {"id": session_id, "test": {"id": expected_test}, "state": "observed"}
+
+        self.service.playbook.continue_test = continue_test
+        path = "/hub/api/agent/playbook/continue"
+        body = {"id": "p1", "expected_test": "read_bmc_events"}
+        self.assertEqual(self.json_request("POST", path, body)[0], 401)
+        status, result = self.json_request("POST", path, body, {"Cookie": "session=op"})
+        self.assertEqual((status, result["session"]["state"]), (200, "observed"))
+        self.assertEqual(seen, [("p1", "read_bmc_events", "session=op", "bob")])
+
 
 class McpHttpTest(GatewayCase):
     def test_nbd_websocket_requires_an_authorized_token(self):

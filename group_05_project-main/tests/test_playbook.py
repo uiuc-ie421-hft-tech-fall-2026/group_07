@@ -95,6 +95,30 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual([call[0] for call in hub.calls], ["server_overview", "get_sensors", "get_sensors"])
             self.assertEqual(session["verification"]["status"], "confirmed")
             self.assertTrue(all(call[2]["access"] == "read" for call in hub.calls))
+            self.assertEqual(session["state"], "awaiting_next_test")
+            self.assertEqual(session["next_test"]["id"], "read_bmc_events")
+
+    def test_operator_runs_one_followup_and_history_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            hub.call = self._warning_call(hub)
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *args, **kwargs: Response({"power": {"state": "on"}})):
+                first = playbook.start("sid=local", "operator")
+            with self.assertRaisesRegex(ValueError, "follow-up test changed"):
+                playbook.continue_test(first["id"], "power", "sid=local", "operator")
+            finished = playbook.continue_test(first["id"], "read_bmc_events", "sid=local", "operator")
+            self.assertEqual(finished["state"], "observed")
+            self.assertEqual([step["test"]["id"] for step in finished["steps"]],
+                             ["read_bmc_sensors", "read_bmc_events"])
+            self.assertEqual(finished["verification"]["status"], "confirmed")
+            self.assertEqual([call[0] for call in hub.calls],
+                             ["server_overview", "get_sensors", "get_sensors", "get_event_log", "get_event_log"])
+            with self.assertRaisesRegex(ValueError, "not awaiting"):
+                playbook.continue_test(first["id"], "read_bmc_events", "sid=local", "operator")
+            restored = Playbook(hub, "http://127.0.0.1:8000", directory)
+            self.assertEqual(len(restored.current()["steps"]), 2)
 
     def test_preview_uses_same_bmc_context_and_stale_choice_runs_nothing(self):
         with tempfile.TemporaryDirectory() as directory:

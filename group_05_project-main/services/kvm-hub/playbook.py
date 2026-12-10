@@ -86,6 +86,31 @@ class Playbook:
         observation, _ = self._observe(cookie, actor)
         return triage.recommend(observation)
 
+    def _run_test(self, test, cookie, actor, servers):
+        try:
+            if test["method"] == "manual":
+                return {"status": "needs_operator", "detail": "Run rescue-edac on the target rescue console."}
+            if test["id"] == "check_power_state":
+                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    return {"status": "observed", "data": json.loads(response.read(1 << 20))}
+            if len(servers) != 1:
+                return {"status": "needs_operator", "detail": "Select a server before reading its BMC."}
+            tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
+            data, _ = self.hub.call(tool, {"server": servers[0]},
+                                    caller={"name": "playbook:" + actor, "access": "read"})
+            return {"status": "observed", "server": servers[0], "data": data}
+        except Exception as error:
+            return {"status": "failed", "detail": str(error)[:300]}
+
+    @staticmethod
+    def _followup(test, result, servers):
+        if result["status"] != "observed" or len(servers) != 1:
+            return None
+        next_id = {"read_bmc_sensors": "read_bmc_events",
+                   "read_bmc_events": "read_bmc_sensors"}.get(test["id"])
+        return {"id": next_id, **triage.TESTS[next_id]} if next_id else None
+
     def start(self, cookie, actor, expected_test=None):
         observation, servers = self._observe(cookie, actor)
         decision = triage.recommend(observation)
@@ -99,30 +124,40 @@ class Playbook:
             if self.session and self.session["state"] == "running":
                 raise ValueError("a diagnostic test is already running")
             self._save(session)
-        try:
-            if test["method"] == "manual":
-                result = {"status": "needs_operator", "detail": "Run rescue-edac on the target rescue console."}
-            elif test["id"] == "check_power_state":
-                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    result = {"status": "observed", "data": json.loads(response.read(1 << 20))}
-            else:
-                if len(servers) != 1:
-                    result = {"status": "needs_operator", "detail": "Select a server before reading its BMC."}
-                else:
-                    tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
-                    data, _ = self.hub.call(tool, {"server": servers[0]},
-                                            caller={"name": "playbook:" + actor, "access": "read"})
-                    result = {"status": "observed", "server": servers[0], "data": data}
-        except Exception as error:
-            result = {"status": "failed", "detail": str(error)[:300]}
+        result = self._run_test(test, cookie, actor, servers)
         verification = self._verify(test, result, cookie, actor, servers)
+        followup = self._followup(test, result, servers)
         with self.lock:
             # An operator may take over while the read is in progress.
             if self.session["id"] == session["id"]:
-                finished = dict(self.session, result=result, verification=verification)
+                finished = dict(self.session, result=result, verification=verification,
+                                steps=[{"test": test, "result": result, "verification": verification}],
+                                next_test=followup)
                 if finished["state"] != "taken_over":
-                    finished["state"] = "needs_operator" if result["status"] != "observed" else "observed"
+                    finished["state"] = "needs_operator" if result["status"] != "observed" else (
+                        "awaiting_next_test" if followup else "observed")
+                self._save(finished)
+            return self.session
+
+    def continue_test(self, session_id, expected_test, cookie, actor):
+        with self.lock:
+            if not self.session or self.session["id"] != session_id or self.session["state"] != "awaiting_next_test":
+                raise ValueError("diagnostic session is not awaiting a follow-up test")
+            test = self.session.get("next_test")
+            if not test or test["id"] != expected_test:
+                raise ValueError("follow-up test changed; review the session before running it")
+            self._save(dict(self.session, state="running"))
+        servers = list(self.hub.targets)
+        result = self._run_test(test, cookie, actor, servers)
+        verification = self._verify(test, result, cookie, actor, servers)
+        with self.lock:
+            if self.session["id"] == session_id:
+                finished = dict(self.session, test=test, result=result, verification=verification,
+                                steps=[*self.session.get("steps", []),
+                                       {"test": test, "result": result, "verification": verification}],
+                                next_test=None)
+                if finished["state"] != "taken_over":
+                    finished["state"] = "observed" if result["status"] == "observed" else "needs_operator"
                 self._save(finished)
             return self.session
 

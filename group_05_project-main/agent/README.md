@@ -17,4 +17,12 @@ single-target BMC check as a run. `POST /hub/api/agent/playbook` may include
 `expected_test`; if the recommendation changed, the hub refuses to run a
 different test and the operator should review a new preview.
 
+After a successful BMC sensor or event read, the session offers one different
+read-only BMC follow-up (`read_bmc_events` after sensors, or sensors after
+events). An operator must trigger `POST /hub/api/agent/playbook/continue` with
+the session ID and expected test. The hub records both steps and their repeat
+reads in the private session file; a takeover or a stale test ID blocks the
+follow-up. This gathers corroborating evidence only and never changes power,
+boot media, fan settings, or the target OS.
+
 `triage-cases.json` lists observations with the expected cause and first test. `tests/test_triage.py` and the console copy of the rules in `web/triage_rules.js` are both checked against it, so change the rules in both places and extend the cases together.

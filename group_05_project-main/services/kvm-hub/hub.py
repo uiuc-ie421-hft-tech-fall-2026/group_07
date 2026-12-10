@@ -546,6 +546,15 @@ class Handler(BaseHTTPRequestHandler):
                 service.hub.audit({"tool": "playbook_first_test", "actor": name, "ok": True,
                                    "arguments": {"test": session["test"]["id"], "state": session["state"]}})
                 return self.send_json(200, {"session": session})
+            if path == "agent/playbook/continue" and method == "POST":
+                if not need("operator"):
+                    return
+                body = self.read_json()
+                session = service.playbook.continue_test(body.get("id"), body.get("expected_test"),
+                                                        self.headers.get("Cookie", ""), name)
+                service.hub.audit({"tool": "playbook_followup_test", "actor": name, "ok": True,
+                                   "arguments": {"test": session["test"]["id"], "state": session["state"]}})
+                return self.send_json(200, {"session": session})
             if path == "agent/playbook/takeover" and method == "POST":
                 if not need("operator"):
                     return
