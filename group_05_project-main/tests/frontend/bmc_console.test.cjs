@@ -120,6 +120,18 @@ test("the page tells the dashboard once a viewer draws, with its load number, to
   ]);
 });
 
+test("a connected viewer that never draws a full frame releases the X9 slot", () => {
+  const page = loadPage();
+  page.viewers[0].fire("connect");
+  page.viewers[0].fire("videoframe", { full: false });
+  assert.deepEqual(page.delays(), [20000]);
+  page.runTimer();
+  assert.equal(page.viewers[0].disconnected, true);
+  assert.deepEqual(page.states(), ["failed"]);
+  page.viewers[0].fire("videoframe", { full: true });
+  assert.deepEqual(page.states(), ["failed"]);
+});
+
 test("a viewer taken over or turned away tells the dashboard the BMC is busy", () => {
   const page = loadPage();
   page.viewers[0].fire("videoframe", { full: true });

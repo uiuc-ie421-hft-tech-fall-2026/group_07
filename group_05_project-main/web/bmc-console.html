@@ -42,6 +42,7 @@
       });
       viewer = current;
       let drew = false;
+      let firstFrameTimer = null;
       // rfb.js asks ATEN for no cursor encoding and skips ATEN's own cursor message, so
       // its cursor stays empty and the pointer would vanish over the screen: show a dot.
       current.showDotCursor = true;
@@ -49,18 +50,32 @@
       current.resizeSession = false;
       current.addEventListener("connect", () => {
         status.textContent = "BMC session connected · waiting for video frame…";
+        firstFrameTimer = setTimeout(() => {
+          if (viewer !== current || drew) return;
+          viewer = null;
+          current.disconnect();
+          status.textContent = "BMC connected but sent no full video frame";
+          report("failed");
+          if (!document.hidden) {
+            retryTimer = setTimeout(connect, retryMs);
+            retryMs = Math.min(retryMs * 2, 30000);
+          }
+        }, 20000);
       });
       current.addEventListener("videoframe", (event) => {
+        if (viewer !== current) return;
         retryMs = 2000;
         status.textContent = event.detail.full ? "BMC video active" :
           "BMC video updating · waiting for full frame…";
         if (event.detail.full && !drew) {
           drew = true;
+          clearTimeout(firstFrameTimer);
           report("active");
         }
       });
       current.addEventListener("disconnect", (event) => {
         if (viewer !== current) return;
+        clearTimeout(firstFrameTimer);
         viewer = null;
         if (event.detail.code === 4009 || event.detail.code === 4010) {
           status.textContent = "BMC video in use elsewhere · reload to take over";
