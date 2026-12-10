@@ -113,6 +113,7 @@ test("the page tells the dashboard once a viewer draws, with its load number, to
   page.viewers[0].fire("connect");
   assert.deepEqual(page.posted, []);
   page.viewers[0].fire("videoframe", { full: false });
+  assert.deepEqual(page.posted, []);
   page.viewers[0].fire("videoframe", { full: true });
   assert.deepEqual(page.posted, [
     { data: { type: "bmc-video", state: "active", load: "7" }, targetOrigin: "https://kvm.lab" },
@@ -129,18 +130,18 @@ test("a viewer taken over or turned away tells the dashboard the BMC is busy", (
   assert.deepEqual(page.states(), ["active", "busy", "busy"]);
 });
 
-test("a connection that ends before drawing reports failed; one that drew retries quietly", () => {
+test("a connection failure after a full frame returns the parent to capture", () => {
   const page = loadPage();
   page.viewers[0].fire("disconnect", { code: 1006, clean: false });
   assert.deepEqual(page.states(), ["failed"]);
   page.runTimer();
   page.viewers[1].fire("videoframe", { full: true });
   page.viewers[1].fire("disconnect", { code: 1006, clean: false });
-  assert.deepEqual(page.states(), ["failed", "active"]);
+  assert.deepEqual(page.states(), ["failed", "active", "failed"]);
   page.runTimer();
   page.viewers[2].fire("securityfailure", { status: 1 });
   page.viewers[2].fire("disconnect", { code: 1000, clean: true });
-  assert.deepEqual(page.states(), ["failed", "active", "failed"]);
+  assert.deepEqual(page.states(), ["failed", "active", "failed", "failed"]);
 });
 
 test("a page opened on its own, outside the dashboard, posts nothing", () => {
