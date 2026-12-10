@@ -1,8 +1,9 @@
 #!/bin/bash
 # Start the hub inside the lab container: build kvm-web from the mounted checkout, then run
 # kvm-web, kvm-hub and Caddy the way the systemd units do, with lab-only state under /lab.
-# Nothing here touches hardware: the front-panel pins are a fake `pinctrl`, netboot stays off,
-# and the BMCs are the fake_bmc.py containers named in compose.yaml.
+# No hardware is driven: the front-panel pins are a fake `pinctrl`, netboot stays off, and the
+# managed BMCs are the fake_bmc.py containers in compose.yaml. The network is real, though:
+# discover_bmcs can ping and fingerprint any network the container reaches (see README.md).
 set -euo pipefail
 
 SRC=/src
@@ -11,10 +12,13 @@ PASSWORD="${LAB_PASSWORD:-lab-password-123}"
 BMC_USER="${BMC_USER:-lab}"
 BMC_PASSWORD="${BMC_PASSWORD:-lab-bmc-password}"
 
-mkdir -p "$LAB"/{build,bin,etc,state/agent,state/sessions,state/audit,run/config,run/uploads,run/netboot/images}
+mkdir -p "$LAB"/{build,bin,etc,state/agent,state/sessions,state/audit,state/diagnostics,state/inventory} \
+    "$LAB"/{run/config,run/uploads,run/netboot/images}
 
 echo "lab: building kvm-web..."
-make -s -C "$SRC" -j"$(nproc)" BUILD_DIR="$LAB/build" all
+# From scratch every time, as install.sh does: `restart hub` keeps /lab/build, and the
+# Makefile does not list every header an object depends on.
+make -s -B -C "$SRC" -j"$(nproc)" BUILD_DIR="$LAB/build" all
 
 # Sign-in: the same Argon2id format scripts/gen_password.sh writes.
 hash_password() {
@@ -51,7 +55,7 @@ exit 0
 EOF
 chmod 755 "$LAB/bin/pinctrl"
 
-# BMC targets: the fake BMC containers, read access only.
+# BMC targets: the fake BMC containers, at LAB_BMC_ACCESS (read unless set to control).
 {
     printf '[hub]\naudit_log = %s/state/bmc-mcp.jsonl\npoll_seconds = %s\n' "$LAB" "${LAB_POLL_SECONDS:-20}"
     while read -r name host description; do
@@ -78,7 +82,7 @@ def swap(old, new):
         sys.exit(f"lab: config/Caddyfile no longer contains {old!r}; update lab/hub-start.sh")
     text = text.replace(old, new, 1)
 swap("kvm.lab {", "http://:8080 {")
-swap("\ttls internal\n", "")
+swap("\ttls internal\n\n", "")
 # install.sh links web/hid_mappings.csv to config/; the mount is read-only, so serve it from there.
 swap("\t\t\thandle {\n\t\t\t\troot * /opt/pikvm/web\n",
      "\t\t\thandle /hid_mappings.csv {\n\t\t\t\troot * /src/config\n\t\t\t\tfile_server\n\t\t\t}\n\n"
@@ -88,25 +92,51 @@ EOF
 caddy validate --config "$LAB/etc/Caddyfile" --adapter caddyfile >/dev/null 2>"$LAB/state/caddy-validate.log" \
     || { cat "$LAB/state/caddy-validate.log"; exit 1; }
 
-# kvm-web serves web/ and reads config/ relative to its working directory.
+# kvm-web serves web/ and reads config/ relative to its working directory. Its unit also loads
+# /etc/pikvm/netboot.conf, installed from config/netboot.conf: pass those values on (the boot
+# server's address among them), with the files kvm-web writes or reads under /lab. ENABLE
+# stays 0, and nothing here starts DHCP or TFTP.
+mapfile -t netboot_env < <(grep -E '^[A-Z_]+=' "$SRC/config/netboot.conf")
 ln -sfn "$SRC/web" "$LAB/run/web"
 cd "$LAB/run"
-env PATH="$LAB/bin:$PATH" PORT=8000 LOG_LEVEL=info LISTEN_ADDR=127.0.0.1 \
+env PATH="$LAB/bin:$PATH" "${netboot_env[@]}" PORT=8000 LOG_LEVEL=info LISTEN_ADDR=127.0.0.1 \
     KVM_AUTH_CONF="$LAB/etc/auth.conf" KVM_SESSION_DIR="$LAB/state/sessions" \
     KVM_AUDIT_PATH="$LAB/state/audit/actions.jsonl" KVM_AUTH_DISABLED=0 KVM_COOKIE_SECURE=0 \
     KVM_BMC_VERIFIED=0 NETBOOT_IMAGE_ROOT="$LAB/run/netboot/images" \
+    NETBOOT_MENU_PATH="$LAB/run/netboot/http/boot/menu.ipxe" \
+    NETBOOT_RESCUE_ROOT="$LAB/run/netboot/rescue" \
+    KVM_MEMORY_FINDINGS_PATH="$LAB/state/diagnostics/memory.jsonl" \
+    KVM_INVENTORY_PATH="$LAB/state/inventory/snapshots.jsonl" \
     "$LAB/build/kvm-web" &
+web_pid=$!
 
 cd "$SRC"
 env KVM_WEB_URL=http://127.0.0.1:8000 KVM_BMC_TARGETS="$LAB/etc/bmc-targets.ini" \
     KVM_HUB_TOKENS="$LAB/etc/hub-tokens" KVM_AGENT_CONF="$LAB/etc/agent.conf" \
     KVM_AGENT_STATE="$LAB/state/agent" KVM_HOST=localhost \
     /opt/hub-venv/bin/python3 services/kvm-hub/hub.py serve --listen 127.0.0.1:8003 &
+hub_pid=$!
 
 caddy run --config "$LAB/etc/Caddyfile" --adapter caddyfile 2>"$LAB/state/caddy.log" &
+caddy_pid=$!
+
+# `docker compose stop` sends TERM: pass it on to the three, and let them finish before exiting.
+stop_hub() { kill "$web_pid" "$hub_pid" "$caddy_pid" 2>/dev/null || true; wait; }
+trap 'stop_hub; exit 143' TERM
+trap 'stop_hub; exit 130' INT
 
 echo "lab: hub is starting. Open http://localhost:${LAB_PORT:-8080} and sign in as admin / $PASSWORD"
 # If any of the three exits, stop the container so the failure is visible in `docker compose ps`.
-wait -n
-echo "lab: a hub process exited; stopping." >&2
+ended= status=0
+wait -n -p ended "$web_pid" "$hub_pid" "$caddy_pid" || status=$?
+case "$ended" in
+    "$web_pid") name=kvm-web ;;
+    "$hub_pid") name=kvm-hub ;;
+    "$caddy_pid") name=Caddy ;;
+    *) name="a hub process" ;;
+esac
+echo "lab: $name exited with status $status; stopping." >&2
+# kvm-web and kvm-hub log to the container; Caddy logs to a file.
+if [ "$ended" = "$caddy_pid" ]; then tail -n 20 "$LAB/state/caddy.log" >&2 || true; fi
+stop_hub
 exit 1

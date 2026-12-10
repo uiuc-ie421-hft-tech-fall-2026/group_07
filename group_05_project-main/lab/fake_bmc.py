@@ -34,6 +34,7 @@ CHASSIS = "/redfish/v1/Chassis/1"
 MANAGER = "/redfish/v1/Managers/1"
 RESET = SYSTEM + "/Actions/ComputerSystem.Reset"
 RESET_TYPES = ["On", "ForceOff", "GracefulShutdown", "ForceRestart", "PowerCycle"]
+SCENARIOS = ["healthy", "attention", "off", "down"]
 
 
 class Bmc:
@@ -90,7 +91,9 @@ class Bmc:
             power_control = [{"Name": "System Power", "PowerConsumedWatts": int(self._drift(610 if hot else 380, 12))}]
         gpu = SYSTEM + "/PCIeDevices/gpu0"
         nic = SYSTEM + "/PCIeDevices/nic0"
-        return {
+        entries = MANAGER + "/LogServices/SEL/Entries"
+        events = [{"@odata.id": f"{entries}/{event['Id']}", **event} for event in self.events]
+        tree = {
             "/redfish/v1": {
                 "@odata.id": "/redfish/v1/", "RedfishVersion": "1.11.0", "Vendor": "LabFake",
                 "Product": "Virtual lab BMC", "Name": f"Fake BMC {self.name}",
@@ -139,10 +142,12 @@ class Bmc:
                 "@odata.id": MANAGER, "FirmwareVersion": "0.1-lab", "Manufacturer": "LabFake", "Model": "FakeBMC",
                 "LogServices": {"@odata.id": MANAGER + "/LogServices"}},
             MANAGER + "/LogServices": {"Members": [{"@odata.id": MANAGER + "/LogServices/SEL"}]},
-            MANAGER + "/LogServices/SEL": {"Entries": {"@odata.id": MANAGER + "/LogServices/SEL/Entries"}},
-            MANAGER + "/LogServices/SEL/Entries": {
-                "Members@odata.count": len(self.events), "Members": list(self.events)},
+            MANAGER + "/LogServices/SEL": {"Entries": {"@odata.id": entries}},
+            entries: {"Members@odata.count": len(events), "Members": events},
         }
+        # Each entry is its own resource too, as Redfish has it.
+        tree.update({event["@odata.id"]: event for event in events})
+        return tree
 
     def log(self, message, sensor="System Event"):
         self.events.append({"Id": str(len(self.events) + 1),
@@ -176,16 +181,22 @@ def make_handler(bmc, user, password):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt, *args):  # one line per write is enough for a lab
-            if self.command != "GET":
+            # command is None or "" (and path unset) when the request line could not be read.
+            if self.command and self.command != "GET":
                 print(f"{bmc.name}: {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}", flush=True)
 
         def _reply(self, status, body=None, content_type="application/json"):
             payload = b"" if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(status)
+            if self.close_connection:
+                self.send_header("Connection", "close")
             if status == 401:
                 self.send_header("WWW-Authenticate", 'Basic realm="fake-bmc"')
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(payload)))
+            if status == 405:  # only Systems/1 takes PATCH
+                self.send_header("Allow", "GET")
+            if status != 204:  # a 204 has no body, and HTTP forbids a Content-Length on one
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
 
@@ -196,9 +207,14 @@ def make_handler(bmc, user, password):
             return self.headers.get("Authorization") == expected
 
         def _body(self):
+            length = self.headers.get("Content-Length") or "0"
+            digits = length.lstrip("0") or "0"  # sized before int(), which refuses 4300+ digits
+            if not (length.isascii() and length.isdigit()) or len(digits) > 5 or int(digits) > 65536:
+                # Not read, so it must not be taken for the next request: close after replying.
+                self.close_connection = True
+                return None
             try:
-                length = min(int(self.headers.get("Content-Length") or 0), 65536)
-                value = json.loads(self.rfile.read(length) or b"{}")
+                value = json.loads(self.rfile.read(int(length)) or b"{}")
             except ValueError:
                 return None
             return value if isinstance(value, dict) else None
@@ -249,13 +265,15 @@ def make_handler(bmc, user, password):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--scenario", choices=["healthy", "attention", "off", "down"],
-                        default=os.environ.get("SCENARIO", "healthy"))
+    parser.add_argument("--scenario", choices=SCENARIOS, default=os.environ.get("SCENARIO", "healthy"))
     parser.add_argument("--name", default=os.environ.get("BMC_NAME") or os.uname().nodename)
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     parser.add_argument("--user", default=os.environ.get("BMC_USER", "lab"))
     parser.add_argument("--password", default=os.environ.get("BMC_PASSWORD", "lab-bmc-password"))
     args = parser.parse_args()
+    # argparse checks --scenario against its choices, but not a default taken from SCENARIO.
+    if args.scenario not in SCENARIOS:
+        parser.error(f"SCENARIO={args.scenario!r} is not one of {', '.join(SCENARIOS)}")
     if args.scenario == "down":
         print(f"{args.name}: scenario 'down', not listening (the hub should report it unreachable)", flush=True)
         threading.Event().wait()

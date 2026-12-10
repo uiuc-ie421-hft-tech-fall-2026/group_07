@@ -39,6 +39,11 @@ docker compose -f lab/compose.yaml down
 | Servers page | Four servers: `rack-a1` healthy, `rack-a2` with a critical slot temperature and a PCI error, `rack-b1` powered off, `rack-b2` unreachable |
 | Front-panel pins | A fake `pinctrl`. The console's power on/off works against a pretend target and the power LED follows it; reset and CMOS clear are logged to `/lab/state/pinctrl.log` in the hub container |
 
+The fakes are the only servers the hub manages, but the container can reach your network. The BMC
+tools' `discover_bmcs` sends an IPMI ping (UDP 623) to every address of a network you name, your
+LAN included, and with `fingerprint` reads each answering BMC's web page; without a network it
+sweeps the hub's /24 on the lab's own Docker network. The hub agent can call it too.
+
 Your checkout is mounted read-only, so:
 
 - a change under `web/` shows up on the next browser refresh;
@@ -46,8 +51,8 @@ Your checkout is mounted read-only, so:
 
 ## What is not here
 
-- **Video and keyboard/mouse.** The console shows "No signal" and "Input unavailable". There is no
-  capture node, MediaMTX or Pico in the lab.
+- **Video and keyboard/mouse.** The console shows "No signal" and the alert "Keyboard and mouse
+  output unavailable". There is no capture node, MediaMTX or Pico in the lab.
 - **Netboot.** It stays off; the lab never starts DHCP or TFTP.
 - **HTTPS.** The lab is plain HTTP on loopback, so the Hub page's certificate steps and `/ca.crt`
   report that there is no certificate authority.
@@ -56,8 +61,9 @@ Your checkout is mounted read-only, so:
   are not exercised. Passing here says nothing about a real X9 or iDRAC.
 - **The BMC console, sidecar and monitor.** `kvm-bmc-video` (the browser console for an X9's
   iKVM), the BMC sidecar `kvm-bmc` (sensor cache and fan control) and `kvm-monitor` are not
-  started. `KVM_BMC_VERIFIED` stays 0, so `/api/bmc/*` answers `bmc_unavailable`, the console
-  shows no BMC readings or fan panel, and nobody is told about the fake servers' problems.
+  started. With no sidecar, `/api/bmc/*` answers `bmc_unavailable`; with `KVM_BMC_VERIFIED` left
+  at 0, the console shows no BMC readings or fan panel; and with no monitor, nobody is told about
+  the fake servers' problems.
 - **The hub agent** is off until you set it up on the Hub page with your own model key or endpoint.
 
 ## Settings
@@ -78,8 +84,10 @@ docker compose -f lab/compose.yaml exec hub env KVM_HUB_TOKENS=/lab/etc/hub-toke
     python3 /src/services/kvm-hub/hub.py token add laptop --access read
 ```
 
-The command prints setup steps written for a real hub (`https://kvm.lab`, a certificate to trust).
-In the lab, skip those and use `http://localhost:8080/mcp` with the token as a bearer token.
+The command prints setup steps written for a real hub (`https://kvm.lab`, a certificate to trust),
+and so do the Hub page's connect steps (`https://localhost/mcp` and a `.local` name). In the lab,
+skip those and use `http://localhost:8080/mcp` (or your `LAB_PORT`) with the token as a bearer
+token.
 
 To add or change a fake server, edit the list in `hub-start.sh` and the matching service in
 `compose.yaml`. `fake_bmc.py --help` lists the scenarios.
