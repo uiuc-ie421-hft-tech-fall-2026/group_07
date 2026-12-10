@@ -167,6 +167,10 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
   assert.equal(overviewTriage(faulted).testId, "read_bmc_events");
   assert.equal(overviewTriage({ ...faulted, bmc: { reachable: true, stale: true } }).testId, "collect_edac");
   assert.equal(overviewTriage({ ...faulted, capabilities: { bmc: false } }).testId, "collect_edac");
+  assert.equal(overviewTriage({ ...faulted, triagePreview: {
+    hypotheses: [{ cause: "power_supply", evidence: ["BMC VBAT warning"], uncertainty: "Verify" }],
+    next_test: { id: "read_bmc_sensors", method: "GET", path: "/api/bmc/sensors" },
+  } }).testId, "read_bmc_sensors");
   assert.match(overviewTriage({ ...faulted, capabilities: { bmc: false } }).test, /rescue-edac/);
 
   view = rows({ capabilities: { bmc: false } });

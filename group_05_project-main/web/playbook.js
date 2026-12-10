@@ -4,6 +4,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const takeover = document.getElementById("playbook-takeover");
   const status = document.getElementById("playbook-status");
   let current = null;
+  let expectedTest = null;
+  start.disabled = true;
+  document.addEventListener("console:status", (event) => {
+    expectedTest = event.detail?.triagePreview?.next_test?.id || null;
+    start.disabled = !expectedTest || current?.state === "running";
+  });
   async function request(path, method = "GET", body) {
     const response = await fetch("/hub/api/agent/playbook" + path, {
       method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {},
@@ -15,7 +21,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   function render(session) {
     current = session;
-    start.disabled = session?.state === "running";
+    start.disabled = !expectedTest || session?.state === "running";
     takeover.hidden = !session || session.state === "taken_over";
     if (!session) { status.textContent = "No diagnostic session yet."; return; }
     const data = session.result?.data;
@@ -32,8 +38,12 @@ document.addEventListener("DOMContentLoaded", () => {
   start.addEventListener("click", async () => {
     start.disabled = true;
     status.textContent = "Running the read-only test…";
-    try { render(await request("", "POST")); }
-    catch (error) { status.textContent = error.message; start.disabled = false; }
+    try { render(await request("", "POST", { expected_test: expectedTest })); }
+    catch (error) {
+      status.textContent = error.message;
+      start.disabled = false;
+      document.dispatchEvent(new CustomEvent("console:refresh"));
+    }
   });
   takeover.addEventListener("click", async () => {
     try { render(await request("/takeover", "POST", { id: current.id })); }

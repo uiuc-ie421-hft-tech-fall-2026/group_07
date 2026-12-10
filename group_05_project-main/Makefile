@@ -203,7 +203,7 @@ test-repo:
 
 NODE ?= node
 test-frontend:
-	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/fan_control_ui.test.cjs tests/inventory_ui.test.cjs tests/console_ui.test.cjs tests/hub_ui.test.cjs tests/servers_ui.test.cjs tests/rack_ui.test.cjs
+	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/fan_control_ui.test.cjs tests/inventory_ui.test.cjs tests/playbook_ui.test.cjs tests/console_ui.test.cjs tests/hub_ui.test.cjs tests/servers_ui.test.cjs tests/rack_ui.test.cjs
 
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh lab/*.sh; do bash -n "$$script" || exit; done

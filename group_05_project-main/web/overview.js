@@ -142,7 +142,7 @@ function overviewRows(state) {
 }
 
 function overviewTriage(state) {
-  if (state.bmcVideoSource) return {
+  if (state.bmcVideoSource && !state.triagePreview?.next_test) return {
     cause: "bmc_video_unconfirmed",
     hypothesis: "BMC video source selected",
     evidence: "The iKVM transport is available",
@@ -164,7 +164,8 @@ function overviewTriage(state) {
     power_supply: "The BMC flags a supply or voltage rail",
     unknown: "Nothing observed distinguishes a fault",
   };
-  const result = triageRecommend(observation);
+  const result = state.triagePreview?.next_test && Array.isArray(state.triagePreview.hypotheses)
+    ? state.triagePreview : triageRecommend(observation);
   const hypothesis = result.hypotheses[0];
   const test = result.next_test;
   return {

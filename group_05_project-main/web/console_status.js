@@ -258,8 +258,9 @@ if (typeof document !== "undefined") {
       }, true);
     }
 
-    const state = { observation: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
+    const state = { observation: null, triagePreview: null, netboot: null, netdisk: null, capabilities: null, fleet: null, alerts: null,
                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null };
+    let previewLoadedAt = 0;
 
     async function getJson(path) {
       const response = await fetch(path, { credentials: "same-origin" });
@@ -313,6 +314,11 @@ if (typeof document !== "undefined") {
           state.lastAudit = Array.isArray(entries) && entries.length ? entries[entries.length - 1] : null;
         }).catch(() => { state.lastAudit = null; }),
       ];
+      if (Date.now() - previewLoadedAt >= 60000) {
+        jobs.push(load("triagePreview", "/hub/api/agent/playbook/preview").then(() => {
+          previewLoadedAt = Date.now();
+        }));
+      }
       if (state.capabilities?.bmc === true) {
         jobs.push(load("bmc", "/api/bmc/health"), load("bmcSensors", "/api/bmc/sensors"));
       }
@@ -321,7 +327,11 @@ if (typeof document !== "undefined") {
     }
 
     // Other views ask for an immediate refresh after they change something.
-    document.addEventListener("console:refresh", () => { refreshFast(); refreshSlow(); });
+    document.addEventListener("console:refresh", () => {
+      previewLoadedAt = 0;
+      refreshFast();
+      refreshSlow();
+    });
 
     (async () => {
       await Promise.all([load("capabilities", "/api/capabilities"), load("me", "/api/auth/me")]);
