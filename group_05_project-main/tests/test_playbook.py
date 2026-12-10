@@ -133,11 +133,24 @@ class PlaybookTest(unittest.TestCase):
             playbook.continue_test(first["id"], "read_bmc_events", "sid=local", "operator")
             checked = playbook.verify_outcome(first["id"], "sid=local", "operator")
             self.assertEqual(checked["outcome"]["status"], "unchanged")
+            self.assertIn("sensor warning states are unchanged", checked["outcome"]["detail"])
             self.assertEqual(checked["outcome"]["result"]["data"]["sensors"][0]["status"], "warning")
             self.assertEqual(checked["state"], "observed")
             self.assertEqual(len(checked["steps"]), 2)
             self.assertEqual(Playbook(hub, "http://127.0.0.1:8000", directory)
                              .current()["outcome"]["status"], "unchanged")
+            old_call = hub.call
+
+            def cleared_call(name, arguments, caller):
+                result, extra = old_call(name, arguments, caller)
+                if name == "get_sensors":
+                    result["sensors"][0]["status"] = "ok"
+                return result, extra
+
+            hub.call = cleared_call
+            changed = playbook.verify_outcome(first["id"], "sid=local", "operator")
+            self.assertEqual(changed["outcome"]["status"], "changed")
+            self.assertIn("sensor warning states changed", changed["outcome"]["detail"])
 
     def test_preview_uses_same_bmc_context_and_stale_choice_runs_nothing(self):
         with tempfile.TemporaryDirectory() as directory:

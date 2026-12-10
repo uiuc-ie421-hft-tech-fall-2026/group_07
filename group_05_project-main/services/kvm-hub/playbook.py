@@ -178,27 +178,28 @@ class Playbook:
         else:
             before, after = first["result"]["data"], result["data"]
             same = None
-            if not isinstance(before, dict) or not isinstance(after, dict):
-                pass
-            elif first["test"]["id"] == "check_power_state":
+            subject = "first observation"
+            if isinstance(before, dict) and isinstance(after, dict) and first["test"]["id"] == "check_power_state":
                 same = (before.get("state"), before.get("source")) == (
                     after.get("state"), after.get("source"))
-            elif first["test"]["id"] == "read_bmc_sensors":
+                subject = "power state"
+            elif isinstance(before, dict) and isinstance(after, dict) and first["test"]["id"] == "read_bmc_sensors":
                 def flagged(data):
                     return {(str(item.get("name")), str(item.get("status")))
                             for item in (data.get("sensors") or [])
                             if isinstance(item, dict) and str(item.get("status", "")).lower()
                             not in ("ok", "unavailable")}
                 same = flagged(before) == flagged(after)
-            else:
+                subject = "sensor warning states"
+            elif isinstance(before, dict) and isinstance(after, dict):
                 same = before == after
             if same is None:
                 outcome = {"status": "inconclusive", "detail": "A reading was not an object.",
                            "result": result}
             else:
                 outcome = {"status": "unchanged" if same else "changed",
-                           "detail": "The first observation is unchanged." if same else
-                           "The first observation changed; review both readings before concluding why.",
+                           "detail": f"The {subject} {'are' if subject.endswith('states') else 'is'} unchanged." if same else
+                           f"The {subject} changed; review both readings before concluding why.",
                            "result": result}
         outcome.update(checked_at=time.time(), checked_by=actor)
         with self.lock:
