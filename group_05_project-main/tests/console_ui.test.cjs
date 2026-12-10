@@ -144,6 +144,11 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
   assert.equal(view.path.value, "BMC + IP-KVM");
   assert.equal(view.netboot.value, "Alpine rescue");
   assert.match(view.netboot.detail, /2 catalog entries/);
+  // Not "No image selected": PXE clients still get the menu from before the catalog was damaged.
+  const unloaded = rows({ ...healthy, netboot: { enabled: false, controlStatus: "idle", imageCount: 0, current: null,
+                                                 catalogStatus: "degraded", catalogError: "the file is empty" } });
+  assert.deepEqual([unloaded.netboot.tone, unloaded.netboot.value, unloaded.netboot.detail],
+                   ["fault", "Boot catalog not loaded", "the file is empty"]);
   assert.equal(view.rescue.value, "Prepared, not yet validated");
   assert.equal(view.bmc.tab, "monitoring");
   assert.equal(view.inventory.value, "X10DRU-i+");

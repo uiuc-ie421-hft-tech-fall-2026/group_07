@@ -76,6 +76,9 @@ def evaluate(state):
     if isinstance(netboot, dict) and netboot.get("controlStatus") == "failed":
         add("netboot_failed", "fault", "Netboot change failed",
             netboot.get("controlError") or "See the Boot section.", "boot")
+    if isinstance(netboot, dict) and netboot.get("catalogStatus") == "degraded":
+        add("netboot_catalog", "fault", "Boot catalog not loaded",
+            netboot.get("catalogError") or "See the Boot section.", "boot")
     capabilities = state.get("capabilities")
     if isinstance(capabilities, dict) and capabilities.get("bmc") is True and "bmc" in state:
         bmc = state["bmc"]

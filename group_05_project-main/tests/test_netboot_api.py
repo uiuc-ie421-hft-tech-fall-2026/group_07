@@ -346,6 +346,150 @@ class NetbootApiTest(unittest.TestCase):
         _, _, menu = self.request("/boot/menu.ipxe")
         self.assertNotIn(image["id"].encode(), menu)
 
+        # The dropped selection is saved, so it stays dropped when the image comes back.
+        (self.images / "local.img").write_bytes(self.local_bytes)
+        self.server.restart()
+        _, _, body = self.request("/api/boot-images")
+        self.assertTrue(json.loads(body)["images"][0]["available"])
+        _, _, body = self.request("/api/boot/current")
+        self.assertIsNone(json.loads(body)["image"])
+
+    def test_damaged_catalog_survives_restart_unchanged(self):
+        catalog = self.images / ".boot-catalog.json"
+        menu = self.root / "http" / "boot" / "menu.ipxe"
+        # A first start (no file) creates an empty catalog.
+        self.assertEqual(json.loads(catalog.read_bytes()), {"images": [], "currentId": ""})
+
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"})
+        self.assertEqual(status, 201, body)
+        local = json.loads(body)["image"]
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "iscsi", "name": "LAN drive",
+            "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:bootdisk"})
+        self.assertEqual(status, 201, body)
+        self.assertEqual(self.request("/api/boot/select", "POST", {"id": local["id"]})[0], 200)
+        good, good_menu = catalog.read_bytes(), menu.read_bytes()
+        self.assertIn(b"local.img", good_menu)
+
+        def assert_kept_and_refused(error):
+            # Startup says why it did not load the catalog, keeps the menu, and refuses every
+            # catalog change without touching the menu or the image files.
+            self.assertEqual(menu.read_bytes(), good_menu)
+            status, _, body = self.request("/api/netboot")
+            self.assertEqual(status, 200)
+            netboot = json.loads(body)
+            self.assertEqual(netboot["catalogStatus"], "degraded")
+            self.assertIn(error, netboot["catalogError"])
+            self.assertEqual(json.loads(self.request("/api/boot-images")[2])["catalogStatus"], "degraded")
+            for path, method, data in (
+                ("/api/boot/select", "POST", {"id": local["id"]}),
+                ("/api/boot-images/import", "POST", {"source": "local", "filename": "local.img", "name": "Again"}),
+                ("/api/boot-images/upload/start", "POST", {"filename": "new.img", "size": 6}),
+                (f"/api/boot-images/{local['id']}", "DELETE", None),
+            ):
+                self.assertEqual(self.request(path, method, data)[0], 503, f"{method} {path}")
+            self.assertEqual(menu.read_bytes(), good_menu)
+            self.assertEqual((self.images / "local.img").read_bytes(), self.local_bytes)
+
+        bad_record = json.loads(good)
+        bad_record["images"].append({**bad_record["images"][1], "id": "Not a valid id"})
+        damaged_files = {
+            "empty": (b"", "the file is empty"),
+            "truncated": (good[: len(good) // 2], "not valid JSON"),
+            "not a catalog": (b"[]\n", "not a boot catalog"),
+            "one bad record": ((json.dumps(bad_record, separators=(",", ":")) + "\n").encode(),
+                               "image record 3 is not a valid boot image"),
+        }
+        for label, (damaged, error) in damaged_files.items():
+            with self.subTest(label):
+                # kvm-web writes the catalog only on changes, so the file can be replaced while it runs.
+                catalog.write_bytes(damaged)
+                self.server.restart()
+                self.assertEqual(catalog.read_bytes(), damaged)
+                assert_kept_and_refused(error)
+                self.assertEqual(catalog.read_bytes(), damaged)
+
+        # A catalog that cannot be read is kept too. A directory fails to read even as root.
+        catalog.unlink()
+        catalog.mkdir()
+        self.server.restart()
+        self.assertTrue(catalog.is_dir())
+        assert_kept_and_refused("could not be read")
+        # With no menu to keep, startup writes one that lists no images.
+        menu.unlink()
+        self.server.restart()
+        self.assertIn(b"No netboot images are registered", menu.read_bytes())
+        catalog.rmdir()
+
+        # Restoring the catalog (here hand-formatted) brings back the images and the selection.
+        # Startup leaves a catalog it loaded, with a usable selection, exactly as it found it.
+        restored = (json.dumps(json.loads(good), indent=2) + "\n").encode()
+        catalog.write_bytes(restored)
+        self.server.restart()
+        self.assertEqual(catalog.read_bytes(), restored)
+        self.assertEqual(menu.read_bytes(), good_menu)
+        netboot = json.loads(self.request("/api/netboot")[2])
+        self.assertEqual(netboot.get("catalogStatus"), "ok")
+        self.assertNotIn("catalogError", netboot)
+        self.assertEqual(json.loads(self.request("/api/boot/current")[2])["image"]["id"], local["id"])
+        self.assertEqual(len(json.loads(self.request("/api/boot-images")[2])["images"]), 2)
+
+    def test_every_record_the_api_stores_loads_after_a_restart(self):
+        # Startup refuses a whole catalog over one record it cannot use, so every record the API
+        # stores must pass the loader's checks. Each route gets inputs at the edges of those checks.
+        (self.images / "second.img").write_bytes(b"second image" * 64)
+        long_extension = "a." + "b" * 200
+        (self.remote / long_extension).write_bytes(b"long extension" * 64)
+
+        def upload(filename, name=None):
+            payload = {"filename": filename, "size": 6, **({} if name is None else {"name": name})}
+            status, _, body = self.request("/api/boot-images/upload/start", "POST", payload)
+            if status != 201:
+                return status
+            upload_id = json.loads(body)["uploadId"]
+            status, _, _ = self.request(f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset=0", "POST",
+                                        b"abcdef", {"Content-Type": "application/octet-stream"})
+            if status != 200:
+                return status
+            return self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})[0]
+
+        def download(url):
+            status, _, body = self.request("/api/boot-images/import", "POST", {"source": "url", "url": url})
+            return self.wait_for_job(json.loads(body)["job"]["id"])["status"] if status == 202 else status
+
+        quoted = 'Disk "quoted" \\ back/slash <tag> & co'.ljust(120, "x")
+        for payload in (
+            {"source": "local", "filename": "local.img", "name": quoted},
+            {"source": "local", "filename": "second.img", "name": "Ubuntu 24.04 — résumé ✓"},
+            {"source": "local", "filename": "local.img", "name": ""},
+            {"source": "iscsi", "name": "shell", "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:a"},
+            {"source": "iscsi", "name": "", "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:b"},
+            {"source": "ipxe", "name": "failed", "url": "http://192.168.66.1/rescue/alpine/boot.ipxe"},
+            {"source": "ipxe", "name": "é" * 60, "url": "https://boot.example/x-y_z/menu.ipxe"},
+        ):
+            with self.subTest(payload=payload):
+                status, _, body = self.request("/api/boot-images/import", "POST", payload)
+                self.assertEqual(status, 201, body)
+        self.assertEqual(upload("My Disk (v2) ü.img"), 201)
+        self.assertEqual(upload("n.img", "é" * 60), 201)
+        self.assertEqual(download(f"http://127.0.0.1:{self.source_port}/remote.iso?token=abc#frag"), "completed")
+        # These filenames reach the length limit. The API may refuse them, but a record it keeps
+        # has to load like any other.
+        upload("z" * 296 + ".iso")
+        upload(long_extension)
+        download(f"http://127.0.0.1:{self.source_port}/{long_extension}")
+
+        catalog = self.images / ".boot-catalog.json"
+        stored = catalog.read_bytes()
+        ids = [image["id"] for image in json.loads(self.request("/api/boot-images")[2])["images"]]
+        self.assertGreaterEqual(len(ids), 10)
+        self.server.restart()
+        netboot = json.loads(self.request("/api/netboot")[2])
+        self.assertEqual(netboot["catalogStatus"], "ok", netboot.get("catalogError"))
+        self.assertEqual([image["id"] for image in json.loads(self.request("/api/boot-images")[2])["images"]], ids)
+        self.assertEqual(catalog.read_bytes(), stored)
+
     def test_imports_default_names_and_redact_query_tokens(self):
         status, _, body = self.request("/api/boot-images/upload/start", "POST", {
             "filename": "unnamed.img", "size": 1

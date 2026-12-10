@@ -83,7 +83,7 @@ Detailed upload behavior, limits, API usage and measured responsiveness are in [
 ## Remaining limitations
 
 - No Raspberry Pi is currently available. Actual video, USB HID, storage performance, GPIO wiring and installation still need hardware validation.
-- The native `usb_client` lacks TLS/session-cookie support and cannot use the default authenticated HTTPS deployment. Browser HID uses the authenticated control socket.
+- The native `usb_client` signs in with a hub token, not a browser session: it connects over WSS with `--token-file` and the hub's CA certificate (`--ca-file`), and Caddy has kvm-hub check the token (`/hub/nbd-auth`, access `nbd`, `control` or `full`) before the connection reaches kvm-web ([Caddyfile](group_05_project-main/config/Caddyfile)). Browser HID uses the authenticated control socket.
 - GPIO pulses and state sampling remain synchronous; the upload worker changes apply to upload disk operations.
 - A disk operation stuck inside the operating system can delay its worker's cleanup and graceful shutdown. It continues to occupy an upload slot while the event loop serves other requests.
 - Login rate limiting, richer permissions and the remaining planned features are outside the combined implementation.

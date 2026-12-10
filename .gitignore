@@ -1,1 +1,6 @@
 .commit-tests.*/
+# Python bytecode, wherever a script or test runs
+__pycache__/
+*.py[cod]
+# Receipts that file transfers leave in a checkout
+transfer.json

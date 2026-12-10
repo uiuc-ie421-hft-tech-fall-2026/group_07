@@ -184,14 +184,6 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.request("/api/mount_file", "POST", {"filename": ""})[0], 200)
         self.assertIn("echo > /sys/", self.usb_commands()[4])
 
-    def test_mount_reports_lun_write_failure(self):
-        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
-        self.server.env["KVM_TEST_FAIL_COMMAND"] = "lun.0/file"
-        self.server.restart()
-        self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
-                         (500, {"status": "error"}))
-        self.assertEqual(len(self.usb_commands()), 2)
-
     def test_power_uses_configured_gpio_pulse_order(self):
         config = self.server.work / "config"
         config.mkdir()
@@ -222,7 +214,8 @@ class KvmApiTest(unittest.TestCase):
 
     def test_network_drive_disconnected_responses(self):
         self.assertEqual(self.json_request("/api/drives"),
-                         (200, {"available": False, "connected": False, "mounted": False, "drives": []}))
+                         (200, {"available": False, "connected": False, "mounted": False, "pending": False,
+                                "client": 0, "drives": []}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
                          (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
@@ -241,7 +234,8 @@ class KvmApiTest(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertEqual((status, state),
-                         (200, {"available": False, "connected": True, "mounted": False, "drives": drives}))
+                         (200, {"available": False, "connected": True, "mounted": False, "pending": False,
+                                "client": 1, "drives": drives}))
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/mock"}),
                          (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"}))
         self.assertEqual(self.request("/api/unmount", "POST")[0], 200)
@@ -253,7 +247,121 @@ class KvmApiTest(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertFalse(state["connected"])
+        # The departed client's disks must not be offered once it has gone,
+        # neither on their own nor to the next client before it lists its own.
+        self.assertEqual(state["drives"], [])
         self.assertEqual(self.request("/api/mount", "POST", {"path": "/dev/mock"})[0], 503)
+        successor = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(successor.close)
+        self.assertEqual(successor.receive(), {"cmd": "list"})
+        _, state = self.json_request("/api/drives")
+        self.assertEqual((state["connected"], state["drives"]), (True, []))
+
+    def drives_until(self, predicate, timeout=5):
+        deadline = time.monotonic() + timeout
+        while True:
+            status, state = self.json_request("/api/drives")
+            self.assertEqual(status, 200)
+            if predicate(state) or time.monotonic() > deadline:
+                return state
+            time.sleep(0.01)
+
+    def test_request_without_websocket_handshake_keeps_the_disk_client(self):
+        drives = [{"path": "/dev/sdb", "label": "Client A disk"}]
+        a = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(a.close)
+        self.assertEqual(a.receive(), {"cmd": "list"})
+        a.send({"type": "drives", "data": drives})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == drives)["drives"], drives)
+
+        # A plain GET is refused and closed. It must not take A's place,
+        # neither while it is open nor once it has closed.
+        self.assertEqual(self.request("/ws/client")[0], 426)
+        settle = time.monotonic() + 0.3
+        while time.monotonic() < settle:
+            _, state = self.json_request("/api/drives")
+            self.assertEqual((state["connected"], state["drives"]), (True, drives))
+            time.sleep(0.02)
+        # A is still the client, so its next list is taken.
+        relisted = drives + [{"path": "/dev/sdc", "label": "Client A stick"}]
+        a.send({"type": "drives", "data": relisted})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == relisted)["drives"], relisted)
+
+    def test_replacement_client_never_sees_previous_client_drives(self):
+        # Two disk clients on different PCs advertise disjoint drives.
+        a_drives = [{"path": "/dev/sdb", "label": "Client A disk"}]
+        b_drives = [{"path": "/dev/sdc", "label": "Client B disk"}]
+        a = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(a.close)
+        self.assertEqual(a.receive(), {"cmd": "list"})
+        a.send({"type": "drives", "data": a_drives})
+        self.assertEqual(self.drives_until(lambda s: s["drives"] == a_drives)["drives"], a_drives)
+
+        # B replaces A while A is still open. Until B lists its own drives,
+        # nothing of A's may be offered as B's.
+        b = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(b.close)
+        self.assertEqual(b.receive(), {"cmd": "list"})
+        _, first = self.json_request("/api/drives")
+        self.assertEqual((first["connected"], first["pending"], first["drives"]), (True, True, []))
+
+        b.send({"type": "drives", "data": b_drives})
+        state = self.drives_until(lambda s: s["drives"] == b_drives)
+        self.assertEqual((state["pending"], state["drives"]), (False, b_drives))
+
+        # A late list from A, then A leaving, must not touch B's state.
+        a.send({"type": "drives", "data": a_drives})
+        a.close()
+        settle = time.monotonic() + 0.3
+        while time.monotonic() < settle:
+            _, state = self.json_request("/api/drives")
+            self.assertEqual((state["connected"], state["drives"]), (True, b_drives))
+            time.sleep(0.02)
+
+        b.close()
+        state = self.drives_until(lambda s: not s["connected"])
+        self.assertEqual((state["connected"], state["drives"]), (False, []))
+
+    def test_an_empty_drive_list_is_an_answer(self):
+        ws = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(ws.close)
+        self.assertEqual(ws.receive(), {"cmd": "list"})
+        _, state = self.json_request("/api/drives")
+        self.assertEqual((state["connected"], state["pending"], state["drives"]), (True, True, []))
+        # A client with no drives to offer has answered: it is not pending.
+        ws.send({"type": "drives", "data": []})
+        state = self.drives_until(lambda s: not s["pending"])
+        self.assertEqual((state["connected"], state["pending"], state["drives"]), (True, False, []))
+
+    def test_mount_picked_from_previous_client_list_is_refused(self):
+        a_drives = [{"path": "/dev/sdb", "label": "Client A disk"}]
+        a = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(a.close)
+        self.assertEqual(a.receive(), {"cmd": "list"})
+        a.send({"type": "drives", "data": a_drives})
+        seen = self.drives_until(lambda s: s["drives"] == a_drives)
+
+        # B replaces A. A page that still shows A's list asks for A's disk,
+        # which may be another disk, or none, on B's PC.
+        b = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(b.close)
+        self.assertEqual(b.receive(), {"cmd": "list"})
+        _, current = self.json_request("/api/drives")
+        self.assertNotEqual(current["client"], seen["client"])
+        self.assertEqual(
+            self.json_request("/api/mount", "POST", {"path": "/dev/sdb", "client": seen["client"]}),
+            (409, {"error": "The disk client has changed; refresh the drive list"}))
+
+        # Naming B, or no client as older pages do, passes this check. Here
+        # such a mount then stops at the missing NBD device.
+        unavailable = (503, {"error": "/dev/nbd0 is unavailable; check kernel NBD support and kvm-nbd"})
+        self.assertEqual(
+            self.json_request("/api/mount", "POST", {"path": "/dev/sdb", "client": current["client"]}),
+            unavailable)
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}), unavailable)
+        records = map(json.loads, Path(self.server.env["KVM_AUDIT_PATH"]).read_text().splitlines())
+        self.assertEqual([record["result"] for record in records if record["action"] == "mount"],
+                         ["stale", "unavailable", "unavailable"])
 
     def test_hid_control_socket_does_not_claim_drive_client(self):
         ws = WebSocket(self.server.port, "/control")
@@ -263,10 +371,171 @@ class KvmApiTest(unittest.TestCase):
                         {"type": "unknown"}, {}):
             ws.send(message)
         self.assertEqual(self.json_request("/api/drives"),
-                         (200, {"available": False, "connected": False, "mounted": False, "drives": []}))
+                         (200, {"available": False, "connected": False, "mounted": False, "pending": False,
+                                "client": 0, "drives": []}))
         # Without an emulator link or gadget endpoints, input is reported as not ready.
         status, observation = self.json_request("/api/agent/observation")
         self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
+
+
+class GadgetMediaSwitchTest(unittest.TestCase):
+    """An image switch cycles the USB gadget; a failure must not strand keyboard and mouse.
+
+    KVM_TEST_HID_DIR makes the test binary open hidg0/hidg1 there instead of /dev.
+    """
+
+    KEY_A = bytes([0, 0, 4, 0, 0, 0, 0, 0])
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hidg-")
+        self.addCleanup(directory.cleanup)
+        self.hid = Path(directory.name)
+        self.create_hid_nodes()
+        self.server = ServerFixture(extra_env={"KVM_TEST_HID_DIR": str(self.hid)}).start()
+        self.addCleanup(self.server.stop)
+        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
+
+    def create_hid_nodes(self):
+        for name in ("hidg0", "hidg1"):
+            (self.hid / name).write_bytes(b"")
+
+    def remove_hid_nodes(self):
+        for name in ("hidg0", "hidg1"):
+            (self.hid / name).unlink()
+
+    def fail_command(self, fragment):
+        self.server.env["KVM_TEST_FAIL_COMMAND"] = fragment
+        self.server.restart()
+
+    def mount(self, filename="disk.img"):
+        status, _, body = self.server.request("/api/mount_file", "POST", {"filename": filename})
+        return status, json.loads(body)
+
+    def usb_commands(self):
+        if not self.server.command_log.exists():
+            return []
+        return [line for line in self.server.command_log.read_text().splitlines()
+                if not line.startswith("pinctrl ")]
+
+    def audit_results(self):
+        path = self.server.root / "audit.jsonl"
+        records = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [(record["action"], record["result"]) for record in records]
+
+    def input_ready(self):
+        _, _, body = self.server.request("/api/agent/observation")
+        return json.loads(body)["input"]["ready"]
+
+    def key_reaches_keyboard(self):
+        keyboard = self.hid / "hidg0"
+        keyboard.write_bytes(b"")
+        ws = WebSocket(self.server.port, "/control")
+        try:
+            ws.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if self.KEY_A in keyboard.read_bytes():
+                    return True
+                time.sleep(0.02)
+            return False
+        finally:
+            ws.close()
+
+    def test_keyboard_reaches_the_stand_in_device(self):
+        self.assertTrue(self.input_ready())
+        self.assertTrue(self.key_reaches_keyboard())
+
+    def test_board_without_a_usb_gadget_refuses_the_switch_and_keeps_input(self):
+        self.server.env["KVM_TEST_NO_USB_GADGET"] = "1"
+        self.server.restart()
+        for filename in ("disk.img", ""):
+            with self.subTest(filename=filename):
+                status, body = self.mount(filename)
+                self.assertEqual((status, body["status"], body.get("error")),
+                                 (503, "error", "usb_gadget_unavailable"))
+        # Nothing was unbound, and the keyboard and mouse were never closed.
+        self.assertEqual(self.usb_commands(), [])
+        self.assertTrue(self.input_ready())
+        self.assertTrue(self.key_reaches_keyboard())
+        self.assertEqual(self.audit_results(),
+                         [("mount_file", "unavailable"), ("unmount_file", "unavailable")])
+
+    def test_failed_lun_write_rebinds_the_gadget_and_keeps_input(self):
+        self.fail_command("lun.0/file")
+        status, body = self.mount()
+        self.assertEqual((status, body["status"], body.get("error"), body.get("input")),
+                         (500, "error", "media_unchanged", "ready"))
+        self.assertEqual(body["message"],
+                         "The media could not be changed; the previous media is still attached")
+        commands = self.usb_commands()
+        self.assertEqual(len(commands), 3, commands)
+        self.assertIn("lun.0/file", commands[1])
+        self.assertIn("ls /sys/class/udc", commands[2])
+        self.assertTrue(self.input_ready())
+        self.assertTrue(self.key_reaches_keyboard())
+
+    def test_failed_rebind_is_retried_and_reported(self):
+        self.fail_command("ls /sys/class/udc")
+        # An unbound gadget takes its keyboard and mouse device nodes with it.
+        self.remove_hid_nodes()
+        status, body = self.mount()
+        self.assertEqual((status, body["status"], body.get("error"), body.get("input")),
+                         (500, "error", "usb_offline", "offline"))
+        self.assertEqual(body["message"],
+                         "The USB gadget did not come back; the media, keyboard and mouse are offline")
+        rebinds = [command for command in self.usb_commands() if "ls /sys/class/udc" in command]
+        self.assertEqual(len(rebinds), 2)
+        self.assertFalse(self.input_ready())
+
+    def test_failed_unbind_still_switches_and_rebinds(self):
+        # The unbind also fails when an earlier switch left the gadget unbound;
+        # the rebind is what brings it back.
+        self.fail_command("echo '' > /sys/kernel/config/usb_gadget/pikvm/UDC")
+        self.assertEqual(self.mount(), (200, {"status": "ok", "mounted": "disk.img"}))
+        self.assertEqual(len(self.usb_commands()), 3)
+        self.assertTrue(self.key_reaches_keyboard())
+
+    def test_gadget_left_bound_is_not_reported_as_losing_input(self):
+        # The unbind and both rebinds fail, so the gadget never went away and its
+        # device nodes stay: keyboard and mouse still work.
+        self.fail_command("pikvm/UDC")
+        status, body = self.mount()
+        self.assertEqual((status, body.get("error"), body.get("input")), (500, "usb_offline", "ready"))
+        self.assertEqual(body["message"], "The USB gadget could not be rebound, so the media may be "
+                                          "offline; keyboard and mouse still work")
+        self.assertEqual(len(self.usb_commands()), 4)
+        self.assertTrue(self.key_reaches_keyboard())
+
+    def test_switch_that_loses_input_says_so_until_input_is_back(self):
+        self.remove_hid_nodes()
+        # Twice: the second switch starts with both endpoints closed and must not
+        # take that for a board without keyboard and mouse.
+        for _ in range(2):
+            status, body = self.mount()
+            self.assertEqual((status, body["status"], body.get("error"), body.get("mounted"),
+                              body.get("input")),
+                             (500, "error", "input_offline", "disk.img", "offline"))
+            self.assertEqual(body["message"],
+                             "The image was mounted, but the keyboard and mouse did not come back")
+        self.assertFalse(self.input_ready())
+        # Once the device nodes are back, the next key press reopens them.
+        self.create_hid_nodes()
+        self.assertTrue(self.key_reaches_keyboard())
+        self.assertTrue(self.input_ready())
+        self.assertEqual(self.mount(), (200, {"status": "ok", "mounted": "disk.img"}))
+        # The media did change each time, so the audit log does not call these errors.
+        self.assertEqual(self.audit_results(), [("mount_file", "input_offline")] * 2 + [("mount_file", "ok")])
+
+    def test_endpoints_that_never_opened_are_tried_again_only_by_a_switch(self):
+        # As on a board without a gadget: input events and status checks do not
+        # keep trying to open device nodes that have never existed.
+        self.remove_hid_nodes()
+        self.server.restart()
+        self.create_hid_nodes()
+        self.assertFalse(self.input_ready())
+        self.assertFalse(self.key_reaches_keyboard())
+        self.assertEqual(self.mount(), (200, {"status": "ok", "mounted": "disk.img"}))
+        self.assertTrue(self.key_reaches_keyboard())
 
 
 class InputEmulatorLinkTest(unittest.TestCase):

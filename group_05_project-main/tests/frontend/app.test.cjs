@@ -531,6 +531,66 @@ test("USB file controls upload, mount, eject, and delete with their expected pay
   assert.equal(filesHarness.alerts.length, 0);
 });
 
+test("an image mount or eject that fails is reported as an error, not success", async () => {
+  let reply = null;
+  const h = createHarness((url) => {
+    if (url === "/api/files") return response(["rescue.img"]);
+    if (url === "/api/mount_file") return reply;
+    return response({});
+  });
+  await h.settle();
+  const status = h.byId("uploadStatus");
+
+  reply = response({ status: "error", error: "media_unchanged", input: "ready",
+                     message: "The media could not be changed; the previous media is still attached" },
+                   { ok: false, status: 500 });
+  await h.byId("fileList").children[0].children[1].children[0].fire("click");
+  await h.settle();
+  assert.equal(status.className, "status-message error");
+  assert.equal(status.textContent,
+    "Mount failed: The media could not be changed; the previous media is still attached");
+
+  reply = response({ status: "error", error: "usb_gadget_unavailable",
+                     message: "No USB gadget is set up on this board; check kvm-usb.service" },
+                   { ok: false, status: 503 });
+  await h.byId("eject-btn").fire("click");
+  await h.settle();
+  assert.equal(status.className, "status-message error");
+  assert.equal(status.textContent, "Eject failed: No USB gadget is set up on this board; check kvm-usb.service");
+
+  // A reply without a JSON body still names the failure.
+  reply = response(new Error("not JSON"), { ok: false, status: 502 });
+  await h.byId("eject-btn").fire("click");
+  await h.settle();
+  assert.equal(status.textContent, "Eject failed: HTTP 502");
+});
+
+test("a mount that loses the keyboard and mouse reads as mounted, not as failed", async () => {
+  let reply = null;
+  const h = createHarness((url) => {
+    if (url === "/api/files") return response(["rescue.img"]);
+    if (url === "/api/mount_file") return reply;
+    return response({});
+  });
+  await h.settle();
+  const status = h.byId("uploadStatus");
+
+  reply = response({ status: "error", error: "input_offline", input: "offline", mounted: "rescue.img",
+                     message: "The image was mounted, but the keyboard and mouse did not come back" },
+                   { ok: false, status: 500 });
+  await h.byId("fileList").children[0].children[1].children[0].fire("click");
+  await h.settle();
+  assert.equal(status.className, "status-message error");
+  assert.equal(status.textContent, "Mounted: rescue.img, but the keyboard and mouse did not come back");
+
+  reply = response({ status: "error", error: "input_offline", input: "offline", mounted: "",
+                     message: "The drive was ejected, but the keyboard and mouse did not come back" },
+                   { ok: false, status: 500 });
+  await h.byId("eject-btn").fire("click");
+  await h.settle();
+  assert.equal(status.textContent, "Drive ejected, but the keyboard and mouse did not come back");
+});
+
 test("network drives render status, mount selected path, and unmount", async () => {
   let mounted = false;
   const h = createHarness((url) => {
@@ -563,6 +623,85 @@ test("network drives render status, mount selected path, and unmount", async () 
   assert.equal(h.byId("drive-status").textContent, "Connected");
 });
 
+function driveListHarness(state) {
+  return createHarness((url) => url === "/api/drives" ? response(state.pending
+    ? { available: true, connected: true, mounted: false, pending: true, drives: [] }
+    : { available: true, connected: true, mounted: false, pending: false,
+      drives: [{ path: "/dev/sdc", label: "Install stick" }] }) : undefined);
+}
+
+// Drive list retries wait 1500 ms, so the harness never runs them by itself.
+function driveListRetries(h) {
+  return [...h.timers.entries()].filter(([, timer]) => timer.delay === 1500);
+}
+
+async function fireDriveListRetry(h) {
+  const retries = driveListRetries(h);
+  assert.equal(retries.length, 1);
+  h.timers.delete(retries[0][0]);
+  retries[0][1].callback();
+  await h.settle();
+}
+
+test("network drives wait for a new client's own list before offering a mount", async () => {
+  const state = { pending: true };
+  const h = driveListHarness(state);
+  await h.settle();
+  assert.equal(h.byId("drive-status").textContent, "Waiting for drive list");
+  assert.equal(h.byId("drive-select").options[0].textContent, "(waiting for the client's drive list)");
+  assert.equal(h.byId("mount-drive").disabled, true);
+  // Refreshing by hand replaces the scheduled retry instead of adding one.
+  await h.byId("refresh-drives").fire("click");
+  await h.settle();
+  assert.equal(driveListRetries(h).length, 1);
+  state.pending = false;
+  await fireDriveListRetry(h);
+  assert.equal(h.byId("drive-status").textContent, "Connected");
+  assert.equal(h.byId("drive-select").options[0].textContent, "Install stick — /dev/sdc");
+  assert.equal(h.byId("mount-drive").disabled, false);
+  assert.equal(driveListRetries(h).length, 0);
+});
+
+test("network drives stop asking after five retries until refreshed by hand", async () => {
+  const state = { pending: true };
+  const h = driveListHarness(state);
+  await h.settle();
+  for (let i = 0; i < 5; i += 1) await fireDriveListRetry(h);
+  assert.equal(requestCalls(h, "/api/drives").length, 6);
+  assert.equal(driveListRetries(h).length, 0);
+  assert.equal(h.byId("mount-drive").disabled, true);
+  await h.byId("refresh-drives").fire("click");
+  await h.settle();
+  await fireDriveListRetry(h);
+  assert.equal(requestCalls(h, "/api/drives").length, 8);
+});
+
+test("network drive mount names the client it listed and re-lists once another client took over", async () => {
+  let client = 1;
+  const h = createHarness((url) => {
+    if (url === "/api/drives") return response(client === 1
+      ? { available: true, connected: true, mounted: false, pending: false, client: 1,
+        drives: [{ path: "/dev/sdb", label: "Backup disk" }] }
+      : { available: true, connected: true, mounted: false, pending: true, client: 2, drives: [] });
+    if (url === "/api/mount") return response({ error: "The disk client has changed; refresh the drive list" },
+      { ok: false, status: 409 });
+    return undefined;
+  });
+  await h.settle();
+  // Client 2 replaces client 1 while the page still shows client 1's list.
+  client = 2;
+  h.byId("drive-select").value = "/dev/sdb";
+  await h.byId("mount-drive").fire("click");
+  await h.settle();
+  assert.deepEqual(JSON.parse(requestCalls(h, "/api/mount")[0].options.body), { path: "/dev/sdb", client: 1 });
+  assert.equal(h.alerts.length, 1);
+  assert.match(h.alerts[0], /disk client has changed/);
+  assert.equal(requestCalls(h, "/api/drives").length, 2);
+  assert.equal(h.byId("drive-status").textContent, "Waiting for drive list");
+  assert.equal(h.byId("drive-select").options[0].textContent, "(waiting for the client's drive list)");
+  assert.equal(h.byId("mount-drive").disabled, true);
+});
+
 test("network drive mount is unavailable without the NBD device", async () => {
   const h = createHarness((url) => url === "/api/drives" ?
     response({ available: false, connected: true, mounted: false,
@@ -587,6 +726,27 @@ test("boot catalog marks unavailable images, selects an available image, and sho
   assert.deepEqual(JSON.parse(requestCalls(h, "/api/boot/select")[0].options.body), { id: "rescue" });
   assert.match(h.byId("boot-current-image").textContent, /Rescue · Uploaded/);
   assert.equal(h.byId("boot-image-list").children[0].classList.contains("boot-image-selected"), true);
+});
+
+test("a boot catalog kvm-web could not load is named rather than shown as empty", async () => {
+  const unloaded = { catalogStatus: "degraded", catalogError: "the file is empty" };
+  const h = createHarness((url) => {
+    if (url === "/api/netboot") return response({ enabled: true, controlStatus: "idle", imageCount: 0, ...unloaded });
+    if (url === "/api/boot-images") return response({ images: [], localFiles: [], ...unloaded });
+    if (url === "/api/boot-images/import") {
+      return response({ error: "The boot catalog could not be loaded (the file is empty)." }, { ok: false, status: 503 });
+    }
+    return undefined;
+  });
+  await h.settle();
+  assert.match(h.byId("netboot-service-details").textContent, /^Boot catalog not loaded \(the file is empty\): it is kept unchanged/);
+  assert.equal(h.byId("boot-current-image").textContent, "Unknown (boot catalog not loaded)");
+  assert.match(h.byId("boot-image-list").children[0].textContent, /^Boot catalog not loaded, so its images are not listed/);
+  const form = h.byId("boot-iscsi-form");
+  form.fields.target.value = "iscsi:target";
+  await form.fire("submit");
+  await h.settle();
+  assert.match(h.byId("boot-source-status").textContent, /Could not add image: The boot catalog could not be loaded \(the file is empty\)\./);
 });
 
 test("netboot toggle sends a boolean and waits for service completion", async () => {

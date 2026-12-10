@@ -49,6 +49,8 @@ static const char *s_upload_dir = "uploads";
 static const char *s_config_file = "config/gpio_pinout.conf"; 
 
 static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file";
+// Present once kvm-usb has set the gadget up; it binds the gadget to the board's UDC.
+static const char *s_usb_udc_file = "/sys/kernel/config/usb_gadget/pikvm/UDC";
 
 static volatile std::sig_atomic_t s_running = 1;
 static void stop_server(int) { s_running = 0; }
@@ -58,6 +60,12 @@ static void stop_server(int) { s_running = 0; }
 int g_kybd_fd = -1;
 int g_mouse_fd = -1;
 static std::mutex s_hid_fd_mutex;
+// Also under s_hid_fd_mutex: whether set_usb_image has the endpoints closed, and
+// whether each endpoint has ever opened. The second pair never resets, so every
+// switch that loses an endpoint says so until the endpoint is back.
+static bool s_hid_switching = false;
+static bool s_hid_seen_keyboard = false;
+static bool s_hid_seen_mouse = false;
 // One gadget rebind at a time: mounts from the API worker and the NBD threads.
 static std::mutex s_usb_mutex;
 
@@ -253,7 +261,47 @@ std::string get_server_ip() {
 }
 
 // --- Helper: Hot-swap the USB Image ---
-bool set_usb_image(const std::string& filename) {
+// What an image switch left in place, so the API can say more than "error".
+enum class UsbSwitch {
+    Ok,                 // the requested media is attached and the gadget is back
+    Refused,            // unsafe path or missing file; nothing was touched
+    GadgetUnavailable,  // this board has no USB gadget; nothing was touched
+    MediaUnchanged,     // the LUN write failed; the gadget is back with its old media
+    UsbOffline,         // the gadget could not be rebound
+    InputOffline,       // the media changed, but a keyboard or mouse endpoint did not come back
+};
+
+// Open whichever of the keyboard and mouse endpoints is closed, and note which
+// ones have opened. Hold s_hid_fd_mutex.
+static void hid_open_missing_locked() {
+    if (g_kybd_fd < 0 && (g_kybd_fd = open("/dev/hidg0", O_WRONLY)) >= 0) s_hid_seen_keyboard = true;
+    if (g_mouse_fd < 0 && (g_mouse_fd = open("/dev/hidg1", O_WRONLY)) >= 0) s_hid_seen_mouse = true;
+}
+
+// Like the UART link, reopen a lost endpoint the next time it is needed, so input
+// comes back on its own once its device node returns. Endpoints that never opened
+// are left alone, so a board without a gadget makes no open() call per report.
+// Hold s_hid_fd_mutex.
+static void hid_reopen_lost_locked() {
+    if (s_hid_switching) return;
+    if (s_hid_seen_keyboard && g_kybd_fd < 0) g_kybd_fd = open("/dev/hidg0", O_WRONLY);
+    if (s_hid_seen_mouse && g_mouse_fd < 0) g_mouse_fd = open("/dev/hidg1", O_WRONLY);
+}
+
+// Bind the gadget to the board's UDC, once more after a short wait if that fails.
+static bool usb_rebind() {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (attempt > 0) usleep(500000);
+        // A pipeline ending in `head` succeeds even when no controller was found.
+        if (system("udc=$(ls /sys/class/udc | head -n 1); test -n \"$udc\" && "
+                   "printf '%s' \"$udc\" > /sys/kernel/config/usb_gadget/pikvm/UDC") == 0)
+            return true;
+        std::cerr << "Error: Failed to rebind UDC.\n";
+    }
+    return false;
+}
+
+static UsbSwitch usb_switch_image(const std::string& filename) {
     std::string full_path = "";
     
     if (!filename.empty()) {
@@ -263,12 +311,19 @@ bool set_usb_image(const std::string& filename) {
         // The path is placed inside a single-quoted shell word below.
         if (full_path.find('\'') != std::string::npos || full_path.find('\n') != std::string::npos) {
             std::cerr << "Error: Refusing unsafe image path" << std::endl;
-            return false;
+            return UsbSwitch::Refused;
         }
         if (full_path.find("/dev/") != 0 && access(full_path.c_str(), F_OK) == -1) {
             std::cerr << "Error: File does not exist: " << full_path << std::endl;
-            return false;
+            return UsbSwitch::Refused;
         }
+    }
+
+    // kvm-usb.service skips boards without a USB device controller, so there
+    // may be no gadget to switch. Check before closing or unbinding anything.
+    if (access(s_usb_udc_file, F_OK) != 0) {
+        std::cerr << "Error: No USB gadget (" << s_usb_udc_file << " is missing)" << std::endl;
+        return UsbSwitch::GadgetUnavailable;
     }
 
     std::lock_guard<std::mutex> usb_lock(s_usb_mutex);
@@ -277,50 +332,67 @@ bool set_usb_image(const std::string& filename) {
     // 1. Close FDs only once
     {
         std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+        s_hid_switching = true;  // no reopening while the gadget is down
         if (g_kybd_fd >= 0) { close(g_kybd_fd); g_kybd_fd = -1; }
         if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
     }
 
-    // 2. Unbind UDC
+    // 2. Unbind UDC. This also fails when an earlier switch left the gadget
+    // unbound; the rebind below then brings it back.
     int ret = system("echo '' > /sys/kernel/config/usb_gadget/pikvm/UDC");
     if (ret != 0) std::cerr << "Warning: Failed to unbind UDC.\n";
     
     usleep(500000); 
 
-    // 3. Switch LUN
+    // 3. Switch LUN. A failed write leaves the old backing file in place.
     std::string cmd;
     if (full_path.empty()) cmd = "echo > " + std::string(s_usb_lun_file);
     else cmd = "echo '" + full_path + "' > " + std::string(s_usb_lun_file);
     
-    ret = system(cmd.c_str());
-    if (ret != 0) {
-        std::cerr << "Error: Failed to update LUN file.\n";
-        return false;
-    }
+    const bool media_changed = system(cmd.c_str()) == 0;
+    if (!media_changed) std::cerr << "Error: Failed to update LUN file; restoring the gadget.\n";
 
-    // 4. Rebind UDC
-    ret = system("ls /sys/class/udc | head -n 1 > /sys/kernel/config/usb_gadget/pikvm/UDC");
-    if (ret != 0) {
-        std::cerr << "Error: Failed to rebind UDC.\n";
-        return false;
-    }
+    // 4. Rebind UDC whatever step 3 did: the unbind also took the keyboard and mouse away.
+    const bool bound = usb_rebind();
 
     usleep(1000000); // Wait for stabilization
     
+    bool input_lost = false;
     if (!hid_uart_enabled()) {
         std::cout << "Reopening HID devices..." << std::endl;
+        // udev can take a moment to recreate the nodes after a bind. A gadget
+        // that is not bound has none, so then one try is enough.
+        const int attempts = bound ? 5 : 1;
+        for (int attempt = 0; attempt < attempts; ++attempt) {
+            if (attempt > 0) usleep(200000);
+            std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+            hid_open_missing_locked();
+            input_lost = (s_hid_seen_keyboard && g_kybd_fd < 0) || (s_hid_seen_mouse && g_mouse_fd < 0);
+            if (!input_lost) break;
+        }
         std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
-        g_kybd_fd = open("/dev/hidg0", O_WRONLY);
         if (g_kybd_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg0" << std::endl;
-
-        g_mouse_fd = open("/dev/hidg1", O_WRONLY);
         if (g_mouse_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg1" << std::endl;
     }
+    {
+        std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+        s_hid_switching = false;
+    }
+
+    if (!bound) return UsbSwitch::UsbOffline;
+    if (!media_changed) return UsbSwitch::MediaUnchanged;
+    if (input_lost) return UsbSwitch::InputOffline;
 
     if (full_path.empty()) std::cout << "Success: Drive Ejected.\n";
     else std::cout << "Success: Drive Mounted: " << full_path << "\n";
 
-    return true;
+    return UsbSwitch::Ok;
+}
+
+// True when the requested media is attached, as the NBD mount expects.
+bool set_usb_image(const std::string& filename) {
+    const UsbSwitch result = usb_switch_image(filename);
+    return result == UsbSwitch::Ok || result == UsbSwitch::InputOffline;
 }
 
 // --- Helper: List files ---
@@ -351,6 +423,7 @@ void send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
         return;
     }
     std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+    hid_reopen_lost_locked();
     if (g_mouse_fd < 0) return;
     uint8_t report[4] = {buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel};
     
@@ -368,6 +441,7 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
         return;
     }
     std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+    hid_reopen_lost_locked();
     if (g_kybd_fd < 0) return;
     uint8_t report[8] = {0};
     report[0] = modifiers;
@@ -395,7 +469,38 @@ static void hid_release_all() {
 static bool hid_output_ready() {
     if (hid_uart_enabled()) return hid_uart_ready();
     std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+    hid_reopen_lost_locked();
     return g_kybd_fd >= 0 && g_mouse_fd >= 0;
+}
+
+// The reply to an image switch that did not complete. The message is built from
+// what is in place now, so it never contradicts the input field.
+static ActionReply usb_switch_failure_reply(UsbSwitch result, const std::string &filename) {
+    // input_offline means an endpoint did not come back; otherwise ask now.
+    const bool input = result != UsbSwitch::InputOffline && hid_output_ready();
+    std::string error, message, mounted;
+    if (result == UsbSwitch::InputOffline) {
+        // The switch took effect; only the keyboard and mouse are missing.
+        error = "input_offline";
+        message = std::string(filename.empty() ? "The drive was ejected" : "The image was mounted") +
+                  ", but the keyboard and mouse did not come back";
+        mounted = ",\"mounted\":" + json_string(filename);
+    } else if (result == UsbSwitch::MediaUnchanged) {
+        error = "media_unchanged";
+        message = "The media could not be changed; the previous media is still attached";
+        if (!input) message += ", but keyboard and mouse are offline";
+    } else {
+        // When keyboard and mouse still work, the gadget may never have been
+        // unbound (a failed unbind makes the rebind fail too), so the media is
+        // not known to be offline.
+        error = "usb_offline";
+        message = input ? "The USB gadget could not be rebound, so the media may be offline; "
+                          "keyboard and mouse still work"
+                        : "The USB gadget did not come back; the media, keyboard and mouse are offline";
+    }
+    return ActionReply{500, "{\"status\":\"error\",\"error\":\"" + error + "\",\"input\":\"" +
+                            (input ? "ready" : "offline") + "\"" + mounted + ",\"message\":" +
+                            json_string(message) + "}\n"};
 }
 
 static void hid_keepalive_timer(void *) { hid_uart_keepalive(); }
@@ -694,12 +799,21 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             run_hardware_action(c, filename.empty() ? "image eject" : "image mount",
                                 [filename, action, user] {
                 const std::string target = filename.empty() ? "(eject)" : filename;
-                if (!set_usb_image(filename)) {
-                    audit_log(user, action, target, "usb", "error");
-                    return ActionReply{500, "{\"status\":\"error\"}\n"};
+                const UsbSwitch result = usb_switch_image(filename);
+                if (result == UsbSwitch::Ok) {
+                    audit_log(user, action, target, "usb", "ok");
+                    return action_ok("{\"status\":\"ok\",\"mounted\":" + json_string(filename) + "}");
                 }
-                audit_log(user, action, target, "usb", "ok");
-                return action_ok("{\"status\":\"ok\",\"mounted\":" + json_string(filename) + "}");
+                if (result == UsbSwitch::GadgetUnavailable) {
+                    audit_log(user, action, target, "usb", "unavailable");
+                    return ActionReply{503, "{\"status\":\"error\",\"error\":\"usb_gadget_unavailable\","
+                                            "\"message\":\"No USB gadget is set up on this board; check kvm-usb.service\"}\n"};
+                }
+                // A switch that lost the keyboard and mouse still changed the media.
+                audit_log(user, action, target, "usb",
+                          result == UsbSwitch::InputOffline ? "input_offline" : "error");
+                if (result == UsbSwitch::Refused) return ActionReply{500, "{\"status\":\"error\"}\n"};
+                return usb_switch_failure_reply(result, filename);
             });
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {
@@ -993,10 +1107,9 @@ int main(int argc, char *argv[]) {
     if (hid_uart_init()) {
         std::cout << "HID output: input emulator over " << std::getenv("KVM_HID_UART") << std::endl;
     } else {
-        g_kybd_fd = open("/dev/hidg0", O_WRONLY);
+        std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
+        hid_open_missing_locked();
         if (g_kybd_fd < 0) std::cerr << "Warning: Failed to open /dev/hidg0" << std::endl;
-
-        g_mouse_fd = open("/dev/hidg1", O_WRONLY);
         if (g_mouse_fd < 0) std::cerr << "Warning: Failed to open /dev/hidg1" << std::endl;
     }
 

@@ -19,17 +19,19 @@ Each feature folder: `README.md`, topic docs, **`IMPLEMENTATION.md`**.
 
 ---
 
-## Baseline (prototype today)
+## Baseline (built on `main`)
 
-| Capability | Status | Canonical path |
-|---|---|---|
-| HDMI → WHEP | Done | MediaMTX |
-| HID | Done | **`WS /control`** |
-| USB media | Done | `/api/files`, `/upload`, `/mount_file`, `/delete` |
-| NBD | Done | `/api/drives`, `/mount`, `/unmount`, `/ws/client` |
-| Power pulse | Done | empty-body `/api/power` → GPIO pulse |
-| Auth / TLS / audit | Missing | |
-| Netboot catalog | Missing | will be `/api/boot-images` (not `/api/files`) |
+| Capability | Status | Canonical path | Since | Tests |
+|---|---|---|---|---|
+| HDMI → WHEP | Done | MediaMTX | prototype | `make test-frontend` |
+| HID | Done | **`WS /control`** | prototype | `make test-kvm-api`, `make test-frontend` |
+| USB media | Done | `/api/files`, `/api/upload`, `/api/mount_file`, `/api/delete` | prototype | `make test-upload`, `make test-kvm-api` |
+| NBD | Done | `/api/drives`, `/api/mount`, `/api/unmount`, `WS /ws/client` | prototype | `make test-kvm-api` |
+| Power pulse | Done | empty-body `/api/power` → GPIO pulse | prototype | `make test-kvm-api`, `make test-system` |
+| Auth / TLS / audit | Done | `/api/auth/login`, `/api/auth/logout`, `/api/audit`; TLS at Caddy | 18ac4cb; Caddy TLS 55551cc | `make test-integration`, `make test-system`, `make test-audit`; no test covers Caddy's TLS |
+| Netboot catalog | Done | `/api/boot-images`, `PATCH /api/netboot` (not `/api/files`) | 7d7c1b5; PATCH 5c24d43 | `make test-netboot`, `make test-netboot-toggle` |
+
+Done means the code is on `main` and the named targets test it; hardware acceptance is tracked in [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) and [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md). Since gives the commit that added the capability; prototype means the previous semester's code, imported in 5e9b47d on 2026-10-13.
 
 ---
 

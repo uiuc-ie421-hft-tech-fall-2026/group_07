@@ -110,7 +110,7 @@ $(BUILD_DIR)/tests/hardware_shim.o: tests/hardware_shim.c
 	$(CC) -Wall -Wextra -O2 -c $< -o $@
 
 $(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
-	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=system,--wrap=ioctl,--wrap=usleep
+	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=open64,--wrap=access,--wrap=system,--wrap=ioctl,--wrap=usleep
 
 test-netboot: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
@@ -147,6 +147,12 @@ test-hub-gateway:
 
 test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy
+
+# install.sh builds before it stops or replaces anything; uninstall.sh only unlinks /opt/pikvm.
+.PHONY: test-install-scripts
+test: test-install-scripts
+test-install-scripts:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts
 
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy
@@ -187,6 +193,13 @@ test-pico-hid:
 
 test-jtag-probe:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_jtag_probe
+
+# Repository checks: they read files outside this directory, so a release
+# copy, which has only this directory, skips them.
+.PHONY: test-repo
+test: test-repo
+test-repo:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene test_plans_index
 
 NODE ?= node
 test-frontend:

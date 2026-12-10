@@ -39,6 +39,9 @@
 static struct mg_connection *g_client_ws = nullptr;
 static std::string g_drive_cache;
 static std::string g_client_ip;
+// Numbers each adopted disk client, so that a mount can name the client
+// whose drive list it was picked from.
+static unsigned long g_client_number = 0;
 
 static bool nbd_device_available() {
   struct stat st{};
@@ -287,6 +290,10 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
   }
 
   if (mg_match(hm->uri, mg_str("/ws/client"), nullptr)) {
+    mg_ws_upgrade(c, hm, nullptr);
+    // A request without a WebSocket handshake has just been refused with
+    // 426 and will close: it must not displace the connected disk client.
+    if (!c->is_websocket) return true;
     g_client_ip.clear();
     const struct mg_str *client_ip = mg_http_get_header(hm, "X-KVM-Client-IP");
     if (client_ip && client_ip->len < INET_ADDRSTRLEN) {
@@ -299,8 +306,11 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
       g_client_ip = peer;
     }
-    mg_ws_upgrade(c, hm, nullptr);
     g_client_ws = c;
+    ++g_client_number;
+    // A replacing client starts with no inventory: the previous client's
+    // disks are not this client's. It answers the list request below.
+    g_drive_cache.clear();
     const char *msg = "{\"cmd\": \"list\"}";
     mg_ws_send(c, msg, strlen(msg), WEBSOCKET_OP_TEXT);
     MG_INFO(("WS: Upgraded client connection"));
@@ -311,14 +321,30 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     pthread_mutex_lock(&g_nbd_mutex);
     const bool mounted = g_nbd_is_mounted;
     pthread_mutex_unlock(&g_nbd_mutex);
+    // pending: a client is connected but has not listed its drives yet.
+    const bool pending = g_client_ws && g_drive_cache.empty();
     mg_http_reply(c, 200, "Content-Type: application/json\r\n",
-                  "{\"available\": %s, \"connected\": %s, \"mounted\": %s, \"drives\": %s}",
+                  "{\"available\": %s, \"connected\": %s, \"mounted\": %s, \"pending\": %s, "
+                  "\"client\": %lu, \"drives\": %s}",
                   nbd_device_available() ? "true" : "false",
                   g_client_ws ? "true" : "false", mounted ? "true" : "false",
+                  pending ? "true" : "false", g_client_ws ? g_client_number : 0UL,
                   g_client_ws && !g_drive_cache.empty() ? g_drive_cache.c_str() : "[]");
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
+    // The page names the client whose list it picked the path from. Another
+    // PC can have the same path for a different disk, so a path picked from
+    // an earlier client's list is refused rather than sent to this client.
+    double listed_by = 0;
+    if (g_client_ws && mg_json_get_tok(hm->body, "$.client").len > 0 &&
+        !(mg_json_get_num(hm->body, "$.client", &listed_by) &&
+          listed_by == (double) g_client_number)) {
+      audit_log(auser, "mount", "", "nbd", "stale");
+      mg_http_reply(c, 409, "Content-Type: application/json\r\n",
+                    "{\"error\": \"The disk client has changed; refresh the drive list\"}");
+      return true;
+    }
     if (!nbd_device_available()) {
       audit_log(auser, "mount", "", "nbd", "unavailable");
       mg_http_reply(c, 503, "Content-Type: application/json\r\n",

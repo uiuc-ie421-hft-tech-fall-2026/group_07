@@ -1,0 +1,137 @@
+"""install.sh and uninstall.sh against a fake sudo and make.
+
+A failed build leaves the running install alone, and uninstall only unlinks the
+install path. Every sudo command is recorded instead of run, except rm inside the
+test directory, so nothing outside a temporary directory is touched, even when
+the tests run as root.
+"""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Answers the installer's checks the way an existing install with an admin account would.
+# rm runs only when every path it names is inside TEST_ROOT.
+FAKE_SUDO = r"""#!/bin/bash
+echo "$*" >> "$SUDO_LOG"
+case "$1" in
+    tee) cat > /dev/null ;;
+    grep) [[ "$*" == *':admin$'* ]] && exit 0; exit 1 ;;
+    rm)
+        [[ -n "${TEST_ROOT:-}" ]] || exit 0
+        shift
+        for arg in "$@"; do
+            [[ "$arg" == -* ]] && continue
+            [[ "$arg" == "$TEST_ROOT"/* && "$arg" != *..* ]] || exit 0
+        done
+        exec rm "$@" ;;
+esac
+exit 0
+"""
+
+FAKE_MAKE = r"""#!/bin/bash
+echo "$*" >> "$MAKE_LOG"
+if [[ "$*" == clean ]]; then rm -rf build; exit 0; fi
+[[ -z "${FAIL_BUILD:-}" ]] || exit 2
+dir=build
+for arg in "$@"; do [[ "$arg" == BUILD_DIR=* ]] && dir=${arg#BUILD_DIR=}; done
+mkdir -p "$dir" && printf "new binary" > "$dir/kvm-web" && chmod +x "$dir/kvm-web"
+"""
+
+
+class InstallScriptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.project = self.tmp / "project"
+        (self.project / "config").mkdir(parents=True)
+        (self.project / "web").mkdir()
+        shutil.copy(ROOT / "install.sh", self.project / "install.sh")
+        shutil.copy(ROOT / "config" / "Caddyfile", self.project / "config" / "Caddyfile")
+        # The KVM this checkout is already running.
+        (self.project / "build").mkdir()
+        (self.project / "build" / "kvm-web").write_text("running binary")
+        fakes = self.tmp / "bin"
+        fakes.mkdir()
+        for name, text in (("sudo", FAKE_SUDO), ("make", FAKE_MAKE)):
+            (fakes / name).write_text(text)
+            (fakes / name).chmod(0o755)
+        self.sudo_log = self.tmp / "sudo.log"
+        self.make_log = self.tmp / "make.log"
+        self.env = dict(os.environ, PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}",
+                        SUDO_LOG=str(self.sudo_log), MAKE_LOG=str(self.make_log), KVM_HOST="kvm.lab")
+
+    def install(self, **env):
+        return subprocess.run(["bash", str(self.project / "install.sh")], env={**self.env, **env},
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def sudo_commands(self):
+        return self.sudo_log.read_text().splitlines() if self.sudo_log.exists() else []
+
+    def test_failed_build_stops_nothing_and_keeps_the_running_binary(self):
+        result = self.install(FAIL_BUILD="1")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([c for c in self.sudo_commands() if c.startswith("systemctl")], [])
+        self.assertEqual((self.project / "build" / "kvm-web").read_text(), "running binary")
+        self.assertNotIn("clean", self.make_log.read_text().split())
+
+    def test_successful_build_replaces_the_running_binary(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.project / "build" / "kvm-web").read_text(), "new binary")
+        self.assertFalse((self.project / "build-new").exists())
+        self.assertFalse((self.project / "build-old").exists())
+        self.assertIn("systemctl restart kvm-web", self.sudo_commands())
+
+
+class UninstallScriptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        fakes = self.tmp / "bin"
+        fakes.mkdir()
+        (fakes / "sudo").write_text(FAKE_SUDO)
+        (fakes / "sudo").chmod(0o755)
+        self.sudo_log = self.tmp / "sudo.log"
+        # Stands in for /opt/pikvm.
+        self.link = self.tmp / "opt" / "pikvm"
+        self.link.parent.mkdir()
+        self.env = dict(os.environ, PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}",
+                        SUDO_LOG=str(self.sudo_log), TEST_ROOT=str(self.tmp), PIKVM_LINK=str(self.link))
+
+    def uninstall(self):
+        return subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=self.env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def recursive_removals(self):
+        commands = self.sudo_log.read_text().splitlines() if self.sudo_log.exists() else []
+        return [c for c in commands if c.split()[:1] == ["rm"] and
+                any(re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*|--recursive", arg) for arg in c.split()[1:])]
+
+    def test_ordinary_directory_at_the_install_path_is_left_in_place(self):
+        (self.link / "uploads").mkdir(parents=True)
+        (self.link / "uploads" / "keep.iso").write_text("only copy")
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.recursive_removals(), [])
+        self.assertEqual((self.link / "uploads" / "keep.iso").read_text(), "only copy")
+        self.assertIn("not a symlink", result.stderr)
+
+    def test_install_symlink_is_unlinked_and_its_target_kept(self):
+        checkout = self.tmp / "checkout"
+        (checkout / "uploads").mkdir(parents=True)
+        (checkout / "uploads" / "keep.iso").write_text("only copy")
+        self.link.symlink_to(checkout, target_is_directory=True)
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(os.path.lexists(self.link))
+        self.assertEqual((checkout / "uploads" / "keep.iso").read_text(), "only copy")
+
+
+if __name__ == "__main__":
+    unittest.main()

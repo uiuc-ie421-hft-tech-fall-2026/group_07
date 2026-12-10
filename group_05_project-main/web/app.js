@@ -457,12 +457,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         body: JSON.stringify({ filename }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      const done = filename === "" ? "Drive ejected" : "Mounted: " + (data.mounted || filename);
 
-      if (filename === "") {
-        showStatus("Drive ejected", "success");
+      if (res.ok) {
+        showStatus(done, "success");
+      } else if (data.error === "input_offline") {
+        // The media did change; only the keyboard and mouse are missing.
+        showStatus(`${done}, but the keyboard and mouse did not come back`, "error");
       } else {
-        showStatus("Mounted: " + (data.mounted || filename), "success");
+        const failed = filename === "" ? "Eject failed" : "Mount failed";
+        showStatus(`${failed}: ${data.message || data.error || `HTTP ${res.status}`}`, "error");
       }
     } catch (e) {
       showStatus("Error: " + e, "error");
@@ -584,6 +589,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   let bootImages = [];
   let bootCatalogError = "";
+  // kvm-web found its boot catalog damaged and did not load it, so the next PXE boot is unknown.
+  let bootCatalogUnloaded = false;
   let selectedBootImageId = null;
   let bootMessageTimer = null;
   let configuredImageRoot = "";
@@ -742,7 +749,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!bootImageList) return;
     try {
       const data = await requestBootJson("/api/boot-images");
-      bootCatalogError = "";
+      bootCatalogError = data?.catalogStatus === "degraded" ? "Boot catalog not loaded, so its images are not listed" : "";
       bootImages = Array.isArray(data?.images) ? data.images : [];
       renderLocalFiles(Array.isArray(data?.localFiles) ? data.localFiles : []);
       renderBootImages();
@@ -759,7 +766,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!bootCurrentImage) return;
     if (!image) {
       selectedBootImageId = null;
-      bootCurrentImage.textContent = "No image selected";
+      bootCurrentImage.textContent = bootCatalogUnloaded ? "Unknown (boot catalog not loaded)" : "No image selected";
     } else {
       selectedBootImageId = image.id ?? null;
       const label = image.name || image.filename || "Image selected";
@@ -802,6 +809,15 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (configuredImageRoot) details.push(`Pi image directory: ${configuredImageRoot}`);
       if (enabled) details.unshift("Check kvm-netboot service for live DHCP/TFTP status");
       if (data?.controlStatus === "failed") details.unshift(data.controlError || "Netboot service change failed");
+      const catalogUnloaded = data?.catalogStatus === "degraded";
+      if (catalogUnloaded) {
+        details.unshift(`Boot catalog not loaded (${data.catalogError || "see the kvm-web log"}): it is kept unchanged, ` +
+                        "PXE clients get the previous menu, and catalog changes are refused until it is repaired and kvm-web restarts");
+      }
+      if (catalogUnloaded !== bootCatalogUnloaded) {
+        bootCatalogUnloaded = catalogUnloaded;
+        if (selectedBootImageId === null) renderCurrentBootImage(null);
+      }
       netbootServiceDetails.textContent = details.join(" · ") || "Network boot is disabled.";
       return data;
     } catch (error) {
@@ -1388,6 +1404,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   // 6. KVM NETWORK DRIVE UI
   // ==========================================
 
+  // A client that has just connected has not listed its drives yet: ask
+  // again a few times rather than take its empty list as the answer.
+  const DRIVE_LIST_RETRY_MS = 1500;
+  const DRIVE_LIST_RETRIES = 5;
+  let driveListRetries = 0;
+  let driveListRetry = null;
+  // The disk client whose list the picker shows. A mount names it, and the
+  // server refuses the mount if another client has taken over since.
+  let driveClient = null;
+
   async function refreshDrives() {
     if (!driveStatus || !driveSelect) return;
     driveStatus.textContent = "Refreshing...";
@@ -1396,6 +1422,16 @@ document.addEventListener("DOMContentLoaded", async () => {
       const res = await fetch("/api/drives");
       if (!res.ok) throw new Error("drives fetch failed: " + res.status);
       const data = await res.json();
+      const pending = data.pending === true;
+      driveClient = typeof data.client === "number" ? data.client : null;
+      clearTimeout(driveListRetry);
+      driveListRetry = null;
+      if (!pending) {
+        driveListRetries = 0;
+      } else if (driveListRetries < DRIVE_LIST_RETRIES) {
+        driveListRetries += 1;
+        driveListRetry = setTimeout(refreshDrives, DRIVE_LIST_RETRY_MS);
+      }
 
       const available = data.available !== false;
       if (driveAvailability) {
@@ -1409,6 +1445,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       } else if (data.mounted) {
         driveStatus.textContent = "Mounted";
         driveStatus.classList.add("connected");
+      } else if (pending) {
+        driveStatus.textContent = "Waiting for drive list";
+        driveStatus.classList.add("connected");
       } else if (data.connected) {
         driveStatus.textContent = "Connected";
         driveStatus.classList.add("connected");
@@ -1418,13 +1457,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       driveSelect.innerHTML = "";
       const drives = data.drives || [];
-      if (mountBtn) mountBtn.disabled = !available || !data.connected || data.mounted || !drives.length;
+      if (mountBtn) mountBtn.disabled = !available || !data.connected || data.mounted || pending || !drives.length;
       if (unmountBtn) unmountBtn.disabled = !data.mounted;
 
       if (!drives.length) {
         const opt = document.createElement("option");
         opt.value = "";
-        opt.textContent = data.connected ? "(no drives reported)" : "(connect client first)";
+        opt.textContent = pending ? "(waiting for the client's drive list)" :
+          data.connected ? "(no drives reported)" : "(connect client first)";
         driveSelect.appendChild(opt);
         return;
       }
@@ -1452,8 +1492,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       const res = await fetch("/api/mount", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify(driveClient === null ? { path } : { path, client: driveClient }),
       });
+      if (res.status === 409) {
+        alert("The disk client has changed since this drive list was loaded. Check the new list, then mount again.");
+        driveListRetries = 0;
+        await refreshDrives();
+        return;
+      }
       if (!res.ok) throw new Error("mount failed");
       driveStatus.textContent = "Mount requested";
       setTimeout(refreshDrives, 2000);
@@ -1485,6 +1531,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (refreshBtn) {
     refreshBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      driveListRetries = 0;
       refreshDrives();
     });
   }

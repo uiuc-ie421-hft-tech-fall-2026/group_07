@@ -149,6 +149,9 @@ function consoleAlerts(state) {
   if (state.netboot?.controlStatus === "failed") {
     add("netboot_failed", "fault", "Netboot change failed", state.netboot.controlError || "See the Boot section.", "boot");
   }
+  if (state.netboot?.catalogStatus === "degraded") {
+    add("netboot_catalog", "fault", "Boot catalog not loaded", state.netboot.catalogError || "See the Boot section.", "boot");
+  }
   if (state.capabilities?.bmc === true && state.bmc !== undefined) {
     const bmc = state.bmc;
     if (!bmc || bmc.reachable !== true) {
