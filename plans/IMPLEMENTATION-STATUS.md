@@ -17,7 +17,7 @@ The software branch review after `99d3e35` merged the console video fallback, vi
 | M8 evaluation | Scorer and synthetic tests. | Two documented injected-fault runs with TTR and first-test correctness. |
 | Extended 6–13 | JTAG probe, EDAC/DMI collectors, inventory import, memory findings, monitor and rack view exist in varying degrees. | USB NCM enumeration, collector-to-API bridge, per-DIMM/CAD map, thermal camera, 5G/WireGuard, and the cited science primer are not accepted. The Vite/TypeScript migration remains optional. |
 
-The BMC video bridge now uses HTTPS only for `web = auto`. The live X9's explicit URL was changed from HTTP to HTTPS after a TLS 1.0 probe, and bridge readiness returned 200; `verify_tls = 0` still permits an unverified certificate. Certificate validation and a long-run video/input check remain open for that target.
+The BMC video bridge now uses HTTPS for `web = auto`. The live X9's explicit URL was changed from HTTP to HTTPS after a TLS 1.0 probe. Because this older BMC cannot pass normal certificate validation, the bridge checks the SHA-256 fingerprint of its leaf certificate before sending login credentials. Other BMC clients using `verify_tls = 0` do not inherit that bridge-specific pin. A long-run video/input check remains open for the target.
 
 The next software-only work with a clear backend is automatic rescue inventory ingestion and a BMC/SMBIOS merge. The MVP hardware path needs the capture/Pico wiring and an isolated boot network before software tests can prove parity or rescue boot acceptance.
 
