@@ -1,5 +1,7 @@
 """scripts/activate_release.sh: releases, the /opt/pikvm switch, selective restarts, rollback."""
+import hashlib
 import os
+import resource
 import shutil
 import stat
 import subprocess
@@ -14,11 +16,51 @@ FAKE_SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$SYSTEMCTL_LOG"
 # A unit that loads credentials from a missing folder fails to start (kvm-bmc-video's secrets).
 [[ -d "$CONFIG_DIR/secrets" ]] || echo "$*" >> "$SYSTEMCTL_LOG.no-secrets"
+release=$(readlink -f "$PIKVM_LINK")
 if [[ "$1" == is-active ]]; then
+    # DOWN="SERVICE RELEASE": that service is down at once after a restart into RELEASE.
+    [[ "$DOWN" == "${@: -1} ${release##*/}" ]] && exit 3
+    # CLEAN_EXIT="SERVICE RELEASE": restarted into RELEASE, it exits 0 at once.
+    [[ "$CLEAN_EXIT" == "${@: -1} ${release##*/}" ]] && exit 3
+    # DIES="SERVICE RELEASE": restarted into RELEASE, it runs for half a second, then dies.
+    died="$SYSTEMCTL_LOG.dies-${@: -1}"
+    [[ -f "$died" ]] && (( $(date +%s%N) - $(cat "$died") > 500000000 )) && exit 3
     for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
     exit 3
 fi
+if [[ "$1" == show && "$2" == -p ]]; then
+    # Asked only of a service that is not active: stopped after a clean exit, or failed.
+    if [[ "$CLEAN_EXIT" == "${@: -1} ${release##*/}" ]]; then
+        case "$3" in ActiveState) echo inactive ;; Result) echo success ;; esac
+    else
+        case "$3" in ActiveState) echo failed ;; Result) echo exit-code ;; esac
+    fi
+    exit 0
+fi
+if [[ "$1" == restart ]]; then
+    rm -f "$SYSTEMCTL_LOG.dies-$2"
+    [[ "$DIES" == "$2 ${release##*/}" ]] && date +%s%N > "$SYSTEMCTL_LOG.dies-$2"
+    echo "$2 ${release##*/}" >> "$SYSTEMCTL_LOG.where"
+    # FAIL_RESTART="SERVICE RELEASE": that service does not restart while the link points at RELEASE.
+    [[ "$FAIL_RESTART" == "$2 ${release##*/}" ]] && exit 1
+fi
 exit 0
+"""
+
+# kvm-web's answer on loopback: none while the link points at a release NO_ANSWER names, or at the
+# release DOWN names kvm-web in.
+FAKE_CURL = """#!/bin/bash
+release=$(readlink -f "$PIKVM_LINK")
+release=${release##*/}
+[[ "$DOWN" == "kvm-web $release" || " $NO_ANSWER " == *" $release "* ]] && exit 7
+exit 0
+"""
+
+# cp, except that a copy to a .migrating- name comes out a byte short and still succeeds.
+SHORT_CP = """#!/bin/bash
+/bin/cp "$@" || exit
+dest=${@: -1}
+if [[ ${dest##*/} == .migrating-* ]]; then truncate -s -1 -- "$dest"; fi
 """
 
 
@@ -30,6 +72,9 @@ class ActivateReleaseTest(unittest.TestCase):
         fake = self.tmp / "systemctl"
         fake.write_text(FAKE_SYSTEMCTL)
         fake.chmod(0o755)
+        fake_curl = self.tmp / "curl"
+        fake_curl.write_text(FAKE_CURL)
+        fake_curl.chmod(0o755)
         fake_make = self.tmp / "make"
         fake_make.write_text("#!/bin/bash\nmkdir -p build && cp src/kvm-web build/kvm-web\n")
         fake_make.chmod(0o755)
@@ -48,6 +93,14 @@ class ActivateReleaseTest(unittest.TestCase):
             ALLOW_NON_ROOT="1",
             ACTIVE="kvm-web kvm-hub kvm-usb",
             KEEP_RELEASES="2",
+            FAIL_RESTART="",
+            DOWN="",
+            CLEAN_EXIT="",
+            DIES="",
+            NO_ANSWER="",
+            CURL=str(fake_curl),
+            READY_TIMEOUT="0",
+            READY_SETTLE="0",
         )
         # The tree that runs before the first release: an edited checkout with an upload in it.
         self.old = self.tmp / "checkout"
@@ -56,7 +109,7 @@ class ActivateReleaseTest(unittest.TestCase):
         (self.old / "uploads" / "disk.img").write_text("image")
         os.symlink(self.old, self.tmp / "pikvm")
 
-    def make_tree(self, path, hub="v1", binary="bin1", web="page"):
+    def make_tree(self, path, hub="v1", binary="bin1", web="page", pins="POWER_PIN=17\n"):
         for rel, text in {
             "Makefile": "all:\n",
             "services/kvm-hub/hub.py": hub,
@@ -65,6 +118,7 @@ class ActivateReleaseTest(unittest.TestCase):
             "web/index.html": web,
             "src/kvm-web": binary,
             "config/hid_mappings.csv": "map",
+            "config/gpio_pinout.conf": pins,
             "scripts/usb_gadget.sh": "usb",
             "system/kvm-hub.service": "[Service]\n",
         }.items():
@@ -75,15 +129,46 @@ class ActivateReleaseTest(unittest.TestCase):
         (path / "build" / "kvm-web").write_text(binary)
         return path
 
-    def run_script(self, *args, check=True):
+    def stream_tree(self, name, **changes):
+        """A tree with what kvm-stream loads when it starts: its scripts, MediaMTX, its config, the EDID."""
+        path = self.make_tree(self.tmp / f"in-{name}")
+        files = {
+            "scripts/start_stream.sh": "start",
+            "scripts/stream_loop.sh": "loop",
+            "scripts/init_csi.sh": "csi",
+            "bin/mediamtx": "mediamtx",
+            "config/mediamtx.yml": "paths: {}\n",
+            "config/edid.txt": "edid",
+            "system/kvm-stream.service": "[Service]\n",
+        }
+        files.update(changes)
+        for rel, text in files.items():
+            (path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (path / rel).write_text(text)
+        return str(path)
+
+    def run_script(self, *args, check=True, preexec_fn=None):
         self.log.write_text("")
-        result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True)
+        Path(str(self.log) + ".where").write_text("")
+        result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True,
+                                preexec_fn=preexec_fn)
         if check:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
     def restarted(self):
         return [line.split()[1] for line in self.log.read_text().splitlines() if line.startswith("restart ")]
+
+    def restarts(self):
+        """(service, release the link pointed at) for each restart."""
+        return [tuple(line.split()) for line in Path(str(self.log) + ".where").read_text().splitlines()]
+
+    @staticmethod
+    def digests(folder):
+        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()}
+
+    def releases(self):
+        return sorted(p.name for p in (self.tmp / "releases").iterdir() if (p / ".release").exists())
 
     def running(self):
         return Path(os.path.realpath(self.tmp / "pikvm"))
@@ -123,6 +208,235 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
         self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page")), "bbb")
         self.assertEqual(self.restarted(), ["kvm-web"])
+
+    def test_pin_map_change_restarts_web(self):
+        # kvm-web reads config/gpio_pinout.conf from its working directory when it starts.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script(str(self.make_tree(self.tmp / "in-b", pins="POWER_PIN=27\n")), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-web"])
+
+    def test_usb_gadget_change_restarts_web_after_usb(self):
+        # usb_gadget.sh rebuilds the keyboard and mouse that kvm-web opened when it started.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        src = self.make_tree(self.tmp / "in-b")
+        (src / "scripts" / "usb_gadget.sh").write_text("usb v2")
+        self.run_script(str(src), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-usb", "kvm-web"])
+        # A stopped kvm-web stays stopped.
+        self.env["ACTIVE"] = "kvm-hub kvm-usb"
+        src = self.make_tree(self.tmp / "in-c")
+        (src / "scripts" / "usb_gadget.sh").write_text("usb v3")
+        self.run_script(str(src), "ccc")
+        self.assertEqual(self.restarted(), ["kvm-usb"])
+
+    def test_monitor_unit_installed_and_code_change_restarts_it(self):
+        self.env["ACTIVE"] += " kvm-monitor"
+
+        def tree(name, monitor):
+            path = self.make_tree(self.tmp / f"in-{name}")
+            for rel, text in {"services/kvm-monitor/monitor.py": monitor,
+                              "system/kvm-monitor.service": "[Service]\n"}.items():
+                (path / rel).parent.mkdir(parents=True, exist_ok=True)
+                (path / rel).write_text(text)
+            return str(path)
+
+        self.run_script(tree("a", "v1"), "aaa")
+        self.assertTrue((self.tmp / "units" / "kvm-monitor.service").exists())
+        self.run_script(tree("b", "v1"), "bbb")
+        self.assertNotIn("kvm-monitor", self.restarted())
+        self.run_script(tree("c", "v2"), "ccc")
+        self.assertEqual(self.restarted(), ["kvm-monitor"])
+        # With ENABLED=0 in /etc/kvm/monitor.conf it has nothing to do, and exits 0 at once.
+        self.env["CLEAN_EXIT"] = "kvm-monitor ddd"
+        self.run_script(tree("d", "v3"), "ddd")
+        self.assertEqual(self.running(), self.tmp / "releases" / "ddd")
+
+    def test_stream_restarts_when_mediamtx_its_config_or_the_edid_changes(self):
+        self.env["ACTIVE"] += " kvm-stream"
+        self.run_script(self.stream_tree("a"), "a")
+        self.run_script(self.stream_tree("b"), "b")
+        self.assertEqual(self.restarted(), [], "nothing kvm-stream loads changed")
+        for rel in ("bin/mediamtx", "config/mediamtx.yml", "config/edid.txt"):
+            name = rel.replace("/", "-")
+            self.run_script(self.stream_tree(name, **{rel: "changed"}), name)
+            self.assertEqual(self.restarted(), ["kvm-stream"], rel)
+            self.run_script(self.stream_tree(name + "-back"), name + "-back")
+            self.assertEqual(self.restarted(), ["kvm-stream"], rel)
+
+    def test_unit_change_restarts_a_running_service_after_daemon_reload(self):
+        self.env["ACTIVE"] += " kvm-stream"
+        self.run_script(self.stream_tree("a"), "aaa")
+        self.run_script(self.stream_tree("b", **{"system/kvm-stream.service": "[Service]\nNice=-5\n"}), "bbb")
+        calls = self.log.read_text().splitlines()
+        self.assertEqual(self.restarted(), ["kvm-stream"])
+        self.assertLess(calls.index("daemon-reload"), calls.index("restart kvm-stream"))
+        # Rolling back puts the old unit back, and that restarts the service again.
+        self.run_script("--rollback")
+        self.assertEqual(self.restarted(), ["kvm-stream"])
+        self.assertEqual((self.tmp / "units" / "kvm-stream.service").read_text(), "[Service]\n")
+
+    def test_usb_unit_change_restarts_web_after_usb(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        src = self.make_tree(self.tmp / "in-b")
+        (src / "system" / "kvm-usb.service").write_text("[Service]\nType=oneshot\n")
+        self.run_script(str(src), "bbb")
+        self.assertEqual(self.restarted(), ["kvm-usb", "kvm-web"])
+
+    def test_unit_change_leaves_a_stopped_service_stopped(self):
+        self.run_script(self.stream_tree("a"), "aaa")
+        self.run_script(self.stream_tree("b", **{"system/kvm-stream.service": "[Service]\nNice=-5\n"}), "bbb")
+        self.assertIn("daemon-reload", self.log.read_text())
+        self.assertEqual(self.restarted(), [])
+
+    def test_failed_restart_switches_back_and_fails(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        previous = (self.tmp / "releases" / "previous").read_text()
+        self.env["FAIL_RESTART"] = "kvm-web bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page", hub="v2")), "bbb",
+                                 check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Running bbb", result.stdout)
+        self.assertIn("kvm-web did not restart", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual((self.tmp / "releases" / "previous").read_text(), previous)
+        # kvm-web, stopped by the failed restart, starts again from the release that worked. kvm-hub
+        # changed too, but is not restarted into a release that has already failed.
+        self.assertEqual(self.restarts(), [("kvm-web", "bbb"), ("kvm-web", "aaa")])
+
+    def test_failed_usb_restart_switches_back_and_restarts_web_after_usb(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["FAIL_RESTART"] = "kvm-usb bbb"
+        src = self.make_tree(self.tmp / "in-b")
+        (src / "scripts" / "usb_gadget.sh").write_text("usb v2")
+        self.assertNotEqual(self.run_script(str(src), "bbb", check=False).returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        # The failed restart may have taken the gadget apart, so kvm-web follows kvm-usb on the way back.
+        self.assertEqual(self.restarts(), [("kvm-usb", "bbb"), ("kvm-usb", "aaa"), ("kvm-web", "aaa")])
+
+    def test_service_that_stops_after_its_restart_switches_back(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["DOWN"] = "kvm-hub bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not running after its restart: kvm-hub", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-hub", "bbb"), ("kvm-hub", "aaa")])
+
+    def test_service_that_dies_a_moment_after_its_restart_switches_back(self):
+        # systemctl restart returns once a Type=simple service is forked; it looks active until it dies.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env.update(DIES="kvm-hub bbb", READY_SETTLE="1")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+
+    def test_hub_net_may_exit_cleanly_after_its_restart(self):
+        # In single-port mode hub_network.py apply has nothing to run, and exits 0 at once.
+        self.env["ACTIVE"] += " kvm-hub-net"
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        for name, effect in (("bbb", "CLEAN_EXIT"), ("ccc", "DOWN")):
+            src = self.make_tree(self.tmp / f"in-{name}")
+            (src / "services" / "kvm-mcp" / "hub_network.py").write_text(name)
+            self.env.update(CLEAN_EXIT="", DOWN="")
+            self.env[effect] = f"kvm-hub-net {name}"
+            result = self.run_script(str(src), name, check=False)
+            self.assertIn(("kvm-hub-net", name), self.restarts())
+            if effect == "CLEAN_EXIT":
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("kvm-hub-net exited cleanly", result.stdout)
+            else:
+                self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
+        # Any other service that stops after its restart has failed to start, even with exit 0.
+        self.env.update(CLEAN_EXIT="kvm-hub ddd", DOWN="")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-ddd", hub="v4")), "ddd", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not running after its restart: kvm-hub", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
+
+    def test_services_not_restarted_are_not_checked(self):
+        # Only what this activation restarted (and kvm-web's answer) decides; kvm-usb did not change.
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["DOWN"] = "kvm-usb bbb"
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
+        self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
+
+    def test_web_that_does_not_answer_switches_back(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.env["NO_ANSWER"] = "bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", web="new page")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kvm-web does not answer", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-web", "bbb"), ("kvm-web", "aaa")])
+
+    def test_web_left_running_is_checked_only_if_it_answered_before_the_switch(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        # It answered on aaa and stops answering once the link is on bbb, though only kvm-hub restarts.
+        self.env["NO_ANSWER"] = "bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kvm-web does not answer", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-hub", "bbb"), ("kvm-hub", "aaa")])
+        # One that did not answer before the switch either, and is not restarted, does not hold it up.
+        self.env["NO_ANSWER"] = "aaa bbb"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b2", hub="v2")), "bbb")
+        self.assertIn("did not answer", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "bbb")
+
+    def test_failed_caddy_refresh_switches_back(self):
+        self.env["CADDY_REFRESH"] = "1"
+        caddy_log = self.tmp / "caddy.log"
+        for name, status in (("a", 0), ("b", 1)):
+            tree = self.make_tree(self.tmp / f"in-{name}", hub=f"v{name}")
+            (tree / "scripts" / "hub_refresh.sh").write_text(f"echo {name} >> {caddy_log}; exit {status}\n")
+            if name == "a":
+                self.run_script(str(tree), "aaa")
+        result = self.run_script(str(tree), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Caddy config not refreshed", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        # The release that worked writes its own Caddy config back.
+        self.assertEqual(caddy_log.read_text().split(), ["a", "b", "a"])
+        # A rollback whose Caddy config does not apply stays where it went, and says it failed.
+        (self.old / "scripts" / "hub_refresh.sh").write_text(f"echo old >> {caddy_log}; exit 1\n")
+        result = self.run_script("--rollback", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Caddy config not refreshed", result.stderr)
+        self.assertEqual(self.running(), self.old)
+
+    def test_failed_activation_prunes_nothing(self):
+        for name in ("r1", "r2", "r3"):
+            self.run_script(str(self.make_tree(self.tmp / f"in-{name}", web=name)), name)
+        self.assertEqual(self.releases(), ["r2", "r3"])
+        self.env["FAIL_RESTART"] = "kvm-web r4"
+        self.run_script(str(self.make_tree(self.tmp / "in-r4", web="r4")), "r4", check=False)
+        self.assertEqual(self.running(), self.tmp / "releases" / "r3")
+        self.assertEqual(self.releases(), ["r2", "r3", "r4"])
+        self.assertEqual((self.tmp / "releases" / "previous").read_text().strip(), str(self.tmp / "releases" / "r2"))
+
+    def test_error_after_the_switch_switches_back(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        # Installing units fails once the link has moved: the unit folder is a file.
+        shutil.rmtree(self.tmp / "units")
+        (self.tmp / "units").write_text("")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        # Nothing had been restarted into bbb, so nothing is restarted to come back.
+        self.assertEqual(self.restarted(), [])
+
+    def test_rollback_fails_when_a_service_does_not_restart(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2", web="new page")), "bbb")
+        self.env["FAIL_RESTART"] = "kvm-web aaa"
+        result = self.run_script("--rollback", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kvm-web did not restart", result.stderr)
+        # A rollback has nowhere else to go, so it still restarts the other services into aaa.
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarts(), [("kvm-web", "aaa"), ("kvm-hub", "aaa")])
 
     def test_rollback_returns_to_previous(self):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
@@ -166,6 +480,88 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
         self.assertEqual((secrets / "x9-lab").read_text(), "password")
         self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o750)
+
+    def test_failed_upload_copy_stops_before_the_switch_and_a_retry_finishes(self):
+        (self.old / "uploads" / "big.img").write_bytes(os.urandom(256 * 1024))
+        src = str(self.make_tree(self.tmp / "in-a"))
+        uploads = self.tmp / "state" / "uploads"
+        # Writes past 64 KiB fail, as they do on a disk that fills up.
+        result = self.run_script(src, "aaa", check=False,
+                                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not copy", result.stderr)
+        self.assertEqual(self.running(), self.old)
+        self.assertNotIn("big.img", self.digests(uploads), "no partial file under the real name")
+        self.assertEqual([name for name in self.digests(uploads) if name.startswith(".")], [])
+        # A copy killed part way, as by a dropped SSH session, leaves its temporary file; the retry
+        # clears it.
+        (uploads / ".migrating-gone.img").write_text("part of an upload")
+        self.run_script(src, "aaa")
+        self.assertEqual(self.digests(uploads), self.digests(self.old / "uploads"))
+
+    def test_upload_copied_short_stops_before_the_switch(self):
+        # cp reports success, but the copy is a byte short (the file shrank as it was read, say).
+        fake_bin = self.tmp / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "cp").write_text(SHORT_CP)
+        (fake_bin / "cp").chmod(0o755)
+        self.env["PATH"] = f"{fake_bin}:{self.env['PATH']}"
+        result = self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not copy", result.stderr)
+        self.assertEqual(self.running(), self.old)
+        self.assertEqual(self.digests(self.tmp / "state" / "uploads"), {})
+
+    def test_uploads_merge_into_a_state_folder_that_has_files_and_keep_both_on_a_clash(self):
+        uploads = self.tmp / "state" / "uploads"
+        uploads.mkdir(parents=True)
+        (uploads / "disk.img").write_text("uploaded to a release")
+        (self.old / "uploads" / "extra.iso").write_text("extra")
+        # An upload kvm-web is still writing; it links the file to its name once it is complete.
+        (self.old / "uploads" / ".upload-abc123").write_text("half an upload")
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.assertEqual(sorted(self.digests(uploads)), ["disk.from-previous.img", "disk.img", "extra.iso"])
+        self.assertEqual((uploads / "disk.img").read_text(), "uploaded to a release")
+        self.assertEqual((uploads / "disk.from-previous.img").read_text(), "image")
+        self.assertEqual((uploads / "extra.iso").read_text(), "extra")
+        self.assertEqual((self.old / "uploads" / "disk.img").read_text(), "image", "the checkout keeps its files")
+
+    def test_uploads_symlink_is_copied_as_a_link_and_a_folder_stops_the_activation(self):
+        os.symlink("/srv/isos/big.iso", self.old / "uploads" / "big.iso")
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.assertEqual(os.readlink(self.tmp / "state" / "uploads" / "big.iso"), "/srv/isos/big.iso")
+        self.run_script("--rollback")
+        (self.old / "uploads" / "drivers").mkdir()
+        result = self.run_script(str(self.make_tree(self.tmp / "in-b")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("drivers is not a file", result.stderr)
+        self.assertEqual(self.running(), self.old)
+
+    def test_upload_links_are_copied_once_and_still_point_at_the_same_files(self):
+        uploads, state = self.old / "uploads", self.tmp / "state" / "uploads"
+        os.symlink("/srv/isos/big.iso", uploads / "big.iso")
+        (self.old / "isos").mkdir()
+        (self.old / "isos" / "win.iso").write_text("windows")
+        os.symlink("../isos/win.iso", uploads / "win.iso")
+        # Each new release copies the checkout's uploads again, after a rollback to the checkout.
+        for name in ("aaa", "bbb", "ccc"):
+            if name != "aaa":
+                self.run_script("--rollback")
+            self.run_script(str(self.make_tree(self.tmp / f"in-{name}")), name)
+            self.assertEqual(sorted(os.listdir(state)), ["big.iso", "disk.img", "win.iso"], name)
+        self.assertEqual(os.readlink(state / "big.iso"), "/srv/isos/big.iso")
+        # The relative link would point elsewhere from the state folder, so its copy points by full path.
+        self.assertTrue(os.readlink(state / "win.iso").startswith("/"))
+        self.assertEqual(os.path.realpath(state / "win.iso"), os.path.realpath(self.old / "isos" / "win.iso"))
+        self.assertEqual((state / "win.iso").read_text(), "windows")
+
+    def test_uploads_made_on_the_checkout_after_a_rollback_are_copied(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        self.run_script("--rollback")
+        (self.old / "uploads" / "new.img").write_text("uploaded on the checkout")
+        result = self.run_script(str(self.make_tree(self.tmp / "in-a2")), "aaa")
+        self.assertIn("already built", result.stdout)
+        self.assertEqual(self.digests(self.tmp / "state" / "uploads"), self.digests(self.old / "uploads"))
 
     def test_old_releases_pruned_but_running_and_previous_kept(self):
         for i, name in enumerate(["r1", "r2", "r3", "r4"]):

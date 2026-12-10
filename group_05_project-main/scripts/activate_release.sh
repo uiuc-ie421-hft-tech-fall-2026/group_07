@@ -20,13 +20,21 @@ SYSTEMCTL=${SYSTEMCTL:-systemctl}
 MAKE=${MAKE:-make}
 KEEP=${KEEP_RELEASES:-5}
 CADDY_REFRESH=${CADDY_REFRESH:-1}
+CURL=${CURL:-curl}
+# kvm-web's public login page on loopback (system/kvm-web.service: LISTEN_ADDR, PORT).
+READY_URL=${READY_URL:-http://127.0.0.1:8000/login.html}
+READY_TIMEOUT=${READY_TIMEOUT:-30}
+# Shorter than the units' RestartSec (3 s or more), so a service that died on start is still down.
+READY_SETTLE=${READY_SETTLE:-2}
 
-# Services that run from /opt/pikvm, and the paths whose change needs each one restarted. A running
-# service keeps the old release as its working directory, so web/ changes need kvm-web restarted too.
-SERVICES=(kvm-web kvm-stream kvm-usb kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http)
+# Services that run from /opt/pikvm, in the order they restart, and the paths whose change needs each
+# one restarted: everything it reads when it starts. A running service keeps the old release as its
+# working directory, so web/ changes need kvm-web restarted too, and start_stream.sh loads MediaMTX,
+# its config and the EDID once. kvm-usb restarts before kvm-web (see restart_services).
+SERVICES=(kvm-usb kvm-web kvm-stream kvm-hub kvm-hub-net kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http kvm-monitor)
 declare -A WATCH=(
-    [kvm-web]="build/kvm-web web config/hid_mappings.csv"
-    [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh"
+    [kvm-web]="build/kvm-web web config/hid_mappings.csv config/gpio_pinout.conf"
+    [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh bin/mediamtx config/mediamtx.yml config/edid.txt"
     [kvm-usb]="scripts/usb_gadget.sh"
     [kvm-hub]="services/kvm-hub services/kvm-mcp agent/triage.py"
     [kvm-hub-net]="services/kvm-mcp/hub_network.py"
@@ -34,8 +42,16 @@ declare -A WATCH=(
     [kvm-bmc-video]="services/kvm-bmc-video services/kvm-mcp"
     [kvm-netboot]="scripts/netboot_setup.sh"
     [kvm-boot-http]="scripts/boot_asset_server.py"
+    [kvm-monitor]="services/kvm-monitor"
 )
-UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net)
+UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net kvm-monitor)
+# Services that exit 0 at once, which is not a failed start, when their config in /etc leaves them
+# nothing to run: kvm-hub-net in single-port mode (hub_network.py apply), kvm-monitor with ENABLED=0.
+MAY_EXIT=(kvm-hub-net kvm-monitor)
+UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
+WAS_ACTIVE=()      # filled by note_active before the switch
+WEB_ANSWERED=0     # set by note_active: kvm-web answered on loopback before the switch
+RESTARTED=()       # filled by restart_services
 
 die() { echo "activate_release: $*" >&2; exit 1; }
 current() { readlink -f "$LINK" 2>/dev/null || true; }
@@ -46,13 +62,57 @@ switch_to() {
     mv -Tf "$tmp" "$LINK"
 }
 
-# Restart running services whose files differ between two trees (all of them if either is unknown).
-restart_changed() {
-    local old=$1 new=$2 svc path changed
+# Remember which services run before the switch. A failed restart leaves a service stopped, and it
+# must still be restarted when the old release comes back.
+note_active() {
+    local svc
+    WAS_ACTIVE=()
     for svc in "${SERVICES[@]}"; do
-        "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null || continue
+        if "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null; then
+            WAS_ACTIVE+=("$svc")
+        fi
+    done
+    WEB_ANSWERED=0
+    if [[ " ${WAS_ACTIVE[*]} " == *" kvm-web "* ]] && web_answers; then WEB_ANSWERED=1; fi
+}
+
+# One request for kvm-web's login page, which needs no session (src/auth.cpp).
+web_answers() { "$CURL" -fsS -o /dev/null --max-time 2 "$READY_URL" 2>/dev/null; }
+
+# Restart these services in this order, and add each one tried to RESTARTED. kvm-usb's restart
+# rebuilds the USB gadget, but kvm-web keeps writing keyboard and mouse reports to the HID devices it
+# opened when it started, so a running kvm-web restarts after kvm-usb even when it is not listed.
+# Stops at the first service that does not restart, since its release has failed, unless the first
+# argument is --keep-going. Fails if any service did not restart.
+restart_services() {
+    local keep_going=0 svc failed=0 order=()
+    if [[ ${1:-} == --keep-going ]]; then keep_going=1; shift; fi
+    for svc in "$@"; do
+        order+=("$svc")
+        if [[ $svc == kvm-usb && " ${WAS_ACTIVE[*]} " == *" kvm-web "* && " $* " != *" kvm-web "* ]]; then
+            order+=(kvm-web)
+        fi
+    done
+    for svc in "${order[@]}"; do
+        echo "Restarting $svc"
+        RESTARTED+=("$svc")
+        if ! "$SYSTEMCTL" restart "$svc"; then
+            echo "activate_release: $svc did not restart; see journalctl -u $svc" >&2
+            failed=1
+            [[ $keep_going == 1 ]] || break
+        fi
+    done
+    return "$failed"
+}
+
+# Restart the services that were running whose files or unit differ between two trees (all of them
+# if either is unknown), in SERVICES order. Further arguments go to restart_services.
+restart_changed() {
+    local old=$1 new=$2 svc path changed list=()
+    shift 2
+    for svc in "${WAS_ACTIVE[@]}"; do
         changed=0
-        if [[ -z "$old" || ! -d "$old" ]]; then
+        if [[ -z "$old" || ! -d "$old" || " ${UNITS_CHANGED[*]} " == *" $svc "* ]]; then
             changed=1
         else
             for path in ${WATCH[$svc]}; do
@@ -62,24 +122,69 @@ restart_changed() {
                 fi
             done
         fi
-        if [[ $changed == 1 ]]; then
-            echo "Restarting $svc"
-            "$SYSTEMCTL" restart "$svc" || echo "Warning: $svc did not restart; see journalctl -u $svc" >&2
+        if [[ $changed == 1 ]]; then list+=("$svc"); fi
+    done
+    restart_services "$@" "${list[@]}"
+}
+
+# The services just restarted still run, and kvm-web answers on loopback if it was restarted or
+# answered before the switch; one that was already wedged, or listens elsewhere, and was left alone
+# does not hold up every deploy. systemctl restart returns as soon as a Type=simple service is
+# forked, so a service that dies on start looks active at first: check after READY_SETTLE, while it
+# is failed or waiting to restart.
+verify_running() {
+    local svc down=() deadline
+    if (( ${#RESTARTED[@]} )); then
+        sleep "$READY_SETTLE"
+        for svc in "${RESTARTED[@]}"; do
+            if "$SYSTEMCTL" is-active --quiet "$svc" 2>/dev/null; then continue; fi
+            if exited_cleanly "$svc"; then
+                echo "Note: $svc exited cleanly after its restart; its config leaves it nothing to run"
+                continue
+            fi
+            down+=("$svc")
+        done
+        if (( ${#down[@]} )); then
+            echo "activate_release: not running after its restart: ${down[*]} (see journalctl -u ${down[0]})" >&2
+            return 1
         fi
+    fi
+    if [[ " ${RESTARTED[*]} " != *" kvm-web "* && $WEB_ANSWERED != 1 ]]; then
+        if [[ " ${WAS_ACTIVE[*]} " == *" kvm-web "* ]]; then
+            echo "Note: kvm-web, not restarted, did not answer $READY_URL before the switch either" >&2
+        fi
+        return 0
+    fi
+    deadline=$((SECONDS + READY_TIMEOUT))
+    until web_answers; do
+        if (( SECONDS >= deadline )); then
+            echo "activate_release: kvm-web does not answer $READY_URL" >&2
+            return 1
+        fi
+        sleep 1
     done
 }
 
+# Whether a service in MAY_EXIT has stopped after exiting 0. Any other service that stops after its
+# restart has failed, however it exited.
+exited_cleanly() {
+    [[ " ${MAY_EXIT[*]} " == *" $1 "* ]] &&
+        [[ $("$SYSTEMCTL" show -p ActiveState --value "$1" 2>/dev/null) == inactive ]] &&
+        [[ $("$SYSTEMCTL" show -p Result --value "$1" 2>/dev/null) == success ]]
+}
+
 install_units() {
-    local dir=$1 unit changed=0
+    local dir=$1 unit
+    UNITS_CHANGED=()
     for unit in "${UNITS[@]}"; do
         [[ -f "$dir/system/$unit.service" ]] || continue
         if ! cmp -s "$dir/system/$unit.service" "$UNIT_DIR/$unit.service"; then
             install -m 644 "$dir/system/$unit.service" "$UNIT_DIR/$unit.service"
             echo "Updated $unit.service"
-            changed=1
+            UNITS_CHANGED+=("$unit")
         fi
     done
-    if [[ $changed == 1 ]]; then
+    if (( ${#UNITS_CHANGED[@]} )); then
         "$SYSTEMCTL" daemon-reload
     fi
 }
@@ -91,9 +196,13 @@ make_secrets_dir() {
     [[ -d "$CONFIG/secrets" ]] || (umask 077 && mkdir -p "$CONFIG/secrets")
 }
 
+# Caddy routes the release's pages and APIs; a release whose Caddy config does not apply has failed.
 refresh_caddy() {
     [[ $CADDY_REFRESH == 1 ]] || return 0
-    bash "$LINK/scripts/hub_refresh.sh" || echo "Warning: Caddy config not refreshed; the old one stays" >&2
+    bash "$LINK/scripts/hub_refresh.sh" || {
+        echo "activate_release: Caddy config not refreshed (scripts/hub_refresh.sh failed)" >&2
+        return 1
+    }
 }
 
 list() {
@@ -124,14 +233,72 @@ prune() {
     done
 }
 
+# kvm-web keeps uploads in uploads/ under its working directory; in a release that links to
+# $STATE/uploads. Files in a tree's own uploads/ (an install.sh checkout's) are copied there, each
+# through a temporary name: a copy that fails stops the activation and never leaves part of a file
+# under a real name, and a retry skips what is already there. When a different file of the same name
+# is already there, both are kept: the tree's copy is added as NAME.from-previous.EXT. A link is
+# copied as a link to the same place, never followed.
+migrate_uploads() {
+    local old=$1 src name dest tmp
+    install -d -m 0700 "$STATE/uploads"
+    # What a copy that was killed part way (a dropped SSH session, a power cut) left behind.
+    rm -f -- "$STATE/uploads"/.migrating-*
+    [[ -n "$old" && -d "$old/uploads" && ! -L "$old/uploads" ]] || return 0
+    while IFS= read -r -d '' src; do
+        name=${src##*/}
+        # kvm-web writes an upload as .upload-XXXXXX and links it to its name when complete.
+        [[ $name != .* ]] || continue
+        [[ -f $src || -L $src ]] || die "$src is not a file; copy it into $STATE/uploads yourself and retry"
+        dest=$STATE/uploads/$name
+        if [[ -e $dest || -L $dest ]] && ! same_upload "$src" "$dest"; then
+            if [[ $name == *.* ]]; then dest=$STATE/uploads/${name%.*}.from-previous.${name##*.}
+            else dest=$STATE/uploads/$name.from-previous; fi
+            if [[ -e $dest || -L $dest ]] && ! same_upload "$src" "$dest"; then
+                die "$src differs from $STATE/uploads/$name and from $dest; move one aside and retry"
+            fi
+        fi
+        if [[ -e $dest || -L $dest ]]; then continue; fi
+        if [[ -L $src ]]; then
+            ln -sT -- "$(link_target "$src")" "$dest"
+            echo "Linked upload $name as $dest -> $(readlink -- "$dest")"
+            continue
+        fi
+        tmp=$STATE/uploads/.migrating-$name
+        if cp -a -- "$src" "$tmp" && [[ $(stat -c %s -- "$src") == $(stat -c %s -- "$tmp") ]] &&
+            sync -- "$tmp"; then
+            mv -fT -- "$tmp" "$dest"
+            echo "Copied upload $name to $dest"
+        else
+            rm -f -- "$tmp"
+            die "could not copy $src into $STATE/uploads; $LINK still points at $old"
+        fi
+    done < <(find "$old/uploads" -mindepth 1 -maxdepth 1 -print0)
+}
+
+# Where an upload link points, as an absolute path: a relative target is read from the folder the
+# link is in, so that a copy of the link in $STATE/uploads still points at the same file.
+link_target() {
+    local target
+    target=$(readlink -- "$1")
+    if [[ $target != /* ]]; then target=$(realpath -m -s -- "${1%/*}/$target"); fi
+    printf '%s\n' "$target"
+}
+
+# Whether DEST already holds what migrate_uploads makes of SRC: a link to the same place (links are
+# compared, not followed, since a dangling one has nothing to read), or a file with the same bytes.
+same_upload() {
+    local src=$1 dest=$2
+    if [[ -L $src || -L $dest ]]; then
+        [[ -L $src && -L $dest && $(link_target "$src") == "$(link_target "$dest")" ]]
+    else
+        cmp -s -- "$src" "$dest"
+    fi
+}
+
 # Runtime files kvm-web writes under its working directory live outside releases.
 link_state() {
-    local dir=$1 old
-    install -d -m 0700 "$STATE/uploads"
-    old=$(current)
-    if [[ -n "$old" && -d "$old/uploads" && ! -L "$old/uploads" ]] && [[ -z "$(ls -A "$STATE/uploads")" ]]; then
-        cp -a "$old/uploads/." "$STATE/uploads/" 2>/dev/null || true
-    fi
+    local dir=$1
     rm -rf -- "$dir/uploads"
     ln -s "$STATE/uploads" "$dir/uploads"
 }
@@ -145,11 +312,15 @@ case "${1:-}" in
         old=$(current)
         echo "Rolling back: $old -> $target"
         make_secrets_dir
+        note_active
         switch_to "$target"
         printf '%s\n' "$old" > "$RELEASES/previous"
         install_units "$target"
-        restart_changed "$old" "$target"
-        refresh_caddy
+        failed=0
+        restart_changed "$old" "$target" --keep-going || failed=1
+        verify_running || failed=1
+        refresh_caddy || failed=1
+        [[ $failed == 0 ]] || die "now on $target, but not everything came up (above)"
         exit 0 ;;
     -h|--help|"") sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
@@ -183,12 +354,43 @@ else
     echo "Release $NAME already built; switching to it"
 fi
 
+# Once the link moves, any failure (a service that does not restart, or an error that stops this
+# script) puts back the release that was running, its units and its services, and prunes nothing.
+switch_back() {
+    local status=$?
+    local back=("${RESTARTED[@]}")
+    trap - EXIT
+    set +e
+    [[ $status != 0 ]] || status=1
+    if [[ -z "$OLD" || ! -d "$OLD" ]]; then
+        echo "activate_release: $NAME did not start, and there is no release to go back to" >&2
+        exit "$status"
+    fi
+    echo "activate_release: $NAME did not start; switching back to $OLD" >&2
+    switch_to "$OLD"
+    if [[ -n "$PREVIOUS" ]]; then printf '%s\n' "$PREVIOUS" > "$RELEASES/previous"; else rm -f "$RELEASES/previous"; fi
+    install_units "$OLD"
+    # Only what was restarted into $NAME needs restarting; everything else never left $OLD.
+    RESTARTED=()
+    restart_services --keep-going "${back[@]}" && verify_running ||
+        echo "activate_release: $OLD did not fully come back either" >&2
+    refresh_caddy || echo "activate_release: Caddy keeps the config it had" >&2
+    exit "$status"
+}
+
+# Every activation, not only a first build: after --rollback to a checkout, kvm-web uploads there again.
+migrate_uploads "$OLD"
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
 make_secrets_dir
+note_active
+PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
+trap switch_back EXIT
 [[ -z "$OLD" ]] || printf '%s\n' "$OLD" > "$RELEASES/previous"
 switch_to "$DEST"
 install_units "$DEST"
-restart_changed "$OLD" "$DEST"
-refresh_caddy
+restart_changed "$OLD" "$DEST" || switch_back
+verify_running || switch_back
+refresh_caddy || switch_back
+trap - EXIT
 prune
 echo "Running $NAME. Undo with: sudo $DEST/scripts/activate_release.sh --rollback"
