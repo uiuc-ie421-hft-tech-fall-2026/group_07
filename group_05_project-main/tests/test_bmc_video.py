@@ -3,6 +3,7 @@ bridge itself between a fake browser and a fake X9 iKVM port on loopback."""
 
 import asyncio
 import contextlib
+import hashlib
 import http.client
 import http.server
 import importlib.util
@@ -54,7 +55,8 @@ class ConfigurationTest(unittest.TestCase):
                 "[hub]\naudit_log = ignored\n"
                 "[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
                 "password_file = secret\ndriver = auto\n"
-                "web = https://127.0.0.1\nverify_tls = 1\n")
+                "web = https://127.0.0.1\nverify_tls = 1\n"
+                "web_cert_sha256 = " + "AB:" * 31 + "AB\n")
             config.chmod(0o600)
             with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
                                       "KVM_BMC_VIDEO_TARGET": ""}):
@@ -63,6 +65,7 @@ class ConfigurationTest(unittest.TestCase):
             self.assertEqual(target["driver"], "auto")
             self.assertEqual(target["web"], "https://127.0.0.1")
             self.assertTrue(target["verify_tls"])
+            self.assertEqual(target["web_cert_sha256"], "ab" * 32)
 
     def test_named_target_among_multiple(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -254,9 +257,20 @@ class HttpsLoginTest(unittest.TestCase):
         self.addCleanup(bmc.close)
         return bmc
 
-    def login(self, url, verify_tls):
+    def login(self, url, verify_tls, cert_sha256=""):
         return video.new_session({"host": "127.0.0.1", "user": "ADMIN", "password": "s3cret",
-                                  "web": url, "verify_tls": verify_tls})
+                                  "web": url, "verify_tls": verify_tls,
+                                  "web_cert_sha256": cert_sha256})
+
+    def test_certificate_pin_is_checked_before_the_password_is_sent(self):
+        bmc = self.serve(self.server_context())
+        with self.assertRaisesRegex(RuntimeError, "BMC web session unavailable"):
+            self.login(bmc.url, False, "0" * 64)
+        self.assertEqual(self.requests, [])
+        der = ssl.PEM_cert_to_DER_cert(Path(self.certificate[0]).read_text())
+        pin = hashlib.sha256(der).hexdigest()
+        self.assertEqual(self.login(bmc.url, False, pin), ("ikvm-user", "ikvm-pass"))
+        self.assertEqual(self.requests[0], ("/cgi/login.cgi", "name=ADMIN&pwd=s3cret"))
 
     def test_verify_tls_refuses_a_self_signed_certificate_before_the_password_goes(self):
         bmc = self.serve(self.server_context())

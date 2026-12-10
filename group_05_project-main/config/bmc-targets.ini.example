@@ -37,6 +37,10 @@ driver = auto
 # an X9's self-signed one fails; 0 skips that check and also accepts the X9's TLS 1.0.
 web = auto
 verify_tls = 0
+# For an old self-signed HTTPS BMC, pin its exact leaf certificate. The bridge
+# checks this SHA-256 fingerprint before sending the login, even with TLS 1.0.
+# A changed BMC certificate fails closed until the fingerprint is reviewed.
+# web_cert_sha256 = 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 #
 # Redfish, used beside IPMI as a fallback and for PCIe device details, or alone with
 # driver = redfish. auto tries https://<host>; off keeps the hub to IPMI; or a base URL.

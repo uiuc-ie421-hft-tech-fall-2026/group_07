@@ -105,6 +105,11 @@ def make_target(name, values, base_dir=None, read_file=None):
     web = values.get("web", "auto").strip()
     if web not in ("auto", "off") and not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+(?::\d+)?/?", web):
         raise ConfigError(f"[{name}] web must be auto, off, or a base URL such as http://192.168.67.10")
+    web_cert_sha256 = values.get("web_cert_sha256", "").replace(":", "").lower().strip()
+    if web_cert_sha256 and not re.fullmatch(r"[0-9a-f]{64}", web_cert_sha256):
+        raise ConfigError(f"[{name}] web_cert_sha256 must be a SHA-256 certificate fingerprint")
+    if web_cert_sha256 and (web == "off" or web.startswith("http://")):
+        raise ConfigError(f"[{name}] web_cert_sha256 requires an HTTPS web URL or auto")
     redfish = values.get("redfish", "auto").strip()
     if redfish not in ("auto", "off") and not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+(?::\d+)?/?", redfish):
         raise ConfigError(f"[{name}] redfish must be auto, off, or a base URL such as https://192.168.67.10")
@@ -129,6 +134,7 @@ def make_target(name, values, base_dir=None, read_file=None):
         "interface": interface,
         "cipher_suite": int(cipher) if cipher else None,
         "web": web.rstrip("/"),
+        "web_cert_sha256": web_cert_sha256,
         "redfish": redfish.rstrip("/"),
         "verify_tls": _flag(values.get("verify_tls"), "verify_tls", False),
         "min_fan_duty": int(floor),

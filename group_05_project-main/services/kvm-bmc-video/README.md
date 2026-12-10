@@ -39,6 +39,11 @@ settings: with `verify_tls` on, certificates and host names are checked; with it
 off, they are not, and TLS 1.0 and old ciphers are allowed, since X9 firmware
 speaks only TLS 1.0. Handshake reads and cleanup have timeouts so a stalled BMC
 connection cannot retain a viewer indefinitely.
+For an old self-signed HTTPS BMC, set `web_cert_sha256` to the reviewed SHA-256
+fingerprint of its leaf certificate. The bridge compares the certificate before
+sending credentials and refuses a changed certificate, including redirects to
+another origin. This pins the bridge login only; `verify_tls` controls other
+BMC clients. Review and update the pin after an intentional certificate rotation.
 
 The readiness endpoint `/bmc-video-ready` obtains an authenticated BMC web
 session and checks TCP port 5900; it returns 503 when either step fails. It does

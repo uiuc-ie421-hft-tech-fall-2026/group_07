@@ -14,6 +14,10 @@ import urllib.parse
 import urllib.request
 import urllib.error
 import http.cookiejar
+import http.client
+import hashlib
+import hmac
+import ssl
 import xml.etree.ElementTree as ET
 
 from websockets.asyncio.server import serve
@@ -79,24 +83,66 @@ def new_session(target):
     """Get a fresh short-lived iKVM token from the BMC, never log it."""
     host, user, password = target["host"], target["user"], target["password"]
     configured_web = target["web"]
+    cert_sha256 = target.get("web_cert_sha256", "")
     # Never send a login over clear text merely because the target was left on auto.
     # Legacy HTTP requires an explicit per-target URL on the isolated BMC network.
     bases = [configured_web] if configured_web != "auto" else ["https://" + host]
     last_error = None
     for base in bases:
         try:
+            if cert_sha256:
+                return _new_session_at(base, host, user, password, target["verify_tls"], cert_sha256)
             return _new_session_at(base, host, user, password, target["verify_tls"])
         except (OSError, urllib.error.URLError, ValueError, ET.ParseError) as error:
             last_error = error
     raise RuntimeError("BMC web session unavailable") from last_error
 
 
-def _new_session_at(base, host, user, password, verify_tls):
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, *, cert_sha256, **kwargs):
+        super().__init__(host, **kwargs)
+        self.cert_sha256 = cert_sha256
+
+    def connect(self):
+        super().connect()
+        actual = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
+        if not hmac.compare_digest(actual, self.cert_sha256):
+            self.close()
+            raise ssl.SSLError("BMC TLS certificate fingerprint mismatch")
+
+
+class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, context, cert_sha256):
+        super().__init__(context=context)
+        self.cert_sha256 = cert_sha256
+
+    def https_open(self, request):
+        return self.do_open(lambda host, **kwargs: PinnedHTTPSConnection(
+            host, cert_sha256=self.cert_sha256, **kwargs), request,
+            context=self._context, check_hostname=self._check_hostname)
+
+
+class SameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        original = urllib.parse.urlsplit(request.full_url)
+        destination = urllib.parse.urlsplit(newurl)
+        if (original.scheme, original.netloc) != (destination.scheme, destination.netloc):
+            raise urllib.error.HTTPError(newurl, code, "BMC web redirect changed origin", headers, fp)
+        return super().redirect_request(request, fp, code, msg, headers, newurl)
+
+
+def _new_session_at(base, host, user, password, verify_tls, cert_sha256=""):
     jar = http.cookiejar.CookieJar()
     handlers = [urllib.request.HTTPCookieProcessor(jar)]
+    if cert_sha256:
+        if not base.startswith("https://"):
+            raise ValueError("BMC certificate pin requires HTTPS")
+        handlers.append(SameOriginRedirect())
     if base.startswith("https://"):
         # The X9 driver's context: without verify_tls it also takes old firmware's TLS 1.0.
-        handlers.append(urllib.request.HTTPSHandler(context=web.ssl_context(verify_tls)))
+        context = web.ssl_context(verify_tls)
+        handlers.append(PinnedHTTPSHandler(context, cert_sha256) if cert_sha256 else
+                        urllib.request.HTTPSHandler(context=context))
     opener = urllib.request.build_opener(*handlers)
     data = urllib.parse.urlencode({"name": user, "pwd": password}).encode()
     opener.open(base + "/cgi/login.cgi", data, timeout=8).read()
