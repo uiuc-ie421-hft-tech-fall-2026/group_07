@@ -138,6 +138,14 @@ class CredentialPasswordFileTest(unittest.TestCase):
 
 
 class SessionTest(unittest.TestCase):
+    def test_auto_never_downgrades_login_to_http(self):
+        target = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
+                  "web": "auto", "verify_tls": True}
+        with patch.object(video, "_new_session_at", side_effect=OSError("TLS unavailable")) as create:
+            with self.assertRaisesRegex(RuntimeError, "BMC web session unavailable"):
+                video.new_session(target)
+        create.assert_called_once_with("https://127.0.0.1", "127.0.0.1", "ADMIN", "test", True)
+
     def test_uses_configured_https_base(self):
         target = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
                   "web": "https://127.0.0.1", "verify_tls": True}

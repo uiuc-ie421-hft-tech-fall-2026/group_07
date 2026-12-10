@@ -29,9 +29,9 @@ access = control
 driver = auto
 #
 # The BMC web interface, used for detection, the console screenshot and the browser BMC
-# console (kvm-bmc-video); the last two log in with the password above. auto tries
-# http:// then https:// on the host, so that login can cross the network in clear text;
-# off skips the web entirely. A base URL uses only its own scheme: https://<host> keeps
+# console (kvm-bmc-video); the last two log in with the password above. The video
+# bridge uses HTTPS only for auto; off skips the web entirely. A base URL uses
+# only its own scheme: https://<host> keeps
 # the login on TLS, and http://<host> is for a BMC on an isolated management network only.
 # verify_tls = 1 checks the BMC's certificate (Redfish's too) against the system CAs, which
 # an X9's self-signed one fails; 0 skips that check and also accepts the X9's TLS 1.0.

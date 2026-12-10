@@ -12,9 +12,12 @@ The software branch review after `99d3e35` merged the console video fallback, vi
 | M4 rescue | Alpine builder and NFS work-storage helper. | Build/deploy one rescue image and NFS export, then verify a target boot and persistent marker. Storage hardware is still undecided. |
 | M5 console | Rack and console, BMC bridge, media and NBD controls; capture remains visible until the BMC draws a frame. | Capture-node link, Pico HID parity, and repeated physical video/input checks. |
 | M6 BMC | X9 IPMI telemetry, power controls behind capability gates, iKVM bridge and read-only fleet view. | Supervised power-mutation acceptance, SOL, virtual media, other vendors, and long-run iKVM reliability. X9 fan duty is not usable with the present driver and firmware. |
+
 | M7 agent | Live read-only first-test playbook, persisted result and operator takeover; hosted agent approval machinery. | Multi-step supervised remediation, image interpretation, outcome verification, and reliable live model summary. |
 | M8 evaluation | Scorer and synthetic tests. | Two documented injected-fault runs with TTR and first-test correctness. |
 | Extended 6–13 | JTAG probe, EDAC/DMI collectors, inventory import, memory findings, monitor and rack view exist in varying degrees. | USB NCM enumeration, collector-to-API bridge, per-DIMM/CAD map, thermal camera, 5G/WireGuard, and the cited science primer are not accepted. The Vite/TypeScript migration remains optional. |
+
+The BMC video bridge now uses HTTPS only for `web = auto`; the live X9 explicitly selects HTTP on its isolated management VLAN. A verified HTTPS certificate and a long-run video/input check remain open for that target.
 
 The next software-only work with a clear backend is automatic rescue inventory ingestion and a BMC/SMBIOS merge. The MVP hardware path needs the capture/Pico wiring and an isolated boot network before software tests can prove parity or rescue boot acceptance.
 

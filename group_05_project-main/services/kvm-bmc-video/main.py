@@ -79,7 +79,9 @@ def new_session(target):
     """Get a fresh short-lived iKVM token from the BMC, never log it."""
     host, user, password = target["host"], target["user"], target["password"]
     configured_web = target["web"]
-    bases = [configured_web] if configured_web != "auto" else ["http://" + host, "https://" + host]
+    # Never send a login over clear text merely because the target was left on auto.
+    # Legacy HTTP requires an explicit per-target URL on the isolated BMC network.
+    bases = [configured_web] if configured_web != "auto" else ["https://" + host]
     last_error = None
     for base in bases:
         try:

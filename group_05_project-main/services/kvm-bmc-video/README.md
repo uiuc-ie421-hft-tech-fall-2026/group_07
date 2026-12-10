@@ -32,8 +32,7 @@ files there: anything else in it becomes readable by this browser-facing
 service.
 
 The web login sends the target's BMC password. For `web = auto`, the bridge
-tries the target's HTTP web interface first and then HTTPS, so the password can
-cross the network in clear text. An explicit URL uses only that transport:
+uses HTTPS only; it does not fall back to HTTP. An explicit URL uses only that transport:
 `web = https://<bmc>` keeps the login on TLS, and `web = http://<bmc>` is the
 exception for a BMC on an isolated management network. HTTPS uses kvm-mcp's TLS
 settings: with `verify_tls` on, certificates and host names are checked; with it
