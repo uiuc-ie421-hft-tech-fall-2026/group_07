@@ -1,5 +1,29 @@
 # Implementation status and integration order
 
+## Recheck at `bb6489c` (2026-12-10)
+
+The `virtual-lab`, `workspace-review-fixes`, `workspace-review-release`, and
+`workspace-review-console` tips are already ancestors of `main`. The attached
+merge note's open-branch list is historical. The full suite and three CI
+workflows passed at `bb6489c`; these checks establish software behavior, not
+target-hardware acceptance.
+
+The latest software addition is an opt-in rescue inventory import timer. It is
+enabled on the hub, but its manual run found zero snapshots. The NFS service,
+rescue bundle, and dedicated boot interface were absent at the last live
+check. The configured `192.168.66.1` boot network is disabled; inventory
+collection, rescue boot, persistence, and target identity are still unverified.
+
+Remaining code work called out by the plans includes BMC/SMBIOS inventory
+merge, a supervised non-destructive agent playbook with outcome verification,
+and the optional capture/BMC source switch. The optional Vite migration,
+USB NCM, CAD/FRU map, thermal preview, 5G/WireGuard, and science primer are
+separate stretch or research work. Physical capture/Pico wiring, GPIO polarity,
+boot-network isolation, NFS deployment, power-action acceptance, and two
+injected-fault evaluation runs require the corresponding hardware and an
+operator-approved target test. This section supersedes the older branch and
+deployment snapshots below; their observations remain dated evidence.
+
 ## Current software and hardware gap check (2026-12-09)
 
 The software branch review after `99d3e35` merged the console video fallback, virtual-lab fixes, release rollback checks, and boot/media/NBD fixes. These are code and test results; the hardware acceptance below still needs direct evidence. The dated [2026-12-08 verification](VERIFICATION-2026-12-08.md) remains a snapshot of its earlier deployment.
