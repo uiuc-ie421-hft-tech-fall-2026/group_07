@@ -32,9 +32,8 @@ rescue bundle, and dedicated boot interface were absent at the last live
 check. The configured `192.168.66.1` boot network is disabled; inventory
 collection, rescue boot, persistence, and target identity are still unverified.
 
-Remaining code work called out by the plans includes BMC/SMBIOS inventory
-reconciliation after explicit target linking, a multi-step
-supervised agent playbook with recovery verification. The optional capture/BMC
+The BMC/SMBIOS reconciliation and two-step read-only playbook now exist in
+code; a linked rescue snapshot and recovery verification remain open. The optional capture/BMC
 source switch is already implemented in `7f19cfd` (Auto, BMC, Capture, with a
 retry path for a busy viewer). The optional Vite migration,
 USB NCM, CAD/FRU map, thermal preview, 5G/WireGuard, and science primer are
