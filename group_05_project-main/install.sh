@@ -14,6 +14,11 @@ echo "Installing build, password hashing, and HTTPS dependencies..."
 sudo apt-get update
 sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3
 
+# Complete compilation before rotating credentials or stopping a running service.
+echo "Building project..."
+rm -rf build-new
+make BUILD_DIR=build-new
+
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
 sudo install -d -m 700 /etc/kvm /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory
@@ -66,11 +71,14 @@ CADDY_TMP="$(mktemp)"
 sed "s/^kvm.lab {/$KVM_HOST {/" config/Caddyfile > "$CADDY_TMP"
 sudo caddy validate --config "$CADDY_TMP" --adapter caddyfile
 
+# Replace the binary only after the staging build succeeded.
+rm -rf build-old
+if [[ -e build ]]; then mv build build-old; fi
+mv build-new build
+rm -rf build-old
+
 echo "Stopping services for update..."
 sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot kvm-boot-http 2>/dev/null || true
-echo "Building project..."
-make clean
-make
 
 echo "Linking project to /opt/pikvm..."
 sudo ln -sfn "$(pwd)" /opt/pikvm

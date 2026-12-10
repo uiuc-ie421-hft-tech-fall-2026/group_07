@@ -1,5 +1,7 @@
 # IE421FA26 — Secure controls and network boot integration
 
+This is a historical integration checkout. The deployable hub is maintained on `main`; use its release workflow and current documentation for Pi updates. The installer here is retained for reproducing this branch's original single-board setup.
+
 This branch combines authentication, GPIO controls, bounded streaming uploads, the PXE catalog, a separate boot-network asset listener, and the Alpine rescue/NFS bundle builder. It preserves the browser KVM interface. Hardware boot, NFS persistence, and the remaining semester features still need validation and implementation.
 
 Application code lives in [`group_05_project-main/`](group_05_project-main/). The inherited previous-semester README remains deleted; this file describes the combined implementation.

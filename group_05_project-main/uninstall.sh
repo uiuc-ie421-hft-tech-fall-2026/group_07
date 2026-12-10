@@ -25,6 +25,11 @@ sudo rm -f /etc/systemd/system/kvm-boot-http.service
 
 sudo systemctl daemon-reload
 
-sudo rm -rf /opt/pikvm
+PIKVM_LINK=${PIKVM_LINK:-/opt/pikvm}
+if [[ -L "$PIKVM_LINK" ]]; then
+    sudo rm -f -- "$PIKVM_LINK"
+elif [[ -e "$PIKVM_LINK" ]]; then
+    echo "$PIKVM_LINK is not a symlink; it was left in place." >&2
+fi
 
 echo "Pi-KVM uninstalled successfully."
