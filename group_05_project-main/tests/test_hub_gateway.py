@@ -201,7 +201,9 @@ class FakeConsole:
             def do_GET(self):
                 user = users.get(self.headers.get("Cookie", ""))
                 inventory = self.path == "/api/inventory/target-01"
-                body = json.dumps((FakeConsole.INVENTORY if inventory else user)
+                listing = self.path == "/api/inventory"
+                body = json.dumps((FakeConsole.INVENTORY if inventory else
+                                   {"machines": [FakeConsole.INVENTORY]} if listing else user)
                                   if user else {"error": "unauthorized"}).encode()
                 self.send_response(200 if user else 401)
                 self.send_header("Content-Length", str(len(body)))
@@ -315,6 +317,18 @@ class GatewayCase(unittest.TestCase):
 
 
 class MergedInventoryTest(GatewayCase):
+    def test_candidate_route_reads_both_sources_without_linking(self):
+        path = "/hub/api/inventory/candidates/x9-lab"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        self.assertEqual(self.json_request("GET", "/hub/api/inventory/candidates/missing",
+                                           headers={"Cookie": "session=op"})[0], 404)
+        status, body = self.json_request("GET", path, headers={"Cookie": "session=op"})
+        self.assertEqual(status, 200)
+        self.assertIsNone(body["linked_inventory_id"])
+        self.assertEqual(body["candidates"][0]["machine_id"], "target-01")
+        self.assertEqual(body["candidates"][0]["status"], "conflict")
+        self.assertTrue(body["candidates"][0]["conflicts"])
+
     def test_candidate_evidence_never_links_a_machine(self):
         bmc = {"fru": {"Product Serial": "SN-1", "Product Name": "X9",
                        "Product Manufacturer": "Supermicro"}}
