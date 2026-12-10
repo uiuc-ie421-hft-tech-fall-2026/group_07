@@ -63,7 +63,7 @@ class Playbook:
         except Exception as error:
             return {"status": "inconclusive", "detail": str(error)[:300]}
 
-    def start(self, cookie, actor):
+    def _observe(self, cookie, actor):
         # The signed-in session is forwarded only to the local kvm-web read API.
         request = urllib.request.Request(self.auth_url + "/api/agent/observation",
                                          headers={"Cookie": cookie})
@@ -80,8 +80,18 @@ class Playbook:
                 observation["bmc_sensors"] = (overview.get("sensors") or {}).get("problems", [])
             except Exception:
                 observation["bmc_health"] = {"reachable": False, "stale": True}
+        return observation, servers
+
+    def preview(self, cookie, actor):
+        observation, _ = self._observe(cookie, actor)
+        return triage.recommend(observation)
+
+    def start(self, cookie, actor, expected_test=None):
+        observation, servers = self._observe(cookie, actor)
         decision = triage.recommend(observation)
         test = decision["next_test"]
+        if expected_test is not None and expected_test != test["id"]:
+            raise ValueError(f"recommendation changed to {test['id']}; review it before running a test")
         session = {"id": f"p{time.time_ns():x}", "started": time.time(), "actor": actor,
                    "state": "running", "hypothesis": decision["hypotheses"][0],
                    "test": test, "result": None}

@@ -525,10 +525,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(202, {"started": True, "conversation": started})
             if path == "agent/playbook" and method == "GET":
                 return self.send_json(200, {"session": service.playbook.current()})
+            if path == "agent/playbook/preview" and method == "GET":
+                return self.send_json(200, service.playbook.preview(self.headers.get("Cookie", ""), name))
             if path == "agent/playbook" and method == "POST":
                 if not need("operator"):
                     return
-                session = service.playbook.start(self.headers.get("Cookie", ""), name)
+                session = service.playbook.start(self.headers.get("Cookie", ""), name,
+                                                 self.read_json().get("expected_test"))
                 service.hub.audit({"tool": "playbook_first_test", "actor": name, "ok": True,
                                    "arguments": {"test": session["test"]["id"], "state": session["state"]}})
                 return self.send_json(200, {"session": session})

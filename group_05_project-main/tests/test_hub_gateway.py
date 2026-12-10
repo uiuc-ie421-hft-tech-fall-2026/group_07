@@ -336,6 +336,22 @@ class MergedInventoryTest(GatewayCase):
                           "bmc": "FRU-2", "conflict": True})
 
 
+class PlaybookPreviewApiTest(GatewayCase):
+    def test_preview_requires_console_session_and_returns_hub_decision(self):
+        seen = []
+
+        def preview(cookie, actor):
+            seen.append((cookie, actor))
+            return {"next_test": {"id": "read_bmc_sensors"}}
+
+        self.service.playbook.preview = preview
+        path = "/hub/api/agent/playbook/preview"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        status, body = self.json_request("GET", path, headers={"Cookie": "session=op"})
+        self.assertEqual((status, body["next_test"]["id"]), (200, "read_bmc_sensors"))
+        self.assertEqual(seen, [("session=op", "bob")])
+
+
 class McpHttpTest(GatewayCase):
     def test_nbd_websocket_requires_an_authorized_token(self):
         read = self.service.tokens.add("read-client", "read")

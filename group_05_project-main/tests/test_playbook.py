@@ -87,13 +87,28 @@ class PlaybookTest(unittest.TestCase):
             hub = BmcHub()
             hub.call = self._warning_call(hub)
             playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
-            with patch("playbook.urllib.request.urlopen", return_value=Response({"power": {"state": "on"}})):
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *args, **kwargs: Response({"power": {"state": "on"}})):
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(session["test"]["id"], "read_bmc_sensors")
             self.assertEqual(session["result"]["data"]["sensors"][0]["status"], "warning")
             self.assertEqual([call[0] for call in hub.calls], ["server_overview", "get_sensors", "get_sensors"])
             self.assertEqual(session["verification"]["status"], "confirmed")
             self.assertTrue(all(call[2]["access"] == "read" for call in hub.calls))
+
+    def test_preview_uses_same_bmc_context_and_stale_choice_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            hub.call = self._warning_call(hub)
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *args, **kwargs: Response({"power": {"state": "on"}})):
+                preview = playbook.preview("sid=local", "operator")
+                self.assertEqual(preview["next_test"]["id"], "read_bmc_sensors")
+                with self.assertRaisesRegex(ValueError, "recommendation changed"):
+                    playbook.start("sid=local", "operator", expected_test="check_power_state")
+            self.assertIsNone(playbook.current())
+            self.assertEqual([call[0] for call in hub.calls], ["server_overview", "server_overview"])
 
     def test_changed_power_reading_is_not_claimed_as_confirmed(self):
         with tempfile.TemporaryDirectory() as directory:

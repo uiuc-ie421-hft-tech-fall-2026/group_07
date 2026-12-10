@@ -12,4 +12,9 @@ records `not_run`. A repeated reading only checks consistency at that moment;
 it does not establish recovery or a fault diagnosis. The console shows this
 follow-up state and the session retains both readings across a restart.
 
+`GET /hub/api/agent/playbook/preview` uses the same live observation and
+single-target BMC check as a run. `POST /hub/api/agent/playbook` may include
+`expected_test`; if the recommendation changed, the hub refuses to run a
+different test and the operator should review a new preview.
+
 `triage-cases.json` lists observations with the expected cause and first test. `tests/test_triage.py` and the console copy of the rules in `web/triage_rules.js` are both checked against it, so change the rules in both places and extend the cases together.
