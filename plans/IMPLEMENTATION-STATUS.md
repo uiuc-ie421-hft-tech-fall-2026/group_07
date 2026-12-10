@@ -1,12 +1,15 @@
 # Implementation status and integration order
 
-## Recheck at `fe0235a` (2026-12-10)
+## Recheck at `8258e86` (2026-12-10)
 
 Three focused commits through `fe0235a` added an operator-triggered, read-only
 outcome recheck of the first diagnostic observation. It persists the new
 reading and reports unchanged, changed, or inconclusive without claiming a
 repair. The full suite passed and the Pi runs `fe0235a`. The live console
-rechecked the VBAT warning and reported unchanged. The operator still has to
+rechecked the VBAT warning and reported unchanged. Commit `8258e86` made the
+comparison and message specifically about sensor warning states; its focused
+tests passed and the live console confirmed that wording on the Pi. The
+operator still has to
 decide and perform any supported remediation; no target action was taken.
 
 Two later focused video commits (`1603456`, `ec0d6bb`) disconnect a connected
