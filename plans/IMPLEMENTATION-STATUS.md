@@ -1,12 +1,24 @@
 # Implementation status and integration order
 
-## Recheck at `4f903cb` (2026-12-10)
+## Recheck at `ec0d6bb` (2026-12-10)
+
+Two later focused video commits (`1603456`, `ec0d6bb`) disconnect a connected
+X9 viewer if it has no full frame after 20 seconds and identify that condition
+separately from a transport disconnect. Both passed the full suite and were
+deployed. The live console showed "BMC connected but sent no full frame;
+capture selected" and unloaded the BMC iframe. The X9 screenshot CGI also
+returned no image while `kvm-bmc-video` was stopped and no Pi-to-BMC iKVM
+socket existed. Thus the current missing frame cannot be attributed solely to
+the hub bridge; host video signal and BMC firmware capture still need direct
+hardware diagnosis. A separate iKVM socket reappeared after the bridge was
+started, so another viewer may also be using its single slot. The target was
+not rebooted and its password was not reset.
 
 Eight focused commits since `bb6489c` added a hub-selected supervised first
 test, a guarded console action, read-only BMC inventory without a rescue
 snapshot, a second BMC diagnostic step, and explicit fallback when BMC video
-stalls. The full suite passed after each feature, and `main` and the Pi release
-are at `4f903cb`. In the live console, the selected VBAT sensor test ran,
+stalls. The full suite passed after each feature. In the live console, the
+selected VBAT sensor test ran,
 repeated its reading, and offered and completed an event-log follow-up. The
 Inventory tab read X9 BMC firmware and board data without a DMI snapshot.
 The BMC viewer connected but produced no frame during this check; the console
