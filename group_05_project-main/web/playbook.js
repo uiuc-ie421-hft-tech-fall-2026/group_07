@@ -1,6 +1,7 @@
 // An operator starts a single read-only test; the hub retains its result across restarts.
 document.addEventListener("DOMContentLoaded", () => {
   const start = document.getElementById("playbook-start");
+  const followup = document.getElementById("playbook-continue");
   const takeover = document.getElementById("playbook-takeover");
   const status = document.getElementById("playbook-status");
   let current = null;
@@ -8,7 +9,7 @@ document.addEventListener("DOMContentLoaded", () => {
   start.disabled = true;
   document.addEventListener("console:status", (event) => {
     expectedTest = event.detail?.triagePreview?.next_test?.id || null;
-    start.disabled = !expectedTest || current?.state === "running";
+    start.disabled = !expectedTest || ["running", "awaiting_next_test"].includes(current?.state);
   });
   async function request(path, method = "GET", body) {
     const response = await fetch("/hub/api/agent/playbook" + path, {
@@ -21,7 +22,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   function render(session) {
     current = session;
-    start.disabled = !expectedTest || session?.state === "running";
+    start.disabled = !expectedTest || ["running", "awaiting_next_test"].includes(session?.state);
+    followup.hidden = session?.state !== "awaiting_next_test" || !session.next_test?.id;
+    followup.disabled = false;
+    if (!followup.hidden) followup.textContent = `Run ${session.next_test.id}`;
     takeover.hidden = !session || session.state === "taken_over";
     if (!session) { status.textContent = "No diagnostic session yet."; return; }
     const data = session.result?.data;
@@ -31,9 +35,9 @@ document.addEventListener("DOMContentLoaded", () => {
       ? `${data?.state ? `Power: ${data.state}. ` : ""}${flagged.length ?
         `${flagged.length} sensor warning or fault: ${flagged.slice(0, 3).map((item) => `${item.name} ${item.status}`).join(", ")}. ` : ""}Read-only result recorded in this session.` : "");
     const verification = session.verification;
-    const followup = verification && verification.status !== "not_run"
+    const followupText = verification && verification.status !== "not_run"
       ? ` Follow-up: ${verification.status}. ${verification.detail || ""}` : "";
-    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followup}`;
+    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}`;
   }
   start.addEventListener("click", async () => {
     start.disabled = true;
@@ -44,6 +48,15 @@ document.addEventListener("DOMContentLoaded", () => {
       start.disabled = false;
       document.dispatchEvent(new CustomEvent("console:refresh"));
     }
+  });
+  followup.addEventListener("click", async () => {
+    if (!current?.next_test?.id) return;
+    followup.disabled = true;
+    status.textContent = `Running ${current.next_test.id}…`;
+    try { render(await request("/continue", "POST", {
+      id: current.id, expected_test: current.next_test.id,
+    })); }
+    catch (error) { status.textContent = error.message; followup.disabled = false; }
   });
   takeover.addEventListener("click", async () => {
     try { render(await request("/takeover", "POST", { id: current.id })); }

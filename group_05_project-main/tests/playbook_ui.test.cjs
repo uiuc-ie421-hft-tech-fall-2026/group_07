@@ -8,7 +8,8 @@ const { element, documentDouble, CustomEventDouble, settle } = require("./dom_do
 const script = fs.readFileSync(path.join(__dirname, "../web/playbook.js"), "utf8");
 
 test("first test runs only the hub preview the operator saw", async () => {
-  const nodes = { "playbook-start": element("button"), "playbook-takeover": element("button"),
+  const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-takeover": element("button"),
                   "playbook-status": element() };
   const calls = [];
   const document = documentDouble(nodes);
@@ -30,4 +31,29 @@ test("first test runs only the hub preview the operator saw", async () => {
   assert.equal(calls[1][0], "/hub/api/agent/playbook");
   assert.equal(JSON.parse(calls[1][1].body).expected_test, "read_bmc_sensors");
   assert.match(nodes["playbook-status"].textContent, /read_bmc_sensors: observed/);
+});
+
+test("operator can run one offered follow-up and sees both steps complete", async () => {
+  const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-takeover": element("button"), "playbook-status": element() };
+  const calls = [];
+  const document = documentDouble(nodes);
+  const first = { id: "p2", state: "awaiting_next_test", test: { id: "read_bmc_sensors" },
+                  result: { status: "observed" }, next_test: { id: "read_bmc_events" } };
+  vm.runInNewContext(script, { document, CustomEvent: CustomEventDouble,
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      return { ok: true, json: async () => ({ session: url.endsWith("/continue")
+        ? { ...first, state: "observed", test: { id: "read_bmc_events" }, next_test: null } : first }) };
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.equal(nodes["playbook-continue"].hidden, false);
+  assert.match(nodes["playbook-continue"].textContent, /read_bmc_events/);
+  await nodes["playbook-continue"].listeners.click();
+  assert.equal(calls[1][0], "/hub/api/agent/playbook/continue");
+  assert.equal(JSON.parse(calls[1][1].body).expected_test, "read_bmc_events");
+  assert.equal(nodes["playbook-continue"].hidden, true);
+  assert.match(nodes["playbook-status"].textContent, /read_bmc_events: observed/);
 });
