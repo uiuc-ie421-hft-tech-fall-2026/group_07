@@ -29,7 +29,7 @@ import agent as hosted  # noqa: E402
 import fleet as fleet_module  # noqa: E402
 import hub  # noqa: E402
 import hub_network  # noqa: E402
-from inventory_merge import merge as merge_inventory  # noqa: E402
+from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 import server as mcp  # noqa: E402
 import targets  # noqa: E402
 from test_bmc_mcp import Workspace  # noqa: E402
@@ -315,6 +315,23 @@ class GatewayCase(unittest.TestCase):
 
 
 class MergedInventoryTest(GatewayCase):
+    def test_candidate_evidence_never_links_a_machine(self):
+        bmc = {"fru": {"Product Serial": "SN-1", "Product Name": "X9",
+                       "Product Manufacturer": "Supermicro"}}
+        machines = [
+            {"machine_id": "weak", "system": {"product": "X9"}},
+            {"machine_id": "conflict", "system": {"serial": "SN-2", "product": "X9"}},
+            {"machine_id": "strong", "system": {"serial": "SN-1", "product": "X9"}},
+            {"machine_id": "placeholder", "system": {"serial": "Unspecified", "product": "X9"}},
+        ]
+        found = inventory_candidates("x9-lab", machines, bmc)
+        self.assertEqual([item["machine_id"] for item in found],
+                         ["strong", "placeholder", "weak", "conflict"])
+        self.assertEqual(found[0]["status"], "strong")
+        self.assertEqual(found[-1]["conflicts"], ["serial"])
+        self.assertEqual(found[2]["status"], "insufficient")
+        self.assertNotIn("inventory_id", found[0])
+
     def test_bmc_inventory_is_readable_without_a_rescue_snapshot(self):
         path = "/hub/api/inventory/bmc/x9-lab"
         self.assertEqual(self.json_request("GET", path)[0], 401)
