@@ -2,6 +2,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("inventory-import-form");
   const status = document.getElementById("inventory-status");
   const list = document.getElementById("inventory-machines");
+  const bmcList = document.getElementById("inventory-bmc");
   if (!form || !status || !list) return;
 
   async function loadInventory() {
@@ -12,7 +13,7 @@ document.addEventListener("DOMContentLoaded", () => {
       list.replaceChildren();
       const machines = Array.isArray(data?.machines) ? data.machines : [];
       let linked = [];
-      if (machines.length) {
+      if (machines.length || bmcList) {
         try {
           const servers = await fetch("/hub/api/servers", { credentials: "same-origin" });
           if (servers.ok) linked = (await servers.json()).servers || [];
@@ -79,6 +80,50 @@ document.addEventListener("DOMContentLoaded", () => {
         const item = document.createElement("li");
         item.textContent = "No reviewed inventory snapshots recorded.";
         list.appendChild(item);
+      }
+      if (bmcList) {
+        bmcList.replaceChildren();
+        for (const server of linked) {
+          const item = document.createElement("li");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "btn btn-quiet";
+          button.textContent = `Read ${server.name} BMC inventory`;
+          const result = document.createElement("dl");
+          result.className = "record-fields";
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            result.replaceChildren();
+            try {
+              const response = await fetch(`/hub/api/inventory/bmc/${encodeURIComponent(server.name)}`,
+                { credentials: "same-origin" });
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              const data = await response.json();
+              const rows = [["BMC firmware", data?.bmc?.firmware],
+                ...Object.entries(data?.fru || {})];
+              for (const [label, value] of rows) {
+                if (typeof value !== "string" || !value) continue;
+                const term = document.createElement("dt");
+                term.textContent = label;
+                const detail = document.createElement("dd");
+                detail.textContent = value;
+                result.append(term, detail);
+              }
+              if (!result.children.length) result.textContent = "No BMC identity fields returned.";
+            } catch (error) {
+              result.textContent = `BMC inventory unavailable: ${error.message}`;
+            } finally {
+              button.disabled = false;
+            }
+          });
+          item.append(button, result);
+          bmcList.appendChild(item);
+        }
+        if (!linked.length) {
+          const item = document.createElement("li");
+          item.textContent = "No BMC targets available.";
+          bmcList.appendChild(item);
+        }
       }
     } catch (error) {
       list.replaceChildren();

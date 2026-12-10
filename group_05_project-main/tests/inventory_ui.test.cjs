@@ -72,6 +72,30 @@ test("linked inventory offers a read-only BMC comparison and shows conflicts", a
   assert.equal(compare.disabled, false);
 });
 
+test("BMC inventory remains readable with no rescue snapshot", async () => {
+  const form = Object.assign(element("form"), { elements: {}, querySelector() { return null; } });
+  const nodes = { "inventory-import-form": form, "inventory-status": element(),
+                  "inventory-machines": element("ul"), "inventory-bmc": element("ul") };
+  const calls = [];
+  const document = documentDouble(nodes);
+  vm.runInNewContext(script, { document, JSON, Array, CustomEvent: CustomEventDouble,
+    fetch: async (url) => {
+      calls.push(url);
+      return { ok: true, json: async () => url === "/api/inventory" ? { machines: [] }
+        : url === "/hub/api/servers" ? { servers: [{ name: "x9-lab" }] }
+        : { bmc: { firmware: "3.19" }, fru: { "Board Product": "X9" } } };
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.match(text(nodes["inventory-machines"]), /No reviewed inventory/);
+  const item = nodes["inventory-bmc"].children[0];
+  await item.children[0].listeners.click();
+  assert.equal(calls[2], "/hub/api/inventory/bmc/x9-lab");
+  assert.match(text(item), /BMC firmware.*3\.19/);
+  assert.match(text(item), /Board Product.*X9/);
+});
+
 test("inventory form rejects JSON that is not a rescue-inventory snapshot", async () => {
   const form = Object.assign(element("form"), {
     elements: { snapshot: { value: JSON.stringify({ source: "linux_edac", machine_id: "target-01" }) } },

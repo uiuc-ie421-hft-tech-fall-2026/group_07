@@ -18,6 +18,8 @@ An authenticated `GET /hub/api/inventory/bmc/<server>` reads the configured
 BMC's inventory through the hub without requiring a rescue snapshot. It
 returns BMC firmware and FRU identity only; host BIOS and DIMM details still
 require a target-side observation.
+The Inventory tab offers **Read BMC inventory** for each configured BMC target,
+including when no rescue snapshot has been recorded.
 
 Set `inventory_id = <machine_id>` in a server's protected
 `/etc/kvm/bmc-targets.ini` section after confirming that the BMC and rescue
