@@ -1,5 +1,7 @@
 # Management console
 
+The video stage has a source selector: Auto runs capture while the BMC console connects and switches after its first drawn frame; Capture keeps the capture stream; BMC retries readiness and its viewer. When the BMC is busy or fails before drawing, capture remains visible. This does not prove remote mouse input is healthy.
+
 `web/index.html` is the management console for the hub. The hub is meant for day-to-day management of a server, not only recovery: it prefers the BMC when one is verified and answering, and otherwise works as an IP-KVM through its own video capture, emulated input and front-panel pins. It follows the layout in `plans/13-frontend-gui/`: a top bar with live status, the video stage on the left, and the console beside it. Below 1100 px the console becomes a drawer opened from the top-bar button. It is plain HTML, CSS and JavaScript served by kvm-web; there is no build step and no third-party dependency.
 
 ## Layout
