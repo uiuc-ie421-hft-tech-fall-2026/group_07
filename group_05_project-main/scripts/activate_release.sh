@@ -174,7 +174,7 @@ exited_cleanly() {
 }
 
 install_units() {
-    local dir=$1 unit
+    local dir=$1 unit file
     UNITS_CHANGED=()
     for unit in "${UNITS[@]}"; do
         [[ -f "$dir/system/$unit.service" ]] || continue
@@ -182,6 +182,13 @@ install_units() {
             install -m 644 "$dir/system/$unit.service" "$UNIT_DIR/$unit.service"
             echo "Updated $unit.service"
             UNITS_CHANGED+=("$unit")
+        fi
+    done
+    for file in kvm-rescue-inventory.service kvm-rescue-inventory.timer; do
+        if [[ -f "$dir/system/$file" ]] && ! cmp -s "$dir/system/$file" "$UNIT_DIR/$file"; then
+            install -m 644 "$dir/system/$file" "$UNIT_DIR/$file"
+            echo "Updated $file"
+            UNITS_CHANGED+=("$file")
         fi
     done
     if (( ${#UNITS_CHANGED[@]} )); then

@@ -1,0 +1,15 @@
+[Unit]
+Description=Import completed rescue inventory snapshots
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/kvm/rescue-inventory.conf
+ExecStart=/usr/bin/python3 /opt/pikvm/scripts/import_rescue_inventory.py
+User=root
+Group=root
+UMask=0077
+TimeoutStartSec=30s
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kvm/inventory
+

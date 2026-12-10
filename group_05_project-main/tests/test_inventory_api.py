@@ -1,7 +1,9 @@
 """Reviewed DMI snapshot import, persistence, and validation."""
 
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -9,6 +11,30 @@ from server_fixture import ServerFixture
 
 
 class InventoryApiTest(unittest.TestCase):
+    def test_rescue_snapshot_appears_in_inventory_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            export = root / "export"
+            target = export / "target-01"
+            target.mkdir(parents=True)
+            store = root / "inventory.jsonl"
+            snapshot = {"machine_id": "target-01", "source": "linux_dmi",
+                        "observed_at": "2026-12-09T12:00:00Z", "status": "observed",
+                        "system": {"vendor": "Example", "product": "Server", "serial": None, "uuid": None},
+                        "board": {"vendor": "Example", "name": "Board", "serial": None},
+                        "bios": {"version": "1.0"}}
+            (target / "inventory.json").write_text(json.dumps(snapshot))
+            importer = Path(__file__).resolve().parents[1] / "scripts/import_rescue_inventory.py"
+            result = subprocess.run(["python3", str(importer)], env={**os.environ,
+                                  "RESCUE_INVENTORY_EXPORT": str(export),
+                                  "KVM_INVENTORY_PATH": str(store)}, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            server = ServerFixture(extra_env={"KVM_INVENTORY_PATH": str(store)}).start()
+            self.addCleanup(server.stop)
+            status, _, body = server.request("/api/inventory/target-01")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["recorded_by"], "rescue_nfs")
+
     def test_manual_import_and_lookup_survive_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             store = Path(directory) / "inventory.jsonl"

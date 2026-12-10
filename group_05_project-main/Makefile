@@ -179,7 +179,7 @@ test-audit: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_audit_log
 
 test-inventory: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import
 
 test-evaluation:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation

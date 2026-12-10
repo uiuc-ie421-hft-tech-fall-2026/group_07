@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for rescue inventory snapshots
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Persistent=true
+Unit=kvm-rescue-inventory.service
+
+[Install]
+WantedBy=timers.target

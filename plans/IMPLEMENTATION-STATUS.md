@@ -19,7 +19,7 @@ The software branch review after `99d3e35` merged the console video fallback, vi
 
 The BMC video bridge now uses HTTPS for `web = auto`. The live X9's explicit URL was changed from HTTP to HTTPS after a TLS 1.0 probe. Because this older BMC cannot pass normal certificate validation, the bridge checks the SHA-256 fingerprint of its leaf certificate before sending login credentials. Other BMC clients using `verify_tls = 0` do not inherit that bridge-specific pin. A long-run video/input check remains open for the target.
 
-The next software-only work with a clear backend is automatic rescue inventory ingestion and a BMC/SMBIOS merge. The MVP hardware path needs the capture/Pico wiring and an isolated boot network before software tests can prove parity or rescue boot acceptance.
+The rescue work helper can now publish a DMI snapshot to verified NFS storage, and an opt-in hub timer imports new validated snapshots into the inventory API. The operator still mounts the rescue work directory and starts collection; no automatic rescue boot or target identification is claimed. A BMC/SMBIOS merge is the next software-only inventory step. The MVP hardware path needs the capture/Pico wiring and an isolated boot network before software tests can prove parity or rescue boot acceptance.
 
 Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and all remote branch tips. This is a code and documentation inventory, not a claim of hardware acceptance. `main` was then the original prototype; it now contains this work through the Pi integration branch (e6f04be).
 

@@ -27,6 +27,7 @@ From the target console:
 ```sh
 rescue-work mount
 rescue-work status
+rescue-work inventory
 rescue-work probe-write first-boot
 # Reboot the target, mount its work storage again, then:
 rescue-work mount

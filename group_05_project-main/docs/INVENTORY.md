@@ -2,4 +2,12 @@
 
 `rescue-inventory` prints a bounded DMI JSON snapshot from the target's rescue console. An operator reviews the output and submits it to authenticated `POST /api/inventory/manual`. The server validates the target ID, source, timestamp, and bounded identity fields, adds `recorded_at` and `recorded_by`, stores a private JSONL record, and audits the import. `GET /api/inventory` returns the latest record per machine; `GET /api/inventory/:id` returns one. The maintenance report includes these reviewed records.
 
-The default store is `/var/lib/kvm/inventory/snapshots.jsonl`; `KVM_INVENTORY_PATH` overrides it for tests. DMI fields are firmware supplied and may be missing or wrong. This is a manual operator import, not the planned boot-network bearer ingestion or a BMC/SMBIOS merge. It does not prove a machine's identity or health.
+The default store is `/var/lib/kvm/inventory/snapshots.jsonl`; `KVM_INVENTORY_PATH` overrides it for tests. DMI fields are firmware supplied and may be missing or wrong. The records do not prove a machine's identity or health.
+
+## Rescue NFS import
+
+After mounting verified work storage on the rescue target, run `rescue-work inventory`. It writes `/work/<TARGET_ID>/inventory.json` through a temporary file and publishes the complete snapshot with a rename. The rescue image does not mount NFS at boot.
+
+On the hub, mount the matching rescue export at its reviewed server path (normally `/srv/kvm-rescue`). Set `/etc/kvm/rescue-inventory.conf` to `RESCUE_INVENTORY_EXPORT=/srv/kvm-rescue`, then run `sudo systemctl enable --now kvm-rescue-inventory.timer`. The timer checks once a minute. `sudo systemctl start kvm-rescue-inventory.service` runs one import immediately; `journalctl -u kvm-rescue-inventory` shows its result. The timer is opt-in because the export and its permissions must be reviewed on each hub.
+
+The importer reads only regular `inventory.json` files in slug-named target directories, refuses symlinks and oversized files, validates the target ID and bounded DMI fields, and appends only observations newer than the latest stored observation for that machine. Imported records have `recorded_by: rescue_nfs`. Manual imports remain available; a newer manual review is not replaced by an older rescue snapshot. NFS `sec=sys` and the isolated boot network do not independently authenticate a target, so treat the imported fields as observations. A BMC/SMBIOS merge remains planned.
