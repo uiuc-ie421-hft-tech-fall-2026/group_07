@@ -94,6 +94,30 @@ test("BMC inventory remains readable with no rescue snapshot", async () => {
   assert.equal(calls[2], "/hub/api/inventory/bmc/x9-lab");
   assert.match(text(item), /BMC firmware.*3\.19/);
   assert.match(text(item), /Board Product.*X9/);
+  await item.children[2].listeners.click();
+  assert.equal(calls[3], "/hub/api/inventory/candidates/x9-lab");
+  assert.match(text(item), /No reviewed rescue snapshots to compare/);
+});
+
+test("unlinked BMC offers identity evidence without silently linking a snapshot", async () => {
+  const form = Object.assign(element("form"), { elements: {}, querySelector() { return null; } });
+  const nodes = { "inventory-import-form": form, "inventory-status": element(),
+                  "inventory-machines": element("ul"), "inventory-bmc": element("ul") };
+  const document = documentDouble(nodes);
+  vm.runInNewContext(script, { document, JSON, Array, CustomEvent: CustomEventDouble,
+    fetch: async (url) => ({ ok: true, json: async () => url === "/api/inventory"
+      ? { machines: [{ machine_id: "target-01", system: { product: "X9" } }] }
+      : url === "/hub/api/servers" ? { servers: [{ name: "x9-lab" }] }
+      : { candidates: [{ machine_id: "target-01", status: "conflict",
+        fields: { serial: { dmi: "DMI-1", bmc: "FRU-2", conflict: true } } }] } }),
+  });
+  await document.ready();
+  await settle();
+  const item = nodes["inventory-bmc"].children[0];
+  await item.children[2].listeners.click();
+  assert.match(text(item), /target-01: conflict/);
+  assert.match(text(item), /DMI DMI-1, BMC FRU-2 \(conflict\)/);
+  assert.match(text(item), /before setting inventory_id/);
 });
 
 test("inventory form rejects JSON that is not a rescue-inventory snapshot", async () => {

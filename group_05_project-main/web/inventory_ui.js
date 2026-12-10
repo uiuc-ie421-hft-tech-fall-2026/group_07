@@ -117,6 +117,46 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           });
           item.append(button, result);
+          if (!server.inventory_id) {
+            const review = document.createElement("button");
+            review.type = "button";
+            review.className = "btn btn-quiet";
+            review.textContent = `Review rescue matches for ${server.name}`;
+            const candidates = document.createElement("ul");
+            candidates.className = "record-fields";
+            review.addEventListener("click", async () => {
+              review.disabled = true;
+              candidates.replaceChildren();
+              try {
+                const response = await fetch(`/hub/api/inventory/candidates/${encodeURIComponent(server.name)}`,
+                  { credentials: "same-origin" });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const data = await response.json();
+                if (!data.candidates?.length) {
+                  const line = document.createElement("li");
+                  line.textContent = "No reviewed rescue snapshots to compare.";
+                  candidates.append(line);
+                }
+                for (const candidate of data.candidates || []) {
+                  const line = document.createElement("li");
+                  const evidence = Object.entries(candidate.fields || {}).map(([field, values]) =>
+                    `${field.replaceAll("_", " ")}: DMI ${values.dmi}, BMC ${values.bmc}` +
+                    (values.conflict ? " (conflict)" : " (match)"));
+                  line.textContent = `${candidate.machine_id}: ${candidate.status}. ` +
+                    (evidence.join("; ") || "No comparable identity fields.") +
+                    " Review identity before setting inventory_id in protected BMC configuration.";
+                  candidates.append(line);
+                }
+              } catch (error) {
+                const line = document.createElement("li");
+                line.textContent = `Rescue comparison unavailable: ${error.message}`;
+                candidates.append(line);
+              } finally {
+                review.disabled = false;
+              }
+            });
+            item.append(review, candidates);
+          }
           bmcList.appendChild(item);
         }
         if (!linked.length) {
