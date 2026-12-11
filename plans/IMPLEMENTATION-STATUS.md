@@ -13,7 +13,10 @@ commits. Release `295bb7cba2b6` was activated on the Pi; `kvm-usb` and
 `kvm-web` restarted successfully, their services and `kvm-hub` and
 `kvm-bmc-video` stayed active, and all eight focused NCM tests passed on the
 Pi. The live read-only plan reported the original `kvm` function links and
-bound UDC; NCM was not activated.
+bound UDC; NCM was not activated. The broader suite from a writable copy of
+that release passed every safe target, including 104 frontend tests. Only
+`test-system` refused the live `/dev/hidg0` as designed. Temporary staging
+and test copies were removed after verification.
 
 ## BMC memory event and Redfish locator review (2026-12-11)
 
