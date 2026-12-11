@@ -1,5 +1,7 @@
 # Feature 1 — Network Boot
 
+**Science hook:** Network boot trades local media for an isolated network failure domain; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+
 **Proposal goal:** Serve RAM-resident distro and utility images over the target’s NIC, with iSCSI for persistent storage. Stop relying solely on USB-emulated boot media.
 
 **Why it matters:** The prototype already boots targets from uploaded ISOs / NBD via USB mass storage (`set_usb_image`, UDC rebind). That works but is slow on large images, depends on USB enumeration, and cannot serve a curated catalog of known-good RAM images the way PXE/iPXE can.

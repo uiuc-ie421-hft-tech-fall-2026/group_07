@@ -1,5 +1,7 @@
 # Feature 3 — BIOS-Level Control
 
+**Science hook:** GPIO pulses change electrical machine state and need verified polarity and interlocks; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+
 > **Platform note (2026-11-16):** written for a single Raspberry Pi 4. The platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [ARCHITECTURE.md](../ARCHITECTURE.md) and [BOM-AND-PORTS.md](../BOM-AND-PORTS.md). Which board drives the pins is an open decision, and `pinctrl` is specific to Raspberry Pi.
 
 **Proposal goal:** Opto-isolated GPIO for power, reset, and CMOS-clear; read power LED for state confirmation; software interlock so CMOS clear only while off. Stretch: drive bay power or firmware-level drive disable.

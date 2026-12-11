@@ -1,5 +1,7 @@
 # Feature 11 — Agentic Triage-First & BIOS Optimization
 
+**Science hook:** A correct first test can shorten diagnosis time without assuming recovery; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+
 **Ideas:**
 1. **First step for agentic should be troubleshooting triage** — what most likely failed, what can I test, what’s the quickest discriminating test — *before* remediation playbooks.
 2. Later: **agentic hardware optimization** — tune BIOS settings for performance/thermals/power even when documentation is bad (use dumps, HID exploration, secret key combos, before/after benchmarks).

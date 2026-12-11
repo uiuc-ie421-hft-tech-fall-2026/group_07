@@ -1,5 +1,7 @@
 # Feature 6 — USB OTG Gadget Extensions
 
+**Science hook:** USB device modes depend on controller and target firmware enumeration; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+
 > **Platform note (2026-11-16):** written for a single Raspberry Pi 4. The platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [ARCHITECTURE.md](../ARCHITECTURE.md) and [BOM-AND-PORTS.md](../BOM-AND-PORTS.md). HID has moved to the Pico, and any gadget function here depends on the hub's Type-C port supporting device mode, which is unverified.
 
 **Idea:** The Pi already presents as a composite USB device (keyboard, mouse, mass storage) via ConfigFS (`scripts/usb_gadget.sh`). If the target BIOS supports **USB network boot** (CDC-ECM / NCM / RNDIS), we can PXE/iPXE **without a second Ethernet cable** to the target NIC. Also research JTAG/debug and other useful gadget functions over the same OTG link.

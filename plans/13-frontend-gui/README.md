@@ -1,5 +1,7 @@
 # Feature 13 — Frontend / GUI Overhaul
 
+**Science hook:** Clear source and uncertainty labels help avoid wrong-target and wrong-part decisions; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+
 **Why this exists as its own plan:** Features 1–12 add boot catalogs, BMC sensors, CAD FRU views, thermal streams, audit history, agent triage, fan policy, uplink status, and more. The Fall 2025 UI (`web/index.html` + monolithic `app.js`) is a **video player with a settings drawer**. That cannot absorb the new surface area without a deliberate GUI architecture.
 
 This folder is the **implementation guide for all operator-facing visuals**. Backend features must expose stable APIs; this feature owns layout, state, design system, and visualizations.

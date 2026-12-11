@@ -1,5 +1,7 @@
 # Feature 8 — Memory Diagnostics & DIMM Visualization
 
+**Science hook:** EDAC counters need a reviewed physical DIMM locator before replacement; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+
 **Ideas:** Go deeper on how memory tests locate a bad DIMM; if a bad **chip** on a module can be identified, explore sparing / map-out (“use the DIMM minus that chip”). Tie results into a **CAD-like machine view** with the failing slot highlighted (see also Feature 9).
 
 ## Sub-plans

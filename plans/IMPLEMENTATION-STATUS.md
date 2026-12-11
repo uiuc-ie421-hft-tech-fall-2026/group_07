@@ -1,5 +1,13 @@
 # Implementation status and integration order
 
+## Feature 12 documentation (2026-12-11)
+
+The science primer, source bibliography, and evaluation interpretation notes
+are in `group_05_project-main/docs/`. Each Feature 1–13 README now links its
+engineering motivation to the primer. This completes the planned writing
+deliverable; it does not add runtime behavior or replace M8's two target fault
+injection runs.
+
 ## Feature 8 software progress and Pi verification (2026-12-11)
 
 `bf32621` lets an operator publish a bounded `rescue-edac` observation to
