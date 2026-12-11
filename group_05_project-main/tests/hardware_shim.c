@@ -1,6 +1,7 @@
 /* Test binaries only: replace system(), device opens, ioctls and delays.
  * URL imports still use real curl against the fixture's local HTTP server.
  */
+#define _LARGEFILE64_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -8,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 int __real_open(const char *path, int flags, ...);
@@ -58,6 +60,14 @@ int __wrap_open64(const char *path, int flags, ...) {
 }
 
 int __real_access(const char *path, int mode);
+
+/* A test binary must see a predictable missing NBD device even when run on a
+ * real Pi with /dev/nbd0. The production binary never links this shim. */
+int __real_stat64(const char *path, struct stat64 *buf);
+int __wrap_stat64(const char *path, struct stat64 *buf) {
+    if (!strcmp(path, "/dev/nbd0")) { errno = ENOENT; return -1; }
+    return __real_stat64(path, buf);
+}
 
 /* The server checks for the gadget's UDC attribute before switching media. The
  * gadget is there unless KVM_TEST_NO_USB_GADGET is set, since system() reports
