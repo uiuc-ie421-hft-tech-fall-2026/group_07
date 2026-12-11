@@ -24,6 +24,7 @@ function loadPage({ framed = true, hash = "#1" } = {}) {
       this.options = options;
       this.listeners = new Map();
       this.disconnected = false;
+      this.keys = [];
       viewers.push(this);
     }
     addEventListener(type, callback) {
@@ -33,10 +34,25 @@ function loadPage({ framed = true, hash = "#1" } = {}) {
       for (const callback of this.listeners.get(type) || []) callback({ type, detail });
     }
     disconnect() { this.disconnected = true; }
+    sendKey(keysym, code) { this.keys.push([keysym, code]); }
+    focus() {}
   }
+  // One element per id, so the page and the test see the same Wake button.
+  const elements = new Map();
+  const element = (id) => {
+    if (!elements.has(id)) {
+      const listeners = new Map();
+      elements.set(id, {
+        id, textContent: "", hidden: id === "wake",
+        addEventListener(type, callback) { listeners.set(type, [...(listeners.get(type) || []), callback]); },
+        click() { for (const callback of listeners.get("click") || []) callback({ type: "click" }); },
+      });
+    }
+    return elements.get(id);
+  };
   const document = {
     hidden: false,
-    getElementById: (id) => ({ id, textContent: "" }),
+    getElementById: element,
     addEventListener(type, callback) {
       documentListeners.set(type, [...(documentListeners.get(type) || []), callback]);
     },
@@ -57,6 +73,7 @@ function loadPage({ framed = true, hash = "#1" } = {}) {
     viewers,
     posted,
     states: () => posted.map((message) => message.data.state),
+    element,
     delays: () => [...timers.values()].map((timer) => timer.delay),
     runTimer() {
       const [id, timer] = [...timers.entries()][0];
@@ -161,4 +178,33 @@ test("a page opened on its own, outside the dashboard, posts nothing", () => {
   page.viewers[0].fire("videoframe", { full: true });
   page.viewers[0].fire("disconnect", { code: 4009, clean: true });
   assert.deepEqual(page.posted, []);
+});
+
+test("a sleeping host display keeps the session and offers a Shift key to wake it", () => {
+  const page = loadPage();
+  const viewer = page.viewers[0];
+  const wake = page.element("wake");
+  viewer.fire("connect");
+  assert.deepEqual(page.delays(), [20000]);
+  viewer.fire("screenoff");
+  assert.deepEqual(page.delays(), [], "the no-frame timer stops: the BMC is answering");
+  assert.equal(viewer.disconnected, false);
+  assert.equal(wake.hidden, false);
+  assert.match(page.element("state").textContent, /asleep/);
+  assert.deepEqual(page.states(), ["asleep"]);
+  wake.click();
+  assert.deepEqual(viewer.keys, [[0xffe1, "ShiftLeft"]]);
+  viewer.fire("videoframe", { full: true });
+  assert.equal(wake.hidden, true);
+  assert.deepEqual(page.states(), ["asleep", "active"]);
+});
+
+test("the Wake button goes away with its viewer and sends nothing once disconnected", () => {
+  const page = loadPage();
+  const wake = page.element("wake");
+  page.viewers[0].fire("screenoff");
+  page.viewers[0].fire("disconnect", { code: 4009, clean: true });
+  assert.equal(wake.hidden, true);
+  wake.click();
+  assert.deepEqual(page.viewers[0].keys, []);
 });

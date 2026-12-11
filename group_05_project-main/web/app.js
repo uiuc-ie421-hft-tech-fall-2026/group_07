@@ -225,9 +225,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Capture video starts first. The BMC console loads hidden beside it and replaces it only once
-  // it reports a drawn frame; when it reports busy or failed, capture video comes back. Each load
-  // of the console page gets a number in its URL fragment, and only the current load's reports
-  // count, so a late report from a page already unloaded changes nothing.
+  // it reports a drawn frame or a sleeping display; when it reports busy or failed, capture video
+  // comes back. Each load of the console page gets a number in its URL fragment, and only the
+  // current load's reports count, so a late report from a page already unloaded changes nothing.
   let bmcLoad = 0;
 
   function bmcNote(message) {
@@ -292,7 +292,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     const data = event.data;
     if (data?.type !== "bmc-video" || data.load !== String(bmcLoad)) return;
     if (bmcFrame.src === "about:blank" || !consoleVisible()) return;
-    if (data.state === "active" && videoSourcePreference !== "capture") showBmcVideo();
+    // "asleep": the BMC answers but the host display has no signal. Show the console anyway,
+    // since its Wake button (or any key) is how the operator brings the picture back.
+    if (["active", "asleep"].includes(data.state) && videoSourcePreference !== "capture") showBmcVideo();
     else if (["busy", "failed", "no-frame"].includes(data.state)) backToCapture(data.state);
   });
 

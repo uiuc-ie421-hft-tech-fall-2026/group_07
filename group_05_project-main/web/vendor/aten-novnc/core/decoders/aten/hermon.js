@@ -15,6 +15,7 @@ export default class AtenHermonDecoder {
         this._subrectBuf = null;
         this.painted = false;
         this.fullFrame = false;
+        this.screenOff = false;
     }
 
     decodeRect(x, y, width, height, sock, display, depth) {
@@ -28,6 +29,9 @@ export default class AtenHermonDecoder {
             // Screen off detection: dimensions are -640, -480 as uint16
             if (width === 64896 && height === 65056) {
                 Log.Info("ATEN iKVM screen is probably off");
+                // The host sends no video signal (display asleep or off). rfb.js
+                // reports it so the page can offer to wake the display.
+                this.screenOff = true;
                 this._atenLen = -1;
                 this._atenType = -1;
                 return true;

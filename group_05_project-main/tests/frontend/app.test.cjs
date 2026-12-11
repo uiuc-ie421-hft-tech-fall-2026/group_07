@@ -438,6 +438,19 @@ test("BMC source replaces capture video only once the BMC console draws a frame"
   assert.equal(h.document.body.classList.contains("bmc-video-active"), true);
 });
 
+test("a BMC console whose host display is asleep is shown, so its Wake button can be used", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+    { immediateTimerDelays: [] });
+  await h.settle();
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  bmcReport(h, "asleep");
+  assert.equal(frame.hidden, false);
+  assert.equal(frame.src, "/bmc-console.html#1");
+  assert.equal(h.document.body.classList.contains("bmc-video-active"), true);
+  assert.equal(h.peerConnections[0].closed, true);
+});
+
 for (const state of ["failed", "busy", "no-frame"]) {
   test(`a BMC console that reports ${state} hands the screen back to capture video`, async () => {
     const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,

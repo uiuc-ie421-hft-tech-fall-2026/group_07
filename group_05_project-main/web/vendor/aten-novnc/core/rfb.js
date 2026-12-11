@@ -137,6 +137,7 @@ export default class RFB extends EventTargetMixin {
         this._rfbTightVNC = false;
         this._rfbAtenIKVM = false;
         this._atenLastFrameAt = 0;
+        this._atenScreenOff = false;
         this._atenRefreshTimer = null;
         this._atenKmsRequested = false;
         this._rfbVeNCryptState = 0;
@@ -3240,8 +3241,20 @@ export default class RFB extends EventTargetMixin {
                                                 this._FBU.width, this._FBU.height,
                                                 this._sock, this._display,
                                                 this._fbDepth);
+            if (complete && this._rfbAtenIKVM && decoder.screenOff) {
+                // The BMC is answering, but the host's display has no signal
+                // (asleep or off). That is not a stall: keep the session and
+                // tell the page once per sleep so it can offer a wake key.
+                decoder.screenOff = false;
+                this._atenLastFrameAt = Date.now();
+                if (!this._atenScreenOff) {
+                    this._atenScreenOff = true;
+                    this.dispatchEvent(new CustomEvent('screenoff', { detail: {} }));
+                }
+            }
             if (complete && this._rfbAtenIKVM && decoder.painted) {
                 decoder.painted = false;
+                this._atenScreenOff = false;
                 this._atenLastFrameAt = Date.now();
                 const full = Boolean(decoder.fullFrame);
                 if (full) this._atenHasFullFrame = true;

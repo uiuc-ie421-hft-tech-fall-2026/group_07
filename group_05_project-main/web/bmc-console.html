@@ -8,14 +8,18 @@
     html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#080d12; color:#a8e2bd; font:12px monospace; }
     #screen { width:100%; height:100%; }
     #state { position:absolute; z-index:2; top:12px; left:12px; padding:6px 9px; background:#07120cdd; border:1px solid #497154; }
+    #wake { position:absolute; z-index:2; top:44px; left:12px; padding:6px 12px; background:#163322; color:#d9f7e3; border:1px solid #6fae84; font:inherit; cursor:pointer; }
+    #wake[hidden] { display:none; }
   </style>
 </head>
 <body>
   <div id="state" role="status">Connecting to BMC video…</div>
+  <button id="wake" type="button" hidden>Wake display (sends Shift)</button>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-size-sync";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-screen-off";
     const status = document.getElementById("state");
+    const wake = document.getElementById("wake");
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     let retryTimer;
     let retryMs = 2000;
@@ -62,9 +66,21 @@
           }
         }, 20000);
       });
+      // The X9 answers with a "screen off" marker while the host's display sleeps. The BMC
+      // is fine, so keep the session (no frame would ever arrive to end the wait) and offer
+      // one Shift key, which wakes the display without typing anything.
+      current.addEventListener("screenoff", () => {
+        if (viewer !== current) return;
+        clearTimeout(firstFrameTimer);
+        retryMs = 2000;
+        status.textContent = "Server display is asleep (no video signal)";
+        wake.hidden = false;
+        report("asleep");
+      });
       current.addEventListener("videoframe", (event) => {
         if (viewer !== current) return;
         retryMs = 2000;
+        wake.hidden = true;
         status.textContent = event.detail.full ? "BMC video active" :
           "BMC video updating · waiting for full frame…";
         if (event.detail.full && !drew) {
@@ -77,6 +93,7 @@
         if (viewer !== current) return;
         clearTimeout(firstFrameTimer);
         viewer = null;
+        wake.hidden = true;
         if (event.detail.code === 4009 || event.detail.code === 4010) {
           status.textContent = "BMC video in use elsewhere · reload to take over";
           report("busy");
@@ -96,6 +113,12 @@
         status.textContent = "BMC video authentication failed";
       });
     }
+    wake.addEventListener("click", () => {
+      if (!viewer) return;
+      viewer.sendKey(0xffe1, "ShiftLeft");  // XK_Shift_L, pressed and released
+      status.textContent = "Waking server display…";
+      viewer.focus();
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         clearTimeout(retryTimer);
