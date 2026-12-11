@@ -8,6 +8,14 @@ engineering motivation to the primer. This completes the planned writing
 deliverable; it does not add runtime behavior or replace M8's two target fault
 injection runs.
 
+## Feature 6 USB NCM preparation (2026-12-11)
+
+A read-only probe reports the hub's UDC, kernel ConfigFS NCM support, current
+gadget function, and `usb0` presence while keeping target enumeration
+unverified. It does not create an NCM profile or change the disabled boot
+network. The Orange Pi kernel reports built-in NCM support, but no NCM
+function or `usb0` is present. Target firmware and OS enumeration remain open.
+
 ## Feature 8 software progress and Pi verification (2026-12-11)
 
 `bf32621` lets an operator publish a bounded `rescue-edac` observation to
