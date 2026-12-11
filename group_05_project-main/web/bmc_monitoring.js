@@ -30,9 +30,10 @@ function dimmTemperatureSensors(sensors) {
   if (!Array.isArray(sensors)) return [];
   return sensors.filter((sensor) => {
     const name = typeof sensor?.name === "string" ? sensor.name : "";
+    const locator = typeof sensor?.locator === "string" ? sensor.locator : "";
     const unit = typeof sensor?.unit === "string" ? sensor.unit.toLowerCase() : "";
-    return /\bDIMM[_\s-]*(?:[A-Z]+[0-9]+|[0-9]+)\b/i.test(name) &&
-      (unit === "c" || unit === "°c" || unit === "celsius") &&
+    return /(?:^|[^A-Z0-9])DIMM[_\s-]*(?:[A-Z]+[0-9]+|[0-9]+)\b/i.test(`${name} ${locator}`) &&
+      (unit === "c" || unit === "°c" || unit === "cel" || unit === "celsius") &&
       typeof sensor.value === "number" && Number.isFinite(sensor.value);
   }).sort((a, b) => b.value - a.value);
 }
@@ -162,7 +163,9 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       if (changed("sensors", [sensors.sensors, history])) {
         if (dimmList) renderList(dimmList, dimmTemperatureSensors(sensors.sensors), (item, sensor) => {
           item.dataset.tone = toneFor(sensor.status);
-          item.append(part("sensor-name", sensor.name), part("sensor-trend", ""),
+          const label = sensor.locator && sensor.locator !== sensor.name
+            ? `${sensor.locator} · ${sensor.name || "Temperature"}` : sensor.name;
+          item.append(part("sensor-name", label), part("sensor-trend", ""),
                       part("sensor-value", `${sensor.value} ${sensor.unit}`),
                       part("sensor-state", sensor.status || "unknown"));
         }, "No individual DIMM temperature sensors reported by this BMC.");

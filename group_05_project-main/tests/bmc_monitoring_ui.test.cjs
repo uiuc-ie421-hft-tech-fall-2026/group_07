@@ -81,14 +81,17 @@ test("DIMM temperatures show only named slot readings, hottest first", async () 
     { name: "DIMM Temp", value: 70, unit: "C", status: "warning" },
     { name: "DIMM_A2 Temp", value: 48, unit: "C", status: "warning" },
     { name: "P2-DIMME1", value: 55, unit: "Celsius", status: "critical" },
+    { name: "Memory Temperature", locator: "CPU0_DIMM_A1", value: 51, unit: "Cel", status: "ok" },
+    { name: "Memory Temperature", locator: "Memory", value: 68, unit: "Cel", status: "ok" },
     { name: "DIMM_B1", value: 44, unit: "Volts", status: "ok" },
   ] } });
-  assert.equal(h.dimms.children.length, 2);
+  assert.equal(h.dimms.children.length, 3);
   assert.match(text(h.dimms.children[0]), /P2-DIMME1.*55 Celsius.*critical/);
   assert.equal(h.dimms.children[0].dataset.tone, "fault");
-  assert.match(text(h.dimms.children[1]), /DIMM_A2 Temp.*48 C.*warning/);
-  assert.equal(h.dimms.children[1].dataset.tone, "warn");
-  assert.equal(h.sensors.children.length, 5);
+  assert.match(text(h.dimms.children[1]), /CPU0_DIMM_A1.*Memory Temperature.*51 Cel.*ok/);
+  assert.match(text(h.dimms.children[2]), /DIMM_A2 Temp.*48 C.*warning/);
+  assert.equal(h.dimms.children[2].dataset.tone, "warn");
+  assert.equal(h.sensors.children.length, 7);
 });
 
 test("sensor trends draw from history, skip gaps and tolerate missing history", async () => {
