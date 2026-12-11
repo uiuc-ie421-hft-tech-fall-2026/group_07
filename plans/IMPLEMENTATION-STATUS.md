@@ -1,5 +1,25 @@
 # Implementation status and integration order
 
+## Live console and memory telemetry (2026-12-11)
+
+The signed-in Pi console showed a complete Debian login frame with the BMC
+source and, after connection setup, with Auto. Capture remains unavailable;
+no target login or power action was attempted. The live server refresh, BMC
+sensors and events, inventory lookup, rescue match empty state, and EDAC
+lookup empty state were exercised in the browser. The X9 still reports a VBAT
+warning and no individually named DIMM temperature sensor.
+
+Commit `f6d9204` recognizes a slot explicitly named in a Redfish sensor
+locator and the Redfish `Cel` unit in the DIMM temperature view; a broad
+`Memory` context alone is not treated as a slot. Commit `6f08fba` carries a
+reviewed EDAC collector locator into the memory finding form and record. The
+source locator is evidence, not proof of a physical motherboard position.
+Both commits passed the full host suite and the focused tests on the Pi.
+Release `6f08fba139b8` is active with `kvm-web`, `kvm-hub`, and
+`kvm-bmc-video` running. The Pi's broad suite passed every safe target from a
+writable copy of the release; `test-system` alone refused the live
+`/dev/hidg0` as designed.
+
 ## Feature 12 documentation (2026-12-11)
 
 The science primer, source bibliography, and evaluation interpretation notes
