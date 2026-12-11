@@ -31,6 +31,11 @@ names explicitly include an individual DIMM label, sorted hottest first and
 using the BMC's own status. When no such sensor exists it says so; the hub
 does not infer a DIMM temperature from inlet or CPU readings. This is a
 software display path, not a verified sensor-to-physical-slot map.
+Release `8d68ce3` was deployed and the full host suite and all Pi safe test
+targets passed. The live X9 reports system, peripheral, and CPU temperatures
+and a VDIMM voltage, but no per-DIMM temperature sensor; the new panel's
+empty state is the expected result on this target. The Pi's unshimmed
+`test-system` still refuses `/dev/hidg0` as designed.
 
 ## Software preparation at `8432745` (2026-12-10)
 
