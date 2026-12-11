@@ -26,10 +26,22 @@ function trendSummary(series, intervalSeconds) {
   return `${Math.min(...values)}–${Math.max(...values)}${unit} over ${minutes} min`;
 }
 
+function dimmTemperatureSensors(sensors) {
+  if (!Array.isArray(sensors)) return [];
+  return sensors.filter((sensor) => {
+    const name = typeof sensor?.name === "string" ? sensor.name : "";
+    const unit = typeof sensor?.unit === "string" ? sensor.unit.toLowerCase() : "";
+    return /\bDIMM[_\s-]*(?:[A-Z]+[0-9]+|[0-9]+)\b/i.test(name) &&
+      (unit === "c" || unit === "°c" || unit === "celsius") &&
+      typeof sensor.value === "number" && Number.isFinite(sensor.value);
+  }).sort((a, b) => b.value - a.value);
+}
+
 if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", async () => {
   const tab = document.querySelector('[data-tab-button="monitoring"]');
   const healthText = document.getElementById("bmc-health");
   const sensorsList = document.getElementById("bmc-sensors");
+  const dimmList = document.getElementById("bmc-dimm-temps");
   const eventsList = document.getElementById("bmc-events");
   if (!tab || !healthText || !sensorsList || !eventsList) return;
   let ipmiServer = null;
@@ -147,7 +159,14 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       const firmware = typeof health.firmwareVersion === "string" ? ` · firmware ${health.firmwareVersion}` : "";
       healthText.textContent = `BMC ${health.reachable ? "reachable" : "unavailable"} · ${freshness} · observed ${observed} · power ${power}${firmware}`;
       healthText.dataset.tone = health.reachable && !health.stale ? "ok" : health.reachable ? "warn" : "fault";
-      if (changed("sensors", [sensors.sensors, history])) renderList(sensorsList, sensors.sensors, (item, sensor) => {
+      if (changed("sensors", [sensors.sensors, history])) {
+        if (dimmList) renderList(dimmList, dimmTemperatureSensors(sensors.sensors), (item, sensor) => {
+          item.dataset.tone = toneFor(sensor.status);
+          item.append(part("sensor-name", sensor.name), part("sensor-trend", ""),
+                      part("sensor-value", `${sensor.value} ${sensor.unit}`),
+                      part("sensor-state", sensor.status || "unknown"));
+        }, "No individual DIMM temperature sensors reported by this BMC.");
+        renderList(sensorsList, sensors.sensors, (item, sensor) => {
         const name = sensor?.name || sensor?.id || "Unknown sensor";
         const value = typeof sensor?.value === "number" ? `${sensor.value} ${sensor.unit || ""}`.trim() : "—";
         const state = typeof sensor?.status === "string" && sensor.status ? sensor.status : "unknown";
@@ -155,6 +174,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
         item.append(part("sensor-name", name), trendNode(trends.get(sensor?.id), history?.interval_s),
                     part("sensor-value", value), part("sensor-state", state));
       }, "No sensor readings available.");
+      }
       const records = ipmiServer ? (events.events || []).map((event) => ({
         ts: [event.date, event.time].filter(Boolean).join(" "),
         severity: /non-critical|warn/i.test(event.event || "") ? "warning"
@@ -171,6 +191,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       healthText.textContent = `BMC monitoring unavailable: ${error.message}`;
       healthText.dataset.tone = "fault";
       sensorsList.replaceChildren();
+      if (dimmList) dimmList.replaceChildren();
       eventsList.replaceChildren();
       rendered = {};
     } finally {

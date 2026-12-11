@@ -26,6 +26,12 @@ after the test binary's NBD shim was made independent of the Pi's real
 refused to run because `/dev/hidg0` is present on the live hub. The live BMC
 video readiness endpoint returned 200; that is not proof of a complete frame.
 
+Feature 9's Monitoring tab now isolates BMC temperature readings whose sensor
+names explicitly include an individual DIMM label, sorted hottest first and
+using the BMC's own status. When no such sensor exists it says so; the hub
+does not infer a DIMM temperature from inlet or CPU readings. This is a
+software display path, not a verified sensor-to-physical-slot map.
+
 ## Software preparation at `8432745` (2026-12-10)
 
 Four focused commits added a bounded, read-only model interpretation of one

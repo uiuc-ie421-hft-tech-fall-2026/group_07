@@ -9,7 +9,8 @@ const script = fs.readFileSync(path.join(__dirname, "../web/bmc_monitoring.js"),
 
 async function harness(enabled, overrides = {}, documentExtra = {}) {
   const tab = { hidden: true };
-  const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"), "bmc-events": element("ul") };
+  const nodes = { "bmc-health": element(), "bmc-sensors": element("ul"),
+                  "bmc-dimm-temps": element("ul"), "bmc-events": element("ul") };
   const calls = [];
   const document = documentDouble(nodes, { querySelector: () => tab, ...documentExtra });
   const values = {
@@ -33,7 +34,8 @@ async function harness(enabled, overrides = {}, documentExtra = {}) {
   });
   await document.ready();
   await settle();
-  return { tab, health: nodes["bmc-health"], sensors: nodes["bmc-sensors"], events: nodes["bmc-events"], calls };
+  return { tab, health: nodes["bmc-health"], sensors: nodes["bmc-sensors"],
+           dimms: nodes["bmc-dimm-temps"], events: nodes["bmc-events"], calls };
 }
 
 test("BMC view stays hidden when capability is off", async () => {
@@ -70,6 +72,23 @@ test("BMC view renders cached readings and events as text", async () => {
   assert.match(text(h.events.children[0]), /<img src=x>/);
   assert.equal(h.events.children[0].dataset.tone, "warn");
   assert.ok(h.calls.every(([, options]) => options.credentials === "same-origin"));
+  assert.match(text(h.dimms), /No individual DIMM temperature sensors/);
+});
+
+test("DIMM temperatures show only named slot readings, hottest first", async () => {
+  const h = await harness(true, { "/api/bmc/sensors": { sensors: [
+    { name: "Inlet", value: 24, unit: "C", status: "ok" },
+    { name: "DIMM Temp", value: 70, unit: "C", status: "warning" },
+    { name: "DIMM_A2 Temp", value: 48, unit: "C", status: "warning" },
+    { name: "P2-DIMME1", value: 55, unit: "Celsius", status: "critical" },
+    { name: "DIMM_B1", value: 44, unit: "Volts", status: "ok" },
+  ] } });
+  assert.equal(h.dimms.children.length, 2);
+  assert.match(text(h.dimms.children[0]), /P2-DIMME1.*55 Celsius.*critical/);
+  assert.equal(h.dimms.children[0].dataset.tone, "fault");
+  assert.match(text(h.dimms.children[1]), /DIMM_A2 Temp.*48 C.*warning/);
+  assert.equal(h.dimms.children[1].dataset.tone, "warn");
+  assert.equal(h.sensors.children.length, 5);
 });
 
 test("sensor trends draw from history, skip gaps and tolerate missing history", async () => {

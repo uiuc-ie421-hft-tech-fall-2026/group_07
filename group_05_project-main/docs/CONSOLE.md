@@ -64,4 +64,10 @@ CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, t
 
 ## Testing
 
+The Monitoring tab lists individual DIMM temperatures above the full sensor
+list only when a BMC sensor name contains a slot-like DIMM label and the
+reading has a Celsius unit. It orders those readings hottest first and keeps
+the BMC's reported status. If the BMC provides no such reading, the tab says
+so; it does not estimate per-DIMM temperatures from other sensors.
+
 `make test-frontend` runs every view against DOM doubles (`tests/dom_double.cjs`), including the confirmation and CMOS flows in `tests/console_ui.test.cjs`. These do not replace a look in a real browser at 1280 px and at phone width after layout changes.
