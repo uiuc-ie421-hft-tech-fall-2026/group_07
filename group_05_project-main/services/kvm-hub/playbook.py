@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import threading
 import time
+import urllib.error
 import urllib.request
 
 TRIAGE_PATH = Path(__file__).resolve().parents[2] / "agent" / "triage.py"
@@ -23,8 +24,9 @@ class Playbook:
                 if isinstance(item, dict) and str(item.get("status", "")).lower()
                 not in ("ok", "unavailable")}
 
-    def __init__(self, hub, auth_url, state_dir):
+    def __init__(self, hub, auth_url, state_dir, agents=None):
         self.hub = hub
+        self.agents = agents
         self.auth_url = auth_url
         self.path = Path(state_dir) / "playbook.json"
         self.lock = threading.Lock()
@@ -214,6 +216,44 @@ class Playbook:
             if self.session["id"] == session_id:
                 state = "taken_over" if self.session.get("taken_over_by") else session["state"]
                 self._save(dict(self.session, state=state, outcome=outcome))
+            return self.session
+
+    def inspect_image(self, session_id, cookie, actor):
+        """Interpret only a fresh authenticated capture frame at the operator's request."""
+        with self.lock:
+            session = self.session
+            if not session or session["id"] != session_id or session["state"] in (
+                    "running", "verifying", "inspecting_image"):
+                raise ValueError("diagnostic session is not ready for image inspection")
+            self._save(dict(session, state="inspecting_image"))
+        try:
+            request = urllib.request.Request(self.auth_url + "/api/agent/snapshot",
+                                             headers={"Cookie": cookie})
+            with urllib.request.urlopen(request, timeout=8) as response:
+                mime = response.headers.get_content_type()
+                image = response.read(2 * 1024 * 1024 + 1)
+            if mime not in ("image/jpeg", "image/png") or not 0 < len(image) <= 2 * 1024 * 1024:
+                raise ValueError("capture returned an invalid or oversized image")
+            if self.agents is None:
+                raise ValueError("the hub agent is unavailable")
+            interpreted = self.agents.interpret_image(
+                image, mime, "Describe only visible facts in this current console frame. "
+                "Identify readable text and uncertainty. Do not infer the cause of a fault or suggest "
+                "a power action from one image.")
+            record = {"status": "observed", **interpreted}
+        except urllib.error.HTTPError as error:
+            record = {"status": "unavailable" if error.code == 503 else "inconclusive",
+                      "detail": "No fresh capture frame is available." if error.code == 503 else
+                      "The capture read failed."}
+        except (OSError, ValueError) as error:
+            record = {"status": "inconclusive", "detail": str(error)[:300]}
+        except Exception:
+            record = {"status": "inconclusive", "detail": "Image interpretation failed."}
+        record.update(checked_at=time.time(), checked_by=actor)
+        with self.lock:
+            if self.session["id"] == session_id:
+                state = "taken_over" if self.session.get("taken_over_by") else session["state"]
+                self._save(dict(self.session, state=state, image_inspection=record))
             return self.session
 
     def takeover(self, session_id, actor):

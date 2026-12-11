@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services/kvm-hub"))
@@ -28,6 +29,24 @@ class Hub:
     targets = {}
 
 
+class ImageResponse:
+    def __init__(self, image=b"\xff\xd8frame"):
+        self.image = image
+        self.headers = self
+
+    def get_content_type(self):
+        return "image/jpeg"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, size):
+        return self.image[:size]
+
+
 class BmcHub:
     targets = {"x9": {}}
 
@@ -46,6 +65,32 @@ class BmcHub:
 
 
 class PlaybookTest(unittest.TestCase):
+    def test_image_inspection_requires_fresh_frame_and_keeps_bytes_out_of_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class Agent:
+                calls = []
+
+                def interpret_image(self, image, mime, prompt):
+                    self.calls.append((image, mime, prompt))
+                    return {"text": "Debian login visible; cause unknown.", "model": "fake"}
+
+            agent = Agent()
+            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory, agent)
+            with patch("playbook.urllib.request.urlopen", side_effect=lambda *a, **k:
+                       Response({"power": {"state": "off"}}) if a[0].full_url.endswith("observation") else
+                       Response({"state": "off", "source": "gpio_led"})):
+                session = playbook.start("sid=local", "operator")
+            with patch("playbook.urllib.request.urlopen", return_value=ImageResponse()):
+                checked = playbook.inspect_image(session["id"], "sid=local", "operator")
+            self.assertEqual(checked["image_inspection"]["status"], "observed")
+            self.assertEqual(agent.calls[0][0], b"\xff\xd8frame")
+            self.assertNotIn("frame", (Path(directory) / "playbook.json").read_text())
+            unavailable = urllib.error.HTTPError("snapshot", 503, "unavailable", {}, None)
+            with patch("playbook.urllib.request.urlopen", side_effect=unavailable):
+                checked = playbook.inspect_image(session["id"], "sid=local", "operator")
+            self.assertEqual(checked["image_inspection"]["status"], "unavailable")
+            self.assertEqual(len(agent.calls), 1)
+
     def test_runs_read_only_power_check_and_survives_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             calls = []

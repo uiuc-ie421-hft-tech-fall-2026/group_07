@@ -133,7 +133,7 @@ class HubService:
         self.auth_url = (auth_url or os.environ.get("KVM_WEB_URL") or "http://127.0.0.1:8000").rstrip("/")
         self.ca_path = ca_path or os.environ.get("KVM_CADDY_CA") or CADDY_CA
         self.network_conf = network_conf
-        self.playbook = Playbook(hub, self.auth_url, agents.state_dir)
+        self.playbook = Playbook(hub, self.auth_url, agents.state_dir, agents)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
