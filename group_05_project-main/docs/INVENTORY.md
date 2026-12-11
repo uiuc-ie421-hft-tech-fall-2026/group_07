@@ -10,9 +10,15 @@ After mounting verified work storage on the rescue target, run `rescue-work inve
 
 `rescue-work edac` similarly publishes a bounded, read-only EDAC snapshot to
 `/work/<TARGET_ID>/edac.json`. It requires the same verified NFS mount and
-never falls back to local storage. The hub does not import this file yet; an
-operator can review its counters and draft a memory finding in the Diagnose
-tab. An EDAC counter alone does not identify a failing physical DIMM.
+never falls back to local storage. On a reviewed export, opt in to
+`kvm-rescue-edac.timer` to import newer observations to
+`/var/lib/kvm/diagnostics/edac.jsonl`. It uses the same
+`/etc/kvm/rescue-inventory.conf` export path as the inventory timer. Start
+`kvm-rescue-edac.service` for one manual import. The importer validates IDs,
+time, counters, and bounded labels, and refuses symlinks or oversized files.
+It records raw observations only. An operator must still review the counters
+and draft a memory finding in the Diagnose tab. An EDAC counter alone does not
+identify a failing physical DIMM.
 
 On the hub, mount the matching rescue export at its reviewed server path (normally `/srv/kvm-rescue`). Set `/etc/kvm/rescue-inventory.conf` to `RESCUE_INVENTORY_EXPORT=/srv/kvm-rescue`, then run `sudo systemctl enable --now kvm-rescue-inventory.timer`. The timer checks once a minute. `sudo systemctl start kvm-rescue-inventory.service` runs one import immediately; `journalctl -u kvm-rescue-inventory` shows its result. The timer is opt-in because the export and its permissions must be reviewed on each hub.
 

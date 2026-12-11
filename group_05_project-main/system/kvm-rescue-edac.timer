@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for rescue EDAC observations
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Persistent=true
+Unit=kvm-rescue-edac.service
+
+[Install]
+WantedBy=timers.target

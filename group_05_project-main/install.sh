@@ -127,7 +127,7 @@ sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
     system/kvm-web.service system/kvm-nbd.service system/kvm-netboot.service \
     system/kvm-boot-http.service system/kvm-bmc.service system/kvm-bmc-video.service system/kvm-hub.service \
     system/kvm-hub-net.service system/kvm-monitor.service /etc/systemd/system/
-sudo install -m 644 system/kvm-rescue-inventory.service system/kvm-rescue-inventory.timer /etc/systemd/system/
+sudo install -m 644 system/kvm-rescue-inventory.service system/kvm-rescue-inventory.timer system/kvm-rescue-edac.service system/kvm-rescue-edac.timer /etc/systemd/system/
 # Advertise the hub as <hostname>.local with an HTTPS service record.
 sudo install -D -m 644 system/avahi/kvm-hub.service /etc/avahi/services/kvm-hub.service
 sudo systemctl daemon-reload

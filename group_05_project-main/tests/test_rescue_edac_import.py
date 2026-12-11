@@ -1,0 +1,65 @@
+"""Hub-side EDAC import keeps raw observations separate from findings."""
+
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/import_rescue_edac.py"
+spec = importlib.util.spec_from_file_location("rescue_edac_import", SCRIPT)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class RescueEdacImportTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.export = self.root / "export"
+        self.target = self.export / "target-01"
+        self.target.mkdir(parents=True)
+        self.store = self.root / "edac.jsonl"
+        self.file = self.target / "edac.json"
+        self.data = {"machine_id": "target-01", "source": "linux_edac",
+                     "observed_at": "2026-12-11T12:00:00Z", "status": "observed",
+                     "controllers": [{"id": "mc0", "corrected": 3, "uncorrected": 0,
+                                      "dimms": [{"id": "dimm0", "label": "A2", "corrected": 3,
+                                                 "uncorrected": 0}]}]}
+        self.write()
+
+    def write(self):
+        self.file.write_text(json.dumps(self.data))
+
+    def records(self):
+        return [json.loads(line) for line in self.store.read_text().splitlines()]
+
+    def test_imports_once_and_keeps_observations(self):
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.assertEqual(self.records()[0]["recorded_by"], "rescue_nfs")
+        self.assertNotIn("confidence", self.records()[0])
+        self.data["observed_at"] = "2026-12-11T12:01:00Z"
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_rejects_symlink_wrong_identity_and_bad_counter(self):
+        self.file.unlink()
+        self.file.symlink_to(self.root / "outside")
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.file.unlink()
+        self.data["machine_id"] = "other"
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.data["machine_id"] = "target-01"
+        self.data["controllers"][0]["dimms"][0]["corrected"] = -1
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.assertEqual(self.records(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
