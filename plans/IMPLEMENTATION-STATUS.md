@@ -15,6 +15,11 @@ gadget function, and `usb0` presence while keeping target enumeration
 unverified. It does not create an NCM profile or change the disabled boot
 network. The Orange Pi kernel reports built-in NCM support, but no NCM
 function or `usb0` is present. Target firmware and OS enumeration remain open.
+Release `c164ac1` was activated on the Pi without restarting the gadget.
+The probe and its two fixture tests passed there; `kvm-usb`, `kvm-web`, and
+`kvm-hub` remained active, and netboot and the new EDAC timer stayed inactive.
+The full host suite and every Pi safe test target passed for `c164ac1`;
+`test-system` alone refused to run on the live `/dev/hidg0` as designed.
 
 ## Feature 8 software progress and Pi verification (2026-12-11)
 
