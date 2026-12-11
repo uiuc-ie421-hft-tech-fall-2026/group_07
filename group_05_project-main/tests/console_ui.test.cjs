@@ -124,6 +124,37 @@ test("latest imported EDAC loads for review without recording a finding", async 
   assert.equal(form.elements.snapshot.value, "");
 });
 
+test("imported EDAC history lets the operator choose a target and time", async () => {
+  const form = Object.assign(element("form"), { elements: { snapshot: { value: "" } } });
+  const browse = element("button");
+  const list = element("ul");
+  const nodes = { "edac-draft-form": form, "edac-draft-status": element(),
+                  "memory-finding-form": element("form"),
+                  "edac-browse-imported": browse, "edac-imported-list": list };
+  const document = documentDouble(nodes);
+  const observations = ["target-01", "target-02"].map((machine_id, index) => ({
+    machine_id, source: "linux_edac", status: "observed", controllers: [],
+    observed_at: `2026-12-11T12:0${index}:00Z`,
+  }));
+  const calls = [];
+  const fetch = async (url, options) => {
+    calls.push([url, options]);
+    return { ok: true, json: async () => ({ observations }) };
+  };
+  vm.runInNewContext(web("edac_finding.js"), { document, JSON, Number, Array, Math, fetch });
+  await document.ready();
+  await browse.listeners.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "/api/diagnostics/edac/history");
+  assert.equal(calls[0][1].credentials, "same-origin");
+  assert.equal(list.children.length, 2);
+  assert.match(text(list.children[0]), /target-02.*12:01/);
+  await list.children[1].children[0].listeners.click();
+  assert.equal(JSON.parse(form.elements.snapshot.value).machine_id, "target-01");
+  assert.match(nodes["edac-draft-status"].textContent, /Review the JSON/);
+  assert.equal(browse.disabled, false);
+});
+
 const healthy = {
   observation: { power: { state: "on", source: "gpio_led" }, video_health: { ok: true, last_frame_age_s: 0.2 },
                  input: { transport: "uart", ready: true }, memory_finding: null },

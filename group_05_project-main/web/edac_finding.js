@@ -76,7 +76,16 @@ if (typeof document !== "undefined") {
     const status = document.getElementById("edac-draft-status");
     const target = document.getElementById("memory-finding-form");
     const loadLatest = document.getElementById("edac-load-latest");
+    const browse = document.getElementById("edac-browse-imported");
+    const importedList = document.getElementById("edac-imported-list");
     if (!form || !status || !target) return;
+
+    function stageObservation(observation) {
+      draftFindingsFromEdac(observation);
+      form.elements.snapshot.value = JSON.stringify(observation);
+      status.dataset.tone = "warn";
+      status.textContent = `Loaded ${observation.machine_id} observed ${observation.observed_at || "at an unknown time"}. Review the JSON, then draft a finding.`;
+    }
 
     if (loadLatest) loadLatest.addEventListener("click", async () => {
       loadLatest.disabled = true;
@@ -90,15 +99,43 @@ if (typeof document !== "undefined") {
           status.textContent = "No imported EDAC observation is available. The rescue export and opt-in importer must be set up first.";
           return;
         }
-        draftFindingsFromEdac(observation);
-        form.elements.snapshot.value = JSON.stringify(observation);
-        status.dataset.tone = "warn";
-        status.textContent = `Loaded ${observation.machine_id} observed ${observation.observed_at || "at an unknown time"}. Review the JSON, then draft a finding.`;
+        stageObservation(observation);
       } catch (error) {
         status.dataset.tone = "fault";
         status.textContent = `Could not load EDAC observation: ${error.message}`;
       } finally {
         loadLatest.disabled = false;
+      }
+    });
+
+    if (browse && importedList) browse.addEventListener("click", async () => {
+      browse.disabled = true;
+      importedList.replaceChildren();
+      try {
+        const response = await fetch("/api/diagnostics/edac/history", { credentials: "same-origin" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        const observations = Array.isArray(data?.observations) ? data.observations : [];
+        for (const observation of [...observations].reverse()) {
+          try { draftFindingsFromEdac(observation); } catch (_) { continue; }
+          const item = document.createElement("li");
+          const select = document.createElement("button");
+          select.type = "button";
+          select.className = "btn btn-sm";
+          select.textContent = `${observation.machine_id} · ${observation.observed_at || "time unknown"}`;
+          select.addEventListener("click", () => stageObservation(observation));
+          item.appendChild(select);
+          importedList.appendChild(item);
+        }
+        status.dataset.tone = importedList.children.length ? "ok" : "warn";
+        status.textContent = importedList.children.length
+          ? "Choose the target and observation time to review."
+          : "No imported EDAC observations are available.";
+      } catch (error) {
+        status.dataset.tone = "fault";
+        status.textContent = `Could not browse EDAC observations: ${error.message}`;
+      } finally {
+        browse.disabled = false;
       }
     });
 

@@ -591,6 +591,8 @@
                 <form id="edac-draft-form" class="boot-source-form">
                   <p>Load the latest imported rescue EDAC observation, or run <code>rescue-edac</code> on the target and paste its JSON. Review the target and observation time before drafting. The DIMM with the most serious counters is copied into the form below for you to check and record.</p>
                   <button id="edac-load-latest" class="btn" type="button">Load latest imported EDAC</button>
+                  <button id="edac-browse-imported" class="btn" type="button">Browse imported observations</button>
+                  <ul id="edac-imported-list" class="record-list" aria-label="Imported EDAC observations"></ul>
                   <label class="boot-field" for="edac-json">
                     <span>Reviewed EDAC snapshot JSON</span>
                     <textarea id="edac-json" name="snapshot" class="text-input code-input" maxlength="16384" required></textarea>

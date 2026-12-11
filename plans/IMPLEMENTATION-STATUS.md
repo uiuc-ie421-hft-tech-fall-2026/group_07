@@ -11,8 +11,8 @@ API now serves the latest raw EDAC observation and bounded history. Release
 rescue NFS or boot network was enabled. Live authenticated API checks returned
 `null` and an empty history because no EDAC snapshot exists. An isolated
 temporary export on the Pi passed import, deduplication, and symlink rejection.
-The Diagnose tab can load the latest imported observation, then requires an
-operator to review the JSON
+The Diagnose tab can load the latest imported observation or choose one of 20
+recent target/time entries, then requires an operator to review the JSON
 and submit a memory finding; there is no automatic finding or
 slot-to-physical-DIMM proof. Diagnose now has a labeled fallback view of
 recorded slots, grouped by target and showing the newest finding state. A
