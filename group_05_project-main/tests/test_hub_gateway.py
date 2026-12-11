@@ -1072,6 +1072,22 @@ class LocalEndpointTest(unittest.TestCase):
         with self.assertRaises(hosted.AgentError):
             hosted.normalize_base_url("ftp://x")
 
+    def test_image_run_sends_one_bounded_frame_to_read_only_model(self):
+        self.listed = [{"id": "gpt-6-sol"}]
+        self.replies[:] = [self.said("Visible text: Debian login. No diagnosis from one frame.")]
+        host, _ = self.host_for({"PROVIDER": "openai", "BASE_URL": f"http://{self.address}/v1",
+                                 "API_KEY": "sk-test"})
+        result = host.interpret_image(b"\xff\xd8", "image/jpeg", "Describe visible facts only")
+        self.assertIn("Debian login", result["text"])
+        body = [entry[3] for entry in self.requests if entry[0] == "POST"][-1]
+        self.assertEqual(body["input"][0]["content"][1],
+                         {"type": "input_image", "image_url": "data:image/jpeg;base64,/9g="})
+        shown = host.conversations[result["conversation"]].public()
+        self.assertEqual(shown["access"], "read")
+        self.assertNotIn("/9g=", json.dumps(shown))
+        with self.assertRaisesRegex(hosted.AgentError, "at most 2 MiB"):
+            host.interpret_image(b"x" * (2 * 1024 * 1024 + 1), "image/jpeg", "Inspect")
+
     def host_for(self, settings):
         work = Workspace(self)
         old = os.environ.get("KVM_IPMITOOL")
@@ -1127,7 +1143,11 @@ class LocalEndpointTest(unittest.TestCase):
                          ["function_call_output", "function_call_output", "user"])
         self.assertEqual(items[0]["call_id"], "a")
         self.assertEqual(items[2]["content"][1], {"type": "input_image", "image_url": "data:image/png;base64,AAAA"})
+        self.assertEqual(provider.image_user("Inspect", b"\xff\xd8", "image/jpeg")["content"][1],
+                         {"type": "input_image", "image_url": "data:image/jpeg;base64,/9g="})
         local = hosted.OpenAICompatProvider({"PROVIDER": "local", "BASE_URL": "10.0.0.5:11434"})
+        self.assertEqual(local.image_user("Inspect", b"\xff\xd8", "image/jpeg")["content"][1]["type"],
+                         "image_url")
         self.assertEqual([m["role"] for m in local.tool_results([
             {"id": "a", "text": "{}", "error": False, "images": [{"mimeType": "image/png", "data": "AAAA"}]}])],
             ["tool"])

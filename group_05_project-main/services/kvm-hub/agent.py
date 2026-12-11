@@ -18,6 +18,7 @@ also rewrites the Servers page's fleet summary when a server's state changes
 (services/kvm-hub/fleet.py).
 """
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -410,6 +411,12 @@ class AnthropicProvider:
     def user(self, text):
         return {"role": "user", "content": text}
 
+    def image_user(self, text, image, mime):
+        return {"role": "user", "content": [
+            {"type": "text", "text": text},
+            {"type": "image", "source": {"type": "base64", "media_type": mime,
+                                         "data": base64.b64encode(image).decode("ascii")}}]}
+
     def tool_results(self, results):
         blocks = []
         for result in results:
@@ -563,6 +570,16 @@ class OpenAICompatProvider:
 
     def user(self, text):
         return {"role": "user", "content": text}
+
+    def image_user(self, text, image, mime):
+        encoded = f"data:{mime};base64,{base64.b64encode(image).decode('ascii')}"
+        if self.responses:
+            content = [{"type": "input_text", "text": text},
+                       {"type": "input_image", "image_url": encoded}]
+        else:
+            content = [{"type": "text", "text": text},
+                       {"type": "image_url", "image_url": {"url": encoded}}]
+        return {"role": "user", "content": content}
 
     def tool_results(self, results):
         if self.responses:
@@ -1021,6 +1038,22 @@ class AgentHost:
         conversation, run_values = prepared
         self._run(conversation, run_values)
         return conversation
+
+    def interpret_image(self, image, mime, prompt):
+        """Operator-requested, read-only model interpretation of one fresh console frame."""
+        if mime not in ("image/jpeg", "image/png") or not 0 < len(image) <= 2 * 1024 * 1024:
+            raise AgentError("expected a JPEG or PNG frame of at most 2 MiB")
+        prepared = self._prepare_run("image", prompt, label="Inspect current console frame", max_steps=3)
+        if prepared is None:
+            raise AgentError("the hub agent is off; pick a model provider on the Hub page")
+        conversation, run_values = prepared
+        conversation.messages[-1] = conversation.provider.image_user(prompt, image, mime)
+        self._run(conversation, run_values)
+        errors = [event["text"] for event in conversation.events if event["type"] == "error"]
+        if errors or not conversation.result_text.strip():
+            raise AgentError((errors[-1] if errors else "the model returned no interpretation")[:300])
+        return {"text": conversation.result_text.strip()[:1500], "conversation": conversation.id,
+                "model": conversation.model, "provider": conversation.provider_name}
 
     def _prepare_run(self, kind, prompt, label=None, max_steps=None):
         values = self.config.load()
