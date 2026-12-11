@@ -381,6 +381,20 @@ class MergedInventoryTest(GatewayCase):
 
 
 class PlaybookPreviewApiTest(GatewayCase):
+    def test_image_route_requires_operator_and_a_session(self):
+        seen = []
+
+        def inspect_image(session_id, cookie, actor):
+            seen.append((session_id, cookie, actor))
+            return {"id": session_id, "image_inspection": {"status": "unavailable"}}
+
+        self.service.playbook.inspect_image = inspect_image
+        path = "/hub/api/agent/playbook/inspect-image"
+        self.assertEqual(self.json_request("POST", path, {"id": "p1"})[0], 401)
+        status, body = self.json_request("POST", path, {"id": "p1"}, {"Cookie": "session=op"})
+        self.assertEqual((status, body["session"]["image_inspection"]["status"]), (200, "unavailable"))
+        self.assertEqual(seen, [("p1", "session=op", "bob")])
+
     def test_outcome_route_requires_operator_and_uses_session(self):
         seen = []
 

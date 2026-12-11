@@ -588,6 +588,15 @@ class Handler(BaseHTTPRequestHandler):
                                    "arguments": {"session": session["id"],
                                                  "status": session["outcome"]["status"]}})
                 return self.send_json(200, {"session": session})
+            if path == "agent/playbook/inspect-image" and method == "POST":
+                if not need("operator"):
+                    return
+                session = service.playbook.inspect_image(self.read_json().get("id"),
+                                                          self.headers.get("Cookie", ""), name)
+                service.hub.audit({"tool": "playbook_image_inspection", "actor": name, "ok": True,
+                                   "arguments": {"session": session["id"],
+                                                 "status": session["image_inspection"]["status"]}})
+                return self.send_json(200, {"session": session})
             if path == "agent/playbook/takeover" and method == "POST":
                 if not need("operator"):
                     return
