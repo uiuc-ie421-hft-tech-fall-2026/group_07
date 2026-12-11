@@ -43,6 +43,9 @@ class RuntimeTests(unittest.TestCase):
         self.fake_inventory = self.root / "fake-inventory"
         self.fake_inventory.write_text('#!/bin/sh\nprintf "%s\\n" "${TEST_INVENTORY_DATA:-snapshot-one}"\n')
         self.fake_inventory.chmod(0o700)
+        self.fake_edac = self.root / "fake-edac"
+        self.fake_edac.write_text('#!/bin/sh\nprintf "%s\\n" "${TEST_EDAC_DATA:-edac-one}"\n')
+        self.fake_edac.chmod(0o700)
         self.env = os.environ.copy()
         self.env.update({
             "RESCUE_WORK_TEST_MODE": "1",
@@ -51,6 +54,7 @@ class RuntimeTests(unittest.TestCase):
             "RESCUE_WORK_TEST_MOUNT": str(self.fake_mount),
             "RESCUE_WORK_TEST_SYNC": str(self.fake_sync),
             "RESCUE_WORK_TEST_INVENTORY": str(self.fake_inventory),
+            "RESCUE_WORK_TEST_EDAC": str(self.fake_edac),
             "RESCUE_WORK_TEST_WORK_DIR": str(self.work),
             "TEST_MOUNT_CALLS": str(self.calls),
             "TEST_MOUNT_LINE": self.mount_line(),
@@ -88,6 +92,7 @@ class RuntimeTests(unittest.TestCase):
     def test_no_local_fallback_when_unmounted(self):
         self.run_cli("status", ok=False)
         self.run_cli("inventory", ok=False)
+        self.run_cli("edac", ok=False)
         self.run_cli("probe-write", "before-reboot", ok=False)
         self.run_cli("probe-check", "before-reboot", ok=False)
         self.assertEqual(list(self.work.iterdir()), [])
@@ -105,6 +110,22 @@ class RuntimeTests(unittest.TestCase):
         (target / "inventory.json").unlink()
         (target / "inventory.json").symlink_to(self.root / "outside")
         self.run_cli("inventory", ok=False)
+        self.assertFalse((self.root / "outside").exists())
+
+    def test_edac_is_atomically_published_on_verified_work_storage(self):
+        self.mounted()
+        target = self.work / "target-01"
+        self.run_cli("edac")
+        self.assertEqual((target / "edac.json").read_text(), "edac-one\n")
+        self.env["TEST_EDAC_DATA"] = "edac-two"
+        self.run_cli("edac")
+        self.assertEqual((target / "edac.json").read_text(), "edac-two\n")
+        self.env["TEST_EDAC_DATA"] = "x" * 8192
+        self.run_cli("edac", ok=False)
+        self.assertEqual((target / "edac.json").read_text(), "edac-two\n")
+        (target / "edac.json").unlink()
+        (target / "edac.json").symlink_to(self.root / "outside")
+        self.run_cli("edac", ok=False)
         self.assertFalse((self.root / "outside").exists())
 
     def test_mount_uses_required_options_and_verifies_result(self):

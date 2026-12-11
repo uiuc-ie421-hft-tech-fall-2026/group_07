@@ -8,6 +8,12 @@ The default store is `/var/lib/kvm/inventory/snapshots.jsonl`; `KVM_INVENTORY_PA
 
 After mounting verified work storage on the rescue target, run `rescue-work inventory`. It writes `/work/<TARGET_ID>/inventory.json` through a temporary file and publishes the complete snapshot with a rename. The rescue image does not mount NFS at boot.
 
+`rescue-work edac` similarly publishes a bounded, read-only EDAC snapshot to
+`/work/<TARGET_ID>/edac.json`. It requires the same verified NFS mount and
+never falls back to local storage. The hub does not import this file yet; an
+operator can review its counters and draft a memory finding in the Diagnose
+tab. An EDAC counter alone does not identify a failing physical DIMM.
+
 On the hub, mount the matching rescue export at its reviewed server path (normally `/srv/kvm-rescue`). Set `/etc/kvm/rescue-inventory.conf` to `RESCUE_INVENTORY_EXPORT=/srv/kvm-rescue`, then run `sudo systemctl enable --now kvm-rescue-inventory.timer`. The timer checks once a minute. `sudo systemctl start kvm-rescue-inventory.service` runs one import immediately; `journalctl -u kvm-rescue-inventory` shows its result. The timer is opt-in because the export and its permissions must be reviewed on each hub.
 
 The importer reads only regular `inventory.json` files in slug-named target directories, refuses symlinks and oversized files, validates the target ID and bounded DMI fields, and appends only observations newer than the latest stored observation for that machine. Imported records have `recorded_by: rescue_nfs`. Manual imports remain available; a newer manual review is not replaced by an older rescue snapshot. NFS `sec=sys` and the isolated boot network do not independently authenticate a target, so treat the imported fields as observations.
