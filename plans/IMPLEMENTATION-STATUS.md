@@ -36,6 +36,10 @@ targets passed. The live X9 reports system, peripheral, and CPU temperatures
 and a VDIMM voltage, but no per-DIMM temperature sensor; the new panel's
 empty state is the expected result on this target. The Pi's unshimmed
 `test-system` still refuses `/dev/hidg0` as designed.
+The live `/api/video/health` check still returned `ok:false` with no frame
+age. `kvm-bmc-video` remained active and its readiness endpoint returned 200,
+but its journal had no new entry in the preceding 20 minutes; the missing
+capture frame remains a hardware-path acceptance gap.
 
 ## Software preparation at `8432745` (2026-12-10)
 
