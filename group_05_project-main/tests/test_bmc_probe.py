@@ -111,10 +111,14 @@ class BmcProbeTest(unittest.TestCase):
             "/redfish/v1/Chassis/1": {"Sensors": {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}},
             "/redfish/v1/Chassis/1/Sensors": {"Members": [
                 {"@odata.id": "/redfish/v1/Chassis/1/Sensors/inlet"},
-                {"@odata.id": "/redfish/v1/Chassis/1/Sensors/missing"}]},
+                {"@odata.id": "/redfish/v1/Chassis/1/Sensors/missing"},
+                {"@odata.id": "/redfish/v1/Chassis/1/Sensors/dimm"}]},
             "/redfish/v1/Chassis/1/Sensors/inlet": {"Id": "inlet", "Name": "Inlet Temp",
                 "Reading": 24.1, "ReadingUnits": "Cel", "Status": {"Health": "OK"}},
             "/redfish/v1/Chassis/1/Sensors/missing": {"Id": "missing", "Reading": "unavailable"},
+            "/redfish/v1/Chassis/1/Sensors/dimm": {"Id": "dimm", "Name": "Memory Temperature",
+                "Reading": 46, "ReadingUnits": "Cel", "PhysicalContext": "Memory",
+                "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A1"}]},
             "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
             "/redfish/v1/Managers/1": {"FirmwareVersion": "1.2.3",
                 "LogServices": {"@odata.id": "/redfish/v1/Managers/1/LogServices"}},
@@ -136,8 +140,18 @@ class BmcProbeTest(unittest.TestCase):
         self.assertEqual(snapshot["sensors"][0]["value"], 24.1)
         self.assertEqual(snapshot["sensors"][0]["status"], "ok")
         self.assertIsNone(snapshot["sensors"][1]["value"])
+        self.assertEqual(snapshot["sensors"][2]["locator"], "CPU0_DIMM_A1")
+        self.assertEqual(snapshot["sensors"][2]["unit"], "Cel")
         self.assertEqual(snapshot["events"][0]["severity"], "warn")
         self.assertTrue(all(path.startswith("/redfish/v1/") for path in calls))
+
+    def test_sensor_locator_keeps_generic_or_untrusted_context_generic(self):
+        locate = probe.RedfishClient.sensor_locator
+        self.assertEqual(locate({"PhysicalContext": "Memory"}), "Memory")
+        self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": [
+            {"@odata.id": "/redfish/v1/Systems/1/Memory/Slot1"}]}), "Memory")
+        self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": [
+            {"@odata.id": "https://other.example/redfish/v1/Systems/1/Memory/DIMM_A1"}]}), "Memory")
 
     def test_disabled_missing_and_bad_permissions(self):
         missing = Path(self.temp.name) / "missing.conf"

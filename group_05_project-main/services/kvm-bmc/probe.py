@@ -200,6 +200,24 @@ class RedfishClient:
             return None
         return value
 
+    @classmethod
+    def sensor_locator(cls, item):
+        """Use only an explicitly named DIMM resource, never a generic Memory context."""
+        related = item.get("RelatedItem")
+        if isinstance(related, dict):
+            related = [related]
+        if isinstance(related, list):
+            for link in related[:16]:
+                uri = link.get("@odata.id") if isinstance(link, dict) else None
+                if not isinstance(uri, str) or not re.fullmatch(r"/redfish/v1/[A-Za-z0-9_./-]{1,256}", uri):
+                    continue
+                if "/Memory/" not in uri:
+                    continue
+                locator = uri.rsplit("/", 1)[-1]
+                if re.search(r"(?:^|[^A-Za-z0-9])DIMM[_-]?[A-Za-z]+[0-9]+(?:$|[^A-Za-z0-9])", locator, re.I):
+                    return locator[:64]
+        return cls.short_string(item.get("PhysicalContext"), 64)
+
     def thermal_sensors(self, chassis):
         """Older BMCs (Supermicro X10/X11 among them) publish Chassis/Thermal instead of Sensors."""
         link = chassis.get("Thermal") if isinstance(chassis, dict) else None
@@ -216,7 +234,7 @@ class RedfishClient:
                 "value": self.number(item.get("ReadingCelsius")),
                 "unit": "Cel",
                 "status": self.health(item.get("Status")),
-                "locator": self.short_string(item.get("PhysicalContext"), 64),
+                "locator": self.sensor_locator(item),
             }
             critical = self.number(item.get("UpperThresholdCritical"))
             if critical is not None:
@@ -231,7 +249,7 @@ class RedfishClient:
                 "value": self.number(item.get("Reading")),
                 "unit": self.short_string(item.get("ReadingUnits"), 32) or "RPM",
                 "status": self.health(item.get("Status")),
-                "locator": self.short_string(item.get("PhysicalContext"), 64),
+                "locator": self.sensor_locator(item),
             })
         return sensors
 
@@ -248,7 +266,7 @@ class RedfishClient:
                 "value": self.number(item.get("Reading")),
                 "unit": self.short_string(item.get("ReadingUnits"), 32),
                 "status": self.health(item.get("Status")),
-                "locator": self.short_string(item.get("PhysicalContext"), 64),
+                "locator": self.sensor_locator(item),
             }
             limits = item.get("Thresholds")
             critical = limits.get("UpperCritical") if isinstance(limits, dict) else None
