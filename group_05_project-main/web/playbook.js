@@ -3,6 +3,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const start = document.getElementById("playbook-start");
   const followup = document.getElementById("playbook-continue");
   const verify = document.getElementById("playbook-verify");
+  const inspectImage = document.getElementById("playbook-inspect-image");
   const takeover = document.getElementById("playbook-takeover");
   const status = document.getElementById("playbook-status");
   let current = null;
@@ -31,6 +32,8 @@ document.addEventListener("DOMContentLoaded", () => {
     verify.hidden = !["observed", "taken_over", "needs_operator"].includes(session?.state) ||
       firstResult?.status !== "observed";
     verify.disabled = false;
+    inspectImage.hidden = !session?.id || ["running", "verifying", "inspecting_image"].includes(session.state);
+    inspectImage.disabled = false;
     takeover.hidden = !session || session.state === "taken_over";
     if (!session) { status.textContent = "No diagnostic session yet."; return; }
     const data = session.result?.data;
@@ -43,7 +46,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const followupText = verification && verification.status !== "not_run"
       ? ` Follow-up: ${verification.status}. ${verification.detail || ""}` : "";
     const outcome = session.outcome ? ` Outcome check: ${session.outcome.status}. ${session.outcome.detail}` : "";
-    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}${outcome}`;
+    const image = session.image_inspection ? ` Image inspection: ${session.image_inspection.status}. ` +
+      (session.image_inspection.text || session.image_inspection.detail || "") : "";
+    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}${outcome}${image}`;
   }
   start.addEventListener("click", async () => {
     start.disabled = true;
@@ -70,6 +75,13 @@ document.addEventListener("DOMContentLoaded", () => {
     status.textContent = "Rechecking the first observation…";
     try { render(await request("/verify", "POST", { id: current.id })); }
     catch (error) { status.textContent = error.message; verify.disabled = false; }
+  });
+  inspectImage.addEventListener("click", async () => {
+    if (!current?.id) return;
+    inspectImage.disabled = true;
+    status.textContent = "Checking for a fresh frame…";
+    try { render(await request("/inspect-image", "POST", { id: current.id })); }
+    catch (error) { status.textContent = error.message; inspectImage.disabled = false; }
   });
   takeover.addEventListener("click", async () => {
     try { render(await request("/takeover", "POST", { id: current.id })); }

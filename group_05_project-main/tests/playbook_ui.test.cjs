@@ -9,7 +9,7 @@ const script = fs.readFileSync(path.join(__dirname, "../web/playbook.js"), "utf8
 
 test("first test runs only the hub preview the operator saw", async () => {
   const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
-                  "playbook-verify": element("button"),
+                  "playbook-verify": element("button"), "playbook-inspect-image": element("button"),
                   "playbook-takeover": element("button"),
                   "playbook-status": element() };
   const calls = [];
@@ -36,7 +36,7 @@ test("first test runs only the hub preview the operator saw", async () => {
 
 test("operator can run one offered follow-up and sees both steps complete", async () => {
   const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
-                  "playbook-verify": element("button"),
+                  "playbook-verify": element("button"), "playbook-inspect-image": element("button"),
                   "playbook-takeover": element("button"), "playbook-status": element() };
   const calls = [];
   const document = documentDouble(nodes);
@@ -63,7 +63,7 @@ test("operator can run one offered follow-up and sees both steps complete", asyn
 
 test("operator can recheck the first observation without claiming repair", async () => {
   const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
-                  "playbook-verify": element("button"), "playbook-takeover": element("button"),
+                  "playbook-verify": element("button"), "playbook-inspect-image": element("button"), "playbook-takeover": element("button"),
                   "playbook-status": element() };
   const calls = [];
   const document = documentDouble(nodes);
@@ -85,4 +85,29 @@ test("operator can recheck the first observation without claiming repair", async
   assert.equal(calls[1][0], "/hub/api/agent/playbook/verify");
   assert.equal(JSON.parse(calls[1][1].body).id, "p3");
   assert.match(nodes["playbook-status"].textContent, /Outcome check: unchanged/);
+});
+
+test("operator can request image inspection and see missing-frame result", async () => {
+  const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-verify": element("button"), "playbook-inspect-image": element("button"),
+                  "playbook-takeover": element("button"), "playbook-status": element() };
+  const calls = [];
+  const document = documentDouble(nodes);
+  const first = { id: "p4", state: "observed", test: { id: "read_bmc_sensors" },
+                  result: { status: "observed" } };
+  vm.runInNewContext(script, { document, CustomEvent: CustomEventDouble,
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      return { ok: true, json: async () => ({ session: url.endsWith("/inspect-image")
+        ? { ...first, image_inspection: { status: "unavailable", detail: "No fresh capture frame is available." } }
+        : first }) };
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.equal(nodes["playbook-inspect-image"].hidden, false);
+  await nodes["playbook-inspect-image"].listeners.click();
+  assert.equal(calls[1][0], "/hub/api/agent/playbook/inspect-image");
+  assert.equal(JSON.parse(calls[1][1].body).id, "p4");
+  assert.match(nodes["playbook-status"].textContent, /Image inspection: unavailable.*No fresh capture frame/);
 });
