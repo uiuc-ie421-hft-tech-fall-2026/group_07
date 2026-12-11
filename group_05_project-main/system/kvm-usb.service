@@ -8,6 +8,7 @@ ConditionPathExistsGlob=/sys/class/udc/*
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/opt/pikvm/scripts/usb_gadget.sh
+ExecStartPost=/usr/bin/python3 /opt/pikvm/scripts/usb_gadget_boot_profile.py
 
 [Install]
 WantedBy=multi-user.target

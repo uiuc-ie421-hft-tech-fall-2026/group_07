@@ -18,11 +18,13 @@ if [ -d /sys/kernel/config/usb_gadget/pikvm ]; then
     rm -f configs/c.1/hid.usb0 2>/dev/null
     rm -f configs/c.1/hid.usb1 2>/dev/null
     rm -f configs/c.1/mass_storage.usb0 2>/dev/null
+    rm -f configs/c.1/ncm.usb0 2>/dev/null
     
     # Remove functions
     rmdir functions/hid.usb0 2>/dev/null
     rmdir functions/hid.usb1 2>/dev/null
     rmdir functions/mass_storage.usb0 2>/dev/null
+    rmdir functions/ncm.usb0 2>/dev/null
     
     # Remove configuration
     rmdir configs/c.1/strings/0x409 2>/dev/null

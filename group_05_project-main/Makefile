@@ -203,7 +203,7 @@ test-repo:
 
 .PHONY: test-usb-ncm
 test-usb-ncm:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_ncm_probe test_usb_gadget_apply
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_ncm_probe test_usb_gadget_apply test_usb_gadget_boot_profile
 
 NODE ?= node
 test-frontend:
