@@ -1,19 +1,29 @@
 # Implementation status and integration order
 
-## Feature 8 software progress (2026-12-11)
+## Feature 8 software progress and Pi verification (2026-12-11)
 
 `bf32621` lets an operator publish a bounded `rescue-edac` observation to
 verified NFS work storage with `rescue-work edac`. `fed168c` adds an opt-in
 hub timer that validates and imports newer observations to a private EDAC
 JSONL store. Both changes passed the full test suite. An authenticated read
-API now serves the latest raw EDAC observation and bounded history. Neither
-timer nor NFS was enabled or deployed on the Pi. The Diagnose tab can load
-the latest imported observation, then requires an operator to review the JSON
+API now serves the latest raw EDAC observation and bounded history. Release
+`1b47715` was deployed to the Pi. The new EDAC timer stayed disabled, and no
+rescue NFS or boot network was enabled. Live authenticated API checks returned
+`null` and an empty history because no EDAC snapshot exists. An isolated
+temporary export on the Pi passed import, deduplication, and symlink rejection.
+The Diagnose tab can load the latest imported observation, then requires an
+operator to review the JSON
 and submit a memory finding; there is no automatic finding or
 slot-to-physical-DIMM proof. Diagnose now has a labeled fallback view of
 recorded slots, grouped by target and showing the newest finding state. A
 board-specific CAD asset, memtest collection, and hardware acceptance remain
 open.
+
+The full host suite passed. On the Pi, `make -k test` passed every safe target
+after the test binary's NBD shim was made independent of the Pi's real
+`/dev/nbd0` (`3dba34e`). The unshimmed `test-system` target intentionally
+refused to run because `/dev/hidg0` is present on the live hub. The live BMC
+video readiness endpoint returned 200; that is not proof of a complete frame.
 
 ## Software preparation at `8432745` (2026-12-10)
 
