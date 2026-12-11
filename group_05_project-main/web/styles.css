@@ -965,6 +965,30 @@ textarea.text-input {
   display: none;
 }
 
+.memory-slot-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+
+.memory-slot-list:empty { display: none; }
+.memory-slot-list > li {
+  display: grid;
+  gap: 2px;
+  min-width: 120px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--fault);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  font-size: 12px;
+}
+.memory-slot-list > li[data-tone="ok"] { border-left-color: var(--ok); }
+.memory-slot-list > li span { color: var(--text-dim); }
+
 .media-list {
   max-height: 320px;
   overflow-y: auto;

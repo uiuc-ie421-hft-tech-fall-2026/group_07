@@ -17,7 +17,8 @@ function harness(values, findings) {
     reset() { this.resetCalled = true; },
   });
   const nodes = { "memory-finding-form": form, "memory-finding-status": element(),
-                  "memory-finding-latest": element(), "memory-finding-history": element("ul") };
+                  "memory-finding-latest": element(), "memory-finding-history": element("ul"),
+                  "memory-slot-list": element("ul") };
   const calls = [];
   const document = documentDouble(nodes);
   vm.runInNewContext(script, {
@@ -53,6 +54,11 @@ test("memory form submits attributed evidence and renders history as text", asyn
   assert.match(text(history.children[1]), /Resolved 2026-11-15T11:00:00Z by admin: Reseated <b>/);
   assert.equal(history.children[1].children.some((child) => child.tag === "form"), false);
   assert.match(h.nodes["memory-finding-latest"].textContent, /1 open of 2 recorded/);
+  const slots = h.nodes["memory-slot-list"];
+  assert.equal(slots.children.length, 2);
+  assert.equal(slots.children[0].dataset.tone, "ok");
+  assert.equal(slots.children[1].dataset.tone, "fault");
+  assert.match(text(slots.children[1]), /target-01 · A2.*Open finding/);
 
   // The open one can be closed with a note.
   const resolve = history.children[0].children.find((child) => child.tag === "form");
@@ -82,6 +88,22 @@ test("memory form submits attributed evidence and renders history as text", asyn
   assert.equal(h.button.disabled, false);
   assert.equal(h.nodes["memory-finding-status"].dataset.tone, "ok");
   assert.deepEqual(h.document.events.map((event) => event.type), ["console:refresh"]);
+});
+
+test("slot view uses the newest state for each machine and label", async () => {
+  const findings = [
+    { machine_id: "target-01", slot_label: "A2", resolved: { note: "old" } },
+    { machine_id: "target-02", slot_label: "A2" },
+    { machine_id: "target-01", slot_label: "A2" },
+  ];
+  const h = harness({ machine_id: "", slot_label: "", evidence: "", confidence: "" }, findings);
+  await h.document.ready();
+  await settle();
+  const slots = h.nodes["memory-slot-list"];
+  assert.equal(slots.children.length, 2);
+  assert.equal(slots.children[0].dataset.tone, "fault");
+  assert.match(text(slots.children[0]), /target-01 · A2/);
+  assert.match(text(slots.children[1]), /target-02 · A2/);
 });
 
 test("memory form refuses an out-of-range confidence without calling the API", async () => {

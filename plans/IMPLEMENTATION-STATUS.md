@@ -10,8 +10,10 @@ API now serves the latest raw EDAC observation and bounded history. Neither
 timer nor NFS was enabled or deployed on the Pi. The Diagnose tab can load
 the latest imported observation, then requires an operator to review the JSON
 and submit a memory finding; there is no automatic finding or
-slot-to-physical-DIMM proof. Feature 8's CAD
-highlight, memtest collection, and hardware acceptance remain open.
+slot-to-physical-DIMM proof. Diagnose now has a labeled fallback view of
+recorded slots, grouped by target and showing the newest finding state. A
+board-specific CAD asset, memtest collection, and hardware acceptance remain
+open.
 
 ## Software preparation at `8432745` (2026-12-10)
 

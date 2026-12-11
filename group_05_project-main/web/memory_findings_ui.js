@@ -3,10 +3,31 @@ document.addEventListener("DOMContentLoaded", () => {
   const status = document.getElementById("memory-finding-status");
   const latest = document.getElementById("memory-finding-latest");
   const history = document.getElementById("memory-finding-history");
+  const slots = document.getElementById("memory-slot-list");
   if (!form || !status || !latest) return;
 
   function firstEvidence(finding) {
     return Array.isArray(finding.evidence) && finding.evidence.length ? finding.evidence[0] : "source unavailable";
+  }
+
+  function renderSlots(findings) {
+    if (!slots) return;
+    slots.replaceChildren();
+    const bySlot = new Map();
+    for (const finding of findings) {
+      if (typeof finding.machine_id !== "string" || typeof finding.slot_label !== "string") continue;
+      bySlot.set(JSON.stringify([finding.machine_id, finding.slot_label]), finding);
+    }
+    for (const finding of bySlot.values()) {
+      const item = document.createElement("li");
+      item.dataset.tone = finding.resolved ? "ok" : "fault";
+      const label = document.createElement("strong");
+      label.textContent = `${finding.machine_id} · ${finding.slot_label}`;
+      const state = document.createElement("span");
+      state.textContent = finding.resolved ? "Resolved finding" : "Open finding";
+      item.append(label, state);
+      slots.appendChild(item);
+    }
   }
 
   function renderHistory(findings) {
@@ -89,6 +110,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const findings = Array.isArray(data?.findings)
         ? data.findings.filter((item) => item && typeof item === "object") : [];
       renderHistory(findings);
+      renderSlots(findings);
       const finding = findings[findings.length - 1];
       const open = findings.filter((item) => !item.resolved).length;
       latest.textContent = finding
@@ -97,6 +119,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (error) {
       latest.textContent = `Latest finding unavailable: ${error.message}`;
       if (history) history.replaceChildren();
+      if (slots) slots.replaceChildren();
     }
   }
 
