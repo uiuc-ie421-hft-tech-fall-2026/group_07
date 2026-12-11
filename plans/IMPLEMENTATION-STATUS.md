@@ -7,10 +7,11 @@ verified NFS work storage with `rescue-work edac`. `fed168c` adds an opt-in
 hub timer that validates and imports newer observations to a private EDAC
 JSONL store. Both changes passed the full test suite. An authenticated read
 API now serves the latest raw EDAC observation and bounded history. Release
-`1b47715` was deployed to the Pi. The new EDAC timer stayed disabled, and no
+`b282d0c` was deployed to the Pi. The new EDAC timer stayed disabled, and no
 rescue NFS or boot network was enabled. Live authenticated API checks returned
 `null` and an empty history because no EDAC snapshot exists. An isolated
 temporary export on the Pi passed import, deduplication, and symlink rejection.
+The signed-in live page served the new browse control and history script.
 The Diagnose tab can load the latest imported observation or choose one of 20
 recent target/time entries, then requires an operator to review the JSON
 and submit a memory finding; there is no automatic finding or
@@ -19,7 +20,7 @@ recorded slots, grouped by target and showing the newest finding state. A
 board-specific CAD asset, memtest collection, and hardware acceptance remain
 open.
 
-The full host suite passed. On the Pi, `make -k test` passed every safe target
+The full host suite passed at `b282d0c`. On the Pi, `make -k test` passed every safe target
 after the test binary's NBD shim was made independent of the Pi's real
 `/dev/nbd0` (`3dba34e`). The unshimmed `test-system` target intentionally
 refused to run because `/dev/hidg0` is present on the live hub. The live BMC
