@@ -1,5 +1,17 @@
 # Implementation status and integration order
 
+## Software preparation at `8432745` (2026-12-10)
+
+Four focused commits added a bounded, read-only model interpretation of one
+fresh capture image, a supervised playbook step that refuses stale or absent
+frames, an authenticated operator route, and an explicit console button.
+On the Pi there is still no capture frame, dedicated rescue boot interface,
+NFS server, or reviewed rescue inventory snapshot. The operator requested
+software preparation only for the rescue workflow, so the boot network and
+NFS service remain disabled. Live image interpretation and target recovery
+testing therefore remain open. The older status sections below are dated
+snapshots.
+
 ## Recheck at `733065b` (2026-12-10)
 
 Five focused commits through `733065b` added read-only BMC/rescue identity

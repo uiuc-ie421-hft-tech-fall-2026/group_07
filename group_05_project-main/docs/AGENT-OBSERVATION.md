@@ -13,3 +13,11 @@ can recheck the first observation; unchanged, changed, and inconclusive
 describe observations, not whether a repair occurred. Session steps and the
 latest outcome persist across hub restarts. A manual rescue EDAC test remains
 an operator task and is never run by the hub agent.
+
+The supervised session also offers **Inspect fresh frame with agent**. An
+operator click sends one recent capture JPEG or PNG (at most 2 MiB) to the
+configured model for a read-only interpretation. The snapshot endpoint rejects
+stale or absent frames. The session stores only the model's text or an
+unavailable/inconclusive status, never the image bytes. This does not diagnose
+or repair the BMC viewer; when capture hardware has no frame, the result is
+unavailable and no model request is made.
