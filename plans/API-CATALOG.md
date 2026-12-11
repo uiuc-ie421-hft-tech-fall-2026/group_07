@@ -178,6 +178,8 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/api/diagnostics/memory` | MemoryFinding |
+| GET | `/api/diagnostics/edac/latest` | Latest imported raw rescue EDAC observation or `null`; read only. |
+| GET | `/api/diagnostics/edac/history` | Up to 20 imported raw observations in `observations`; read only. |
 | GET | `/api/diagnostics/memory/latest` | |
 | GET | `/api/diagnostics/memory/history` | Findings carry `resolved:{note,resolved_at,resolved_by}` once closed. |
 | POST | `/api/diagnostics/memory/resolve` | `{machine_id,slot_label,note}` closes the open finding for that slot; 404 if none. (**exists**) |

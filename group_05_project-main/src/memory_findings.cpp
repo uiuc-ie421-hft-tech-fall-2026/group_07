@@ -21,6 +21,11 @@ std::string store_path() {
     return value && *value ? value : "/var/lib/kvm/diagnostics/memory.jsonl";
 }
 
+std::string edac_store_path() {
+    const char *value = std::getenv("KVM_EDAC_PATH");
+    return value && *value ? value : "/var/lib/kvm/diagnostics/edac.jsonl";
+}
+
 void error(struct mg_connection *c, int status, const char *code) {
     mg_http_reply(c, status, "Content-Type: application/json\r\n", "{\"error\":\"%s\"}\n", code);
 }
@@ -63,33 +68,43 @@ bool append_record(const std::string &data) {
 }
 
 // Every stored line: findings and the resolutions recorded against them.
-std::vector<std::string> read_raw_records() {
+std::vector<std::string> read_jsonl_records(const std::string &path, size_t max_line,
+                                             size_t max_records, bool edac_only) {
     std::vector<std::string> result;
-    std::string path = store_path();
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return result;
     struct stat st{};
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return result; }
     std::string line;
+    bool overlong = false;
     char buffer[4096];
     ssize_t count;
     while ((count = read(fd, buffer, sizeof(buffer))) > 0) {
         for (ssize_t i = 0; i < count; ++i) {
             if (buffer[i] == '\n') {
-                if (!line.empty()) {
+                if (!line.empty() && !overlong) {
                     cJSON *parsed = cJSON_ParseWithLength(line.data(), line.size());
-                    if (cJSON_IsObject(parsed)) {
+                    const cJSON *source = edac_only ? cJSON_GetObjectItemCaseSensitive(parsed, "source") : nullptr;
+                    if (cJSON_IsObject(parsed) && (!edac_only ||
+                        (cJSON_IsString(source) && source->valuestring &&
+                         std::strcmp(source->valuestring, "linux_edac") == 0))) {
                         result.push_back(line);
-                        if (result.size() > 400) result.erase(result.begin());
+                        if (result.size() > max_records) result.erase(result.begin());
                     }
                     cJSON_Delete(parsed);
                 }
                 line.clear();
-            } else if (line.size() < 65536) line += buffer[i];
+                overlong = false;
+            } else if (line.size() < max_line) line += buffer[i];
+            else overlong = true;
         }
     }
     close(fd);
     return result;
+}
+
+std::vector<std::string> read_raw_records() {
+    return read_jsonl_records(store_path(), 65536, 400, false);
 }
 
 std::string text_field(const cJSON *object, const char *key) {
@@ -170,9 +185,27 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
     std::string uri(hm->uri.buf, hm->uri.len);
     if (uri != "/api/diagnostics/memory" && uri != "/api/diagnostics/memory/latest" &&
         uri != "/api/diagnostics/memory/resolve" &&
-        uri != "/api/diagnostics/memory/history" && uri != "/api/diagnostics/report") return false;
+        uri != "/api/diagnostics/memory/history" && uri != "/api/diagnostics/report" &&
+        uri != "/api/diagnostics/edac/latest" && uri != "/api/diagnostics/edac/history") return false;
     bool post = mg_strcmp(hm->method, mg_str("POST")) == 0;
     bool get = mg_strcmp(hm->method, mg_str("GET")) == 0;
+    if (uri == "/api/diagnostics/edac/latest" || uri == "/api/diagnostics/edac/history") {
+        if (!get) { error(c, 405, "method_not_allowed"); return true; }
+        const auto observations = read_jsonl_records(edac_store_path(), 16384, 20, true);
+        if (uri == "/api/diagnostics/edac/latest") {
+            mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s\n",
+                          observations.empty() ? "null" : observations.back().c_str());
+        } else {
+            std::string body = "{\"observations\":[";
+            for (size_t i = 0; i < observations.size(); ++i) {
+                if (i) body += ',';
+                body += observations[i];
+            }
+            body += "]}";
+            mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s\n", body.c_str());
+        }
+        return true;
+    }
     if (uri == "/api/diagnostics/memory") {
         if (!post) { error(c, 405, "method_not_allowed"); return true; }
         if (hm->body.len == 0 || hm->body.len > 8192) { error(c, 413, "invalid_finding_size"); return true; }

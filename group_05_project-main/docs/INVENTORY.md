@@ -20,6 +20,11 @@ It records raw observations only. An operator must still review the counters
 and draft a memory finding in the Diagnose tab. An EDAC counter alone does not
 identify a failing physical DIMM.
 
+Authenticated `GET /api/diagnostics/edac/latest` returns the newest imported
+observation or `null`; `GET /api/diagnostics/edac/history` returns up to 20
+recent observations under `observations`. Both endpoints are read only and
+return no stored result when the opt-in importer has not run.
+
 On the hub, mount the matching rescue export at its reviewed server path (normally `/srv/kvm-rescue`). Set `/etc/kvm/rescue-inventory.conf` to `RESCUE_INVENTORY_EXPORT=/srv/kvm-rescue`, then run `sudo systemctl enable --now kvm-rescue-inventory.timer`. The timer checks once a minute. `sudo systemctl start kvm-rescue-inventory.service` runs one import immediately; `journalctl -u kvm-rescue-inventory` shows its result. The timer is opt-in because the export and its permissions must be reviewed on each hub.
 
 The importer reads only regular `inventory.json` files in slug-named target directories, refuses symlinks and oversized files, validates the target ID and bounded DMI fields, and appends only observations newer than the latest stored observation for that machine. Imported records have `recorded_by: rescue_nfs`. Manual imports remain available; a newer manual review is not replaced by an older rescue snapshot. NFS `sec=sys` and the isolated boot network do not independently authenticate a target, so treat the imported fields as observations.
