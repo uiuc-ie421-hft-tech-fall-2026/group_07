@@ -75,7 +75,32 @@ if (typeof document !== "undefined") {
     const form = document.getElementById("edac-draft-form");
     const status = document.getElementById("edac-draft-status");
     const target = document.getElementById("memory-finding-form");
+    const loadLatest = document.getElementById("edac-load-latest");
     if (!form || !status || !target) return;
+
+    if (loadLatest) loadLatest.addEventListener("click", async () => {
+      loadLatest.disabled = true;
+      try {
+        const response = await fetch("/api/diagnostics/edac/latest", { credentials: "same-origin" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const observation = await response.json();
+        if (observation === null) {
+          form.elements.snapshot.value = "";
+          status.dataset.tone = "warn";
+          status.textContent = "No imported EDAC observation is available. The rescue export and opt-in importer must be set up first.";
+          return;
+        }
+        draftFindingsFromEdac(observation);
+        form.elements.snapshot.value = JSON.stringify(observation);
+        status.dataset.tone = "warn";
+        status.textContent = `Loaded ${observation.machine_id} observed ${observation.observed_at || "at an unknown time"}. Review the JSON, then draft a finding.`;
+      } catch (error) {
+        status.dataset.tone = "fault";
+        status.textContent = `Could not load EDAC observation: ${error.message}`;
+      } finally {
+        loadLatest.disabled = false;
+      }
+    });
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();

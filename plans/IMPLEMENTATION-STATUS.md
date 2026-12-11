@@ -7,9 +7,10 @@ verified NFS work storage with `rescue-work edac`. `fed168c` adds an opt-in
 hub timer that validates and imports newer observations to a private EDAC
 JSONL store. Both changes passed the full test suite. An authenticated read
 API now serves the latest raw EDAC observation and bounded history. Neither
-timer nor NFS was enabled or deployed on the Pi. The Diagnose tab still
-requires an operator to review EDAC JSON and submit a memory finding; there
-is no automatic finding or slot-to-physical-DIMM proof. Feature 8's CAD
+timer nor NFS was enabled or deployed on the Pi. The Diagnose tab can load
+the latest imported observation, then requires an operator to review the JSON
+and submit a memory finding; there is no automatic finding or
+slot-to-physical-DIMM proof. Feature 8's CAD
 highlight, memtest collection, and hardware acceptance remain open.
 
 ## Software preparation at `8432745` (2026-12-10)

@@ -24,6 +24,9 @@ Authenticated `GET /api/diagnostics/edac/latest` returns the newest imported
 observation or `null`; `GET /api/diagnostics/edac/history` returns up to 20
 recent observations under `observations`. Both endpoints are read only and
 return no stored result when the opt-in importer has not run.
+In the Diagnose tab, **Load latest imported EDAC** copies that observation
+into the review form. The operator still chooses **Draft finding**, checks
+the suggested slot and evidence, then explicitly records a finding.
 
 On the hub, mount the matching rescue export at its reviewed server path (normally `/srv/kvm-rescue`). Set `/etc/kvm/rescue-inventory.conf` to `RESCUE_INVENTORY_EXPORT=/srv/kvm-rescue`, then run `sudo systemctl enable --now kvm-rescue-inventory.timer`. The timer checks once a minute. `sudo systemctl start kvm-rescue-inventory.service` runs one import immediately; `journalctl -u kvm-rescue-inventory` shows its result. The timer is opt-in because the export and its permissions must be reviewed on each hub.
 

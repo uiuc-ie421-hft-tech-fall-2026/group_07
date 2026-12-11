@@ -94,6 +94,36 @@ test("EDAC draft form fills the finding form but records nothing itself", async 
   assert.equal(fetched, 0);
 });
 
+test("latest imported EDAC loads for review without recording a finding", async () => {
+  const form = Object.assign(element("form"), { elements: { snapshot: { value: "" } } });
+  const load = element("button");
+  const target = element("form");
+  const nodes = { "edac-draft-form": form, "edac-draft-status": element(),
+                  "memory-finding-form": target, "edac-load-latest": load };
+  const document = documentDouble(nodes);
+  let observation = { machine_id: "target-01", source: "linux_edac",
+    observed_at: "2026-12-11T12:00:00Z", status: "observed", controllers: [] };
+  const calls = [];
+  const fetch = async (url, options) => {
+    calls.push([url, options]);
+    return { ok: true, json: async () => observation };
+  };
+  vm.runInNewContext(web("edac_finding.js"), { document, JSON, Number, Array, Math, fetch });
+  await document.ready();
+  await load.listeners.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "/api/diagnostics/edac/latest");
+  assert.equal(calls[0][1].credentials, "same-origin");
+  assert.equal(JSON.parse(form.elements.snapshot.value).machine_id, "target-01");
+  assert.match(nodes["edac-draft-status"].textContent, /Review the JSON/);
+  assert.equal(load.disabled, false);
+
+  observation = null;
+  await load.listeners.click();
+  assert.match(nodes["edac-draft-status"].textContent, /No imported EDAC/);
+  assert.equal(form.elements.snapshot.value, "");
+});
+
 const healthy = {
   observation: { power: { state: "on", source: "gpio_led" }, video_health: { ok: true, last_frame_age_s: 0.2 },
                  input: { transport: "uart", ready: true }, memory_finding: null },
