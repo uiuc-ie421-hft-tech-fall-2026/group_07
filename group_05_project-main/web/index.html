@@ -15,6 +15,7 @@
     <script src="video_health.js" defer></script>
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js" defer></script>
+    <script src="memory_sel_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
     <script src="fan_control.js" defer></script>
     <script src="inventory_ui.js" defer></script>
@@ -631,6 +632,12 @@
               </form>
               <p id="memory-finding-status" class="status-message" role="status" aria-live="polite"></p>
               <p class="note">Recorded findings are supplied evidence. EDAC counters alone do not prove a DIMM is faulty.</p>
+
+              <div class="section-header-row"><span class="section-subtitle">BMC memory events</span></div>
+              <p class="note">Read-only event candidates. A BMC event alone does not identify a physical DIMM or create a finding.</p>
+              <button id="memory-sel-refresh" class="btn" type="button">Review BMC memory events</button>
+              <p id="memory-sel-status" class="status-message" role="status" aria-live="polite"></p>
+              <ul id="memory-sel-events" class="record-list" aria-label="BMC memory event candidates"></ul>
 
               <div class="section-header-row">
                 <span class="section-subtitle">Reported memory slots</span>
