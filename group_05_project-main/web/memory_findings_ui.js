@@ -50,6 +50,12 @@ document.addEventListener("DOMContentLoaded", () => {
       evidence.textContent = Array.isArray(finding.evidence) && finding.evidence.length
         ? finding.evidence.join("; ") : "No evidence text recorded";
       item.append(heading, meta, evidence);
+      if (typeof finding.locator === "string" && finding.locator) {
+        const locator = document.createElement("span");
+        locator.className = "record-meta";
+        locator.textContent = `Source locator: ${finding.locator}`;
+        item.appendChild(locator);
+      }
       if (resolved) {
         const closed = document.createElement("span");
         closed.className = "record-meta";
@@ -127,6 +133,7 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     const machine = form.elements.machine_id.value.trim();
     const slot = form.elements.slot_label.value.trim();
+    const locator = form.elements.locator?.value.trim() || "";
     const evidence = form.elements.evidence.value.trim();
     const confidenceText = form.elements.confidence.value.trim();
     const confidence = Number(confidenceText);
@@ -143,7 +150,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const response = await fetch("/api/diagnostics/memory", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ machine_id: machine, slot_label: slot,
+        body: JSON.stringify({ machine_id: machine, slot_label: slot, ...(locator ? { locator } : {}),
                                evidence: [evidence], actionable: [], confidence }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);

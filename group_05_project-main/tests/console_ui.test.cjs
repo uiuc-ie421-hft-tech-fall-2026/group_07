@@ -69,7 +69,7 @@ test("EDAC snapshot drafts the worst DIMM and never overstates confidence", () =
 test("EDAC draft form fills the finding form but records nothing itself", async () => {
   const form = Object.assign(element("form"), { elements: { snapshot: { value: "" } } });
   const target = Object.assign(element("form"), { elements: {
-    machine_id: element("input"), slot_label: element("input"),
+    machine_id: element("input"), slot_label: element("input"), locator: element("input"),
     evidence: element("textarea"), confidence: element("input") } });
   const nodes = { "edac-draft-form": form, "edac-draft-status": element(), "memory-finding-form": target };
   const document = documentDouble(nodes);
@@ -89,6 +89,7 @@ test("EDAC draft form fills the finding form but records nothing itself", async 
   form.listeners.submit({ preventDefault() {} });
   assert.equal(target.elements.machine_id.value, "target-01");
   assert.equal(target.elements.slot_label.value, "A2");
+  assert.equal(target.elements.locator.value, "mc0/dimm2");
   assert.equal(target.elements.confidence.value, "0.5");
   assert.match(target.elements.evidence.value, /mc0\/dimm2 corrected=3/);
   assert.equal(fetched, 0);

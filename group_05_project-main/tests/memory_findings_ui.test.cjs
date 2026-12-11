@@ -11,6 +11,7 @@ function harness(values, findings) {
   const button = { disabled: false };
   const form = Object.assign(element("form"), {
     elements: { machine_id: { value: values.machine_id }, slot_label: { value: values.slot_label },
+                locator: { value: values.locator || "" },
                 evidence: { value: values.evidence }, confidence: { value: values.confidence } },
     resetCalled: false,
     querySelector() { return button; },
@@ -36,10 +37,10 @@ test("memory form submits attributed evidence and renders history as text", asyn
     { machine_id: "target-01", slot_label: "A1", evidence: ["older"], confidence: 0.4,
       recorded_at: "2026-11-15T10:00:00Z", recorded_by: "admin",
       resolved: { note: "Reseated <b>", resolved_at: "2026-11-15T11:00:00Z", resolved_by: "admin" } },
-    { machine_id: "target-01", slot_label: "A2", evidence: ["<img src=x onerror=alert(1)>"], confidence: 0.8,
+    { machine_id: "target-01", slot_label: "A2", locator: "mc0/dimm2", evidence: ["<img src=x onerror=alert(1)>"], confidence: 0.8,
       recorded_at: "2026-11-15T12:00:00Z", recorded_by: "admin" },
   ];
-  const h = harness({ machine_id: "target-01", slot_label: "A2",
+  const h = harness({ machine_id: "target-01", slot_label: "A2", locator: "mc0/dimm2",
                       evidence: "rescue-edac: mc0/dimm0 corrected=7", confidence: "0.7" }, findings);
   await h.document.ready();
   await settle();
@@ -48,6 +49,7 @@ test("memory form submits attributed evidence and renders history as text", asyn
   const history = h.nodes["memory-finding-history"];
   assert.equal(history.children.length, 2);
   assert.match(text(history.children[0]), /A2.*confidence 0\.80.*2026-11-15T12:00:00Z.*<img src=x/);
+  assert.match(text(history.children[0]), /Source locator: mc0\/dimm2/);
   assert.equal(history.children[0].dataset.tone, "fault");
   // The resolved finding shows who closed it and why, and offers nothing to do.
   assert.equal(history.children[1].dataset.tone, "ok");
@@ -82,6 +84,7 @@ test("memory form submits attributed evidence and renders history as text", asyn
   assert.equal(h.calls[1][1].credentials, "same-origin");
   const payload = JSON.parse(h.calls[1][1].body);
   assert.equal(payload.machine_id, "target-01");
+  assert.equal(payload.locator, "mc0/dimm2");
   assert.deepEqual(payload.actionable, []);
   assert.equal(payload.confidence, 0.7);
   assert.equal(h.form.resetCalled, true);

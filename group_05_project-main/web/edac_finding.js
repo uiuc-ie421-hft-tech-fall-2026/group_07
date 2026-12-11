@@ -155,6 +155,7 @@ if (typeof document !== "undefined") {
       if (!draft) return;
       target.elements.machine_id.value = draft.machine_id;
       target.elements.slot_label.value = draft.slot_label;
+      if (target.elements.locator) target.elements.locator.value = draft.locator;
       target.elements.evidence.value = draft.evidence;
       target.elements.confidence.value = String(draft.confidence);
       if (typeof target.elements.evidence.focus === "function") target.elements.evidence.focus();
