@@ -1,5 +1,20 @@
 # Implementation status and integration order
 
+## BMC memory event and Redfish locator review (2026-12-11)
+
+The Diagnose tab now offers an operator-triggered, read-only review of up to
+50 BMC memory-related SEL candidates for the console's single named target.
+It does not record a finding or infer a physical DIMM. On the live X9, the
+button reported no memory event candidates and explicitly did not claim
+memory health. Redfish sensor normalization now uses a DIMM identifier from
+an explicit `RelatedItem` Memory resource when present; a generic `Memory`
+context remains generic. The X9 does not expose that Redfish path, so this
+normalization was verified with fixtures and on the Pi's focused tests.
+Commits `a0f3299` and `f866137` passed the full host suite. Release
+`f866137d00d6` is active on the Pi; the seven Redfish probe tests and three
+memory-event UI tests passed there, and `kvm-web`, `kvm-hub`, and
+`kvm-bmc-video` remain active.
+
 ## Live console and memory telemetry (2026-12-11)
 
 The signed-in Pi console showed a complete Debian login frame with the BMC
