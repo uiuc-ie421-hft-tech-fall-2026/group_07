@@ -27,6 +27,13 @@ with `profile=kvm`, `actions_enabled=false`, and target enumeration unverified.
 No live profile switch was attempted. Its temporary test and staging copies
 were removed.
 
+Commit `12baaaa` adds read-only USB profile status to the Boot panel. The full
+host suite passed, including 104 frontend tests. Release `12baaaaf6c3d` is
+active on the Pi; the authenticated profile API and new Boot panel assets
+returned HTTP 200, all four services above remain active, and all 104
+frontend tests passed on the Pi. The profile remains `kvm` with switching
+disabled. The temporary staging copy was removed.
+
 ## BMC memory event and Redfish locator review (2026-12-11)
 
 The Diagnose tab now offers an operator-triggered, read-only review of up to
