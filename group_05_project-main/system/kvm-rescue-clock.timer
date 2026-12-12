@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for rescue PTP clock observations
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Persistent=true
+Unit=kvm-rescue-clock.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,64 @@
+"""Rescue PTP discovery imports remain bounded and do not claim timing health."""
+
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/import_rescue_clock.py"
+spec = importlib.util.spec_from_file_location("rescue_clock_import", SCRIPT)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class RescueClockImportTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.export = self.root / "export"
+        self.target = self.export / "target-01"
+        self.target.mkdir(parents=True)
+        self.store = self.root / "clock.jsonl"
+        self.file = self.target / "clock.json"
+        self.data = {"machine_id": "target-01", "source": "linux_ptp_sysfs",
+                     "observed_at": "2026-12-12T12:00:00Z", "status": "discovered",
+                     "clocks": [{"id": "ptp0", "name": "eth0 PHC", "max_adjustment": 500000000, "pins": 2}]}
+        self.write()
+
+    def write(self):
+        self.file.write_text(json.dumps(self.data))
+
+    def records(self):
+        return [json.loads(line) for line in self.store.read_text().splitlines()]
+
+    def test_imports_only_newer_capability_observations(self):
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        record = self.records()[0]
+        self.assertEqual(record["recorded_by"], "rescue_nfs")
+        self.assertNotIn("offset", record)
+        self.assertNotIn("drift", record)
+        self.data["observed_at"] = "2026-12-12T12:01:00Z"
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_refuses_symlink_identity_and_malformed_clock(self):
+        self.file.unlink()
+        self.file.symlink_to(self.root / "outside")
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.file.unlink()
+        self.data["machine_id"] = "other"
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.data["machine_id"] = "target-01"
+        self.data["clocks"][0]["pins"] = -1
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.assertEqual(self.records(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

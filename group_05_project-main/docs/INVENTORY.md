@@ -23,8 +23,15 @@ identify a failing physical DIMM.
 `rescue-work clock` publishes the read-only PTP sysfs discovery report to
 `/work/<TARGET_ID>/clock.json` with the same verified mount, size limit, and
 atomic rename. Discovery records visible clock devices only; it does not
-measure synchronization, offset, or drift. No clock importer is enabled by
-this command.
+measure synchronization, offset, or drift. On a reviewed export, an operator
+may manually start `kvm-rescue-clock.service` to import newer observations
+into `/var/lib/kvm/diagnostics/clock.jsonl`, or opt in to
+`kvm-rescue-clock.timer` for periodic checks. Both use the same
+`RESCUE_INVENTORY_EXPORT` path as the DMI and EDAC importers. The importer
+refuses symlinks, oversized snapshots, malformed PTP data, and duplicates.
+Authenticated `GET /api/diagnostics/clock/latest` returns the newest imported
+observation or `null`; `/api/diagnostics/clock/history` returns up to 20.
+Neither route claims synchronization or timing health.
 
 Authenticated `GET /api/diagnostics/edac/latest` returns the newest imported
 observation or `null`; `GET /api/diagnostics/edac/history` returns up to 20

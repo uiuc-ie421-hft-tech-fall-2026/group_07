@@ -184,7 +184,7 @@ install_units() {
             UNITS_CHANGED+=("$unit")
         fi
     done
-    for file in kvm-rescue-inventory.service kvm-rescue-inventory.timer kvm-rescue-edac.service kvm-rescue-edac.timer; do
+    for file in kvm-rescue-inventory.service kvm-rescue-inventory.timer kvm-rescue-edac.service kvm-rescue-edac.timer kvm-rescue-clock.service kvm-rescue-clock.timer; do
         if [[ -f "$dir/system/$file" ]] && ! cmp -s "$dir/system/$file" "$UNIT_DIR/$file"; then
             install -m 644 "$dir/system/$file" "$UNIT_DIR/$file"
             echo "Updated $file"

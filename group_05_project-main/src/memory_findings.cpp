@@ -26,6 +26,11 @@ std::string edac_store_path() {
     return value && *value ? value : "/var/lib/kvm/diagnostics/edac.jsonl";
 }
 
+std::string clock_store_path() {
+    const char *value = std::getenv("KVM_CLOCK_PATH");
+    return value && *value ? value : "/var/lib/kvm/diagnostics/clock.jsonl";
+}
+
 void error(struct mg_connection *c, int status, const char *code) {
     mg_http_reply(c, status, "Content-Type: application/json\r\n", "{\"error\":\"%s\"}\n", code);
 }
@@ -69,7 +74,7 @@ bool append_record(const std::string &data) {
 
 // Every stored line: findings and the resolutions recorded against them.
 std::vector<std::string> read_jsonl_records(const std::string &path, size_t max_line,
-                                             size_t max_records, bool edac_only) {
+                                             size_t max_records, const char *source_filter) {
     std::vector<std::string> result;
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return result;
@@ -84,10 +89,10 @@ std::vector<std::string> read_jsonl_records(const std::string &path, size_t max_
             if (buffer[i] == '\n') {
                 if (!line.empty() && !overlong) {
                     cJSON *parsed = cJSON_ParseWithLength(line.data(), line.size());
-                    const cJSON *source = edac_only ? cJSON_GetObjectItemCaseSensitive(parsed, "source") : nullptr;
-                    if (cJSON_IsObject(parsed) && (!edac_only ||
+                    const cJSON *source = source_filter ? cJSON_GetObjectItemCaseSensitive(parsed, "source") : nullptr;
+                    if (cJSON_IsObject(parsed) && (!source_filter ||
                         (cJSON_IsString(source) && source->valuestring &&
-                         std::strcmp(source->valuestring, "linux_edac") == 0))) {
+                         std::strcmp(source->valuestring, source_filter) == 0))) {
                         result.push_back(line);
                         if (result.size() > max_records) result.erase(result.begin());
                     }
@@ -104,7 +109,7 @@ std::vector<std::string> read_jsonl_records(const std::string &path, size_t max_
 }
 
 std::vector<std::string> read_raw_records() {
-    return read_jsonl_records(store_path(), 65536, 400, false);
+    return read_jsonl_records(store_path(), 65536, 400, nullptr);
 }
 
 std::string text_field(const cJSON *object, const char *key) {
@@ -186,13 +191,17 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
     if (uri != "/api/diagnostics/memory" && uri != "/api/diagnostics/memory/latest" &&
         uri != "/api/diagnostics/memory/resolve" &&
         uri != "/api/diagnostics/memory/history" && uri != "/api/diagnostics/report" &&
-        uri != "/api/diagnostics/edac/latest" && uri != "/api/diagnostics/edac/history") return false;
+        uri != "/api/diagnostics/edac/latest" && uri != "/api/diagnostics/edac/history" &&
+        uri != "/api/diagnostics/clock/latest" && uri != "/api/diagnostics/clock/history") return false;
     bool post = mg_strcmp(hm->method, mg_str("POST")) == 0;
     bool get = mg_strcmp(hm->method, mg_str("GET")) == 0;
-    if (uri == "/api/diagnostics/edac/latest" || uri == "/api/diagnostics/edac/history") {
+    if (uri == "/api/diagnostics/edac/latest" || uri == "/api/diagnostics/edac/history" ||
+        uri == "/api/diagnostics/clock/latest" || uri == "/api/diagnostics/clock/history") {
         if (!get) { error(c, 405, "method_not_allowed"); return true; }
-        const auto observations = read_jsonl_records(edac_store_path(), 16384, 20, true);
-        if (uri == "/api/diagnostics/edac/latest") {
+        const bool clock = uri.find("/clock/") != std::string::npos;
+        const auto observations = read_jsonl_records(clock ? clock_store_path() : edac_store_path(),
+                                                     16384, 20, clock ? "linux_ptp_sysfs" : "linux_edac");
+        if (uri.find("/latest") != std::string::npos) {
             mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n", "%s\n",
                           observations.empty() ? "null" : observations.back().c_str());
         } else {
