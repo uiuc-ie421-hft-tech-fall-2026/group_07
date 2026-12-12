@@ -1,5 +1,21 @@
 # Implementation status and integration order
 
+## Reviewed component map foundation (2026-12-12)
+
+Commits `e5b1367` and `c980001` add a read-only, authenticated
+`/api/component-map/:id` for root-managed per-machine FRU maps and a Diagnose
+table fallback. The API validates bounded maps, exact machine IDs and unique
+slot/locator identifiers, and refuses symlinks. The UI highlights a FRU only
+when an open recorded finding matches the reviewed slot label and source
+locator exactly. The full host suite passed, including 108 frontend tests.
+Release `c9800016d916` is active on the Pi: the live map request returned the
+expected 404 because no reviewed X9 map is installed, the panel assets
+returned HTTP 200, all 12 focused inventory/component API tests and both UI
+tests passed there, and `kvm-usb`, `kvm-web`, `kvm-hub`, and `kvm-bmc-video`
+remained active. Temporary test and staging copies were removed. A physical
+board diagram and verified X9 slot map remain open; no physical location is
+inferred from a generic BMC sensor or EDAC counter.
+
 ## Rescue clock collector bridge (2026-12-12)
 
 Commits `29c5a77`, `650fa9c`, and `6442d39` let `rescue-work clock`
