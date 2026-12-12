@@ -123,6 +123,14 @@ class Playbook:
                    "read_bmc_events": "read_bmc_sensors"}.get(test["id"])
         return {"id": next_id, **triage.TESTS[next_id]} if next_id else None
 
+    def _session_servers(self, session):
+        first = (session.get("steps") or [{"result": session.get("result")}])[0]
+        result = first.get("result") or {}
+        target = result.get("server")
+        if target:
+            return [target] if target in self.hub.targets else []
+        return list(self.hub.targets)
+
     def start(self, cookie, actor, expected_test=None):
         observation, servers = self._observe(cookie, actor)
         decision = triage.recommend(observation)
@@ -159,7 +167,12 @@ class Playbook:
             if not test or test["id"] != expected_test:
                 raise ValueError("follow-up test changed; review the session before running it")
             self._save(dict(self.session, state="running"))
-        servers = list(self.hub.targets)
+        servers = self._session_servers(self.session)
+        if not servers:
+            with self.lock:
+                if self.session["id"] == session_id:
+                    self._save(dict(self.session, state="awaiting_next_test"))
+            raise ValueError("the diagnostic target is no longer configured; review the session")
         result = self._run_test(test, cookie, actor, servers)
         verification = self._verify(test, result, cookie, actor, servers)
         with self.lock:
@@ -184,9 +197,12 @@ class Playbook:
             if first["result"]["status"] != "observed":
                 raise ValueError("the first test has no observation to compare")
             self._save(dict(session, state="verifying"))
-        result = self._run_test(first["test"], cookie, actor, list(self.hub.targets))
+        servers = self._session_servers(session)
+        result = self._run_test(first["test"], cookie, actor, servers)
         if result["status"] != "observed":
-            outcome = {"status": "inconclusive", "detail": "The follow-up read failed.", "result": result}
+            detail = ("The original BMC target is no longer configured; no other target was compared."
+                      if first["result"].get("server") and not servers else "The follow-up read failed.")
+            outcome = {"status": "inconclusive", "detail": detail, "result": result}
         else:
             before, after = first["result"]["data"], result["data"]
             same = None

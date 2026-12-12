@@ -218,6 +218,33 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(changed["outcome"]["status"], "changed")
             self.assertIn("sensor warning states changed", changed["outcome"]["detail"])
 
+    def test_followup_and_outcome_never_switch_to_a_different_bmc_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            hub.targets = {"x9": {}}
+            hub.call = self._warning_call(hub)
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *args, **kwargs: Response({"power": {"state": "on"}})):
+                first = playbook.start("sid=local", "operator")
+            self.assertEqual(first["result"]["server"], "x9")
+            hub.targets = {"replacement": {}}
+            calls = len(hub.calls)
+            with self.assertRaisesRegex(ValueError, "target is no longer configured"):
+                playbook.continue_test(first["id"], "read_bmc_events", "sid=local", "operator")
+            self.assertEqual(playbook.current()["state"], "awaiting_next_test")
+            self.assertEqual(len(hub.calls), calls)
+            # A completed session can be rechecked, but it must report the
+            # missing original target instead of comparing the replacement.
+            hub.targets = {"x9": {}}
+            playbook.continue_test(first["id"], "read_bmc_events", "sid=local", "operator")
+            hub.targets = {"replacement": {}}
+            calls = len(hub.calls)
+            checked = playbook.verify_outcome(first["id"], "sid=local", "operator")
+            self.assertEqual(checked["outcome"]["status"], "inconclusive")
+            self.assertIn("no other target was compared", checked["outcome"]["detail"])
+            self.assertEqual(len(hub.calls), calls)
+
     def test_preview_uses_same_bmc_context_and_stale_choice_runs_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = BmcHub()
