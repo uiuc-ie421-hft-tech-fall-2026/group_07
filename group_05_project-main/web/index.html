@@ -244,6 +244,11 @@
               </div>
               <p class="note">Image inspection sends one fresh capture frame to the configured agent model when you select it.</p>
               <p class="note" id="playbook-status" role="status">No diagnostic session yet.</p>
+              <form id="playbook-action" hidden>
+                <label for="playbook-action-note">Manual work performed</label>
+                <textarea id="playbook-action-note" maxlength="512" required rows="2" placeholder="Describe what you did outside the hub"></textarea>
+                <button class="btn btn-quiet" type="submit">Record operator-reported work</button>
+              </form>
             </section>
 
             <!-- ================= Control ================= -->

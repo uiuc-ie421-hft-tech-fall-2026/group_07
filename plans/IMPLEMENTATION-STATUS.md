@@ -1,5 +1,18 @@
 # Implementation status and integration order
 
+## Live M7 summary and supervised work (2026-12-12)
+
+The live authenticated fleet API reports one server and an accepted OpenAI
+summary with `status=ok`, `stale=false`, and no error. The earlier upstream
+HTTP 400 note below describes a dated failure, not the current state. No new
+model request was made during this check.
+
+The playbook now lets an operator record up to 20 bounded manual-work notes
+after taking over a session. Each note is labeled `operator_reported` and
+persisted with actor and time. Recording a note clears an older outcome check;
+the operator can recheck the original read-only observation afterward. This
+workflow records human work only and performs no target action.
+
 ## Reviewed component map foundation (2026-12-12)
 
 Commits `e5b1367` and `c980001` add a read-only, authenticated

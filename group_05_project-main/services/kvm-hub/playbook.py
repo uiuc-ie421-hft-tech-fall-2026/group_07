@@ -281,3 +281,22 @@ class Playbook:
             session = dict(self.session, state="taken_over", taken_over_by=actor, taken_over_at=time.time())
             self._save(session)
             return session
+
+    def record_action(self, session_id, note, actor):
+        if not isinstance(note, str) or not 1 <= len(note.strip()) <= 512 or any(
+                ord(character) < 32 and character not in "\n\t" for character in note):
+            raise ValueError("manual work note must be 1 to 512 printable characters")
+        with self.lock:
+            if not self.session or self.session["id"] != session_id:
+                raise ValueError("diagnostic session not found")
+            if self.session["state"] != "taken_over":
+                raise ValueError("take over the diagnostic session before recording manual work")
+            actions = list(self.session.get("manual_actions", []))
+            if len(actions) >= 20:
+                raise ValueError("manual work record limit reached")
+            actions.append({"note": note.strip(), "recorded_by": actor,
+                            "recorded_at": time.time(), "status": "operator_reported"})
+            session = dict(self.session, manual_actions=actions)
+            session.pop("outcome", None)
+            self._save(session)
+            return session

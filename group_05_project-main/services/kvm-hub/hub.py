@@ -604,6 +604,15 @@ class Handler(BaseHTTPRequestHandler):
                 service.hub.audit({"tool": "playbook_takeover", "actor": name, "ok": True,
                                    "arguments": {"session": session["id"]}})
                 return self.send_json(200, {"session": session})
+            if path == "agent/playbook/action" and method == "POST":
+                if not need("operator"):
+                    return
+                body = self.read_json()
+                session = service.playbook.record_action(body.get("id"), body.get("note"), name)
+                service.hub.audit({"tool": "playbook_manual_work_record", "actor": name, "ok": True,
+                                   "arguments": {"session": session["id"],
+                                                 "count": len(session["manual_actions"])}})
+                return self.send_json(200, {"session": session})
             if path == "agent/chat" and method == "POST":
                 if not need("operator"):
                     return

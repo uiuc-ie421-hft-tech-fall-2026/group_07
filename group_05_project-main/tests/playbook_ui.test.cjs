@@ -111,3 +111,36 @@ test("operator can request image inspection and see missing-frame result", async
   assert.equal(JSON.parse(calls[1][1].body).id, "p4");
   assert.match(nodes["playbook-status"].textContent, /Image inspection: unavailable.*No fresh capture frame/);
 });
+
+test("manual work is recorded only after takeover and displayed as operator reported", async () => {
+  const submit = element("button");
+  const form = element("form");
+  form.querySelector = () => submit;
+  const nodes = { "playbook-start": element("button"), "playbook-continue": element("button"),
+                  "playbook-verify": element("button"), "playbook-inspect-image": element("button"),
+                  "playbook-takeover": element("button"), "playbook-status": element(),
+                  "playbook-action": form, "playbook-action-note": element("textarea") };
+  const calls = [];
+  const document = documentDouble(nodes);
+  const first = { id: "p5", state: "observed", test: { id: "read_bmc_sensors" },
+                  result: { status: "observed" } };
+  vm.runInNewContext(script, { document, CustomEvent: CustomEventDouble,
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      const session = url.endsWith("/takeover") ? { ...first, state: "taken_over" } :
+        url.endsWith("/action") ? { ...first, state: "taken_over", manual_actions: [
+          { note: "Checked cable", status: "operator_reported" }] } : first;
+      return { ok: true, json: async () => ({ session }) };
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.equal(form.hidden, true);
+  await nodes["playbook-takeover"].listeners.click();
+  assert.equal(form.hidden, false);
+  nodes["playbook-action-note"].value = "Checked cable";
+  await form.listeners.submit({ preventDefault() {} });
+  assert.equal(calls.at(-1)[0], "/hub/api/agent/playbook/action");
+  assert.equal(JSON.parse(calls.at(-1)[1].body).note, "Checked cable");
+  assert.match(nodes["playbook-status"].textContent, /Operator-reported work.*Checked cable/);
+});

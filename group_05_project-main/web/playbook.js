@@ -6,6 +6,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const inspectImage = document.getElementById("playbook-inspect-image");
   const takeover = document.getElementById("playbook-takeover");
   const status = document.getElementById("playbook-status");
+  const action = document.getElementById("playbook-action");
+  const actionNote = document.getElementById("playbook-action-note");
   let current = null;
   let expectedTest = null;
   start.disabled = true;
@@ -35,6 +37,7 @@ document.addEventListener("DOMContentLoaded", () => {
     inspectImage.hidden = !session?.id || ["running", "verifying", "inspecting_image"].includes(session.state);
     inspectImage.disabled = false;
     takeover.hidden = !session || session.state === "taken_over";
+    if (action) action.hidden = session?.state !== "taken_over";
     if (!session) { status.textContent = "No diagnostic session yet."; return; }
     const data = session.result?.data;
     const flagged = Array.isArray(data?.sensors) ? data.sensors.filter((item) =>
@@ -48,7 +51,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const outcome = session.outcome ? ` Outcome check: ${session.outcome.status}. ${session.outcome.detail}` : "";
     const image = session.image_inspection ? ` Image inspection: ${session.image_inspection.status}. ` +
       (session.image_inspection.text || session.image_inspection.detail || "") : "";
-    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}${outcome}${image}`;
+    const manual = session.manual_actions?.length ?
+      ` Operator-reported work (${session.manual_actions.length}): ${session.manual_actions.at(-1).note}. Recheck the first observation to assess the result.` : "";
+    status.textContent = `${session.test.id}: ${session.state}. ${detail}${followupText}${outcome}${image}${manual}`;
   }
   start.addEventListener("click", async () => {
     start.disabled = true;
@@ -86,6 +91,17 @@ document.addEventListener("DOMContentLoaded", () => {
   takeover.addEventListener("click", async () => {
     try { render(await request("/takeover", "POST", { id: current.id })); }
     catch (error) { status.textContent = error.message; }
+  });
+  action?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!current?.id) return;
+    const button = action.querySelector("button");
+    button.disabled = true;
+    try {
+      render(await request("/action", "POST", { id: current.id, note: actionNote.value }));
+      actionNote.value = "";
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; }
   });
   request("").then(render).catch((error) => { status.textContent = error.message; });
 });

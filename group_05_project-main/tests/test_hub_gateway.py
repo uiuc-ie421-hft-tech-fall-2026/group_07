@@ -381,6 +381,22 @@ class MergedInventoryTest(GatewayCase):
 
 
 class PlaybookPreviewApiTest(GatewayCase):
+    def test_manual_work_route_requires_operator_and_does_not_audit_note(self):
+        seen = []
+
+        def record_action(session_id, note, actor):
+            seen.append((session_id, note, actor))
+            return {"id": session_id, "manual_actions": [{"note": note}]}
+
+        self.service.playbook.record_action = record_action
+        path = "/hub/api/agent/playbook/action"
+        body = {"id": "p1", "note": "Inspected cable"}
+        self.assertEqual(self.json_request("POST", path, body)[0], 401)
+        status, result = self.json_request("POST", path, body, {"Cookie": "session=op"})
+        self.assertEqual((status, result["session"]["manual_actions"][0]["note"]),
+                         (200, "Inspected cable"))
+        self.assertEqual(seen, [("p1", "Inspected cable", "bob")])
+
     def test_image_route_requires_operator_and_a_session(self):
         seen = []
 

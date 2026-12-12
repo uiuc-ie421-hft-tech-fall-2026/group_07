@@ -218,6 +218,30 @@ class PlaybookTest(unittest.TestCase):
             self.assertEqual(changed["outcome"]["status"], "changed")
             self.assertIn("sensor warning states changed", changed["outcome"]["detail"])
 
+    def test_manual_work_requires_takeover_and_persists_without_bmc_action(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = BmcHub()
+            hub.call = self._warning_call(hub)
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *args, **kwargs: Response({"power": {"state": "on"}})):
+                first = playbook.start("sid=local", "operator")
+            playbook.continue_test(first["id"], "read_bmc_events", "sid=local", "operator")
+            calls = len(hub.calls)
+            with self.assertRaisesRegex(ValueError, "take over"):
+                playbook.record_action(first["id"], "Checked cable", "operator")
+            playbook.takeover(first["id"], "operator")
+            playbook.verify_outcome(first["id"], "sid=local", "operator")
+            with self.assertRaisesRegex(ValueError, "1 to 512"):
+                playbook.record_action(first["id"], " ", "operator")
+            saved = playbook.record_action(first["id"], " Checked cable ", "operator")
+            self.assertEqual(saved["manual_actions"][0]["note"], "Checked cable")
+            self.assertEqual(saved["manual_actions"][0]["status"], "operator_reported")
+            self.assertNotIn("outcome", saved)
+            self.assertEqual(len(hub.calls), calls + 1)
+            restored = Playbook(hub, "http://127.0.0.1:8000", directory)
+            self.assertEqual(restored.current()["manual_actions"], saved["manual_actions"])
+
     def test_followup_and_outcome_never_switch_to_a_different_bmc_target(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = BmcHub()
