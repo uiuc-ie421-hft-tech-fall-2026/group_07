@@ -10,6 +10,8 @@ the follow-up and makes an outcome check inconclusive. The full host suite
 passed. Release `8a4af3b3d63c` is active on the Pi, where all 10 playbook
 tests passed, the authenticated live playbook read returned HTTP 200, and
 `kvm-usb`, `kvm-web`, `kvm-hub`, and `kvm-bmc-video` remained active. The
+existing live session's read-only follow-up and outcome routes both returned
+HTTP 200; the outcome was `unchanged`, which is not a repair claim. The
 temporary staging copy was removed. No target power or boot action was run.
 
 ## USB NCM profile software path (2026-12-11)
