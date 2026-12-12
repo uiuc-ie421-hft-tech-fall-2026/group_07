@@ -13,6 +13,13 @@ persisted with actor and time. Recording a note clears an older outcome check;
 the operator can recheck the original read-only observation afterward. This
 workflow records human work only and performs no target action.
 
+Commit `9c77bf8` passed the full host suite, including 109 frontend tests.
+Release `9c77bf88c625` is active on the Pi: the authenticated playbook API,
+page, and script returned HTTP 200; 11 focused backend and 5 UI tests passed
+on a temporary Pi copy; and `kvm-usb`, `kvm-web`, `kvm-hub`, and `kvm-bmc-video`
+were active. The temporary test copy was removed. The new write route was
+covered with a test session; no live operator work was falsely recorded.
+
 ## Reviewed component map foundation (2026-12-12)
 
 Commits `e5b1367` and `c980001` add a read-only, authenticated
