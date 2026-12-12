@@ -14,7 +14,8 @@ Example shape (labels and source are illustrative, not an X9 board map):
   "model": "reviewed board model",
   "reviewed_source": "service manual and on-site slot inspection",
   "frus": [
-    {"id": "dimm-a2", "label": "DIMM A2", "slot_label": "A2", "source_locator": "mc0/dimm2"}
+    {"id": "dimm-a2", "label": "DIMM A2", "slot_label": "A2", "source_locator": "mc0/dimm2",
+     "region": {"x": 120, "y": 300, "width": 80, "height": 240}}
   ]
 }
 ```
@@ -27,3 +28,8 @@ generic sensor name. The API validates the machine ID, bounded text, unique
 FRU IDs, regular file, size, and symlink refusal. A 404 means no reviewed map;
 a 422 means the configured map is invalid. A map is identification guidance,
 not evidence that a component has failed.
+
+Optional `region` coordinates are integers on a 1000 by 1000 top-down board
+canvas. They must be measured and checked against the reviewed physical
+orientation. The example coordinates are placeholders and must not be used
+for a real target. Without regions, the console shows a labeled table.

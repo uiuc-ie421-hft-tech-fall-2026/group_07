@@ -1744,3 +1744,9 @@ body.login-page {
 .rack-view.two-d .rack-2d-menu { position: relative; inset: auto; transform: none; width: min(100%, 1000px); max-height: none; margin: 0; }
 .rack-view.two-d .rack-2d-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 700px) { .rack-view.two-d { justify-content: flex-start; }.rack-view.two-d .rack-2d-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.rack-view.two-d .rack-alerts { margin-left: 0; } }
+
+.component-map-diagram:not(:empty) { margin: 12px 0; }
+.component-map-svg { display: block; width: min(100%, 420px); height: auto; border: 1px solid #3c5947; background: #101b17; }
+.component-map-region { fill: #28513a; stroke: #a6eabc; stroke-width: 3; }
+.component-map-region.fault { fill: #9a3038; stroke: #ff8b8b; }
+.component-map-svg text { fill: #f2f7ef; font: 24px var(--font-mono); pointer-events: none; }

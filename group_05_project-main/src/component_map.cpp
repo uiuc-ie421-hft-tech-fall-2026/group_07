@@ -84,6 +84,20 @@ bool component_map_handle_http(mg_connection *c, mg_http_message *hm) {
                 text(fru, "source_locator", 128, false);
         const cJSON *slot = cJSON_GetObjectItemCaseSensitive(fru, "slot_label");
         const cJSON *locator = cJSON_GetObjectItemCaseSensitive(fru, "source_locator");
+        const cJSON *region = cJSON_GetObjectItemCaseSensitive(fru, "region");
+        if (valid && region) {
+            valid = cJSON_IsObject(region);
+            const char *keys[] = {"x", "y", "width", "height"};
+            int values[4] = {};
+            for (int i = 0; valid && i < 4; ++i) {
+                const cJSON *value = cJSON_GetObjectItemCaseSensitive(region, keys[i]);
+                valid = cJSON_IsNumber(value) && value->valuedouble == value->valueint &&
+                        value->valueint >= 0 && value->valueint <= 1000;
+                if (valid) values[i] = value->valueint;
+            }
+            if (valid) valid = values[2] > 0 && values[3] > 0 &&
+                               values[0] + values[2] <= 1000 && values[1] + values[3] <= 1000;
+        }
         if (valid && cJSON_IsString(slot) && slot->valuestring && *slot->valuestring)
             valid = seen_slots.insert(slot->valuestring).second;
         if (valid && cJSON_IsString(locator) && locator->valuestring && *locator->valuestring)
