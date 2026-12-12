@@ -24,7 +24,14 @@ profile; without that file it remains `kvm`.
 
 This helper does not configure `usb0`, DHCP, NFS, or the boot network. Do not
 assign `192.168.66.1/24` to `usb0` while the same subnet is active on another
-boot interface. An authenticated profile API is not implemented; `--apply`
-is an operator CLI experiment. Record target firmware and OS enumeration before treating NCM
-as a usable boot path. The read-only `scripts/probe_usb_ncm.py` reports kernel
+boot interface. `GET /api/usb/profile` reports the current function links
+and whether actions are enabled. `POST /api/usb/profile` accepts a `profile`
+of `kvm`, `netboot`, or `full` from an authenticated admin only when
+`KVM_USB_PROFILE_ACTIONS=1` is set for `kvm-web`. The route serializes hardware
+actions, reopens HID input, and audits the result. It does not persist the
+choice; use the root-owned config file for that. The flag defaults to 0.
+
+`--apply` is an operator CLI experiment. Record target firmware and OS
+enumeration before treating NCM as a usable boot path. The read-only
+`scripts/probe_usb_ncm.py` reports kernel
 and gadget capability without requiring `--apply`.

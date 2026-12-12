@@ -202,8 +202,8 @@ test-repo:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene test_plans_index
 
 .PHONY: test-usb-ncm
-test-usb-ncm:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_ncm_probe test_usb_gadget_apply test_usb_gadget_boot_profile
+test-usb-ncm: $(BUILD_DIR)/kvm-web-test
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_ncm_probe test_usb_gadget_apply test_usb_gadget_boot_profile test_usb_profile_api
 
 NODE ?= node
 test-frontend:

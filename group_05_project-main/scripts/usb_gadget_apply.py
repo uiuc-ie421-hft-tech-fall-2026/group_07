@@ -86,15 +86,20 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", choices=FUNCTIONS)
     parser.add_argument("--apply", action="store_true", help="unbind, switch, and rebind the live gadget")
+    parser.add_argument("--no-web-restart", action="store_true",
+                        help="caller owns HID descriptor reopening (kvm-web API only)")
     parser.add_argument("--root", type=Path, default=Path("/sys/kernel/config/usb_gadget/pikvm"))
     args = parser.parse_args(argv)
+    if args.no_web_restart and not args.apply:
+        parser.error("--no-web-restart requires --apply")
     try:
         if args.apply:
             if args.root != Path("/sys/kernel/config/usb_gadget/pikvm"):
                 parser.error("--apply only supports the live PiKVM gadget")
             result = apply(args.root, args.profile,
                            modprobe=lambda: subprocess.run(["modprobe", "usb_f_ncm"], check=True),
-                           restart=lambda: subprocess.run(["systemctl", "restart", "kvm-web"], check=True))
+                           restart=None if args.no_web_restart else
+                           lambda: subprocess.run(["systemctl", "restart", "kvm-web"], check=True))
         else:
             result = plan(args.root, args.profile)
         print(json.dumps(result, separators=(",", ":")))

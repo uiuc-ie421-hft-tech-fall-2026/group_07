@@ -29,6 +29,7 @@ Environment=KVM_AUDIT_PATH=/var/lib/kvm/audit/actions.jsonl
 Environment=KVM_AUTH_DISABLED=0
 Environment=KVM_COOKIE_SECURE=1
 Environment=KVM_BMC_VERIFIED=0
+Environment=KVM_USB_PROFILE_ACTIONS=0
 EnvironmentFile=-/etc/pikvm/netboot.conf
 UMask=0077
 

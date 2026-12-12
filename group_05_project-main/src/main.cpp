@@ -562,6 +562,83 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         if (audit_handle_http(c, hm)) return;
         if (memory_findings_handle_http(c, hm, audit_user)) return;
+        if (mg_match(hm->uri, mg_str("/api/usb/profile"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("GET")) == 0) {
+                auto linked = [](const char *name) {
+                    const std::string path = std::string("/sys/kernel/config/usb_gadget/pikvm/configs/c.1/") + name;
+                    struct stat st{};
+                    return lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+                };
+                const bool hid = linked("hid.usb0") && linked("hid.usb1");
+                const bool ncm = linked("ncm.usb0");
+                const bool media = linked("mass_storage.usb0");
+                const char *profile = !hid ? "unavailable" : ncm ? (media ? "full" : "netboot") :
+                                      media ? "kvm" : "unknown";
+                const char *enabled = std::getenv("KVM_USB_PROFILE_ACTIONS");
+                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                              "{\"profile\":\"%s\",\"actions_enabled\":%s,"
+                              "\"network_configuration\":\"unchanged\","
+                              "\"target_enumeration\":\"unverified\"}\n",
+                              profile, enabled && std::strcmp(enabled, "1") == 0 ? "true" : "false");
+                return;
+            }
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "GET or POST required");
+                return;
+            }
+            if (!have_session || !auth_is_admin(session)) {
+                reply_json_error(c, 403, "forbidden", "admin role required");
+                return;
+            }
+            const char *enabled = std::getenv("KVM_USB_PROFILE_ACTIONS");
+            if (!enabled || std::strcmp(enabled, "1") != 0) {
+                reply_json_error(c, 503, "usb_profile_actions_disabled", "USB profile actions are disabled");
+                return;
+            }
+            char *chosen = body_is_json_object(hm->body) ? mg_json_get_str(hm->body, "$.profile") : nullptr;
+            const std::string profile = chosen ? chosen : "";
+            if (chosen) mg_free(chosen);
+            if (profile != "kvm" && profile != "netboot" && profile != "full") {
+                reply_json_error(c, 400, "invalid_profile", "profile must be kvm|netboot|full");
+                return;
+            }
+            const std::string user = audit_user;
+            run_hardware_action(c, "USB profile switch", [profile, user] {
+                if (access(s_usb_udc_file, F_OK) != 0)
+                    return action_error(503, "usb_gadget_unavailable", "No USB gadget is set up");
+                std::lock_guard<std::mutex> usb_lock(s_usb_mutex);
+                {
+                    std::lock_guard<std::mutex> hid_lock(s_hid_fd_mutex);
+                    s_hid_switching = true;
+                    if (g_kybd_fd >= 0) { close(g_kybd_fd); g_kybd_fd = -1; }
+                    if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
+                }
+                const std::string command = "python3 /opt/pikvm/scripts/usb_gadget_apply.py " + profile +
+                    " --apply --no-web-restart >/dev/null 2>&1";
+                const bool changed = system(command.c_str()) == 0;
+                bool input_lost = false;
+                if (!hid_uart_enabled()) {
+                    for (int attempt = 0; attempt < 5; ++attempt) {
+                        if (attempt > 0) usleep(200000);
+                        std::lock_guard<std::mutex> hid_lock(s_hid_fd_mutex);
+                        hid_open_missing_locked();
+                        input_lost = (s_hid_seen_keyboard && g_kybd_fd < 0) ||
+                                     (s_hid_seen_mouse && g_mouse_fd < 0);
+                        if (!input_lost) break;
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> hid_lock(s_hid_fd_mutex);
+                    s_hid_switching = false;
+                }
+                audit_log(user, "usb_profile_change", profile, "usb",
+                          !changed ? "error" : input_lost ? "input_offline" : "ok");
+                if (!changed) return action_error(500, "usb_profile_failed", "Profile switch failed; previous profile restored where possible");
+                if (input_lost) return action_error(503, "input_offline", "Profile changed but HID input did not reopen");
+                return action_ok("{\"status\":\"ok\",\"profile\":" + json_string(profile) + "}");
+            });
+            return;
+        }
         if (mg_match(hm->uri, mg_str("/api/bmc/fans"), NULL) &&
             mg_strcasecmp(hm->method, mg_str("POST")) == 0) {
             const char *verified = std::getenv("KVM_BMC_VERIFIED");
