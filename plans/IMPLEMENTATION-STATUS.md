@@ -6,10 +6,12 @@ Commits `12558d7` and `295bb7c` add an opt-in ConfigFS profile switch for
 `kvm`, `netboot`, and `full`, with a read-only default plan, mounted-media
 refusal, UDC/function rollback, and a root-owned persistent profile file.
 The default remains HID plus mass storage. The switch does not assign an IP
-address, start DHCP/NFS, or claim target enumeration. The authenticated web
-profile API, actual NCM target enumeration, firmware USB boot support, and
-network isolation acceptance are still open. The full host suite passed both
-commits. Release `295bb7cba2b6` was activated on the Pi; `kvm-usb` and
+address, start DHCP/NFS, or claim target enumeration. Commit `b9fc46c` adds
+an authenticated web profile API with an admin-only switch guarded by
+`KVM_USB_PROFILE_ACTIONS=1`; the deployed service leaves that flag off.
+Actual NCM target enumeration, firmware USB boot support, and network
+isolation acceptance remain open. The full host suite passed these commits.
+Release `295bb7cba2b6` was activated on the Pi; `kvm-usb` and
 `kvm-web` restarted successfully, their services and `kvm-hub` and
 `kvm-bmc-video` stayed active, and all eight focused NCM tests passed on the
 Pi. The live read-only plan reported the original `kvm` function links and
@@ -17,6 +19,13 @@ bound UDC; NCM was not activated. The broader suite from a writable copy of
 that release passed every safe target, including 104 frontend tests. Only
 `test-system` refused the live `/dev/hidg0` as designed. Temporary staging
 and test copies were removed after verification.
+
+Release `b9fc46cee393` was then activated on the Pi. All 11 focused USB
+profile tests passed there, and `kvm-usb`, `kvm-web`, `kvm-hub`, and
+`kvm-bmc-video` remained active. An authenticated live GET returned HTTP 200
+with `profile=kvm`, `actions_enabled=false`, and target enumeration unverified.
+No live profile switch was attempted. Its temporary test and staging copies
+were removed.
 
 ## BMC memory event and Redfish locator review (2026-12-11)
 
