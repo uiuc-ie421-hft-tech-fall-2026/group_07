@@ -16,6 +16,15 @@ remained active. Temporary test and staging copies were removed. A physical
 board diagram and verified X9 slot map remain open; no physical location is
 inferred from a generic BMC sensor or EDAC counter.
 
+Commit `9b8c349` adds optional validated 1000-by-1000 regions to reviewed
+maps. Diagnose renders those regions as SVG and colors an exact open-finding
+match; maps without regions retain the table. The full host suite passed,
+including 108 frontend tests. Release `9b8c349cab93` is active on the Pi:
+the map API returned the expected 404, the updated panel and script returned
+HTTP 200, all 12 focused inventory/component API tests and both SVG UI tests
+passed there, and the four services stayed active. No board-specific X9 map
+or physical coordinates were installed; temporary copies were removed.
+
 ## Rescue clock collector bridge (2026-12-12)
 
 Commits `29c5a77`, `650fa9c`, and `6442d39` let `rescue-work clock`
