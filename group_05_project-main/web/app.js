@@ -64,6 +64,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bootCurrentImage = document.getElementById("boot-current-image");
   const netbootServiceStatus = document.getElementById("netboot-service-status");
   const netbootServiceDetails = document.getElementById("netboot-service-details");
+  const usbProfileStatus = document.getElementById("usb-profile-status");
+  const usbProfileDetails = document.getElementById("usb-profile-details");
   const bootUploadForm = document.getElementById("boot-upload-form");
   const bootUrlForm = document.getElementById("boot-url-form");
   const bootIscsiForm = document.getElementById("boot-iscsi-form");
@@ -891,7 +893,22 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   async function refreshBootData() {
-    await Promise.allSettled([loadBootCatalog(), loadCurrentBootImage(), loadNetbootStatus()]);
+    await Promise.allSettled([loadBootCatalog(), loadCurrentBootImage(), loadNetbootStatus(), loadUsbProfile()]);
+  }
+
+  async function loadUsbProfile() {
+    if (!usbProfileStatus || !usbProfileDetails) return;
+    try {
+      const data = await requestBootJson("/api/usb/profile");
+      const names = { kvm: "KVM + media", netboot: "KVM + NCM", full: "KVM + media + NCM" };
+      usbProfileStatus.textContent = names[data.profile] || "Unavailable";
+      usbProfileDetails.textContent = data.actions_enabled
+        ? "Profile switching is enabled. The target's USB enumeration and network boot still need verification."
+        : "Profile switching is disabled. The target's USB enumeration and network boot still need verification.";
+    } catch (error) {
+      usbProfileStatus.textContent = "Unavailable";
+      usbProfileDetails.textContent = `Could not read USB profile: ${error.message}`;
+    }
   }
 
   async function selectBootImage(id, button) {

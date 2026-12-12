@@ -23,7 +23,7 @@
     <script src="rack.js?v=room2" defer></script>
     <script type="module" src="rack_3d.js"></script>
     <script src="console_frames.js" defer></script>
-    <script src="app.js?v=bmc3" defer></script>
+    <script src="app.js?v=usbprofile1" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -297,6 +297,11 @@
 
             <!-- ================= Boot ================= -->
             <section class="panel-section" id="network-boot-section" data-panel-tab="boot" hidden>
+              <div class="section-title">
+                <h3>USB gadget profile</h3>
+                <span id="usb-profile-status" class="status-badge">Loading…</span>
+              </div>
+              <p id="usb-profile-details" class="note" role="status" aria-live="polite">Checking the hub's USB function links…</p>
               <div class="section-title">
                 <h3>Network boot (PXE/iPXE)</h3>
                 <span id="netboot-service-status" class="status-badge">Loading…</span>
