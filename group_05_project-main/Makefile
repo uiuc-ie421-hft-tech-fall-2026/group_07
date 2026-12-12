@@ -30,6 +30,7 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/memory_findings.cpp \
 			$(SRC_DIR)/bmc_proxy.cpp \
 			$(SRC_DIR)/inventory.cpp \
+			$(SRC_DIR)/component_map.cpp \
 			$(SRC_DIR)/hid_link.cpp \
 			$(SRC_DIR)/deferred.cpp
 
@@ -179,7 +180,7 @@ test-audit: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_audit_log
 
 test-inventory: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import test_component_map_api
 
 test-evaluation:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation

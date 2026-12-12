@@ -63,7 +63,7 @@ The agent runs on the hub and uses the same authenticated APIs as an operator. R
 
 ## Edge architecture (auth & proxy) — locked
 
-**Rule:** Browsers never talk to sidecars directly. All `/api/*` and control WebSockets terminate on **kvm-web** after Caddy TLS (except static files and WHEP, which still require auth).
+**Rule:** Browsers never talk to sidecars directly. All `/api/*` and control WebSockets terminate on **kvm-web** after Caddy TLS (except static files and WHEP, which still require auth). The read-only component-map route loads only reviewed per-machine files from protected hub configuration and has no browser write path.
 
 `GET /api/diagnostics/report` is an authenticated kvm-web JSON export of recent memory findings and audit records. It labels the data as recorded evidence; it does not certify hardware health or include unimplemented BMC/clock/JTAG observations.
 

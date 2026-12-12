@@ -167,6 +167,7 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | GET/POST | `/api/bmc/thermal-policy` | admin for non-`max` under load policies |
 | GET | `/api/inventory` | `{machines:[...]}` latest reviewed DMI snapshot per machine. |
 | GET | `/api/inventory/:id` | Latest reviewed snapshot for one machine. |
+| GET | `/api/component-map/:id` | Root-managed reviewed FRU labels and optional exact source locators for one machine; 404 when absent, 422 when invalid. Read only. |
 | POST | `/api/inventory/manual` | Session-authenticated reviewed import of `rescue-inventory` JSON; audited. Separate from boot-net bearer reporting. |
 | POST | `/api/inventory/report` | **Boot-net bearer** (below), not session cookie |
 | PATCH | `/api/inventory/:id` | labels |

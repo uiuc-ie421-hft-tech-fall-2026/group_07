@@ -9,6 +9,7 @@
 #include "memory_findings.hpp"
 #include "bmc_proxy.hpp"
 #include "inventory.hpp"
+#include "component_map.hpp"
 #include "hid_link.hpp"
 #include "deferred.hpp"
 #include "vendor/cJSON.h"
@@ -677,6 +678,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
         if (bmc_proxy_handle_http(c, hm)) return;
+        if (component_map_handle_http(c, hm)) return;
         if (inventory_handle_http(c, hm, audit_user)) return;
 
         // Alert state written by the hub monitor on every poll (services/kvm-monitor).
