@@ -20,6 +20,12 @@ It records raw observations only. An operator must still review the counters
 and draft a memory finding in the Diagnose tab. An EDAC counter alone does not
 identify a failing physical DIMM.
 
+`rescue-work clock` publishes the read-only PTP sysfs discovery report to
+`/work/<TARGET_ID>/clock.json` with the same verified mount, size limit, and
+atomic rename. Discovery records visible clock devices only; it does not
+measure synchronization, offset, or drift. No clock importer is enabled by
+this command.
+
 Authenticated `GET /api/diagnostics/edac/latest` returns the newest imported
 observation or `null`; `GET /api/diagnostics/edac/history` returns up to 20
 recent observations under `observations`. Both endpoints are read only and
