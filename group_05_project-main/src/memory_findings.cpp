@@ -296,6 +296,14 @@ bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message
         std::string inventory_json = inventory_latest_json();
         cJSON *inventory = cJSON_ParseWithLength(inventory_json.data(), inventory_json.size());
         cJSON_AddItemToObject(report, "inventory", inventory ? inventory : cJSON_CreateArray());
+        auto add_latest_observation = [report](const char *key, const std::string &path, const char *source) {
+            const auto observations = read_jsonl_records(path, 16384, 1, source);
+            cJSON *record = observations.empty() ? nullptr :
+                cJSON_ParseWithLength(observations.back().data(), observations.back().size());
+            cJSON_AddItemToObject(report, key, record ? record : cJSON_CreateNull());
+        };
+        add_latest_observation("edac_observation", edac_store_path(), "linux_edac");
+        add_latest_observation("clock_observation", clock_store_path(), "linux_ptp_sysfs");
         char *printed = cJSON_PrintUnformatted(report);
         std::string data = printed ? printed : "{}";
         cJSON_free(printed);

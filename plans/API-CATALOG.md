@@ -185,7 +185,7 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | GET | `/api/diagnostics/memory/latest` | |
 | GET | `/api/diagnostics/memory/history` | Findings carry `resolved:{note,resolved_at,resolved_by}` once closed. |
 | POST | `/api/diagnostics/memory/resolve` | `{machine_id,slot_label,note}` closes the open finding for that slot; 404 if none. (**exists**) |
-| GET | `/api/diagnostics/report` | Downloadable JSON snapshot of reviewed inventory, the last 100 memory findings and audit events; `verification:recorded-evidence-only`, no hardware-health claim. |
+| GET | `/api/diagnostics/report` | Downloadable JSON snapshot of reviewed inventory, the last 100 memory findings and audit events, plus the latest raw EDAC and PTP discovery observations or `null`; `verification:recorded-evidence-only`, no hardware-health claim. |
 
 ---
 
