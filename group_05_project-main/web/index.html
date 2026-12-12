@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="styles.css?v=room3" />
     <script src="triage_rules.js" defer></script>
     <script src="edac_finding.js" defer></script>
+    <script src="clock_observations_ui.js" defer></script>
     <script src="console_status.js?v=netboot1" defer></script>
     <script src="overview.js?v=bmc3" defer></script>
     <script src="playbook.js" defer></script>
@@ -589,6 +590,13 @@
 
             <!-- ================= Diagnose ================= -->
             <section class="panel-section" data-panel-tab="diagnose" hidden>
+              <div class="section-title">
+                <h3>PTP clock discovery</h3>
+              </div>
+              <p class="note">A rescue observation can list clock devices. It does not measure synchronization, offset, or drift.</p>
+              <button id="clock-observation-refresh" class="btn" type="button">Review latest clock observation</button>
+              <p id="clock-observation-status" class="status-message" role="status" aria-live="polite"></p>
+              <ul id="clock-observation-list" class="record-list" aria-label="Discovered PTP devices"></ul>
               <div class="section-title">
                 <h3>Memory findings</h3>
               </div>
