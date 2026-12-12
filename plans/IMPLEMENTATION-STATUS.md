@@ -1,5 +1,20 @@
 # Implementation status and integration order
 
+## Rescue clock collector bridge (2026-12-12)
+
+Commits `29c5a77`, `650fa9c`, and `6442d39` let `rescue-work clock`
+atomically publish a bounded PTP sysfs discovery report on verified NFS work
+storage, import newer validated reports through an opt-in hub timer, read the
+latest and history through authenticated APIs, and review the latest device
+list in Diagnose. Discovery is capability evidence only; synchronization,
+offset, and drift remain unmeasured. The full host suite passed, including
+106 frontend tests. Release `6442d39fb85e` is active on the Pi: the live
+clock APIs returned HTTP 200 with `null` and an empty history because there
+is no rescue snapshot, focused importer and UI tests passed, and `kvm-usb`,
+`kvm-web`, `kvm-hub`, and `kvm-bmc-video` remained active. The new clock timer
+is disabled. No rescue NFS or boot network was enabled, and the temporary
+staging copy was removed.
+
 ## M7 outcome target safety (2026-12-12)
 
 The existing playbook already rechecks the first read-only observation and
@@ -266,7 +281,7 @@ Reviewed 2026-11-15 against `SEMESTER-MVP.md`, the alternate dashboard plan, and
 | M7 Triage agent and supervised playbook | A deterministic read-only recommendation prototype exists. The capture path publishes an atomic still image and an authenticated endpoint rejects stale images. A live read-only observation endpoint combines GPIO power LED state, video heartbeat and the latest recorded memory finding; the console adds BMC health and shows the suggested first test. | Build image interpretation, one non-destructive test/playbook, session state, takeover, and approval flow. |
 | M8 Evaluation | A validated run-record scorer calculates TTR and agent first-test correctness; no hardware run data found. | Inject two faults on target hardware, review expected tests, measure recovery, and retain reproducible evidence. |
 
-The alternate dashboard plan also calls for inventory, monitoring, clock diagnostics, JTAG feasibility, maintenance findings, and reports. Rescue EDAC and DMI collectors can emit read-only snapshots, a PTP sysfs probe lists visible clock devices, and a Pi USB allowlist probe detects unverified JTAG adapter candidates. An operator can review and import DMI inventory, draft a memory finding from a reviewed EDAC snapshot, or record one by hand; an authenticated JSON report exports these records with recent audit events. There is no automatic collector-to-API bridge, boot-net inventory ingestion, BMC/SMBIOS merge, component map, diagnostic runner, offset/drift measurement, or verified JTAG operation. Clock and JTAG still need a target/probe capability matrix and API contracts. The VGA PCB branches are hardware design work and do not satisfy the management dashboard or BMC items.
+The alternate dashboard plan also calls for inventory, monitoring, clock diagnostics, JTAG feasibility, maintenance findings, and reports. Rescue EDAC, DMI, and PTP discovery collectors can emit read-only snapshots; opt-in hub importers and authenticated APIs serve all three when a reviewed NFS export exists. A Pi USB allowlist probe detects unverified JTAG adapter candidates. An operator can review and import DMI inventory, draft a memory finding from a reviewed EDAC snapshot, or record one by hand; an authenticated JSON report exports these records with recent audit events. Boot-net ingestion on actual target hardware, a component map, diagnostic runner, offset/drift measurement, and verified JTAG operation remain open. Clock and JTAG still need a target/probe capability matrix. The VGA PCB branches are hardware design work and do not satisfy the management dashboard or BMC items.
 
 ## Platform change (2026-11-16)
 
