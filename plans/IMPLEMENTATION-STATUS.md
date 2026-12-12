@@ -15,6 +15,14 @@ is no rescue snapshot, focused importer and UI tests passed, and `kvm-usb`,
 is disabled. No rescue NFS or boot network was enabled, and the temporary
 staging copy was removed.
 
+Commit `c12df16` adds the latest imported EDAC and PTP observations to the
+authenticated maintenance report as raw evidence or `null`. The full host
+suite passed again. Release `c12df1698c0e` is active on the Pi: the live
+report returned HTTP 200 with both fields and the existing
+`recorded-evidence-only` label; the clock APIs still show no snapshot, the
+clock timer remains disabled, focused importer and UI tests passed, and the
+four services above stayed active. The temporary staging copy was removed.
+
 ## M7 outcome target safety (2026-12-12)
 
 The existing playbook already rechecks the first read-only observation and
