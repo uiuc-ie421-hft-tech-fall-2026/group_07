@@ -1,5 +1,17 @@
 # Implementation status and integration order
 
+## M7 outcome target safety (2026-12-12)
+
+The existing playbook already rechecks the first read-only observation and
+records `changed`, `unchanged`, or `inconclusive`; it does not claim repair.
+Commit `8a4af3b` prevents a saved BMC session from comparing a replacement
+target after the hub configuration changes. A missing original target stops
+the follow-up and makes an outcome check inconclusive. The full host suite
+passed. Release `8a4af3b3d63c` is active on the Pi, where all 10 playbook
+tests passed, the authenticated live playbook read returned HTTP 200, and
+`kvm-usb`, `kvm-web`, `kvm-hub`, and `kvm-bmc-video` remained active. The
+temporary staging copy was removed. No target power or boot action was run.
+
 ## USB NCM profile software path (2026-12-11)
 
 Commits `12558d7` and `295bb7c` add an opt-in ConfigFS profile switch for
@@ -231,7 +243,7 @@ The software branch review after `99d3e35` merged the console video fallback, vi
 | M5 console | Rack and console, BMC bridge, media and NBD controls; capture remains visible until the BMC draws a frame. | Capture-node link, Pico HID parity, and repeated physical video/input checks. |
 | M6 BMC | X9 IPMI telemetry, power controls behind capability gates, iKVM bridge and read-only fleet view. | Supervised power-mutation acceptance, SOL, virtual media, other vendors, and long-run iKVM reliability. X9 fan duty is not usable with the present driver and firmware. |
 
-| M7 agent | Live read-only first-test playbook, persisted result and operator takeover; hosted agent approval machinery. | Multi-step supervised remediation, image interpretation, outcome verification, and reliable live model summary. |
+| M7 agent | Live read-only two-step playbook, persisted result, operator takeover, bounded fresh-image interpretation path, outcome recheck, and hosted agent approval machinery. | Supervised remediation, live image interpretation with an available capture frame, and reliable live model summary. |
 | M8 evaluation | Scorer and synthetic tests. | Two documented injected-fault runs with TTR and first-test correctness. |
 | Extended 6–13 | JTAG probe, EDAC/DMI collectors, inventory import, memory findings, monitor and rack view exist in varying degrees. | USB NCM enumeration, collector-to-API bridge, per-DIMM/CAD map, thermal camera, 5G/WireGuard, and the cited science primer are not accepted. The Vite/TypeScript migration remains optional. |
 
