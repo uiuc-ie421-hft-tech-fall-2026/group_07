@@ -16,7 +16,7 @@ class ComponentMapApiTest(unittest.TestCase):
             maps.mkdir()
             data = {"machine_id": "target-01", "model": "reviewed board",
                     "reviewed_source": "service manual page 12",
-                    "frus": [{"id": "dimm-a2", "label": "DIMM A2", "source_locator": "mc0/dimm2"}]}
+                    "frus": [{"id": "dimm-a2", "label": "DIMM A2", "slot_label": "A2", "source_locator": "mc0/dimm2"}]}
             (maps / "target-01.json").write_text(json.dumps(data))
             server = ServerFixture(extra_env={"KVM_COMPONENT_MAP_DIR": str(maps)}).start()
             self.addCleanup(server.stop)
@@ -41,6 +41,10 @@ class ComponentMapApiTest(unittest.TestCase):
             self.assertEqual(server.request("/api/component-map/target-01")[0], 422)
             data["machine_id"] = "target-01"
             data["frus"].append(data["frus"][0])
+            file.write_text(json.dumps(data))
+            self.assertEqual(server.request("/api/component-map/target-01")[0], 422)
+            data["frus"][1] = {"id": "dimm-b1", "label": "B1", "slot_label": "A2"}
+            data["frus"][0]["slot_label"] = "A2"
             file.write_text(json.dumps(data))
             self.assertEqual(server.request("/api/component-map/target-01")[0], 422)
             file.unlink()

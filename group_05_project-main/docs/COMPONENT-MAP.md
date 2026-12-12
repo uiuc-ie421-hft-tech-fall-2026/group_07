@@ -14,14 +14,15 @@ Example shape (labels and source are illustrative, not an X9 board map):
   "model": "reviewed board model",
   "reviewed_source": "service manual and on-site slot inspection",
   "frus": [
-    {"id": "dimm-a2", "label": "DIMM A2", "source_locator": "mc0/dimm2"}
+    {"id": "dimm-a2", "label": "DIMM A2", "slot_label": "A2", "source_locator": "mc0/dimm2"}
   ]
 }
 ```
 
 Create a map only after checking the board model and physical labels against
 the target and an authoritative service document. `source_locator` is an
-exact match to the locator recorded with a finding; do not infer it from a
+exact match to the locator recorded with a finding; `slot_label` is an exact
+match to its reviewed slot label. Do not infer either from a
 generic sensor name. The API validates the machine ID, bounded text, unique
 FRU IDs, regular file, size, and symlink refusal. A 404 means no reviewed map;
 a 422 means the configured map is invalid. A map is identification guidance,

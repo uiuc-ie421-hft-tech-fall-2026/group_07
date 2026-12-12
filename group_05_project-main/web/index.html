@@ -8,6 +8,7 @@
     <script src="triage_rules.js" defer></script>
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
+    <script src="component_map_ui.js" defer></script>
     <script src="console_status.js?v=netboot1" defer></script>
     <script src="overview.js?v=bmc3" defer></script>
     <script src="playbook.js" defer></script>
@@ -601,6 +602,18 @@
                 <h3>Memory findings</h3>
               </div>
               <p id="memory-finding-latest" class="note">Latest finding: loading…</p>
+
+              <details class="collapsible" id="component-map-review">
+                <summary>Review component map</summary>
+                <p class="note">A physical FRU map appears only after its board and labels have been reviewed. An exact match to a recorded finding highlights a component; it does not prove failure.</p>
+                <label class="boot-field" for="component-map-machine">
+                  <span>Target ID</span>
+                  <input id="component-map-machine" class="text-input" type="text" maxlength="64" placeholder="target-01" />
+                </label>
+                <button id="component-map-load" class="btn" type="button">Load reviewed map</button>
+                <p id="component-map-status" class="status-message" role="status" aria-live="polite"></p>
+                <ul id="component-map-list" class="record-list" aria-label="Reviewed FRU map"></ul>
+              </details>
 
               <details class="collapsible" id="edac-import">
                 <summary>Draft from a rescue-edac snapshot</summary>

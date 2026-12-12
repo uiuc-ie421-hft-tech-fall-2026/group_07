@@ -73,12 +73,21 @@ bool component_map_handle_http(mg_connection *c, mg_http_message *hm) {
                  text(map, "reviewed_source", 512, true) && cJSON_IsArray(frus) &&
                  cJSON_GetArraySize(frus) <= 128;
     std::set<std::string> seen;
+    std::set<std::string> seen_slots;
+    std::set<std::string> seen_locators;
     const cJSON *fru = nullptr;
     if (valid) cJSON_ArrayForEach(fru, frus) {
         const cJSON *fru_id = cJSON_GetObjectItemCaseSensitive(fru, "id");
         valid = cJSON_IsObject(fru) && cJSON_IsString(fru_id) && fru_id->valuestring &&
                 slug(fru_id->valuestring) && seen.insert(fru_id->valuestring).second &&
-                text(fru, "label", 128, true) && text(fru, "source_locator", 128, false);
+                text(fru, "label", 128, true) && text(fru, "slot_label", 64, false) &&
+                text(fru, "source_locator", 128, false);
+        const cJSON *slot = cJSON_GetObjectItemCaseSensitive(fru, "slot_label");
+        const cJSON *locator = cJSON_GetObjectItemCaseSensitive(fru, "source_locator");
+        if (valid && cJSON_IsString(slot) && slot->valuestring && *slot->valuestring)
+            valid = seen_slots.insert(slot->valuestring).second;
+        if (valid && cJSON_IsString(locator) && locator->valuestring && *locator->valuestring)
+            valid = seen_locators.insert(locator->valuestring).second;
         if (!valid) break;
     }
     if (!valid) { cJSON_Delete(map); error(c, 422, "invalid_component_map"); return true; }
