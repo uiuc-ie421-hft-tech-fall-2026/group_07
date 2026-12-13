@@ -385,8 +385,12 @@ class FanController:
         try:
             saved = json.loads(self.state_path.read_text())
         except (OSError, ValueError):
-            return
+            saved = None
         if not isinstance(saved, dict):
+            # A power cut can leave the file empty or half written. The hub may still
+            # have held the fans, so hand them back rather than trust nothing changed.
+            self.engaged = True
+            self.release("the fan state file was damaged, so the hub may still have held the fans")
             return
         if saved.get("mode") in MODES:
             self.mode = saved["mode"]
@@ -404,9 +408,18 @@ class FanController:
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.state_path.with_suffix(".tmp")
-            temporary.write_text(json.dumps({"mode": self.mode, "profile": self.profile,
-                                             "engaged": self.engaged, "saved_mode": self.saved_mode}))
+            with open(temporary, "w") as stream:
+                stream.write(json.dumps({"mode": self.mode, "profile": self.profile,
+                                         "engaged": self.engaged, "saved_mode": self.saved_mode}))
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(temporary, self.state_path)
+            # The rename is only durable once the directory entry reaches the disk.
+            directory = os.open(self.state_path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         except OSError:
             pass
 
@@ -684,11 +697,11 @@ def restore_from_state(config):
     try:
         saved = json.loads(path.read_text())
     except (OSError, ValueError) as error:
-        print(f"fans: cannot read {path} ({error}); check the BMC's fan mode directly", file=sys.stderr)
-        return 1
-    if not isinstance(saved, dict) or not saved.get("engaged"):
+        print(f"fans: cannot read {path} ({error}); handing the fans back to the BMC", file=sys.stderr)
+        saved = None
+    if isinstance(saved, dict) and not saved.get("engaged"):
         return 0
-    controller = FanController(config)  # loading an engaged state releases it
+    controller = FanController(config)  # loading an engaged or damaged state releases it
     if controller.engaged:
         print(f"fans: {controller.fault}", file=sys.stderr)
         return 1

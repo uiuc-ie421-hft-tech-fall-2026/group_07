@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -205,17 +206,40 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual((restarted.mode, restarted.profile), ("auto", "cool"))
             self.assertFalse(json.loads(path.read_text())["engaged"])
 
-    def test_a_damaged_state_file_does_not_stop_the_controller(self):
+    def test_a_damaged_state_file_hands_the_fans_back(self):
+        # After a power cut the file can be empty or half written while the BMC is still
+        # in full mode at the hub's last duty, so a damaged file is treated as engaged.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
-            for text in ("[]", "null", "{not json", '"auto"'):
+            for text in ("", "{", "[]", "null", "{not json", '"auto"'):
                 path.write_text(text)
-                controller = fans.FanController({"enabled": True}, backend=fans.DryRunBackend(),
+                backend = fans.DryRunBackend()
+                backend.mode = "full"
+                controller = fans.FanController({"enabled": True}, backend=backend,
                                                 state_path=str(path))
                 self.assertEqual(controller.mode, "advise")
+                self.assertFalse(controller.engaged)
+                self.assertEqual(backend.writes, [("mode", "standard")], text)
+                self.assertFalse(json.loads(path.read_text())["engaged"])
+                path.write_text(text)
                 with contextlib.redirect_stderr(io.StringIO()):
-                    restored = fans.restore_from_state({"fan_state_path": str(path)})
-                self.assertEqual(restored, 1 if text == "{not json" else 0)
+                    restored = fans.restore_from_state({"fan_state_path": str(path), "fan_backend": "dry-run"})
+                self.assertEqual(restored, 0)
+                self.assertFalse(json.loads(path.read_text())["engaged"])
+
+    def test_state_is_flushed_to_disk_before_and_after_the_rename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            h = Harness(state_path=str(path))
+            synced = []
+            real_fsync = fans.os.fsync
+            def fsync(descriptor):
+                synced.append(fans.os.path.exists(path))
+                real_fsync(descriptor)
+            with mock.patch.object(fans.os, "fsync", fsync):
+                h.controller.configure(mode="auto")
+            self.assertEqual(synced, [False, True])  # the temp file, then its directory
+            self.assertEqual(json.loads(path.read_text())["mode"], "auto")
 
     def test_oscillating_fans_are_reported_with_the_threshold_fix(self):
         h = Harness(control=False)
