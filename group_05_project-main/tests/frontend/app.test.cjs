@@ -373,6 +373,58 @@ test("HID capture gates keyboard and mouse input, maps reports, scales scroll, a
   assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
 });
 
+test("a dropped keyboard and mouse socket is reopened with backoff and says so meanwhile", async () => {
+  const h = createHarness(undefined, { immediateTimerDelays: [] });
+  await h.settle();
+  const first = latestSocket(h);
+  const fireRetry = (delay) => {
+    const entry = [...h.timers.entries()].find(([, timer]) => timer.delay === delay);
+    assert.ok(entry, `a reconnect is scheduled at ${delay} ms`);
+    h.timers.delete(entry[0]);
+    entry[1].callback();
+  };
+
+  first.onclose({ code: 1006, reason: "" });
+  await h.settle();
+  assert.match(h.byId("capture-status").innerHTML, /Input disconnected · reconnecting/);
+  assert.equal(h.calls.some((call) => call.url === "/api/auth/me"), true);
+  fireRetry(1000);
+  assert.equal(h.sockets.length, 2);
+  // Still down: the next try waits twice as long.
+  h.sockets[1].onclose({ code: 1006, reason: "" });
+  await h.settle();
+  fireRetry(2000);
+  assert.equal(h.sockets.length, 3);
+  const reopened = latestSocket(h);
+  assert.equal(reopened.url, "ws://kvm.local:8000/control");
+  reopened.onopen();
+  assert.deepEqual(reopened.sent, [{ type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] }]);
+  assert.doesNotMatch(h.byId("capture-status").innerHTML, /disconnected/);
+
+  // A successful open resets the backoff; input flows on the new socket.
+  reopened.onclose({ code: 1006, reason: "" });
+  await h.settle();
+  fireRetry(1000);
+  latestSocket(h).onopen();
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  await h.document.fire("keydown", { code: "KeyA" });
+  assert.deepEqual(latestSocket(h).sent.at(-1), { type: "keyboard", modifiers: 0, keys: [4, 0, 0, 0, 0, 0] });
+});
+
+test("a keyboard and mouse socket closed by an expired session goes to the login page", async () => {
+  let expired = false;
+  const h = createHarness(async (url) => (expired && url === "/api/auth/me" ? response({}, { ok: false, status: 401 }) : undefined),
+                          { immediateTimerDelays: [] });
+  await h.settle();
+  expired = true;
+  const replaced = [];
+  h.context.location.replace = (url) => replaced.push(url);
+  latestSocket(h).onclose({ code: 1006, reason: "" });
+  await h.settle();
+  assert.deepEqual(replaced, ["/login.html?next=/"]);
+  assert.equal([...h.timers.values()].some((timer) => timer.delay === 1000), false);
+});
+
 test("WHEP negotiates receive-only video, attaches tracks, and updates connection state", async () => {
   const h = createHarness(undefined, { immediateTimerDelays: [] });
   await h.settle();
