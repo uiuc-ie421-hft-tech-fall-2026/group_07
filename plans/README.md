@@ -17,17 +17,21 @@ Each feature folder: `README.md`, topic docs, **`IMPLEMENTATION.md`**.
 
 ---
 
-## Baseline (prototype today)
+## Baseline (historical copy on the `hardware` branch)
 
-| Capability | Status | Canonical path |
+This is the plan as of the October integration. The software and its current
+status live on `main`: see `plans/README.md` and `plans/IMPLEMENTATION-STATUS.md`
+there, which link each capability to the commit that added it and its tests.
+
+| Capability | Status on `main` | Canonical path |
 |---|---|---|
 | HDMI → WHEP | Done | MediaMTX |
 | HID | Done | **`WS /control`** |
-| USB media | Done | `/api/files`, `/upload`, `/mount_file`, `/delete` |
-| NBD | Done | `/api/drives`, `/mount`, `/unmount`, `/ws/client` |
+| USB media | Done | `/api/files`, `/api/upload`, `/api/mount_file`, `/api/delete` |
+| NBD | Done | `/api/drives`, `/api/mount`, `/api/unmount`, `WS /ws/client` |
 | Power pulse | Done | empty-body `/api/power` → GPIO pulse |
-| Auth / TLS / audit | Missing | |
-| Netboot catalog | Missing | will be `/api/boot-images` (not `/api/files`) |
+| Auth / TLS / audit | Done | `/api/auth/login`, `/api/auth/logout`, `/api/audit`; TLS at Caddy |
+| Netboot catalog | Done | `/api/boot-images`, `PATCH /api/netboot` (not `/api/files`) |
 
 ---
 

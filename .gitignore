@@ -1,1 +1,12 @@
 .commit-tests.*/
+# Python bytecode, wherever a script or test runs
+__pycache__/
+*.py[cod]
+# Receipts and scratch that file transfers leave in a checkout (signed URLs)
+transfer.json
+chassis-review-transfer/
+chassis-transfer-temp/
+# Intentional offline backups stay local, named pi-backup-YYYY-MM-DD/ with a RECOVERY.md
+pi-backup-*/
+# Scratch output from hardware tools
+hardware/kvm16/usb-16in/tmp/
