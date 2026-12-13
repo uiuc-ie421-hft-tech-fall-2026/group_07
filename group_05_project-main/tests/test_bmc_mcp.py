@@ -500,6 +500,46 @@ class ScreenTest(unittest.TestCase):
             sol.encode_input(["hyper"])
 
 
+class SolSessionTest(unittest.TestCase):
+    class Ipmitool:
+        def __init__(self):
+            self.runs = []
+
+        def run(self, *args, timeout=None):
+            self.runs.append(args)
+            return ""
+
+        def argv(self, *args):
+            return ["ipmitool", *args], {}
+
+    class Exited:
+        pid = -1
+
+        def poll(self):
+            return 1
+
+    def spawn_refused(self, argv, env):
+        read_end, write_end = os.pipe()
+        os.write(write_end, b"Info: SOL payload already active on another session\n")
+        os.close(write_end)
+        return self.Exited(), read_end
+
+    def test_busy_payload_is_left_alone_without_takeover(self):
+        # serial_console is a read tool: finding someone else's SOL session must not end it.
+        ipmitool = self.Ipmitool()
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            sol.session(ipmitool, seconds=0.1, settle=0.2, spawn=self.spawn_refused)
+        self.assertEqual(caught.exception.kind, "busy")
+        self.assertIn("takeover=true", str(caught.exception))
+        self.assertNotIn(("sol", "deactivate"), ipmitool.runs)
+
+    def test_takeover_ends_the_other_session(self):
+        ipmitool = self.Ipmitool()
+        with self.assertRaises(ipmi.IpmiError):
+            sol.session(ipmitool, seconds=0.1, settle=0.2, takeover=True, spawn=self.spawn_refused)
+        self.assertIn(("sol", "deactivate"), ipmitool.runs)
+
+
 class TargetsTest(unittest.TestCase):
     def test_ini_with_hub_section_and_password_file(self):
         with tempfile.TemporaryDirectory() as temp:
