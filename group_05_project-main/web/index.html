@@ -12,6 +12,7 @@
     <script src="console_status.js?v=netboot1" defer></script>
     <script src="overview.js?v=bmc3" defer></script>
     <script src="playbook.js" defer></script>
+    <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
     <script src="audit.js" defer></script>
     <script src="video_health.js" defer></script>
@@ -595,6 +596,15 @@
             </section>
 
             <!-- ================= Diagnose ================= -->
+            <section class="panel-section" data-panel-tab="diagnose" hidden>
+              <div class="section-title"><h3>Read-only diagnostic snapshot</h3></div>
+              <p class="note">Collect current BMC health, inventory, events, and local observation for one selected server. A saved snapshot records evidence, not a diagnosis.</p>
+              <label for="diagnostic-run-server">BMC target</label>
+              <select id="diagnostic-run-server" class="text-input"></select>
+              <button id="diagnostic-run-start" class="btn" type="button" disabled>Collect snapshot</button>
+              <p id="diagnostic-run-status" class="status-message" role="status" aria-live="polite"></p>
+              <ul id="diagnostic-run-sources" class="record-list" aria-label="Diagnostic source status"></ul>
+            </section>
             <section class="panel-section" data-panel-tab="diagnose" hidden>
               <div class="section-title">
                 <h3>PTP clock discovery</h3>

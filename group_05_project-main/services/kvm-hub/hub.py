@@ -50,6 +50,7 @@ import targets as target_config  # noqa: E402
 from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
 from playbook import Playbook  # noqa: E402
+from diagnostic_run import DiagnosticRun  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
@@ -134,6 +135,7 @@ class HubService:
         self.ca_path = ca_path or os.environ.get("KVM_CADDY_CA") or CADDY_CA
         self.network_conf = network_conf
         self.playbook = Playbook(hub, self.auth_url, agents.state_dir, agents)
+        self.diagnostic_run = DiagnosticRun(hub, self.auth_url, agents.state_dir)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -384,6 +386,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
                 return self.send_json(200, service.fleet.status())
+            if path == "diagnostic-run" and method == "GET":
+                return self.send_json(200, {"run": service.diagnostic_run.current()})
+            if path == "diagnostic-run" and method == "POST":
+                if not need("operator"):
+                    return
+                result = service.diagnostic_run.run(self.read_json().get("server"),
+                                                    self.headers.get("Cookie", ""), name)
+                service.hub.audit({"tool": "diagnostic_evidence_run", "actor": name, "ok": True,
+                                   "arguments": {"server": result["server"],
+                                                 "sources": {key: value["status"] for key, value
+                                                             in result["sources"].items()}}})
+                return self.send_json(200, {"run": result})
             match = re.fullmatch(r"inventory/bmc/([A-Za-z0-9_.-]{1,64})", path)
             if match and method == "GET":
                 server = match.group(1)

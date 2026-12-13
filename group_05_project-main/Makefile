@@ -42,7 +42,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-jtag-probe test-pico-hid test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-jtag-probe test-pico-hid test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -208,7 +208,7 @@ test-usb-ncm: $(BUILD_DIR)/kvm-web-test
 
 NODE ?= node
 test-frontend:
-	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/memory_sel_ui.test.cjs tests/clock_observations_ui.test.cjs tests/component_map_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/fan_control_ui.test.cjs tests/inventory_ui.test.cjs tests/playbook_ui.test.cjs tests/console_ui.test.cjs tests/hub_ui.test.cjs tests/servers_ui.test.cjs tests/rack_ui.test.cjs
+	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/memory_sel_ui.test.cjs tests/clock_observations_ui.test.cjs tests/component_map_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/fan_control_ui.test.cjs tests/inventory_ui.test.cjs tests/playbook_ui.test.cjs tests/diagnostic_run_ui.test.cjs tests/console_ui.test.cjs tests/hub_ui.test.cjs tests/servers_ui.test.cjs tests/rack_ui.test.cjs
 
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh lab/*.sh; do bash -n "$$script" || exit; done
@@ -216,7 +216,10 @@ test-scripts:
 test-playbook:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook
 
-test: test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts
+test-diagnostic-run:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_diagnostic_run
+
+test: test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits or upload interface changes.
 $(OBJS): Makefile

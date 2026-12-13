@@ -380,6 +380,27 @@ class MergedInventoryTest(GatewayCase):
                           "bmc": "FRU-2", "conflict": True})
 
 
+class DiagnosticRunApiTest(GatewayCase):
+    def test_operator_route_and_read_only_latest(self):
+        seen = []
+        self.service.diagnostic_run.current = lambda: None
+
+        def run(server, cookie, actor):
+            seen.append((server, cookie, actor))
+            return {"server": server, "sources": {"overview": {"status": "observed"}}}
+
+        self.service.diagnostic_run.run = run
+        path = "/hub/api/diagnostic-run"
+        self.assertEqual(self.json_request("GET", path)[0], 401)
+        self.assertEqual(self.json_request("POST", path, {"server": "x9"})[0], 401)
+        self.assertEqual(self.json_request("GET", path, headers={"Cookie": "session=op"})[1],
+                         {"run": None})
+        status, result = self.json_request("POST", path, {"server": "x9"},
+                                           {"Cookie": "session=op"})
+        self.assertEqual((status, result["run"]["server"]), (200, "x9"))
+        self.assertEqual(seen, [("x9", "session=op", "bob")])
+
+
 class PlaybookPreviewApiTest(GatewayCase):
     def test_manual_work_route_requires_operator_and_does_not_audit_note(self):
         seen = []

@@ -1,5 +1,15 @@
 # Implementation status and integration order
 
+## Read-only diagnostic snapshot (2026-12-12)
+
+The Diagnose page can now ask an operator to select one configured BMC and
+collect a bounded, read-only snapshot: BMC overview, inventory, recent events,
+and the hub console's local power/video observation, explicitly unlinked from
+the selected BMC. The hub stores the latest result
+atomically with source-specific availability and a `recorded-evidence-only`
+label. This does not start a rescue boot, infer a fault, or actuate the target.
+Live Pi acceptance and full-suite results follow after deployment.
+
 ## Live M7 summary and supervised work (2026-12-12)
 
 The live authenticated fleet API reports one server and an accepted OpenAI
@@ -313,9 +323,9 @@ The software branch review after `99d3e35` merged the console video fallback, vi
 | M5 console | Rack and console, BMC bridge, media and NBD controls; capture remains visible until the BMC draws a frame. | Capture-node link, Pico HID parity, and repeated physical video/input checks. |
 | M6 BMC | X9 IPMI telemetry, power controls behind capability gates, iKVM bridge and read-only fleet view. | Supervised power-mutation acceptance, SOL, virtual media, other vendors, and long-run iKVM reliability. X9 fan duty is not usable with the present driver and firmware. |
 
-| M7 agent | Live read-only two-step playbook, persisted result, operator takeover, bounded fresh-image interpretation path, outcome recheck, and hosted agent approval machinery. | Supervised remediation, live image interpretation with an available capture frame, and reliable live model summary. |
+| M7 agent | Live read-only two-step playbook, persisted result, operator takeover and manual-work record, bounded fresh-image interpretation path, outcome recheck, and hosted agent approval machinery. The live fleet summary is healthy as of 2026-12-12. | Automated remediation acceptance and live image interpretation with an available capture frame. |
 | M8 evaluation | Scorer and synthetic tests. | Two documented injected-fault runs with TTR and first-test correctness. |
-| Extended 6–13 | JTAG probe, EDAC/DMI collectors, inventory import, memory findings, monitor and rack view exist in varying degrees. | USB NCM enumeration, collector-to-API bridge, per-DIMM/CAD map, thermal camera, 5G/WireGuard, and the cited science primer are not accepted. The Vite/TypeScript migration remains optional. |
+| Extended 6–13 | JTAG probe, EDAC/DMI/PTP collectors and import APIs, inventory import, memory findings, reviewed FRU map API and UI, read-only diagnostic snapshot, monitor and rack view exist in varying degrees. | USB NCM target enumeration, real rescue snapshot collection, reviewed X9 physical slot map, thermal camera, 5G/WireGuard, and the cited science primer are not accepted. The Vite/TypeScript migration remains optional. |
 
 The BMC video bridge now uses HTTPS for `web = auto`. The live X9's explicit URL was changed from HTTP to HTTPS after a TLS 1.0 probe. Because this older BMC cannot pass normal certificate validation, the bridge checks the SHA-256 fingerprint of its leaf certificate before sending login credentials. Other BMC clients using `verify_tls = 0` do not inherit that bridge-specific pin. A long-run video/input check remains open for the target.
 
@@ -364,7 +374,7 @@ The table below records the 2026-11-30 branch inventory. Since then, the Orange 
 | M6 / D1 BMC | Redfish power actions behind `POWER_ACTIONS=1`, one-hour sensor trends; `services/kvm-mcp` IPMI MCP server with per-server detection and drivers for Supermicro X9, X10+, Dell iDRAC 7/8, generic IPMI and Redfish-only BMCs; IPMI reads and unreached power commands fall back to Redfish; `get_pcie_devices` reports PCIe devices, link state, card sensors and logged bus errors | X9 power state, sensors, SEL, browser console image and input have been observed on hardware. X9 fan duty, SOL, and power mutation remain unverified; Dell fan commands and Redfish PCIe properties have only fake and documentation checks. |
 | M7 / D3 agent | Hosted hub agent (Claude or an OpenAI-compatible endpoint) with an access cap, console approvals for changes, and an optional read-only health check | Image interpretation, a non-destructive playbook, takeover |
 | Hub gateway | `/mcp` for agents on other PCs with hub-issued tokens, `/ca.crt`, Hub page with per-OS setup, one- or two-port networking (`docs/HUB-NETWORK.md`) | P1 partial: capture and netboot paths absent. P5: BMC path over `end0.10` live; boot and capture networks incomplete ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md)). A bad-token `/mcp` request through Caddy (98b381c) and `console_screenshot` over `/mcp` (614e301) were seen on the hub; an agent on another PC with a hub token, `/ca.crt` and the per-OS setup have no recorded check |
-| Fleet view | Servers page: every BMC target polled read-only, worst first, with an agent-written summary | The hub lists the X9's power, sensors and SEL, but the fleet summary reports an upstream model API 400, so the agent-written summary is not accepted live; other BMC vendors unverified ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md), M6, M7) |
+| Fleet view | Servers page: every BMC target polled read-only, worst first, with an agent-written summary | The X9's power, sensors and SEL and a non-stale agent summary were accepted live on 2026-12-12; other BMC vendors remain unverified. The upstream model API 400 in [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md) is dated evidence. |
 | D2 alerts | The health check writes alerts to `/var/lib/kvm/agent/alerts.jsonl` and the Hub page lists them | These alerts are not delivered to people; `kvm-monitor` (below) notifies people from its own checks of the target and the fleet, and that delivery is not verified live ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md), D2) |
 
 Since merged into `main`: a separate `kvm-monitor` service that notifies people (D2), from `claude/hub-monitor-gw` in f32a646, and fan control on the Redfish sidecar (D4), from `claude/bmc-fan-tuning-gw` in 69861ae. The `claude/hub-monitor` and `claude/bmc-fan-tuning` branches still on origin end in same-titled commits (8732f48, 3cf739d) that are not ancestors of `main`, which has 5cc655e and 48fe776 instead. Both features have software tests only ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md), D2, D4). Of the platform items, P1 is partial, P2 is blocked by the capture node and its link, P4 is unverified on hardware, and P5's BMC path is live while the boot and capture networks are incomplete ([VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md)); there is still no hardware run data for M8.
