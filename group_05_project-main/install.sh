@@ -55,7 +55,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ "$ROTATE_AUTH" == 1 ]]; then
-    echo "Choose a new password for the admin account (at least 12 characters)."
+    echo "Choose a new password for the admin account."
     # No password argument, environment variable, or generated credential is logged.
     AUTH_LINE="$(bash scripts/gen_password.sh)"
     AUTH_TMP="$(mktemp)"

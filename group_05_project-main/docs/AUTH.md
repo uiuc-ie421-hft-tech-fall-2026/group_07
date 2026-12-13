@@ -10,7 +10,7 @@ From the project directory on the Pi:
 KVM_HOST=kvm.lab ./install.sh
 ```
 
-The installer installs Caddy and Argon2, asks for a new admin password when needed, validates the proxy configuration, and enables the services. No usable account is included in either repository password file. Passwords need at least 12 characters and are entered twice without echo. Existing custom accounts are retained. The old shared admin hash is removed during migration and existing sessions are invalidated. A noninteractive install must provision `/etc/kvm/auth.conf` first using `scripts/gen_password.sh --stdin` with a password supplied through standard input by the provisioning system.
+The installer installs Caddy and Argon2, asks for a new admin password when needed, validates the proxy configuration, and enables the services. No usable account is included in either repository password file. Any non-empty password is accepted; it is entered twice without echo. Existing custom accounts are retained. The old shared admin hash is removed during migration and existing sessions are invalidated. A noninteractive install must provision `/etc/kvm/auth.conf` first using `scripts/gen_password.sh --stdin` with a password supplied through standard input by the provisioning system.
 
 `KVM_HOST` is a hostname or IPv4 address, without a scheme or port. Resolve that name to the Pi (DNS or a client hosts entry), then open `https://kvm.lab/login.html` using your chosen host. Sign in as `admin` using the password configured during installation.
 

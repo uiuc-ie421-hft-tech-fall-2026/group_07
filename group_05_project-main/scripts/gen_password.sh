@@ -42,8 +42,8 @@ else
   fi
   unset CONFIRM
 fi
-if [[ ${#PASSWORD} -lt 12 ]]; then
-  echo "Choose a password with at least 12 characters." >&2
+if [[ -z "$PASSWORD" ]]; then
+  echo "The password cannot be empty." >&2
   exit 1
 fi
 
