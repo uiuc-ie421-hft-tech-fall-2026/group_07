@@ -16,6 +16,8 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
   `/hub/api/console/frame` takes the frames the browser BMC console decodes (`web/console_frames.js`,
   every 4 s while that console is visible): an X9 serves one iKVM session, so while the console holds
   it `console_screenshot` returns the latest frame (under 30 s old) instead of the blank BMC preview.
+  Only operators and admins may post frames, since agents treat them as the server's screen; a
+  viewer's console stops sharing after the first refusal.
 
 `agent.py` is the hub's own agent. Its model is Claude through the Anthropic API with the owner's key
 (official `anthropic` SDK, installed into `/var/lib/kvm/hub-venv` by `install.sh`; defaults to

@@ -22,19 +22,21 @@
   }
 
   let sending = false;
+  let refused = false; // a viewer may watch the console but not supply the screen agents see
   async function share() {
-    if (sending || !shouldShare(document)) return;
+    if (refused || sending || !shouldShare(document)) return;
     const canvas = consoleCanvas(document);
     sending = true;
     try {
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
       if (blob) {
-        await fetch(ENDPOINT, {
+        const response = await fetch(ENDPOINT, {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "image/jpeg" },
           body: blob
         });
+        if (response.status === 403) refused = true;
       }
     } catch {
       // The next tick tries again; a missing frame only makes the screenshot fall back.

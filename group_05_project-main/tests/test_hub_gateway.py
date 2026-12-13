@@ -189,7 +189,8 @@ class FakeConsole:
     """Stands in for kvm-web's /api/auth/me."""
 
     USERS = {"session=admin": {"user": "alice", "role": "admin"},
-             "session=op": {"user": "bob", "role": "operator"}}
+             "session=op": {"user": "bob", "role": "operator"},
+             "session=view": {"user": "carol", "role": "viewer"}}
     INVENTORY = {"machine_id": "target-01", "source": "linux_dmi",
                  "system": {"vendor": "Example", "product": "Server", "serial": "DMI-1"},
                  "board": {"name": "Board A", "serial": "BOARD-1"}, "bios": {"version": "2.0"}}
@@ -573,6 +574,9 @@ class HubApiTest(GatewayCase):
 
         jpeg = b"\xff\xd8\xff\xe0" + b"\0" * 200
         self.assertEqual(post(jpeg, {})[0], 401)
+        # Agents take this frame as the server's screen: a viewer must not be able to supply it.
+        self.assertEqual(post(jpeg, {"Cookie": "session=view"}), (403, {"error": "operator role required"}))
+        self.assertFalse((frames / "127.0.0.1.jpg").exists())
         self.assertEqual(post(b"<html>not an image</html>" * 4, self.OPERATOR)[0], 400)
         status, reply = post(jpeg, self.OPERATOR)
         self.assertEqual((status, reply), (200, {"host": "127.0.0.1", "bytes": len(jpeg)}))
