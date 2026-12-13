@@ -20,7 +20,14 @@ def find(lst, id_):
     return next(i for i in lst if i.get("id") == id_)
 
 
+def swap_selector_bits(d):
+    by_net = {m["net"]: m for m in d["gpio"]["map"]}
+    for key in ("pin", "bcm"):
+        by_net["S2"][key], by_net["S3"][key] = by_net["S3"][key], by_net["S2"][key]
+
+
 FAULTS = {
+    "unique, valid selector pins swapped relative to PCB J1": swap_selector_bits,
     "VGA pitch too tight for the plug hoods":
         lambda d: d["panels"]["1U_rear"][2]["array"].update(pitch=21.5),
     "fan grille runs into the 1U lid flange":
@@ -81,6 +88,14 @@ FAULTS = {
 
 
 def main():
+    carrier = build.load(build.ROOT / "pcb" / "design.json")
+    selector = build.load(build.ROOT.parent / "usb-16in" / "design.json")
+    power = next(part["pins"] for part in selector["parts"] if part["ref"] == "J19")
+    power["1"], power["2"] = power["2"], power["1"]
+    ck = build.Checks()
+    build.check_usb_harness(carrier, selector, ck)
+    assert len(ck.failed) == 2, "both reversed power contacts must fail"
+    print("caught: reversed selector power cable at J19")
     base = failures(lambda d: None)
     assert not base, f"design should pass: {base}"
     bad = []
@@ -92,7 +107,7 @@ def main():
     if bad:
         print(f"{len(bad)} injected faults were not caught")
         return 1
-    print(f"all {len(FAULTS)} injected faults caught")
+    print(f"all {len(FAULTS) + 1} injected faults caught")
     return 0
 
 

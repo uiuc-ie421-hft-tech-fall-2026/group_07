@@ -170,7 +170,7 @@
     }
   ],
   "limits": "Ideal connectivity/sequence only; analog bandwidth, EDID timing and mechanical fit require physical tests",
-  "verification_scope": "VGA subsystem only; USB selector not implemented or verified",
+  "verification_scope": "VGA subsystem only; the USB selector has separate circuit and transition checks",
   "fault_injection": [
     {
       "fault": "swapped_banks",

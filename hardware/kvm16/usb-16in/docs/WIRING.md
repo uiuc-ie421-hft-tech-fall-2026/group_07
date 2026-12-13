@@ -1,4 +1,4 @@
-# Wiring, PoE power and port numbering
+# Wiring, board power and port numbering
 
 ## Sixteen rear host leads
 
@@ -16,13 +16,13 @@ Use USB 2.0 shielded cable and keep D+/D− twisted to the termination. Do not i
 
 ## Pi data connection J17
 
-The confirmed Pi is powered by a **PoE HAT**. Use a short, Pi-only modified USB 2.0 A-to-C cable, retaining the molded USB-C plug and its existing CC arrangement. Remove the USB-A end and wire D−→J17.1, D+→J17.2, GND→J17.3 and shield/drain→J17.4. Plug the USB-C end into the Pi's device port. **Individually insulate the unused VBUS conductor and leave it disconnected from this board and every host.** On a powered Pi, that loose conductor can itself be at 5 V; do not treat it as a harmless dead wire. No new CC resistor or user-accessible generic USB-C output is specified.
+In the appliance, the BMC carrier feeds the Pi 4B through J1 pins 2 and 4. The standalone selector can use a PoE HAT. Use a short, Pi-only modified USB 2.0 A-to-C cable, retaining the molded USB-C plug and its existing CC arrangement. Remove the USB-A end and wire D−→J17.1, D+→J17.2, GND→J17.3 and shield/drain→J17.4. Plug the USB-C end into the Pi's device port. **Individually insulate the unused VBUS conductor and leave it disconnected from this board and every host.** On a powered Pi, that loose conductor can itself be at 5 V; do not treat it as a harmless dead wire. No new CC resistor or user-accessible generic USB-C output is specified.
 
 The [Pi 4 reduced schematic](https://pip-assets.raspberrypi.com/categories/545-raspberry-pi-4-model-b/documents/RP-008345-DS-1-raspberry-pi-4-reduced-schematics.pdf?disposition=inline) connects Type-C VBUS to the Pi's 5 V rail. This is why a host power wire must not pass through the selector into the Pi. The [official OTG application note](https://pip-assets.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/RP-009276-WP-1-Using%20OTG%20mode%20on%20Raspberry%20Pi%20SBCs) documents USB-C device-mode use. Configure `dtoverlay=dwc2,dr_mode=peripheral` and test both plug orientations.
 
 ## Board power J19
 
-J19.1 takes local 5 V from the PoE-powered Pi header's 5 V rail; J19.2 is ground. F1 protects this board's branch and U19 generates its own 3.3 V. Reserve 100 mA of the actual HAT's remaining 5 V budget for planning, and measure the assembled draw. This allocation is not the Pi/capture/whole-chassis budget. Do not parallel U19 with the Pi's 3.3 V regulator or feed J19 from any server USB lead. Verify voltage, header access and available current for the actual HAT model before assembly.
+In the appliance, connect carrier J9.1 (5 V) to selector J19.1 and J9.2 (GND) to J19.2. With a standalone PoE HAT, supply these pins from the Pi header instead. F1 protects this board's branch and U19 generates its own 3.3 V. For standalone use, reserve 100 mA of the actual HAT's remaining 5 V budget for planning, and measure the assembled draw. This allocation is not the Pi/capture/whole-chassis budget. Do not parallel U19 with the Pi's 3.3 V regulator or feed J19 from any server USB lead. Verify voltage, header access and available current for the actual HAT model before assembly.
 
 ## Control J18
 
@@ -35,7 +35,7 @@ J19.1 takes local 5 V from the PoE-powered Pi header's 5 V rail; J19.2 is ground
 | 8 | PI_3V3 | Pi-domain status pull-up supply only |
 | 9 | GND | Common |
 
-Share only the four GPIO address sources with the VGA controller. These land nets feed USB input resistors/buffers; do not join the boards' internal output signals or regulator rails. The USB request is separate from every VGA enable. A tentative BCM mapping is S0=5, S1=6, S2=12, S3=13, bank enables=16/18/19/26, VGA output enable=20, USB request=21, USB absent input=22. Existing power-button **GPIO17 remains reserved**, matching the current application configuration and default. This is an allocation to check against the exact HAT and other GPIO users, not an installed configuration. Keep GPIO0/1 and2/3 free for HAT ID/I²C. Header breakout height must fit under the 1U lid.
+In the appliance, wire carrier J8 straight through to selector J18, pins 1–9. S0/S1 use BCM5/6 (header pins 29/31). S2/S3 use BCM23/24 (pins 16/18). BCM12/13 (pins 32/33) drive the fans. USB_REQUEST uses BCM21 and USB_HOST_ABSENT uses BCM22. Keep optional application overrides for CMOS clear, power LED and reset on BCM22/23/27 disabled with this carrier. GPIO17 stays reserved for the power button. See the [complete carrier GPIO table](../../appliance/docs/BMC-BOARD.md#gpio-map-bcm).
 
 ## Startup and switching
 

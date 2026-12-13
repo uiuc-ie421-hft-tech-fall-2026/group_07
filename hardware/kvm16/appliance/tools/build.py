@@ -270,13 +270,49 @@ def check_power(d, ck):
     return out
 
 
+def check_usb_harness(carrier, selector, ck):
+    carrier_parts = {part["ref"]: part["pins"] for part in carrier["parts"]}
+    selector_parts = {part["ref"]: part["pins"] for part in selector["parts"]}
+    cables = [
+        ("J8", "J18", [
+            ("GND", "GND"), ("S0", "GPIO_S0"), ("S1", "GPIO_S1"),
+            ("S2", "GPIO_S2"), ("S3", "GPIO_S3"), ("USB_REQ", "GPIO_REQUEST"),
+            ("HOST_ABSENT", "PI_HOST_ABSENT"), ("PI_3V3", "PI_3V3"), ("GND", "GND"),
+        ]),
+        ("J9", "J19", [("5V", "5V_IN"), ("GND", "GND")]),
+    ]
+    for source, target, expected in cables:
+        left = carrier_parts[source]
+        right = selector_parts[target]
+        ck.add("gpio", f"{source} to {target}: matching contact counts", len(left) == len(right) == len(expected))
+        for i, nets in enumerate(expected, 1):
+            pin = str(i)
+            actual = left.get(pin, {}).get("net"), right.get(pin, {}).get("net")
+            ck.add("gpio", f"{source}.{pin} to {target}.{pin}: {nets[0]} to {nets[1]}", actual == nets)
+
+
 def check_gpio(d, ck):
     g = d["gpio"]
     bcms = [m["bcm"] for m in g["map"]]
     nets = [m["net"] for m in g["map"]]
     ck.add("gpio", "each BCM used once", len(bcms) == len(set(bcms)))
     ck.add("gpio", "each net assigned once", len(nets) == len(set(nets)))
+    pcb = load(ROOT / "pcb" / "design.json")
+    check_usb_harness(pcb, load(ROOT.parent / "usb-16in" / "design.json"), ck)
+    header = next(part["pins"] for part in pcb["parts"] if part["ref"] == "J1")
+    net_names = {
+        "I2C1_SDA": "SDA", "I2C1_SCL": "SCL", "UART_TX": "P_TXD", "UART_RX": "P_RXD",
+        "USB_REQUEST": "P_USB_REQ", "USB_HOST_ABSENT": "P_HOST_ABSENT",
+        "POE_PRESENT": "POE_PRESENT", "AUX_PRESENT": "AUX_PRESENT",
+    }
+    assigned = {str(m["pin"]) for m in g["map"]}
+    wired = {str(pin) for pin in PI_HEADER if header.get(str(pin), {}).get("net")}
+    ck.add("gpio", "allocation covers exactly the wired GPIOs on PCB J1", assigned == wired)
     for m in g["map"]:
+        net = m["net"]
+        pcb_net = net_names.get(net, "P_" + net)
+        ck.add("gpio", f"{net}: PCB J1 pin {m['pin']} carries {pcb_net}",
+               header.get(str(m["pin"]), {}).get("net") == pcb_net)
         ck.add("gpio", f"{m['net']}: BCM{m['bcm']} is physical pin {m['pin']}", PI_HEADER.get(m["pin"]) == m["bcm"])
         ck.add("gpio", f"{m['net']}: not a reserved pin", str(m["bcm"]) not in g["reserved"])
         if m["dir"] == "pwm":

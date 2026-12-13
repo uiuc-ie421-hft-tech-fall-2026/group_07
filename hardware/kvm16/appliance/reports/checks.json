@@ -1,7 +1,7 @@
 {
  "status": "PASS",
  "failed": 0,
- "total": 449,
+ "total": 485,
  "power": [
   {
    "variant": "1U",
@@ -2478,6 +2478,96 @@
   },
   {
    "group": "gpio",
+   "check": "J8 to J18: matching contact counts",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.1 to J18.1: GND to GND",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.2 to J18.2: S0 to GPIO_S0",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.3 to J18.3: S1 to GPIO_S1",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.4 to J18.4: S2 to GPIO_S2",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.5 to J18.5: S3 to GPIO_S3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.6 to J18.6: USB_REQ to GPIO_REQUEST",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.7 to J18.7: HOST_ABSENT to PI_HOST_ABSENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.8 to J18.8: PI_3V3 to PI_3V3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J8.9 to J18.9: GND to GND",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J9 to J19: matching contact counts",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J9.1 to J19.1: 5V to 5V_IN",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "J9.2 to J19.2: GND to GND",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "allocation covers exactly the wired GPIOs on PCB J1",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SDA: PCB J1 pin 3 carries SDA",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "I2C1_SDA: BCM2 is physical pin 3",
    "ok": true,
    "detail": ""
@@ -2485,6 +2575,12 @@
   {
    "group": "gpio",
    "check": "I2C1_SDA: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "I2C1_SCL: PCB J1 pin 5 carries SCL",
    "ok": true,
    "detail": ""
   },
@@ -2502,6 +2598,12 @@
   },
   {
    "group": "gpio",
+   "check": "POE_PRESENT: PCB J1 pin 7 carries POE_PRESENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "POE_PRESENT: BCM4 is physical pin 7",
    "ok": true,
    "detail": ""
@@ -2509,6 +2611,12 @@
   {
    "group": "gpio",
    "check": "POE_PRESENT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S0: PCB J1 pin 29 carries P_S0",
    "ok": true,
    "detail": ""
   },
@@ -2526,6 +2634,12 @@
   },
   {
    "group": "gpio",
+   "check": "S1: PCB J1 pin 31 carries P_S1",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "S1: BCM6 is physical pin 31",
    "ok": true,
    "detail": ""
@@ -2533,6 +2647,12 @@
   {
    "group": "gpio",
    "check": "S1: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "S2: PCB J1 pin 16 carries P_S2",
    "ok": true,
    "detail": ""
   },
@@ -2550,6 +2670,12 @@
   },
   {
    "group": "gpio",
+   "check": "S3: PCB J1 pin 18 carries P_S3",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "S3: BCM24 is physical pin 18",
    "ok": true,
    "detail": ""
@@ -2557,6 +2683,12 @@
   {
    "group": "gpio",
    "check": "S3: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B1: PCB J1 pin 36 carries P_EN_B1",
    "ok": true,
    "detail": ""
   },
@@ -2574,6 +2706,12 @@
   },
   {
    "group": "gpio",
+   "check": "EN_B2: PCB J1 pin 12 carries P_EN_B2",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "EN_B2: BCM18 is physical pin 12",
    "ok": true,
    "detail": ""
@@ -2581,6 +2719,12 @@
   {
    "group": "gpio",
    "check": "EN_B2: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_B3: PCB J1 pin 35 carries P_EN_B3",
    "ok": true,
    "detail": ""
   },
@@ -2598,6 +2742,12 @@
   },
   {
    "group": "gpio",
+   "check": "EN_B4: PCB J1 pin 37 carries P_EN_B4",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "EN_B4: BCM26 is physical pin 37",
    "ok": true,
    "detail": ""
@@ -2605,6 +2755,12 @@
   {
    "group": "gpio",
    "check": "EN_B4: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "EN_OUT: PCB J1 pin 38 carries P_EN_OUT",
    "ok": true,
    "detail": ""
   },
@@ -2622,6 +2778,12 @@
   },
   {
    "group": "gpio",
+   "check": "USB_REQUEST: PCB J1 pin 40 carries P_USB_REQ",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "USB_REQUEST: BCM21 is physical pin 40",
    "ok": true,
    "detail": ""
@@ -2634,6 +2796,12 @@
   },
   {
    "group": "gpio",
+   "check": "USB_HOST_ABSENT: PCB J1 pin 15 carries P_HOST_ABSENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "USB_HOST_ABSENT: BCM22 is physical pin 15",
    "ok": true,
    "detail": ""
@@ -2641,6 +2809,12 @@
   {
    "group": "gpio",
    "check": "USB_HOST_ABSENT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN1_PWM: PCB J1 pin 32 carries P_FAN1_PWM",
    "ok": true,
    "detail": ""
   },
@@ -2664,6 +2838,12 @@
   },
   {
    "group": "gpio",
+   "check": "FAN2_PWM: PCB J1 pin 33 carries P_FAN2_PWM",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "FAN2_PWM: BCM13 is physical pin 33",
    "ok": true,
    "detail": ""
@@ -2682,6 +2862,12 @@
   },
   {
    "group": "gpio",
+   "check": "FAN1_TACH: PCB J1 pin 22 carries P_FAN1_TACH",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "FAN1_TACH: BCM25 is physical pin 22",
    "ok": true,
    "detail": ""
@@ -2689,6 +2875,12 @@
   {
    "group": "gpio",
    "check": "FAN1_TACH: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "FAN2_TACH: PCB J1 pin 24 carries P_FAN2_TACH",
    "ok": true,
    "detail": ""
   },
@@ -2706,6 +2898,12 @@
   },
   {
    "group": "gpio",
+   "check": "AUX_PRESENT: PCB J1 pin 13 carries AUX_PRESENT",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "AUX_PRESENT: BCM27 is physical pin 13",
    "ok": true,
    "detail": ""
@@ -2713,6 +2911,12 @@
   {
    "group": "gpio",
    "check": "AUX_PRESENT: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "LED_ACT: PCB J1 pin 26 carries P_LED_ACT",
    "ok": true,
    "detail": ""
   },
@@ -2730,6 +2934,12 @@
   },
   {
    "group": "gpio",
+   "check": "UART_TX: PCB J1 pin 8 carries P_TXD",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
    "check": "UART_TX: BCM14 is physical pin 8",
    "ok": true,
    "detail": ""
@@ -2737,6 +2947,12 @@
   {
    "group": "gpio",
    "check": "UART_TX: not a reserved pin",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "gpio",
+   "check": "UART_RX: PCB J1 pin 10 carries P_RXD",
    "ok": true,
    "detail": ""
   },

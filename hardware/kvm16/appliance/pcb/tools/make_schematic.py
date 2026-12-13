@@ -266,10 +266,10 @@ def main():
               "(lib_symbols", *[s.definition(embedded=True) for s in all_symbols], ")"]
     annotations = [
         text("KVM16 BMC BOARD - DRAFT / NOT FABRICATION QUALIFIED", 25.4, 19.05, size=2.6, bold=True),
-        text("Back-power rule: every line into the Pi is pulled to PI_3V3 (J1 pin 1/17), never to the board 3V3. "
-             "Pi-driven lines enter 5 V-tolerant LVC244 inputs with 100k pull-downs.", 25.4, 27.94),
-        text("LM74700 pinout (DBV): 1 VCAP, 2 GND, 3 EN, 4 CATHODE, 5 GATE, 6 ANODE - recheck against the TI datasheet "
-             "before release. 2U only: F2 + J4. 1U: leave F2/J4 unfitted.", 25.4, 33.02),
+        text("Power sequencing HOLD: AUX_PRESENT and POE_PRESENT are driven from raw input dividers. "
+             "Verify isolation with PI_3V3 off before connecting J1.", 25.4, 27.94),
+        text("LM74700 pinout (DBV): 1 VCAP, 2 GND, 3 EN, 4 CATHODE, 5 GATE, 6 ANODE (TI datasheet, page 3). "
+             "2U only: F2 + J4. 1U: leave F2/J4 unfitted.", 25.4, 33.02),
     ]
     body = header + annotations
     for s in all_symbols:

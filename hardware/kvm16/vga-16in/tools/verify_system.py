@@ -168,7 +168,7 @@ def main():
         except AssertionError:caught=True
         assert caught,name
         faults.append(dict(fault=name,detected=True))
-    report.update(verification_scope='VGA subsystem only; USB selector not implemented or verified',
+    report.update(verification_scope='VGA subsystem only; the USB selector has separate circuit and transition checks',
                   fault_injection=faults,module_board_sha256=system['module_board_sha256'],
                   system_sha256=hashlib.sha256((ROOT/'system.json').read_bytes()).hexdigest())
     (ROOT/'reports/system-checks.json').write_text(json.dumps(report,indent=2)+'\n')

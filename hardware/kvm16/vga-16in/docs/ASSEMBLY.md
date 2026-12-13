@@ -1,6 +1,6 @@
 # Sixteen-input system assembly
 
-These assembly instructions cover VGA only. The rear panel now reserves space for sixteen captive USB leads, but their selector, VBUS isolation and USB control are not implemented. See [USB integration](USB-INTEGRATION.md); do not connect server USB wires to VGA PCB lands or tie the host power wires together.
+These instructions cover the five VGA modules. The rear panel also reserves space for sixteen captive USB leads. The [USB selector prototype](../../usb-16in/README.md) has its own wiring, control sequence and qualification status. Terminate the server USB leads on the separate selector and keep each host VBUS independent. See the [USB integration notes](USB-INTEGRATION.md).
 
 ## Board copies and identifiers
 

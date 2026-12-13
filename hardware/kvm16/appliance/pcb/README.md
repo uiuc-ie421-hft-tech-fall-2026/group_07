@@ -61,7 +61,7 @@ Mouser part numbers follow Mouser's manufacturer prefixes (TI 595-, Diodes 621-,
 
 ## Open items before fabrication
 
-1. Confirm the LM74700-Q1 SOT-23-6 pin order against the TI datasheet (1 VCAP, 2 GND, 3 EN, 4 CATHODE, 5 GATE, 6 ANODE assumed).
+1. Resolve the raw-input sense paths through R4/R7 to J1 before connecting a Pi. Check isolation with Pi 3.3 V off and AUX or PoE present. U2/U5 pin numbers match the [TI DBV top view, p. 3](https://www.ti.com/lit/ds/symlink/lm74700-q1.pdf).
 2. Confirm the board thickness with the shop (1.6 mm assumed).
 3. Confirm Mouser PNs and prices (`purchasing.csv`).
 4. Print the board 1:1 and check every through-hole footprint against the real parts, especially the Pololu module and the Molex 47053 fan headers.

@@ -1,6 +1,6 @@
 # Separate sixteen-server USB selector
 
-This circuit connects a PoE-powered Raspberry Pi 4's USB device interface to one of sixteen servers. It carries the existing composite keyboard, mouse and virtual-media interface and selects the same numbered server as the VGA system. The sixteen fixed USB-A leads exit the rear of the chassis.
+This circuit connects the Raspberry Pi 4's USB device interface to one of sixteen servers. It carries the existing composite keyboard, mouse and virtual-media interface and selects the same numbered server as the VGA system. The sixteen fixed USB-A leads exit the rear of the chassis.
 
 **Status: circuit prototype, not a manufacturing release.** The native schematic, component selection, electrical checks and preliminary separate-board placement are supplied. USB differential routing and the final stackup are not qualified. Do not fabricate an unrouted placement file or interpret a clean schematic ERC as a 480 Mbps performance test.
 
@@ -22,7 +22,7 @@ There is no independent watchdog in this revision. A controller frozen with REQU
 - `usb16.kicad_pcb`: preliminary component placement, explicitly not a routed fabrication board.
 - `design.json`: explicit part pin assignments; generators live in `tools/`.
 - `bom.csv`, `placement.csv` and [purchasing notes](docs/PURCHASING.md).
-- [Wiring and PoE power](docs/WIRING.md), [control plan](tools/control_sequence.py), [qualification and fabrication](docs/QUALIFICATION.md).
+- [Wiring and board power](docs/WIRING.md), [control plan](tools/control_sequence.py), [qualification and fabrication](docs/QUALIFICATION.md).
 - `reports/circuit-checks.json`: all sixteen selections, both USB polarities, presence/request gating, independent VBUS domains, and injected faults. Analog behavior is outside this model.
 
 The USB board adds space and wiring beyond the five VGA boards. The provisional 170 × 160 mm outline has not been fitted with the PoE HAT, Pi, capture converter or cable restraint in an actual 1U enclosure.

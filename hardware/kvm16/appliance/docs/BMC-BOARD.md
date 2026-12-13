@@ -17,7 +17,7 @@ Status: **Rev A draft layout**. The schematic, board and purchasing list are gen
 | J71–J75 | 5-pos 2.54 mm | VGA modules at J7 | GND, Sa, Sb, EN, GND. B1–B4 get S0/S1/EN_Bn; M1 gets S2/S3/EN_OUT |
 | J8 | 9-pos 2.54 mm | USB selector J18 | GND, S0–S3, REQUEST, HOST_ABSENT, PI_3V3, GND. Same land order as the selector |
 | J9 | 2-pos 2.54 mm | USB selector J19 | 5 V and GND |
-| J10, J11 | 4-pin PC fan header | Fans 1 and 2 | 12 V, GND, tach, PWM |
+| J10, J11 | 4-pin PC fan header | Fans 1 and 2 | Pins 1–4: GND, 12 V, tach, PWM |
 | J12 | 4-pos 2.54 mm | I²C expansion | Pi 3V3, SDA, SCL, GND. For a future 16-channel ATX front-panel expander |
 | J13 | 8-pos 2.54 mm | Front LEDs | PWR, AUX, PoE, ACT. Anode and cathode for each |
 | J14 | 3-pos 2.54 mm | Debug UART | GND, TX, RX |
@@ -32,7 +32,7 @@ Status: **Rev A draft layout**. The schematic, board and purchasing list are gen
 
 Source detection: AUX and PoE each go through a 47 kΩ/10 kΩ divider (2.1 V at 12 V, 2.8 V at 16 V) and a 1 kΩ series resistor, taken from *before* the ideal diodes. They read on BCM27 and BCM4. LED drivers for AUX and PoE come off the same nodes.
 
-**Back-power rule**: every signal going *into* the Pi is pulled up to **the Pi's own 3.3 V (J1 pin 1)**, never to the board's LDO. This covers HOST_ABSENT, the fan tachs, the I²C pull-ups and the source dividers. Signals *from* the Pi enter LVC244 inputs, which are high-impedance and 5 V tolerant. That way a Pi that is off, rebooting or unplugged is never back-powered through its GPIO.
+**Open power-sequencing issue.** HOST_ABSENT, fan tach and I²C use Pi-domain pull-ups. The AUX and PoE sense dividers run from the raw inputs through R4/R7 to J1 pins 13/7. Either can drive its GPIO while Pi 3.3 V is down. Qualify isolation for these two inputs before connecting the prototype to a Pi. Record off-state voltage and current with each source applied separately and during power-up and shutdown.
 
 ## Control buffers
 
@@ -68,7 +68,7 @@ Machine-readable in `design.json` → `gpio`, and checked against the Pi header 
 | 17 | 11 | reserved (power-button GPIO in the kvm app config) | — |
 | 9 / 10 / 11 | 21 / 19 / 23 | spare (SPI0) | — |
 
-**This changes the USB selector's tentative map**: S2/S3 move from BCM12/13 to **BCM23/24**, which frees the Pi's two hardware PWM channels for the fans. Update `kvm16/usb-16in/docs/WIRING.md` when that board is committed.
+The USB selector shares the address bits through J8. See the [selector wiring guide](../../usb-16in/docs/WIRING.md#control-j18).
 
 ## Fans and sensors
 
@@ -82,11 +82,11 @@ Machine-readable in `design.json` → `gpio`, and checked against the Pi header 
 - Packages: SOIC, SOT-23, SMB, 0805, 2512 and through-hole only. MSOP and other fine-pitch packages are out because of the 0.30 mm rule. The INA219 uses its SOIC-8 package (INA219AID) for the same reason.
 - **Assembly convention**: through-hole bodies sit on top and their leads are soldered to lands on the bottom copper, because the shop does not plate holes. Every SMD part is on the bottom too, so **every land is on B.Cu**. F.Cu is a ground pour and the crossover layer; each F.Cu route costs two rivets.
 - Route widths: the 12 V nets (AUX_IN, POE_IN, BUS12_RAW, BUS12_F, BUS12, SW12) 2.0 mm, 5 V 1.2 mm, GND 0.8 mm, signals 0.30 mm.
-- The LM74700-Q1 SOT-23-6 pin order used (1 VCAP, 2 GND, 3 EN, 4 CATHODE, 5 GATE, 6 ANODE) must be checked against the TI datasheet before fabrication.
+- U2 and U5 match the DBV top-view signal numbering on page 3 of the [TI LM74700-Q1 datasheet](https://www.ti.com/lit/ds/symlink/lm74700-q1.pdf). Check physical pin-1 orientation on the board print.
 
 ## Bring-up order
 
 1. Board alone on a bench supply through J2. Check 5.0 V and 3.3 V, then load 5 V to 3 A.
 2. Swap to PoE through the splitter. Apply both sources and pull each one in turn. The bus must not dip below the Pi's 4.63 V under-voltage threshold on the 5 V side. Read INA219 throughout.
-3. Pi on J1: check that no GPIO back-feed occurs with the Pi unplugged and the board powered (measure the J1 pins).
+3. Keep J1 disconnected while qualifying the AUX/PoE sense isolation with a fixture representing a Pi whose 3.3 V rail is off. Fit the Pi only after verifying the two sense inputs across power sequencing.
 4. Connect one VGA module and the USB selector. Run the `kvm16/vga-16in` control sequence with the BCM numbers above.
