@@ -432,7 +432,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   async function loadFiles() {
     try {
       const res = await fetch("/api/files");
-      const files = await res.json();
+      // A failed request (401, 500) has an error object, not a list: say so
+      // rather than show an empty list.
+      const files = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(files)) {
+        throw new Error((files && (files.message || files.error)) || `HTTP ${res.status}`);
+      }
 
       fileList.innerHTML = "";
       if (!files.length) {
@@ -477,7 +482,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     } catch (e) {
       console.error("Error loading files:", e);
-      fileList.innerHTML = '<li class="media-item loading">Error loading files</li>';
+      fileList.innerHTML = "";
+      const li = document.createElement("li");
+      li.className = "media-item loading";
+      li.textContent = `Error loading files: ${e.message || e}`;
+      fileList.appendChild(li);
     }
   }
 
@@ -520,8 +529,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         showStatus("File deleted", "success");
         loadFiles();
       } else {
-        const err = await res.json();
-        showStatus("Error deleting file: " + (err.message || "Unknown error"), "error");
+        const err = await res.json().catch(() => ({}));
+        showStatus(`Error deleting file: ${err.message || err.error || `HTTP ${res.status}`}`, "error");
       }
     } catch (e) {
       showStatus("Connection error: " + e, "error");

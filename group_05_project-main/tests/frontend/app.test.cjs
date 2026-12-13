@@ -670,6 +670,33 @@ test("USB file controls upload, mount, eject, and delete with their expected pay
   assert.equal(filesHarness.alerts.length, 0);
 });
 
+test("a USB image list or delete that fails is shown as an error, not as an empty list", async () => {
+  const withFiles = async (files) => {
+    const h = createHarness((url) => {
+      if (url === "/api/files") return files;
+      if (url === "/api/delete") return response(new Error("not JSON"), { ok: false, status: 500 });
+      return undefined;
+    });
+    await h.settle();
+    return h;
+  };
+
+  const failed = (await withFiles(response({ error: "x" }, { ok: false, status: 500 }))).byId("fileList");
+  assert.equal(failed.children.length, 1);
+  assert.equal(failed.children[0].textContent, "Error loading files: x");
+  assert.doesNotMatch(failed.innerHTML, /No images uploaded yet/);
+  const expired = (await withFiles(response(new Error("not JSON"), { ok: false, status: 401 }))).byId("fileList");
+  assert.equal(expired.children[0].textContent, "Error loading files: HTTP 401");
+  // A body that is not a list is not an empty list either.
+  const odd = (await withFiles(response({ unexpected: true }))).byId("fileList");
+  assert.equal(odd.children[0].textContent, "Error loading files: HTTP 200");
+
+  const h = await withFiles(response(["rescue.img"]));
+  await h.byId("fileList").children[0].children[1].children[1].fire("click");
+  await h.settle();
+  assert.equal(h.byId("uploadStatus").textContent, "Error deleting file: HTTP 500");
+});
+
 test("an image mount or eject that fails is reported as an error, not success", async () => {
   let reply = null;
   const h = createHarness((url) => {
