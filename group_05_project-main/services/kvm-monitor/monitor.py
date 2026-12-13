@@ -307,18 +307,23 @@ class Notifier:
         subject, body = summarize(hub, events)
         results = {}
         if self.config.get("webhook_url"):
-            try:
-                self._webhook(subject, body, events)
-                results["webhook"] = "ok"
-            except (OSError, urllib.error.URLError, ValueError) as error:
-                results["webhook"] = f"failed: {error.__class__.__name__}"
+            results["webhook"] = self._attempt("webhook", self._webhook, subject, body, events)
         if self.config.get("smtp_host") and self.config.get("smtp_to"):
-            try:
-                self._email(subject, body)
-                results["email"] = "ok"
-            except (OSError, smtplib.SMTPException) as error:
-                results["email"] = f"failed: {error.__class__.__name__}"
+            results["email"] = self._attempt("email", self._email, subject, body)
         return results
+
+    @staticmethod
+    def _attempt(channel, deliver, *args):
+        # Any error counts as a failed delivery: an unexpected one (a non-ASCII SMTP password,
+        # a malformed HTTP reply) must not escape and skip the retry cap and the state file.
+        try:
+            deliver(*args)
+            return "ok"
+        except (OSError, urllib.error.URLError, ValueError, smtplib.SMTPException) as error:
+            return f"failed: {error.__class__.__name__}"
+        except Exception as error:
+            print(f"monitor: {channel} delivery failed: {error.__class__.__name__}: {error}", file=sys.stderr)
+            return f"failed: {error.__class__.__name__}"
 
     def _webhook(self, subject, body, events):
         url = self.config["webhook_url"]
@@ -436,15 +441,20 @@ class Monitor:
         self.recent = self.recent[-self.RECENT:]
         if notify and self.notifier.channels():
             self.outbox.append([notify, 0])
-        self._deliver(now)
-        self._write_state(now)
+        try:
+            self._deliver(now)
+        finally:
+            self._write_state(now)
         return events
 
     def _deliver(self, now):
         remaining = []
         for batch in self.outbox[-20:]:
             events, attempts = batch
-            results = self.notifier.send(events)
+            try:
+                results = self.notifier.send(events)
+            except Exception as error:  # count it as a failed attempt so the cap still applies
+                results = {"send": f"failed: {error.__class__.__name__}"}
             delivered = all(result == "ok" for result in results.values())
             self.last_delivery = {"at": iso(now), "results": results}
             if not delivered and attempts + 1 < 5:

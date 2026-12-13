@@ -1,5 +1,6 @@
 """Hub monitor: alert rules, debouncing, notifications and an end-to-end run against kvm-web."""
 
+import http.client
 import importlib.util
 import io
 import json
@@ -225,6 +226,66 @@ class MonitorServiceTest(unittest.TestCase):
         service.poll_once()
         self.assertEqual(len(notifier.batches), 5)   # the clear is recorded but not sent
         self.assertEqual(service.recent[-1]["event"], "cleared")
+
+    def test_unexpected_channel_errors_are_retried_a_bounded_number_of_times(self):
+        class Smtp:
+            def __init__(self, host, port, timeout):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def starttls(self):
+                pass
+
+            def login(self, user, password):
+                password.encode("ascii")    # smtplib's AUTH fails like this on a non-ASCII password
+
+            def send_message(self, message):
+                raise AssertionError("not reached")
+
+        class BadStatusOpener(Opener):
+            def open(self, request, timeout):
+                self.requests.append(request)
+                raise http.client.BadStatusLine("garbage")
+
+        for opener, channel in ((Opener(), "email"), (BadStatusOpener(), "webhook")):
+            with self.subTest(channel):
+                (self.root / "alerts.json").unlink(missing_ok=True)
+                config = {**self.config, "notify_cleared": False, "webhook_url": "https://hooks.example/x",
+                          "smtp_host": "mail.example", "smtp_to": "ops@example.com", "smtp_user": "hub",
+                          "smtp_password": "pässword"}
+                notifier = monitor.Notifier(config, opener, smtp_factory=Smtp)
+                client = FakeClient()
+                client.state = {"observation": None}
+                service = monitor.Monitor(config, client, notifier, clock=lambda: 0.0)
+                for _ in range(8):
+                    service.poll_once()
+                # The webhook goes first; it gets the one batch at most five times, not on every poll.
+                self.assertEqual(len(opener.requests), 5)
+                self.assertEqual(service.outbox, [])
+                state = json.loads((self.root / "alerts.json").read_text())
+                self.assertEqual([item["id"] for item in state["active"]], ["hub_status"])
+                self.assertEqual(state["undelivered_batches"], 0)
+                self.assertTrue(state["last_delivery"]["results"][channel].startswith("failed: "))
+
+        class Exploding(FakeNotifier):
+            def send(self, events):
+                super().send(events)
+                raise RuntimeError("bug")
+
+        (self.root / "alerts.json").unlink()
+        notifier = Exploding()
+        client = FakeClient()
+        client.state = {"observation": None}
+        service = monitor.Monitor({**self.config, "notify_cleared": False}, client, notifier, clock=lambda: 0.0)
+        for _ in range(8):
+            service.poll_once()
+        self.assertEqual(len(notifier.batches), 5)
+        self.assertTrue((self.root / "alerts.json").exists())
 
     def test_config(self):
         path = self.root / "monitor.conf"
