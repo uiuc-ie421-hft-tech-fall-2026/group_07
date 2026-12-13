@@ -102,7 +102,8 @@
 
   // ---- page -----------------------------------------------------------------------------
 
-  const state = { connect: null, os: "windows", token: null, agent: null, catalog: null, conversation: null, poll: null };
+  const state = { connect: null, os: "windows", token: null, agent: null, catalog: null, conversation: null, poll: null,
+    pollGen: 0 };
   const $ = (id) => document.getElementById(id);
 
   async function api(path, options) {
@@ -470,7 +471,10 @@
   }
 
   async function openConversation(id, conversation) {
-    state.conversation = conversation || await api("agent/conversations/" + id);
+    const gen = stopPolling();
+    const next = conversation || await api("agent/conversations/" + id);
+    if (gen !== state.pollGen) return;  // another conversation was picked meanwhile
+    state.conversation = next;
     renderConversationList();
     renderConversation();
     pollConversation();
@@ -563,16 +567,28 @@
     log.scrollTop = log.scrollHeight;
   }
 
-  function pollConversation() {
+  // Stops the chat poll and makes any reply already on its way be ignored, so a slow answer for
+  // one conversation can never replace the conversation the operator has since opened or started.
+  function stopPolling() {
     clearTimeout(state.poll);
+    state.poll = null;
+    state.pollGen += 1;
+    return state.pollGen;
+  }
+
+  function pollConversation() {
+    const gen = stopPolling();
     if (!state.conversation || !state.conversation.busy) return;
+    const id = state.conversation.id;
     state.poll = setTimeout(async () => {
       try {
-        state.conversation = await api("agent/conversations/" + state.conversation.id);
+        const next = await api("agent/conversations/" + id);
+        if (gen !== state.pollGen) return;
+        state.conversation = next;
         renderConversation();
         if (!state.conversation.busy) loadAgent().catch(() => {});
       } catch (error) {
-        showError(error);
+        if (gen === state.pollGen) showError(error);
         return;
       }
       pollConversation();
@@ -698,13 +714,17 @@
     $("chat-form").addEventListener("submit", sendChat);
     $("memory-form").addEventListener("submit", addMemory);
     $("chat-new").addEventListener("click", () => {
+      stopPolling();
       state.conversation = null;
       renderConversation();
       renderConversationList();
     });
     $("chat-conversation").addEventListener("change", async (event) => {
       const id = event.target.value;
-      state.conversation = id ? await api("agent/conversations/" + id).catch(showError) : null;
+      const gen = stopPolling();
+      const next = id ? await api("agent/conversations/" + id).catch(showError) : null;
+      if (gen !== state.pollGen) return;  // another conversation was picked meanwhile
+      state.conversation = next;
       renderConversation();
       pollConversation();
     });

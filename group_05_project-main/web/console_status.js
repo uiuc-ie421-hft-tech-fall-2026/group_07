@@ -304,6 +304,9 @@ if (typeof document !== "undefined") {
     }
 
     async function refreshSlow() {
+      // A failed check at load is not an answer: keep asking until the hub says what it has,
+      // otherwise BMC health, sensors and BMC power routing stay off until the page is reloaded.
+      if (!state.capabilities) await load("capabilities", "/api/capabilities");
       const jobs = [
         load("netboot", "/api/netboot"),
         load("netdisk", "/api/netdisk/status"),

@@ -147,17 +147,29 @@
     });
   }
 
+  // While the hub cannot be read, the list keeps its last state but says it may be out of date.
+  function markCompactStale(stale) {
+    const note = $("fleet-stale");
+    if (note) note.hidden = !stale;
+    $("fleet-list").dataset.stale = stale ? "true" : "false";
+  }
+
   function startCompact() {
     let timer = null;
     const tick = async () => {
       clearTimeout(timer);
+      let delay = document.hidden ? 60000 : 15000;
       try {
         renderCompact(await api("fleet"));
+        markCompactStale(false);
       } catch (error) {
-        // No kvm-hub (or signed out): keep the console as it was.
-        if (error.status === 404 || error.status === 401 || error.status === 502) return;
+        // No kvm-hub yet (404), hub restarting (502) or a hub session problem (401; the console's own
+        // status poll sends an expired session to the sign-in page): keep the last list, flag it, and
+        // keep asking, more slowly, so the list recovers once the hub answers again.
+        markCompactStale(true);
+        delay = 60000;
       }
-      timer = setTimeout(tick, document.hidden ? 60000 : 15000);
+      timer = setTimeout(tick, delay);
     };
     document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
     tick();

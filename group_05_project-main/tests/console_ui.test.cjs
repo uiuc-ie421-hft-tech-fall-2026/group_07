@@ -337,7 +337,8 @@ function powerHarness({ role = "admin", respond }) {
     },
   });
   const setPower = (state, extra = {}) => document.dispatchEvent(new CustomEventDouble("console:status", {
-    detail: { observation: { power: { state, source: "gpio_led" } }, me: { role }, ...extra } }));
+    detail: { observation: { power: { state, source: "gpio_led" } }, me: { role },
+                capabilities: { bmc: false, gpio: true }, ...extra } }));
   const button = (name) => buttons.find((item) => item.dataset.powerAction === name);
   const accept = (typed) => {
     if (typed !== undefined) { nodes["confirm-text"].value = typed; nodes["confirm-text"].listeners.input?.(); }
@@ -622,4 +623,51 @@ test("the console shares frames only while its BMC canvas is showing", () => {
   assert.equal(shouldShare(doc(null)), false);
   const tiny = { querySelector: () => ({ width: 0, height: 0 }) };
   assert.equal(shouldShare(doc({ hidden: false, contentDocument: tiny })), false);
+});
+
+test("a failed capabilities check is retried, and BMC health is polled once it answers", async () => {
+  const document = documentDouble({});
+  const calls = [];
+  const intervals = [];
+  let capabilityAnswers = [503, 503, 200];
+  vm.runInNewContext(web("console_status.js"), {
+    document, Number, Array, Math, JSON, Date, String, CustomEvent: CustomEventDouble, location: { replace() {} },
+    setInterval: (handler, delay) => intervals.push({ handler, delay }),
+    fetch: async (url) => {
+      calls.push(url);
+      const status = url === "/api/capabilities" ? capabilityAnswers.shift() : 200;
+      const body = url === "/api/capabilities" ? { bmc: true, gpio: false } : {};
+      return { ok: status === 200, status, json: async () => body };
+    },
+  });
+  await document.ready();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 2);
+  assert.ok(!calls.includes("/api/bmc/health"));
+  const statuses = document.events.filter((event) => event.type === "console:status");
+  assert.equal(statuses.at(-1).detail.capabilities, null);
+
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 3);
+  assert.ok(calls.includes("/api/bmc/health"));
+  assert.ok(calls.includes("/api/bmc/sensors"));
+  const latest = document.events.filter((event) => event.type === "console:status").at(-1);
+  assert.equal(latest.detail.capabilities.bmc, true);
+
+  // Once known, capabilities are not asked for again.
+  await intervals.find((entry) => entry.delay === 15000).handler();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(calls.filter((url) => url === "/api/capabilities").length, 3);
+});
+
+test("power controls wait for the hub to say what it can do", async () => {
+  const h = powerHarness({ respond: () => ({ status: 200, body: { status: "ok" } }) });
+  await h.document.ready();
+  h.setPower("on", { capabilities: null });
+  assert.ok(["on", "off", "cycle", "reset", "pulse"].every((name) => h.button(name).disabled));
+  assert.equal(h.nodes["cmos-clear-btn"].disabled, true);
+  assert.match(h.nodes["power-state-note"].textContent, /Checking which power controls/);
+  h.setPower("on", { capabilities: { bmc: false, gpio: true } });
+  assert.equal(h.button("off").disabled, false);
 });

@@ -35,11 +35,11 @@ async function harness(enabled, overrides = {}, documentExtra = {}) {
   await document.ready();
   await settle();
   return { tab, health: nodes["bmc-health"], sensors: nodes["bmc-sensors"],
-           dimms: nodes["bmc-dimm-temps"], events: nodes["bmc-events"], calls };
+           dimms: nodes["bmc-dimm-temps"], events: nodes["bmc-events"], calls, document };
 }
 
 test("BMC view stays hidden when capability is off", async () => {
-  const h = await harness(false);
+  const h = await harness(false, { "/hub/api/fleet": { servers: [] } });
   assert.equal(h.tab.hidden, true);
   assert.deepEqual(h.calls.map(([url]) => url), ["/api/capabilities", "/hub/api/fleet"]);
 });
@@ -186,4 +186,27 @@ test("BMC view polls only while its tab is shown and leaves unchanged lists alon
   assert.ok(calls.includes("/api/bmc/history"));
   assert.notEqual(nodes["bmc-sensors"].children[0], firstRow);
   assert.match(text(nodes["bmc-sensors"].children[0]), /31 C/);
+});
+
+// The page script waits for a console status after a failed check, so start it without awaiting it.
+const startOnly = { async ready() { for (const handler of this.listeners.DOMContentLoaded || []) handler(); } };
+
+test("BMC view appears once the console learns of the BMC after a failed first check", async () => {
+  const h = await harness(true, { "/api/capabilities": undefined }, startOnly);
+  assert.equal(h.tab.hidden, true);
+  h.document.dispatchEvent({ type: "console:status", detail: { capabilities: null, fleet: null } });
+  await settle();
+  assert.equal(h.tab.hidden, true);
+  h.document.dispatchEvent({ type: "console:status", detail: { capabilities: { bmc: true }, fleet: null } });
+  for (let i = 0; i < 3; i++) await settle();
+  assert.equal(h.tab.hidden, false);
+});
+
+test("an IPMI target is still found when the first fleet check fails", async () => {
+  const h = await harness(false, { "/hub/api/fleet": undefined }, startOnly);
+  assert.equal(h.tab.hidden, true);
+  h.document.dispatchEvent({ type: "console:status",
+    detail: { capabilities: { bmc: false }, fleet: { servers: [{ name: "x9-lab" }] } } });
+  for (let i = 0; i < 3; i++) await settle();
+  assert.equal(h.tab.hidden, false);
 });
