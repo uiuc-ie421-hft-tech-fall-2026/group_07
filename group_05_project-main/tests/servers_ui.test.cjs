@@ -39,3 +39,48 @@ test("ask links carry a question for the hub agent", () => {
   assert.match(new URLSearchParams(link.split("?")[1]).get("ask"), /Look into x9: FANA is critical/);
   assert.match(askQuestion({ name: "x9", state: "unreachable" }), /can't the hub reach x9/);
 });
+
+// ---- console Overview list ----------------------------------------------------------------
+
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { element, text, documentDouble, settle } = require("./dom_double.cjs");
+
+test("the Overview list keeps polling through a hub outage and says when it is out of date", async () => {
+  const ids = ["fleet-section", "fleet-list", "fleet-meta", "fleet-headline", "fleet-stale"];
+  const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
+  nodes["fleet-stale"].hidden = true;
+  const document = documentDouble(nodes, { body: { dataset: {} } });
+  const timers = [];
+  const statuses = [200, 502, 200];
+  const requests = [];
+  const fleet = { total: 1, counts: { ok: 1 }, servers: [{ name: "x9", state: "ok", power: "on" }] };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/servers.js"), "utf8"), {
+    document,
+    setTimeout(fn, delay) { timers.push({ fn, delay }); return timers.length; },
+    clearTimeout() {},
+    fetch: async (url) => {
+      requests.push(url);
+      const status = statuses.shift();
+      return { ok: status === 200, status, json: async () => (status === 200 ? fleet : {}) };
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.match(text(nodes["fleet-list"]), /x9/);
+  assert.equal(nodes["fleet-stale"].hidden, true);
+
+  await timers.shift().fn();  // the hub is restarting
+  assert.equal(nodes["fleet-stale"].hidden, false);
+  assert.equal(nodes["fleet-list"].dataset.stale, "true");
+  assert.match(text(nodes["fleet-list"]), /x9/);  // the last known list stays
+  assert.equal(timers.length, 1, "a retry is scheduled after the failure");
+  assert.ok(timers[0].delay >= 15000);
+
+  await timers.shift().fn();  // the hub answers again
+  assert.deepEqual(requests, ["/hub/api/fleet", "/hub/api/fleet", "/hub/api/fleet"]);
+  assert.equal(nodes["fleet-stale"].hidden, true);
+  assert.equal(nodes["fleet-list"].dataset.stale, "false");
+  assert.equal(timers.length, 1);
+});
