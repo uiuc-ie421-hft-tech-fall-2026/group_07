@@ -264,6 +264,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
   const windowListeners = new Map();
   const window = {
     addEventListener(type, callback) { windowListeners.set(type, [...(windowListeners.get(type) || []), callback]); },
+    fire(type) { for (const callback of windowListeners.get(type) || []) callback({ type }); },
     post(data, { source, origin = "http://kvm.local:8000" } = {}) {
       for (const callback of windowListeners.get("message") || []) callback({ type: "message", data, source, origin });
     },
@@ -371,6 +372,38 @@ test("HID capture gates keyboard and mouse input, maps reports, scales scroll, a
   assert.equal(h.byId("capture-area").classList.contains("capturing"), false);
   assert.deepEqual(socket.sent.at(-2), { type: "mouse", buttons: 0, eventType: "mouseup" });
   assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+});
+
+test("keys held when capture ends by Esc or a lost focus are released on the target", async () => {
+  const h = createHarness();
+  await h.settle();
+  const socket = latestSocket(h);
+  const released = { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] };
+
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  await h.document.fire("keydown", { code: "ControlLeft" });
+  await h.document.fire("keydown", { code: "KeyA" });
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 1, keys: [4, 0, 0, 0, 0, 0] });
+  // Esc: the browser drops pointer lock; the keyups then arrive with capture off.
+  h.document.exitPointerLock();
+  assert.deepEqual(socket.sent.at(-1), released);
+  const afterExit = socket.sent.length;
+  await h.document.fire("keyup", { code: "KeyA" });
+  await h.document.fire("keyup", { code: "ControlLeft" });
+  assert.equal(socket.sent.length, afterExit);
+
+  // Nothing stale comes back on the next capture.
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  await h.document.fire("keydown", { code: "KeyB" });
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [5, 0, 0, 0, 0, 0] });
+
+  // Alt+Tab away while still captured.
+  await h.document.fire("keydown", { code: "ShiftLeft" });
+  h.window.fire("blur");
+  assert.deepEqual(socket.sent.at(-1), released);
+  const afterBlur = socket.sent.length;
+  h.window.fire("blur");
+  assert.equal(socket.sent.length, afterBlur);
 });
 
 test("a dropped keyboard and mouse socket is reopened with backoff and says so meanwhile", async () => {

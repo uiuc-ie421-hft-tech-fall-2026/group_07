@@ -1262,13 +1262,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     pointerInCaptureArea = false;
     captureArea.classList.remove("capturing");
     renderCaptureStatus();
+    releaseHeldInput();
+  }
 
+  // Esc or Alt+Tab ends capture without the target seeing the keyups (they
+  // arrive once capture is off), so let go of everything that is down.
+  function releaseHeldInput() {
     discardMouseMotion();
     if (mouseButtons !== 0) {
       mouseButtons = 0;
       sendHidEvent({ type: "mouse", buttons: 0, eventType: "mouseup" });
     }
+    if (hidModifiers !== 0 || pressedKeys.size) {
+      hidModifiers = 0;
+      pressedKeys.clear();
+      sendHidEvent({ type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+    }
   }
+
+  window.addEventListener("blur", releaseHeldInput);
 
   // Mouse motion is summed and sent at most every 8 ms (the 125 Hz a USB mouse
   // reports at) instead of one message per browser event, and split into steps
@@ -1398,9 +1410,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       e.preventDefault();
       if (document.pointerLockElement === captureArea) document.exitPointerLock();
       disableCapture();
-      hidModifiers = 0;
-      pressedKeys.clear();
-      sendHidEvent({ type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
       return;
     }
     
