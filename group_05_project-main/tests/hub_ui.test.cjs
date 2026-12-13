@@ -59,3 +59,108 @@ test("memory notes show their server, who added them and when", () => {
     "x9-lab: FAN5 is empty  (bob, 2026-12-07)");
   assert.equal(memoryLine({ server: "", note: "Racks are in room 2", by: "alice", time: "" }), "Racks are in room 2  (alice, )");
 });
+
+// ---- chat polling on the page --------------------------------------------------------------
+
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { element, text, documentDouble, settle } = require("./dom_double.cjs");
+
+const hubScript = fs.readFileSync(path.join(__dirname, "../web/hub.js"), "utf8");
+
+function hubNode() {
+  const node = element();
+  node.options = [];
+  node.querySelector = () => hubNode();
+  node.querySelectorAll = () => [];
+  node.scrollIntoView = () => {};
+  // Like the DOM, setting textContent replaces whatever the node held.
+  let own = "";
+  Object.defineProperty(node, "textContent", {
+    get: () => own,
+    set(value) { own = value; node.children = []; },
+  });
+  return node;
+}
+
+// Runs hub.js with manual timers and conversation replies the test releases one at a time.
+async function hubPage() {
+  const nodes = new Proxy({}, { get: (all, id) => (all[id] ||= hubNode()) });
+  const document = documentDouble(nodes, { createTextNode: (value) => Object.assign(element(), { textContent: value }) });
+  const timers = new Map();
+  let nextTimer = 1;
+  const waiting = [];  // conversation fetches still in flight
+  const agent = { config: { PROVIDER: "off", keys: [] }, efforts: [], role: "operator", alerts: [], memory: [],
+    conversations: [{ id: "aaaaaaaaaaaa", title: "A" }, { id: "bbbbbbbbbbbb", title: "B" }], watch: {} };
+  const reply = (body) => ({ ok: true, status: 200, json: async () => body });
+  vm.runInNewContext(hubScript, {
+    document, URLSearchParams, location: { search: "", href: "" },
+    localStorage: { getItem: () => null, setItem() {} },
+    setTimeout(fn) { timers.set(nextTimer, fn); return nextTimer++; },
+    clearTimeout(id) { timers.delete(id); },
+    fetch: async (url) => {
+      const match = /\/hub\/api\/agent\/conversations\/(\w+)$/.exec(url);
+      if (match) return new Promise((resolve) => waiting.push({ id: match[1], resolve }));
+      if (url === "/hub/api/agent") return reply(agent);
+      return reply({ hosts: [], snippets: {}, tokens: [], uplink: {}, management: {} });
+    },
+  });
+  await document.ready();
+  await settle();
+  nodes["hub-error"].hidden = true;
+  return {
+    nodes, waiting,
+    // Answers a conversation fetch (the oldest, or the one for `id`) with that conversation.
+    async answer(busy, id) {
+      const at = id ? waiting.findIndex((call) => call.id === id) : 0;
+      const [call] = waiting.splice(at, 1);
+      call.resolve(reply({ id: call.id, kind: "chat", busy, events: [{ type: "user", text: "about " + call.id }] }));
+      await settle();
+      await settle();
+    },
+    async fireTimers() {
+      const due = [...timers.values()];
+      timers.clear();
+      due.forEach((fn) => fn());
+      await settle();
+    },
+    timerCount: () => timers.size,
+    async pick(id) {
+      const done = nodes["chat-conversation"].listeners.change({ target: { value: id } });
+      await settle();
+      return done;
+    },
+  };
+}
+
+test("starting a new conversation stops the poll of a busy one", async () => {
+  const page = await hubPage();
+  const picked = page.pick("aaaaaaaaaaaa");
+  await page.answer(true);
+  await picked;
+  assert.equal(page.timerCount(), 1);
+  page.nodes["chat-new"].listeners.click();
+  await page.fireTimers();
+  assert.equal(page.waiting.length, 0);
+  assert.equal(page.nodes["hub-error"].hidden, true);
+  assert.equal(page.nodes["chat-log"].children.length, 0);
+});
+
+test("a poll answer for the old conversation is dropped after switching", async () => {
+  const page = await hubPage();
+  const first = page.pick("aaaaaaaaaaaa");
+  await page.answer(true);
+  await first;
+  await page.fireTimers();  // A's poll is now in flight
+  assert.equal(page.waiting[0].id, "aaaaaaaaaaaa");
+  const second = page.pick("bbbbbbbbbbbb");
+  assert.equal(page.waiting[1].id, "bbbbbbbbbbbb");
+  await page.answer(false, "bbbbbbbbbbbb");  // B opens
+  await second;
+  await page.answer(true, "aaaaaaaaaaaa");  // A's poll answer arrives late
+  assert.match(text(page.nodes["chat-log"]), /about bbbbbbbbbbbb/);
+  assert.doesNotMatch(text(page.nodes["chat-log"]), /about aaaaaaaaaaaa/);
+  assert.equal(page.timerCount(), 0);  // B is idle, and nothing keeps polling A
+  assert.equal(page.nodes["hub-error"].hidden, true);
+});
