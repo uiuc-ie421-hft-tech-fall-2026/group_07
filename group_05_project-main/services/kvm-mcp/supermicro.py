@@ -213,11 +213,17 @@ class SupermicroX9Driver(SupermicroDriver):
 
     def _web_session(self):
         base = self.target.get("web")
-        if base in (None, "", "auto"):
-            base = self.web_base or f"http://{self.target['host']}"
         if base == "off":
             raise IpmiError("the web interface is disabled for this target (web = off)", "unsupported")
-        session = web.Session(base, verify_tls=self.target.get("verify_tls", False), timeout=15)
+        if base in (None, "", "auto"):
+            # The login carries the BMC password: never send it in clear text just because the
+            # landing page answered on http://. Plain HTTP needs an explicit http:// web URL.
+            base = f"https://{self.target['host']}"
+        try:
+            session = web.Session(base, verify_tls=self.target.get("verify_tls", False), timeout=15,
+                                  cert_sha256=self.target.get("web_cert_sha256", ""))
+        except web.WebError as error:
+            raise IpmiError(str(error), "invalid") from error
         try:
             status, _, body = session.request("/cgi/login.cgi",
                                               {"name": self.target["user"], "pwd": self.target["password"]})

@@ -399,6 +399,43 @@ class ScreenshotTest(unittest.TestCase):
         self.assertEqual(paths[0], "/cgi/login.cgi")
         self.assertEqual(paths[-1], "/cgi/logout.cgi")
 
+    def test_auto_web_logs_in_over_https_only(self):
+        # Detection's landing-page probe tries http:// first, so web_base is usually http://.
+        # The login carries the BMC password, so with web=auto it must still go over https://.
+        from unittest import mock
+        sessions = []
+
+        class RecordingSession:
+            def __init__(self, base, verify_tls=False, timeout=10, cert_sha256=""):
+                sessions.append({"base": base, "verify_tls": verify_tls, "cert_sha256": cert_sha256})
+
+            def request(self, path, data=None, **kwargs):
+                sessions[-1].setdefault("paths", []).append(path)
+                return 401, {}, b""
+
+            def cookie(self, name):
+                return None
+
+        pin = "ab" * 32
+        for values, expected in (({"web": "auto"}, ""), ({"web": "auto", "web_cert_sha256": pin}, pin),
+                                 ({"web": "auto", "verify_tls": "1"}, "")):
+            sessions.clear()
+            target = targets.make_target("x9", {"host": "h", "user": "ADMIN", "password": "ADMIN", **values})
+            driver = supermicro.SupermicroX9Driver(target, web_base="http://h")
+            with mock.patch.object(supermicro.web, "Session", RecordingSession), \
+                    mock.patch.object(supermicro, "local_ikvm_sessions", return_value=0), \
+                    self.assertRaises(ipmi.IpmiError):
+                driver.screenshot(wait=0)
+            self.assertEqual([session["base"] for session in sessions], ["https://h"])
+            self.assertEqual(sessions[0]["paths"], ["/cgi/login.cgi"])
+            self.assertEqual(sessions[0]["cert_sha256"], expected)
+            self.assertEqual(sessions[0]["verify_tls"], target["verify_tls"])
+
+    def test_certificate_pin_needs_https(self):
+        import web
+        with self.assertRaisesRegex(web.WebError, "https"):
+            web.Session("http://h", cert_sha256="ab" * 32)
+
     def test_tiny_preview_placeholder_is_not_returned_as_a_console_frame(self):
         web = FakeAtenWeb()
         self.addCleanup(web.close)
