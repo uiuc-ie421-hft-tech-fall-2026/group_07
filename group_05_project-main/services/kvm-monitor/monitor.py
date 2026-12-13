@@ -260,6 +260,42 @@ class Tracker:
                  for key, value in record.items()}
                 for record in sorted(self.active.values(), key=lambda item: (item["severity"] != "fault", item["since"]))]
 
+    def dump(self):
+        return {"active": self.active, "missing": self.missing, "seen": self.seen, "first": self.first}
+
+    def load(self, data):
+        """Restore dump() output, skipping anything malformed."""
+        active = data.get("active") if isinstance(data.get("active"), dict) else {}
+        for alert_id, record in active.items():
+            if (isinstance(record, dict) and record.get("id") == alert_id and
+                    record.get("severity") in ("fault", "warn") and
+                    all(isinstance(record.get(key), str) for key in ("title", "detail")) and
+                    (record.get("tab") is None or isinstance(record.get("tab"), str)) and
+                    all(is_finite(record.get(key)) for key in ("since", "raised_at", "notified_at"))):
+                self.active[alert_id] = {key: record[key] for key in
+                                         ("id", "severity", "title", "detail", "tab", "since", "raised_at", "notified_at")}
+
+        def table(name, check):
+            values = data.get(name) if isinstance(data.get(name), dict) else {}
+            return {key: value for key, value in values.items() if check(value)}
+
+        counts = lambda value: isinstance(value, int) and not isinstance(value, bool) and value > 0
+        self.missing = {key: value for key, value in table("missing", counts).items() if key in self.active}
+        self.seen = {key: value for key, value in table("seen", counts).items() if key not in self.active}
+        self.first = {key: value for key, value in table("first", is_finite).items() if key in self.seen}
+        self.seen = {key: value for key, value in self.seen.items() if key in self.first}
+
+
+def is_finite(value):
+    return is_number(value) and math.isfinite(value)
+
+
+EVENT_KEYS = ("event", "id", "severity", "title", "detail", "at", "since")
+
+
+def is_event(value):
+    return isinstance(value, dict) and all(isinstance(value.get(key), str) for key in EVENT_KEYS)
+
 
 def iso(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -307,18 +343,23 @@ class Notifier:
         subject, body = summarize(hub, events)
         results = {}
         if self.config.get("webhook_url"):
-            try:
-                self._webhook(subject, body, events)
-                results["webhook"] = "ok"
-            except (OSError, urllib.error.URLError, ValueError) as error:
-                results["webhook"] = f"failed: {error.__class__.__name__}"
+            results["webhook"] = self._attempt("webhook", self._webhook, subject, body, events)
         if self.config.get("smtp_host") and self.config.get("smtp_to"):
-            try:
-                self._email(subject, body)
-                results["email"] = "ok"
-            except (OSError, smtplib.SMTPException) as error:
-                results["email"] = f"failed: {error.__class__.__name__}"
+            results["email"] = self._attempt("email", self._email, subject, body)
         return results
+
+    @staticmethod
+    def _attempt(channel, deliver, *args):
+        # Any error counts as a failed delivery: an unexpected one (a non-ASCII SMTP password,
+        # a malformed HTTP reply) must not escape and skip the retry cap and the state file.
+        try:
+            deliver(*args)
+            return "ok"
+        except (OSError, urllib.error.URLError, ValueError, smtplib.SMTPException) as error:
+            return f"failed: {error.__class__.__name__}"
+        except Exception as error:
+            print(f"monitor: {channel} delivery failed: {error.__class__.__name__}: {error}", file=sys.stderr)
+            return f"failed: {error.__class__.__name__}"
 
     def _webhook(self, subject, body, events):
         url = self.config["webhook_url"]
@@ -411,6 +452,63 @@ class Monitor:
         self.last_delivery = None
         self.last_check_ok = None
         self.last_fleet = None   # the last fleet snapshot that could be read
+        # Open alerts and undelivered batches survive a restart, so an ongoing fault is not
+        # announced again and one that cleared meanwhile still gets its "cleared".
+        self.tracking_path = Path(config["tracking_path"]) if config.get("tracking_path") else None
+        self.saved_tracking = None
+        self._load_tracking()
+
+    def _load_tracking(self):
+        if not self.tracking_path:
+            return
+        try:
+            data = json.loads(self.tracking_path.read_text())
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, RecursionError) as error:
+            print(f"monitor: ignoring saved alert state {self.tracking_path}: {error}", file=sys.stderr)
+            return
+        self.tracker.load(data)
+        outbox = data.get("outbox") if isinstance(data.get("outbox"), list) else []
+        self.outbox = [[batch[0], batch[1]] for batch in outbox[-20:]
+                       if isinstance(batch, list) and len(batch) == 2 and isinstance(batch[0], list) and batch[0]
+                       and all(is_event(event) for event in batch[0])
+                       and isinstance(batch[1], int) and not isinstance(batch[1], bool) and 0 <= batch[1] < 5]
+        recent = data.get("recent") if isinstance(data.get("recent"), list) else []
+        self.recent = [event for event in recent if is_event(event)][-self.RECENT:]
+
+    def _save_tracking(self):
+        if not self.tracking_path:
+            return
+        text = json.dumps({"version": 1, **self.tracker.dump(), "outbox": self.outbox, "recent": self.recent},
+                          sort_keys=True, separators=(",", ":"))
+        if text == self.saved_tracking:
+            return      # unchanged: spare the SD card
+        path = self.tracking_path
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(temporary, "w") as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            try:
+                directory = os.open(path.parent, os.O_RDONLY)
+            except OSError:
+                directory = None
+            if directory is not None:
+                try:
+                    os.fsync(directory)
+                except OSError:
+                    pass
+                finally:
+                    os.close(directory)
+            self.saved_tracking = text
+        except OSError as error:
+            print(f"monitor: cannot write {path}: {error}", file=sys.stderr)
 
     def poll_once(self):
         now = self.clock()
@@ -436,15 +534,21 @@ class Monitor:
         self.recent = self.recent[-self.RECENT:]
         if notify and self.notifier.channels():
             self.outbox.append([notify, 0])
-        self._deliver(now)
-        self._write_state(now)
+        try:
+            self._deliver(now)
+        finally:
+            self._write_state(now)
+            self._save_tracking()
         return events
 
     def _deliver(self, now):
         remaining = []
         for batch in self.outbox[-20:]:
             events, attempts = batch
-            results = self.notifier.send(events)
+            try:
+                results = self.notifier.send(events)
+            except Exception as error:  # count it as a failed attempt so the cap still applies
+                results = {"send": f"failed: {error.__class__.__name__}"}
             delivered = all(result == "ok" for result in results.values())
             self.last_delivery = {"at": iso(now), "results": results}
             if not delivered and attempts + 1 < 5:
@@ -491,6 +595,7 @@ class Monitor:
 def read_config(path):
     defaults = {"enabled": False, "base_url": "http://127.0.0.1:8000", "token_path": "/run/kvm/monitor.token",
                 "state_path": "/run/kvm/alerts.json", "history_path": "/var/lib/kvm/alerts/history.jsonl",
+                "tracking_path": "/var/lib/kvm/alerts/tracking.json",
                 "fleet_path": "/var/lib/kvm/agent/fleet-servers.json",
                 "poll_s": 15, "raise_after": 2, "clear_after": 2, "remind_s": 3600, "notify_cleared": True,
                 "hub_name": "hub", "webhook_url": "", "webhook_format": "json", "smtp_host": "", "smtp_port": 587,

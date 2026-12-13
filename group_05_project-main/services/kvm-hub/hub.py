@@ -472,6 +472,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(503, {"error": str(error)})
                 return self.send_json(200, result)
             if path == "fleet/refresh" and method == "POST":
+                # Any signed-in role: it only repeats the read-only BMC checks a viewer already sees
+                # (as GET bmc/<server>/sensors does), and a server already being checked is skipped.
                 body = self.read_json()
                 names = [body["server"]] if body.get("server") else None
                 return self.send_json(202, {"checking": service.fleet.refresh(names, wait=False)})
@@ -502,7 +504,10 @@ class Handler(BaseHTTPRequestHandler):
                                    "arguments": {"name": match.group(1)}})
                 return self.send_json(200 if removed else 404, {"removed": removed})
             if path == "console/frame" and method == "POST":
-                # The console page shares what it already shows; any signed-in role may view it.
+                # Agents and MCP tokens take this frame as the X9 screen, so only someone who could
+                # operate the server may supply it; a viewer could otherwise show them a fake screen.
+                if not need("operator"):
+                    return
                 return self.send_json(200, service.store_console_frame(self.read_body()))
             if path == "agent" and method == "GET":
                 return self.send_json(200, {"config": service.agents.config.public(),

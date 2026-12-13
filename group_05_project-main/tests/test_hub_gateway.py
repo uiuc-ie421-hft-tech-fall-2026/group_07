@@ -189,7 +189,8 @@ class FakeConsole:
     """Stands in for kvm-web's /api/auth/me."""
 
     USERS = {"session=admin": {"user": "alice", "role": "admin"},
-             "session=op": {"user": "bob", "role": "operator"}}
+             "session=op": {"user": "bob", "role": "operator"},
+             "session=view": {"user": "carol", "role": "viewer"}}
     INVENTORY = {"machine_id": "target-01", "source": "linux_dmi",
                  "system": {"vendor": "Example", "product": "Server", "serial": "DMI-1"},
                  "board": {"name": "Board A", "serial": "BOARD-1"}, "bios": {"version": "2.0"}}
@@ -573,6 +574,9 @@ class HubApiTest(GatewayCase):
 
         jpeg = b"\xff\xd8\xff\xe0" + b"\0" * 200
         self.assertEqual(post(jpeg, {})[0], 401)
+        # Agents take this frame as the server's screen: a viewer must not be able to supply it.
+        self.assertEqual(post(jpeg, {"Cookie": "session=view"}), (403, {"error": "operator role required"}))
+        self.assertFalse((frames / "127.0.0.1.jpg").exists())
         self.assertEqual(post(b"<html>not an image</html>" * 4, self.OPERATOR)[0], 400)
         status, reply = post(jpeg, self.OPERATOR)
         self.assertEqual((status, reply), (200, {"host": "127.0.0.1", "bytes": len(jpeg)}))
@@ -705,6 +709,38 @@ class HostedAgentTest(GatewayCase):
         audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
         self.assertEqual(audit[-1]["actor"], "hosted-agent (approved by alice)")
         self.assertEqual((done["events"][-1]["type"], done["events"][-1]["text"]), ("assistant", "Shut down x9-lab."))
+
+    def test_a_quick_approval_keeps_its_run_marked_busy(self):
+        self.configure(ACCESS="control", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="power", input={"server": "x9-lab", "action": "soft"}),
+                    stop="tool_use"),
+        ]
+        agents = self.service.agents
+        process_calls, started = agents._process_calls, []
+
+        def approve_at_once(conversation, values):
+            # The person approves the moment the request appears, before the asking run has
+            # finished unwinding; the run that decision starts must stay marked busy.
+            ready = process_calls(conversation, values)
+            if not ready:
+                agents._start = lambda conv, vals, wait: started.append(conv.id) or conv.public()
+                try:
+                    agents.decide(conversation.id, True, user="alice")
+                finally:
+                    del agents._start
+            return ready
+
+        agents._process_calls = approve_at_once
+        try:
+            waiting = self.chat("Shut down x9-lab")
+        finally:
+            del agents._process_calls
+        self.assertEqual(started, [waiting["id"]])
+        self.assertIsNone(waiting["awaiting"])
+        self.assertTrue(waiting["busy"])
+        with self.assertRaisesRegex(hosted.AgentError, "still working"):
+            self.chat("hello?", waiting["id"])
 
     def test_declined_and_over_cap_calls_go_back_to_the_model_as_errors(self):
         self.configure(ACCESS="control", CONFIRM="control")

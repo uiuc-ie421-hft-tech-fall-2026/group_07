@@ -1,5 +1,7 @@
 """Hub monitor: alert rules, debouncing, notifications and an end-to-end run against kvm-web."""
 
+import contextlib
+import http.client
 import importlib.util
 import io
 import json
@@ -225,6 +227,106 @@ class MonitorServiceTest(unittest.TestCase):
         service.poll_once()
         self.assertEqual(len(notifier.batches), 5)   # the clear is recorded but not sent
         self.assertEqual(service.recent[-1]["event"], "cleared")
+
+    def test_unexpected_channel_errors_are_retried_a_bounded_number_of_times(self):
+        class Smtp:
+            def __init__(self, host, port, timeout):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def starttls(self):
+                pass
+
+            def login(self, user, password):
+                password.encode("ascii")    # smtplib's AUTH fails like this on a non-ASCII password
+
+            def send_message(self, message):
+                raise AssertionError("not reached")
+
+        class BadStatusOpener(Opener):
+            def open(self, request, timeout):
+                self.requests.append(request)
+                raise http.client.BadStatusLine("garbage")
+
+        for opener, channel in ((Opener(), "email"), (BadStatusOpener(), "webhook")):
+            with self.subTest(channel):
+                (self.root / "alerts.json").unlink(missing_ok=True)
+                config = {**self.config, "notify_cleared": False, "webhook_url": "https://hooks.example/x",
+                          "smtp_host": "mail.example", "smtp_to": "ops@example.com", "smtp_user": "hub",
+                          "smtp_password": "pässword"}
+                notifier = monitor.Notifier(config, opener, smtp_factory=Smtp)
+                client = FakeClient()
+                client.state = {"observation": None}
+                service = monitor.Monitor(config, client, notifier, clock=lambda: 0.0)
+                for _ in range(8):
+                    service.poll_once()
+                # The webhook goes first; it gets the one batch at most five times, not on every poll.
+                self.assertEqual(len(opener.requests), 5)
+                self.assertEqual(service.outbox, [])
+                state = json.loads((self.root / "alerts.json").read_text())
+                self.assertEqual([item["id"] for item in state["active"]], ["hub_status"])
+                self.assertEqual(state["undelivered_batches"], 0)
+                self.assertTrue(state["last_delivery"]["results"][channel].startswith("failed: "))
+
+        class Exploding(FakeNotifier):
+            def send(self, events):
+                super().send(events)
+                raise RuntimeError("bug")
+
+        (self.root / "alerts.json").unlink()
+        notifier = Exploding()
+        client = FakeClient()
+        client.state = {"observation": None}
+        service = monitor.Monitor({**self.config, "notify_cleared": False}, client, notifier, clock=lambda: 0.0)
+        for _ in range(8):
+            service.poll_once()
+        self.assertEqual(len(notifier.batches), 5)
+        self.assertTrue((self.root / "alerts.json").exists())
+
+    def test_open_alerts_and_pending_notifications_survive_a_restart(self):
+        config = {**self.config, "clear_after": 2, "tracking_path": str(self.root / "lib/tracking.json")}
+        kinds = lambda events: [(event["event"], event["id"]) for event in events]
+        client, notifier = FakeClient(), FakeNotifier(ok=False)
+        first = monitor.Monitor(config, client, notifier, clock=lambda: 1000.0)
+        client.state = {"observation": None}
+        self.assertEqual(kinds(first.poll_once()), [("raised", "hub_status")])
+        self.assertEqual(len(first.outbox), 1)
+
+        # A restart: the open alert is neither raised again nor forgotten, and the undelivered
+        # batch goes out from the new process.
+        notifier = FakeNotifier()
+        second = monitor.Monitor(config, client, notifier, clock=lambda: 1015.0)
+        self.assertEqual(second.poll_once(), [])
+        self.assertEqual(notifier.batches, [["raised"]])
+        self.assertEqual(second.tracker.snapshot()[0]["since"], "1970-01-01T00:16:40Z")
+
+        # It clears while the monitor is restarted again; the clear is still announced, once.
+        third = monitor.Monitor(config, client, notifier, clock=lambda: 1030.0)
+        client.state = {"observation": {"power": {"state": "on"}}}
+        self.assertEqual(third.poll_once(), [])
+        fourth = monitor.Monitor(config, client, notifier, clock=lambda: 1045.0)
+        self.assertEqual(kinds(fourth.poll_once()), [("cleared", "hub_status")])
+        self.assertEqual(fourth.poll_once(), [])
+        self.assertEqual(notifier.batches, [["raised"], ["cleared"]])
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual([event["event"] for event in state["recent"]], ["cleared", "raised"])
+
+        # A damaged or odd file is ignored rather than stopping the monitor.
+        for text in ("{not json", "[]", json.dumps({"active": {"x": {"id": "y"}}, "outbox": [[[], 0], "x"],
+                                                    "seen": {"a": True}, "recent": [5]})):
+            with self.subTest(text):
+                (self.root / "lib/tracking.json").write_text(text)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    fresh = monitor.Monitor(config, client, FakeNotifier(), clock=lambda: 2000.0)
+                self.assertEqual((fresh.tracker.active, fresh.tracker.seen, fresh.outbox, fresh.recent),
+                                 ({}, {}, [], []))
+                fresh.poll_once()
+                self.assertEqual(json.loads((self.root / "lib/tracking.json").read_text())["active"], {})
 
     def test_config(self):
         path = self.root / "monitor.conf"
