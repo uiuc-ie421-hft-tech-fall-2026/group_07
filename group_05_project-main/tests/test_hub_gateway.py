@@ -710,6 +710,38 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(audit[-1]["actor"], "hosted-agent (approved by alice)")
         self.assertEqual((done["events"][-1]["type"], done["events"][-1]["text"]), ("assistant", "Shut down x9-lab."))
 
+    def test_a_quick_approval_keeps_its_run_marked_busy(self):
+        self.configure(ACCESS="control", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="power", input={"server": "x9-lab", "action": "soft"}),
+                    stop="tool_use"),
+        ]
+        agents = self.service.agents
+        process_calls, started = agents._process_calls, []
+
+        def approve_at_once(conversation, values):
+            # The person approves the moment the request appears, before the asking run has
+            # finished unwinding; the run that decision starts must stay marked busy.
+            ready = process_calls(conversation, values)
+            if not ready:
+                agents._start = lambda conv, vals, wait: started.append(conv.id) or conv.public()
+                try:
+                    agents.decide(conversation.id, True, user="alice")
+                finally:
+                    del agents._start
+            return ready
+
+        agents._process_calls = approve_at_once
+        try:
+            waiting = self.chat("Shut down x9-lab")
+        finally:
+            del agents._process_calls
+        self.assertEqual(started, [waiting["id"]])
+        self.assertIsNone(waiting["awaiting"])
+        self.assertTrue(waiting["busy"])
+        with self.assertRaisesRegex(hosted.AgentError, "still working"):
+            self.chat("hello?", waiting["id"])
+
     def test_declined_and_over_cap_calls_go_back_to_the_model_as_errors(self):
         self.configure(ACCESS="control", CONFIRM="control")
         self.anthropic.replies = [

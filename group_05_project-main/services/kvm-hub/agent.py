@@ -887,10 +887,14 @@ class AgentHost:
         provider = conversation.provider
         tools = provider.tools(tool_specs(conversation.access))
         steps = int(values["MAX_STEPS"])
+        handed_over = False
         try:
             while True:
                 if conversation.pending and not self._process_calls(conversation, values):
-                    return  # waiting for a person
+                    # Waiting for a person; _process_calls already cleared busy, and the run their
+                    # decision starts may be under way, so leave busy to it.
+                    handed_over = True
+                    return
                 if steps <= 0:
                     conversation.event("error", text=f"stopped after {values['MAX_STEPS']} model turns (MAX_STEPS)")
                     return
@@ -912,7 +916,9 @@ class AgentHost:
             message = getattr(error, "message", None) or str(error) or type(error).__name__
             conversation.event("error", text=message)
         finally:
-            conversation.busy = False
+            if not handed_over:
+                with conversation.lock:
+                    conversation.busy = False
 
     def _gate(self, call, values, conversation=None):
         """run, ask, or a refusal message."""
@@ -954,10 +960,14 @@ class AgentHost:
             if decision == "ask":
                 if call["id"] not in pending["decisions"]:
                     level = call_level(call["name"], call["arguments"])
-                    conversation.awaiting = {"id": call["id"], "name": call["name"],
-                                             "arguments": call["arguments"], "level": level,
-                                             "title": spec_for(call["name"])["title"]}
-                    conversation.event("approval", **conversation.awaiting)
+                    # Hand over in one step: once decide() can see `awaiting` it may start the next
+                    # run, so this run must already have let go of `busy` (see _run's finally).
+                    with conversation.lock:
+                        conversation.awaiting = {"id": call["id"], "name": call["name"],
+                                                 "arguments": call["arguments"], "level": level,
+                                                 "title": spec_for(call["name"])["title"]}
+                        conversation.event("approval", **conversation.awaiting)
+                        conversation.busy = False
                     return False
                 approved, approver = pending["decisions"][call["id"]]
                 decision = "run" if approved else f"a person ({approver}) declined this action"
