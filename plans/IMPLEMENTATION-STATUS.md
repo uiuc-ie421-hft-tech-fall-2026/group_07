@@ -17,6 +17,10 @@ focused backend and UI tests passed there; and `kvm-usb`, `kvm-web`,
 removed. No rescue network, NFS, or target power action was enabled.
 The panel also offers an expandable JSON view of the saved evidence, so
 operators can review the readings behind each source status.
+Commit `b053598` passed all 110 frontend tests. Release `b05359891b80` is
+active on the Pi; the updated panel and script returned HTTP 200, a live
+read-only run again observed all four sources, focused Pi tests passed, and
+the four core services remained active.
 
 ## Live M7 summary and supervised work (2026-12-12)
 
