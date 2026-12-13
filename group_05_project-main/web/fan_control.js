@@ -78,6 +78,9 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   let role = null;
   let busy = false;
   let message = null;
+  // Bumped by every change the operator sends, so a poll that started earlier cannot land
+  // after the change and show the old mode again.
+  let generation = 0;
 
   async function getJson(path) {
     const response = await fetch(path, { credentials: "same-origin" });
@@ -217,9 +220,13 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   }
 
   async function refresh() {
+    if (busy) return;  // a change is on its way; its answer is the newer state
+    const started = generation;
+    let next;
     try {
-      state = await getJson("/api/bmc/fans");
+      next = await getJson("/api/bmc/fans");
     } catch (error) {
+      if (started !== generation) return;
       state = null;
       container.hidden = false;
       summary.textContent = `Fan control unavailable: ${error.message}`;
@@ -227,10 +234,13 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
       zonesList.replaceChildren();
       return;
     }
+    if (started !== generation) return;
+    state = next;
     render();
   }
 
   async function send(settings) {
+    generation += 1;
     busy = true;
     message = null;
     render();

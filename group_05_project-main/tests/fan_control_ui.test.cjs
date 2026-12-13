@@ -146,3 +146,48 @@ test("fan control appears once the console learns of the BMC after a failed firs
   assert.equal(nodes["fan-control"].hidden, false);
   assert.match(nodes["fan-summary"].textContent, /Advise only/);
 });
+
+test("a poll that started before a mode change cannot bring the old mode back", async () => {
+  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-zones", "fan-warnings",
+    "fan-decisions", "fan-profile"].map((id) => [id, element()]));
+  const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
+  const document = documentDouble(nodes, { querySelectorAll: () => buttons });
+  const held = [];
+  let poll = null;
+  let holdPolls = false;
+  const posts = [];
+  vm.runInNewContext(script, {
+    document, setTimeout() {}, confirm: () => true,
+    setInterval(handler) { poll = handler; },
+    fetch: async (url, options = {}) => {
+      if (options.method === "POST") {
+        posts.push(JSON.parse(options.body));
+        return { ok: true, status: 200, json: async () => ({ ...advising, mode: "bmc" }) };
+      }
+      const value = { "/api/capabilities": { bmc: true }, "/api/auth/me": { role: "admin" }, "/api/bmc/fans": advising }[url];
+      const reply = { ok: true, json: async () => value };
+      if (url === "/api/bmc/fans" && holdPolls) return new Promise((resolve) => held.push(() => resolve(reply)));
+      return reply;
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.equal(buttons[1].attributes["aria-pressed"], "true");
+
+  holdPolls = true;
+  poll();  // the 5 s poll is in flight with the old (advise) state
+  await settle();
+  assert.equal(held.length, 1);
+  await buttons[0].listeners.click();  // operator hands the fans back to the BMC
+  await settle();
+  assert.equal(buttons[0].attributes["aria-pressed"], "true");
+  held.shift()();  // the old poll answers late
+  await settle();
+  await settle();
+  assert.equal(buttons[0].attributes["aria-pressed"], "true");
+  assert.equal(buttons[1].attributes["aria-pressed"], "false");
+  // Clicking the new mode again does nothing; it is already selected.
+  await buttons[0].listeners.click();
+  await settle();
+  assert.equal(posts.length, 1);
+});
