@@ -1,5 +1,6 @@
 """Loopback BMC sidecar cache and endpoint contracts without hardware."""
 
+import http.client
 import importlib.util
 from http.server import ThreadingHTTPServer
 import json
@@ -16,6 +17,7 @@ sys.path.insert(0, str(SERVICE))
 spec = importlib.util.spec_from_file_location("bmc_sidecar", SERVICE / "main.py")
 sidecar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sidecar)
+import fans  # noqa: E402
 
 
 class BmcSidecarTest(unittest.TestCase):
@@ -63,6 +65,41 @@ class BmcSidecarTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as post:
             urllib.request.urlopen(urllib.request.Request(base + "/health", data=b"{}"), timeout=2)
         self.assertEqual(post.exception.code, 405)
+
+
+class BmcPollThreadTest(unittest.TestCase):
+    def test_a_cut_off_bmc_reply_does_not_kill_the_poll_thread_or_strand_the_fans(self):
+        polls = []
+        class TruncatingClient:
+            def __init__(self, _config):
+                pass
+            def snapshot(self):
+                polls.append(1)
+                raise http.client.IncompleteRead(b"")
+
+        backend = fans.DryRunBackend()
+        controller = fans.FanController({"enabled": True, "fan_control": True}, backend=backend,
+                                        state_path="")
+        controller.configure(mode="auto")
+        with controller.lock:
+            controller.engage()
+        self.assertEqual(backend.mode, "full")
+        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 0.01},
+                                      client_factory=TruncatingClient)
+        stop = threading.Event()
+        thread = threading.Thread(target=cache.run, args=(stop, controller), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(stop.set)
+        for _ in range(200):
+            if not controller.engaged and len(polls) > fans.STALE_TICKS:
+                break
+            threading.Event().wait(0.01)
+        self.assertTrue(thread.is_alive())
+        self.assertGreater(len(polls), fans.STALE_TICKS)
+        self.assertFalse(controller.engaged)
+        self.assertEqual(backend.writes[-1], ("mode", "standard"))
+        self.assertEqual(cache.snapshot()["error"], "BMC telemetry unavailable")
 
 
 class BmcPowerTest(unittest.TestCase):

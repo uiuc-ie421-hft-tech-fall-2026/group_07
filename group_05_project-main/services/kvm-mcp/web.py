@@ -5,6 +5,7 @@ self-signed 1024-bit certificate. Modern OpenSSL refuses that by default, so
 the context here lowers the floor when certificate checking is off.
 """
 
+import http.client
 import http.cookiejar
 import ssl
 import urllib.error
@@ -78,7 +79,7 @@ class Session:
         except urllib.error.HTTPError as error:
             payload = error.read(64 * 1024) if error.fp else b""
             status, response_headers = error.code, dict(error.headers or {})
-        except (urllib.error.URLError, OSError, ValueError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
             reason = getattr(error, "reason", error)
             raise WebError(f"cannot reach {self.base_url}: {reason}") from error
         if len(payload) > MAX_BODY:

@@ -29,6 +29,7 @@ import supermicro  # noqa: E402
 import redfish  # noqa: E402
 import server  # noqa: E402
 import targets  # noqa: E402
+import web  # noqa: E402
 
 TARGET = {"host": "10.0.0.9", "user": "admin", "password": "secret", "verify_tls": False, "redfish": "auto",
           "min_fan_duty": 25}
@@ -558,6 +559,29 @@ class WebSessionPatchTest(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
         self.assertEqual(PatchHandler.seen, [("/redfish/v1/Systems/1", "application/json", {"IndicatorLED": "Off"})])
+
+
+class TruncatedHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        # A chunked reply cut off mid-chunk, as a flaky BMC sends (IncompleteRead).
+        self.wfile.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                         b"64\r\nshort")
+
+    def log_message(self, *args):
+        pass
+
+
+class WebSessionTruncatedReplyTest(unittest.TestCase):
+    def test_a_cut_off_reply_is_a_web_error(self):
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), TruncatedHandler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            session = web.Session(f"http://127.0.0.1:{httpd.server_port}", timeout=2)
+            with self.assertRaises(web.WebError):
+                session.request("/redfish/v1/")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == "__main__":

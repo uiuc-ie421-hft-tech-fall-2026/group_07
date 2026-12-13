@@ -4,9 +4,11 @@
 import argparse
 from collections import deque
 from datetime import datetime, timezone
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import signal
+import sys
 import threading
 import time
 import urllib.error
@@ -56,15 +58,30 @@ class SnapshotCache:
                         if isinstance(value, (int, float)) and not isinstance(value, bool):
                             readings[sensor["id"]] = value
                     self.history.append((int(self.wall()), readings))
-        except (ProbeError, urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
+        except (ProbeError, urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError,
+                ValueError, TypeError):
             with self.lock:
                 self.error = "BMC telemetry unavailable"
 
     def run(self, stop, fans=None):
+        # Nothing may end this loop early: while the hub holds the fans, only fans.tick
+        # seeing stale telemetry hands them back to the BMC.
         while not stop.is_set():
-            self.poll_once()
+            try:
+                self.poll_once()
+            except Exception as error:
+                print(f"kvm-bmc: BMC poll failed ({type(error).__name__})", file=sys.stderr)
+                with self.lock:
+                    self.error = "BMC telemetry unavailable"
             if fans is not None and self.config["enabled"]:
-                fans.tick(self.snapshot())
+                try:
+                    fans.tick(self.snapshot())
+                except Exception as error:
+                    print(f"kvm-bmc: fan control step failed ({type(error).__name__})", file=sys.stderr)
+                    try:
+                        fans.release("a fan control step failed")
+                    except Exception:
+                        pass
             stop.wait(self.config.get("poll_interval_s", 3))
 
     def power(self, action):
