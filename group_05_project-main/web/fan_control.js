@@ -85,12 +85,25 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     return response.json();
   }
 
-  try {
-    const capabilities = await getJson("/api/capabilities");
-    if (capabilities?.bmc !== true) return;
-  } catch (error) {
-    return;
+  // A failed check is not an answer: take it from the console's status poll, which keeps asking.
+  function capabilitiesFromStatus() {
+    return new Promise((resolve) => {
+      let done = false;
+      document.addEventListener("console:status", (event) => {
+        if (done || !event.detail?.capabilities) return;
+        done = true;
+        resolve(event.detail.capabilities);
+      });
+    });
   }
+
+  let capabilities = null;
+  try {
+    capabilities = await getJson("/api/capabilities");
+  } catch (error) {
+    capabilities = await capabilitiesFromStatus();
+  }
+  if (capabilities?.bmc !== true) return;
   try {
     role = (await getJson("/api/auth/me"))?.role || null;
   } catch (error) {

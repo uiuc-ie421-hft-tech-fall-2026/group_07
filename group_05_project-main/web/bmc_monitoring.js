@@ -53,17 +53,35 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     return response.json();
   }
 
+  // What this view reads: the verified BMC (true), the one IPMI server the hub watches (true, with
+  // ipmiServer set) or nothing (false); null while the hub has not answered.
+  function targetFrom(capabilities, fleet) {
+    if (!capabilities) return null;
+    if (capabilities.bmc === true) return true;
+    if (!fleet) return null;
+    if (!Array.isArray(fleet.servers) || fleet.servers.length !== 1 || !fleet.servers[0].name) return false;
+    ipmiServer = fleet.servers[0].name;
+    return true;
+  }
+
+  let found = null;
   try {
     const capabilities = await getJson("/api/capabilities");
-    if (capabilities?.bmc !== true) {
-      const fleet = await getJson("/hub/api/fleet");
-      if (!Array.isArray(fleet?.servers) || fleet.servers.length !== 1 || !fleet.servers[0].name) return;
-      ipmiServer = fleet.servers[0].name;
-    }
-    tab.hidden = false;
+    found = targetFrom(capabilities, capabilities?.bmc === true ? null : await getJson("/hub/api/fleet"));
   } catch (error) {
-    return;
+    // A failed check is not an answer: take it from the console's status poll, which keeps asking.
+    found = await new Promise((resolve) => {
+      let done = false;
+      document.addEventListener("console:status", (event) => {
+        const answer = done ? null : targetFrom(event.detail?.capabilities, event.detail?.fleet);
+        if (answer === null) return;
+        done = true;
+        resolve(answer);
+      });
+    });
   }
+  if (!found) return;
+  tab.hidden = false;
 
   function toneFor(value) {
     const text = typeof value === "string" ? value.toLowerCase() : "";

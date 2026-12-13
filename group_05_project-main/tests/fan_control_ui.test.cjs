@@ -118,3 +118,31 @@ test("a refused change is explained", async () => {
   assert.match(h.nodes["fan-summary"].textContent, /switched off in the hub's BMC configuration/);
   assert.equal(h.nodes["fan-summary"].dataset.tone, "fault");
 });
+
+test("fan control appears once the console learns of the BMC after a failed first check", async () => {
+  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-zones", "fan-warnings",
+    "fan-decisions", "fan-profile"].map((id) => [id, element()]));
+  nodes["fan-control"].hidden = true;
+  const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
+  // The page script waits for a console status after the failed check, so start it without awaiting it.
+  const document = documentDouble(nodes, { querySelectorAll: () => buttons,
+    async ready() { for (const handler of this.listeners.DOMContentLoaded || []) handler(); } });
+  const replies = { "/api/auth/me": { role: "admin" }, "/api/bmc/fans": advising };
+  vm.runInNewContext(script, {
+    document, setInterval() {}, setTimeout() {}, confirm: () => true,
+    fetch: async (url) => {
+      const value = replies[url];
+      return value === undefined ? { ok: false, status: 502 } : { ok: true, json: async () => value };
+    },
+  });
+  await document.ready();
+  await settle();
+  assert.equal(nodes["fan-control"].hidden, true);
+  document.dispatchEvent({ type: "console:status", detail: { capabilities: null } });
+  await settle();
+  assert.equal(nodes["fan-control"].hidden, true);
+  document.dispatchEvent({ type: "console:status", detail: { capabilities: { bmc: true } } });
+  for (let i = 0; i < 3; i++) await settle();
+  assert.equal(nodes["fan-control"].hidden, false);
+  assert.match(nodes["fan-summary"].textContent, /Advise only/);
+});

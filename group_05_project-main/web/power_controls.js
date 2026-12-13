@@ -217,7 +217,10 @@ if (typeof document !== "undefined") {
     document.addEventListener("console:status", (event) => {
       const state = event.detail;
       viaBmc = powerViaBmc(state);
-      gpioReady = state.capabilities?.gpio !== false;
+      // Until the hub has said what it can do, offer no power actions: routing them to the pins
+      // would only fail on a BMC-only hub, and the console keeps asking until it gets an answer.
+      const known = Boolean(state.capabilities);
+      gpioReady = known && state.capabilities.gpio !== false;
       const fleet = Array.isArray(state.fleet?.servers) && state.fleet.servers.length === 1
         ? state.fleet.servers[0] : null;
       const observed = state.observation?.power;
@@ -230,6 +233,7 @@ if (typeof document !== "undefined") {
       if (note) {
         note.textContent = viaBmc
           ? `Power actions go through the BMC, which reports the target is ${powerState}. The power button press and CMOS clear still use the hub's pins.`
+          : !known ? "Checking which power controls this hub has…"
           : !gpioReady ? "The BMC reports power state, but remote power controls are not enabled and no GPIO pin is configured."
           : !power ? "Power state is unavailable."
           : powerState === "unknown"
