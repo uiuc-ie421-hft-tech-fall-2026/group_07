@@ -8,7 +8,13 @@ and the hub console's local power/video observation, explicitly unlinked from
 the selected BMC. The hub stores the latest result
 atomically with source-specific availability and a `recorded-evidence-only`
 label. This does not start a rescue boot, infer a fault, or actuate the target.
-Live Pi acceptance and full-suite results follow after deployment.
+Commit `a246f54` passed the full host suite with 110 frontend tests. Release
+`a246f547debe` is active on the Pi: an authenticated read-only run for
+`x9-lab` returned observed overview, inventory, events, and explicitly
+unlinked hub-console observation; the API and assets returned HTTP 200;
+focused backend and UI tests passed there; and `kvm-usb`, `kvm-web`,
+`kvm-hub`, and `kvm-bmc-video` were active. The temporary test copy was
+removed. No rescue network, NFS, or target power action was enabled.
 
 ## Live M7 summary and supervised work (2026-12-12)
 
