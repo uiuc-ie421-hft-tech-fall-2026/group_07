@@ -168,15 +168,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  // Copy command functions
+  // Copy command functions. A second click while the checkmark shows must not
+  // take the checkmark for the button's own icon, so the icon is kept once.
+  const copyFeedback = new WeakMap();
   async function copyToClipboard(text, button) {
     try {
       await navigator.clipboard.writeText(text);
-      const originalHTML = button.innerHTML;
+      let feedback = copyFeedback.get(button);
+      if (feedback) clearTimeout(feedback.timer);
+      else copyFeedback.set(button, feedback = { html: button.innerHTML });
       button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>';
       button.style.color = 'var(--success)';
-      setTimeout(() => {
-        button.innerHTML = originalHTML;
+      feedback.timer = setTimeout(() => {
+        copyFeedback.delete(button);
+        button.innerHTML = feedback.html;
         button.style.color = '';
       }, 2000);
     } catch (err) {
@@ -432,7 +437,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   async function loadFiles() {
     try {
       const res = await fetch("/api/files");
-      const files = await res.json();
+      // A failed request (401, 500) has an error object, not a list: say so
+      // rather than show an empty list.
+      const files = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(files)) {
+        throw new Error((files && (files.message || files.error)) || `HTTP ${res.status}`);
+      }
 
       fileList.innerHTML = "";
       if (!files.length) {
@@ -477,7 +487,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     } catch (e) {
       console.error("Error loading files:", e);
-      fileList.innerHTML = '<li class="media-item loading">Error loading files</li>';
+      fileList.innerHTML = "";
+      const li = document.createElement("li");
+      li.className = "media-item loading";
+      li.textContent = `Error loading files: ${e.message || e}`;
+      fileList.appendChild(li);
     }
   }
 
@@ -520,8 +534,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         showStatus("File deleted", "success");
         loadFiles();
       } else {
-        const err = await res.json();
-        showStatus("Error deleting file: " + (err.message || "Unknown error"), "error");
+        const err = await res.json().catch(() => ({}));
+        showStatus(`Error deleting file: ${err.message || err.error || `HTTP ${res.status}`}`, "error");
       }
     } catch (e) {
       showStatus("Connection error: " + e, "error");
@@ -1169,56 +1183,118 @@ document.addEventListener("DOMContentLoaded", async () => {
   // ==========================================
   const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
   const wsUrl = wsProto + location.host + "/control";
-  const hid_ws = new WebSocket(wsUrl);
+  // The keyboard and mouse socket is reopened after any loss (kvm-web restart,
+  // network blip) at 1 s, 2 s, 4 s … up to 30 s, and not while the tab is
+  // hidden; otherwise video recovers on its own and input is silently dropped.
+  let hid_ws = null;
+  let hidInputDown = false;
+  let hidFailures = 0;
+  let hidRetryTimer = null;
+  let hidWaitingForVisible = false;
 
-  hid_ws.onopen = () => console.log("WS connected");
-  hid_ws.onclose = (ev) => {
-    console.log("WS closed", ev.code, ev.reason);
-    // Auth rejection on upgrade typically closes without a clean open
-    if (ev.code === 1006 || ev.code === 1008) {
-      fetch("/api/auth/me", { credentials: "same-origin" }).then((r) => {
-        if (r.status === 401) {
-          location.replace("/login.html?next=/");
-        }
-      }).catch(() => {});
-    }
-  };
+  function connectHid() {
+    hidRetryTimer = null;
+    const ws = new WebSocket(wsUrl);
+    hid_ws = ws;
+    ws.onopen = () => {
+      if (hid_ws !== ws) return;
+      console.log("WS connected");
+      hidFailures = 0;
+      // The target may still hold whatever was down when the socket dropped.
+      hidModifiers = 0;
+      pressedKeys.clear();
+      ws.send(JSON.stringify({ type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] }));
+      if (hidInputDown) {
+        hidInputDown = false;
+        if (!window.__bmcVideoSource) renderCaptureStatus();
+      }
+    };
+    ws.onclose = (ev) => {
+      if (hid_ws !== ws) return;
+      console.log("WS closed", ev.code, ev.reason);
+      hidInputDown = true;
+      if (!window.__bmcVideoSource) renderCaptureStatus();
+      // Auth rejection on upgrade typically closes without a clean open
+      if (ev.code === 1006 || ev.code === 1008) {
+        fetch("/api/auth/me", { credentials: "same-origin" }).then((r) => {
+          if (r.status === 401) {
+            clearTimeout(hidRetryTimer);
+            hidRetryTimer = null;
+            location.replace("/login.html?next=/");
+          }
+        }).catch(() => {});
+      }
+      scheduleHidReconnect();
+    };
+  }
+
+  function scheduleHidReconnect() {
+    if (hidRetryTimer) return;
+    const delay = Math.min(1000 * 2 ** hidFailures, 30000);
+    hidFailures += 1;
+    hidRetryTimer = setTimeout(() => {
+      hidRetryTimer = null;
+      if (document.hidden) hidWaitingForVisible = true;
+      else connectHid();
+    }, delay);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !hidWaitingForVisible) return;
+    hidWaitingForVisible = false;
+    connectHid();
+  });
+
+  connectHid();
 
   function sendHidEvent(payload) {
-    if (hid_ws.readyState === WebSocket.OPEN) {
+    if (hid_ws && hid_ws.readyState === WebSocket.OPEN) {
       hid_ws.send(JSON.stringify(payload));
     }
+  }
+
+  function renderCaptureStatus() {
+    if (!captureStatus) return;
+    captureStatus.classList.toggle("active", captureEnabled);
+    const hint = captureEnabled
+      ? '<span style="color: var(--success)">● Capturing</span> · <kbd>Ctrl+Alt+Shift+P</kbd> to exit'
+      : '<kbd>Click</kbd> to capture · <kbd>Ctrl+Alt+Shift+P</kbd> to exit';
+    captureStatus.innerHTML = hidInputDown
+      ? '<span style="color: var(--danger)">● Input disconnected · reconnecting…</span> · ' + hint
+      : hint;
   }
 
   function enableCapture() {
     captureEnabled = true;
     pointerInCaptureArea = true;
     captureArea.classList.add("capturing");
-    
-    // UI Updates (New Style)
-    if (captureStatus) {
-        captureStatus.classList.add("active");
-        captureStatus.innerHTML = '<span style="color: var(--success)">● Capturing</span> · <kbd>Ctrl+Alt+Shift+P</kbd> to exit';
-    }
+    renderCaptureStatus();
   }
 
   function disableCapture() {
     captureEnabled = false;
     pointerInCaptureArea = false;
     captureArea.classList.remove("capturing");
-    
-    // UI Updates (New Style)
-    if (captureStatus) {
-        captureStatus.classList.remove("active");
-        captureStatus.innerHTML = '<kbd>Click</kbd> to capture · <kbd>Ctrl+Alt+Shift+P</kbd> to exit';
-    }
+    renderCaptureStatus();
+    releaseHeldInput();
+  }
 
+  // Esc or Alt+Tab ends capture without the target seeing the keyups (they
+  // arrive once capture is off), so let go of everything that is down.
+  function releaseHeldInput() {
     discardMouseMotion();
     if (mouseButtons !== 0) {
       mouseButtons = 0;
       sendHidEvent({ type: "mouse", buttons: 0, eventType: "mouseup" });
     }
+    if (hidModifiers !== 0 || pressedKeys.size) {
+      hidModifiers = 0;
+      pressedKeys.clear();
+      sendHidEvent({ type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+    }
   }
+
+  window.addEventListener("blur", releaseHeldInput);
 
   // Mouse motion is summed and sent at most every 8 ms (the 125 Hz a USB mouse
   // reports at) instead of one message per browser event, and split into steps
@@ -1348,9 +1424,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       e.preventDefault();
       if (document.pointerLockElement === captureArea) document.exitPointerLock();
       disableCapture();
-      hidModifiers = 0;
-      pressedKeys.clear();
-      sendHidEvent({ type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
       return;
     }
     

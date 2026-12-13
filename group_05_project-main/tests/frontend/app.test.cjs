@@ -264,6 +264,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
   const windowListeners = new Map();
   const window = {
     addEventListener(type, callback) { windowListeners.set(type, [...(windowListeners.get(type) || []), callback]); },
+    fire(type) { for (const callback of windowListeners.get(type) || []) callback({ type }); },
     post(data, { source, origin = "http://kvm.local:8000" } = {}) {
       for (const callback of windowListeners.get("message") || []) callback({ type: "message", data, source, origin });
     },
@@ -371,6 +372,90 @@ test("HID capture gates keyboard and mouse input, maps reports, scales scroll, a
   assert.equal(h.byId("capture-area").classList.contains("capturing"), false);
   assert.deepEqual(socket.sent.at(-2), { type: "mouse", buttons: 0, eventType: "mouseup" });
   assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+});
+
+test("keys held when capture ends by Esc or a lost focus are released on the target", async () => {
+  const h = createHarness();
+  await h.settle();
+  const socket = latestSocket(h);
+  const released = { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] };
+
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  await h.document.fire("keydown", { code: "ControlLeft" });
+  await h.document.fire("keydown", { code: "KeyA" });
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 1, keys: [4, 0, 0, 0, 0, 0] });
+  // Esc: the browser drops pointer lock; the keyups then arrive with capture off.
+  h.document.exitPointerLock();
+  assert.deepEqual(socket.sent.at(-1), released);
+  const afterExit = socket.sent.length;
+  await h.document.fire("keyup", { code: "KeyA" });
+  await h.document.fire("keyup", { code: "ControlLeft" });
+  assert.equal(socket.sent.length, afterExit);
+
+  // Nothing stale comes back on the next capture.
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  await h.document.fire("keydown", { code: "KeyB" });
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [5, 0, 0, 0, 0, 0] });
+
+  // Alt+Tab away while still captured.
+  await h.document.fire("keydown", { code: "ShiftLeft" });
+  h.window.fire("blur");
+  assert.deepEqual(socket.sent.at(-1), released);
+  const afterBlur = socket.sent.length;
+  h.window.fire("blur");
+  assert.equal(socket.sent.length, afterBlur);
+});
+
+test("a dropped keyboard and mouse socket is reopened with backoff and says so meanwhile", async () => {
+  const h = createHarness(undefined, { immediateTimerDelays: [] });
+  await h.settle();
+  const first = latestSocket(h);
+  const fireRetry = (delay) => {
+    const entry = [...h.timers.entries()].find(([, timer]) => timer.delay === delay);
+    assert.ok(entry, `a reconnect is scheduled at ${delay} ms`);
+    h.timers.delete(entry[0]);
+    entry[1].callback();
+  };
+
+  first.onclose({ code: 1006, reason: "" });
+  await h.settle();
+  assert.match(h.byId("capture-status").innerHTML, /Input disconnected · reconnecting/);
+  assert.equal(h.calls.some((call) => call.url === "/api/auth/me"), true);
+  fireRetry(1000);
+  assert.equal(h.sockets.length, 2);
+  // Still down: the next try waits twice as long.
+  h.sockets[1].onclose({ code: 1006, reason: "" });
+  await h.settle();
+  fireRetry(2000);
+  assert.equal(h.sockets.length, 3);
+  const reopened = latestSocket(h);
+  assert.equal(reopened.url, "ws://kvm.local:8000/control");
+  reopened.onopen();
+  assert.deepEqual(reopened.sent, [{ type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] }]);
+  assert.doesNotMatch(h.byId("capture-status").innerHTML, /disconnected/);
+
+  // A successful open resets the backoff; input flows on the new socket.
+  reopened.onclose({ code: 1006, reason: "" });
+  await h.settle();
+  fireRetry(1000);
+  latestSocket(h).onopen();
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  await h.document.fire("keydown", { code: "KeyA" });
+  assert.deepEqual(latestSocket(h).sent.at(-1), { type: "keyboard", modifiers: 0, keys: [4, 0, 0, 0, 0, 0] });
+});
+
+test("a keyboard and mouse socket closed by an expired session goes to the login page", async () => {
+  let expired = false;
+  const h = createHarness(async (url) => (expired && url === "/api/auth/me" ? response({}, { ok: false, status: 401 }) : undefined),
+                          { immediateTimerDelays: [] });
+  await h.settle();
+  expired = true;
+  const replaced = [];
+  h.context.location.replace = (url) => replaced.push(url);
+  latestSocket(h).onclose({ code: 1006, reason: "" });
+  await h.settle();
+  assert.deepEqual(replaced, ["/login.html?next=/"]);
+  assert.equal([...h.timers.values()].some((timer) => timer.delay === 1000), false);
 });
 
 test("WHEP negotiates receive-only video, attaches tracks, and updates connection state", async () => {
@@ -583,6 +668,51 @@ test("USB file controls upload, mount, eject, and delete with their expected pay
   await filesHarness.settle();
   assert.deepEqual(JSON.parse(requestCalls(filesHarness, "/api/delete")[0].options.body), { filename: "rescue.img" });
   assert.equal(filesHarness.alerts.length, 0);
+});
+
+test("a USB image list or delete that fails is shown as an error, not as an empty list", async () => {
+  const withFiles = async (files) => {
+    const h = createHarness((url) => {
+      if (url === "/api/files") return files;
+      if (url === "/api/delete") return response(new Error("not JSON"), { ok: false, status: 500 });
+      return undefined;
+    });
+    await h.settle();
+    return h;
+  };
+
+  const failed = (await withFiles(response({ error: "x" }, { ok: false, status: 500 }))).byId("fileList");
+  assert.equal(failed.children.length, 1);
+  assert.equal(failed.children[0].textContent, "Error loading files: x");
+  assert.doesNotMatch(failed.innerHTML, /No images uploaded yet/);
+  const expired = (await withFiles(response(new Error("not JSON"), { ok: false, status: 401 }))).byId("fileList");
+  assert.equal(expired.children[0].textContent, "Error loading files: HTTP 401");
+  // A body that is not a list is not an empty list either.
+  const odd = (await withFiles(response({ unexpected: true }))).byId("fileList");
+  assert.equal(odd.children[0].textContent, "Error loading files: HTTP 200");
+
+  const h = await withFiles(response(["rescue.img"]));
+  await h.byId("fileList").children[0].children[1].children[1].fire("click");
+  await h.settle();
+  assert.equal(h.byId("uploadStatus").textContent, "Error deleting file: HTTP 500");
+});
+
+test("copying a client command twice in a row still brings the copy icon back", async () => {
+  const h = createHarness(undefined, { immediateTimerDelays: [] });
+  await h.settle();
+  const button = h.byId("copy-cmd-win");
+  button.innerHTML = "<svg>copy</svg>";
+  await button.fire("click");
+  await h.settle();
+  assert.match(button.innerHTML, /polyline/);
+  await button.fire("click");
+  await h.settle();
+  for (const [id, timer] of [...h.timers.entries()].filter(([, timer]) => timer.delay === 2000)) {
+    h.timers.delete(id);
+    timer.callback();
+  }
+  assert.equal(button.innerHTML, "<svg>copy</svg>");
+  assert.equal(button.style.color, "");
 });
 
 test("an image mount or eject that fails is reported as an error, not success", async () => {

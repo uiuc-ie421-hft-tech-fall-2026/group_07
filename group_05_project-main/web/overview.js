@@ -203,6 +203,19 @@ if (typeof document !== "undefined") {
       if (button && !button.hidden) button.click();
     }
 
+    // Rows and alerts that open a section work from the keyboard too.
+    function linkToTab(node, tab) {
+      node.dataset.tab = tab;
+      node.setAttribute("role", "button");
+      node.setAttribute("tabindex", "0");
+      node.addEventListener("click", () => openTab(tab));
+      node.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        openTab(tab);
+      });
+    }
+
     function row(label, value, detail, tone, tab) {
       const wrap = document.createElement("div");
       wrap.className = "status-row";
@@ -220,9 +233,8 @@ if (typeof document !== "undefined") {
       }
       wrap.append(term, data);
       if (tab) {
-        wrap.dataset.tab = tab;
         wrap.title = "Open this section";
-        wrap.addEventListener("click", () => openTab(tab));
+        linkToTab(wrap, tab);
       }
       return wrap;
     }
@@ -255,10 +267,7 @@ if (typeof document !== "undefined") {
           const detail = document.createElement("span");
           detail.textContent = alert.detail;
           item.append(heading, detail);
-          if (alert.tab) {
-            item.dataset.tab = alert.tab;
-            item.addEventListener("click", () => openTab(alert.tab));
-          }
+          if (alert.tab) linkToTab(item, alert.tab);
           return item;
         }));
       }

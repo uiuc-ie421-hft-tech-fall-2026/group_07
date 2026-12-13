@@ -485,6 +485,20 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.equal(power.dataset.tab, "control");
   power.listeners.click();
   assert.equal(tabButton.clicked, 1);
+  // The same row works from the keyboard.
+  assert.equal(power.attributes.role, "button");
+  assert.equal(power.attributes.tabindex, "0");
+  const key = (name) => ({ key: name, prevented: false, preventDefault() { this.prevented = true; } });
+  const enter = key("Enter");
+  power.listeners.keydown(enter);
+  assert.equal(tabButton.clicked, 2);
+  assert.equal(enter.prevented, true);
+  power.listeners.keydown(key(" "));
+  assert.equal(tabButton.clicked, 3);
+  const tab = key("Tab");
+  power.listeners.keydown(tab);
+  assert.equal(tabButton.clicked, 3);
+  assert.equal(tab.prevented, false);
   assert.match(nodes["triage-test"].textContent, /check_power_state/);
   assert.equal(nodes["rescue-status"].textContent, "Ready to validate");
   assert.equal(nodes["rescue-checks"].children.length, 4);
@@ -506,7 +520,10 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.match(text(nodes["overview-status"]), /Monitor \| Watching/);
   assert.equal(alert.dataset.tone, "fault");
   alert.listeners.click();
-  assert.equal(tabButton.clicked, 2);
+  assert.equal(tabButton.clicked, 4);
+  assert.equal(alert.attributes.tabindex, "0");
+  alert.listeners.keydown(key("Enter"));
+  assert.equal(tabButton.clicked, 5);
 });
 
 test("console alerts agree with the hub monitor's shared cases", () => {
