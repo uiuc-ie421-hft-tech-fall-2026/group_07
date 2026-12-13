@@ -7,6 +7,7 @@
 #define MG_MAX_RECV_SIZE (10ULL * 1024 * 1024 * 1024) 
 #define MG_MAX_HTTP_SIZE (10ULL * 1024 * 1024 * 1024) 
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -138,62 +139,128 @@ std::string get_server_ip() {
 }
 
 // --- Helper: Hot-swap the USB Image ---
+// What the last media switch did, for the HTTP reply. The mongoose loop is
+// single-threaded, so switches never overlap.
+struct UsbSwitchReport {
+    std::string error;          // empty when the media switch completed
+    bool hid_was_open = false;  // keyboard or mouse was open before the switch
+    bool hid_open = false;      // both are open after it
+};
+static UsbSwitchReport g_last_usb_switch;
+
+static bool bind_udc() {
+    return system("ls /sys/class/udc | head -n 1 > /sys/kernel/config/usb_gadget/pikvm/UDC") == 0;
+}
+
+static void reopen_hid() {
+    if (g_kybd_fd < 0) g_kybd_fd = open("/dev/hidg0", O_WRONLY);
+    if (g_kybd_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg0" << std::endl;
+    if (g_mouse_fd < 0) g_mouse_fd = open("/dev/hidg1", O_WRONLY);
+    if (g_mouse_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg1" << std::endl;
+}
+
+// Returns true when the requested media is attached and the gadget is bound
+// again. Every failure path still rebinds the gadget and reopens keyboard and
+// mouse, so a failed switch never leaves the host without input;
+// g_last_usb_switch records whether that worked.
 bool set_usb_image(const std::string& filename) {
+    g_last_usb_switch = UsbSwitchReport();
     std::string full_path = "";
-    
+
     if (!filename.empty()) {
         if (filename[0] == '/') full_path = filename;
         else full_path = std::string(s_upload_dir) + "/" + filename;
 
         if (full_path.find("/dev/") != 0 && access(full_path.c_str(), F_OK) == -1) {
             std::cerr << "Error: File does not exist: " << full_path << std::endl;
+            g_last_usb_switch.error = "missing_file";
+            g_last_usb_switch.hid_was_open = g_last_usb_switch.hid_open = g_kybd_fd >= 0 && g_mouse_fd >= 0;
             return false;
         }
     }
 
     std::cout << "Initiating USB Cycle..." << std::endl;
+    g_last_usb_switch.hid_was_open = g_kybd_fd >= 0 || g_mouse_fd >= 0;
 
-    // 1. Close FDs only once
+    // 1. Close the HID devices; the gadget is about to go away under them.
     if (g_kybd_fd >= 0) { close(g_kybd_fd); g_kybd_fd = -1; }
     if (g_mouse_fd >= 0) { close(g_mouse_fd); g_mouse_fd = -1; }
 
     // 2. Unbind UDC
     int ret = system("echo '' > /sys/kernel/config/usb_gadget/pikvm/UDC");
     if (ret != 0) std::cerr << "Warning: Failed to unbind UDC.\n";
-    
-    usleep(500000); 
 
-    // 3. Switch LUN
+    usleep(500000);
+
+    // 3. Switch LUN. On failure the LUN keeps its old media; carry on to rebind.
     std::string cmd;
     if (full_path.empty()) cmd = "echo > " + std::string(s_usb_lun_file);
     else cmd = "echo '" + full_path + "' > " + std::string(s_usb_lun_file);
-    
-    ret = system(cmd.c_str());
-    if (ret != 0) {
-        std::cerr << "Error: Failed to update LUN file.\n";
-        return false;
+
+    if (system(cmd.c_str()) != 0) {
+        std::cerr << "Error: Failed to update LUN file; keeping the previous media.\n";
+        g_last_usb_switch.error = "lun_write_failed";
     }
 
-    // 4. Rebind UDC
-    ret = system("ls /sys/class/udc | head -n 1 > /sys/kernel/config/usb_gadget/pikvm/UDC");
-    if (ret != 0) {
-        std::cerr << "Error: Failed to rebind UDC.\n";
-        return false;
+    // 4. Rebind UDC, once more after a pause if the first attempt fails.
+    if (!bind_udc()) {
+        usleep(500000);
+        if (!bind_udc()) {
+            std::cerr << "Error: Failed to rebind UDC.\n";
+            if (g_last_usb_switch.error.empty()) g_last_usb_switch.error = "udc_rebind_failed";
+        }
     }
 
     usleep(1000000); // Wait for stabilization
-    
-    std::cout << "Reopening HID devices..." << std::endl;
-    g_kybd_fd = open("/dev/hidg0", O_WRONLY);
-    if (g_kybd_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg0" << std::endl;
-    
-    g_mouse_fd = open("/dev/hidg1", O_WRONLY);
-    if (g_mouse_fd < 0) std::cerr << "Warning: Failed to reopen /dev/hidg1" << std::endl;
 
+    std::cout << "Reopening HID devices..." << std::endl;
+    reopen_hid();
+    g_last_usb_switch.hid_open = g_kybd_fd >= 0 && g_mouse_fd >= 0;
+
+    if (!g_last_usb_switch.error.empty()) return false;
     if (full_path.empty()) std::cout << "Success: Drive Ejected.\n";
     else std::cout << "Success: Drive Mounted: " << full_path << "\n";
-
     return true;
+}
+
+// The keyboard and mouse state after the last switch: "restored", "lost" (open
+// before, not after) or "unavailable" (not open before either).
+static const char *last_switch_hid_state() {
+    if (g_last_usb_switch.hid_open) return "restored";
+    return g_last_usb_switch.hid_was_open ? "lost" : "unavailable";
+}
+
+// --- Helper: Store an upload ---
+// Write to a hidden temporary file beside the destination, check every write,
+// fsync and close, and only then rename it over the final name. A full disk or
+// any other error leaves an existing file of the same name untouched.
+static bool write_upload_atomically(const std::string& filepath, const char *data, size_t len) {
+    std::string tmp = std::string(s_upload_dir) + "/.upload-XXXXXX";
+    std::vector<char> tmpl(tmp.begin(), tmp.end());
+    tmpl.push_back('\0');
+    int fd = mkstemp(tmpl.data());
+    if (fd < 0) {
+        perror("Upload: cannot create temporary file");
+        return false;
+    }
+    bool ok = true;
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = write(fd, data + done, len - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            perror("Upload: write failed");
+            ok = false;
+            break;
+        }
+        done += static_cast<size_t>(n);
+    }
+    if (ok && fsync(fd) != 0) { perror("Upload: fsync failed"); ok = false; }
+    if (close(fd) != 0) { perror("Upload: close failed"); ok = false; }
+    if (ok && chmod(tmpl.data(), 0644) == 0 && rename(tmpl.data(), filepath.c_str()) == 0) return true;
+    if (ok) perror("Upload: rename failed");
+    unlink(tmpl.data());
+    return false;
 }
 
 // --- Helper: List files ---
@@ -274,13 +341,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                     std::string filepath = std::string(s_upload_dir) + "/" + filename;
                     std::cout << "Receiving upload: " << filepath << " (" << part.body.len << " bytes)" << std::endl;
                     
-                    std::ofstream outfile(filepath, std::ios::binary);
-                    if (outfile.is_open()) {
-                        char* buffer = new char[1024 * 1024];
-                        outfile.rdbuf()->pubsetbuf(buffer, 1024 * 1024);
-                        outfile.write(part.body.buf, part.body.len);
-                        outfile.close();
-                        delete[] buffer;
+                    if (write_upload_atomically(filepath, part.body.buf, part.body.len)) {
                         cJSON *response = filename_response("ok", "filename", filename);
                         if (response != NULL) {
                             cJSON_AddNumberToObject(response, "size", static_cast<double>(part.body.len));
@@ -309,8 +370,22 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
                 return;
             }
-            if (set_usb_image(filename)) reply_json(c, 200, filename_response("ok", "mounted", filename));
-            else mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+            bool switched = set_usb_image(filename);
+            bool hid_lost = std::strcmp(last_switch_hid_state(), "lost") == 0;
+            cJSON *body = switched && !hid_lost ? filename_response("ok", "mounted", filename)
+                                                : cJSON_CreateObject();
+            if (body == NULL) {
+                mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                return;
+            }
+            if (!switched || hid_lost) {
+                cJSON_AddStringToObject(body, "status", "error");
+                cJSON_AddStringToObject(body, "error", switched ? "hid_not_restored"
+                                                                : g_last_usb_switch.error.c_str());
+                if (switched) cJSON_AddStringToObject(body, "mounted", filename.c_str());
+            }
+            cJSON_AddStringToObject(body, "keyboardMouse", last_switch_hid_state());
+            reply_json(c, switched && !hid_lost ? 200 : 500, body);
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {
             struct mg_str json = hm->body;
@@ -345,12 +420,21 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
              mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ip\": \"%s\"}", ip.c_str());
         }
         else if (mg_match(hm->uri, mg_str("/api/power"), NULL)) {
+             // Report the press only if every GPIO step ran; always try to release.
              std::string pin_str = std::to_string(g_power_pin);
-             system(("pinctrl set " + pin_str + " op dh").c_str());
-             system(("pinctrl set " + pin_str + " dl").c_str()); 
-             usleep(200000); 
-             system(("pinctrl set " + pin_str + " dh").c_str()); 
-             mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\": \"triggered\"}");
+             bool ok = system(("pinctrl set " + pin_str + " op dh").c_str()) == 0;
+             if (ok) {
+                 ok = system(("pinctrl set " + pin_str + " dl").c_str()) == 0;
+                 usleep(200000);
+             }
+             bool released = system(("pinctrl set " + pin_str + " dh").c_str()) == 0;
+             if (ok && released) {
+                 mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\": \"triggered\"}");
+             } else {
+                 std::cerr << "Power: GPIO " << pin_str << " command failed" << std::endl;
+                 mg_http_reply(c, 500, "Content-Type: application/json\r\n",
+                               "{\"status\":\"error\",\"error\":\"gpio_failed\"}\n");
+             }
         }
         else {
             mg_http_serve_dir(c, hm, &opts);
@@ -416,7 +500,15 @@ int main(int argc, char *argv[]) {
     // 2. Handle PORT (from service file)
     const char* env_port = std::getenv("PORT");
     std::string port = env_port ? env_port : "8000";
-    std::string http_addr = "http://0.0.0.0:" + port;
+    // 3. Handle LISTEN_ADDR. This historical server has no login, so it
+    // listens on loopback unless told otherwise.
+    const char* env_listen = std::getenv("LISTEN_ADDR");
+    std::string listen = (env_listen && *env_listen) ? env_listen : "127.0.0.1";
+    std::string http_addr = "http://" + listen + ":" + port;
+    if (listen != "127.0.0.1" && listen != "localhost" && listen != "::1") {
+        std::cerr << "WARNING: listening on " << listen << " with no login: anyone who can reach "
+                  << "this port controls the server. The deployable hub is on the main branch." << std::endl;
+    }
 
     // --- End Updates ---
 

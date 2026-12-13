@@ -1,3 +1,6 @@
+#!/bin/bash
+set -uo pipefail
+
 sudo systemctl stop kvm-usb
 sudo systemctl disable kvm-usb
 
@@ -21,6 +24,13 @@ sudo rm -f /etc/systemd/system/kvm-netboot.service
 
 sudo systemctl daemon-reload
 
-sudo rm -rf /opt/pikvm
+# /opt/pikvm should be the link install.sh made. Remove the link only: never
+# recursively delete whatever directory happens to be there.
+PIKVM_LINK=${PIKVM_LINK:-/opt/pikvm}
+if [[ -L "$PIKVM_LINK" ]]; then
+    sudo rm -f -- "$PIKVM_LINK"
+elif [[ -e "$PIKVM_LINK" ]]; then
+    echo "$PIKVM_LINK is not a symlink; it was left in place." >&2
+fi
 
 echo "Pi-KVM uninstalled successfully."

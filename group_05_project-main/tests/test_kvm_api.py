@@ -4,6 +4,8 @@ import hashlib
 import ipaddress
 import json
 import os
+import resource
+import signal
 import socket
 import struct
 import time
@@ -64,6 +66,13 @@ class WebSocket:
 
     def close(self):
         self.sock.close()
+
+
+def limit_file_size(limit):
+    def apply():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    return apply
 
 
 class KvmApiTest(unittest.TestCase):
@@ -130,7 +139,7 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.request("/api/mount_file", "POST", {"filename": "disk';touch marker;#.img"})[0], 400)
         self.assertFalse(self.server.command_log.exists())
         self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
-                         (200, {"status": "ok", "mounted": "disk.img"}))
+                         (200, {"status": "ok", "mounted": "disk.img", "keyboardMouse": "unavailable"}))
         commands = self.server.command_log.read_text().splitlines()
         self.assertEqual(len(commands), 3)
         self.assertIn("echo '' > /sys/", commands[0])
@@ -139,13 +148,26 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.request("/api/mount_file", "POST", {"filename": ""})[0], 200)
         self.assertIn("echo > /sys/", self.server.command_log.read_text().splitlines()[4])
 
-    def test_mount_reports_lun_write_failure(self):
+    def test_mount_reports_lun_write_failure_and_still_rebinds(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
         self.server.env["KVM_TEST_FAIL_COMMAND"] = "lun.0/file"
         self.server.restart()
         self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
-                         (500, {"status": "error"}))
-        self.assertEqual(len(self.server.command_log.read_text().splitlines()), 2)
+                         (500, {"status": "error", "error": "lun_write_failed",
+                                "keyboardMouse": "unavailable"}))
+        commands = self.server.command_log.read_text().splitlines()
+        self.assertEqual(len(commands), 3)
+        self.assertIn("ls /sys/class/udc", commands[2])
+
+    def test_mount_retries_a_failed_rebind_and_reports_it(self):
+        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
+        self.server.env["KVM_TEST_FAIL_COMMAND"] = "ls /sys/class/udc"
+        self.server.restart()
+        self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
+                         (500, {"status": "error", "error": "udc_rebind_failed",
+                                "keyboardMouse": "unavailable"}))
+        commands = self.server.command_log.read_text().splitlines()
+        self.assertEqual(sum("ls /sys/class/udc" in line for line in commands), 2)
 
     def test_power_uses_configured_gpio_pulse_order(self):
         config = self.server.work / "config"
@@ -155,6 +177,36 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.json_request("/api/power", "POST"), (200, {"status": "triggered"}))
         self.assertEqual(self.server.command_log.read_text().splitlines(),
                          ["pinctrl set 23 op dh", "pinctrl set 23 dl", "pinctrl set 23 dh"])
+
+    def test_power_reports_a_failed_gpio_command_and_still_releases(self):
+        self.server.env["KVM_TEST_FAIL_COMMAND"] = " dl"
+        self.server.restart()
+        self.assertEqual(self.json_request("/api/power", "POST"),
+                         (500, {"status": "error", "error": "gpio_failed"}))
+        self.assertEqual(self.server.command_log.read_text().splitlines()[-1], "pinctrl set 17 dh")
+
+    def test_power_reports_missing_gpio_tool(self):
+        self.server.env["KVM_TEST_FAIL_COMMAND"] = "pinctrl"
+        self.server.restart()
+        self.assertEqual(self.json_request("/api/power", "POST")[0], 500)
+
+    def test_failed_upload_write_keeps_the_existing_image(self):
+        uploads = self.server.work / "uploads"
+        (uploads / "disk.img").write_bytes(b"good image")
+        # Turn every write past 4 KiB into EFBIG, as a full disk would fail it.
+        self.server.preexec_fn = limit_file_size(4096)
+        self.server.restart()
+        status, body = self.upload("disk.img", b"x" * 65536)
+        self.assertEqual((status, body), (500, {"status": "error"}))
+        self.assertEqual((uploads / "disk.img").read_bytes(), b"good image")
+        self.assertEqual(sorted(p.name for p in uploads.iterdir()), ["disk.img"])
+
+    def test_upload_replaces_an_image_only_when_complete(self):
+        uploads = self.server.work / "uploads"
+        (uploads / "disk.img").write_bytes(b"old")
+        self.assertEqual(self.upload("disk.img", b"new contents")[0], 200)
+        self.assertEqual((uploads / "disk.img").read_bytes(), b"new contents")
+        self.assertEqual(sorted(p.name for p in uploads.iterdir()), ["disk.img"])
 
     def test_client_configuration_and_ip_response(self):
         status, config = self.json_request("/api/client_config", headers={"Host": "kvm.example:8123"})

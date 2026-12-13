@@ -55,6 +55,7 @@ class ServerFixture:
         self.source_port = None
         self.base = None
         self.env = None
+        self.preexec_fn = None  # run in the child before exec, e.g. to set resource limits
 
     def start(self):
         if self.temp is not None:
@@ -106,6 +107,7 @@ class ServerFixture:
                 env=self.env,
                 stdout=self._log_file,
                 stderr=subprocess.STDOUT,
+                preexec_fn=self.preexec_fn,
             )
             for _ in range(100):
                 if self.proc.poll() is not None:

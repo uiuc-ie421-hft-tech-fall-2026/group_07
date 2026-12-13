@@ -1,7 +1,16 @@
 #!/bin/bash
 
 # Exit on error
-set -e
+set -euo pipefail
+
+# This is the historical single-board server kept beside the hardware designs.
+# It has no login. The deployable hub lives on the main branch.
+if [[ "${KVM_LEGACY_INSTALL:-}" != 1 ]]; then
+    echo "This checkout is the historical KVM server, not the deployable hub." >&2
+    echo "Install from the main branch instead (see its README and scripts/deploy_to_hub.sh)." >&2
+    echo "To install this copy anyway, on an isolated network, run: KVM_LEGACY_INSTALL=1 $0" >&2
+    exit 1
+fi
 
 # 0. Build Prerequisites
 echo "Checking dependencies..."
@@ -16,21 +25,24 @@ if ! command -v dnsmasq &> /dev/null || ! test -r /usr/lib/ipxe/undionly.kpxe ||
     sudo apt-get install -y dnsmasq-base ipxe curl
 fi
 
-# 1. Stop existing services 
-# (Critical: prevents "Text file busy" errors if binaries are currently running)
-echo "Stopping services for update..."
-sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot 2>/dev/null || true
-
-# 2. Compile the project
+# 1. Compile into a staging directory while the running services keep going.
+# A missing compiler or a failed build stops here with nothing stopped.
 echo "Building project..."
-# Optional: clean previous builds to ensure freshness
-make clean 2>/dev/null || true 
-
-# Run make
-if ! make; then
-    echo "❌ Build failed. Aborting installation."
+rm -rf build-new
+if ! make BUILD_DIR=build-new; then
+    rm -rf build-new
+    echo "Build failed. The installed services were left running." >&2
     exit 1
 fi
+
+# 2. Stop existing services, then swap in the new build
+# (stopping first avoids "Text file busy" when binaries are replaced).
+echo "Stopping services for update..."
+sudo systemctl stop kvm-web kvm-usb kvm-stream kvm-nbd kvm-netboot 2>/dev/null || true
+rm -rf build-old
+if [[ -e build ]]; then mv build build-old; fi
+mv build-new build
+rm -rf build-old
 
 # 3. Link the project directory to /opt/pikvm (Standardize path)
 echo "Linking project to /opt/pikvm..."
@@ -76,5 +88,7 @@ fi
 IP=$(hostname -I | awk '{print $1}')
 echo "------------------------------------------------"
 echo "Installation complete!"
-echo " Access at http://$IP:8000"
+echo " Listening on 127.0.0.1:8000 (this server has no login)."
+echo " For network access on an isolated network, set LISTEN_ADDR in a"
+echo " kvm-web.service drop-in. Host address: $IP"
 echo "------------------------------------------------"
