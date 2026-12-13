@@ -697,6 +697,24 @@ test("a USB image list or delete that fails is shown as an error, not as an empt
   assert.equal(h.byId("uploadStatus").textContent, "Error deleting file: HTTP 500");
 });
 
+test("copying a client command twice in a row still brings the copy icon back", async () => {
+  const h = createHarness(undefined, { immediateTimerDelays: [] });
+  await h.settle();
+  const button = h.byId("copy-cmd-win");
+  button.innerHTML = "<svg>copy</svg>";
+  await button.fire("click");
+  await h.settle();
+  assert.match(button.innerHTML, /polyline/);
+  await button.fire("click");
+  await h.settle();
+  for (const [id, timer] of [...h.timers.entries()].filter(([, timer]) => timer.delay === 2000)) {
+    h.timers.delete(id);
+    timer.callback();
+  }
+  assert.equal(button.innerHTML, "<svg>copy</svg>");
+  assert.equal(button.style.color, "");
+});
+
 test("an image mount or eject that fails is reported as an error, not success", async () => {
   let reply = null;
   const h = createHarness((url) => {

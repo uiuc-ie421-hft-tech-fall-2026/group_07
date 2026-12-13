@@ -168,15 +168,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  // Copy command functions
+  // Copy command functions. A second click while the checkmark shows must not
+  // take the checkmark for the button's own icon, so the icon is kept once.
+  const copyFeedback = new WeakMap();
   async function copyToClipboard(text, button) {
     try {
       await navigator.clipboard.writeText(text);
-      const originalHTML = button.innerHTML;
+      let feedback = copyFeedback.get(button);
+      if (feedback) clearTimeout(feedback.timer);
+      else copyFeedback.set(button, feedback = { html: button.innerHTML });
       button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>';
       button.style.color = 'var(--success)';
-      setTimeout(() => {
-        button.innerHTML = originalHTML;
+      feedback.timer = setTimeout(() => {
+        copyFeedback.delete(button);
+        button.innerHTML = feedback.html;
         button.style.color = '';
       }, 2000);
     } catch (err) {
