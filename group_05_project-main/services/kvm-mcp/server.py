@@ -241,15 +241,24 @@ def validate(schema, arguments):
 # --- the hub -----------------------------------------------------------------
 
 class Hub:
-    def __init__(self, config, runner=None, probes=None, sol_spawn=None):
+    # A detection that found no BMC is probed again after this long, so a BMC that was still
+    # booting (after a power cut or reset_bmc) is picked up without detect_bmc refresh=true.
+    DETECT_RETRY_S = 30
+
+    def __init__(self, config, runner=None, probes=None, sol_spawn=None, clock=time.monotonic):
         self.config = config
         self.targets = config["targets"]
         self.runner = runner
         self.probes = probes
         self.sol_spawn = sol_spawn
+        self.clock = clock
         self.detections = {}
+        self.detected_at = {}
         self.drivers = {}
-        self.lock = threading.RLock()
+        # One lock per server: detecting one BMC (up to ~16 s when it is down) must not hold
+        # up calls to the others. `lock` only guards the table of per-server locks.
+        self.lock = threading.Lock()
+        self.target_locks = {}
         self.network_config_path = os.environ.get("KVM_HUB_NETWORK_CONF")
         hub = config.get("hub", {})
         self.audit_path = Path(hub.get("audit_log") or os.environ.get("KVM_BMC_AUDIT")
@@ -263,15 +272,31 @@ class Hub:
             raise ToolError(f"unknown server {name!r} (known: {known})")
         return self.targets[name]
 
-    def detection(self, name, refresh=False):
+    def target_lock(self, name):
         with self.lock:
-            if refresh or name not in self.detections:
-                self.detections[name] = detect.detect(self.target(name), runner=self.runner, probes=self.probes)
+            return self.target_locks.setdefault(name, threading.RLock())
+
+    def forget(self, name):
+        """Drop the cached detection and driver, so the next call detects the BMC again."""
+        with self.target_lock(name):
+            self.detections.pop(name, None)
+            self.drivers.pop(name, None)
+
+    def detection(self, name, refresh=False):
+        target = self.target(name)
+        with self.target_lock(name):
+            found = self.detections.get(name)
+            stale = found is not None and not found.get("driver") and \
+                self.clock() - self.detected_at.get(name, 0) >= self.DETECT_RETRY_S
+            if refresh or found is None or stale:
+                self.detections[name] = detect.detect(target, runner=self.runner, probes=self.probes)
+                self.detected_at[name] = self.clock()
                 self.drivers.pop(name, None)
             return self.detections[name]
 
     def driver(self, name):
-        with self.lock:
+        self.target(name)
+        with self.target_lock(name):
             return self._driver(name)
 
     def _driver(self, name):
@@ -517,8 +542,7 @@ class Hub:
 
     def tool_reset_bmc(self, driver, server, kind):
         result = {"server": server, **driver.bmc_reset(kind)}
-        self.detections.pop(server, None)
-        self.drivers.pop(server, None)
+        self.forget(server)
         return result
 
     def tool_clear_event_log(self, driver, server):

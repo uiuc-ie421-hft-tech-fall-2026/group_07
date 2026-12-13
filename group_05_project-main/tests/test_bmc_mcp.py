@@ -606,6 +606,59 @@ class TargetsTest(unittest.TestCase):
         self.assertEqual(config["targets"]["default"]["access"], "control")
 
 
+class HubDetectionTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Workspace(self)
+        os.environ["KVM_IPMITOOL"] = str(self.work.ipmitool)
+        self.addCleanup(os.environ.pop, "KVM_IPMITOOL", None)
+        self.now = 1000.0
+
+    def hub(self, config_targets, probes):
+        return server.Hub({"targets": config_targets, "hub": {"audit_log": str(self.work.audit)}},
+                          probes=probes, clock=lambda: self.now)
+
+    def test_a_bmc_that_was_still_booting_is_detected_on_a_later_call(self):
+        # After a power cut the hub can boot before the BMC: the first detection finds nothing.
+        answers = [None, {"ipmi_supported": True}]
+        probes = {"rmcp_ping": lambda host, port: answers.pop(0) if len(answers) > 1 else answers[0],
+                  "channel_auth": lambda host, port: None, "identify": lambda target, runner: {}}
+        hub = self.hub({"x9": self.work.target(redfish="off")}, probes)
+        with self.assertRaises(server.ToolError) as caught:
+            hub.call("server_overview", {"server": "x9"})
+        self.assertIn("no BMC detected", str(caught.exception))
+        self.now += hub.DETECT_RETRY_S
+        overview, _ = hub.call("server_overview", {"server": "x9"})
+        self.assertEqual(overview["bmc"], "ipmi")
+        self.assertEqual(overview["chassis"]["power"], "on")
+
+    def test_a_slow_detection_does_not_hold_up_other_servers(self):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def ping(host, port):
+            if port == 9:
+                entered.set()
+                release.wait(20)
+                return None
+            return {"ipmi_supported": True}
+
+        probes = {"rmcp_ping": ping, "channel_auth": lambda host, port: None, "identify": lambda target, runner: {}}
+        hub = self.hub({"dead": self.work.target(redfish="off", ipmi_port=9),
+                        "live": self.work.target(redfish="off")}, probes)
+        dead = threading.Thread(target=lambda: hub.detection("dead"), daemon=True)
+        dead.start()
+        self.assertTrue(entered.wait(10))
+        results = []
+        live = threading.Thread(target=lambda: results.append(hub.call("server_overview", {"server": "live"})),
+                                daemon=True)
+        live.start()
+        live.join(10)
+        self.assertFalse(live.is_alive(), "a call to another server waited for the slow detection")
+        self.assertEqual(results[0][0]["chassis"]["power"], "on")
+        release.set()
+        dead.join(10)
+
+
 class McpProtocolTest(unittest.TestCase):
     """The real server.py over stdio, detecting and driving the fake X9."""
 
