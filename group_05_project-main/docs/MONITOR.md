@@ -64,4 +64,4 @@ The monitor rewrites `/run/kvm/alerts.json` on every check and kvm-web serves it
 
 - It notices only what the status endpoints report. If the hub itself loses power or its uplink, nothing is sent; a watchdog outside the hub would be needed for that.
 - Checks run every `POLL_S` seconds (default 15), so with the default debounce an alert takes about 30 seconds to go out.
-- Alert state lives in memory: after a monitor restart, open alerts are raised again.
+- Open alerts, their debounce counts, recent events and undelivered notifications are saved to `/var/lib/kvm/alerts/tracking.json` (`TRACKING_PATH`) after each check that changes them, so a restart does not raise open alerts again, and one that cleared while the monitor was down is still reported cleared. A damaged file is ignored and the monitor starts fresh.

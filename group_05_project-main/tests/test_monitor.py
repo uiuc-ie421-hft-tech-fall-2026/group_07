@@ -1,5 +1,6 @@
 """Hub monitor: alert rules, debouncing, notifications and an end-to-end run against kvm-web."""
 
+import contextlib
 import http.client
 import importlib.util
 import io
@@ -286,6 +287,46 @@ class MonitorServiceTest(unittest.TestCase):
             service.poll_once()
         self.assertEqual(len(notifier.batches), 5)
         self.assertTrue((self.root / "alerts.json").exists())
+
+    def test_open_alerts_and_pending_notifications_survive_a_restart(self):
+        config = {**self.config, "clear_after": 2, "tracking_path": str(self.root / "lib/tracking.json")}
+        kinds = lambda events: [(event["event"], event["id"]) for event in events]
+        client, notifier = FakeClient(), FakeNotifier(ok=False)
+        first = monitor.Monitor(config, client, notifier, clock=lambda: 1000.0)
+        client.state = {"observation": None}
+        self.assertEqual(kinds(first.poll_once()), [("raised", "hub_status")])
+        self.assertEqual(len(first.outbox), 1)
+
+        # A restart: the open alert is neither raised again nor forgotten, and the undelivered
+        # batch goes out from the new process.
+        notifier = FakeNotifier()
+        second = monitor.Monitor(config, client, notifier, clock=lambda: 1015.0)
+        self.assertEqual(second.poll_once(), [])
+        self.assertEqual(notifier.batches, [["raised"]])
+        self.assertEqual(second.tracker.snapshot()[0]["since"], "1970-01-01T00:16:40Z")
+
+        # It clears while the monitor is restarted again; the clear is still announced, once.
+        third = monitor.Monitor(config, client, notifier, clock=lambda: 1030.0)
+        client.state = {"observation": {"power": {"state": "on"}}}
+        self.assertEqual(third.poll_once(), [])
+        fourth = monitor.Monitor(config, client, notifier, clock=lambda: 1045.0)
+        self.assertEqual(kinds(fourth.poll_once()), [("cleared", "hub_status")])
+        self.assertEqual(fourth.poll_once(), [])
+        self.assertEqual(notifier.batches, [["raised"], ["cleared"]])
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual([event["event"] for event in state["recent"]], ["cleared", "raised"])
+
+        # A damaged or odd file is ignored rather than stopping the monitor.
+        for text in ("{not json", "[]", json.dumps({"active": {"x": {"id": "y"}}, "outbox": [[[], 0], "x"],
+                                                    "seen": {"a": True}, "recent": [5]})):
+            with self.subTest(text):
+                (self.root / "lib/tracking.json").write_text(text)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    fresh = monitor.Monitor(config, client, FakeNotifier(), clock=lambda: 2000.0)
+                self.assertEqual((fresh.tracker.active, fresh.tracker.seen, fresh.outbox, fresh.recent),
+                                 ({}, {}, [], []))
+                fresh.poll_once()
+                self.assertEqual(json.loads((self.root / "lib/tracking.json").read_text())["active"], {})
 
     def test_config(self):
         path = self.root / "monitor.conf"
