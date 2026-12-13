@@ -604,6 +604,10 @@
               <button id="diagnostic-run-start" class="btn" type="button" disabled>Collect snapshot</button>
               <p id="diagnostic-run-status" class="status-message" role="status" aria-live="polite"></p>
               <ul id="diagnostic-run-sources" class="record-list" aria-label="Diagnostic source status"></ul>
+              <details id="diagnostic-run-detail" hidden>
+                <summary>Review saved evidence</summary>
+                <pre id="diagnostic-run-json" class="code-input"></pre>
+              </details>
             </section>
             <section class="panel-section" data-panel-tab="diagnose" hidden>
               <div class="section-title">

@@ -10,7 +10,8 @@ const script = fs.readFileSync(path.join(__dirname, "../web/diagnostic_run_ui.js
 test("diagnostic snapshot needs an operator click and names unavailable sources", async () => {
   const nodes = { "diagnostic-run-server": element("select"),
                   "diagnostic-run-start": element("button"),
-                  "diagnostic-run-status": element(), "diagnostic-run-sources": element("ul") };
+                  "diagnostic-run-status": element(), "diagnostic-run-sources": element("ul"),
+                  "diagnostic-run-detail": element("details"), "diagnostic-run-json": element("pre") };
   const calls = [];
   const document = documentDouble(nodes);
   vm.runInNewContext(script, { document, fetch: async (url, options) => {
@@ -31,4 +32,6 @@ test("diagnostic snapshot needs an operator click and names unavailable sources"
   assert.equal(JSON.parse(calls[2][1].body).server, "x9");
   assert.match(nodes["diagnostic-run-status"].textContent, /recorded evidence only/);
   assert.match(nodes["diagnostic-run-sources"].children[1].textContent, /inventory: unavailable.*No FRU/);
+  assert.equal(nodes["diagnostic-run-detail"].hidden, false);
+  assert.match(nodes["diagnostic-run-json"].textContent, /"verification"|"overview"/);
 });

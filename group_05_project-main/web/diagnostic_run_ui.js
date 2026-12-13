@@ -3,10 +3,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const button = document.getElementById("diagnostic-run-start");
   const status = document.getElementById("diagnostic-run-status");
   const list = document.getElementById("diagnostic-run-sources");
+  const detail = document.getElementById("diagnostic-run-detail");
+  const jsonView = document.getElementById("diagnostic-run-json");
   if (!select || !button || !status || !list) return;
 
   function render(run) {
     list.replaceChildren();
+    if (detail) detail.hidden = !run;
+    if (jsonView) jsonView.textContent = run ? JSON.stringify(run, null, 2) : "";
     if (!run) { status.textContent = "No diagnostic snapshot recorded."; return; }
     status.textContent = `${run.server}: recorded evidence only. Collected by ${run.recorded_by}.`;
     for (const [name, source] of Object.entries(run.sources || {})) {

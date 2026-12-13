@@ -15,6 +15,8 @@ unlinked hub-console observation; the API and assets returned HTTP 200;
 focused backend and UI tests passed there; and `kvm-usb`, `kvm-web`,
 `kvm-hub`, and `kvm-bmc-video` were active. The temporary test copy was
 removed. No rescue network, NFS, or target power action was enabled.
+The panel also offers an expandable JSON view of the saved evidence, so
+operators can review the readings behind each source status.
 
 ## Live M7 summary and supervised work (2026-12-12)
 
