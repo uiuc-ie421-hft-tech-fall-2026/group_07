@@ -517,7 +517,7 @@
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "largest printed footprint: P05_PSU_skid 179.5, P06_card_clamp_FH 50.4, P06b_card_clamp_LP 31.5"
+   "note": "largest printed size (bed and height): P05_PSU_skid 179.5, P06_card_clamp_FH 50.4, P06b_card_clamp_LP 31.5"
   },
   "psu_skid_printable_height": {
    "value": 3.09,
@@ -533,7 +533,7 @@
    "rule": ">=",
    "unit": "C",
    "ok": true,
-   "note": "PETG (or PETG) HDT 68 C vs 55 C service [EST]"
+   "note": "PETG HDT 68 C vs 55 C service [EST]"
   },
   "print_heat_margin_P06": {
    "value": 13.0,

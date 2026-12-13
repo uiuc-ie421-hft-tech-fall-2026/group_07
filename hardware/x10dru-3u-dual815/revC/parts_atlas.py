@@ -41,12 +41,12 @@ def _dxf_paths(fn):
     return out
 
 
-def cut_sheet(path_out):
+def cut_sheet(path_out, root=HERE):
     meta = {}
-    with open(os.path.join(HERE, "cut", "sheet_parts.csv"), newline="") as f:
+    with open(os.path.join(root, "cut", "sheet_parts.csv"), newline="") as f:
         for r in csv.DictReader(f):
             meta[r["part"]] = r
-    files = sorted(glob.glob(os.path.join(HERE, "cut", "waterjet", "S[0-9][0-9]_*.dxf")))
+    files = sorted(glob.glob(os.path.join(root, "cut", "waterjet", "S[0-9][0-9]_*.dxf")))
     parts = []
     for fn in files:
         name = os.path.splitext(os.path.basename(fn))[0]
@@ -93,9 +93,9 @@ def cut_sheet(path_out):
     return [p[0] for p in parts]
 
 
-def printed_sheet(path_out):
+def printed_sheet(path_out, root=HERE):
     from build123d import import_step
-    groups = [("Chassis parts (print/)", sorted(glob.glob(os.path.join(HERE, "print", "P*.step")))),
+    groups = [("Chassis parts (print/)", sorted(glob.glob(os.path.join(root, "print", "P*.step")))),
               ("Test-fit kit, PLA+ (fit-test/print/)",
                sorted(glob.glob(os.path.join(HERE, "fit-test", "print", "PT*.step"))))]
     tile, cols, pad = 560, 4, 20
@@ -128,10 +128,12 @@ def printed_sheet(path_out):
     return names
 
 
-def main():
-    os.makedirs(OUT, exist_ok=True)
-    cut_sheet(os.path.join(OUT, "revC_cut_parts.png"))
-    printed_sheet(os.path.join(OUT, "revC_printed_parts.png"))
+def main(root=HERE):
+    """root: revC/ for the metal build, revC/variants/<name>/ for another build option (Rev C.4)."""
+    out = os.path.join(root, "drawings")
+    os.makedirs(out, exist_ok=True)
+    cut_sheet(os.path.join(out, "revC_cut_parts.png"), root)
+    printed_sheet(os.path.join(out, "revC_printed_parts.png"), root)
 
 
 if __name__ == "__main__":

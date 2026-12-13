@@ -16,6 +16,7 @@ Every value is tagged in the comment as one of:
 """
 from __future__ import annotations
 import math
+import os
 
 # ---------------------------------------------------------------- stock
 T = 0.79375             # [DES] SHELL sheet: 1/32 in steel (22 ga = 0.76 also fine; measure, M13)
@@ -303,9 +304,25 @@ FAB_PRINT_BED = 250.0           # [DES] largest printed footprint (user's printe
 # Glass-filled PETG creeps less and holds size better, but it needs a hardened nozzle and is less tough.
 # Use it where a screw clamps the plastic, so creep would loosen the joint. Frame, posts, rails,
 # stiffeners and dividers stay metal: GF-PETG is about 1/15 as stiff as aluminium and is not a chassis bond.
-PRINT_MATERIAL = {"P05": "PETG", "P06": "PETG-GF"}   # [DES] by part prefix; PETG-GF falls back to PETG
-PRINT_HDT = {"PETG": 68.0, "PETG-GF": 74.0}          # [EST] heat deflection at 0.45 MPa, typical datasheets
-PRINT_SERVICE_C = {"P05": 55.0, "P06": 55.0}         # [EST] hottest surface touched at full load: PSU case,
+# ---- build variants (Rev C.4, user 2026-12-09: 'keep multiple build options open; in one variant do everything
+# that can be printed as printed, if it will make assembly easier') ----
+#   metal   (default) the sheet-and-angle chassis; outputs in revC/
+#   printed the same chassis, but the PSU bay (S13 + S18 + S14 + four P05 skids) is ONE printed P07 cage and the
+#           control bracket (A10) is a printed P08 with the LEDs pressed into it; every print in PA612-CF.
+#           Outputs in revC/variants/printed/.  python build_all.py --variant printed
+# The shell, floor, lid, angle frame, dividers, fan wall and backplane clips stay metal in both: they are
+# larger than the 256 mm bed, carry the drives, bond the chassis to earth, or sit in a 2.8 mm gap.
+VARIANTS = ("metal", "printed")
+VARIANT = os.environ.get("REVC_VARIANT", "metal")
+assert VARIANT in VARIANTS, f"REVC_VARIANT must be one of {VARIANTS}"
+PRINT_MATERIAL = {"P05": "PETG", "P06": "PETG-GF", "P07": "PA612-CF", "P08": "PA612-CF"}   # [DES] by part prefix
+if VARIANT == "printed":
+    PRINT_MATERIAL["P06"] = "PA612-CF"   # one filament for every print of the variant
+PRINT_FALLBACK = {"PETG-GF": "PETG"}     # [DES] a part may be printed in this instead (heat margin checked for both)
+PRINT_HDT = {"PETG": 68.0, "PETG-GF": 74.0, "PA612-CF": 114.0}   # [EST] heat deflection, typical datasheets
+                                # (PA612-CF: Polymaker PolyMide TDS, 1.8 MPa, not annealed; ELEGOO quotes 182 annealed)
+PRINT_SERVICE_C = {"P05": 55.0, "P06": 55.0, "P07": 60.0, "P08": 40.0}   # [EST] hottest surface touched at full
+                                                     #       load: PSU case (the cage wraps it: +5), intake air,
                                                      #       PCIe exhaust at the rear panel
 PRINT_HEAT_MARGIN = 10.0        # [DES] HDT minus service temperature, for the fallback material too
 CARD_CLAMP = dict(w=11.0, depth=6.0, web=2.0, end=4.0, floor_clr=0.2)   # [DES] P06 printed PCIe clamp bar
@@ -314,6 +331,16 @@ CARD_CLAMP = dict(w=11.0, depth=6.0, web=2.0, end=4.0, floor_clr=0.2)   # [DES] 
 CLAMP_LP_LIFT = 1.5             # [DES] S06 lifts the clamp_LP_23 hole: 2 mm web to the COM window
 NYLOC3_AF, NYLOC3_H = 5.5, 4.0  # [PUB] M3 nyloc (DIN 985) across flats, height
 PRINT_POCKET_CLR = 0.3          # [DES] hex pocket across flats over the nut (press the nut in)
+# ---- printed-variant parts (Rev C.4) ----
+PSU_CAGE = dict(top=2.0, side=1.2, div=2.2, guide=1.6, clr=0.4, web=1.2, skin_gap=0.1, block_z0=20.0, screw_dy=(45.0, 150.0))
+                                # [DES] P07 one-piece PSU cage: top plate, left wall, divider and right guide
+                                # thicknesses; PSU side clearance; web from the skin to the nut slot; gap to the
+                                # skin; the screw block (above the J01 floor-flange nuts) starts at block_z0; M3
+                                # screws through the right skin at these distances from the bay front
+M3_NUT_AF, M3_NUT_H = 5.5, 2.4  # [PUB] plain M3 hex nut (ISO 4032)
+LED_BORE = 3.1                  # [DES] P08: a 3 mm LED pressed in from behind until its 3.8 mm collar stops (no clip)
+CP_PRINT = dict(plate=AT, flange=3.0, rib=3.0)   # [DES] P08 printed control bracket: plate behind the band (same
+                                # thickness as the A10 angle, so the switch bushings are unchanged), bottom flange, end ribs
 # ---- tab-and-slot fit (review V03) ---------------------------------------------------------
 TAB_SLOT_W = WJ_MIN_HOLE + 0.1  # slot width across the tab: the jet will not pierce narrower
 TAB_SLOT_END = 0.40             # [DES] clearance per end of a slot, along the tab

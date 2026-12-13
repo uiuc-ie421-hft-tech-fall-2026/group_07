@@ -1,0 +1,11 @@
+tool,operation,count,how
+waterjet,"sheet parts cut (every hole, slot, tab and fold perforation is cut by the jet)",25,"OMAX; deburr, dry and oil the same day"
+hand seamer,perforated folds + folded tabs (bend_table.csv),45,"hand seamer, smooth-jaw pliers"
+tab-and-slot,screwless tab joints (T01-T03),40,pliers
+saw,angle pieces cut square,28,hacksaw or chop saw + stop block
+saw,"angle notches (A02 x2 ends, A03/A04 coped ends, A05 top)",14,two saw cuts + file each
+drill + tap,M3 tapped holes in the angle,56,"2.5 mm drill, M3 spiral-point tap"
+drill + tap,M4 tapped holes in the angle,6,"3.3 mm drill, M4 spiral-point tap"
+countersink,rack-ear screw holes (flush heads),10,90 deg countersink
+print,printed parts,5,"P07_PSU_cage x1 (PA612-CF), P08_control_bracket x1 (PA612-CF), P06_card_clamp_FH x2 (PA612-CF), P06b_card_clamp_LP x1 (PA612-CF)"
+assemble,screws (screw version),146,15 distinct hardware items

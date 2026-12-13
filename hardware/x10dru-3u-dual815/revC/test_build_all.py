@@ -41,6 +41,11 @@ FAULTS = {
     "card clamp too hot for PETG": ({"PRINT_SERVICE_C": '{"P05": 55.0, "P06": 62.0}'}, "print_heat_margin_P06"),
     "card clamp nut proud of its pocket": ({"CARD_CLAMP": "dict(w=11.0, depth=5.0, web=2.0, end=4.0, floor_clr=0.2)"},
                                            "card_clamp_nut_captive"),
+    # Rev C.4 printed build option (VARIANT is overridden like any other assignment)
+    "printed cage web too thick for the M3x5": ({"VARIANT": '"printed"', "PSU_CAGE": "dict(top=2.0, side=1.2, div=2.2, "
+        "guide=1.6, clr=0.4, web=2.0, skin_gap=0.1, block_z0=20.0, screw_dy=(45.0, 150.0))"}, "psu_cage_thread_past_nut"),
+    "printed cage wall onto the board edge": ({"VARIANT": '"printed"', "PSU_CAGE": "dict(top=2.0, side=1.8, div=2.2, "
+        "guide=1.6, clr=0.4, web=1.2, skin_gap=0.1, block_z0=20.0, screw_dy=(45.0, 150.0))"}, "psu_cage_left_wall_to_board"),
 }
 
 

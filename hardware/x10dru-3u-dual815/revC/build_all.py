@@ -2,6 +2,8 @@
 
     python build_all.py            # everything (about 3-6 minutes)
     python build_all.py --fast     # skip the solid interference check and STEP assembly
+    python build_all.py --variant printed   # the printed build option (params.VARIANTS), written to
+                                            # variants/printed/; the fit-test kit is shared and comes from metal
 
 Requires: build123d, ezdxf, numpy, Pillow  (see requirements.txt)
 """
@@ -15,6 +17,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+if "--variant" in sys.argv:                 # before params is imported: chassis.py reads it there too
+    os.environ["REVC_VARIANT"] = sys.argv[sys.argv.index("--variant") + 1]
 
 from params import *          # noqa: F401,F403
 import params as PR
@@ -23,7 +27,9 @@ import chassis as CH
 import sled as SL
 from build123d import Compound, export_step, export_stl, Color
 
-OUT = {k: os.path.join(HERE, k) for k in ("cad", "print", "cut", "drawings", "reports")}
+OUTROOT = HERE if VARIANT == "metal" else os.path.join(HERE, "variants", VARIANT)   # Rev C.4 build options
+METAL = VARIANT == "metal"                  # only the metal build writes the shared fit-test kit
+OUT = {k: os.path.join(OUTROOT, k) for k in ("cad", "print", "cut", "drawings", "reports")}
 for p in OUT.values():
     os.makedirs(p, exist_ok=True)
 FAST = "--fast" in sys.argv
@@ -45,7 +51,7 @@ log(f"{len(parts)} part records, {sum(len(p.solids) for p in parts)} solids")
 log("exporting printed parts")
 # Rev C.2: the PSU skids are printed; Rev C.3 adds the PCIe card clamps (the drive trays are Supermicro OEM;
 # fit-test prints: print_fit.py). Material per part prefix: params.PRINT_MATERIAL.
-DENSITY = {"PETG": 1.27, "PETG-GF": 1.35}                 # g/cm3 [EST]
+DENSITY = {"PETG": 1.27, "PETG-GF": 1.35, "PA612-CF": 1.12}   # g/cm3 [EST]
 
 
 def print_material(name):
@@ -82,7 +88,7 @@ for _f in _glob.glob(os.path.join(OUT["cut"], "*")):      # every file here is g
         _sh.rmtree(_f)
     else:
         os.remove(_f)
-for _f in _glob.glob(os.path.join(HERE, "fit-test", "cut", "*")):
+for _f in (_glob.glob(os.path.join(HERE, "fit-test", "cut", "*")) if METAL else []):
     os.remove(_f)
 WJ_DIR = os.path.join(OUT["cut"], "waterjet")
 os.makedirs(WJ_DIR, exist_ok=True)
@@ -271,7 +277,7 @@ for g, ((bw, bh), _pk) in FIT_BLOCKS.items():
     _blk = [dict(n, x=round(n["x"] - SHEET_EDGE, 2), y=round(n["y"] - SHEET_EDGE, 2))
             for n in nest if n["run"] == 1 and n["gauge"] == g]
     _blk_name = f"FIT_BLOCK{_gtag(g)}_{bw:.0f}x{bh:.0f}.dxf"
-    for d_ in (WJ_DIR, os.path.join(HERE, "fit-test", "cut")):
+    for d_ in (WJ_DIR,) + ((os.path.join(HERE, "fit-test", "cut"),) if METAL else ()):
         WJ.write_sheet(os.path.join(d_, _blk_name), f"Fit-test block {bw:.0f} x {bh:.0f} mm {g} "
                        f"(add {SHEET_EDGE} mm margin each side)", bw, bh, _blk, FLATS)
     log(f"fit-test block {g}: {bw:.0f} x {bh:.0f} mm ({len(fit_items[g])} parts"
@@ -401,6 +407,7 @@ tab_locked = [
     ("T03", "PSU divider S13 + right guide S18 -> floor (bottom tabs) and -> PSU cage top (top tongues folded)",
      sum(1 for r in CH.SLOT_REPORT if r["part"].startswith(("S13", "S18")))),
 ]
+tab_locked = [t_ for t_ in tab_locked if t_[2]]     # printed variant: no S13/S18 (T03)
 joints = [
     # id, joint, qty, rivet version, screw version, access
     ("J01", "S01 floor side flanges -> side skins", hp("S01"), "1/8 dome rivet, head outside",
@@ -413,7 +420,10 @@ joints = [
      "M3x5 button outside + washer + nut inside; one of them gets an internal-tooth washer under the head "
      "(chassis bond, power review E8)", "inside, before the motherboard"),
     ("J10", "S14 PSU-cage side flange -> right skin", hp("S14"), "1/8 rivet",
-     "M3x5 button outside + washer + nut inside", "before the PSUs"),
+     "M3x5 button outside + washer + nut inside", "before the PSUs") if METAL else
+    ("J10", "Printed P07 PSU cage -> right skin", len(CH.psu_cage_screws()), "M3x5 button (not a rivet: plastic)",
+     "M3x5 button outside, plain M3 nut dropped into the cage's slot from the top (no washer, no wrench)",
+     "drop the nuts in before lowering the cage"),
 ]
 always_screw = [
     ("J03", "Skins -> A01 front top rails (z 116, y 30-150)", len(CH.J03_Y) * 2, "M3x5 button into tapped rail web", "outside"),
@@ -433,10 +443,10 @@ always_screw = [
     ("J17", "Motherboard: M3x8 F-F standoffs on the floor", 15,
      "M3x4 wafer from below (head <= 1 mm) + M3x6 pan through the board",
      "standoff holes cut from params.MB_HOLES once M02 is measured (transfer-drilled until then)"),
-    ("J19", "Control bracket, printed card clamps", 12, "M3x8 button + nyloc (same screw as the J13 skin clips)",
+    ("J19", "Control bracket, printed card clamps" if METAL else "Printed card clamps (P08 control bracket: held by the switch nuts)", 12 if METAL else 6, "M3x8 button + nyloc (same screw as the J13 skin clips)",
      "card clamps: head outside the rear panel, the nyloc pressed into the bar's hex pocket (no wrench behind the cards)"),
 ]
-with open(os.path.join(HERE, "fastening_schedule.csv"), "w", newline="") as f:
+with open(os.path.join(OUTROOT, "fastening_schedule.csv"), "w", newline="") as f:
     wr = csv.writer(f)
     wr.writerow(["id", "joint", "qty", "RIVET version", "SCREW version", "access / note"])
     for j_ in tab_locked:
@@ -478,7 +488,8 @@ common_hw = [
      "board move back and the drive under-mate, D4); on a copper-free land (M06)"),
     ("12 mm momentary pushbutton, metal, NO", 1, "PWR (JF1 PWR_ON)"),
     ("7 mm momentary pushbutton, NO", 2, "RST (recessed, JF1), UID (to the JUIDB2 header: JF1 has no UID switch pin)"),
-    ("3 mm LED + panel clip (green x4, amber/red x1, blue x1)", 6,
+    ("3 mm LED + panel clip (green x4, amber/red x1, blue x1)" if METAL else
+     "3 mm LED, pressed into the printed P08 bracket from behind (no clip; green x4, amber/red x1, blue x1)", 6,
      "one JF1 signal per LED (PWR, HDD, NIC1, NIC2, OH/fan/PWR-fail); check each pin's voltage first. Series resistor "
      "330 ohm for green/amber on 5 V, 47-68 ohm for the blue UID LED (power review E5)"),
     ("dual USB-A panel cable for the front USB3/4 header", 1,
@@ -495,7 +506,9 @@ common_hw = [
      "I-SATA0~3 and S-SATA0~3 are 4-lane connectors, not single ports; the sideband lead goes to the 815TQ so its "
      "fault LEDs work (I-SGPIO2 -> JP51), third for the HBA (E6)"),
     ("rubber edge grommet strip, 1 m", 1, "on every cable pass and perforated edge a cable crosses (E7)"),
-    ("M3 internal-tooth lock washer", 4, "chassis bond: one J09 screw, PSU-cage J10 screw (E8); check < 0.1 ohm"),
+    ("M3 internal-tooth lock washer", 4, "chassis bond: one J09 screw, PSU-cage J10 screw (E8); check < 0.1 ohm" if METAL else
+     "chassis bond: J09 screws (E8). The printed cage does not bond the PSUs: check PSU case to chassis < 0.1 ohm "
+     "through the board's mounting holes, or add a ring lug from a J10 screw to the PSU earth"),
     ("Kapton tape, 25 mm", 1, "under the bottom 815TQ, on every S15 clip face that touches a board (E4)"),
     ("G10/FR4 sheet 0.25 and 0.5 mm", 1, "shim the bottom 815TQ to its design height (D8); rigid post pads (D4)"),
     ("Noctua NF-F12 industrialPPC-3000 PWM (optional upgrade)", 3,
@@ -662,7 +675,8 @@ n_tapped = sum(n for _, n in TAPPED.values())
 hw_types = sorted({n.split(" (")[0] for n, _, _ in common_hw + (screw_hw if FASTENING == "screw" else rivet_hw)
                    if (n[:2] in ("M3", "M4", "M5") and " tap " not in n) or n.startswith("1/8 in steel blind rivet")})
 laminated = [sp.name for sp in SPECS.values() if getattr(sp, "layers", 1) > 1]
-print_fp = {n: max(sld.bounding_box().size.X, sld.bounding_box().size.Y) for n, sld in printed.items()}
+print_fp = {n: max(sld.bounding_box().size.X, sld.bounding_box().size.Y, sld.bounding_box().size.Z)
+            for n, sld in printed.items()}
 chk("fab_tap_sizes", len(tap_sizes), FAB_MAX_TAP_SIZES, "<=", unit="sizes",
     note=f"taps needed: {', '.join(f'M{m}' for m in tap_sizes)}")
 chk("fab_tapped_holes", n_tapped, FAB_MAX_TAPPED_HOLES, "<=", unit="holes",
@@ -674,15 +688,16 @@ chk("fab_screws_total", n_screws_total, FAB_MAX_SCREWS, "<=", unit="screws",
 chk("fab_laminated_sheet_parts", len(laminated), 0, "<=", unit="parts",
     note="no part made of stacked sheet layers (the PSU skids are printed since Rev C.2)" + (f": {laminated}" if laminated else ""))
 chk("fab_printed_parts_fit_bed", max(print_fp.values(), default=0.0), FAB_PRINT_BED, "<=",
-    note="largest printed footprint: " + ", ".join(f"{n} {v:.1f}" for n, v in print_fp.items()))
+    note="largest printed size (bed and height): " + ", ".join(f"{n} {v:.1f}" for n, v in print_fp.items()))
 chk("psu_skid_printable_height", CH.SKID_TOP - DECK_TOP, 1.0, ">=",
     note="printed skid at least 5 layers of 0.2 mm")
 # printed parts: heat, and the P06 card clamps against the holes S06 actually cuts (Rev C.3)
 for pre in sorted({n[:3] for n in printed}):
     mat = PRINT_MATERIAL[pre]
-    worst = min(PRINT_HDT[mat], PRINT_HDT["PETG"])        # PETG-GF parts may be printed in plain PETG
+    fb = PRINT_FALLBACK.get(mat)
+    worst = min(PRINT_HDT[mat], PRINT_HDT[fb] if fb else math.inf)   # PETG-GF parts may be printed in plain PETG
     chk(f"print_heat_margin_{pre}", worst - PRINT_SERVICE_C[pre], PRINT_HEAT_MARGIN, ">=", unit="C",
-        note=f"{mat} (or PETG) HDT {worst:.0f} C vs {PRINT_SERVICE_C[pre]:.0f} C service [EST]")
+        note=f"{mat}{f' (or {fb})' if fb else ''} HDT {worst:.0f} C vs {PRINT_SERVICE_C[pre]:.0f} C service [EST]")
 _s06 = SPECS["S06_rear_panel"]
 _panel_holes = [(_s06.origin[0] + f[1], f[2]) for f in _s06.features if f[0] == "circle" and abs(f[3] - HOLE_D) < 1e-6]
 _clamp_holes = [h for hs in CH.rear_clamp_holes().values() for h in hs]
@@ -705,6 +720,23 @@ chk("card_clamp_nut_captive", CARD_CLAMP["depth"] - CARD_CLAMP["web"] - NYLOC3_H
     note="the M3 nyloc sits wholly inside its hex pocket")
 chk("card_clamp_thread_past_nyloc", 8.0 - (T + CARD_CLAMP["web"] + NYLOC3_H), 1.0, ">=",
     note="M3x8 (J19 screw) through panel + bar web: thread showing past the nylon ring")
+if not METAL:                               # Rev C.4 printed variant: P07 cage, P08 bracket
+    _cb = CH.psu_cage_box()
+    (_a0, _a1), (_b0, _b1) = _cb["psu"]
+    chk("psu_cage_side_clearance", min(_a0 - _cb["left"][1], _cb["div"][0] - _a1, _b0 - _cb["div"][1],
+                                       _cb["guide"][0] - _b1), 0.3, ">=",
+        note="each PSU body to the printed walls either side (printed walls are less exact than sheet)")
+    chk("psu_cage_left_wall_to_board", _cb["left"][0] - (MB_X + MB_CUTOUTS[-1][0]), 0.3, ">=",
+        note="cage left wall to the board edge at the PSU cut-out")
+    chk("psu_cage_thread_past_nut", 5.0 - (T + PSU_CAGE["skin_gap"] + PSU_CAGE["web"] + M3_NUT_H), 0.3, ">=",
+        note="J10 M3x5 through the skin and the cage web: thread showing past the dropped-in nut")
+    chk("psu_cage_nut_slot_inside_block", (_cb["block_x1"] - PSU_CAGE["web"] - M3_NUT_H - PRINT_POCKET_CLR)
+        - _cb["guide"][0], 1.2, ">=", note="plastic between the nut slot and the PSU side of the guide wall")
+    _zc = CH.psu_cage_screws()[0][1]
+    chk("psu_cage_nut_above_block_floor", _zc - (M3_NUT_AF + PRINT_POCKET_CLR) / math.sqrt(3.0) - PSU_CAGE["block_z0"],
+        1.2, ">=", note="plastic under the V bottom of each nut slot")
+    chk("control_led_reaches_band_face", 4.3 - (CP_PRINT["plate"] + T), 0.0, ">=",
+        note="3 mm LED: ~4.3 mm from collar to dome tip must reach through the printed plate + band")
 
 PROVISIONAL = {
     "top_backplane_to_roof": "DRIVE_CONN_Z", "divider_to_backplane_face": "MATE_GAP", "bp_rear_to_fanwall": "MATE_GAP",
@@ -936,7 +968,7 @@ for name, qn, note in rivet_hw:
     bom.append(dict(item=name, qty=qn, category="hardware: RIVET version", spec="", note=note))
 for name, qn, note in screw_hw:
     bom.append(dict(item=name, qty=qn, category="hardware: SCREW version", spec="", note=note))
-with open(os.path.join(HERE, "bom.csv"), "w", newline="") as f:
+with open(os.path.join(OUTROOT, "bom.csv"), "w", newline="") as f:
     wr = csv.DictWriter(f, fieldnames=["item", "qty", "category", "spec", "note"])
     wr.writeheader()
     wr.writerows(bom)
@@ -949,7 +981,7 @@ shop.append(dict(item="angle 3/4 x 3/4 x 1/8 in, 8 ft", qty=len(bars), category=
                  note=f"{total_angle / 1000:.2f} m cut; see cut/angle_stock_layout.csv"))
 shop += [b for b in bom if b["category"].startswith("hardware") and
          ("both" in b["category"] or FASTENING.upper() in b["category"])]
-with open(os.path.join(HERE, f"shopping_list_{FASTENING}_version.csv"), "w", newline="") as f:
+with open(os.path.join(OUTROOT, f"shopping_list_{FASTENING}_version.csv"), "w", newline="") as f:
     wr = csv.DictWriter(f, fieldnames=["item", "qty", "category", "spec", "note"])
     wr.writeheader()
     wr.writerows(shop)
@@ -1000,14 +1032,18 @@ report = dict(revision="C", generated_by="build_all.py", fabrication_release=Fal
 json.dump(report, open(os.path.join(OUT["reports"], "checks.json"), "w"), indent=1, default=str)
 
 # ====================================================================== fit-test outputs (review S03)
-log("fit test: cut files, report, rig render, letter templates")
-ft_rep = FT.main()
-log("board check: 1:1 paper template (fit-test/board_check_letter.pdf)")
-import board_check as BC
-BC.main()
-log("printed test-fit kit PT01-PT06 (fit-test/print/)")
-import print_fit as PF
-print_kit = PF.main()
+if METAL:
+    log("fit test: cut files, report, rig render, letter templates")
+    ft_rep = FT.main()
+    log("board check: 1:1 paper template (fit-test/board_check_letter.pdf)")
+    import board_check as BC
+    BC.main()
+    log("printed test-fit kit PT01-PT06 (fit-test/print/)")
+    import print_fit as PF
+    print_kit = PF.main()
+else:
+    log(f"{VARIANT} variant: the fit-test kit is shared; build the metal variant to regenerate fit-test/")
+    ft_rep, print_kit = None, dict(checks={})
 
 # ====================================================================== pass / fail (review S04)
 problems = [f"check {k}" for k in fails] + [f"DFM {r['part']} {r['rule']}" for r in dfm_fail]
@@ -1023,7 +1059,7 @@ if not FAST:
     problems += [f"detached group {g}" for g in connect["contacts"]["detached"]]
     log("picture sheets: drawings/revC_cut_parts.png, revC_printed_parts.png")
     import parts_atlas
-    parts_atlas.main()
+    parts_atlas.main(OUTROOT)
 if problems:
     log(f"FAIL: {len(problems)} problem(s): " + "; ".join(problems[:12]))
     sys.exit(1)

@@ -299,29 +299,33 @@ def sheet_parts():
     dy = PSU_BAY_Y0
     bay_l = D - T - PSU_BAY_Y0
     psu_top = PSU_Z0 + PSU["h"] + 0.5                 # PSUs ride on the skids now
-    P.append(SheetPart("S13_PSU_divider", 1, bay_l, psu_top - DECK_TOP,
-                       (psu_div_x - T, dy, DECK_TOP), Y, X,
-                       features=[("tab_s", y - TAB_W / 2 - dy, y + TAB_W / 2 - dy, T) for y in PSU_TONGUE_Y] +
-                                [("tongue_n", y - dy, y + 12.0 - dy, T + 3.0) for y in PSU_TOP_TONGUE_Y],
-                       note="1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat.",
-                       color=C_SHEET2))
-    # S18: the right PSU had S13 on its left but 6 mm of air to the skin on its right, so only the
-    # rear window steered its inner (connector) end.  Same screwless tab-and-tongue wall as S13.
-    P.append(SheetPart("S18_PSU_guide_R", 1, bay_l, psu_top - DECK_TOP,
-                       (PSU_GUIDE_X, dy, DECK_TOP), Y, X,
-                       features=[("tab_s", y - TAB_W / 2 - dy, y + TAB_W / 2 - dy, T) for y in PSU_TONGUE_Y] +
-                                [("tongue_n", y - dy, y + 12.0 - dy, T + 3.0) for y in PSU_TOP_TONGUE_Y],
-                       note="1/32 outer guide of the right PSU bay (0.5 mm from the PSU): bottom tabs in floor "
-                            "slots, top tongues through S14, folded flat. Same pattern as S13, no screws.",
-                       color=C_SHEET2))
-    psu2_x0 = rear_to_front(84.221, 74.5)
-    cage_x0 = psu2_x0 - T - 0.1
-    P.append(SheetPart("S14_PSU_cage_top", 1, W - T - cage_x0, bay_l,
-                       (cage_x0, py0, psu_top), X, Z,
-                       flanges=dict(W=dict(L=psu_top - DECK_TOP + T, dir=-1, holes=[]), E=dict(L=12.0, dir=-1)),
-                       fasten=dict(E=dict(inner=NUT, outer=HEAD_BTN)),
-                       note="Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).",
-                       color=C_SHEET2))
+    if VARIANT == "metal":           # Rev C.4: the printed variant makes the whole bay one P07 print
+        P.append(SheetPart("S13_PSU_divider", 1, bay_l, psu_top - DECK_TOP,
+                           (psu_div_x - T, dy, DECK_TOP), Y, X,
+                           features=[("tab_s", y - TAB_W / 2 - dy, y + TAB_W / 2 - dy, T) for y in PSU_TONGUE_Y] +
+                                    [("tongue_n", y - dy, y + 12.0 - dy, T + 3.0) for y in PSU_TOP_TONGUE_Y],
+                           note="1/32 wall between the PSU bays: bottom tabs in floor slots, top tongues through S14, folded flat.",
+                           color=C_SHEET2))
+        # S18: the right PSU had S13 on its left but 6 mm of air to the skin on its right, so only the
+        # rear window steered its inner (connector) end.  Same screwless tab-and-tongue wall as S13.
+        P.append(SheetPart("S18_PSU_guide_R", 1, bay_l, psu_top - DECK_TOP,
+                           (PSU_GUIDE_X, dy, DECK_TOP), Y, X,
+                           features=[("tab_s", y - TAB_W / 2 - dy, y + TAB_W / 2 - dy, T) for y in PSU_TONGUE_Y] +
+                                    [("tongue_n", y - dy, y + 12.0 - dy, T + 3.0) for y in PSU_TOP_TONGUE_Y],
+                           note="1/32 outer guide of the right PSU bay (0.5 mm from the PSU): bottom tabs in floor "
+                                "slots, top tongues through S14, folded flat. Same pattern as S13, no screws.",
+                           color=C_SHEET2))
+        psu2_x0 = rear_to_front(84.221, 74.5)
+        cage_x0 = psu2_x0 - T - 0.1
+        P.append(SheetPart("S14_PSU_cage_top", 1, W - T - cage_x0, bay_l,
+                           (cage_x0, py0, psu_top), X, Z,
+                           flanges=dict(W=dict(L=psu_top - DECK_TOP + T, dir=-1, holes=[]), E=dict(L=12.0, dir=-1)),
+                           fasten=dict(E=dict(inner=NUT, outer=HEAD_BTN)),
+                           note="Top + left wall of the PSU bay; S13 top tongues fold over it. Latch slot transfer-cut (M11).",
+                           color=C_SHEET2))
+    else:
+        skin_r = next(sp for sp in P if sp.name == "S04_side_skin_R")
+        skin_r.features += [("circle", y, z, HOLE_D) for (y, z) in psu_cage_screws()]
 
     # ---- P05 PSU skids (Rev C.2): printed, located by two pegs in the floor holes, no screws --
     P[0].features += [("circle", x - T, y, HOLE_D) for (x, y) in psu_skid_pegs()]
@@ -556,6 +560,106 @@ def psu_skid_solid(x=None, print_pose=False):
     return s
 
 
+# ============================================================== Rev C.4 printed variant: P07 PSU cage, P08 bracket
+def psu_cage_box():
+    """x edges of the P07 cage: left wall, divider, right guide, screw block (the two PSU bodies sit
+    PSU_CAGE['clr'] inside them); y, z extents.  Same PSU positions as the metal bay (R1 windows + 0.5)."""
+    c = PSU_CAGE
+    a0 = rear_to_front(84.221, 74.5) + 0.5            # left PSU body
+    b0 = rear_to_front(7.746, 74.5) + 0.5             # right PSU body
+    a1, b1 = a0 + PSU["w"], b0 + PSU["w"]
+    xm = (a1 + b0) / 2
+    zt = PSU_Z0 + PSU["h"] + 0.5                       # same inside height as the metal S14
+    return dict(left=(a0 - c["clr"] - c["side"], a0 - c["clr"]), div=(xm - c["div"] / 2, xm + c["div"] / 2),
+                guide=(b1 + c["clr"], b1 + c["clr"] + c["guide"]), block_x1=W - T - c["skin_gap"],
+                y=(PSU_BAY_Y0, D - T), z_in=zt, z_top=zt + c["top"], psu=((a0, a1), (b0, b1)))
+
+
+def psu_cage_screws():
+    """(y, z) of the M3x5 screws through the right skin into the cage's nut slots."""
+    cb = psu_cage_box()
+    zc = (PSU_CAGE["block_z0"] + cb["z_in"]) / 2
+    return [(cb["y"][0] + dy_, zc) for dy_ in PSU_CAGE["screw_dy"]]
+
+
+def _nut_slot(x0, x1, yc, zc, z_open, af):
+    """Hex nut slot (axis x, flats facing +-y) open upward to z_open: the nut drops in from the top and
+    lands centred on the screw axis in the slot's V bottom."""
+    a = af / 2
+    r = af / math.sqrt(3.0)
+    prof = Polygon((yc - a, z_open), (yc - a, zc - r / 2), (yc, zc - r), (yc + a, zc - r / 2), (yc + a, z_open),
+                   align=None)
+    from build123d import Plane
+    return extrude(Plane.YZ.offset(x0) * prof, amount=x1 - x0)
+
+
+def psu_cage_solid(print_pose=False):
+    """P07: the whole PSU bay in one PA612-CF print (replaces S13, S18, S14 and the four P05 skids).
+    Two tunnels: top plate, left wall, divider, right guide, and skid ledges along the floor under each
+    PSU edge (top at SKID_TOP, like the skids).  Eight pegs drop into the skid holes in the floor.
+    A screw block on the right reaches the skin above the J01 floor-flange nuts; two M3x5 buttons
+    through the skin go into plain nuts dropped into slots from the top (no washer, no wrench).
+    print_pose: rear end down on the bed, tunnels vertical: every face is a wall, no supports."""
+    c, cb = PSU_CAGE, psu_cage_box()
+    y0, y1 = cb["y"]
+    zf, zi, zt = DECK_TOP, cb["z_in"], cb["z_top"]
+    xl0, xl1 = cb["left"]
+    xg0, xg1 = cb["guide"]
+    xs = cb["block_x1"]
+    s = box(xl0, xs, y0, y1, zi, zt)                                   # top plate
+    for x0_, x1_ in (cb["left"], cb["div"], cb["guide"]):
+        s = s + box(x0_, x1_, y0, y1, zf, zi + 0.01)                     # walls
+    s = s + box(xg1 - 0.01, xs, y0, y1, c["block_z0"], zi + 0.01)        # screw block
+    sx = psu_skid_x()                                                  # skid centres: PSU1 l, r, PSU2 l, r
+    hw = SKID_W / 2
+    sy0, sy1 = SKID_Y
+    for x0_, x1_ in ((xl0, sx[2] + hw), (sx[3] - hw, sx[0] + hw), (sx[1] - hw, xg1)):
+        s = s + box(x0_, x1_, sy0, sy1, zf, SKID_TOP)                    # skid ledges
+    pd, pl = PSU_SKID_PEG
+    for (x, y) in psu_skid_pegs():
+        s = s + cyl((x, y, zf + 0.01), (x, y, zf - pl), pd)
+    tools = []
+    nx1 = xs - c["web"]
+    nx0 = nx1 - (M3_NUT_H + PRINT_POCKET_CLR)
+    for (y, z) in psu_cage_screws():
+        tools.append(_nut_slot(nx0, nx1, y, z, zt + 1.0, M3_NUT_AF + PRINT_POCKET_CLR))
+        tools.append(cyl((nx0 - 1.5, y, z), (xs + 1.0, y, z), HOLE_D))
+    s = cut(s, tools)
+    if print_pose:
+        s = s.rotate(Axis.X, -90)
+        bb = s.bounding_box()
+        s = s.moved(Location((-bb.min.X, -bb.min.Y, -bb.min.Z)))
+    return s
+
+
+def control_bracket_solid(print_pose=False):
+    """P08: printed control bracket in the A10 angle's place (plate behind the band, bottom flange, end
+    ribs).  Switch, button and USB holes are printed to the S07 positions, so nothing is drilled through
+    the band; the six 3 mm LEDs press into LED_BORE holes from behind (their collar stops them; no clips).
+    print_pose: front face down."""
+    c = CP_PRINT
+    xb1 = W - T - 3.6
+    xb0 = xb1 - CP_BRACKET_LEN
+    z0 = BAND_Z1 - A - 3.15
+    y0 = T
+    s = box(xb0, xb1, y0, y0 + c["plate"], z0, z0 + A) + box(xb0, xb1, y0, y0 + A, z0, z0 + c["flange"])
+    for xa in (xb0, xb1 - c["rib"]):
+        s = s + box(xa, xa + c["rib"], y0, y0 + A, z0, z0 + A / 2)
+    tools = []
+    for (cid, kind, dx, zc, size) in CONTROLS:
+        xc = W - dx
+        if kind == "usb":
+            tools.append(box(xc - size[0] / 2, xc + size[0] / 2, y0 - 1, y0 + A + 1, zc - size[1] / 2, zc + size[1] / 2))
+        else:
+            tools.append(cyl((xc, y0 - 1, zc), (xc, y0 + c["plate"] + 1, zc), LED_BORE if kind == "led" else size))
+    s = cut(s, tools)
+    if print_pose:
+        s = s.rotate(Axis.X, 90)
+        bb = s.bounding_box()
+        s = s.moved(Location((-bb.min.X, -bb.min.Y, -bb.min.Z)))
+    return s
+
+
 # ============================================================== P06 printed PCIe card clamps (Rev C.3)
 def rear_clamp_holes():
     """{'LP' | 'FH_left' | 'FH_right': [(x, z) low, (x, z) high]}: the M3 clamp holes as S06 cuts them
@@ -737,9 +841,10 @@ def angle_parts():
             tools.append(box(xc - size[0] / 2, xc + size[0] / 2, -1, AT + 2, zc - size[1] / 2, zc + size[1] / 2))
         else:
             tools.append(cyl((xc, -1, zc), (xc, AT + 2, zc), size))
-    add("A10_control_bracket", cut(s, tools),
-        "3.2 mm aluminium panel behind the band: gives switch/USB nuts real thread engagement.",
-        CP_BRACKET_LEN, "match S07 control holes (drill through both together)")
+    if VARIANT == "metal":            # printed variant: P08_control_bracket
+        add("A10_control_bracket", cut(s, tools),
+            "3.2 mm aluminium panel behind the band: gives switch/USB nuts real thread engagement.",
+            CP_BRACKET_LEN, "match S07 control holes (drill through both together)")
     for cd in clip_defs():
         add(cd["name"], cd["solid"], "Clip angle (or bought 3/4 in corner brace): 2 x M4.", CLIP_L,
             "2 x M4 clearance, one per leg (transfer from the skin / crown hole)")
@@ -929,10 +1034,23 @@ def build(open_lane=(1, 2)):
     parts.append(Part("S15_BP_clip", "sheet", len(bp_clips()), bp_clips(), C_SHEET2,
                       note="Seat tongue + lip at each inter-board gap on each interior post; slotted M3."))
     parts += angle_parts()
-    parts.append(Part("P05_PSU_skid", "print", len(psu_skid_x()), [psu_skid_solid(x) for x in psu_skid_x()],
-                      C_PRINT, note="Printed PETG skid, one per PSU side: two pegs drop into the floor holes; "
-                                    "the PSU on top holds it down. No screws (was 4 stacked sheet strips + J18).",
-                      extra=dict(print_solid=psu_skid_solid(print_pose=True))))
+    if VARIANT == "metal":
+        parts.append(Part("P05_PSU_skid", "print", len(psu_skid_x()), [psu_skid_solid(x) for x in psu_skid_x()],
+                          C_PRINT, note="Printed PETG skid, one per PSU side: two pegs drop into the floor holes; "
+                                        "the PSU on top holds it down. No screws (was 4 stacked sheet strips + J18).",
+                          extra=dict(print_solid=psu_skid_solid(print_pose=True))))
+    else:
+        parts.append(Part("P07_PSU_cage", "print", 1, [psu_cage_solid()], C_PRINT,
+                          note="The whole PSU bay in one PA612-CF print (was S13 + S18 + S14 + four P05 skids, 5 "
+                               "screws and 8 folded tongues): pegs into the floor holes, 2 x M3x5 through the right "
+                               "skin into nuts dropped into its slots.",
+                          extra=dict(print_solid=psu_cage_solid(print_pose=True))))
+        parts.append(Part("P08_control_bracket", "print", 1, [control_bracket_solid()], C_PRINT,
+                          note="Printed control bracket (was the A10 angle, drilled through the band): holes printed "
+                               "to the band's positions, LEDs pressed in from behind, no clips.",
+                          extra=dict(print_solid=control_bracket_solid(print_pose=True))))
+        env = next(p for p in parts if p.name == "FASTENER_ENVELOPES")
+        env.solids += [cyl((W, y, z), (W + HEAD_BTN[0], y, z), HEAD_BTN[1]) for (y, z) in psu_cage_screws()]
     clamps = rear_clamp_holes()
     for name, groups in (("P06_card_clamp_FH", ("FH_left", "FH_right")), ("P06b_card_clamp_LP", ("LP",))):
         parts.append(Part(name, "print", len(groups), [card_clamp_solid(clamps[g]) for g in groups], C_PRINT,

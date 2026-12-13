@@ -1,6 +1,6 @@
 # X10DRU-XLL 3U chassis: working instructions and handoff
 
-Status snapshot: 2026-11-17 (see the handoff section below). Update this document when the component revisions,
+Status snapshot: 2026-12-09. Rev C.2 uses OEM trays, four printed PSU skids, and separate 1/32 and 1/64 steel nests. Use `revC/cut/waterjet_runs.csv` for the six jobs and `revC/fit-test/FIT_TEST.md` for the fit sequence. Both coupon keep-outs are pinned. Production cutting is on hold pending physical measurements. Update this document when the component revisions,
 integration state, or validation results change. This file applies to this chassis
 directory; the surrounding IE421 FA26 repository contains unrelated work.
 

@@ -127,13 +127,15 @@ This is the exact sequence `assembly_check.py` simulates, from the bare floor up
    - lower all five dividers so their bottom tabs pass through the floor slots. Rows 1–2 ledge tabs must already be bent;
    - stand the chassis on its rear end (or lift the front onto blocks) **once**, and fold every bottom tab flat under the floor with pliers: the dividers' (alternating the fold direction along each divider) and the fan wall's (they carry the floor at the fan wall). Fold length 4 mm.
 5. **Roof:** lower it over the dividers' top tabs (they pass through its slots), then fold every top tab flat with pliers (fold length 4 mm). Screw its two 12 mm side flanges to the skins (J21: 3 a side, M3 × 5 button outside, nut inside). The bay now hangs from the skins as well as from the band.
-6. **Front band** onto the roof (J07 bottom: 5 screws, one beside each divider), then the **front top rails A01** (lowered over the band's top flange; J03, tapped; the two band-top screws are **M3 × 4**, a 6 mm one reaches the lid), the upper **rack ear** screws (J15, M4 flat head), and the **control bracket** behind the band (drill the control holes through both together).
+6. **Front band** onto the roof (J07 bottom: 5 screws, one beside each divider), then the **front top rails A01** (lowered over the band's top flange; J03, tapped; the two band-top screws are **M3 × 4**, a 6 mm one reaches the lid), the upper **rack ear** screws (J15, M4 flat head), and the **control bracket** behind the band (drill the control holes through both together). *Printed option:* the P08 bracket has its holes printed, so nothing is drilled; press the LEDs into it first (`variants/printed/README.md`).
 7. *(Fan wall: moved into step 4 in Rev C.3.)*
 8. **PSU bay:**
    1. drop the four printed skids (P05) in, pegs into their floor holes (no screws);
    2. lower the PSU divider S13 and the right-bay guide S18 into their floor slots;
    3. lower the PSU cage top S14 over both parts' tongues and fold them flat;
    4. screw S14's side flange to the skin (J10).
+
+   *Printed option:* steps 1–4 are one part. Drop an M3 nut into each slot on top of the printed P07 cage, lower it in until its pegs drop into the floor holes, and drive two M3 × 5 through the right skin (J10). Then meter each PSU case to the chassis, under 0.1 Ω (`variants/printed/README.md`).
 9. **Rear panel** S06 to the skin flanges (J09). Put an internal-tooth washer under one screw head: that is the chassis bond.
 10. **Motherboard:**
     1. (the standoffs are already on the floor, step 0);
