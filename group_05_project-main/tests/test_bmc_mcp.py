@@ -399,6 +399,43 @@ class ScreenshotTest(unittest.TestCase):
         self.assertEqual(paths[0], "/cgi/login.cgi")
         self.assertEqual(paths[-1], "/cgi/logout.cgi")
 
+    def test_auto_web_logs_in_over_https_only(self):
+        # Detection's landing-page probe tries http:// first, so web_base is usually http://.
+        # The login carries the BMC password, so with web=auto it must still go over https://.
+        from unittest import mock
+        sessions = []
+
+        class RecordingSession:
+            def __init__(self, base, verify_tls=False, timeout=10, cert_sha256=""):
+                sessions.append({"base": base, "verify_tls": verify_tls, "cert_sha256": cert_sha256})
+
+            def request(self, path, data=None, **kwargs):
+                sessions[-1].setdefault("paths", []).append(path)
+                return 401, {}, b""
+
+            def cookie(self, name):
+                return None
+
+        pin = "ab" * 32
+        for values, expected in (({"web": "auto"}, ""), ({"web": "auto", "web_cert_sha256": pin}, pin),
+                                 ({"web": "auto", "verify_tls": "1"}, "")):
+            sessions.clear()
+            target = targets.make_target("x9", {"host": "h", "user": "ADMIN", "password": "ADMIN", **values})
+            driver = supermicro.SupermicroX9Driver(target, web_base="http://h")
+            with mock.patch.object(supermicro.web, "Session", RecordingSession), \
+                    mock.patch.object(supermicro, "local_ikvm_sessions", return_value=0), \
+                    self.assertRaises(ipmi.IpmiError):
+                driver.screenshot(wait=0)
+            self.assertEqual([session["base"] for session in sessions], ["https://h"])
+            self.assertEqual(sessions[0]["paths"], ["/cgi/login.cgi"])
+            self.assertEqual(sessions[0]["cert_sha256"], expected)
+            self.assertEqual(sessions[0]["verify_tls"], target["verify_tls"])
+
+    def test_certificate_pin_needs_https(self):
+        import web
+        with self.assertRaisesRegex(web.WebError, "https"):
+            web.Session("http://h", cert_sha256="ab" * 32)
+
     def test_tiny_preview_placeholder_is_not_returned_as_a_console_frame(self):
         web = FakeAtenWeb()
         self.addCleanup(web.close)
@@ -500,6 +537,46 @@ class ScreenTest(unittest.TestCase):
             sol.encode_input(["hyper"])
 
 
+class SolSessionTest(unittest.TestCase):
+    class Ipmitool:
+        def __init__(self):
+            self.runs = []
+
+        def run(self, *args, timeout=None):
+            self.runs.append(args)
+            return ""
+
+        def argv(self, *args):
+            return ["ipmitool", *args], {}
+
+    class Exited:
+        pid = -1
+
+        def poll(self):
+            return 1
+
+    def spawn_refused(self, argv, env):
+        read_end, write_end = os.pipe()
+        os.write(write_end, b"Info: SOL payload already active on another session\n")
+        os.close(write_end)
+        return self.Exited(), read_end
+
+    def test_busy_payload_is_left_alone_without_takeover(self):
+        # serial_console is a read tool: finding someone else's SOL session must not end it.
+        ipmitool = self.Ipmitool()
+        with self.assertRaises(ipmi.IpmiError) as caught:
+            sol.session(ipmitool, seconds=0.1, settle=0.2, spawn=self.spawn_refused)
+        self.assertEqual(caught.exception.kind, "busy")
+        self.assertIn("takeover=true", str(caught.exception))
+        self.assertNotIn(("sol", "deactivate"), ipmitool.runs)
+
+    def test_takeover_ends_the_other_session(self):
+        ipmitool = self.Ipmitool()
+        with self.assertRaises(ipmi.IpmiError):
+            sol.session(ipmitool, seconds=0.1, settle=0.2, takeover=True, spawn=self.spawn_refused)
+        self.assertIn(("sol", "deactivate"), ipmitool.runs)
+
+
 class TargetsTest(unittest.TestCase):
     def test_ini_with_hub_section_and_password_file(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -564,6 +641,59 @@ class TargetsTest(unittest.TestCase):
             path.chmod(0o600)
             config = targets.load_legacy(path)
         self.assertEqual(config["targets"]["default"]["access"], "control")
+
+
+class HubDetectionTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Workspace(self)
+        os.environ["KVM_IPMITOOL"] = str(self.work.ipmitool)
+        self.addCleanup(os.environ.pop, "KVM_IPMITOOL", None)
+        self.now = 1000.0
+
+    def hub(self, config_targets, probes):
+        return server.Hub({"targets": config_targets, "hub": {"audit_log": str(self.work.audit)}},
+                          probes=probes, clock=lambda: self.now)
+
+    def test_a_bmc_that_was_still_booting_is_detected_on_a_later_call(self):
+        # After a power cut the hub can boot before the BMC: the first detection finds nothing.
+        answers = [None, {"ipmi_supported": True}]
+        probes = {"rmcp_ping": lambda host, port: answers.pop(0) if len(answers) > 1 else answers[0],
+                  "channel_auth": lambda host, port: None, "identify": lambda target, runner: {}}
+        hub = self.hub({"x9": self.work.target(redfish="off")}, probes)
+        with self.assertRaises(server.ToolError) as caught:
+            hub.call("server_overview", {"server": "x9"})
+        self.assertIn("no BMC detected", str(caught.exception))
+        self.now += hub.DETECT_RETRY_S
+        overview, _ = hub.call("server_overview", {"server": "x9"})
+        self.assertEqual(overview["bmc"], "ipmi")
+        self.assertEqual(overview["chassis"]["power"], "on")
+
+    def test_a_slow_detection_does_not_hold_up_other_servers(self):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def ping(host, port):
+            if port == 9:
+                entered.set()
+                release.wait(20)
+                return None
+            return {"ipmi_supported": True}
+
+        probes = {"rmcp_ping": ping, "channel_auth": lambda host, port: None, "identify": lambda target, runner: {}}
+        hub = self.hub({"dead": self.work.target(redfish="off", ipmi_port=9),
+                        "live": self.work.target(redfish="off")}, probes)
+        dead = threading.Thread(target=lambda: hub.detection("dead"), daemon=True)
+        dead.start()
+        self.assertTrue(entered.wait(10))
+        results = []
+        live = threading.Thread(target=lambda: results.append(hub.call("server_overview", {"server": "live"})),
+                                daemon=True)
+        live.start()
+        live.join(10)
+        self.assertFalse(live.is_alive(), "a call to another server waited for the slow detection")
+        self.assertEqual(results[0][0]["chassis"]["power"], "on")
+        release.set()
+        dead.join(10)
 
 
 class McpProtocolTest(unittest.TestCase):

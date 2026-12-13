@@ -15,9 +15,6 @@ import urllib.request
 import urllib.error
 import http.cookiejar
 import http.client
-import hashlib
-import hmac
-import ssl
 import xml.etree.ElementTree as ET
 
 from websockets.asyncio.server import serve
@@ -98,30 +95,6 @@ def new_session(target):
     raise RuntimeError("BMC web session unavailable") from last_error
 
 
-class PinnedHTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, host, *, cert_sha256, **kwargs):
-        super().__init__(host, **kwargs)
-        self.cert_sha256 = cert_sha256
-
-    def connect(self):
-        super().connect()
-        actual = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
-        if not hmac.compare_digest(actual, self.cert_sha256):
-            self.close()
-            raise ssl.SSLError("BMC TLS certificate fingerprint mismatch")
-
-
-class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, context, cert_sha256):
-        super().__init__(context=context)
-        self.cert_sha256 = cert_sha256
-
-    def https_open(self, request):
-        return self.do_open(lambda host, **kwargs: PinnedHTTPSConnection(
-            host, cert_sha256=self.cert_sha256, **kwargs), request,
-            context=self._context)
-
-
 class SameOriginRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         original = urllib.parse.urlsplit(request.full_url)
@@ -141,7 +114,7 @@ def _new_session_at(base, host, user, password, verify_tls, cert_sha256=""):
     if base.startswith("https://"):
         # The X9 driver's context: without verify_tls it also takes old firmware's TLS 1.0.
         context = web.ssl_context(verify_tls)
-        handlers.append(PinnedHTTPSHandler(context, cert_sha256) if cert_sha256 else
+        handlers.append(web.PinnedHTTPSHandler(context, cert_sha256) if cert_sha256 else
                         urllib.request.HTTPSHandler(context=context))
     opener = urllib.request.build_opener(*handlers)
     data = urllib.parse.urlencode({"name": user, "pwd": password}).encode()

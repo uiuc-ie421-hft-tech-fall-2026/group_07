@@ -5,6 +5,8 @@ self-signed 1024-bit certificate. Modern OpenSSL refuses that by default, so
 the context here lowers the floor when certificate checking is off.
 """
 
+import hashlib
+import hmac
 import http.client
 import http.cookiejar
 import ssl
@@ -41,21 +43,52 @@ def ssl_context(verify_tls=False):
     return context
 
 
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Refuses the connection, before any request is sent, unless the certificate's SHA-256 matches."""
+
+    def __init__(self, host, *, cert_sha256, **kwargs):
+        super().__init__(host, **kwargs)
+        self.cert_sha256 = cert_sha256
+
+    def connect(self):
+        super().connect()
+        actual = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
+        if not hmac.compare_digest(actual, self.cert_sha256):
+            self.close()
+            raise ssl.SSLError("BMC TLS certificate fingerprint mismatch")
+
+
+class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, context, cert_sha256):
+        super().__init__(context=context)
+        self.cert_sha256 = cert_sha256
+
+    def https_open(self, request):
+        return self.do_open(lambda host, **kwargs: PinnedHTTPSConnection(
+            host, cert_sha256=self.cert_sha256, **kwargs), request,
+            context=self._context)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         return None
 
 
 class Session:
-    """A cookie-keeping client for one BMC web interface."""
+    """A cookie-keeping client for one BMC web interface.
 
-    def __init__(self, base_url, verify_tls=False, timeout=10):
+    With `cert_sha256` the BMC's certificate must have that SHA-256 fingerprint (HTTPS only)."""
+
+    def __init__(self, base_url, verify_tls=False, timeout=10, cert_sha256=""):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.cookies = http.cookiejar.CookieJar()
+        if cert_sha256 and not self.base_url.startswith("https://"):
+            raise WebError("a BMC certificate pin (web_cert_sha256) needs an https:// web address")
+        context = ssl_context(verify_tls)
         self.opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=ssl_context(verify_tls)),
+            PinnedHTTPSHandler(context, cert_sha256) if cert_sha256 else urllib.request.HTTPSHandler(context=context),
             urllib.request.HTTPCookieProcessor(self.cookies),
             _NoRedirect(),
         )

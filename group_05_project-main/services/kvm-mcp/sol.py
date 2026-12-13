@@ -176,6 +176,9 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
 
     process, fd = (spawn or default_spawn)(argv, env)
     output = bytearray()
+    # Set when the BMC refused because someone else's SOL payload is active: closing the
+    # payload then would end their session, which only takeover=true may do.
+    someone_elses = False
 
     def pump(duration):
         end = time.monotonic() + duration
@@ -200,6 +203,7 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
             text_out = output.decode("latin-1", "replace")
             kind, explanation = classify_stderr(text_out)
             if kind == "busy" and not takeover:
+                someone_elses = True
                 explanation += "; pass takeover=true to end it"
             raise IpmiError(f"SOL did not start: {explanation}", kind, text_out[-400:])
         sent = 0
@@ -222,10 +226,11 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
             os.close(fd)
         except OSError:
             pass
-        try:
-            ipmitool.run("sol", "deactivate", timeout=10)
-        except IpmiError:
-            pass
+        if not someone_elses:
+            try:
+                ipmitool.run("sol", "deactivate", timeout=10)
+            except IpmiError:
+                pass
 
     decoded = output.decode("latin-1", "replace")
     # ipmitool prints its own banner before the host's output.
