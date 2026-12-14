@@ -156,9 +156,11 @@ std::mutex g_confirm_mu;
 std::map<std::string, ConfirmToken> g_confirm_tokens;
 
 bool action_allowed_for_confirm(const std::string &action) {
-  return action == "cmos_clear" || action == "sanitize_drive" ||
-         action == "reinstall_os" || action == "agent_destructive";
+  return action == "cmos_clear" || action == "sanitize_drive" || action == "reinstall_os";
 }
+
+// Unused tokens one user may hold at once; they expire within 300 s.
+const size_t kConfirmTokensPerUser = 8;
 
 bool mkdir_p(const std::string &path, mode_t mode = 0755) {
   if (path.empty()) return false;
@@ -728,9 +730,8 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
       json_error(c, 400, "invalid_action", "unsupported confirm action");
       return true;
     }
-    // CMOS / destructive confirms require admin
-    if ((act == "cmos_clear" || act == "sanitize_drive" || act == "reinstall_os") &&
-        !auth_is_admin(u)) {
+    // Every confirmable action (CMOS clear and other destructive ones) is admin-only.
+    if (!auth_is_admin(u)) {
       json_error(c, 403, "forbidden", "admin role required");
       return true;
     }
@@ -747,9 +748,20 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
       std::lock_guard<std::mutex> lock(g_confirm_mu);
       // Drop expired entries opportunistically
       time_t now = std::time(nullptr);
+      size_t held = 0;
       for (auto it = g_confirm_tokens.begin(); it != g_confirm_tokens.end();) {
-        if (it->second.expires <= now) it = g_confirm_tokens.erase(it);
-        else ++it;
+        if (it->second.expires <= now) {
+          it = g_confirm_tokens.erase(it);
+          continue;
+        }
+        if (it->second.user == u.user) ++held;
+        ++it;
+      }
+      if (held >= kConfirmTokensPerUser) {
+        mg_http_reply(c, 429, "Content-Type: application/json\r\nRetry-After: 60\r\n",
+                      "{\"error\":\"too_many_tokens\","
+                      "\"message\":\"too many unused confirmation tokens; use or let one expire\"}\n");
+        return true;
       }
       g_confirm_tokens[token] = ConfirmToken{u.user, act, now + ttl};
     }

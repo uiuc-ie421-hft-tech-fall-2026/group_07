@@ -570,6 +570,22 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(status, 200, reply)
             self.assertEqual(json.loads(reply)["expires_in"], expected, ttl)
 
+    def test_confirm_tokens_are_capped_per_user(self):
+        admin = self.login()
+        for _ in range(8):
+            self.confirm(admin)
+        status, headers, body = self.request("POST", "/api/auth/confirm", {"action": "cmos_clear"}, admin)
+        self.assertEqual((status, json.loads(body)["error"]), (429, "too_many_tokens"))
+        self.assertIn("Retry-After", headers)
+        # Another admin's tokens are counted on their own.
+        conf = self.root / "config/auth.conf"
+        conf.write_text(conf.read_text() + conf.read_text().splitlines()[0].replace("admin:", "second:", 1) + "\n")
+        self.confirm(self.login("second"))
+        # The unused agent action is gone, and an operator cannot mint any token.
+        self.assertEqual(self.request("POST", "/api/auth/confirm", {"action": "agent_destructive"}, admin)[0], 400)
+        operator = self.login("operator")
+        self.assertEqual(self.request("POST", "/api/auth/confirm", {"action": "agent_destructive"}, operator)[0], 400)
+
     def test_cmos_requires_admin_and_a_token_for_the_right_action(self):
         operator = self.login("operator")
         self.assertEqual(self.request("POST", "/api/auth/confirm", {

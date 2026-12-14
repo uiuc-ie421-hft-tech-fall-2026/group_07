@@ -45,11 +45,12 @@ Auth default: session cookie `kvm_session` (HttpOnly; Secure; SameSite=Strict) u
 
 ```
 POST /api/auth/confirm
-{ "action": "cmos_clear" | "sanitize_drive" | "reinstall_os" | "agent_destructive", "ttl_s": 60 }
+{ "action": "cmos_clear" | "sanitize_drive" | "reinstall_os", "ttl_s": 60 }
 → { "confirm_token": "...", "expires_in": 60 }
 ```
 
 - Token is random, server-stored, single-use, bound to `user` + `action`.
+- Admin only. A user holds at most 8 unused tokens; a ninth request gets `429`.
 - Destructive endpoints require header or body `confirm_token`.
 - UI typed phrase (`CLEAR`) is **additional** UX, not a substitute for the token.
 - CSRF: same-origin SPA + `SameSite=Strict` is MVP; no separate CSRF header required unless API is opened cross-site.
