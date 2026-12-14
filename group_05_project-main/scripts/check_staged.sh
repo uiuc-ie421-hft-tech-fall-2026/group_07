@@ -14,10 +14,21 @@ if [[ -z "$node_bin" ]]; then
     exit 1
   fi
 fi
-# A Windows Node executable needs a Windows-accessible directory under WSL.
-snapshot=$(mktemp -d "$repo/.commit-tests.XXXXXXXX")
+# The snapshot and its build go on Linux storage, not into the checkout: under WSL the checkout is
+# on the Windows drive, which is slow and may be nearly full. A Windows node.exe still reads the
+# files there through \\wsl.localhost. KVM_COMMIT_TEST_DIR picks another place.
+base=${KVM_COMMIT_TEST_DIR:-${TMPDIR:-/tmp}}
+# Remove snapshots a killed run left behind (the EXIT trap never ran), older than 4 hours.
+find "$base" -maxdepth 1 -name 'kvm-commit-tests.*' -user "$(id -u)" -mmin +240 \
+  -exec rm -rf -- {} + 2>/dev/null || true
+snapshot=$(mktemp -d "$base/kvm-commit-tests.XXXXXXXX")
 trap 'rm -rf -- "$snapshot"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 git checkout-index --all --prefix="$snapshot/"
 cd "$snapshot/group_05_project-main"
+# The Makefile defaults KVM_TEST_BINARY with ?=, so an inherited value would test a stale binary.
+unset KVM_TEST_BINARY
 echo 'Running the full regression suite against staged files...'
 make test NODE="$node_bin"

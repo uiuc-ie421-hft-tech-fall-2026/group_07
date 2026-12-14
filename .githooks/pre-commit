@@ -4,7 +4,13 @@ repo=$(git rev-parse --show-toplevel)
 cd "$repo"
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
-    # Git for Windows executes hooks in Git Bash. Run Linux tests through WSL.
+    # Git for Windows executes hooks in Git Bash. Run Linux tests through WSL. Pass on the index
+    # Git is about to commit (commit -a / <paths> use a temporary one), as a Linux path.
+    if [ -n "${GIT_INDEX_FILE:-}" ]; then
+      GIT_INDEX_FILE=$(cygpath -am "$GIT_INDEX_FILE")
+      export GIT_INDEX_FILE
+      export WSLENV="${WSLENV:+$WSLENV:}GIT_INDEX_FILE/p"
+    fi
     exec wsl.exe -d "${KVM_TEST_WSL_DISTRO:-Ubuntu-22.04}" -- bash -c \
       'cd "$(wslpath "$1")" && exec bash group_05_project-main/scripts/check_staged.sh' \
       bash "$(pwd -W)"
