@@ -8,6 +8,7 @@ OpenAI-compatible endpoint. No hardware, network or API key is needed.
 import base64
 import hashlib
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -779,6 +780,86 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(self.service.agents.watch_once()["status"], "ok")
         alerts = self.service.agents.alerts()
         self.assertEqual([a["status"] for a in alerts], ["alert"])
+
+    def restarted(self):
+        """A new AgentHost on the same state dir, as after a kvm-hub restart."""
+        old = self.service.agents
+        return hosted.AgentHost(old.hub, old.config, state_dir=self.temp / "agent",
+                                provider_factory=old.provider_factory)
+
+    def test_conversations_survive_a_restart(self):
+        self.configure()
+        self.anthropic.replies = [message(block("text", text="One server: x9-lab."))]
+        first = self.chat("What servers are there?")
+        agents = self.restarted()
+        self.assertEqual([c["id"] for c in agents.list()], [first["id"]])
+        shown = agents.get(first["id"]).public()
+        self.assertEqual([(e["type"], e.get("text")) for e in shown["events"]],
+                         [("user", "What servers are there?"), ("assistant", "One server: x9-lab.")])
+        self.assertFalse(shown["busy"])
+        # Replying rebuilds the provider and hands the model the conversation so far as text.
+        self.anthropic.replies = [message(block("text", text="Still just x9-lab."))]
+        reply = agents.chat("And now?", first["id"], user="bob", wait=True)
+        self.assertEqual(reply["events"][-1]["text"], "Still just x9-lab.")
+        sent = json.dumps(self.anthropic.requests[-1]["messages"])
+        self.assertIn("One server: x9-lab.", sent)
+        self.assertIn("And now?", sent)
+
+    def test_a_restart_drops_the_approval_a_conversation_waited_for(self):
+        self.configure(ACCESS="control", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="power", input={"server": "x9-lab", "action": "soft"}),
+                    stop="tool_use"),
+        ]
+        waiting = self.chat("Shut down x9-lab")
+        self.assertEqual(waiting["awaiting"]["name"], "power")
+        agents = self.restarted()
+        conversation = agents.get(waiting["id"])
+        shown = conversation.public()
+        self.assertFalse(shown["busy"])
+        self.assertIsNone(shown["awaiting"])
+        self.assertIsNone(conversation.pending)
+        self.assertEqual(shown["events"][-1]["type"], "error")
+        self.assertIn("restarted", shown["events"][-1]["text"])
+        with self.assertRaisesRegex(hosted.AgentError, "nothing is waiting"):
+            agents.decide(waiting["id"], True, user="alice", wait=True)
+        self.assertEqual(self.work.read_state()["power"], "on")
+
+    def test_a_damaged_conversations_file_starts_empty(self):
+        self.configure()
+        path = self.temp / "agent" / "conversations.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for damaged in ('{"conversations": [{"id": "abc", "cr', '["not", "an", "object"]',
+                        '{"conversations": "nope"}'):
+            path.write_text(damaged)
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                agents = self.restarted()
+            self.assertEqual(agents.list(), [])
+            self.assertIn("conversations.json", stderr.getvalue())
+        # One bad entry does not cost the others, and the next change rewrites the file whole.
+        path.write_text(json.dumps({"conversations": [{"id": 7}, {"id": "abc123abc123", "kind": "chat",
+                                                                  "events": [{"type": "user", "text": "hi"}]}]}))
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            agents = self.restarted()
+        self.assertEqual([c["id"] for c in agents.list()], ["abc123abc123"])
+        self.anthropic.replies = [message(block("text", text="Hello."))]
+        agents.chat("hi", user="bob", wait=True)
+        self.assertEqual(len(json.loads(path.read_text())["conversations"]), 2)
+
+    def test_the_conversations_file_is_private_and_holds_no_key(self):
+        self.configure(ACCESS="full", CONFIRM="never")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="list_servers", input={}), stop="tool_use"),
+            message(block("text", text="One server: x9-lab.")),
+        ]
+        self.chat("What servers are there?")
+        path = self.temp / "agent" / "conversations.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        text = path.read_text()
+        self.assertIn("One server: x9-lab.", text)
+        self.assertNotIn("sk-ant-test", text)
+        self.assertNotIn("ADMIN", text)  # the BMC password in bmc-targets.ini
+        self.assertFalse((self.temp / "agent" / "conversations.tmp").exists())
 
     def settings_call(self, changes, id="s1"):
         return message(block("tool_use", id=id, name="change_hub_settings", input={"changes": changes}),

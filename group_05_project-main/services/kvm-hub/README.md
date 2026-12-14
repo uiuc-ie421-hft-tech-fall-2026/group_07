@@ -38,7 +38,10 @@ those unless **Show older models** is ticked, and accepts any typed model name. 
 `/etc/kvm/agent.conf` (0600). Tool calls the `CONFIRM` policy covers pause the conversation until a person
 approves or declines on the Hub page; the decision and the call are both audited. `WATCH_INTERVAL_MIN`
 runs a read-only health check on a timer and records alerts in `/var/lib/kvm/agent/alerts.jsonl`.
-Conversations are kept in memory (the last 40) and start empty after a restart.
+The last 40 conversations are saved in `/var/lib/kvm/agent/conversations.json` (0600; text only, no
+API keys, model history or screenshots) and come back after a restart. A run cut short by the restart, or
+an action still waiting for approval, is not resumed: the conversation says so, and replying carries on
+with the chat model, which gets the conversation's record as text.
 
 The agent also has tools for itself. `hub_settings` and `change_hub_settings` read and change its own
 settings from chat (admins only; provider, address, access and approval-policy changes wait for an admin's

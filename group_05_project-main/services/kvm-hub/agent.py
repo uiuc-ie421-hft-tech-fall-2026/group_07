@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -37,6 +38,7 @@ from ipmi import IpmiError
 
 AGENT_CONF = "/etc/kvm/agent.conf"
 STATE_DIR = "/var/lib/kvm/agent"
+CONVERSATIONS_FILE = "conversations.json"  # in STATE_DIR: the Hub page's chats, kept across restarts
 # openai = OpenAI's own API with your key; local = any OpenAI-compatible server on this network.
 PROVIDERS = ("off", "anthropic", "openai", "local")
 OPENAI_URL = "https://api.openai.com/v1"
@@ -633,12 +635,20 @@ def sdk_available():
 # --- conversations --------------------------------------------------------------------
 
 class Conversation:
+    # What conversations.json keeps: plain fields only. The provider (it holds the API key), the model's
+    # own message history and the pending tool calls stay in memory; a restored conversation rebuilds its
+    # provider when a person replies and hands the model `log` as text instead.
+    SAVED = ("id", "kind", "started_as", "provider_name", "model", "access", "events", "created", "updated",
+             "result_text", "role", "user", "log", "busy", "awaiting")
+    SAVED_LOG_CHARS = 40000  # as much of the record as a restored conversation hands the model
+
     def __init__(self, kind, provider, model, access):
         self.id = uuid.uuid4().hex[:12]
         self.kind = kind
         self.provider_name = provider
         self.model = model
         self.access = access
+        self.provider = None      # set by whoever starts it; None after a restart until a person replies
         self.messages = []
         self.events = []
         self.pending = None       # {"calls": [...], "results": [...], "decisions": {id: bool}}
@@ -662,6 +672,50 @@ class Conversation:
                 "model": self.model, "access": self.access, "title": title, "busy": self.busy, "awaiting": self.awaiting,
                 "events": self.events, "created": self.created, "updated": self.updated}
 
+    def saved(self):
+        """A copy for conversations.json. Screenshots are left out (they would make every save rewrite
+        megabytes), and the log keeps only its last SAVED_LOG_CHARS characters."""
+        log, size = [], 0
+        for line in reversed(list(self.log)):
+            size += len(line) + 1
+            if size > self.SAVED_LOG_CHARS and log:
+                break
+            log.append(line)
+        events = [dict(event, images=[]) if event.get("images") else event for event in list(self.events)]
+        record = {name: getattr(self, name) for name in self.SAVED}
+        record.update(events=events, log=log[::-1])
+        return record
+
+    @classmethod
+    def restore(cls, record):
+        """A conversation from conversations.json, after a restart: nothing of it is still running."""
+        if not isinstance(record, dict) or not isinstance(record.get("id"), str) or not record["id"]:
+            raise ValueError("not a saved conversation")
+        conversation = cls(str(record.get("kind") or "chat"), str(record.get("provider_name") or ""),
+                           str(record.get("model") or ""), str(record.get("access") or "read"))
+        if conversation.access not in ACCESS_LEVELS:
+            conversation.access = "read"
+        conversation.id = record["id"]
+        conversation.started_as = str(record.get("started_as") or conversation.kind)
+        conversation.events = [event for event in record.get("events") or [] if isinstance(event, dict)]
+        conversation.log = [str(line) for line in record.get("log") or []]
+        conversation.result_text = str(record.get("result_text") or "")
+        conversation.role = record.get("role") if isinstance(record.get("role"), str) else None
+        conversation.user = record.get("user") if isinstance(record.get("user"), str) else None
+        conversation.created = float(record.get("created") or time.time())
+        conversation.updated = float(record.get("updated") or conversation.created)
+        if record.get("awaiting"):
+            # The run that asked is gone, and its tool calls with it: approving now could not resume it.
+            awaiting = record["awaiting"] if isinstance(record["awaiting"], dict) else {}
+            name = awaiting.get("title") or awaiting.get("name") or ""
+            conversation.event("error", text=f"The hub restarted while this was waiting for approval"
+                               f"{' of ' + str(name) if name else ''}, so that action was not run. "
+                               "Ask again if it is still needed.")
+        elif record.get("busy"):
+            conversation.event("error", text="The hub restarted while the agent was working on this, so it "
+                               "stopped. Ask again if you still need an answer.")
+        return conversation
+
 
 def summarize(structured, limit=300):
     text = json.dumps(structured, default=str)
@@ -681,8 +735,9 @@ class AgentHost:
             self.config.migrate_keys()
         except (AgentError, KeyStoreError, OSError):
             pass
-        self.conversations = {}
         self.lock = threading.Lock()
+        self._save_lock = threading.Lock()  # one writer of conversations.json at a time
+        self.conversations = self._load_conversations()
         self.watch_state = {"last_run": None, "last_result": None, "next_run": None}
         self._stop = threading.Event()
 
@@ -696,7 +751,7 @@ class AgentHost:
     def get(self, conversation_id):
         conversation = self.conversations.get(conversation_id)
         if conversation is None:
-            raise AgentError("no such conversation (the hub may have restarted)")
+            raise AgentError(f"no such conversation (the hub keeps the last {self.MAX_CONVERSATIONS})")
         return conversation
 
     def chat(self, text, conversation_id=None, user="console", wait=False, kind="chat", role=None):
@@ -717,7 +772,7 @@ class AgentHost:
             if conversation.awaiting:
                 raise AgentError("approve or decline the pending action first")
             model_text = text
-            if conversation.kind != "chat":
+            if conversation.kind != "chat" or conversation.provider is None:
                 model_text = self._continue_as_chat(conversation, values) + text
             conversation.busy = True
             conversation.role = role
@@ -725,16 +780,27 @@ class AgentHost:
             conversation.event("user", text=text, user=user)
             conversation.log.append(f"Person ({user}): {text}")
             conversation.messages.append(conversation.provider.user(model_text))
+        self._save_conversations()
         return self._start(conversation, values, wait)
 
     def _continue_as_chat(self, conversation, values):
         """A person replied to a health check or summary run: carry on with the chat model and the
         agent's normal access. The run's model (often a smaller one) and its reasoning do not carry over,
-        so the chat model gets the run's record as text. Returns the preamble for the person's message."""
+        so the chat model gets the run's record as text. Returns the preamble for the person's message.
+
+        A chat restored after a hub restart takes the same path: its model history was not kept."""
         provider = self.provider_factory(role_values(values, "chat", self.config.keys))
         record = "\n".join(conversation.log)
         if len(record) > 40000:
             record = "…" + record[-40000:]
+        if conversation.kind == "chat":
+            conversation.provider = provider
+            conversation.provider_name = provider.name
+            conversation.model = getattr(provider, "model", "") or conversation.model
+            conversation.access = values["ACCESS"]
+            conversation.messages = []
+            return (f"This conversation began before the hub restarted. Its record so far:\n\n{record}\n\n"
+                    "The person continues:\n")
         label = {"watch": "a health check", "summary": "the Servers summary"}.get(conversation.kind, "a run")
         conversation.kind = "chat"
         conversation.provider = provider
@@ -762,6 +828,7 @@ class AgentHost:
                                           "conversation": conversation.id}})
             conversation.awaiting = None
             conversation.busy = True
+        self._save_conversations()
         return self._start(conversation, values, wait)
 
     def test(self):
@@ -876,6 +943,49 @@ class AgentHost:
                 oldest = min(self.conversations.values(), key=lambda c: c.updated)
                 self.conversations.pop(oldest.id, None)
 
+    def _load_conversations(self):
+        """The conversations saved before the last restart (the newest MAX_CONVERSATIONS). A missing file
+        means none; an unreadable one is logged and ignored (the next save replaces it)."""
+        path = self.state_dir / CONVERSATIONS_FILE
+        try:
+            data = json.loads(path.read_text())
+            records = data["conversations"]
+            if not isinstance(records, list):
+                raise ValueError("conversations is not a list")
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print(f"kvm-hub: ignoring unreadable {path}: {error}", file=sys.stderr, flush=True)
+            return {}
+        restored = []
+        for record in records:
+            try:
+                restored.append(Conversation.restore(record))
+            except (AttributeError, TypeError, ValueError) as error:
+                print(f"kvm-hub: skipping a damaged conversation in {path}: {error}", file=sys.stderr, flush=True)
+        restored.sort(key=lambda c: c.updated, reverse=True)
+        return {c.id: c for c in restored[:self.MAX_CONVERSATIONS]}
+
+    def _save_conversations(self):
+        """Write every conversation to conversations.json (0600, atomically) so a restart keeps the Hub
+        page's chats. It takes no conversation's lock, and nothing that holds self.lock or _save_lock waits
+        for one, so it may be called with or without a conversation locked. A failed write is logged."""
+        with self._save_lock:
+            with self.lock:
+                records = [c.saved() for c in self.conversations.values()]
+            path = self.state_dir / CONVERSATIONS_FILE
+            temp = path.with_suffix(".tmp")
+            try:
+                self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as handle:
+                    json.dump({"conversations": records}, handle, default=str)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temp, path)
+            except (OSError, TypeError, ValueError) as error:
+                print(f"kvm-hub: could not save conversations to {path}: {error}", file=sys.stderr, flush=True)
+
     def _start(self, conversation, values, wait):
         if wait:
             self._run(conversation, values)
@@ -906,6 +1016,7 @@ class AgentHost:
                     conversation.event("assistant", text=reply.text)
                     conversation.log.append(f"Agent: {reply.text}")
                     conversation.result_text = reply.text
+                    self._save_conversations()
                 if reply.stop == "refusal" or not reply.calls:
                     return
                 truncated = reply.stop in ("max_tokens", "length")
@@ -919,6 +1030,7 @@ class AgentHost:
             if not handed_over:
                 with conversation.lock:
                     conversation.busy = False
+            self._save_conversations()  # the run's end, or the approval it now waits for
 
     def _gate(self, call, values, conversation=None):
         """run, ask, or a refusal message."""
@@ -972,6 +1084,7 @@ class AgentHost:
                 approved, approver = pending["decisions"][call["id"]]
                 decision = "run" if approved else f"a person ({approver}) declined this action"
             pending["results"].append(self._execute(conversation, call, values, decision, approver))
+            self._save_conversations()
         conversation.messages.extend(conversation.provider.tool_results(pending["results"]))
         conversation.pending = None
         return True
@@ -1080,6 +1193,7 @@ class AgentHost:
         conversation.event("user", text=label or prompt, user=kind)
         conversation.log.append(f"Hub ({kind}): {prompt}")
         conversation.messages.append(provider.user(prompt))
+        self._save_conversations()
         return conversation, run_values
 
     def watch_once(self, background=False):
