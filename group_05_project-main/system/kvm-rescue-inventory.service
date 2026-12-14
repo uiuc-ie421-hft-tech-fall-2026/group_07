@@ -12,4 +12,11 @@ UMask=0077
 TimeoutStartSec=30s
 ProtectSystem=strict
 ReadWritePaths=/var/lib/kvm/inventory
+# The importer parses files the rescued target wrote, as root: it needs no network,
+# no other process's privileges and no kernel settings.
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
 

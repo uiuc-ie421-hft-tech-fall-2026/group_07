@@ -61,5 +61,26 @@ class RunFolderTest(unittest.TestCase):
                         self.assertIn(folder.rstrip("/"), declared | runtime)
 
 
+class RescueImporterSandboxTest(unittest.TestCase):
+    # The importers parse files a rescued target wrote, as root, with the standard library only.
+    REQUIRED = {"NoNewPrivileges": "yes", "PrivateNetwork": "yes", "PrivateTmp": "yes",
+                "RestrictAddressFamilies": "AF_UNIX", "ProtectKernelTunables": "yes", "ProtectSystem": "strict"}
+
+    def test_rescue_importers_are_sandboxed(self):
+        for path in units("kvm-rescue-*.service"):
+            settings = unit_settings(path)
+            for key, value in self.REQUIRED.items():
+                with self.subTest(unit=path.name, key=key):
+                    self.assertEqual(settings.get(key, [None])[-1], value)
+
+    def test_rescue_importers_use_no_network_or_subprocess(self):
+        for path in units("kvm-rescue-*.service"):
+            script = next(v for v in unit_settings(path)["ExecStart"]).split()[-1]
+            source = (ROOT / script.removeprefix("/opt/pikvm/")).read_text()
+            for module in ("socket", "subprocess", "urllib", "http", "ssl"):
+                with self.subTest(script=script, module=module):
+                    self.assertNotRegex(source, rf"(?m)^\s*(import|from)\s+{module}\b")
+
+
 if __name__ == "__main__":
     unittest.main()
