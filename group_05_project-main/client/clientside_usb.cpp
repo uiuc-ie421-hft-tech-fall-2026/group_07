@@ -68,13 +68,19 @@ g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
     }
 
     DWORD bytes = 0;
-    
-    // Attempt to lock. If this fails (e.g. Explorer has it open), we log it but usually continue 
-    // because we might still be able to read. However, NBD writes might fail later if not locked.
+
+    // The lock keeps Windows and every other program off the volume while the
+    // target writes to it; it lasts as long as this handle, i.e. the session.
+    // A volume something still has open is refused rather than dismounted
+    // under it, which would corrupt it from both sides.
     if (!DeviceIoControl(g_hDrive, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &bytes, NULL)) {
-        printf("[DEBUG] Warning: Could not lock volume (Error %lu). Proceeding anyway...\n", GetLastError());
+        printf("[ERROR] Could not lock %s (Error %lu): close any program or window using it and try again.\n",
+               path, GetLastError());
+        CloseHandle(g_hDrive);
+        g_hDrive = INVALID_HANDLE_VALUE;
+        return false;
     }
-    
+
     // Dismount to flush filesystem buffers
     if (!DeviceIoControl(g_hDrive, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &bytes, NULL)) {
          printf("[DEBUG] Warning: Could not dismount volume (Error %lu).\n", GetLastError());
@@ -136,7 +142,9 @@ g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
   static bool has_admin_rights() { return geteuid() == 0; }
 
   static bool open_drive_exclusive(const char *path, uint64_t *size) {
-    g_fd = open(path, O_RDWR | O_SYNC);
+    // O_EXCL on a block device fails while it, or any of its partitions, is
+    // mounted or otherwise claimed, and keeps others off it while we hold it.
+    g_fd = open(path, O_RDWR | O_SYNC | O_EXCL);
     if (g_fd < 0) return false;
     off_t end = lseek(g_fd, 0, SEEK_END);
     if (end < 0) { close(g_fd); g_fd = -1; return false; }
@@ -177,6 +185,8 @@ static bool g_use_tls = false;
 static bool g_client_done = false;
 static std::string g_active_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
+// Listen on 0.0.0.0 so WSL can connect. Tests use a free port of their own.
+static const char *g_nbd_listen_url = "tcp://0.0.0.0:10809";
 static bool g_mock_drives = false;
 static constexpr uint64_t kMockDriveBytes = 16ULL * 1024 * 1024;
 static std::vector<unsigned char> g_mock_data;
@@ -231,9 +241,29 @@ static bool drive_write_all(uint64_t off, const char *buf, uint32_t len) {
 static struct mg_connection *g_nbd_clients[8] = {nullptr};
 static int g_nbd_client_count = 0;
 
-// Global drive state - open once, share among all connections
+// The served drive is opened, and on Windows locked, when the hub asks for it,
+// and stays open until the session ends, whatever its NBD connections do.
 static uint64_t g_drive_size = 0;
 static bool g_drive_is_open = false;
+
+static bool open_session_drive() {
+  if (serving_mock_drive()) {
+    if (g_mock_data.empty()) g_mock_data.resize(kMockDriveBytes);
+    g_drive_size = g_mock_data.size();
+  } else if (!open_drive_exclusive(g_active_drive.c_str(), &g_drive_size)) {
+    printf("[ERROR] Failed to open drive: %s\n", g_active_drive.c_str());
+    return false;
+  }
+  g_drive_is_open = true;
+  printf("[DEBUG] Drive opened with size: %llu bytes\n", (unsigned long long)g_drive_size);
+  return true;
+}
+
+static void close_session_drive() {
+  close_drive();
+  g_drive_is_open = false;
+  g_drive_size = 0;
+}
 
 static void usage(const char *argv0) {
   std::printf(
@@ -252,6 +282,58 @@ static std::string read_file(const std::string &path) {
   if (!input) return {};
   return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
 }
+
+#ifndef _WIN32
+// Whether /proc/mounts or /proc/swaps text names /dev/<disk> or one of its
+// partitions (sda1, nvme0n1p2) as a source: such a disk is in use here.
+static bool mount_table_uses_disk(const std::string &table, const std::string &disk) {
+  const std::string dev = "/dev/" + disk;
+  size_t line = 0;
+  while (line < table.size()) {
+    size_t end = table.find('\n', line);
+    if (end == std::string::npos) end = table.size();
+    if (table.compare(line, dev.size(), dev) == 0 && line + dev.size() <= end) {
+      size_t i = line + dev.size();
+      if (i < end && table[i] == 'p') ++i;
+      while (i < end && table[i] >= '0' && table[i] <= '9') ++i;
+      if (i == end || table[i] == ' ' || table[i] == '\t') return true;
+    }
+    line = end + 1;
+  }
+  return false;
+}
+
+// A disk is in use when a filesystem or swap on it is active or another
+// device (LVM, RAID, dm-crypt) is built on it or on one of its partitions.
+static bool linux_disk_in_use(const char *name) {
+  if (mount_table_uses_disk(read_file("/proc/mounts"), name) ||
+      mount_table_uses_disk(read_file("/proc/swaps"), name))
+    return true;
+  const std::string base = std::string("/sys/block/") + name;
+  auto has_holders = [](const std::string &dir) {
+    DIR *holders = opendir((dir + "/holders").c_str());
+    if (!holders) return false;
+    bool any = false;
+    while (struct dirent *ent = readdir(holders)) {
+      if (ent->d_name[0] != '.') { any = true; break; }
+    }
+    closedir(holders);
+    return any;
+  };
+  if (has_holders(base)) return true;
+  DIR *dir = opendir(base.c_str());
+  if (!dir) return false;
+  bool used = false;
+  while (struct dirent *ent = readdir(dir)) {
+    if (std::strncmp(ent->d_name, name, std::strlen(name)) == 0 && has_holders(base + "/" + ent->d_name)) {
+      used = true;
+      break;
+    }
+  }
+  closedir(dir);
+  return used;
+}
+#endif
 
 static char *scan_drives_json() {
   cJSON *arr = cJSON_CreateArray();
@@ -319,10 +401,13 @@ static char *scan_drives_json() {
         // We usually want sd* (SCSI/USB) or nvme* (SSD)
         // Adjust filter as needed. Accepting sd* and nvme* here.
         bool is_disk = (strncmp(ent->d_name, "sd", 2) == 0) || (strncmp(ent->d_name, "nvme", 4) == 0);
+        // The system disk, and any other disk this PC is using, is not offered.
+        if (is_disk && linux_disk_in_use(ent->d_name)) {
+            printf("[DEBUG] Skipping /dev/%s: in use on this PC\n", ent->d_name);
+            continue;
+        }
         
         if (is_disk) {
-            // Check if it's removable (optional, but good for filtering system drives)
-            // For now, we list all physical disks found in /sys/block
             
             cJSON *item = cJSON_CreateObject();
             
@@ -382,10 +467,8 @@ static void stop_nbd_listener() {
     g_nbd_listener = nullptr;
   }
   
-  // Close the drive and reset state
-  close_drive();
-  g_drive_is_open = false;
-  g_drive_size = 0;
+  // The session is over: unlock and close the drive.
+  close_session_drive();
   
   // Give Mongoose time to actually close the sockets
 #ifdef _WIN32
@@ -407,18 +490,12 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       printf("[DEBUG] NBD client connected (total: %d)\n", g_nbd_client_count);
     }
     
-    // If drive not already open, open it now
+    // The drive was opened when the hub asked to serve it; with no session
+    // (never served, or already ended) there is nothing to offer.
     if (!g_drive_is_open) {
-      if (serving_mock_drive()) {
-        if (g_mock_data.empty()) g_mock_data.resize(kMockDriveBytes);
-        g_drive_size = g_mock_data.size();
-      } else if (!open_drive_exclusive(g_active_drive.c_str(), &g_drive_size)) {
-        printf("[ERROR] Failed to open drive: %s\n", g_active_drive.c_str());
-        c->is_closing = 1;
-        return;
-      }
-      g_drive_is_open = true;
-      printf("[DEBUG] Drive opened with size: %llu bytes\n", (unsigned long long)g_drive_size);
+      printf("[ERROR] NBD connection with no drive being served; closing it\n");
+      c->is_closing = 1;
+      return;
     }
 
     // Send NBD handshake to this client
@@ -483,9 +560,11 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       }
     }
   } else if (ev == MG_EV_CLOSE) {
-    // Remove this client from tracking
+    // Remove this client from tracking. The listener closing is not one.
+    bool tracked = false;
     for (int i = 0; i < g_nbd_client_count; i++) {
       if (g_nbd_clients[i] == c) {
+        tracked = true;
         // Shift remaining clients down
         for (int j = i; j < g_nbd_client_count - 1; j++) {
           g_nbd_clients[j] = g_nbd_clients[j + 1];
@@ -496,11 +575,9 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       }
     }
     
-    // Only close drive if all clients are gone
-    if (g_nbd_client_count == 0) {
-      close_drive();
-      g_drive_is_open = false;
-      g_drive_size = 0;
+    // The session ends with its last connection: unlock and close the drive.
+    if (tracked && g_nbd_client_count == 0 && g_drive_is_open) {
+      close_session_drive();
       printf("[DEBUG] All NBD clients gone, drive closed\n");
     }
   }
@@ -513,6 +590,19 @@ static struct mg_str unquote(struct mg_str s) {
     s.len -= 2;
   }
   return s;
+}
+
+// Tells the hub why it will get no "ready" for its serve request.
+static void send_serve_error(struct mg_connection *c, const char *message) {
+  cJSON *msg = cJSON_CreateObject();
+  cJSON_AddStringToObject(msg, "type", "error");
+  cJSON_AddStringToObject(msg, "message", message);
+  char *text = cJSON_PrintUnformatted(msg);
+  cJSON_Delete(msg);
+  if (text) {
+    mg_ws_send(c, text, std::strlen(text), WEBSOCKET_OP_TEXT);
+    std::free(text);
+  }
 }
 
 static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
@@ -561,15 +651,23 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
         printf("[DEBUG] Stopping existing NBD listener before starting new one...\n");
         stop_nbd_listener();
       }
+
+      // Open (and lock) the drive now, so a drive in use is refused here
+      // and stays ours from now until the session ends.
+      close_session_drive();
+      if (!open_session_drive()) {
+        send_serve_error(c, "Cannot open the drive: it is in use on this PC, missing, or not permitted");
+        return;
+      }
       
-      // Listen on 0.0.0.0 so WSL can connect
-      g_nbd_listener = mg_listen(c->mgr, "tcp://0.0.0.0:10809", nbd_handler, NULL);
+      g_nbd_listener = mg_listen(c->mgr, g_nbd_listen_url, nbd_handler, NULL);
 
       if (g_nbd_listener) {
         printf("[DEBUG] NBD Server listening on port 10809. Sending ready signal.\n");
         mg_ws_send(c, "{\"type\":\"ready\"}", 16, WEBSOCKET_OP_TEXT);
       } else {
         printf("[ERROR] Failed to listen on port 10809 (Is it already in use?)\n");
+        close_session_drive();
       }
 
     } else if (mg_strcmp(cmd, mg_str("stop")) == 0) {

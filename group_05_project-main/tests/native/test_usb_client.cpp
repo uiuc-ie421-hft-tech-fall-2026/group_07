@@ -11,6 +11,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -172,6 +174,7 @@ void test_mock_drive_has_backing_storage() {
   g_mock_drives = true;
   g_active_drive = "MOCK:\\\\USB0";
   g_mock_data.clear();
+  CHECK(open_session_drive());
 
   FakeConnection fake;
   nbd_handler(&fake.connection, MG_EV_ACCEPT, nullptr);
@@ -206,6 +209,7 @@ void test_nbd_handshake_and_framed_io() {
   TemporaryImage image;
   reset_nbd_state();
   g_active_drive = image.path();
+  CHECK(open_session_drive());
 
   FakeConnection first;
   nbd_handler(&first.connection, MG_EV_ACCEPT, nullptr);
@@ -327,7 +331,7 @@ void test_invalid_and_unopenable_requests_close() {
   nbd_handler(&unknown_type.connection, MG_EV_READ, nullptr);
   CHECK(unknown_type.connection.is_closing);
 
-  g_active_drive = image.path() + ".missing";
+  // A connection while no drive is being served gets nothing.
   FakeConnection no_drive;
   nbd_handler(&no_drive.connection, MG_EV_ACCEPT, nullptr);
   CHECK(no_drive.connection.is_closing);
@@ -353,6 +357,7 @@ void test_drive_errors_reach_the_hub() {
   TemporaryImage image;
   reset_nbd_state();
   g_active_drive = image.path();
+  CHECK(open_session_drive());
   FakeConnection hub;
   nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
   CHECK(g_drive_is_open);
@@ -393,6 +398,7 @@ void test_mock_drive_write_past_the_end_fails() {
   g_mock_drives = true;
   g_active_drive = "MOCK:\\\\USB0";
   g_mock_data.clear();
+  CHECK(open_session_drive());
   FakeConnection hub;
   nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
   hub.clear_sent();
@@ -404,6 +410,96 @@ void test_mock_drive_write_past_the_end_fails() {
   g_mock_drives = false;
   g_mock_data.clear();
   reset_nbd_state();
+}
+
+// A port nothing listens on, for the client's NBD listener under test.
+std::string free_listen_url() {
+  const int probe = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t length = sizeof(address);
+  if (probe < 0 || bind(probe, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 ||
+      getsockname(probe, reinterpret_cast<sockaddr *>(&address), &length) != 0) {
+    throw std::runtime_error("no free port");
+  }
+  close(probe);
+  return "tcp://127.0.0.1:" + std::to_string(ntohs(address.sin_port));
+}
+
+// The client's hub WebSocket, with a real event manager behind it.
+struct HubSession {
+  mg_mgr manager{};
+  FakeConnection hub;
+  std::string listen_url = free_listen_url();
+
+  HubSession() {
+    reset_nbd_state();
+    mg_mgr_init(&manager);
+    hub.connection.mgr = &manager;
+    g_nbd_listen_url = listen_url.c_str();
+  }
+
+  ~HubSession() {
+    mg_mgr_free(&manager);
+    reset_nbd_state();
+    g_nbd_listen_url = "tcp://0.0.0.0:10809";
+  }
+
+  void command(const std::string &json) {
+    mg_ws_message message{};
+    message.data = mg_str_n(json.data(), json.size());
+    ws_handler(&hub.connection, MG_EV_WS_MSG, &message);
+  }
+
+  std::string sent() const {
+    return std::string(reinterpret_cast<const char *>(hub.connection.send.buf), hub.connection.send.len);
+  }
+};
+
+void test_serve_holds_the_drive_for_the_session() {
+  TemporaryImage image;
+  HubSession session;
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  // The drive is opened when the hub asks for it, before any NBD connection.
+  CHECK(session.sent().find("\"type\":\"ready\"") != std::string::npos);
+  CHECK(g_drive_is_open);
+  CHECK(g_fd >= 0);
+  CHECK(g_drive_size == image.contents().size());
+
+  FakeConnection nbd;
+  nbd_handler(&nbd.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(nbd.connection.send.len == 152);
+  CHECK(!nbd.connection.is_closing);
+  nbd_handler(&nbd.connection, MG_EV_CLOSE, nullptr);
+  CHECK(!g_drive_is_open);
+  CHECK(g_fd == -1);
+}
+
+void test_serve_of_an_unopenable_drive_is_refused() {
+  TemporaryImage image;
+  HubSession session;
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + ".missing\"}");
+  const std::string sent = session.sent();
+  CHECK(sent.find("\"type\":\"ready\"") == std::string::npos);
+  CHECK(sent.find("\"type\":\"error\"") != std::string::npos);
+  CHECK(!g_drive_is_open);
+  CHECK(g_nbd_listener == nullptr);
+}
+
+void test_disks_in_use_are_recognised() {
+  const std::string mounts =
+      "/dev/sda2 / ext4 rw 0 0\n"
+      "tmpfs /run tmpfs rw 0 0\n"
+      "/dev/nvme0n1p1 /boot/efi vfat rw 0 0\n";
+  CHECK(mount_table_uses_disk(mounts, "sda"));
+  CHECK(mount_table_uses_disk(mounts, "nvme0n1"));
+  CHECK(!mount_table_uses_disk(mounts, "sdb"));
+  CHECK(!mount_table_uses_disk("/dev/sdab1 /data ext4 rw 0 0\n", "sda"));
+  CHECK(mount_table_uses_disk("/dev/sdc /mnt ext4 rw 0 0", "sdc"));
+  const std::string swaps =
+      "Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n/dev/sdd3\t\t\t\tpartition\t1\t0\t-2\n";
+  CHECK(mount_table_uses_disk(swaps, "sdd"));
 }
 
 void run_test(const char *name, void (*test)()) {
@@ -427,6 +523,9 @@ int main() {
   run_test("invalid NBD requests and drive-open failure", test_invalid_and_unopenable_requests_close);
   run_test("drive read and write errors are reported as EIO", test_drive_errors_reach_the_hub);
   run_test("mock drive write past the end is reported as EIO", test_mock_drive_write_past_the_end_fails);
+  run_test("serve opens the drive and holds it for the session", test_serve_holds_the_drive_for_the_session);
+  run_test("serve of a drive that cannot be opened reports an error", test_serve_of_an_unopenable_drive_is_refused);
+  run_test("disks with mounted or swap partitions are in use", test_disks_in_use_are_recognised);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;
