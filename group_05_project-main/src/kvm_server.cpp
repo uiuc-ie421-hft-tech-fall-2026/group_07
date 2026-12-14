@@ -49,7 +49,8 @@ static bool nbd_device_available() {
   return stat(NBD_DEV, &st) == 0 && S_ISBLK(st.st_mode);
 }
 
-// Add flag to coordinate cleanup
+// Whether the gadget's media is this server's NBD device. The image switch
+// keeps it current (kvm_usb_media_changed), so mounting another image clears it.
 static volatile bool g_nbd_is_mounted = false;
 static pthread_mutex_t g_nbd_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -138,14 +139,11 @@ static void* delayed_mount_func(void* arg) {
 
     MG_INFO(("Delayed Mount: /dev/nbd0 ready, attaching to USB gadget..."));
 
-    if (set_usb_image("/dev/nbd0")) {
+    if (set_usb_image(NBD_DEV)) {
         MG_INFO(("Delayed Mount: set_usb_image Success!"));
-        pthread_mutex_lock(&g_nbd_mutex);
-        g_nbd_is_mounted = true;
-        pthread_mutex_unlock(&g_nbd_mutex);
     } else {
         MG_ERROR(("Delayed Mount: Failed to set USB image. Attempting recovery eject..."));
-        set_usb_image("");
+        eject_usb_image_if_current(NBD_DEV);
     }
     return nullptr;
 }
@@ -264,10 +262,11 @@ static void *nbd_thread_func(void *arg) {
   // 4. Give NBD time to fully release
   usleep(500000); // 500ms
   
-  // 5. NOW eject from USB gadget (if it was mounted)
+  // 5. NOW eject from USB gadget, if the drive is still the attached media:
+  // an image mounted since then stays.
   if (was_mounted) {
       MG_INFO(("NBD Thread: Ejecting from USB gadget..."));
-      if (!set_usb_image("")) {
+      if (!eject_usb_image_if_current(NBD_DEV)) {
           MG_ERROR(("NBD Thread: Failed to eject USB image"));
       }
   } else {
@@ -280,6 +279,12 @@ static void *nbd_thread_func(void *arg) {
   
   MG_INFO(("NBD Thread: Cleanup complete."));
   return nullptr;
+}
+
+void kvm_usb_media_changed(const std::string &media) {
+  pthread_mutex_lock(&g_nbd_mutex);
+  g_nbd_is_mounted = media == NBD_DEV;
+  pthread_mutex_unlock(&g_nbd_mutex);
 }
 
 static struct mg_str unquote(struct mg_str s) {

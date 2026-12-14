@@ -663,6 +663,23 @@ class NetworkDriveSessionTest(unittest.TestCase):
         self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
 
+    def test_drive_ending_after_another_image_was_mounted_leaves_that_image(self):
+        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        # An uploaded image replaces the network drive as the gadget's media.
+        self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
+                         (200, {"status": "ok", "mounted": "disk.img"}))
+        self.assertFalse(self.mounted())
+        # The disk client stops serving; the drive's cleanup must not eject the image.
+        self.nbd.close_connections()
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0] == 200)
+        self.assertEqual(self.lun_writes()[-1], "echo 'uploads/disk.img' > /sys/kernel/config/usb_gadget/"
+                                                "pikvm/functions/mass_storage.usb0/lun.0/file")
+        self.assertFalse(self.mounted())
+
     def test_unmount_before_the_client_answers_frees_the_device(self):
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})

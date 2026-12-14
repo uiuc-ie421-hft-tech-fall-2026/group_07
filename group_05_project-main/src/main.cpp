@@ -71,6 +71,8 @@ static bool s_hid_seen_keyboard = false;
 static bool s_hid_seen_mouse = false;
 // One gadget rebind at a time: mounts from the API worker and the NBD threads.
 static std::mutex s_usb_mutex;
+// The media this server last wrote to the LUN ("" for none), under s_usb_mutex.
+static std::string s_usb_media;
 
 // Global GPIO Config
 GpioConfig g_gpio;
@@ -272,6 +274,7 @@ enum class UsbSwitch {
     MediaUnchanged,     // the LUN write failed; the gadget is back with its old media
     UsbOffline,         // the gadget could not be rebound
     InputOffline,       // the media changed, but a keyboard or mouse endpoint did not come back
+    NotCurrent,         // only_if_current named media that is no longer attached; nothing was touched
 };
 
 // The endpoints are non-blocking, like the UART link: a target that stops
@@ -344,7 +347,10 @@ static bool usb_rebind() {
     return false;
 }
 
-static UsbSwitch usb_switch_image(const std::string& filename) {
+// only_if_current makes the switch conditional on that media still being
+// attached, checked under the USB mutex so no other switch can come between.
+static UsbSwitch usb_switch_image(const std::string& filename,
+                                  const std::string *only_if_current = nullptr) {
     std::string full_path = "";
     
     if (!filename.empty()) {
@@ -370,6 +376,7 @@ static UsbSwitch usb_switch_image(const std::string& filename) {
     }
 
     std::lock_guard<std::mutex> usb_lock(s_usb_mutex);
+    if (only_if_current && s_usb_media != *only_if_current) return UsbSwitch::NotCurrent;
     std::cout << "Initiating USB Cycle..." << std::endl;
 
     // 1. Close FDs only once
@@ -394,6 +401,10 @@ static UsbSwitch usb_switch_image(const std::string& filename) {
     
     const bool media_changed = system(cmd.c_str()) == 0;
     if (!media_changed) std::cerr << "Error: Failed to update LUN file; restoring the gadget.\n";
+    if (media_changed) {
+        s_usb_media = full_path;
+        kvm_usb_media_changed(full_path);
+    }
 
     // 4. Rebind UDC whatever step 3 did: the unbind also took the keyboard and mouse away.
     const bool bound = usb_rebind();
@@ -436,6 +447,14 @@ static UsbSwitch usb_switch_image(const std::string& filename) {
 bool set_usb_image(const std::string& filename) {
     const UsbSwitch result = usb_switch_image(filename);
     return result == UsbSwitch::Ok || result == UsbSwitch::InputOffline;
+}
+
+// Eject only while the given media is still the one attached: a network
+// drive's cleanup must not eject an image mounted after it. True when that
+// media is no longer attached.
+bool eject_usb_image_if_current(const std::string& media) {
+    const UsbSwitch result = usb_switch_image("", &media);
+    return result == UsbSwitch::Ok || result == UsbSwitch::InputOffline || result == UsbSwitch::NotCurrent;
 }
 
 // --- Helper: List files ---
