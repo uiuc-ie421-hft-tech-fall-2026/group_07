@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import stat
 import sys
 import tempfile
@@ -570,6 +571,19 @@ class McpHttpTest(GatewayCase):
 class HubApiTest(GatewayCase):
     ADMIN = {"Cookie": "session=admin"}
     OPERATOR = {"Cookie": "session=op"}
+
+    def test_a_console_outage_is_503_not_a_sign_out(self):
+        # A 401 sends the Hub page to sign in, which finds the session fine and sends it
+        # back: kvm-web restarting must not look like that, nor be remembered.
+        working = self.service.auth_url
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.service.auth_url = f"http://127.0.0.1:{probe.getsockname()[1]}"
+        status, reply = self.json_request("GET", "/hub/api/servers", headers=self.ADMIN)
+        self.assertEqual(status, 503, reply)
+        self.service.auth_url = working
+        self.assertEqual(self.json_request("GET", "/hub/api/servers", headers=self.ADMIN)[0], 200)
+        self.assertEqual(self.json_request("GET", "/hub/api/servers", headers={"Cookie": "session=gone"})[0], 401)
 
     def test_console_page_shares_frames_for_screenshots(self):
         frames = self.temp / "frames"
