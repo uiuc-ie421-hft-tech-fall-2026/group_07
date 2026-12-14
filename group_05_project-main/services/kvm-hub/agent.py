@@ -732,6 +732,20 @@ class Conversation:
         return conversation
 
 
+def watch_status(text, errors):
+    """alert, error, ok or unclear for a health check's final reply. Only a first line of OK (alone or
+    followed by punctuation or a space, e.g. "OK - all healthy") is ok; "Okay..." is not, and a run that
+    hit an error is never ok."""
+    first = text.strip().splitlines()[0].strip().strip("*_#` ") if text.strip() else ""
+    if re.match(r"ALERT\b", first, re.IGNORECASE):
+        return "alert"
+    if errors:
+        return "error"
+    if re.fullmatch(r"OK(?:[^\w].*)?", first):
+        return "ok"
+    return "unclear"
+
+
 def summarize(structured, limit=300):
     text = json.dumps(structured, default=str)
     return text if len(text) <= limit else text[:limit] + "…"
@@ -1033,7 +1047,8 @@ class AgentHost:
                 if reply.text:
                     conversation.event("assistant", text=reply.text)
                     conversation.log.append(f"Agent: {reply.text}")
-                    conversation.result_text = reply.text
+                    if reply.stop == "refusal" or not reply.calls:
+                        conversation.result_text = reply.text  # the final reply, not a preamble to tool calls
                     self._save_conversations()
                 if reply.stop == "refusal" or not reply.calls:
                     return
@@ -1240,8 +1255,7 @@ class AgentHost:
     def _record_watch(self, conversation):
         text = conversation.result_text.strip()
         errors = [e["text"] for e in conversation.events if e["type"] == "error"]
-        status = "alert" if text.upper().startswith("ALERT") else "ok" if text.upper().startswith("OK") else \
-            "error" if errors else "unclear"
+        status = watch_status(text, errors)
         record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "status": status,
                   "text": text or (errors[-1] if errors else ""), "conversation": conversation.id}
         self.watch_state.update(last_run=record["time"], last_result=record)

@@ -821,6 +821,20 @@ class HostedAgentTest(GatewayCase):
         alerts = self.service.agents.alerts()
         self.assertEqual([a["status"] for a in alerts], ["alert"])
 
+    def test_a_failed_health_check_is_never_ok(self):
+        self.configure()
+        # "OK" said before a tool call is not the answer, and the run then fails.
+        self.anthropic.replies = [
+            message(block("text", text="OK, checking the servers."),
+                    block("tool_use", id="w1", name="list_servers", input={}), stop="tool_use"),
+        ]
+        record = self.service.agents.watch_once()
+        self.assertEqual(record["status"], "error")
+        self.anthropic.replies = [message(block("text", text="Okay, I could not read the sensors."))]
+        self.assertEqual(self.service.agents.watch_once()["status"], "unclear")
+        self.assertEqual(hosted.watch_status("**OK**\nall healthy", []), "ok")
+        self.assertEqual(hosted.watch_status("OK - all healthy", ["stopped after 16 model turns"]), "error")
+
     def restarted(self):
         """A new AgentHost on the same state dir, as after a kvm-hub restart."""
         old = self.service.agents
@@ -1226,6 +1240,18 @@ class FleetTest(GatewayCase):
         summary = self.fleet.status()["summary"]
         self.assertEqual(summary["status"], "ok")
         self.assertTrue(summary["headline"].startswith("1 of 2"))
+        self.assertTrue(summary["error"])
+
+    def test_a_summary_run_that_fails_after_a_preamble_is_not_ok(self):
+        self.configure()
+        self.check_all()
+        self.anthropic.replies = [
+            message(block("text", text="HEADLINE: Looking."),
+                    block("tool_use", id="s1", name="list_servers", input={}), stop="tool_use"),
+        ]
+        self.fleet.start_summary("bob", wait=True)
+        summary = self.fleet.status()["summary"]
+        self.assertEqual(summary["status"], "error")
         self.assertTrue(summary["error"])
 
     def test_summary_parsing_tolerates_markdown_and_prose(self):

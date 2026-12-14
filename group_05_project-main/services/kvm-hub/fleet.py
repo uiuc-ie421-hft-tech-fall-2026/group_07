@@ -282,7 +282,7 @@ class Fleet:
                 errors = [event["text"] for event in conversation.events if event["type"] == "error"]
                 record.update(conversation=conversation.id, model=conversation.model,
                               provider=conversation.provider_name, text=text)
-                if text:
+                if text and not errors:
                     record.update(status="ok", **parse_summary(text, [s["name"] for s in servers]))
                 else:
                     failure = errors[-1] if errors else "the agent wrote nothing"
