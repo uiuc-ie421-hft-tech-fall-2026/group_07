@@ -14,6 +14,7 @@
 #include <arpa/inet.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include <atomic>
 #include <cerrno>
 
 #include <cstdio>
@@ -51,6 +52,29 @@ static bool nbd_device_available() {
 // Add flag to coordinate cleanup
 static volatile bool g_nbd_is_mounted = false;
 static pthread_mutex_t g_nbd_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+// One network drive at a time: there is one /dev/nbd0. A second NBD thread on
+// it would be torn down by the first one's cleanup, along with its drive.
+// Idle -> Requested (/api/mount asked the client to serve) -> Serving (the
+// client said "ready"; an NBD thread runs) -> Idle (that thread has cleaned up).
+enum NbdSession : int { kNbdIdle, kNbdRequested, kNbdServing };
+static std::atomic<int> g_nbd_session{kNbdIdle};
+
+// A mount the client was asked for but has not started is dropped, so a
+// client that goes away or never answers does not block the next mount.
+static void nbd_forget_request() {
+  int requested = kNbdRequested;
+  g_nbd_session.compare_exchange_strong(requested, kNbdIdle);
+}
+
+static std::string json_quote(const std::string &value) {
+  cJSON *item = cJSON_CreateString(value.c_str());
+  char *printed = item ? cJSON_PrintUnformatted(item) : nullptr;
+  std::string result = printed ? printed : "\"\"";
+  if (printed) cJSON_free(printed);
+  cJSON_Delete(item);
+  return result;
+}
 
 static uint64_t mg_ntohll(uint64_t n) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -128,6 +152,10 @@ static void* delayed_mount_func(void* arg) {
 
 // NBD thread
 static void *nbd_thread_func(void *arg) {
+  // However it ends, the session is over once this thread is.
+  struct SessionEnd {
+    ~SessionEnd() { g_nbd_session = kNbdIdle; }
+  } session_end;
   char *ip = static_cast<char *>(arg);
   int sock = -1, nbd = -1;
 
@@ -202,11 +230,8 @@ static void *nbd_thread_func(void *arg) {
 
   MG_INFO(("NBD Thread: Spawning delayed mount thread..."));
   pthread_t m_tid;
-  if (pthread_create(&m_tid, nullptr, delayed_mount_func, nullptr) != 0) {
-      MG_ERROR(("NBD Thread: Failed to create mount thread: %s", strerror(errno)));
-  } else {
-      pthread_detach(m_tid);
-  }
+  const bool mount_started = pthread_create(&m_tid, nullptr, delayed_mount_func, nullptr) == 0;
+  if (!mount_started) MG_ERROR(("NBD Thread: Failed to create mount thread: %s", strerror(errno)));
 
   MG_INFO(("NBD Thread: Entering NBD_DO_IT (Blocking Kernel Loop)..."));
 
@@ -214,6 +239,9 @@ static void *nbd_thread_func(void *arg) {
   int err = ioctl(nbd, NBD_DO_IT);
   
   MG_INFO(("NBD Thread: Exited NBD_DO_IT. Return code: %d, Error: %s", err, strerror(errno)));
+  // Let the mount attempt finish (it gives up within seconds once the device
+  // is gone), so the cleanup below knows whether this drive was attached.
+  if (mount_started) pthread_join(m_tid, nullptr);
 
   // --- PROPER CLEANUP SEQUENCE ---
   MG_INFO(("NBD Thread: Starting cleanup sequence..."));
@@ -308,6 +336,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     }
     g_client_ws = c;
     ++g_client_number;
+    nbd_forget_request();  // the client that was asked to serve has been replaced
     // A replacing client starts with no inventory: the previous client's
     // disks are not this client's. It answers the list request below.
     g_drive_cache.clear();
@@ -333,6 +362,15 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
+    char *requested_path = mg_json_get_str(hm->body, "$.path");
+    const std::string target = requested_path ? requested_path : "";
+    if (requested_path) mg_free(requested_path);
+    if (target.empty()) {
+      audit_log(auser, "mount", "", "nbd", "invalid");
+      mg_http_reply(c, 400, "Content-Type: application/json\r\n",
+                    "{\"error\": \"path must be a non-empty string\"}");
+      return true;
+    }
     // The page names the client whose list it picked the path from. Another
     // PC can have the same path for a different disk, so a path picked from
     // an earlier client's list is refused rather than sent to this client.
@@ -357,21 +395,26 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       mg_http_reply(c, 503, "", "{\"error\": \"No Client Connected\"}");
       return true;
     }
-    struct mg_str path = mg_json_get_tok(hm->body, "$.path");
-    MG_INFO(("API Mount: Requesting mount for path: %.*s", (int)path.len, path.buf));
-    
-    char msg[512];
-    mg_snprintf(msg, sizeof(msg), "{\"cmd\": \"serve\", \"path\": %.*s}", (int)path.len, path.buf);
-    mg_ws_send(g_client_ws, msg, strlen(msg), WEBSOCKET_OP_TEXT);
-    std::string target(path.buf, path.len);
-    // Strip surrounding quotes from JSON token if present
-    if (target.size() >= 2 && target.front() == '"') target = target.substr(1, target.size() - 2);
+    int idle = kNbdIdle;
+    if (!g_nbd_session.compare_exchange_strong(idle, kNbdRequested)) {
+      audit_log(auser, "mount", target, "nbd", "busy");
+      mg_http_reply(c, 409, "Content-Type: application/json\r\n",
+                    "{\"error\": \"busy\", \"message\": \"A network drive is already mounted or "
+                    "being mounted; unmount it first\"}");
+      return true;
+    }
+    MG_INFO(("API Mount: Requesting mount for path: %s", target.c_str()));
+    const std::string msg = "{\"cmd\": \"serve\", \"path\": " + json_quote(target) + "}";
+    mg_ws_send(g_client_ws, msg.data(), msg.size(), WEBSOCKET_OP_TEXT);
     audit_log(auser, "mount", target, "nbd", "ok");
     mg_http_reply(c, 200, "", "{\"status\": \"init\"}");
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/unmount"), nullptr)) {
     MG_INFO(("API Unmount received"));
+    // A mount the client has not started yet ends here; a running one ends
+    // when its NBD thread has cleaned up.
+    nbd_forget_request();
     
     // Step 1: Tell client to stop serving (close NBD server)
     if (g_client_ws) {
@@ -411,10 +454,18 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
     } else if (mg_strcmp(type, mg_str("ready")) == 0) {
       std::string target = g_client_ip;
       MG_INFO(("WS: Client ready signal from IP: %s", target.c_str()));
-      
+      // Only one NBD thread may own /dev/nbd0: a repeated "ready" is ignored.
+      int state = g_nbd_session.load();
+      if (state == kNbdServing || !g_nbd_session.compare_exchange_strong(state, kNbdServing)) {
+          MG_ERROR(("WS: Ignoring ready signal; a network drive is already being served"));
+          return true;
+      }
       pthread_t tid;
-      if (pthread_create(&tid, nullptr, nbd_thread_func, strdup(target.c_str())) != 0) {
+      char *ip = strdup(target.c_str());
+      if (pthread_create(&tid, nullptr, nbd_thread_func, ip) != 0) {
           MG_ERROR(("WS: Failed to spawn NBD thread: %s", strerror(errno)));
+          free(ip);
+          g_nbd_session = kNbdIdle;
       } else {
           pthread_detach(tid);
       }
@@ -427,6 +478,7 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
 void kvm_on_close(struct mg_connection *c) {
   if (c == g_client_ws) {
       MG_INFO(("WS: Client disconnected"));
+      nbd_forget_request();
       g_drive_cache.clear();
       g_client_ip.clear();
       g_client_ws = nullptr;

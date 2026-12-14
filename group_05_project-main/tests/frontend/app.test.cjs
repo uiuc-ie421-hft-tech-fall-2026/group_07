@@ -886,6 +886,26 @@ test("network drive mount names the client it listed and re-lists once another c
   assert.equal(h.byId("mount-drive").disabled, true);
 });
 
+test("network drive mount says so when another drive is already mounted", async () => {
+  const h = createHarness((url) => {
+    if (url === "/api/drives") return response({ available: true, connected: true, mounted: true, pending: false,
+      client: 1, drives: [{ path: "/dev/sdb", label: "Backup disk" }, { path: "/dev/sdc", label: "Stick" }] });
+    if (url === "/api/mount") return response({ error: "busy",
+      message: "A network drive is already mounted or being mounted; unmount it first" },
+      { ok: false, status: 409 });
+    return undefined;
+  });
+  await h.settle();
+  const before = h.byId("drive-status").textContent;
+  h.byId("drive-select").value = "/dev/sdc";
+  await h.byId("mount-drive").fire("click");
+  await h.settle();
+  assert.deepEqual(h.alerts, ["A network drive is already mounted or being mounted; unmount it first"]);
+  // The drive list is still this client's, so it is not thrown away.
+  assert.equal(requestCalls(h, "/api/drives").length, 1);
+  assert.equal(h.byId("drive-status").textContent, before);
+});
+
 test("network drive mount is unavailable without the NBD device", async () => {
   const h = createHarness((url) => url === "/api/drives" ?
     response({ available: false, connected: true, mounted: false,

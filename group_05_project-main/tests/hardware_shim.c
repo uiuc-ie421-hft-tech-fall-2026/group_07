@@ -4,13 +4,24 @@
 #define _LARGEFILE64_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/fs.h>
+#include <linux/nbd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+/* KVM_TEST_NBD_DEVICE names a 512-byte file that stands in for /dev/nbd0: it
+ * opens and stats as a block device, and the NBD ioctls below act on the socket
+ * the server hands over. Unset, /dev/nbd0 is missing as before. */
+static const char *nbd_stand_in(const char *path) {
+    const char *device = getenv("KVM_TEST_NBD_DEVICE");
+    return device && *device && !strcmp(path, "/dev/nbd0") ? device : NULL;
+}
 
 int __real_open(const char *path, int flags, ...);
 int __real_open64(const char *path, int flags, ...);
@@ -21,6 +32,8 @@ int __real_open64(const char *path, int flags, ...);
 static int shim_open(int (*real)(const char *, int, ...), const char *path, int flags, mode_t mode) {
     /* KVM_TEST_HID_DIR stands in for the gadget's keyboard and mouse: hidg0 and
      * hidg1 in that directory. A missing file acts like a missing device node. */
+    const char *nbd = nbd_stand_in(path);
+    if (nbd) return real(nbd, flags & ~O_CREAT, 0);
     const char *hid_dir = getenv("KVM_TEST_HID_DIR");
     if (hid_dir && (!strcmp(path, "/dev/hidg0") || !strcmp(path, "/dev/hidg1"))) {
         char mapped[4096];
@@ -65,6 +78,12 @@ int __real_access(const char *path, int mode);
  * real Pi with /dev/nbd0. The production binary never links this shim. */
 int __real_stat64(const char *path, struct stat64 *buf);
 int __wrap_stat64(const char *path, struct stat64 *buf) {
+    const char *nbd = nbd_stand_in(path);
+    if (nbd) {
+        int result = __real_stat64(nbd, buf);
+        if (result == 0) buf->st_mode = S_IFBLK | 0660;
+        return result;
+    }
     if (!strcmp(path, "/dev/nbd0")) { errno = ENOENT; return -1; }
     return __real_stat64(path, buf);
 }
@@ -95,9 +114,31 @@ int __wrap_system(const char *command) {
     return fail && strstr(command, fail) ? 256 : 0;
 }
 
+/* With a stand-in NBD device, NBD_DO_IT serves until the NBD server closes the
+ * socket or NBD_DISCONNECT shuts it, as the kernel does. */
+static int nbd_socket = -1;
+
 int __wrap_ioctl(int fd, unsigned long request, ...) {
     (void) fd;
-    (void) request;
+    va_list args;
+    va_start(args, request);
+    unsigned long arg = va_arg(args, unsigned long);
+    va_end(args);
+    const char *nbd = getenv("KVM_TEST_NBD_DEVICE");
+    if (nbd && *nbd) {
+        int sock = __atomic_load_n(&nbd_socket, __ATOMIC_SEQ_CST);
+        char byte;
+        switch (request) {
+        case BLKGETSIZE64: *(unsigned long long *) arg = 512; return 0;
+        case NBD_SET_SOCK: __atomic_store_n(&nbd_socket, (int) arg, __ATOMIC_SEQ_CST); return 0;
+        case NBD_CLEAR_SOCK: __atomic_store_n(&nbd_socket, -1, __ATOMIC_SEQ_CST); return 0;
+        case NBD_DISCONNECT: if (sock >= 0) shutdown(sock, SHUT_RDWR); return 0;
+        case NBD_DO_IT:
+            while (sock >= 0 && recv(sock, &byte, 1, 0) > 0) {}
+            return 0;
+        default: break;
+        }
+    }
     errno = ENOTTY;
     return -1;
 }
