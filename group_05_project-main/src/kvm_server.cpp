@@ -68,6 +68,18 @@ static void nbd_forget_request() {
   g_nbd_session.compare_exchange_strong(requested, kNbdIdle);
 }
 
+// When the current request was sent (event-loop thread only). A client that
+// neither says "ready" nor reports an error within this time is not coming.
+static uint64_t g_nbd_requested_at = 0;
+static uint64_t nbd_request_timeout_ms() {
+  static const uint64_t timeout = [] {
+    const char *configured = std::getenv("KVM_NBD_REQUEST_TIMEOUT_MS");
+    const long long value = configured ? std::atoll(configured) : 0;
+    return value > 0 ? static_cast<uint64_t>(value) : 30000ULL;
+  }();
+  return timeout;
+}
+
 static std::string json_quote(const std::string &value) {
   cJSON *item = cJSON_CreateString(value.c_str());
   char *printed = item ? cJSON_PrintUnformatted(item) : nullptr;
@@ -410,6 +422,11 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       mg_http_reply(c, 503, "", "{\"error\": \"No Client Connected\"}");
       return true;
     }
+    if (g_nbd_session.load() == kNbdRequested &&
+        mg_millis() - g_nbd_requested_at > nbd_request_timeout_ms()) {
+      MG_ERROR(("API Mount: The client never answered the last mount request; dropping it"));
+      nbd_forget_request();
+    }
     int idle = kNbdIdle;
     if (!g_nbd_session.compare_exchange_strong(idle, kNbdRequested)) {
       audit_log(auser, "mount", target, "nbd", "busy");
@@ -418,6 +435,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                     "being mounted; unmount it first\"}");
       return true;
     }
+    g_nbd_requested_at = mg_millis();
     MG_INFO(("API Mount: Requesting mount for path: %s", target.c_str()));
     const std::string msg = "{\"cmd\": \"serve\", \"path\": " + json_quote(target) + "}";
     mg_ws_send(g_client_ws, msg.data(), msg.size(), WEBSOCKET_OP_TEXT);
@@ -466,6 +484,13 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
       struct mg_str data = mg_json_get_tok(wm->data, "$.data");
       g_drive_cache.assign(data.buf, data.len);
       MG_INFO(("WS: Drive cache updated. Len: %lu", g_drive_cache.length()));
+      return true;
+    } else if (mg_strcmp(type, mg_str("error")) == 0) {
+      // The client could not serve the drive it was asked for (in use, or
+      // its NBD port taken): the request is over and the next mount may go.
+      struct mg_str message = unquote(mg_json_get_tok(wm->data, "$.message"));
+      MG_ERROR(("WS: Disk client cannot serve the drive: %.*s", (int) message.len, message.buf));
+      nbd_forget_request();
       return true;
     } else if (mg_strcmp(type, mg_str("ready")) == 0) {
       std::string target = g_client_ip;

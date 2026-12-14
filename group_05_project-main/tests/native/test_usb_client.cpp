@@ -455,6 +455,38 @@ struct HubSession {
   std::string sent() const {
     return std::string(reinterpret_cast<const char *>(hub.connection.send.buf), hub.connection.send.len);
   }
+
+  size_t count_sent(const std::string &text) const {
+    const std::string all = sent();
+    size_t count = 0;
+    for (size_t at = all.find(text); at != std::string::npos; at = all.find(text, at + 1)) ++count;
+    return count;
+  }
+
+  // Connect to the client's NBD port as the hub does; the bytes of the
+  // handshake that arrive (152 when served), or 0 when refused.
+  size_t nbd_handshake_bytes() {
+    const int port = std::stoi(listen_url.substr(listen_url.rfind(':') + 1));
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<uint16_t>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    size_t received = 0;
+    if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0) {
+      fcntl(fd, F_SETFL, O_NONBLOCK);
+      char buffer[256];
+      for (int i = 0; i < 400 && received < 152; ++i) {
+        mg_mgr_poll(&manager, 5);
+        const ssize_t count = recv(fd, buffer, sizeof(buffer), 0);
+        if (count == 0) break;
+        if (count > 0) received += static_cast<size_t>(count);
+      }
+    }
+    if (fd >= 0) close(fd);
+    for (int i = 0; i < 5; ++i) mg_mgr_poll(&manager, 5);
+    return received;
+  }
 };
 
 void test_serve_holds_the_drive_for_the_session() {
@@ -485,6 +517,29 @@ void test_serve_of_an_unopenable_drive_is_refused() {
   CHECK(sent.find("\"type\":\"error\"") != std::string::npos);
   CHECK(!g_drive_is_open);
   CHECK(g_nbd_listener == nullptr);
+}
+
+void test_every_serve_request_is_served() {
+  TemporaryImage image;
+  HubSession session;
+  const std::string serve = "{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}";
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 1);
+  CHECK(session.nbd_handshake_bytes() == 152);
+
+  // Unmount, then mount again: the NBD port must be listening again at once.
+  session.command("{\"cmd\":\"stop\"}");
+  CHECK(!g_drive_is_open);
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 2);
+  CHECK(session.nbd_handshake_bytes() == 152);
+
+  // So must a request that replaces a session the hub never stopped.
+  session.command(serve);
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 4);
+  CHECK(session.count_sent("\"type\":\"error\"") == 0);
+  CHECK(session.nbd_handshake_bytes() == 152);
 }
 
 void test_disks_in_use_are_recognised() {
@@ -526,6 +581,7 @@ int main() {
   run_test("serve opens the drive and holds it for the session", test_serve_holds_the_drive_for_the_session);
   run_test("serve of a drive that cannot be opened reports an error", test_serve_of_an_unopenable_drive_is_refused);
   run_test("disks with mounted or swap partitions are in use", test_disks_in_use_are_recognised);
+  run_test("every serve request is answered and served", test_every_serve_request_is_served);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;

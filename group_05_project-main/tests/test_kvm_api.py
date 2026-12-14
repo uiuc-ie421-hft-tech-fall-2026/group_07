@@ -631,8 +631,10 @@ class FakeNbdServer:
         self.listener.close()
 
 
-class NetworkDriveSessionTest(unittest.TestCase):
-    """One network drive at a time on /dev/nbd0, with a stand-in device and NBD server."""
+class NetworkDriveFixture(unittest.TestCase):
+    """A server with a stand-in /dev/nbd0 and NBD server, and a connected disk client."""
+
+    extra_env = {}
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-")
@@ -644,7 +646,7 @@ class NetworkDriveSessionTest(unittest.TestCase):
         except OSError as error:
             self.skipTest(f"NBD port {FakeNbdServer.PORT} is in use: {error}")
         self.addCleanup(self.nbd.close)
-        self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device)}).start()
+        self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device), **self.extra_env}).start()
         self.addCleanup(self.server.stop)
         self.client = WebSocket(self.server.port, "/ws/client")
         self.addCleanup(self.client.close)
@@ -675,6 +677,10 @@ class NetworkDriveSessionTest(unittest.TestCase):
         if not self.server.command_log.exists():
             return []
         return [line for line in self.server.command_log.read_text().splitlines() if "lun.0/file" in line]
+
+
+class NetworkDriveSessionTest(NetworkDriveFixture):
+    """One network drive at a time on /dev/nbd0, with a stand-in device and NBD server."""
 
     def test_mount_needs_a_path_string(self):
         for body in ({}, {"path": 5}, {"path": None}, {"path": ""}, {"path": ["/dev/sdb"]}):
@@ -743,6 +749,31 @@ class NetworkDriveSessionTest(unittest.TestCase):
         self.assertEqual(replacement.receive(), {"cmd": "list"})
         self.wait_for(lambda: self.json_request("/api/drives")[1]["connected"])
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+
+
+    def test_client_that_cannot_serve_frees_the_device(self):
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        # The drive is in use on the client's PC: it says so instead of "ready".
+        self.client.send({"type": "error", "message": "Cannot open the drive"})
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+
+
+class UnansweredMountTest(NetworkDriveFixture):
+    """A client that never answers a mount request does not block mounts for good."""
+
+    extra_env = {"KVM_NBD_REQUEST_TIMEOUT_MS": "800"}
+
+    def test_unanswered_request_expires(self):
+        busy = 409
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0], busy)
+        time.sleep(1)
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}),
+                         (200, {"status": "init"}))
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
 
 
 class StalledTargetTest(unittest.TestCase):

@@ -454,30 +454,14 @@ static void close_all_nbd_clients() {
   g_nbd_client_count = 0;
 }
 
-// Helper to stop the NBD listener
-static void stop_nbd_listener() {
-  printf("[DEBUG] Stopping NBD listener...\n");
-  
-  // First close all client connections
+// End the NBD session: close its connections and unlock and close the drive.
+// The listener stays up for the next session: closing it only marks it, and
+// the port is not free again until a later poll, so listening anew at once
+// would fail.
+static void end_nbd_session() {
+  printf("[DEBUG] Ending NBD session...\n");
   close_all_nbd_clients();
-  
-  // Then close the listener
-  if (g_nbd_listener) {
-    g_nbd_listener->is_closing = 1;
-    g_nbd_listener = nullptr;
-  }
-  
-  // The session is over: unlock and close the drive.
   close_session_drive();
-  
-  // Give Mongoose time to actually close the sockets
-#ifdef _WIN32
-  Sleep(100); // 100ms
-#else
-  usleep(100000); // 100ms
-#endif
-  
-  printf("[DEBUG] NBD listener stopped and port released\n");
 }
 
 static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
@@ -560,7 +544,12 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       }
     }
   } else if (ev == MG_EV_CLOSE) {
-    // Remove this client from tracking. The listener closing is not one.
+    if (c == g_nbd_listener) {
+      printf("[ERROR] NBD listener closed; the next serve request listens again\n");
+      g_nbd_listener = nullptr;
+      return;
+    }
+    // Remove this client from tracking.
     bool tracked = false;
     for (int i = 0; i < g_nbd_client_count; i++) {
       if (g_nbd_clients[i] == c) {
@@ -646,21 +635,18 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
 
       printf("[DEBUG] Serving path: [%s]\n", g_active_drive.c_str());
 
-      // Properly stop any existing NBD session
-      if (g_nbd_listener) {
-        printf("[DEBUG] Stopping existing NBD listener before starting new one...\n");
-        stop_nbd_listener();
-      }
+      // A new request replaces any session still running.
+      end_nbd_session();
 
       // Open (and lock) the drive now, so a drive in use is refused here
       // and stays ours from now until the session ends.
-      close_session_drive();
       if (!open_session_drive()) {
         send_serve_error(c, "Cannot open the drive: it is in use on this PC, missing, or not permitted");
         return;
       }
-      
-      g_nbd_listener = mg_listen(c->mgr, g_nbd_listen_url, nbd_handler, NULL);
+
+      // One listener serves every session; it is opened by the first request.
+      if (!g_nbd_listener) g_nbd_listener = mg_listen(c->mgr, g_nbd_listen_url, nbd_handler, NULL);
 
       if (g_nbd_listener) {
         printf("[DEBUG] NBD Server listening on port 10809. Sending ready signal.\n");
@@ -668,11 +654,12 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
       } else {
         printf("[ERROR] Failed to listen on port 10809 (Is it already in use?)\n");
         close_session_drive();
+        send_serve_error(c, "Cannot listen on NBD port 10809 on this PC: is another disk client running?");
       }
 
     } else if (mg_strcmp(cmd, mg_str("stop")) == 0) {
       printf("[DEBUG] Received stop command\n");
-      stop_nbd_listener();
+      end_nbd_session();
     }
   }
 }
