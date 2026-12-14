@@ -143,6 +143,29 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
         self.assertEqual(commands[-2:], [f"dnsmasq --test --conf-file={self.root}/run/dnsmasq.conf",
                                          f"dnsmasq --no-daemon --conf-file={self.root}/run/dnsmasq.conf"])
 
+    def test_reservations_become_dhcp_hosts(self):
+        result = self.run_setup(NETBOOT_RESERVATIONS="52:54:00:AB:cd:01=192.168.66.20 52:54:00:ab:cd:02=192.168.66.60")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (self.root / "run/dnsmasq.conf").read_text().splitlines()
+        self.assertEqual([line for line in lines if line.startswith("dhcp-host=")],
+                         ["dhcp-host=52:54:00:ab:cd:01,192.168.66.20", "dhcp-host=52:54:00:ab:cd:02,192.168.66.60"])
+        self.run_setup()
+        self.assertFalse(any(line.startswith("dhcp-host=")
+                             for line in (self.root / "run/dnsmasq.conf").read_text().splitlines()))
+
+    def test_invalid_reservations_are_rejected_before_network_mutation(self):
+        for value in ("52:54:00:ab:cd=192.168.66.20", "52:54:00:ab:cd:01;x=192.168.66.20",
+                      "52:54:00:ab:cd:01=192.168.67.20", "52:54:00:ab:cd:01=192.168.66.1",
+                      "52:54:00:ab:cd:01=192.168.66.255", "52:54:00:ab:cd:01",
+                      "52:54:00:ab:cd:01=192.168.66.20 52:54:00:ab:cd:01=192.168.66.21",
+                      "52:54:00:ab:cd:01=192.168.66.20 52:54:00:ab:cd:02=192.168.66.20"):
+            with self.subTest(value=value):
+                self.log.unlink(missing_ok=True)
+                result = self.run_setup(NETBOOT_RESERVATIONS=value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid NETBOOT_RESERVATIONS", result.stderr)
+                self.assertFalse(any("link set" in command or "dnsmasq" in command for command in self.commands()))
+
     def test_existing_address_is_not_added_twice(self):
         self.env["KVM_FAKE_HAS_ADDR"] = "1"
         result = self.run_setup()

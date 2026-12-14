@@ -40,12 +40,14 @@ if [[ -r "$hub_net_dir/dnsmasq.conf" ]] && grep -qxF "interface=$IFACE" "$hub_ne
     "and add the BMCs to netboot's range." >&2
   exit 1
 fi
-# Validate address relationships before changing the interface or starting DHCP.
-python3 - "${ADDR:-}" "${NETMASK:-}" "${DHCP_RANGE:-}" "${NETBOOT_HTTP_HOST:-}" <<'PY'
+# Validate address relationships before changing the interface or starting DHCP. Prints one
+# dhcp-host line per NETBOOT_RESERVATIONS entry ("mac=ip ..."), e.g. for the rescue target's NFS address.
+dhcp_hosts=$(python3 - "${ADDR:-}" "${NETMASK:-}" "${DHCP_RANGE:-}" "${NETBOOT_HTTP_HOST:-}" "${NETBOOT_RESERVATIONS:-}" <<'PY'
 import ipaddress
+import re
 import sys
 
-addr, mask, pool, http_host = sys.argv[1:]
+addr, mask, pool, http_host, reservations = sys.argv[1:]
 
 def invalid(field):
     raise SystemExit(f"Invalid {field}")
@@ -79,7 +81,22 @@ try:
         invalid("NETBOOT_HTTP_HOST")
 except (ValueError, TypeError):
     invalid("NETBOOT_HTTP_HOST")
+
+seen = set()
+for entry in reservations.split():
+    mac, _, ip = entry.partition("=")
+    mac = mac.lower()
+    try:
+        ip = ipaddress.IPv4Address(ip)
+    except ValueError:
+        invalid("NETBOOT_RESERVATIONS")
+    if (not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac) or ip not in iface.network or ip == iface.ip or
+            ip in (iface.network.network_address, iface.network.broadcast_address) or mac in seen or ip in seen):
+        invalid("NETBOOT_RESERVATIONS")
+    seen.update((mac, ip))
+    print(f"dhcp-host={mac},{ip}")
 PY
+)
 [[ "${TFTP_ROOT:-}" =~ ^/[a-zA-Z0-9_./-]+$ && "${TFTP_ROOT}" != *..* ]] || { echo "Invalid TFTP_ROOT" >&2; exit 1; }
 
 ip link set dev "$IFACE" up
@@ -120,6 +137,9 @@ dhcp-boot=tag:!ipxe,tag:!efi64,undionly.kpxe
 dhcp-boot=tag:ipxe,http://$NETBOOT_HTTP_HOST/boot/menu.ipxe
 log-dhcp
 EOF
+if [[ -n "$dhcp_hosts" ]]; then
+  printf '%s\n' "$dhcp_hosts" >> "$run_dir/dnsmasq.conf"
+fi
 
 dnsmasq --test --conf-file="$run_dir/dnsmasq.conf"
 exec dnsmasq --no-daemon --conf-file="$run_dir/dnsmasq.conf"
