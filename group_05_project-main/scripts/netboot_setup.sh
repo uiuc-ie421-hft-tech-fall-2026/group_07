@@ -30,6 +30,16 @@ if grep -q '^default' <<< "$default_routes"; then
   echo "Refusing to serve DHCP on default-route interface $IFACE" >&2
   exit 1
 fi
+# A two-port hub's kvm-hub-net may already serve the BMCs' DHCP on this port (both default to
+# eth1). Two DHCP servers on one wire hand out conflicting leases, so leave that one running.
+hub_net_dir=${KVM_HUB_NET_RUN_DIR:-/run/kvm-hub-net}
+if [[ -r "$hub_net_dir/dnsmasq.conf" ]] && grep -qxF "interface=$IFACE" "$hub_net_dir/dnsmasq.conf" &&
+    hub_pid=$(cat "$hub_net_dir/pid" 2>/dev/null) && [[ "$hub_pid" =~ ^[0-9]+$ ]] && kill -0 "$hub_pid" 2>/dev/null; then
+  echo "Refusing to serve DHCP on $IFACE: kvm-hub-net already serves BMC DHCP there." \
+    "Give netboot its own port (IFACE in $config), or set MGMT_DHCP=0 in /etc/kvm/hub-network.conf" \
+    "and add the BMCs to netboot's range." >&2
+  exit 1
+fi
 # Validate address relationships before changing the interface or starting DHCP.
 python3 - "${ADDR:-}" "${NETMASK:-}" "${DHCP_RANGE:-}" "${NETBOOT_HTTP_HOST:-}" <<'PY'
 import ipaddress
