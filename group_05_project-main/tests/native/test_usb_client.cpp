@@ -128,13 +128,14 @@ std::array<char, 8> handle(const char *value) {
 }
 
 void check_reply(const FakeConnection &fake, size_t offset,
-                 const std::array<char, 8> &expected_handle) {
+                 const std::array<char, 8> &expected_handle,
+                 uint32_t expected_error = 0) {
   CHECK(fake.connection.send.len >= offset + sizeof(nbd_rep));
   if (fake.connection.send.len < offset + sizeof(nbd_rep)) return;
   nbd_rep reply{};
   std::memcpy(&reply, fake.connection.send.buf + offset, sizeof(reply));
   CHECK(ntohl(reply.magic) == NBD_MAGIC_REP);
-  CHECK(ntohl(reply.err) == 0);
+  CHECK(ntohl(reply.err) == expected_error);
   CHECK(std::memcmp(reply.h, expected_handle.data(), expected_handle.size()) == 0);
 }
 
@@ -278,16 +279,13 @@ void test_nbd_handshake_and_framed_io() {
         image.contents().substr(30, 3));
   first.clear_sent();
 
-  // Reads that pass the end of the image return available bytes and zero-fill the rest.
+  // A read that passes the end of the image is an error with no payload, not
+  // the available bytes padded with zeros.
   const auto short_read = make_request(0, 62, "", handle("short001"), 5);
   first.push(short_read);
   nbd_handler(&first.connection, MG_EV_READ, nullptr);
-  CHECK(first.connection.send.len == sizeof(nbd_rep) + 5);
-  check_reply(first, 0, handle("short001"));
-  const unsigned char *short_data = first.connection.send.buf + sizeof(nbd_rep);
-  CHECK(short_data[0] == static_cast<unsigned char>(image.contents()[62]));
-  CHECK(short_data[1] == static_cast<unsigned char>(image.contents()[63]));
-  CHECK(short_data[2] == 0 && short_data[3] == 0 && short_data[4] == 0);
+  CHECK(first.connection.send.len == sizeof(nbd_rep));
+  check_reply(first, 0, handle("short001"), EIO);
   first.clear_sent();
 
   FakeConnection second;
@@ -342,6 +340,72 @@ void test_invalid_and_unopenable_requests_close() {
   reset_nbd_state();
 }
 
+// Swap the open drive for another descriptor on the same image, so the next
+// read or write fails the way a failing disk does.
+void reopen_drive_as(const TemporaryImage &image, int flags) {
+  const int fd = open(image.path().c_str(), flags);
+  CHECK(fd >= 0);
+  close(g_fd);
+  g_fd = fd;
+}
+
+void test_drive_errors_reach_the_hub() {
+  TemporaryImage image;
+  reset_nbd_state();
+  g_active_drive = image.path();
+  FakeConnection hub;
+  nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(g_drive_is_open);
+  hub.clear_sent();
+
+  // A read error is reported as EIO before any data, never as success.
+  reopen_drive_as(image, O_WRONLY);
+  hub.push(make_request(0, 0, "", handle("rd-error"), 8));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep));
+  check_reply(hub, 0, handle("rd-error"), EIO);
+  hub.clear_sent();
+
+  // So is a write the drive refuses; the image is unchanged.
+  reopen_drive_as(image, O_RDONLY);
+  hub.push(make_request(1, 0, "lost", handle("wr-error")));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.recv.len == 0);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep));
+  check_reply(hub, 0, handle("wr-error"), EIO);
+  CHECK(image.read_at(0, 4) == image.contents().substr(0, 4));
+  hub.clear_sent();
+
+  // The connection stays in step: the next request on it succeeds.
+  reopen_drive_as(image, O_RDWR);
+  hub.push(make_request(0, 0, "", handle("rd-again"), 4));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep) + 4);
+  check_reply(hub, 0, handle("rd-again"));
+  CHECK(!hub.connection.is_closing);
+
+  nbd_handler(&hub.connection, MG_EV_CLOSE, nullptr);
+  reset_nbd_state();
+}
+
+void test_mock_drive_write_past_the_end_fails() {
+  reset_nbd_state();
+  g_mock_drives = true;
+  g_active_drive = "MOCK:\\\\USB0";
+  g_mock_data.clear();
+  FakeConnection hub;
+  nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
+  hub.clear_sent();
+  hub.push(make_request(1, kMockDriveBytes - 2, "tail", handle("pastend")));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep));
+  check_reply(hub, 0, handle("pastend"), EIO);
+  nbd_handler(&hub.connection, MG_EV_CLOSE, nullptr);
+  g_mock_drives = false;
+  g_mock_data.clear();
+  reset_nbd_state();
+}
+
 void run_test(const char *name, void (*test)()) {
   ++test_cases;
   const int before = failures;
@@ -361,6 +425,8 @@ int main() {
   run_test("mock drive NBD backing storage", test_mock_drive_has_backing_storage);
   run_test("NBD handshake, fragmented framing, read/write, and disconnect", test_nbd_handshake_and_framed_io);
   run_test("invalid NBD requests and drive-open failure", test_invalid_and_unopenable_requests_close);
+  run_test("drive read and write errors are reported as EIO", test_drive_errors_reach_the_hub);
+  run_test("mock drive write past the end is reported as EIO", test_mock_drive_write_past_the_end_fails);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;

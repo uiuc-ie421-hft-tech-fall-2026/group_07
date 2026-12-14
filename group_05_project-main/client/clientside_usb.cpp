@@ -199,6 +199,34 @@ static int mock_write(uint64_t off, const void *buf, uint32_t len) {
   return static_cast<int>(count);
 }
 
+// NBD replies carry Linux errno values, whatever this client runs on.
+static constexpr uint32_t kNbdEIO = 5;
+static constexpr uint32_t kNbdENOMEM = 12;
+
+// Transfer all of len bytes at off, retrying partial transfers. False when the
+// drive fails or ends first: the hub must then see an error, not zeros.
+static bool drive_read_all(uint64_t off, char *buf, uint32_t len) {
+  uint32_t done = 0;
+  while (done < len) {
+    const int r = serving_mock_drive() ? mock_read(off + done, buf + done, len - done)
+                                       : read_sector(off + done, buf + done, len - done);
+    if (r <= 0) return false;
+    done += static_cast<uint32_t>(r);
+  }
+  return true;
+}
+
+static bool drive_write_all(uint64_t off, const char *buf, uint32_t len) {
+  uint32_t done = 0;
+  while (done < len) {
+    const int w = serving_mock_drive() ? mock_write(off + done, buf + done, len - done)
+                                       : write_sector(off + done, buf + done, len - done);
+    if (w <= 0) return false;
+    done += static_cast<uint32_t>(w);
+  }
+  return true;
+}
+
 // Track all NBD client connections
 static struct mg_connection *g_nbd_clients[8] = {nullptr};
 static int g_nbd_client_count = 0;
@@ -435,18 +463,17 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
 
       if (type == 0) {  // READ
         mg_iobuf_del(io, 0, sizeof(req));
+        // The reply header goes out after the read, so a failed or short read
+        // is an error with no payload rather than zeros reported as data.
+        char *buf = len ? static_cast<char *>(std::malloc(len)) : nullptr;
+        const bool ok = len == 0 || (buf && drive_read_all(off, buf, len));
+        if (!ok) rep.err = htonl(len && !buf ? kNbdENOMEM : kNbdEIO);
         mg_send(c, &rep, sizeof(rep));
-
-        char *buf = (char *) std::malloc(len);
-        if (buf) {
-          int r = serving_mock_drive() ? mock_read(off, buf, len) : read_sector(off, buf, len);
-          if (r < (int) len) std::memset(buf + r, 0, len - (uint32_t) r);
-          mg_send(c, buf, len);
-          std::free(buf);
-        }
+        if (ok && len) mg_send(c, buf, len);
+        std::free(buf);
       } else if (type == 1) {  // WRITE
-        if (serving_mock_drive()) mock_write(off, io->buf + sizeof(req), len);
-        else write_sector(off, io->buf + sizeof(req), len);
+        if (!drive_write_all(off, reinterpret_cast<const char *>(io->buf) + sizeof(req), len))
+          rep.err = htonl(kNbdEIO);
         mg_iobuf_del(io, 0, sizeof(req) + len);
         mg_send(c, &rep, sizeof(rep));
       } else {
