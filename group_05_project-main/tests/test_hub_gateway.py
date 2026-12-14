@@ -1005,6 +1005,18 @@ class HostedAgentTest(GatewayCase):
         self.assertIn("Hub page", self.anthropic.requests[-1]["messages"][-1]["content"][0]["content"][0]["text"])
         self.assertEqual(self.service.agents.config.load()["API_KEY"], "sk-ant-test")
 
+    def test_provider_and_key_changes_wait_for_a_person(self):
+        self.configure(ACCESS="control", CONFIRM="never")
+        conversation = hosted.Conversation("chat", "anthropic", "", "control")
+        conversation.role = "admin"
+        values = self.service.agents.config.load()
+        for changes in ({"WATCH_PROVIDER": "local"}, {"KEY_OPENAI": "k1"}, {"chat_key": "k2"}, {"WATCH_KEY": "k3"},
+                        {"KEY_ANTHROPIC": "k4"}, {"KEY_LOCAL": "k5"}):
+            call = {"name": "change_hub_settings", "arguments": {"changes": changes}, "truncated": False}
+            self.assertEqual(self.service.agents._gate(call, values, conversation), "ask", changes)
+        call = {"name": "change_hub_settings", "arguments": {"changes": {"EFFORT": "high"}}, "truncated": False}
+        self.assertEqual(self.service.agents._gate(call, values, conversation), "run")
+
     def test_a_health_check_continues_as_a_chat(self):
         self.configure(ACCESS="control", CONFIRM="control")
         self.anthropic.replies = [

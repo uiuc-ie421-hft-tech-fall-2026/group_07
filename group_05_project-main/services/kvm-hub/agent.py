@@ -93,7 +93,8 @@ Notes on the tools:
 """ + mcp.INSTRUCTIONS
 
 # Changing these changes what the agent may do or where conversations go: always ask a person first.
-SENSITIVE_SETTINGS = ("PROVIDER", "BASE_URL", "ACCESS", "CONFIRM")
+SENSITIVE_SETTINGS = ("PROVIDER", "WATCH_PROVIDER", "BASE_URL", "ACCESS", "CONFIRM",
+                      "KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY")
 HUB_TOOLS = [
     mcp.tool("hub_settings", "Read the hub agent's settings",
              "The hub agent's own settings with their allowed values, and the last health check. Keys: PROVIDER, "
@@ -105,8 +106,9 @@ HUB_TOOLS = [
     mcp.tool("change_hub_settings", "Change the hub agent's settings",
              "Change hub agent settings, e.g. {\"WATCH_INTERVAL_MIN\": \"15\", \"WATCH_MODEL\": \"gpt-6-luna\"}. "
              "Read hub_settings first for the keys and allowed values. Changes apply to new conversations and the "
-             "next health check. Only an admin may change settings; PROVIDER, BASE_URL, ACCESS and CONFIRM changes "
-             "always wait for a person's approval. The API key can only be entered on the Hub page.",
+             "next health check. Only an admin may change settings; changes to the providers, keys, BASE_URL, "
+             "ACCESS or CONFIRM always wait for a person's approval. The API key can only be entered on the "
+             "Hub page.",
              {"changes": {"type": "object", "description": "Setting name -> new value (as text)",
                           "additionalProperties": {"type": ["string", "number", "integer", "boolean"]}}},
              required=("changes",), level="control", per_target=False),
