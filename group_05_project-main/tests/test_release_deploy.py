@@ -251,6 +251,15 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(tree("d", "v3"), "ddd")
         self.assertEqual(self.running(), self.tmp / "releases" / "ddd")
 
+    def test_every_unit_in_the_release_is_installed(self):
+        path = self.make_tree(self.tmp / "in-units")
+        names = ["kvm-rescue-clock.service", "kvm-rescue-clock.timer", "kvm-new.service", "kvm-new.timer"]
+        for name in names:
+            (path / "system" / name).write_text("[Unit]\n")
+        self.run_script(str(path), "units")
+        for name in names + ["kvm-hub.service"]:
+            self.assertTrue((self.tmp / "units" / name).exists(), name)
+
     def test_stream_restarts_when_mediamtx_its_config_or_the_edid_changes(self):
         self.env["ACTIVE"] += " kvm-stream"
         self.run_script(self.stream_tree("a"), "a")

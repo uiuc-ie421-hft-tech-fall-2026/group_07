@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+UNIT_FILES = sorted(p.name for pattern in ("*.service", "*.timer") for p in (ROOT / "system").glob(pattern))
 
 # Answers the installer's checks the way an existing install with an admin account would.
 # rm runs only when every path it names is inside TEST_ROOT.
@@ -53,6 +54,7 @@ class InstallScriptTest(unittest.TestCase):
         (self.project / "web").mkdir()
         shutil.copy(ROOT / "install.sh", self.project / "install.sh")
         shutil.copy(ROOT / "config" / "Caddyfile", self.project / "config" / "Caddyfile")
+        shutil.copytree(ROOT / "system", self.project / "system")
         # The KVM this checkout is already running.
         (self.project / "build").mkdir()
         (self.project / "build" / "kvm-web").write_text("running binary")
@@ -87,6 +89,17 @@ class InstallScriptTest(unittest.TestCase):
         self.assertFalse((self.project / "build-new").exists())
         self.assertFalse((self.project / "build-old").exists())
         self.assertIn("systemctl restart kvm-web", self.sudo_commands())
+
+    def test_installs_every_unit_in_system(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = set()
+        for command in self.sudo_commands():
+            args = command.split()
+            if args[:1] == ["install"] and args[-1] == "/etc/systemd/system/":
+                installed.update(Path(a).name for a in args[1:-1] if not a.startswith("-") and a != "644")
+        self.assertIn("kvm-rescue-clock.timer", UNIT_FILES)
+        self.assertEqual(sorted(installed), UNIT_FILES)
 
     def test_installs_the_video_tools_the_stream_scripts_run(self):
         # stream_loop.sh runs ffmpeg; init_csi.sh and stream_loop.sh run v4l2-ctl (v4l-utils).
@@ -163,6 +176,15 @@ class UninstallScriptTest(unittest.TestCase):
         for name in ("inventory", "edac", "clock"):
             self.assertLess(commands.index(f"systemctl disable --now kvm-rescue-{name}.timer"),
                             commands.index(f"systemctl disable --now kvm-rescue-{name}.service"))
+
+    def test_every_unit_in_system_is_stopped_and_removed(self):
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_log.read_text().splitlines()
+        for unit in UNIT_FILES:
+            with self.subTest(unit=unit):
+                self.assertIn(f"systemctl disable --now {unit}", commands)
+                self.assertIn(f"rm -f /etc/systemd/system/{unit}", commands)
 
 
 class UsbGadgetScriptTest(unittest.TestCase):
