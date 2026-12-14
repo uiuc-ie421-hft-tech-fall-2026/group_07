@@ -4,11 +4,11 @@ This branch combines authentication, GPIO controls, bounded streaming uploads, t
 
 Since then `main` has gained the management console, the Pico input link, BMC power and trends, an IPMI MCP server, the hub gateway with a hosted agent, the Servers page, a browser BMC console, the hub monitor and BMC fan control. See [plans/IMPLEMENTATION-STATUS.md](plans/IMPLEMENTATION-STATUS.md) for what is built and what is still unverified, and [plans/VERIFICATION-2026-12-08.md](plans/VERIFICATION-2026-12-08.md) for the live checks on the hub; the sections below describe the October integration.
 
-The [datacenter science primer](group_05_project-main/docs/datacenter-science.md)
+The [datacenter science primer](group_07_project-main/docs/datacenter-science.md)
 connects the hub's measurements, recovery workflow, and evaluation criteria
 to the underlying physical and operational evidence.
 
-Application code lives in [`group_05_project-main/`](group_05_project-main/). The inherited previous-semester README remains deleted; this file describes the combined implementation.
+Application code lives in [`group_07_project-main/`](group_07_project-main/). The inherited previous-semester README remains deleted; this file describes the combined implementation.
 
 ## Combined branches
 
@@ -45,7 +45,7 @@ The [semester MVP cut line](plans/SEMESTER-MVP.md), [API catalog](plans/API-CATA
 | Existing browser KVM | Video/HID interface retained; hardware behavior remains to be checked. |
 | M3: PXE/iPXE catalog | Integrated in the authenticated server with a separate boot asset listener; real DHCP/BIOS/UEFI boot remains to be verified. |
 | M4: Alpine/NFS rescue | Builder and file serving are integrated; bundle deployment, target boot, and NFS reboot persistence remain unverified. |
-| M5: dashboard | Management console with status bar, overview, power/reset/CMOS controls, boot, media, inventory, diagnostics and activity views ([guide](group_05_project-main/docs/CONSOLE.md)); the [2026-12-08 verification](plans/VERIFICATION-2026-12-08.md) records it rendering in a browser on the hub, while video from the capture node and HID parity are unverified. |
+| M5: dashboard | Management console with status bar, overview, power/reset/CMOS controls, boot, media, inventory, diagnostics and activity views ([guide](group_07_project-main/docs/CONSOLE.md)); the [2026-12-08 verification](plans/VERIFICATION-2026-12-08.md) records it rendering in a browser on the hub, while video from the capture node and HID parity are unverified. |
 | M6–M8 | BMC, agent and evaluation code is now on `main`; see [plans/IMPLEMENTATION-STATUS.md](plans/IMPLEMENTATION-STATUS.md). The [2026-12-08 verification](plans/VERIFICATION-2026-12-08.md) records read-only X9 monitoring and the iKVM console working on the hub; BMC power actions, an end-to-end supervised agent playbook and the two injected-fault runs remain open. |
 
 ## Build and test
@@ -55,7 +55,7 @@ On Ubuntu/Debian, from the repository root:
 ```bash
 sudo apt-get update
 sudo apt-get install build-essential libargon2-dev python3 procps curl
-cd group_05_project-main
+cd group_07_project-main
 make -j2
 make test STRESS_MIB=2048
 ```
@@ -66,13 +66,13 @@ The integration suite uses the real Argon2 login, session-cookie validation and 
 
 The portable upload and authentication suites can run on macOS with a POSIX C++ toolchain and Argon2 development files. The full server and system suite require Linux headers for NBD.
 
-To try the hub's pages and BMC tools with no hardware at all, run the [virtual lab](group_05_project-main/lab/README.md): the real `kvm-web`, `kvm-hub` and Caddy in Docker, beside four fake Redfish BMCs.
+To try the hub's pages and BMC tools with no hardware at all, run the [virtual lab](group_07_project-main/lab/README.md): the real `kvm-web`, `kvm-hub` and Caddy in Docker, beside four fake Redfish BMCs.
 
 ## Deploy on the Pi
 
 > **Platform note (2026-11-16):** these steps describe the single Raspberry Pi layout the code was written for. The target platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [plans/ARCHITECTURE.md](plans/ARCHITECTURE.md) and the platform change table in [plans/IMPLEMENTATION-STATUS.md](plans/IMPLEMENTATION-STATUS.md) for what has to change first.
 
-Follow [authentication and HTTPS setup](group_05_project-main/docs/AUTH.md) and [GPIO configuration](group_05_project-main/docs/GPIO.md). From the application directory on the Pi:
+Follow [authentication and HTTPS setup](group_07_project-main/docs/AUTH.md) and [GPIO configuration](group_07_project-main/docs/GPIO.md). From the application directory on the Pi:
 
 ```bash
 KVM_HOST=kvm.lab ./install.sh
@@ -80,14 +80,14 @@ KVM_HOST=kvm.lab ./install.sh
 
 Use your chosen hostname, configure its name resolution, and trust Caddy's root certificate on client devices. The installer provisions a new admin password; no usable default account is shipped. Open `https://kvm.lab/login.html` using the configured hostname. The backend remains on loopback behind Caddy.
 
-For PXE, edit `/etc/pikvm/netboot.conf` on the Pi: select the isolated boot NIC, its address, the matching DHCP range, any fixed addresses as `NETBOOT_RESERVATIONS="mac=ip ..."` (the rescue target needs its `target_ip` reserved), and `NETBOOT_HTTP_HOST=BOOT_IP:8001`; then set `ENABLE=1` and rerun the installer. The installer enables `kvm-netboot` and `kvm-boot-http` only when netboot is enabled. The boot listener exposes no management APIs. Keep the boot NIC off the management/default-route network. Build and deploy the Alpine bundle separately using [its guide](group_05_project-main/images/alpine-rescue/README.md), then register its `boot.ipxe` URL in the dashboard. The installer does not deploy the bundle or configure NFS.
+For PXE, edit `/etc/pikvm/netboot.conf` on the Pi: select the isolated boot NIC, its address, the matching DHCP range, any fixed addresses as `NETBOOT_RESERVATIONS="mac=ip ..."` (the rescue target needs its `target_ip` reserved), and `NETBOOT_HTTP_HOST=BOOT_IP:8001`; then set `ENABLE=1` and rerun the installer. The installer enables `kvm-netboot` and `kvm-boot-http` only when netboot is enabled. The boot listener exposes no management APIs. Keep the boot NIC off the management/default-route network. Build and deploy the Alpine bundle separately using [its guide](group_07_project-main/images/alpine-rescue/README.md), then register its `boot.ipxe` URL in the dashboard. The installer does not deploy the bundle or configure NFS.
 
-Detailed upload behavior, limits, API usage and measured responsiveness are in [UPLOADS.md](group_05_project-main/docs/UPLOADS.md).
+Detailed upload behavior, limits, API usage and measured responsiveness are in [UPLOADS.md](group_07_project-main/docs/UPLOADS.md).
 
 ## Remaining limitations
 
 - No Raspberry Pi is currently available. Actual video, USB HID, storage performance, GPIO wiring and installation still need hardware validation.
-- The native `usb_client` signs in with a hub token, not a browser session: it connects over WSS with `--token-file` and the hub's CA certificate (`--ca-file`), and Caddy has kvm-hub check the token (`/hub/nbd-auth`, access `nbd`, `control` or `full`) before the connection reaches kvm-web ([Caddyfile](group_05_project-main/config/Caddyfile)). Browser HID uses the authenticated control socket.
+- The native `usb_client` signs in with a hub token, not a browser session: it connects over WSS with `--token-file` and the hub's CA certificate (`--ca-file`), and Caddy has kvm-hub check the token (`/hub/nbd-auth`, access `nbd`, `control` or `full`) before the connection reaches kvm-web ([Caddyfile](group_07_project-main/config/Caddyfile)). Browser HID uses the authenticated control socket.
 - GPIO pulses and state sampling remain synchronous; the upload worker changes apply to upload disk operations.
 - A disk operation stuck inside the operating system can delay its worker's cleanup and graceful shutdown. It continues to occupy an upload slot while the event loop serves other requests.
 - Login rate limiting, richer permissions and the remaining planned features are outside the combined implementation.

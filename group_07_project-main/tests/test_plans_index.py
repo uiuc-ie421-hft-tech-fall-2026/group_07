@@ -1,7 +1,7 @@
 """The plans index's baseline table names real routes and test targets.
 
 Reads ../plans/README.md, so it runs where the repository root is present (CI,
-the pre-commit snapshot); a release copy of group_05_project-main skips it.
+the pre-commit snapshot); a release copy of group_07_project-main skips it.
 """
 import re
 import unittest

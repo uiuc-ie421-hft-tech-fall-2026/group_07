@@ -1,6 +1,6 @@
 # Feature 4 — Connectivity, Security & Interface
 
-**Science hook:** Remote recovery is useful only when access and target-changing actions are attributable; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** Remote recovery is useful only when access and target-changing actions are attributable; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 **Proposal goal:** 5G fallback uplink with outbound WireGuard (CGNAT-friendly); authenticated TLS on all interfaces; audit logging of every control action; redesigned per-machine dashboard (live video, power, sensors, boot selection, image catalog, action history).
 

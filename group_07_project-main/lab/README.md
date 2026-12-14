@@ -7,7 +7,7 @@ test on the boards.
 
 ## Start it
 
-You need Docker (Docker Desktop on macOS or Windows). From `group_05_project-main/`:
+You need Docker (Docker Desktop on macOS or Windows). From `group_07_project-main/`:
 
 ```sh
 docker compose -f lab/compose.yaml up --build

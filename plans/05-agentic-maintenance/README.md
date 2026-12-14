@@ -1,6 +1,6 @@
 # Feature 5 — Agentic Maintenance
 
-**Science hook:** Detection, diagnosis, action, and verification each contribute to recovery time; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** Detection, diagnosis, action, and verification each contribute to recovery time; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 **Proposal goal:** An agent that uses the same interfaces as a remote engineer — video frames, BMC telemetry/logs, SMART, console — to diagnose faults and run routine remediation under supervision. Destructive actions require engineer approval. Screen classification on-device; full reasoning on a remote model over either uplink.
 

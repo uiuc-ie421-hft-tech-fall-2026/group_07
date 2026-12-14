@@ -1,6 +1,6 @@
 # Feature 6 — USB OTG Gadget Extensions
 
-**Science hook:** USB device modes depend on controller and target firmware enumeration; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** USB device modes depend on controller and target firmware enumeration; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 > **Platform note (2026-12-11):** written for a single Raspberry Pi 4. The platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [ARCHITECTURE.md](../ARCHITECTURE.md) and [BOM-AND-PORTS.md](../BOM-AND-PORTS.md). HID has moved to the Pico. The hub exposes a UDC and its running gadget has HID and mass storage functions, but NCM target enumeration and the physical Type-C path remain unverified.
 
