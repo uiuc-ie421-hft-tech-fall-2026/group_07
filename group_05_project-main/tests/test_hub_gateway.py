@@ -637,6 +637,18 @@ class HubApiTest(GatewayCase):
         self.assertIn("Import-Certificate", info["snippets"]["windows"])
         self.assertIn("NODE_EXTRA_CA_CERTS", info["snippets"]["linux"])
 
+    def test_ca_download_on_a_tailscale_name_is_the_public_root(self):
+        # A *.ts.net name has a Let's Encrypt certificate; Caddy's own root would not verify it.
+        public = self.temp / "isrg-root-x2.pem"
+        public.write_bytes(b"-----BEGIN CERTIFICATE-----\npublic-root\n-----END CERTIFICATE-----\n")
+        with mock.patch.object(self.service, "public_ca_path", str(public)):
+            status, _, raw = self.request("GET", "/ca.crt", headers={"Host": "hub.tail1234.ts.net"})
+            self.assertEqual((status, raw), (200, public.read_bytes()))
+            status, _, raw = self.request("GET", "/ca.crt", headers={"Host": "hub.tail1234.ts.net.:443"})
+            self.assertEqual((status, raw), (200, public.read_bytes()))
+            status, _, raw = self.request("GET", "/ca.crt", headers={"Host": "opi4.local"})
+            self.assertEqual((status, raw), (200, self.ca.read_bytes()))
+
     def test_admins_issue_tokens_that_work_on_mcp(self):
         status, _ = self.json_request("POST", "/hub/api/tokens", {"name": "laptop"}, self.OPERATOR)
         self.assertEqual(status, 403)
