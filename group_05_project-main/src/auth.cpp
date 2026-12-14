@@ -6,7 +6,9 @@
 
 #include <cctype>
 #include <cerrno>
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -48,28 +50,62 @@ const int kLoginWindowSec = 60;
 int g_login_lockout_s = 60;
 std::map<std::string, LoginFailures> g_login_failures;
 
-// Caddy is the only remote entry point and reaches us over loopback, so its
-// X-Forwarded-For names the real client. Anything else is identified by peer.
+std::string trim(std::string s) {
+  auto start = s.find_first_not_of(" \t\r\n");
+  if (start == std::string::npos) return "";
+  auto end = s.find_last_not_of(" \t\r\n");
+  return s.substr(start, end - start + 1);
+}
+
+bool is_loopback_address(const std::string &address) {
+  return address.compare(0, 4, "127.") == 0 || address == "[::1]" || address == "::1";
+}
+
+// Caddy is the only remote entry point and reaches us over loopback. It replaces
+// X-Forwarded-For with the peer's address, except from the tunnel on loopback
+// (trusted_proxies), where it keeps Cloudflare's list and appends the tunnel's
+// own address. Entries further left are whatever the client sent, so the client
+// is the rightmost address that is not loopback. Anything else is identified by peer.
 std::string login_client(struct mg_connection *c, const struct mg_http_message *hm) {
   char peer[64];
   mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
   std::string address = peer;
-  bool loopback = address == "127.0.0.1" || address == "[::1]" || address == "::1";
   struct mg_str *forwarded = mg_http_get_header((struct mg_http_message *)hm, "X-Forwarded-For");
-  if (loopback && forwarded && forwarded->len > 0) {
-    std::string value(forwarded->buf, forwarded->len);
-    size_t comma = value.find(',');
-    if (comma != std::string::npos) value.resize(comma);
-    size_t start = value.find_first_not_of(" \t");
-    size_t end = value.find_last_not_of(" \t");
-    if (start != std::string::npos) value = value.substr(start, end - start + 1);
-    bool plain = !value.empty() && value.size() <= 45;
-    for (unsigned char ch : value) {
-      if (!std::isxdigit(ch) && ch != '.' && ch != ':') plain = false;
+  if (is_loopback_address(address) && forwarded && forwarded->len > 0) {
+    std::string list(forwarded->buf, forwarded->len);
+    size_t end = list.size();
+    while (end > 0) {
+      size_t comma = list.rfind(',', end - 1);
+      size_t begin = comma == std::string::npos ? 0 : comma + 1;
+      std::string value = trim(list.substr(begin, end - begin));
+      end = comma == std::string::npos ? 0 : comma;
+      bool plain = !value.empty() && value.size() <= 45;
+      for (unsigned char ch : value) {
+        if (!std::isxdigit(ch) && ch != '.' && ch != ':') plain = false;
+      }
+      if (!plain) break;
+      if (!is_loopback_address(value)) return value;
     }
-    if (plain) return value;
   }
   return address;
+}
+
+// The throttle's key for a client address. One IPv6 host usually holds a whole
+// /64, so IPv6 addresses share a bucket per /64; IPv4 is per address.
+std::string login_bucket(std::string address) {
+  if (address.size() > 2 && address.front() == '[' && address.back() == ']')
+    address = address.substr(1, address.size() - 2);
+  struct in6_addr v6{};
+  if (address.find(':') == std::string::npos || inet_pton(AF_INET6, address.c_str(), &v6) != 1)
+    return address;
+  if (IN6_IS_ADDR_V4MAPPED(&v6)) {
+    char v4[INET_ADDRSTRLEN];
+    if (inet_ntop(AF_INET, &v6.s6_addr[12], v4, sizeof(v4))) return v4;
+  }
+  std::memset(&v6.s6_addr[8], 0, 8);
+  char text[INET6_ADDRSTRLEN];
+  if (!inet_ntop(AF_INET6, &v6, text, sizeof(text))) return address;
+  return std::string(text) + "/64";
 }
 
 // Seconds the client must still wait, or 0 if it may try.
@@ -82,12 +118,22 @@ int login_wait_seconds(const std::string &client) {
 
 void login_record_failure(const std::string &client) {
   time_t now = std::time(nullptr);
-  if (g_login_failures.size() >= 1024) {
+  if (g_login_failures.size() >= 1024 && !g_login_failures.count(client)) {
     for (auto it = g_login_failures.begin(); it != g_login_failures.end();) {
       bool stale = it->second.blocked_until <= now && now - it->second.window_start > kLoginWindowSec;
       it = stale ? g_login_failures.erase(it) : std::next(it);
     }
-    if (g_login_failures.size() >= 1024) g_login_failures.clear();
+    // Still full: forget the oldest clients that are not locked out. A lockout
+    // is never dropped early, so filling the table cannot lift one.
+    while (g_login_failures.size() >= 1024) {
+      auto oldest = g_login_failures.end();
+      for (auto it = g_login_failures.begin(); it != g_login_failures.end(); ++it) {
+        if (it->second.blocked_until > now) continue;
+        if (oldest == g_login_failures.end() || it->second.window_start < oldest->second.window_start) oldest = it;
+      }
+      if (oldest == g_login_failures.end()) break;
+      g_login_failures.erase(oldest);
+    }
   }
   LoginFailures &entry = g_login_failures[client];
   if (now - entry.window_start > kLoginWindowSec) {
@@ -110,16 +156,11 @@ std::mutex g_confirm_mu;
 std::map<std::string, ConfirmToken> g_confirm_tokens;
 
 bool action_allowed_for_confirm(const std::string &action) {
-  return action == "cmos_clear" || action == "sanitize_drive" ||
-         action == "reinstall_os" || action == "agent_destructive";
+  return action == "cmos_clear" || action == "sanitize_drive" || action == "reinstall_os";
 }
 
-std::string trim(std::string s) {
-  auto start = s.find_first_not_of(" \t\r\n");
-  if (start == std::string::npos) return "";
-  auto end = s.find_last_not_of(" \t\r\n");
-  return s.substr(start, end - start + 1);
-}
+// Unused tokens one user may hold at once; they expire within 300 s.
+const size_t kConfirmTokensPerUser = 8;
 
 bool mkdir_p(const std::string &path, mode_t mode = 0755) {
   if (path.empty()) return false;
@@ -259,6 +300,35 @@ bool load_auth_records(std::vector<AuthRecord> *out) {
   return !out->empty();
 }
 
+// Each user's role in auth.conf now, reread whenever the file changes, so a
+// session ends when its user is removed or given another role. The first line
+// for a user wins, as at sign-in.
+std::mutex g_roles_mu;
+std::map<std::string, std::string> g_roles;
+bool g_roles_loaded = false;
+struct stat g_roles_stat{};
+
+bool session_user_current(const AuthUser &u) {
+  std::lock_guard<std::mutex> lock(g_roles_mu);
+  struct stat st{};
+  if (stat(g_auth_conf.c_str(), &st) == 0 &&
+      (!g_roles_loaded || st.st_ino != g_roles_stat.st_ino || st.st_size != g_roles_stat.st_size ||
+       st.st_mtim.tv_sec != g_roles_stat.st_mtim.tv_sec ||
+       st.st_mtim.tv_nsec != g_roles_stat.st_mtim.tv_nsec)) {
+    std::vector<AuthRecord> records;
+    // A file that cannot be opened keeps the last roles read, rather than
+    // signing everyone out over a passing error; an empty one has no users.
+    if (load_auth_records(&records) || std::ifstream(g_auth_conf).is_open()) {
+      g_roles.clear();
+      for (const auto &r : records) g_roles.emplace(r.user, r.role);
+      g_roles_loaded = true;
+      g_roles_stat = st;
+    }
+  }
+  auto it = g_roles.find(u.user);
+  return it != g_roles.end() && it->second == u.role;
+}
+
 bool verify_sha256_hash(const std::string &encoded, const std::string &password) {
   // Format: sha256$<hex_salt>$<hex_digest> where digest = SHA256(salt_bytes || password)
   if (encoded.compare(0, 7, "sha256$") != 0) return false;
@@ -334,6 +404,17 @@ bool lookup_credentials(const std::string &username, const std::string &password
     out->role = r.role;
     return true;
   }
+  // An unknown user takes as long as a wrong password, so the answer's timing
+  // does not say which usernames exist: check against a real user's hash and
+  // ignore the result.
+  const AuthRecord *decoy = &records.front();
+  for (const auto &r : records) {
+    if (r.hash.compare(0, 7, "$argon2") == 0) {
+      decoy = &r;
+      break;
+    }
+  }
+  (void)verify_password(decoy->hash, password);
   return false;
 }
 
@@ -481,7 +562,24 @@ bool auth_check(const struct mg_http_message *hm, AuthUser *out) {
   }
   std::string token;
   if (!parse_cookie(hm, &token)) return false;
-  return load_session_file(token, out, nullptr);
+  return auth_session_token_valid(token, out);
+}
+
+std::string auth_session_token(const struct mg_http_message *hm) {
+  std::string token;
+  return parse_cookie(hm, &token) ? token : std::string();
+}
+
+bool auth_session_token_valid(const std::string &token, AuthUser *out) {
+  if (g_auth_disabled) {
+    if (out) *out = AuthUser{"lab", "admin"};
+    return true;
+  }
+  AuthUser u;
+  if (!load_session_file(token, &u, nullptr) || !auth_role_known(u.role) || !session_user_current(u))
+    return false;
+  if (out) *out = u;
+  return true;
 }
 
 bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
@@ -516,7 +614,8 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     }
 
     const std::string client = login_client(c, hm);
-    if (int wait = login_wait_seconds(client)) {
+    const std::string bucket = login_bucket(client);
+    if (int wait = login_wait_seconds(bucket)) {
       audit_log("anonymous", "login", client, "api", "throttled");
       char retry[64];
       std::snprintf(retry, sizeof(retry), "Content-Type: application/json\r\nRetry-After: %d\r\n", wait);
@@ -544,16 +643,23 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
                         lookup_credentials(attempt->user, attempt->pass, &attempt->found);
           std::fill(attempt->pass.begin(), attempt->pass.end(), '\0');
         },
-        [attempt, client, secure](struct mg_connection *conn) {
+        [attempt, client, bucket, secure](struct mg_connection *conn) {
           if (!attempt->ok) {
             // Do not echo username/password
-            login_record_failure(client);
+            login_record_failure(bucket);
             audit_log("anonymous", "login", client, "api", "denied");
             if (conn) json_error(conn, 401, "invalid_credentials", "invalid username or password");
             return;
           }
           const AuthUser &u = attempt->found;
-          g_login_failures.erase(client);
+          if (!auth_role_known(u.role)) {
+            // A role kvm-web does not know would otherwise get the run of everything
+            // that is not admin-only.
+            audit_log(u.user, "login", client, "api", "denied_role");
+            if (conn) json_error(conn, 403, "role_not_allowed", "this account's role cannot sign in");
+            return;
+          }
+          g_login_failures.erase(bucket);
           audit_log(u.user, "login", client, "api", "ok");
           std::string token = random_token_hex(32);
           time_t exp = std::time(nullptr) + g_session_ttl;
@@ -624,9 +730,8 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
       json_error(c, 400, "invalid_action", "unsupported confirm action");
       return true;
     }
-    // CMOS / destructive confirms require admin
-    if ((act == "cmos_clear" || act == "sanitize_drive" || act == "reinstall_os") &&
-        !auth_is_admin(u)) {
+    // Every confirmable action (CMOS clear and other destructive ones) is admin-only.
+    if (!auth_is_admin(u)) {
       json_error(c, 403, "forbidden", "admin role required");
       return true;
     }
@@ -643,9 +748,20 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
       std::lock_guard<std::mutex> lock(g_confirm_mu);
       // Drop expired entries opportunistically
       time_t now = std::time(nullptr);
+      size_t held = 0;
       for (auto it = g_confirm_tokens.begin(); it != g_confirm_tokens.end();) {
-        if (it->second.expires <= now) it = g_confirm_tokens.erase(it);
-        else ++it;
+        if (it->second.expires <= now) {
+          it = g_confirm_tokens.erase(it);
+          continue;
+        }
+        if (it->second.user == u.user) ++held;
+        ++it;
+      }
+      if (held >= kConfirmTokensPerUser) {
+        mg_http_reply(c, 429, "Content-Type: application/json\r\nRetry-After: 60\r\n",
+                      "{\"error\":\"too_many_tokens\","
+                      "\"message\":\"too many unused confirmation tokens; use or let one expire\"}\n");
+        return true;
       }
       g_confirm_tokens[token] = ConfirmToken{u.user, act, now + ttl};
     }
@@ -659,6 +775,12 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
 }
 
 bool auth_is_admin(const AuthUser &u) { return u.role == "admin"; }
+
+bool auth_role_known(const std::string &role) {
+  return role == "admin" || role == "operator" || role == "viewer";
+}
+
+bool auth_can_control(const AuthUser &u) { return u.role == "admin" || u.role == "operator"; }
 
 bool auth_consume_confirm_token(const std::string &token, const std::string &user,
                                 const std::string &action) {

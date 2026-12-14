@@ -29,6 +29,11 @@ BOUNDARY = "KvmSystemIntegrationBoundary"
 
 
 class ServerTests(unittest.TestCase):
+    # Extra server environment for particular tests.
+    SERVER_ENV = {
+        "test_a_full_throttle_table_does_not_lift_a_lockout": {"KVM_LOGIN_LOCKOUT_S": "120"},
+    }
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="kvm-system-test-")
         self.addCleanup(self.temp.cleanup)
@@ -49,6 +54,7 @@ class ServerTests(unittest.TestCase):
         encoded = f"sha256${salt.hex()}${digest}"
         (self.root / "config/auth.conf").write_text(
             f"admin:{encoded}:admin\noperator:{encoded}:operator\n"
+            f"viewer:{encoded}:viewer\nauditor:{encoded}:auditor\n"
         )
         (self.root / "config/gpio_pinout.conf").write_text(
             "POWER_PIN=17\nRESET_PIN=18\nCMOS_CLEAR_PIN=19\nPOWER_LED_PIN=20\n"
@@ -84,10 +90,12 @@ class ServerTests(unittest.TestCase):
             "KVM_ALERTS_PATH": str(self.root / "run/alerts.json"),
             "KVM_SESSION_TTL_S": "3600",
             "KVM_LOGIN_LOCKOUT_S": "1",
+            "KVM_SESSION_RECHECK_S": "1",
             "KVM_TEST_PIN_LOG": str(self.pin_log),
             "KVM_TEST_LED_STATE": str(self.led_file),
             "LOG_LEVEL": "error",
         })
+        env.update(self.SERVER_ENV.get(self._testMethodName, {}))
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -229,6 +237,104 @@ class ServerTests(unittest.TestCase):
                     # Do not send any HID or NBD messages after upgrading.
         self.assertEqual(self.pin_commands(), [])
 
+    def open_control(self, cookie):
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+        self.addCleanup(sock.close)
+        sock.sendall((
+            "GET /control HTTP/1.1\r\nHost: localhost\r\n"
+            "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            f"Cookie: {cookie}\r\n\r\n"
+        ).encode())
+        response = b""
+        while b"\r\n\r\n" not in response:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+        self.assertTrue(response.startswith(b"HTTP/1.1 101"), response)
+        return sock
+
+    def assert_closed_for_session(self, sock, within=3):
+        """The server sends a WebSocket close with 1008, which sends the page to sign in."""
+        sock.settimeout(within)
+        frame = sock.recv(64)
+        self.assertEqual(frame[:1], b"\x88", frame)
+        self.assertEqual(frame[2:4], (1008).to_bytes(2, "big"), frame)
+
+    def assert_still_open(self, sock, wait=1.5):
+        sock.settimeout(wait)
+        with self.assertRaises(socket.timeout):
+            sock.recv(64)
+
+    def test_removed_or_demoted_users_lose_their_sessions_and_sockets(self):
+        conf = self.root / "config/auth.conf"
+        users = conf.read_text().splitlines()
+        conf.write_text("\n".join(users + [users[1].replace("operator", "helper", 1)]) + "\n")
+        admin, operator, helper = self.login(), self.login("operator"), self.login("helper")
+        admin_socket, operator_socket, helper_socket = (
+            self.open_control(admin), self.open_control(operator), self.open_control(helper))
+        # operator is removed and helper becomes a viewer; admin is untouched.
+        conf.write_text(users[0] + "\n" + users[1].replace("operator", "helper", 1)
+                        .rsplit(":", 1)[0] + ":viewer\n")
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=operator)[0], 401)
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=helper)[0], 401)
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=admin)[0], 200)
+        self.assertEqual(self.request("GET", "/api/auth/verify", cookie=operator)[0], 401)
+        self.assert_closed_for_session(operator_socket)
+        self.assert_closed_for_session(helper_socket)
+        self.assert_still_open(admin_socket)
+
+    def test_sign_out_closes_that_sessions_control_socket(self):
+        first, second = self.login("operator"), self.login("operator")
+        first_socket, second_socket = self.open_control(first), self.open_control(second)
+        self.assertEqual(self.request("POST", "/api/auth/logout", cookie=first)[0], 200)
+        self.assert_closed_for_session(first_socket)
+        self.assert_still_open(second_socket)
+
+    def test_viewers_read_but_change_nothing(self):
+        viewer = self.login("viewer")
+        self.assertEqual(self.request("GET", "/api/capabilities", cookie=viewer)[0], 200)
+        self.assertEqual(self.request("GET", "/api/files", cookie=viewer)[0], 200)
+        for method, path, body in (("POST", "/api/power", {"action": "pulse"}), ("POST", "/api/power", b""),
+                                   ("POST", "/api/reset", {}), ("POST", "/api/mount_file", {"filename": ""}),
+                                   ("POST", "/api/delete", {"filename": "x.iso"}),
+                                   ("POST", "/api/boot/select", {"id": "x"}),
+                                   ("PATCH", "/api/netboot", {"enabled": False})):
+            with self.subTest(method=method, path=path):
+                status, _, reply = self.request(method, path, body, viewer)
+                self.assertEqual(status, 403, reply)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
+            sock.sendall((
+                "GET /control HTTP/1.1\r\nHost: localhost\r\n"
+                "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                f"Cookie: {viewer}\r\n\r\n"
+            ).encode())
+            self.assertTrue(sock.recv(4096).startswith(b"HTTP/1.1 403"))
+        self.assertEqual(self.audit(), [])
+        upload = (
+            f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; '
+            'filename="viewer.iso"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        ).encode() + b"x" * 64 + f"\r\n--{BOUNDARY}--\r\n".encode()
+        self.assertEqual(self.request("POST", "/api/upload", upload, viewer, {
+            "Content-Type": f"multipart/form-data; boundary={BOUNDARY}"})[0], 401)
+        self.assertFalse((self.root / "uploads/viewer.iso").exists())
+        self.assertEqual(self.pin_commands(), [])
+        # Signing out is not a change to the server.
+        self.assertEqual(self.request("POST", "/api/auth/logout", cookie=viewer)[0], 200)
+
+    def test_roles_other_than_admin_operator_and_viewer_cannot_sign_in(self):
+        status, _, body = self.request("POST", "/api/auth/login", {
+            "username": "auditor", "password": PASSWORD,
+        })
+        self.assertEqual((status, json.loads(body)["error"]), (403, "role_not_allowed"))
+        self.assertNotIn("Set-Cookie", self.request("POST", "/api/auth/login", {
+            "username": "auditor", "password": PASSWORD,
+        })[1])
+
     def test_capabilities_and_logout_reflect_the_integrated_server(self):
         cookie = self.login()
         status, _, body = self.request("GET", "/api/capabilities", cookie=cookie)
@@ -310,6 +416,51 @@ class ServerTests(unittest.TestCase):
 
         time.sleep(1.5)
         self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
+
+    def test_tunnel_sign_ins_are_throttled_per_real_client(self):
+        # Through the tunnel Caddy keeps Cloudflare's list and appends the tunnel's
+        # loopback address; whatever the client sent sits further left.
+        wrong = {"username": "admin", "password": "not-the-password"}
+        right = {"username": "admin", "password": PASSWORD}
+        for spoofed in range(5):
+            tunnel = {"X-Forwarded-For": f"198.51.100.{spoofed}, 203.0.113.50, 127.0.0.1"}
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong, headers=tunnel)[0], 401)
+        # A new spoofed entry does not escape the lockout ...
+        tunnel = {"X-Forwarded-For": "198.51.100.99, 203.0.113.50, 127.0.0.1"}
+        self.assertEqual(self.request("POST", "/api/auth/login", right, headers=tunnel)[0], 429)
+        # ... and other tunnel users, and local clients, are not locked out with it.
+        other = {"X-Forwarded-For": "203.0.113.51, 127.0.0.1"}
+        self.assertEqual(self.request("POST", "/api/auth/login", right, headers=other)[0], 200)
+        self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
+
+    def test_ipv6_sign_ins_are_throttled_per_64(self):
+        wrong = {"username": "admin", "password": "not-the-password"}
+        right = {"username": "admin", "password": PASSWORD}
+        for _ in range(5):
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong,
+                                          headers={"X-Forwarded-For": "2001:db8::1"})[0], 401)
+        # The next address in the same /64 is the same host as far as the throttle goes.
+        self.assertEqual(self.request("POST", "/api/auth/login", right,
+                                      headers={"X-Forwarded-For": "2001:db8::2"})[0], 429)
+        self.assertEqual(self.request("POST", "/api/auth/login", right,
+                                      headers={"X-Forwarded-For": "2001:db8:0:1::1"})[0], 200)
+
+    def test_a_full_throttle_table_does_not_lift_a_lockout(self):
+        wrong = {"username": "admin", "password": "not-the-password"}
+        right = {"username": "admin", "password": PASSWORD}
+        locked = {"X-Forwarded-For": "203.0.113.9"}
+        for _ in range(5):
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong, headers=locked)[0], 401)
+        # One failure each from more addresses than the table holds.
+        for number in range(1100):
+            other = {"X-Forwarded-For": f"198.18.{number // 256}.{number % 256}"}
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong, headers=other)[0], 401)
+        self.assertEqual(self.request("POST", "/api/auth/login", right, headers=locked)[0], 429)
+
+    def test_unknown_users_are_refused_like_wrong_passwords(self):
+        status, _, body = self.request("POST", "/api/auth/login",
+                                       {"username": "nobody", "password": PASSWORD})
+        self.assertEqual((status, json.loads(body)["error"]), (401, "invalid_credentials"))
 
     def test_netboot_catalog_requires_session_and_audits_mutation(self):
         self.assertEqual(self.request("GET", "/api/netboot")[0], 401)
@@ -418,6 +569,22 @@ class ServerTests(unittest.TestCase):
                                             {"Content-Type": "application/json"})
             self.assertEqual(status, 200, reply)
             self.assertEqual(json.loads(reply)["expires_in"], expected, ttl)
+
+    def test_confirm_tokens_are_capped_per_user(self):
+        admin = self.login()
+        for _ in range(8):
+            self.confirm(admin)
+        status, headers, body = self.request("POST", "/api/auth/confirm", {"action": "cmos_clear"}, admin)
+        self.assertEqual((status, json.loads(body)["error"]), (429, "too_many_tokens"))
+        self.assertIn("Retry-After", headers)
+        # Another admin's tokens are counted on their own.
+        conf = self.root / "config/auth.conf"
+        conf.write_text(conf.read_text() + conf.read_text().splitlines()[0].replace("admin:", "second:", 1) + "\n")
+        self.confirm(self.login("second"))
+        # The unused agent action is gone, and an operator cannot mint any token.
+        self.assertEqual(self.request("POST", "/api/auth/confirm", {"action": "agent_destructive"}, admin)[0], 400)
+        operator = self.login("operator")
+        self.assertEqual(self.request("POST", "/api/auth/confirm", {"action": "agent_destructive"}, operator)[0], 400)
 
     def test_cmos_requires_admin_and_a_token_for_the_right_action(self):
         operator = self.login("operator")

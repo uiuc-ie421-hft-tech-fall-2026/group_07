@@ -412,9 +412,9 @@ class FakeBrowser:
     sends that many bytes of input in frames of chunk bytes, as fast as the
     bridge takes them."""
 
-    def __init__(self, frames=BROWSER_FRAMES, flood=0, chunk=65536, path="/bmc-vnc"):
+    def __init__(self, frames=BROWSER_FRAMES, flood=0, chunk=65536, path="/bmc-vnc", headers=None):
         self.inbox = []
-        self.request = types.SimpleNamespace(path=path)
+        self.request = types.SimpleNamespace(path=path, headers=headers or {})
         self.closed_code = None
         self.outbox = asyncio.Queue()
         for frame in frames:
@@ -760,6 +760,54 @@ class ViewersTest(BridgeCase):
         self.assertEqual(self.aio.expired, [])
 
 
+class SessionEndTest(BridgeCase):
+    handler = ViewersTest.handler
+    relay = ViewersTest.relay
+
+    async def test_a_viewer_is_closed_once_its_console_session_ends(self):
+        # kvm-web accepts the session, cannot be reached once (a restart must not close
+        # the viewer), then says it has ended: the user was signed out or removed.
+        answers = [200, None, 401]
+        asked = []
+
+        def session_status(cookie):
+            asked.append(cookie)
+            return answers.pop(0) if answers else 401
+
+        self.patch("session_status", session_status)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser(headers={"Cookie": "kvm_session=abc"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        self.assertTrue(await finished(task), "the viewer outlived its session")
+        self.assertEqual(browser.closed_code, 1008)
+        self.assertEqual(asked, ["kvm_session=abc"] * 3)
+        self.assertEqual(set(self.aio.slept) - {3}, {video.SESSION_RECHECK_S})
+        self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+
+    async def test_a_viewer_is_closed_once_demoted_to_watching(self):
+        self.patch("session_status", lambda cookie: 403)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser(headers={"Cookie": "kvm_session=abc"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await finished(task), "the viewer outlived its operator role")
+        self.assertEqual(browser.closed_code, 1008)
+
+    async def test_a_viewer_with_a_live_session_stays(self):
+        asked = []
+        self.patch("session_status", lambda cookie: asked.append(cookie) or 200)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser(headers={"Cookie": "kvm_session=abc"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: len(asked) >= 3), "the session was not rechecked")
+        await self.relay(browser, bmc.sessions[0], b"still here")
+        self.assertFalse(task.done())
+        self.assertIsNone(browser.closed_code)
+
+
 class RefusalTest(BridgeCase):
     async def assert_refused(self, bmc, browser, reason):
         """bridge() ends with RuntimeError(reason) and hangs up on the X9."""
@@ -1062,6 +1110,58 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
         ask = await self.serve_main()
         with patch.object(video, "READY_BUDGET", 0.1):
             self.assertEqual(await ask(), (503, video.STILL_CHECKING))
+
+
+class OriginTest(unittest.IsolatedAsyncioTestCase):
+    """/bmc-vnc's Origin check, through main()'s process_request."""
+
+    async def process_request(self, environ):
+        served = asyncio.get_running_loop().create_future()
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, host, port, process_request=None, **options):
+            served.set_result(process_request)
+            yield None
+
+        with patch.dict(os.environ, environ), patch.object(video, "configuration", return_value=TARGET), \
+                patch.object(video, "serve", serve):
+            main = asyncio.create_task(video.main())
+            self.addCleanup(main.cancel)
+            return await asyncio.wait_for(served, 5)
+
+    async def opens(self, process_request, host, origin):
+        answer = await process_request(FakeConnection(), types.SimpleNamespace(
+            path="/bmc-vnc", headers={"Host": host, "Origin": origin}))
+        return answer is None
+
+    async def test_a_tunnel_name_listed_in_extra_hosts_may_open_the_console(self):
+        environ = {"EXTRA_HOSTS": "hub.example.com 192.0.2.7", "KVM_BMC_VIDEO_ORIGINS": "https://other.example:8443"}
+        process_request = await self.process_request(environ)
+        # Cloudflare's tunnel rewrites Host to the hub's own site name.
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://HUB.example.com"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://other.example:8443"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
+        for origin in ("https://evil.example", "https://hub.example.com.evil.example", "", "null"):
+            with self.subTest(origin=origin):
+                self.assertFalse(await self.opens(process_request, "kvm.lab", origin))
+
+    async def test_a_viewer_may_not_open_the_console(self):
+        roles = {"kvm_session=view": 403, "kvm_session=op": 200, "kvm_session=away": None}
+        with patch.object(video, "session_status", roles.get):
+            process_request = await self.process_request({"EXTRA_HOSTS": ""})
+            for cookie, refused in (("kvm_session=view", True), ("kvm_session=op", False),
+                                    ("kvm_session=away", False), ("", False)):
+                with self.subTest(cookie=cookie):
+                    answer = await process_request(FakeConnection(), types.SimpleNamespace(
+                        path="/bmc-vnc", headers={"Host": "kvm.lab", "Origin": "https://kvm.lab",
+                                                  "Cookie": cookie}))
+                    self.assertEqual(answer, (403, "Operator role required") if refused else None)
+
+    async def test_without_extra_hosts_only_the_host_itself(self):
+        process_request = await self.process_request({"EXTRA_HOSTS": "", "KVM_BMC_VIDEO_ORIGINS": ""})
+        self.assertFalse(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
 
 
 def ask_ready(port):

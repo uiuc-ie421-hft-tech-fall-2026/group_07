@@ -131,7 +131,8 @@ To use the name, turn on HTTPS Certificates in the Tailscale admin console (DNS 
 
 **Cloudflare Tunnel** (a public `https://hub.example.com`): see `config/cloudflared.yml.example`.
 Cloudflare serves a public certificate, so PCs need no CA step. Put Cloudflare Access in front for
-people, and bypass it for `/mcp`: agents authenticate there with their hub token.
+people, and bypass it for `/mcp`: agents authenticate there with their hub token. Add the public
+name to `EXTRA_HOSTS` and restart `kvm-bmc-video`, or the BMC console refuses the tunnel's pages.
 
 ## Files
 

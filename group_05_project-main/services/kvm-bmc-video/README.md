@@ -5,6 +5,11 @@ checks the hub session before proxying it. The X9 bridge keeps one active iKVM
 viewer. Opening the console in a new tab takes over; automatic reconnects cannot
 displace it. A displaced tab offers a reload to take over again.
 
+`/bmc-vnc` accepts a browser whose Origin is the Host Caddy passes on, or one
+of the names in `EXTRA_HOSTS` (from `/etc/kvm/hub-network.conf`) or
+`KVM_BMC_VIDEO_ORIGINS` (in `/etc/kvm/bmc-video.conf`), space separated. A
+Cloudflare Tunnel rewrites Host to `kvm.lab`, so list its public name there.
+
 The bridge reads `/etc/kvm/bmc-targets.ini` through systemd's `bmc-config`
 credential. It uses the shared target parser, including `password_file`,
 `driver = auto`, `web`, and `verify_tls`. With one target, `driver = auto` is

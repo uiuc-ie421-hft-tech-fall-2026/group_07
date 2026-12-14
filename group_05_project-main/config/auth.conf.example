@@ -1,5 +1,5 @@
 # kvm-web password file. No usable account is shipped.
-# Format: username:argon2_hash:role (operator | admin).
+# Format: username:argon2_hash:role (admin | operator | viewer).
 # install.sh prompts for a new admin password on first installation.
 # To provision manually without putting the password in command history:
 #   bash scripts/gen_password.sh | sudo tee /etc/kvm/auth.conf >/dev/null

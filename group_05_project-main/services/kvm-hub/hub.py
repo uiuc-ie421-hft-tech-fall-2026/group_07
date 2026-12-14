@@ -125,6 +125,10 @@ def snippets(host, token="<TOKEN>", name="hub"):
 
 # --- the service ---------------------------------------------------------------------------
 
+class ConsoleUnavailable(Exception):
+    """kvm-web could not say whose session a cookie is."""
+
+
 class HubService:
     def __init__(self, hub, tokens, agents, auth_url=None, ca_path=None, network_conf=None, fleet=None):
         self.hub = hub
@@ -140,7 +144,9 @@ class HubService:
         self.cache_lock = threading.Lock()
 
     def console_user(self, cookie):
-        """Ask kvm-web who owns this session cookie; cached briefly."""
+        """Ask kvm-web who owns this session cookie; cached briefly. None when kvm-web says
+        the session is not valid; ConsoleUnavailable when kvm-web could not answer, which is
+        not cached, so a kvm-web restart does not sign anyone out."""
         if not cookie:
             return None
         key = hashlib.sha256(cookie.encode()).hexdigest()
@@ -153,9 +159,13 @@ class HubService:
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
                 user = json.loads(response.read())
-        except (urllib.error.URLError, OSError, ValueError):
+        except urllib.error.HTTPError as error:
+            if error.code != 401:
+                raise ConsoleUnavailable(f"kvm-web answered {error.code}") from error
             user = None
-        if user and user.get("role") not in ROLE_RANK:
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise ConsoleUnavailable("kvm-web did not answer") from error
+        if not isinstance(user, dict) or user.get("role") not in ROLE_RANK:
             user = None
         with self.cache_lock:
             self.session_cache[key] = (now + 15, user)
@@ -364,7 +374,11 @@ class Handler(BaseHTTPRequestHandler):
     # /hub/api
 
     def console_api(self, method, path):
-        user = self.service.console_user(self.headers.get("Cookie", ""))
+        try:
+            user = self.service.console_user(self.headers.get("Cookie", ""))
+        except ConsoleUnavailable:
+            return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
+                                  {"Retry-After": "5"})
         if user is None:
             return self.send_json(401, {"error": "sign in to the console first"})
         rank = ROLE_RANK[user["role"]]

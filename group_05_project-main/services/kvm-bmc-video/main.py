@@ -5,6 +5,7 @@ ATEN's short ClientInit deadline requires injecting it with credentials.
 """
 import asyncio
 from http import HTTPStatus
+import json
 import os
 from pathlib import Path
 import struct
@@ -254,6 +255,53 @@ READY_FAILED_TTL = 10
 STALE_FAILURE_WAIT = 3
 
 
+# kvm-web, which says whether a viewer's console session still holds, and how often an open
+# viewer is checked: a signed-out, removed or demoted user loses the console within this.
+KVM_WEB_URL = os.environ.get("KVM_WEB_URL", "http://127.0.0.1:8000").rstrip("/")
+SESSION_RECHECK_S = float(os.environ.get("KVM_SESSION_RECHECK_S") or 30)
+
+
+CONTROL_ROLES = ("admin", "operator")
+
+
+def session_status(cookie):
+    """kvm-web's answer for this console session: 200 with an operator or admin, 403 for a
+    role that may only watch (a viewer), 401 once it has ended, or None when kvm-web could
+    not be asked; a kvm-web restart must not close the viewer."""
+    request = urllib.request.Request(KVM_WEB_URL + "/api/auth/me", headers={"Cookie": cookie})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            user = json.loads(response.read())
+            return 200 if isinstance(user, dict) and user.get("role") in CONTROL_ROLES else 403
+    except urllib.error.HTTPError as error:
+        return error.code
+    except (OSError, ValueError):
+        return None
+
+
+async def close_when_session_ends(websocket, cookie):
+    """Close the viewer once kvm-web no longer accepts its session; the bridge then ends."""
+    while True:
+        await asyncio.sleep(SESSION_RECHECK_S)
+        if await asyncio.to_thread(session_status, cookie) in (401, 403):
+            await websocket.close(code=1008, reason="Session ended")
+            return
+
+
+def extra_origins():
+    """Hosts a browser may open /bmc-vnc from besides the Host Caddy passes on: EXTRA_HOSTS
+    from /etc/kvm/hub-network.conf and KVM_BMC_VIDEO_ORIGINS, space separated, as names or
+    origins. A Cloudflare Tunnel sends Host kvm.lab for a page served as its public name."""
+    names = (os.environ.get("EXTRA_HOSTS", "") + " " + os.environ.get("KVM_BMC_VIDEO_ORIGINS", "")).split()
+    return {urllib.parse.urlsplit(name if "//" in name else "//" + name).netloc.lower()
+            for name in names} - {""}
+
+
+def origin_allowed(origin, host, extra):
+    netloc = urllib.parse.urlsplit(origin).netloc.lower()
+    return bool(netloc) and (netloc == host.lower() or netloc in extra)
+
+
 class Readiness:
     """check_ready for /bmc-video-ready, answered within READY_BUDGET. One check runs at a time;
     requests share it, and a request that stops waiting leaves it running for later ones. Its
@@ -299,6 +347,7 @@ async def main():
     readiness = Readiness(target)
     admission = asyncio.Lock()
     active = None
+    extra = extra_origins()
 
     async def process_request(connection, request):
         path = urllib.parse.urlsplit(request.path).path
@@ -311,9 +360,12 @@ async def main():
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
         if path != "/bmc-vnc":
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
-        origin = request.headers.get("Origin", "")
-        if urllib.parse.urlparse(origin).netloc != request.headers.get("Host", ""):
+        if not origin_allowed(request.headers.get("Origin", ""), request.headers.get("Host", ""), extra):
             return connection.respond(HTTPStatus.FORBIDDEN, "Origin mismatch")
+        # The console types and clicks on the server: a viewer may not open it.
+        cookie = request.headers.get("Cookie", "")
+        if cookie and await asyncio.to_thread(session_status, cookie) == 403:
+            return connection.respond(HTTPStatus.FORBIDDEN, "Operator role required")
         return None
 
     async def handler(websocket):
@@ -331,6 +383,9 @@ async def main():
                 old_task.cancel()
                 await asyncio.gather(old_task, return_exceptions=True)
             active = (current, websocket)
+        # Caddy let this viewer in with a console session cookie; keep checking it.
+        cookie = getattr(websocket.request, "headers", {}).get("Cookie", "")
+        watcher = asyncio.create_task(close_when_session_ends(websocket, cookie)) if cookie else None
         try:
             await bridge(websocket, target)
         except asyncio.CancelledError:
@@ -339,6 +394,8 @@ async def main():
             # Never log token values or raw frames.
             print("iKVM connection ended:", type(error).__name__, flush=True)
         finally:
+            if watcher is not None:
+                watcher.cancel()
             if active is not None and active[0] is current:
                 active = None
 

@@ -18,7 +18,13 @@ bool auth_disabled();
 bool auth_is_public(const struct mg_http_message *hm);
 
 // Validate Cookie kvm_session (or auth disabled). Fills out if non-null.
+// A session counts only while its user is still in auth.conf with the same role.
 bool auth_check(const struct mg_http_message *hm, AuthUser *out);
+
+// The request's session token ("" if none), and whether a token is still a valid
+// session, so long-lived sockets can be closed once theirs has ended.
+std::string auth_session_token(const struct mg_http_message *hm);
+bool auth_session_token_valid(const std::string &token, AuthUser *out = nullptr);
 
 // Handle /api/auth/* routes. Returns true if handled.
 bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm);
@@ -37,3 +43,9 @@ bool auth_consume_confirm_token(const std::string &token, const std::string &use
 
 // True if role is admin (case-sensitive per catalog: "admin").
 bool auth_is_admin(const AuthUser &u);
+
+// The roles that may sign in: admin, operator and viewer.
+bool auth_role_known(const std::string &role);
+
+// True if the user may change anything (admin or operator); a viewer only reads.
+bool auth_can_control(const AuthUser &u);

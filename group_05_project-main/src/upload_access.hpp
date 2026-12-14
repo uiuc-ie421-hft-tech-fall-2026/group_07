@@ -18,7 +18,7 @@ inline UploadHooks upload_access_hooks() {
     return {
         [](const mg_http_message *hm, std::string &user) {
             AuthUser session;
-            if (!auth_check(hm, &session)) return false;
+            if (!auth_check(hm, &session) || !auth_can_control(session)) return false;
             user = session.user;
             return true;
         },

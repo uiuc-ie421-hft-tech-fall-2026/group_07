@@ -33,9 +33,14 @@
     <script>
       (async function () {
         // Only follow a same-origin path after sign-in; never an absolute or script URL.
+        // Resolve it as the browser would, since it drops tabs and newlines and reads \ as /.
         function safeNext() {
           const next = new URLSearchParams(location.search).get("next") || "/";
-          return /^\/(?![\/\\])/.test(next) ? next : "/";
+          try {
+            const url = new URL(next, location.origin);
+            if (url.origin === location.origin) return url.pathname + url.search + url.hash;
+          } catch (_) {}
+          return "/";
         }
 
         try {
