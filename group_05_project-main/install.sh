@@ -11,9 +11,9 @@ if [[ ! "$KVM_HOST" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]]; then
     exit 1
 fi
 
-echo "Installing build, password hashing, and HTTPS dependencies..."
+echo "Installing build, password hashing, HTTPS and video capture dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils
 
 # Build beside the running copy first. If this fails, nothing has been stopped,
 # rotated or replaced, and the KVM keeps running.

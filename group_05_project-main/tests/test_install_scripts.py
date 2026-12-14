@@ -88,6 +88,15 @@ class InstallScriptTest(unittest.TestCase):
         self.assertFalse((self.project / "build-old").exists())
         self.assertIn("systemctl restart kvm-web", self.sudo_commands())
 
+    def test_installs_the_video_tools_the_stream_scripts_run(self):
+        # stream_loop.sh runs ffmpeg; init_csi.sh and stream_loop.sh run v4l2-ctl (v4l-utils).
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installs = [c.split() for c in self.sudo_commands() if c.startswith("apt-get install")]
+        self.assertEqual(len(installs), 1, installs)
+        for package in ("ffmpeg", "v4l-utils"):
+            self.assertIn(package, installs[0])
+
 
 class UninstallScriptTest(unittest.TestCase):
     def setUp(self):
