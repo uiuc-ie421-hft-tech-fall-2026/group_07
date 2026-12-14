@@ -6,7 +6,9 @@
 
 #include <cctype>
 #include <cerrno>
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -88,6 +90,24 @@ std::string login_client(struct mg_connection *c, const struct mg_http_message *
   return address;
 }
 
+// The throttle's key for a client address. One IPv6 host usually holds a whole
+// /64, so IPv6 addresses share a bucket per /64; IPv4 is per address.
+std::string login_bucket(std::string address) {
+  if (address.size() > 2 && address.front() == '[' && address.back() == ']')
+    address = address.substr(1, address.size() - 2);
+  struct in6_addr v6{};
+  if (address.find(':') == std::string::npos || inet_pton(AF_INET6, address.c_str(), &v6) != 1)
+    return address;
+  if (IN6_IS_ADDR_V4MAPPED(&v6)) {
+    char v4[INET_ADDRSTRLEN];
+    if (inet_ntop(AF_INET, &v6.s6_addr[12], v4, sizeof(v4))) return v4;
+  }
+  std::memset(&v6.s6_addr[8], 0, 8);
+  char text[INET6_ADDRSTRLEN];
+  if (!inet_ntop(AF_INET6, &v6, text, sizeof(text))) return address;
+  return std::string(text) + "/64";
+}
+
 // Seconds the client must still wait, or 0 if it may try.
 int login_wait_seconds(const std::string &client) {
   auto it = g_login_failures.find(client);
@@ -98,12 +118,22 @@ int login_wait_seconds(const std::string &client) {
 
 void login_record_failure(const std::string &client) {
   time_t now = std::time(nullptr);
-  if (g_login_failures.size() >= 1024) {
+  if (g_login_failures.size() >= 1024 && !g_login_failures.count(client)) {
     for (auto it = g_login_failures.begin(); it != g_login_failures.end();) {
       bool stale = it->second.blocked_until <= now && now - it->second.window_start > kLoginWindowSec;
       it = stale ? g_login_failures.erase(it) : std::next(it);
     }
-    if (g_login_failures.size() >= 1024) g_login_failures.clear();
+    // Still full: forget the oldest clients that are not locked out. A lockout
+    // is never dropped early, so filling the table cannot lift one.
+    while (g_login_failures.size() >= 1024) {
+      auto oldest = g_login_failures.end();
+      for (auto it = g_login_failures.begin(); it != g_login_failures.end(); ++it) {
+        if (it->second.blocked_until > now) continue;
+        if (oldest == g_login_failures.end() || it->second.window_start < oldest->second.window_start) oldest = it;
+      }
+      if (oldest == g_login_failures.end()) break;
+      g_login_failures.erase(oldest);
+    }
   }
   LoginFailures &entry = g_login_failures[client];
   if (now - entry.window_start > kLoginWindowSec) {
@@ -372,6 +402,17 @@ bool lookup_credentials(const std::string &username, const std::string &password
     out->role = r.role;
     return true;
   }
+  // An unknown user takes as long as a wrong password, so the answer's timing
+  // does not say which usernames exist: check against a real user's hash and
+  // ignore the result.
+  const AuthRecord *decoy = &records.front();
+  for (const auto &r : records) {
+    if (r.hash.compare(0, 7, "$argon2") == 0) {
+      decoy = &r;
+      break;
+    }
+  }
+  (void)verify_password(decoy->hash, password);
   return false;
 }
 
@@ -570,7 +611,8 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     }
 
     const std::string client = login_client(c, hm);
-    if (int wait = login_wait_seconds(client)) {
+    const std::string bucket = login_bucket(client);
+    if (int wait = login_wait_seconds(bucket)) {
       audit_log("anonymous", "login", client, "api", "throttled");
       char retry[64];
       std::snprintf(retry, sizeof(retry), "Content-Type: application/json\r\nRetry-After: %d\r\n", wait);
@@ -598,16 +640,16 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
                         lookup_credentials(attempt->user, attempt->pass, &attempt->found);
           std::fill(attempt->pass.begin(), attempt->pass.end(), '\0');
         },
-        [attempt, client, secure](struct mg_connection *conn) {
+        [attempt, client, bucket, secure](struct mg_connection *conn) {
           if (!attempt->ok) {
             // Do not echo username/password
-            login_record_failure(client);
+            login_record_failure(bucket);
             audit_log("anonymous", "login", client, "api", "denied");
             if (conn) json_error(conn, 401, "invalid_credentials", "invalid username or password");
             return;
           }
           const AuthUser &u = attempt->found;
-          g_login_failures.erase(client);
+          g_login_failures.erase(bucket);
           audit_log(u.user, "login", client, "api", "ok");
           std::string token = random_token_hex(32);
           time_t exp = std::time(nullptr) + g_session_ttl;

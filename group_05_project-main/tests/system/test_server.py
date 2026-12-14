@@ -29,6 +29,11 @@ BOUNDARY = "KvmSystemIntegrationBoundary"
 
 
 class ServerTests(unittest.TestCase):
+    # Extra server environment for particular tests.
+    SERVER_ENV = {
+        "test_a_full_throttle_table_does_not_lift_a_lockout": {"KVM_LOGIN_LOCKOUT_S": "120"},
+    }
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="kvm-system-test-")
         self.addCleanup(self.temp.cleanup)
@@ -89,6 +94,7 @@ class ServerTests(unittest.TestCase):
             "KVM_TEST_LED_STATE": str(self.led_file),
             "LOG_LEVEL": "error",
         })
+        env.update(self.SERVER_ENV.get(self._testMethodName, {}))
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -383,6 +389,35 @@ class ServerTests(unittest.TestCase):
         other = {"X-Forwarded-For": "203.0.113.51, 127.0.0.1"}
         self.assertEqual(self.request("POST", "/api/auth/login", right, headers=other)[0], 200)
         self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
+
+    def test_ipv6_sign_ins_are_throttled_per_64(self):
+        wrong = {"username": "admin", "password": "not-the-password"}
+        right = {"username": "admin", "password": PASSWORD}
+        for _ in range(5):
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong,
+                                          headers={"X-Forwarded-For": "2001:db8::1"})[0], 401)
+        # The next address in the same /64 is the same host as far as the throttle goes.
+        self.assertEqual(self.request("POST", "/api/auth/login", right,
+                                      headers={"X-Forwarded-For": "2001:db8::2"})[0], 429)
+        self.assertEqual(self.request("POST", "/api/auth/login", right,
+                                      headers={"X-Forwarded-For": "2001:db8:0:1::1"})[0], 200)
+
+    def test_a_full_throttle_table_does_not_lift_a_lockout(self):
+        wrong = {"username": "admin", "password": "not-the-password"}
+        right = {"username": "admin", "password": PASSWORD}
+        locked = {"X-Forwarded-For": "203.0.113.9"}
+        for _ in range(5):
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong, headers=locked)[0], 401)
+        # One failure each from more addresses than the table holds.
+        for number in range(1100):
+            other = {"X-Forwarded-For": f"198.18.{number // 256}.{number % 256}"}
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong, headers=other)[0], 401)
+        self.assertEqual(self.request("POST", "/api/auth/login", right, headers=locked)[0], 429)
+
+    def test_unknown_users_are_refused_like_wrong_passwords(self):
+        status, _, body = self.request("POST", "/api/auth/login",
+                                       {"username": "nobody", "password": PASSWORD})
+        self.assertEqual((status, json.loads(body)["error"]), (401, "invalid_credentials"))
 
     def test_netboot_catalog_requires_session_and_audits_mutation(self):
         self.assertEqual(self.request("GET", "/api/netboot")[0], 401)
