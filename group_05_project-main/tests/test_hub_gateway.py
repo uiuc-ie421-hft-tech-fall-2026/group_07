@@ -795,6 +795,21 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(self.service.agents.get(waiting["id"]).awaiting["name"], "reset_bmc")
         self.service.agents.decide(waiting["id"], False, user="bob", role="operator", wait=True)  # declining is fine
 
+    def test_confirm_destructive_asks_for_harmful_arguments_to_mild_tools(self):
+        self.configure(ACCESS="control", CONFIRM="destructive")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="serial_console",
+                          input={"server": "x9-lab", "text": "reboot\n"}), stop="tool_use"),
+        ]
+        waiting = self.chat("reboot it from the shell")
+        self.assertEqual(waiting["awaiting"]["name"], "serial_console")
+        self.assertTrue(mcp.is_destructive("set_fan_duty", {"zone": 0, "percent": 0, "force_low": True}))
+        self.assertTrue(mcp.is_destructive("set_boot_device", {"device": "pxe", "persistent": True}))
+        self.assertTrue(mcp.is_destructive("serial_console", {"keys": ["ctrl-alt-del"]}))
+        self.assertFalse(mcp.is_destructive("serial_console", {"seconds": 5}))
+        self.assertFalse(mcp.is_destructive("set_fan_duty", {"zone": 0, "percent": 50}))
+        self.assertFalse(mcp.is_destructive("set_boot_device", {"device": "pxe"}))
+
     def test_watch_records_alerts_only(self):
         self.configure(ACCESS="full", CONFIRM="never")
         self.anthropic.replies = [message(block("text", text="ALERT: x9-lab FAN2 reads 0 RPM."))]

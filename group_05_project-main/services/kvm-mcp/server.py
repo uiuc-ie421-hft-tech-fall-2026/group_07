@@ -575,6 +575,21 @@ def required_level(name, args):
     return level
 
 
+def is_destructive(name, args):
+    """Whether one call can do lasting harm: the tool's destructiveHint, or arguments that make a
+    milder tool dangerous (typing into the host's console, fans below the floor, a lasting boot change)."""
+    if TOOLS_BY_NAME[name]["annotations"]["destructiveHint"]:
+        return True
+    args = args if isinstance(args, dict) else {}
+    if name == "serial_console":
+        return bool(args.get("keys") or args.get("text") or args.get("takeover"))
+    if name == "set_fan_duty":
+        return bool(args.get("force_low"))
+    if name == "set_boot_device":
+        return bool(args.get("persistent"))
+    return False
+
+
 def public_tool(spec):
     level = spec["level"]
     description = spec["description"]

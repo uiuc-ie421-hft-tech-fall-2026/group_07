@@ -137,6 +137,15 @@ def call_level(name, args):
         return mcp.TOOLS_BY_NAME[name]["level"]
 
 
+def call_destructive(name, args):
+    if name in HUB_TOOLS_BY_NAME:
+        return HUB_TOOLS_BY_NAME[name]["annotations"]["destructiveHint"]
+    try:
+        return mcp.is_destructive(name, args)
+    except Exception:
+        return mcp.TOOLS_BY_NAME[name]["annotations"]["destructiveHint"]
+
+
 def level_allowed(level, cap):
     return ACCESS_LEVELS.index(level) <= ACCESS_LEVELS.index(cap)
 
@@ -1071,7 +1080,7 @@ class AgentHost:
             if any(str(key).upper() in SENSITIVE_SETTINGS for key in changes):
                 return "ask"
         policy = values["CONFIRM"]
-        destructive = spec["annotations"]["destructiveHint"]
+        destructive = call_destructive(name, args)
         if policy == "control" and level != "read" or policy == "destructive" and destructive:
             return "ask"
         return "run"
