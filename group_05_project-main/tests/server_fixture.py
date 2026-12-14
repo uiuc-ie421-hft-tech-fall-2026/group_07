@@ -4,7 +4,6 @@ import functools
 import http.server
 import json
 import os
-import socket
 import subprocess
 import tempfile
 import threading
@@ -15,12 +14,9 @@ from pathlib import Path
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-
-
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+# What the netboot menu names as its HTTP server. Only text to the server, so not its own port,
+# which is known only once it listens.
+NETBOOT_HOST = "netboot.test:8000"
 
 
 class QuietFileHandler(http.server.SimpleHTTPRequestHandler):
@@ -34,7 +30,9 @@ class ServerFixture:
     The executable defaults to ``KVM_TEST_BINARY`` or ``build/kvm-web-test``.
     Tests can use the fixture as a context manager or call ``start``/``stop``
     directly. The test binary uses link wrappers for hardware calls and
-    records shell commands to ``command_log``.
+    records shell commands to ``command_log``. kvm-web picks a free port
+    itself (PORT=0) and writes it to ``port_file``; a restart asks for the
+    same one again, so ``port`` and ``base`` stay valid.
     """
 
     def __init__(self, executable=None, enabled=True, extra_env=None):
@@ -52,6 +50,7 @@ class ServerFixture:
         self.remote = None
         self.command_log = None
         self.port = None
+        self.port_file = None
         self.source_port = None
         self.base = None
         self.env = None
@@ -70,24 +69,24 @@ class ServerFixture:
 
             self.command_log = self.root / "commands.log"
 
-            self.source_port = free_port()
             handler = functools.partial(QuietFileHandler, directory=str(self.remote))
-            self.source_server = http.server.ThreadingHTTPServer(("127.0.0.1", self.source_port), handler)
+            self.source_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            self.source_port = self.source_server.server_address[1]
             self.source_thread = threading.Thread(target=self.source_server.serve_forever, daemon=True)
             self.source_thread.start()
 
-            self.port = free_port()
-            self.base = f"http://127.0.0.1:{self.port}"
+            self.port_file = self.root / "kvm-web.port"
             env = os.environ.copy()
             env.update({
-                "PORT": str(self.port),
+                "PORT": "0",
+                "KVM_PORT_FILE": str(self.port_file),
                 "ENABLE": "1" if self.enabled else "0",
                 "NETBOOT_ENABLED": "1" if self.enabled else "0",
                 "NETBOOT_IMAGE_ROOT": str(self.images),
                 "NETBOOT_RESCUE_ROOT": str(self.root / "rescue"),
                 "NETBOOT_NFS_EXPORTS_FILE": str(self.root / "kvm-rescue.exports"),
                 "NETBOOT_MENU_PATH": str(self.root / "http" / "boot" / "menu.ipxe"),
-                "NETBOOT_HTTP_HOST": f"127.0.0.1:{self.port}",
+                "NETBOOT_HTTP_HOST": NETBOOT_HOST,
                 "NETBOOT_MAX_IMAGE_BYTES": str(1024 * 1024),
                 "KVM_TEST_COMMAND_LOG": str(self.command_log),
                 "KVM_AUTH_DISABLED": "1",
@@ -114,9 +113,18 @@ class ServerFixture:
                 stdout=self._log_file,
                 stderr=subprocess.STDOUT,
             )
-            for _ in range(100):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
                 if self.proc.poll() is not None:
                     raise RuntimeError(self._startup_error(f"kvm-web exited with {self.proc.returncode}"))
+                if self.port is None:
+                    try:
+                        self.port = int(self.port_file.read_text())
+                    except (OSError, ValueError):
+                        time.sleep(0.05)
+                        continue
+                    self.base = f"http://127.0.0.1:{self.port}"
+                    self.env["PORT"] = str(self.port)  # a restart takes the same port again
                 try:
                     with urllib.request.urlopen(self.base + "/api/netboot", timeout=0.5) as response:
                         if response.status == 200:

@@ -1330,10 +1330,23 @@ int main(int argc, char *argv[]) {
         std::cerr << "Failed to listen on " << http_addr << std::endl;
         return 1;
     }
+    // PORT=0 takes a free port. KVM_PORT_FILE, if set, receives the port bound, written whole
+    // (by rename), so whoever started the server knows where it is without racing for a port.
+    const unsigned bound_port = mg_ntohs(listener->loc.port);
+    if (const char *port_file = std::getenv("KVM_PORT_FILE"); port_file && *port_file) {
+        const std::string temp = std::string(port_file) + ".tmp";
+        std::ofstream out(temp, std::ios::trunc);
+        out << bound_port << "\n";
+        out.close();
+        if (!out || std::rename(temp.c_str(), port_file) != 0) {
+            std::cerr << "Failed to write the listening port to " << port_file << std::endl;
+            return 1;
+        }
+    }
     deferred_init(&mgr, listener->id);
     power_led_start();
 
-    std::cout << "PiKVM Server Started on " << http_addr << std::endl;
+    std::cout << "PiKVM Server Started on http://" << listen << ":" << bound_port << std::endl;
     if (listen != "127.0.0.1" && !auth_disabled()) {
         std::cout << "Note: listening on " << listen
                   << " with auth enabled. Prefer LISTEN_ADDR=127.0.0.1 behind Caddy.\n";

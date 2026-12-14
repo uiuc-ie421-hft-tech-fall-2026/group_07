@@ -35,7 +35,8 @@ Pi even when the real NBD device is present.
 | `make test-scripts` | Bash syntax validation for installation and device scripts. |
 | `make test-install-scripts` | `install.sh` and `uninstall.sh` with a fake `sudo` and `make`: a failed build stops nothing and keeps the running binary, and uninstall unlinks `/opt/pikvm` but leaves an ordinary directory there in place. |
 
-The API fixture starts `build/kvm-web-test`, which links the production server
+The API fixture starts `build/kvm-web-test` with `PORT=0`: kvm-web takes a free
+port and writes it to the file `KVM_PORT_FILE` names. The test binary links the production server
 objects with test-only hardware wrappers. The wrappers deny device opens and
 ioctls, record `system()` commands without executing them, and remove hardware
 delays. Tests inspect the recorded commands, including injected failure paths.

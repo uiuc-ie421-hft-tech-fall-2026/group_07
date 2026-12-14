@@ -96,10 +96,10 @@ class ServerTests(unittest.TestCase):
             "LOG_LEVEL": "error",
         })
         env.update(self.SERVER_ENV.get(self._testMethodName, {}))
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        env["PORT"] = str(self.port)
+        # The server takes a free port itself and says which, so none can be taken in between.
+        port_file = self.root / "kvm-web.port"
+        env.update(PORT="0", KVM_PORT_FILE=str(port_file))
+        self.port = None
         self.log = tempfile.TemporaryFile(mode="w+b")
         self.addCleanup(self.log.close)
         self.process = subprocess.Popen(
@@ -111,6 +111,12 @@ class ServerTests(unittest.TestCase):
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 self.fail("Server exited during startup:\n" + self.server_log())
+            if self.port is None:
+                try:
+                    self.port = int(port_file.read_text())
+                except (OSError, ValueError):
+                    time.sleep(0.01)
+                    continue
             try:
                 if self.request("GET", "/login.html")[0] == 200:
                     self.pin_log.write_text("")  # Exclude startup pin setup.
