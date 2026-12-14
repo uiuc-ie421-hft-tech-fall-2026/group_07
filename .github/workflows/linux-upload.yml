@@ -19,7 +19,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: group_05_project-main
+        working-directory: group_07_project-main
 
     steps:
       - name: Check out source

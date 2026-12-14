@@ -1,6 +1,6 @@
 # Adversarial Audit of `plans/` (cold review)
 
-Reviewer stance: no authorship bias. Cross-checked plans against each other and against `group_05_project-main/` prototype behavior.
+Reviewer stance: no authorship bias. Cross-checked plans against each other and against `group_07_project-main/` prototype behavior.
 
 ## Remediation status (2026-10-15)
 

@@ -1,6 +1,6 @@
 # Feature 2 — Management Integration (BMC)
 
-**Science hook:** A separate management controller can report observations when the host OS is down; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** A separate management controller can report observations when the host OS is down; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 > **Platform note (2026-11-16):** written for a single Raspberry Pi 4. The platform is now an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator; see [ARCHITECTURE.md](../ARCHITECTURE.md) and [BOM-AND-PORTS.md](../BOM-AND-PORTS.md). The BMC is now the preferred control path when present, not an optional extra.
 

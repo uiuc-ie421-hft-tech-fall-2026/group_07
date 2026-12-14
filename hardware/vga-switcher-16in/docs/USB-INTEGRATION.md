@@ -24,7 +24,7 @@ The [TI TS3USB221A](https://www.ti.com/lit/ds/symlink/ts3usb221a.pdf) illustrate
 
 ## Software and virtual-media switching
 
-`../../../group_05_project-main/scripts/usb_gadget.sh` already creates keyboard, mouse and mass-storage functions. It currently advertises a bus-powered configuration with `bmAttributes=0xa0`; that needs review for the final separately powered device, along with MaxPower and wakeup behavior. No gadget script changes are included here because the actual USB power/interface design is not fixed.
+`../../../group_07_project-main/scripts/usb_gadget.sh` already creates keyboard, mouse and mass-storage functions. It currently advertises a bus-powered configuration with `bmAttributes=0xa0`; that needs review for the final separately powered device, along with MaxPower and wakeup behavior. No gadget script changes are included here because the actual USB power/interface design is not fixed.
 
 Before switching away from a host, release pressed keys/buttons and safely detach virtual media. Block a channel change while writable media is active unless the user explicitly accepts forced disconnect; a USB disconnect can interrupt host writes. Then unbind/disconnect the gadget, open all USB paths, change both selectors, verify selected-host VBUS, attach the new path and rebind as appropriate. Allow the new server to enumerate. Timing and error recovery need implementation and testing with the selected controller; the existing VGA-only 1 ms sequence is not a USB switching protocol.
 

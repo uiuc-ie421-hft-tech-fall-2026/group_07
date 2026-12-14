@@ -1,6 +1,6 @@
 # Feature 1 — Network Boot
 
-**Science hook:** Network boot trades local media for an isolated network failure domain; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** Network boot trades local media for an isolated network failure domain; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 **Proposal goal:** Serve RAM-resident distro and utility images over the target’s NIC, with iSCSI for persistent storage. Stop relying solely on USB-emulated boot media.
 

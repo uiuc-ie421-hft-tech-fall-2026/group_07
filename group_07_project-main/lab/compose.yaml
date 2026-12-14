@@ -1,6 +1,6 @@
 # Virtual lab: the hub plus four fake BMC servers, no hardware. See lab/README.md.
 #
-#   docker compose -f lab/compose.yaml up --build      (from group_05_project-main/)
+#   docker compose -f lab/compose.yaml up --build      (from group_07_project-main/)
 #   open http://localhost:8080   ->  admin / lab-password-123
 name: ie421-lab
 

@@ -1,6 +1,6 @@
 # Feature 10 — BMC Deep Dive (ipmitool, Redfish, Fans)
 
-**Science hook:** Cooling policy needs real temperature evidence and a BMC safety hand-back path; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** Cooling policy needs real temperature evidence and a BMC safety hand-back path; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 **Ideas:** Go deeper on **ipmitool** (local vs remote hosts), **Redfish as IPMI replacement**, schema/XML/JSON dumps for inventory; **fan control** — servers often scream fans at max on first power-on unless a “secret” / vendor key or policy is applied; expose that safely for agent/operator.
 

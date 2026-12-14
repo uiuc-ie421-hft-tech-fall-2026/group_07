@@ -1,7 +1,7 @@
 """Transfer receipts and Python caches stay out of commits.
 
 Runs where the repository root is present (CI, the pre-commit snapshot); a
-release copy of group_05_project-main has no root .gitignore and skips.
+release copy of group_07_project-main has no root .gitignore and skips.
 """
 import os
 import shutil
@@ -13,20 +13,20 @@ from pathlib import Path
 from required import needs
 
 ROOT = Path(__file__).resolve().parents[2]
-IGNORE_FILES = (".gitignore", "group_05_project-main/.gitignore")
+IGNORE_FILES = (".gitignore", "group_07_project-main/.gitignore")
 IGNORED = [
     "chassis-review-transfer/transfer.json",
     "__pycache__/conftest.cpython-311.pyc",
     "plans/__pycache__/notes.cpython-311.pyc",
     "hardware/x10dru-3u-dual815/__pycache__/generate.cpython-311.pyc",
-    "group_05_project-main/services/kvm-hub/__pycache__/hub.cpython-311.pyc",
+    "group_07_project-main/services/kvm-hub/__pycache__/hub.cpython-311.pyc",
 ]
 KEPT = [
     # The hardware branch tracks cut files named like this one. A pattern such
     # as *transfer* would hide new ones where core.ignorecase is true (macOS,
     # Windows), so the check runs with it both ways.
     "hardware/x10dru-3u-dual815/cut/S07_motherboard_tray_TRANSFER_DRILL.dxf",
-    "group_05_project-main/services/kvm-hub/hub.py",
+    "group_07_project-main/services/kvm-hub/hub.py",
     "plans/README.md",
 ]
 

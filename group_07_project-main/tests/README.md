@@ -1,6 +1,6 @@
 # Regression tests
 
-Run from `group_05_project-main` on Linux:
+Run from `group_07_project-main` on Linux:
 
 ```sh
 make test

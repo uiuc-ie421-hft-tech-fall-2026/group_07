@@ -1,6 +1,6 @@
 # Feature 7 — Diskless / Hybrid Netboot (NFS + iSCSI + Pi NVMe)
 
-**Science hook:** RAM rescue and remote storage have different persistence and failure properties; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** RAM rescue and remote storage have different persistence and failure properties; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 **Idea (mentor preference):** PXE should **not** have to be totally RAM-based. Prefer: PXE a small kernel/initramfs → enough drivers to talk to the network → mount **NFS or iSCSI** backed by an **NVMe on the Raspberry Pi**. Read-only root can live in local RAM (or nfsroot RO); **persistent writes go to a netdisk**.
 

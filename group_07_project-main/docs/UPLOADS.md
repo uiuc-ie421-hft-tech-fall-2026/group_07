@@ -12,7 +12,7 @@ Parsing and upload disk operations run on bounded background workers, so slow wr
 
 ## Edited files
 
-Paths below are relative to `group_05_project-main/`.
+Paths below are relative to `group_07_project-main/`.
 
 | File | Change |
 | --- | --- |
@@ -68,7 +68,7 @@ Use a session cookie from a successful login and trust the configured Caddy cert
 The integration tests require Python 3 and a POSIX C/C++ toolchain. They run the production upload handler and vendored Mongoose HTTP parser on localhost without Pi hardware.
 
 ```bash
-cd group_05_project-main
+cd group_07_project-main
 make test-upload
 ```
 

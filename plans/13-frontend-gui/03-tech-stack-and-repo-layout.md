@@ -15,7 +15,7 @@
 ## Repo layout (proposed)
 
 ```
-group_05_project-main/
+group_07_project-main/
   web/                    # build output OR keep as src during transition
   web-src/                # NEW source
     index.html

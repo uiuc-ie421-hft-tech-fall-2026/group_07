@@ -1,6 +1,6 @@
 # IE 421 FA26 — Master Implementation Plans
 
-Implementation guides for the **server management hub**, extending `group_05_project-main/`. It began as the Out-of-Band Remote Recovery Platform; recovery is now one job of a hub meant for everyday management, with an agent that handles routine work and alerts on exceptions. The platform is an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator. Feature folders written before 2026-11-16 still say "the Pi" and assume one Raspberry Pi 4 with a USB gadget; read them with [ARCHITECTURE.md](ARCHITECTURE.md) and [BOM-AND-PORTS.md](BOM-AND-PORTS.md), which win on hardware questions.
+Implementation guides for the **server management hub**, extending `group_07_project-main/`. It began as the Out-of-Band Remote Recovery Platform; recovery is now one job of a hub meant for everyday management, with an agent that handles routine work and alerts on exceptions. The platform is an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator. Feature folders written before 2026-11-16 still say "the Pi" and assume one Raspberry Pi 4 with a USB gadget; read them with [ARCHITECTURE.md](ARCHITECTURE.md) and [BOM-AND-PORTS.md](BOM-AND-PORTS.md), which win on hardware questions.
 
 ## Read first (contracts)
 

@@ -27,7 +27,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 git checkout-index --all --prefix="$snapshot/"
-cd "$snapshot/group_05_project-main"
+cd "$snapshot/group_07_project-main"
 # The Makefile sets KVM_TEST_BINARY itself; drop an inherited one anyway so nothing tests a stale binary.
 unset KVM_TEST_BINARY
 # A test that skips for want of a tool or file this machine should have fails instead (tests/required.py).

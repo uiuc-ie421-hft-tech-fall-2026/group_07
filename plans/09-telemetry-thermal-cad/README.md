@@ -1,6 +1,6 @@
 # Feature 9 — Fine Telemetry, Thermal Camera & CAD UI
 
-**Science hook:** Chassis temperature and local DIMM heat are different observations; see the [datacenter science primer](../../group_05_project-main/docs/datacenter-science.md).
+**Science hook:** Chassis temperature and local DIMM heat are different observations; see the [datacenter science primer](../../group_07_project-main/docs/datacenter-science.md).
 
 **Ideas:**
 - Tighter granularity than chassis inlet temp — e.g. **temperature of every memory DIMM**
