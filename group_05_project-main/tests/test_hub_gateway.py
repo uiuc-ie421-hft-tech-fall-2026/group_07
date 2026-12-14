@@ -910,6 +910,16 @@ class HostedAgentTest(GatewayCase):
         self.assertIn("One server: x9-lab.", sent)
         self.assertIn("And now?", sent)
 
+    def test_conversations_are_saved_per_run_not_per_tool_call(self):
+        self.configure()
+        self.anthropic.replies = [
+            message(block("text", text=f"Look {i}."), block("tool_use", id=f"t{i}", name="list_servers", input={}),
+                    stop="tool_use") for i in range(5)] + [message(block("text", text="One server."))]
+        agents = self.service.agents
+        with mock.patch.object(agents, "_save_conversations", wraps=agents._save_conversations) as save:
+            self.chat("What servers are there?")
+        self.assertEqual(save.call_count, 2)  # when the run starts and when it ends
+
     def test_a_restart_drops_the_approval_a_conversation_waited_for(self):
         self.configure(ACCESS="control", CONFIRM="control")
         self.anthropic.replies = [

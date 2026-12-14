@@ -1112,7 +1112,8 @@ class AgentHost:
 
     def _save_conversations(self):
         """Write every conversation to conversations.json (0600, atomically) so a restart keeps the Hub
-        page's chats. It takes no conversation's lock, and nothing that holds self.lock or _save_lock waits
+        page's chats. Called when a run starts, ends or waits for approval, and on each decision, not on
+        every model turn or tool call (the hub's storage is often an SD card). It takes no conversation's lock, and nothing that holds self.lock or _save_lock waits
         for one, so it may be called with or without a conversation locked. A failed write is logged."""
         with self._save_lock:
             with self.lock:
@@ -1162,7 +1163,6 @@ class AgentHost:
                     conversation.log.append(f"Agent: {reply.text}")
                     if reply.stop == "refusal" or not reply.calls:
                         conversation.result_text = reply.text  # the final reply, not a preamble to tool calls
-                    self._save_conversations()
                 if reply.stop == "refusal" or not reply.calls:
                     return
                 truncated = reply.stop in ("max_tokens", "length")
@@ -1256,7 +1256,6 @@ class AgentHost:
                 approved, approver = pending["decisions"][call["id"]]
                 decision = "run" if approved else f"a person ({approver}) declined this action"
             pending["results"].append(self._execute(conversation, call, values, decision, approver))
-            self._save_conversations()
         conversation.messages.extend(conversation.provider.tool_results(pending["results"]))
         conversation.pending = None
         if any(call["name"] not in MEMORY_TOOLS for call in pending["calls"]):
