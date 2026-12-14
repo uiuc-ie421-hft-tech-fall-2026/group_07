@@ -36,7 +36,12 @@ kvm.lab {
 	# Only the login document, its stylesheet, and login API are public.
 	@public path /login.html /styles.css /api/auth/login
 	handle @public {
-		reverse_proxy 127.0.0.1:8000
+		reverse_proxy 127.0.0.1:8000 {
+			# A Cloudflare Tunnel reaches Caddy from loopback: keep its X-Forwarded-For
+			# so each sign-in is throttled per real client, not as one shared address.
+			# (Caddy 2.6.2 has no global trusted_proxies; this is the per-proxy form.)
+			trusted_proxies 127.0.0.1/8 ::1
+		}
 	}
 
 	# kvm-web checks the session and redirects signed-out document requests.

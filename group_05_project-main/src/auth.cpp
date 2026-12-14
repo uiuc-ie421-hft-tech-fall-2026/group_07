@@ -48,26 +48,42 @@ const int kLoginWindowSec = 60;
 int g_login_lockout_s = 60;
 std::map<std::string, LoginFailures> g_login_failures;
 
-// Caddy is the only remote entry point and reaches us over loopback, so its
-// X-Forwarded-For names the real client. Anything else is identified by peer.
+std::string trim(std::string s) {
+  auto start = s.find_first_not_of(" \t\r\n");
+  if (start == std::string::npos) return "";
+  auto end = s.find_last_not_of(" \t\r\n");
+  return s.substr(start, end - start + 1);
+}
+
+bool is_loopback_address(const std::string &address) {
+  return address.compare(0, 4, "127.") == 0 || address == "[::1]" || address == "::1";
+}
+
+// Caddy is the only remote entry point and reaches us over loopback. It replaces
+// X-Forwarded-For with the peer's address, except from the tunnel on loopback
+// (trusted_proxies), where it keeps Cloudflare's list and appends the tunnel's
+// own address. Entries further left are whatever the client sent, so the client
+// is the rightmost address that is not loopback. Anything else is identified by peer.
 std::string login_client(struct mg_connection *c, const struct mg_http_message *hm) {
   char peer[64];
   mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
   std::string address = peer;
-  bool loopback = address == "127.0.0.1" || address == "[::1]" || address == "::1";
   struct mg_str *forwarded = mg_http_get_header((struct mg_http_message *)hm, "X-Forwarded-For");
-  if (loopback && forwarded && forwarded->len > 0) {
-    std::string value(forwarded->buf, forwarded->len);
-    size_t comma = value.find(',');
-    if (comma != std::string::npos) value.resize(comma);
-    size_t start = value.find_first_not_of(" \t");
-    size_t end = value.find_last_not_of(" \t");
-    if (start != std::string::npos) value = value.substr(start, end - start + 1);
-    bool plain = !value.empty() && value.size() <= 45;
-    for (unsigned char ch : value) {
-      if (!std::isxdigit(ch) && ch != '.' && ch != ':') plain = false;
+  if (is_loopback_address(address) && forwarded && forwarded->len > 0) {
+    std::string list(forwarded->buf, forwarded->len);
+    size_t end = list.size();
+    while (end > 0) {
+      size_t comma = list.rfind(',', end - 1);
+      size_t begin = comma == std::string::npos ? 0 : comma + 1;
+      std::string value = trim(list.substr(begin, end - begin));
+      end = comma == std::string::npos ? 0 : comma;
+      bool plain = !value.empty() && value.size() <= 45;
+      for (unsigned char ch : value) {
+        if (!std::isxdigit(ch) && ch != '.' && ch != ':') plain = false;
+      }
+      if (!plain) break;
+      if (!is_loopback_address(value)) return value;
     }
-    if (plain) return value;
   }
   return address;
 }
@@ -112,13 +128,6 @@ std::map<std::string, ConfirmToken> g_confirm_tokens;
 bool action_allowed_for_confirm(const std::string &action) {
   return action == "cmos_clear" || action == "sanitize_drive" ||
          action == "reinstall_os" || action == "agent_destructive";
-}
-
-std::string trim(std::string s) {
-  auto start = s.find_first_not_of(" \t\r\n");
-  if (start == std::string::npos) return "";
-  auto end = s.find_last_not_of(" \t\r\n");
-  return s.substr(start, end - start + 1);
 }
 
 bool mkdir_p(const std::string &path, mode_t mode = 0755) {

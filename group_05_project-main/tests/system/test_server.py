@@ -311,6 +311,22 @@ class ServerTests(unittest.TestCase):
         time.sleep(1.5)
         self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
 
+    def test_tunnel_sign_ins_are_throttled_per_real_client(self):
+        # Through the tunnel Caddy keeps Cloudflare's list and appends the tunnel's
+        # loopback address; whatever the client sent sits further left.
+        wrong = {"username": "admin", "password": "not-the-password"}
+        right = {"username": "admin", "password": PASSWORD}
+        for spoofed in range(5):
+            tunnel = {"X-Forwarded-For": f"198.51.100.{spoofed}, 203.0.113.50, 127.0.0.1"}
+            self.assertEqual(self.request("POST", "/api/auth/login", wrong, headers=tunnel)[0], 401)
+        # A new spoofed entry does not escape the lockout ...
+        tunnel = {"X-Forwarded-For": "198.51.100.99, 203.0.113.50, 127.0.0.1"}
+        self.assertEqual(self.request("POST", "/api/auth/login", right, headers=tunnel)[0], 429)
+        # ... and other tunnel users, and local clients, are not locked out with it.
+        other = {"X-Forwarded-For": "203.0.113.51, 127.0.0.1"}
+        self.assertEqual(self.request("POST", "/api/auth/login", right, headers=other)[0], 200)
+        self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
+
     def test_netboot_catalog_requires_session_and_audits_mutation(self):
         self.assertEqual(self.request("GET", "/api/netboot")[0], 401)
         self.assertEqual(self.request("GET", "/api/netdisk/status")[0], 401)
