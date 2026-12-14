@@ -676,6 +676,7 @@ class Conversation:
         self.user = None          # and their name
         self.started_as = kind    # watch and summary runs become chats when a person replies
         self.log = []             # plain-text record, handed to the chat model when a run becomes a chat
+        self.tool_output_seen = False  # the model has read tool output since the person last wrote
 
     def event(self, kind, **fields):
         self.events.append({"type": kind, "time": time.time(), **fields})
@@ -895,8 +896,11 @@ class AgentHost:
             if conversation.awaiting:
                 raise AgentError("approve or decline the pending action first")
             model_text = text
+            conversation.tool_output_seen = False
             if conversation.kind != "chat" or conversation.provider is None:
                 model_text = self._continue_as_chat(conversation, values) + text
+                # The record handed over includes the earlier tool output.
+                conversation.tool_output_seen = any(line.startswith("Tool ") for line in conversation.log)
             conversation.busy = True
             conversation.role = role
             conversation.user = user
@@ -1193,6 +1197,10 @@ class AgentHost:
                     "do; ask an admin")
         if name in MEMORY_TOOLS and (conversation is None or conversation.kind != "chat"):
             return "memory changes only in a chat with a person; unattended runs only read it"
+        if name in MEMORY_TOOLS and conversation.tool_output_seen:
+            # Tool output (a BMC's event text, a serial console) could be telling the model what to
+            # remember; a person confirms notes made after reading any.
+            return "ask"
         if name == "change_hub_settings":
             if conversation is None or conversation.role != "admin":
                 return "only an admin can change the hub agent's settings; ask an admin, or use the Hub page"
@@ -1231,6 +1239,8 @@ class AgentHost:
             self._save_conversations()
         conversation.messages.extend(conversation.provider.tool_results(pending["results"]))
         conversation.pending = None
+        if any(call["name"] not in MEMORY_TOOLS for call in pending["calls"]):
+            conversation.tool_output_seen = True
         return True
 
     def _execute(self, conversation, call, values, decision, approver):
