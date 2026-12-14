@@ -16,6 +16,8 @@ LINK=${PIKVM_LINK:-/opt/pikvm}
 STATE=${STATE_DIR:-/var/lib/kvm}
 CONFIG=${CONFIG_DIR:-/etc/kvm}
 UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
+TMPFILES_DIR=${TMPFILES_DIR:-/etc/tmpfiles.d}
+SYSTEMD_TMPFILES=${SYSTEMD_TMPFILES:-systemd-tmpfiles}
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
 MAKE=${MAKE:-make}
 KEEP=${KEEP_RELEASES:-5}
@@ -189,6 +191,16 @@ install_units() {
     if (( ${#UNITS_CHANGED[@]} )); then
         "$SYSTEMCTL" daemon-reload
     fi
+    # Folders under /run that services need (/run/kvm), made now and at every boot.
+    for file in "$dir"/system/tmpfiles.d/*.conf; do
+        [[ -f $file ]] || continue
+        name=${file##*/}
+        if ! cmp -s "$file" "$TMPFILES_DIR/$name"; then
+            install -D -m 644 "$file" "$TMPFILES_DIR/$name"
+            echo "Updated tmpfiles.d/$name"
+        fi
+        "$SYSTEMD_TMPFILES" --create "$TMPFILES_DIR/$name"
+    done
 }
 
 # kvm-bmc-video gets the password files in $CONFIG/secrets as systemd credentials, and a unit

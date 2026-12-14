@@ -24,7 +24,9 @@ make BUILD_DIR=build-new
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
 sudo install -d -m 700 /etc/kvm /etc/kvm/secrets /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory /var/lib/kvm/alerts /var/lib/kvm/fans
-sudo install -d -m 755 /run/kvm
+# /run/kvm is on a tmpfs; tmpfiles.d makes it again at every boot.
+sudo install -m 644 system/tmpfiles.d/*.conf /etc/tmpfiles.d/
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/kvm.conf
 if ! sudo test -f /etc/kvm/monitor.conf; then
     sudo install -m 0600 config/monitor.conf.example /etc/kvm/monitor.conf
 fi

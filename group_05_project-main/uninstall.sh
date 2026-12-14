@@ -15,6 +15,9 @@ for unit in "${units[@]}"; do
     sudo rm -f "/etc/systemd/system/$unit"
 done
 sudo rm -f /etc/avahi/services/kvm-hub.service
+for file in system/tmpfiles.d/*.conf; do
+    sudo rm -f "/etc/tmpfiles.d/${file##*/}"
+done
 sudo systemctl daemon-reload
 
 # /opt/pikvm links to the checkout or release the services ran from. Remove the

@@ -41,5 +41,25 @@ class ProtectHomeTest(unittest.TestCase):
                                   f"{path.name} hides /home from a service that may run from a checkout there")
 
 
+class RunFolderTest(unittest.TestCase):
+    def test_every_run_folder_a_unit_writes_is_made_at_boot(self):
+        # /run is emptied at boot; a ReadWritePaths= folder that is missing fails the unit (226/NAMESPACE).
+        declared = set()
+        for conf in SYSTEM.glob("tmpfiles.d/*.conf"):
+            for line in conf.read_text().splitlines():
+                fields = line.split()
+                if len(fields) >= 2 and fields[0] in ("d", "D"):
+                    declared.add(fields[1].rstrip("/"))
+        for path in units():
+            settings = unit_settings(path)
+            runtime = {"/run/" + name for value in settings.get("RuntimeDirectory", []) for name in value.split()}
+            for value in settings.get("ReadWritePaths", []):
+                for folder in value.split():
+                    if not folder.startswith("/run/"):
+                        continue   # a "-" prefix already lets the unit start without it
+                    with self.subTest(unit=path.name, folder=folder):
+                        self.assertIn(folder.rstrip("/"), declared | runtime)
+
+
 if __name__ == "__main__":
     unittest.main()

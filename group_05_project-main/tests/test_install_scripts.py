@@ -101,6 +101,17 @@ class InstallScriptTest(unittest.TestCase):
         self.assertIn("kvm-rescue-clock.timer", UNIT_FILES)
         self.assertEqual(sorted(installed), UNIT_FILES)
 
+    def test_run_folders_are_declared_for_every_boot_before_services_start(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        install = next(i for i, c in enumerate(commands)
+                       if c.split()[:1] == ["install"] and c.split()[-1] == "/etc/tmpfiles.d/")
+        self.assertIn("system/tmpfiles.d/kvm.conf", commands[install].split())
+        create = commands.index("systemd-tmpfiles --create /etc/tmpfiles.d/kvm.conf")
+        self.assertLess(install, create)
+        self.assertLess(create, commands.index("systemctl restart kvm-web"))
+
     def test_installs_the_video_tools_the_stream_scripts_run(self):
         # stream_loop.sh runs ffmpeg; init_csi.sh and stream_loop.sh run v4l2-ctl (v4l-utils).
         result = self.install()
@@ -185,6 +196,7 @@ class UninstallScriptTest(unittest.TestCase):
             with self.subTest(unit=unit):
                 self.assertIn(f"systemctl disable --now {unit}", commands)
                 self.assertIn(f"rm -f /etc/systemd/system/{unit}", commands)
+        self.assertIn("rm -f /etc/tmpfiles.d/kvm.conf", commands)
 
 
 class UsbGadgetScriptTest(unittest.TestCase):
