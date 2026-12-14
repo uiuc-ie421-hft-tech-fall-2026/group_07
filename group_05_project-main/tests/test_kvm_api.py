@@ -163,6 +163,28 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(list((self.server.work / "uploads").iterdir()), [])
         self.assertEqual(self.request("/api/delete", "POST", {"filename": "missing.img"})[0], 500)
 
+    def test_upload_mount_and_delete_accept_the_same_names(self):
+        uploads = self.server.work / "uploads"
+        # Anything that can be uploaded can be mounted and deleted, up to 255 bytes.
+        for filename in ("a" * 196 + ".img", "b" * 251 + ".iso"):
+            with self.subTest(length=len(filename)):
+                self.assertEqual(self.upload(filename)[0], 200)
+                self.assertEqual(self.request("/api/mount_file", "POST", {"filename": filename})[0], 200)
+                self.assertEqual(self.json_request("/api/delete", "POST", {"filename": filename}),
+                                 (200, {"status": "ok", "deleted": filename}))
+                self.assertFalse((uploads / filename).exists())
+        self.assertEqual(self.request("/api/delete", "POST", {"filename": "c" * 252 + ".iso"})[0], 400)
+        # Names that do not start with a letter or digit are refused, so an upload
+        # still being written (".upload-XXXXXX") can be neither mounted nor deleted.
+        (uploads / ".upload-Ab12Cd").write_bytes(b"partial")
+        for filename in (".upload-Ab12Cd", ".hidden.img", "-dash.img", " space.img", "two..dots.img"):
+            with self.subTest(filename=filename):
+                self.assertEqual(self.request("/api/delete", "POST", {"filename": filename})[0], 400)
+                self.assertEqual(self.request("/api/mount_file", "POST", {"filename": filename})[0], 400)
+        self.assertEqual((uploads / ".upload-Ab12Cd").read_bytes(), b"partial")
+        self.assertEqual(sum("lun.0/file" in command and "upload-" in command
+                             for command in self.usb_commands()), 0)
+
     def test_mount_and_eject_sequence_uses_isolated_hardware(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
         self.assertEqual(self.request("/api/mount_file", "POST", {"filename": "missing.img"})[0], 500)

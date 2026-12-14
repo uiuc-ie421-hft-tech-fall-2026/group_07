@@ -119,17 +119,21 @@ bool valid_boundary(const std::string &value) {
 }
 
 bool valid_filename(const std::string &name) {
-    if (name.empty() || name.size() > 255 || !alphanumeric(name[0]) ||
-        name.find("..") != std::string::npos) return false;
-    for (unsigned char ch : name) {
-        if (!alphanumeric(ch) && ch != ' ' && ch != '.' && ch != '_' && ch != '-')
-            return false;
-    }
-    if (name.size() < 5) return false;
+    if (!upload_name_is_safe(name) || name.size() < 5) return false;
     const std::string ext = lower(name.substr(name.size() - 4));
     return ext == ".iso" || ext == ".img";
 }
 }  // namespace
+
+bool upload_name_is_safe(const std::string &name) {
+    if (name.empty() || name.size() > 255 || !alphanumeric(name[0]) ||
+        name.find("..") != std::string::npos) return false;
+    for (unsigned char ch : name) {
+        if (!alphanumeric(ch) && std::string(" ._-()\"").find(static_cast<char>(ch)) == std::string::npos)
+            return false;
+    }
+    return true;
+}
 
 bool upload_parse_content_type(const std::string &value, std::string &boundary) {
     boundary.clear();

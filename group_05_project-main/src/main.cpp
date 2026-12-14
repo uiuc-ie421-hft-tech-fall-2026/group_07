@@ -2,6 +2,7 @@
 #include "kvm_server.hpp" 
 #include "upload_access.hpp"
 #include "upload_storage.hpp"
+#include "upload_worker.hpp"
 #include "auth.hpp"
 #include "audit.hpp"
 #include "gpio.hpp"
@@ -86,19 +87,10 @@ static bool body_is_json_object(const struct mg_str &body) {
     return i < body.len && body.buf[i] == '{';
 }
 
-// HTTP mount and delete requests only accept plain upload basenames, so a
-// request can never name a path outside the upload directory or reach the shell.
+// HTTP mount and delete requests only accept plain upload names
+// (upload_name_is_safe, as uploads do), so a request can never name a path
+// outside the upload directory, an upload still in progress, or reach the shell.
 // set_usb_image keeps its own /dev handling for the internal NBD path.
-static bool is_safe_upload_filename(const std::string &filename) {
-    if (filename.empty() || filename.size() > 180 || filename == "." || filename == "..") return false;
-    for (unsigned char ch : filename) {
-        const bool alphanumeric = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                                  (ch >= '0' && ch <= '9');
-        if (!alphanumeric && ch != ' ' && ch != '.' && ch != '_' && ch != '-' &&
-            ch != '(' && ch != ')' && ch != '"') return false;
-    }
-    return true;
-}
 
 // A JSON string literal, quoted and escaped.
 static std::string json_string(const std::string &value) {
@@ -920,7 +912,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             }
             std::string filename = fname;
             mg_free(fname);
-            if (!filename.empty() && !is_safe_upload_filename(filename)) {
+            if (!filename.empty() && !upload_name_is_safe(filename)) {
                 audit_log(audit_user, "mount_file", "(rejected name)", "usb", "denied");
                 mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
                 return;
@@ -952,7 +944,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             char *fname = mg_json_get_str(json, "$.filename");
             std::string filename = (fname == NULL) ? "" : fname;
             if (fname) mg_free(fname);
-            if (!is_safe_upload_filename(filename)) {
+            if (!upload_name_is_safe(filename)) {
                  mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
             } else {
                 std::string full_path = std::string(s_upload_dir) + "/" + filename;

@@ -5,6 +5,13 @@
 #include <memory>
 #include <string>
 
+// A plain name for a file in the upload directory, the one rule for upload,
+// mount and delete: it starts with a letter or digit (so never names a dotfile
+// such as an in-progress ".upload-XXXXXX"), has at most 255 bytes, no "..", and
+// only letters, digits, space and . _ - ( ) " characters. Uploads also need an
+// .iso or .img extension.
+bool upload_name_is_safe(const std::string &name);
+
 // A valid multipart media type returns true. An empty boundary then means its
 // boundary is missing or invalid; false identifies a malformed/other media type.
 bool upload_parse_content_type(const std::string &value, std::string &boundary);
