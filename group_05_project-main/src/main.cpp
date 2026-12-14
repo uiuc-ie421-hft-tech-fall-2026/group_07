@@ -921,6 +921,16 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
                 return;
             }
+            // A missing image is the request's fault, not the hardware's: say so
+            // before the gadget is touched.
+            struct stat image{};
+            if (!filename.empty() && (stat((std::string(s_upload_dir) + "/" + filename).c_str(), &image) != 0 ||
+                                      !S_ISREG(image.st_mode))) {
+                audit_log(audit_user, "mount_file", filename, "usb", "not_found");
+                mg_http_reply(c, 404, "Content-Type: application/json\r\n",
+                              "{\"status\":\"error\",\"error\":\"not_found\",\"message\":\"No such image\"}\n");
+                return;
+            }
             const std::string action = filename.empty() ? "unmount_file" : "mount_file";
             const std::string user = audit_user;
             run_hardware_action(c, filename.empty() ? "image eject" : "image mount",
@@ -959,6 +969,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 if (remove(full_path.c_str()) == 0) {
                     audit_log(audit_user, "delete", filename, "usb", "ok");
                     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\",\"deleted\":%s}\n", json_string(filename).c_str());
+                } else if (errno == ENOENT) {
+                    audit_log(audit_user, "delete", filename, "usb", "not_found");
+                    mg_http_reply(c, 404, "Content-Type: application/json\r\n",
+                                  "{\"status\":\"error\",\"error\":\"not_found\",\"message\":\"No such file\"}\n");
                 } else {
                     audit_log(audit_user, "delete", filename, "usb", "error");
                     mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");

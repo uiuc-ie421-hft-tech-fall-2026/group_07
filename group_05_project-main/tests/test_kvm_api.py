@@ -161,7 +161,8 @@ class KvmApiTest(unittest.TestCase):
                 self.assertEqual(self.upload(filename)[0], 400)
         self.assertEqual(outside.read_bytes(), b"preserve")
         self.assertEqual(list((self.server.work / "uploads").iterdir()), [])
-        self.assertEqual(self.request("/api/delete", "POST", {"filename": "missing.img"})[0], 500)
+        self.assertEqual(self.json_request("/api/delete", "POST", {"filename": "missing.img"}),
+                         (404, {"status": "error", "error": "not_found", "message": "No such file"}))
 
     def test_upload_mount_and_delete_accept_the_same_names(self):
         uploads = self.server.work / "uploads"
@@ -187,8 +188,13 @@ class KvmApiTest(unittest.TestCase):
 
     def test_mount_and_eject_sequence_uses_isolated_hardware(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
-        self.assertEqual(self.request("/api/mount_file", "POST", {"filename": "missing.img"})[0], 500)
+        (self.server.work / "uploads" / "folder.img").mkdir()
+        for filename in ("missing.img", "folder.img"):
+            with self.subTest(filename=filename):
+                self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": filename}),
+                                 (404, {"status": "error", "error": "not_found", "message": "No such image"}))
         self.assertEqual(self.usb_commands(), [])
+        (self.server.work / "uploads" / "folder.img").rmdir()
         self.assertEqual(self.request("/api/mount_file", "POST", {})[0], 400)
         # Only plain upload names may be mounted: no shell syntax, no paths outside
         # the upload directory, and no device nodes.
