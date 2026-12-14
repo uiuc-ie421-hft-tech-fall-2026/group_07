@@ -1172,11 +1172,27 @@ class AgentHost:
         except Exception as error:  # provider failures must reach the person, not kill the thread
             message = getattr(error, "message", None) or str(error) or type(error).__name__
             conversation.event("error", text=message)
+            self._abandon_calls(conversation, message)
         finally:
             if not handed_over:
                 with conversation.lock:
                     conversation.busy = False
             self._save_conversations()  # the run's end, or the approval it now waits for
+
+    def _abandon_calls(self, conversation, reason):
+        """After a failed run: answer its unanswered tool calls with an error, so the model history stays
+        valid and the next message starts afresh instead of replaying the calls (and the failure)."""
+        pending = conversation.pending
+        if not pending:
+            return
+        results = pending["results"]
+        for call in pending["calls"][len(results):]:
+            results.append({"id": call["id"], "text": json.dumps({"error": f"not run: {reason}"}), "error": True})
+        try:
+            conversation.messages.extend(conversation.provider.tool_results(results))
+        except Exception:
+            pass
+        conversation.pending = None
 
     def _gate(self, call, values, conversation=None):
         """run, ask, or a refusal message."""
@@ -1186,6 +1202,8 @@ class AgentHost:
             return f"unknown tool {name!r}"
         if call["truncated"] or args is None:
             return "the tool input was cut off or was not valid JSON; call the tool again with complete input"
+        if not isinstance(args, dict):
+            return "the tool input must be a JSON object of argument name -> value"
         level = call_level(name, args)
         access = values["ACCESS"]
         if conversation is not None and ACCESS_LEVELS.index(conversation.access) < ACCESS_LEVELS.index(access):

@@ -1588,6 +1588,34 @@ class LocalEndpointTest(unittest.TestCase):
         self.assertEqual((tool_message["role"], tool_message["tool_call_id"]), ("tool", "c1"))
         self.assertIn("x9-lab", tool_message["content"])
 
+    def tool_call(self, name, arguments, call_id="c1"):
+        return {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None,
+                "tool_calls": [{"id": call_id, "type": "function", "function": {"name": name,
+                                                                               "arguments": arguments}}]}}]}
+
+    def answer(self, text):
+        return {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}]}
+
+    def test_a_crash_in_one_turn_does_not_break_the_conversation(self):
+        host, _ = self.host_for({"PROVIDER": "local", "BASE_URL": self.address, "MODEL": "qwen3:14b",
+                                  "ACCESS": "control"})
+        self.replies[:] = [self.tool_call("change_hub_settings", "[]"), self.answer("That input was wrong.")]
+        result = host.chat("check more often", role="admin", wait=True)
+        self.assertEqual(result["events"][-1]["text"], "That input was wrong.")
+        tool_message = [r for r in self.requests if r[0] == "POST"][-1][3]["messages"][-1]
+        self.assertIn("JSON object", tool_message["content"])
+        # Anything else failing mid-turn: the calls are answered with an error and the next message works.
+        self.replies[:] = [self.tool_call("list_servers", "{}", "c2"), self.answer("Back again.")]
+        with mock.patch.object(host, "_gate", side_effect=RuntimeError("boom")):
+            failed = host.chat("which servers?", result["id"], role="admin", wait=True)
+        self.assertEqual(failed["events"][-1]["type"], "error")
+        self.assertIsNone(host.get(result["id"]).pending)
+        again = host.chat("try again", result["id"], role="admin", wait=True)
+        self.assertEqual(again["events"][-1]["text"], "Back again.")
+        sent = [r for r in self.requests if r[0] == "POST"][-1][3]["messages"]
+        self.assertEqual((sent[-2]["role"], sent[-2]["tool_call_id"]), ("tool", "c2"))
+        self.assertIn("boom", sent[-2]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()
