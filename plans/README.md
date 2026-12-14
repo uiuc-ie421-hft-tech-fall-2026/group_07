@@ -11,6 +11,7 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 | **[SEMESTER-MVP.md](SEMESTER-MVP.md)** | What must ship vs stretch/research |
 | [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) | Current branch inventory, missing MVP features, and integration order |
 | [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md) | Live Orange Pi checks and Feature 1–13 acceptance gaps |
+| [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) | Targets vs. what has been tested, a step-by-step hardware test for each untested path, and everything still missing |
 | **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Hub, capture node and Pico ports; port math; open hardware decisions |
 | [ADVERSARIAL-AUDIT.md](ADVERSARIAL-AUDIT.md) | Review findings + remediation status |
 | [ALTERNATE-PARALLEL-DASHBOARD-PLAN.md](ALTERNATE-PARALLEL-DASHBOARD-PLAN.md) | Alternate dashboard scope, dependency order, and parallel delivery waves |
