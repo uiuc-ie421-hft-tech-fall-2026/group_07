@@ -409,6 +409,16 @@ class ServerTests(unittest.TestCase):
         status, _, body = self.request("GET", "/api/agent/observation", cookie=cookie)
         self.assertIsNone(json.loads(body)["action_in_progress"])
 
+    def test_confirm_token_lifetime_is_clamped(self):
+        admin = self.login()
+        for ttl, expected in (("100", 100), ("1", 5), ("1e999", 300), ("-1e999", 5),
+                              ("1e10", 300), ("-1e10", 5)):
+            body = ('{"action":"cmos_clear","ttl_s":%s}' % ttl).encode()
+            status, _, reply = self.request("POST", "/api/auth/confirm", body, admin,
+                                            {"Content-Type": "application/json"})
+            self.assertEqual(status, 200, reply)
+            self.assertEqual(json.loads(reply)["expires_in"], expected, ttl)
+
     def test_cmos_requires_admin_and_a_token_for_the_right_action(self):
         operator = self.login("operator")
         self.assertEqual(self.request("POST", "/api/auth/confirm", {

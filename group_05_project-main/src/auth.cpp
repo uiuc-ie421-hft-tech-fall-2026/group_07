@@ -632,9 +632,11 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     }
     int ttl = 60;
     double ttl_d = 0;
-    if (mg_json_get_num(hm->body, "$.ttl_s", &ttl_d)) ttl = (int)ttl_d;
-    if (ttl < 5) ttl = 5;
-    if (ttl > 300) ttl = 300;
+    // Clamp as a double: converting an out-of-range or non-finite value to int is undefined.
+    if (mg_json_get_num(hm->body, "$.ttl_s", &ttl_d)) {
+      ttl = ttl_d <= 300 ? (ttl_d >= 5 ? (int)ttl_d : 5) : 300;
+      if (ttl_d != ttl_d) ttl = 5;  // NaN
+    }
 
     std::string token = random_token_hex(24);
     {
