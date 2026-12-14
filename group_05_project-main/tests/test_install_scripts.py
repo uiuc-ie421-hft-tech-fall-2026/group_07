@@ -156,5 +156,65 @@ class UninstallScriptTest(unittest.TestCase):
                             commands.index(f"systemctl disable --now kvm-rescue-{name}.service"))
 
 
+class UsbGadgetScriptTest(unittest.TestCase):
+    """scripts/usb_gadget.sh against a plain folder standing in for configfs."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.gadgets = self.tmp / "usb_gadget"
+        self.udc = self.tmp / "udc"
+        # Where systemd starts the script; nothing may be written here.
+        self.cwd = self.tmp / "cwd"
+        self.cwd.mkdir()
+        self.env = dict(os.environ, USB_GADGET_ROOT=str(self.gadgets), UDC_DIR=str(self.udc), MODPROBE="true")
+
+    def run_gadget(self, **env):
+        return subprocess.run(["bash", str(ROOT / "scripts" / "usb_gadget.sh")], env={**self.env, **env},
+                              cwd=self.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def test_missing_configfs_fails_and_creates_nothing(self):
+        result = self.run_gadget()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("configured successfully", result.stdout)
+        self.assertEqual(list(self.cwd.iterdir()), [])
+        self.assertFalse(self.gadgets.exists())
+
+    def test_failed_modprobe_fails(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        (self.udc / "fe980000.usb").touch()
+        result = self.run_gadget(MODPROBE="false")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(list(self.gadgets.iterdir()), [])
+
+    def test_binds_only_the_first_controller(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        for name in ("fe980000.usb", "ff000000.usb"):
+            (self.udc / name).touch()
+        result = self.run_gadget()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.gadgets / "pikvm" / "UDC").read_text(), "fe980000.usb\n")
+        self.assertEqual(list(self.cwd.iterdir()), [])
+
+    def test_no_controller_fails(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        result = self.run_gadget()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("configured successfully", result.stdout)
+
+    def test_busy_controller_fails(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        (self.udc / "fe980000.usb").touch()
+        # A write to UDC that the kernel refuses (EBUSY) stands as a UDC that cannot be written.
+        (self.gadgets / "pikvm" / "UDC").mkdir(parents=True)
+        result = self.run_gadget()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("configured successfully", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
