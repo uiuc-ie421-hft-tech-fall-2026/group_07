@@ -42,6 +42,8 @@ delays. Tests inspect the recorded commands, including injected failure paths.
 `KVM_TEST_HID_DIR` stands in for the gadget's keyboard and mouse: the test
 binary opens `hidg0` and `hidg1` in that directory instead of the device nodes.
 `KVM_TEST_NO_USB_GADGET=1` makes the board look as if it had no USB gadget.
+`KVM_TEST_NBD_PORT` sends the server's NBD connection, which goes to the fixed
+port 10809, to that port instead, where the test's own NBD stand-in listens.
 The production binaries contain none of these wrappers. `KVM_TEST_BINARY` can
 select a separately built **hardware-isolated test binary**; do not point it at
 a production server on a machine with attached hardware.

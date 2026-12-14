@@ -1,11 +1,14 @@
-/* Test binaries only: replace system(), device opens, ioctls and delays.
+/* Test binaries only: replace system(), device opens, ioctls and delays, and
+ * redirect the NBD connection.
  * URL imports still use real curl against the fixture's local HTTP server.
  */
 #define _LARGEFILE64_SOURCE
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <linux/nbd.h>
+#include <netinet/in.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,3 +147,20 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
 }
 
 int __wrap_usleep(useconds_t usec) { (void) usec; return 0; }
+
+/* The disk client's NBD server listens on the fixed port 10809, which parallel
+ * test runs would share. KVM_TEST_NBD_PORT names the port the test's stand-in
+ * NBD server got instead; other connections are left alone. */
+int __real_connect(int fd, const struct sockaddr *address, socklen_t length);
+int __wrap_connect(int fd, const struct sockaddr *address, socklen_t length) {
+    const char *port = getenv("KVM_TEST_NBD_PORT");
+    if (port && *port && address && address->sa_family == AF_INET &&
+        length >= (socklen_t) sizeof(struct sockaddr_in) &&
+        ntohs(((const struct sockaddr_in *) address)->sin_port) == 10809) {
+        struct sockaddr_in mapped;
+        memcpy(&mapped, address, sizeof mapped);
+        mapped.sin_port = htons((unsigned short) atoi(port));
+        return __real_connect(fd, (const struct sockaddr *) &mapped, sizeof mapped);
+    }
+    return __real_connect(fd, address, length);
+}
