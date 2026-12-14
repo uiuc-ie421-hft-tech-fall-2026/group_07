@@ -28,7 +28,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 git checkout-index --all --prefix="$snapshot/"
 cd "$snapshot/group_05_project-main"
-# The Makefile defaults KVM_TEST_BINARY with ?=, so an inherited value would test a stale binary.
+# The Makefile sets KVM_TEST_BINARY itself; drop an inherited one anyway so nothing tests a stale binary.
 unset KVM_TEST_BINARY
 echo 'Running the full regression suite against staged files...'
 make test NODE="$node_bin"
