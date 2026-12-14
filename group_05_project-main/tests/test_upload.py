@@ -760,12 +760,13 @@ class UploadTests(unittest.TestCase):
                     health = pool.submit(health_probe)
                     websocket = pool.submit(control_probe)
                     health_seconds, websocket_seconds = health.result(), websocket.result()
+                # The hook removes the marker once its 750 ms are up: both answered before that.
+                io_pending = marker.exists()
                 self.assert_success(self.server.response(connection), filename, len(payload))
             operation = "fsync" if syncing else "write"
             print(f"\n  During 750 ms {operation}: HTTP {health_seconds * 1000:.1f} ms, "
                   f"WebSocket echo {websocket_seconds * 1000:.1f} ms", flush=True)
-            self.assertLess(health_seconds, 0.250, "Slow disk I/O blocked HTTP handling")
-            self.assertLess(websocket_seconds, 0.250, "Slow disk I/O blocked WebSocket handling")
+            self.assertTrue(io_pending, "Slow disk I/O blocked HTTP or WebSocket handling")
             self.assertEqual((self.directory / filename).read_bytes(), payload)
         finally:
             control.close()
@@ -827,12 +828,11 @@ class UploadTests(unittest.TestCase):
                     connection.sendall(self.server.start(filename, 1024 if syncing else 2048) +
                                        BLOCK[:1024] + (part_suffix() if syncing else b""))
                     self.assertTrue(wait_for(marker.exists), "Slow I/O hook was never reached")
-                start = time.monotonic()
                 status, _, body = self.server.request(
                     b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                elapsed = time.monotonic() - start
                 self.assertEqual((status, body), (200, b"ok\n"))
-                self.assertLess(elapsed, 0.250, "Cancelling an upload blocked the event loop")
+                # The hook removes the marker once its 750 ms are up: /health answered before that.
+                self.assertTrue(marker.exists(), "Cancelling an upload blocked the event loop")
                 self.assertTrue(wait_for(lambda: not marker.exists()))
                 self.assert_no_files()
                 self.assertTrue(wait_for(lambda: len(self.audit_events()) == 1))

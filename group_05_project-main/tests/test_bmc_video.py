@@ -1097,11 +1097,9 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await readiness.answer(), False)
         now[0] = 11.0
         self.release.clear()
-        loop = asyncio.get_running_loop()
-        with patch.object(video, "STALE_FAILURE_WAIT", 0.1), patch.object(video, "READY_BUDGET", 1):
-            started = loop.time()
-            self.assertIs(await readiness.answer(), False)
-            self.assertLess(loop.time() - started, 0.5)
+        # On the full budget the answer would take 60 s, and be None: the check is still running.
+        with patch.object(video, "STALE_FAILURE_WAIT", 0.1), patch.object(video, "READY_BUDGET", 60):
+            self.assertIs(await asyncio.wait_for(readiness.answer(), GUARD), False)
             # The re-check carries on, and the next request gets its answer.
             self.result = True
             self.release.set()

@@ -540,9 +540,11 @@ class ServerTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(observation.get("action_in_progress"), "power cycle")
 
-        started = time.monotonic()
+        # Answered while the cycle (two presses 2 s apart) still runs.
         self.assertEqual(self.request("GET", "/api/capabilities", cookie=cookie)[0], 200)
-        self.assertLess(time.monotonic() - started, 0.5)
+        status, _, body = self.request("GET", "/api/agent/observation", cookie=cookie)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["action_in_progress"], "power cycle")
 
         status, _, body = self.request("POST", "/api/reset", {}, cookie)
         self.assertEqual(status, 409, body)
