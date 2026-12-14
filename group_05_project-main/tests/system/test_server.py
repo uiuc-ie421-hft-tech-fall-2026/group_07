@@ -84,6 +84,7 @@ class ServerTests(unittest.TestCase):
             "KVM_ALERTS_PATH": str(self.root / "run/alerts.json"),
             "KVM_SESSION_TTL_S": "3600",
             "KVM_LOGIN_LOCKOUT_S": "1",
+            "KVM_SESSION_RECHECK_S": "1",
             "KVM_TEST_PIN_LOG": str(self.pin_log),
             "KVM_TEST_LED_STATE": str(self.led_file),
             "LOG_LEVEL": "error",
@@ -228,6 +229,62 @@ class ServerTests(unittest.TestCase):
                                     (path, response))
                     # Do not send any HID or NBD messages after upgrading.
         self.assertEqual(self.pin_commands(), [])
+
+    def open_control(self, cookie):
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+        self.addCleanup(sock.close)
+        sock.sendall((
+            "GET /control HTTP/1.1\r\nHost: localhost\r\n"
+            "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            f"Cookie: {cookie}\r\n\r\n"
+        ).encode())
+        response = b""
+        while b"\r\n\r\n" not in response:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+        self.assertTrue(response.startswith(b"HTTP/1.1 101"), response)
+        return sock
+
+    def assert_closed_for_session(self, sock, within=3):
+        """The server sends a WebSocket close with 1008, which sends the page to sign in."""
+        sock.settimeout(within)
+        frame = sock.recv(64)
+        self.assertEqual(frame[:1], b"\x88", frame)
+        self.assertEqual(frame[2:4], (1008).to_bytes(2, "big"), frame)
+
+    def assert_still_open(self, sock, wait=1.5):
+        sock.settimeout(wait)
+        with self.assertRaises(socket.timeout):
+            sock.recv(64)
+
+    def test_removed_or_demoted_users_lose_their_sessions_and_sockets(self):
+        conf = self.root / "config/auth.conf"
+        users = conf.read_text().splitlines()
+        conf.write_text("\n".join(users + [users[1].replace("operator", "helper", 1)]) + "\n")
+        admin, operator, helper = self.login(), self.login("operator"), self.login("helper")
+        admin_socket, operator_socket, helper_socket = (
+            self.open_control(admin), self.open_control(operator), self.open_control(helper))
+        # operator is removed and helper becomes a viewer; admin is untouched.
+        conf.write_text(users[0] + "\n" + users[1].replace("operator", "helper", 1)
+                        .rsplit(":", 1)[0] + ":viewer\n")
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=operator)[0], 401)
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=helper)[0], 401)
+        self.assertEqual(self.request("GET", "/api/auth/me", cookie=admin)[0], 200)
+        self.assertEqual(self.request("GET", "/api/auth/verify", cookie=operator)[0], 401)
+        self.assert_closed_for_session(operator_socket)
+        self.assert_closed_for_session(helper_socket)
+        self.assert_still_open(admin_socket)
+
+    def test_sign_out_closes_that_sessions_control_socket(self):
+        first, second = self.login("operator"), self.login("operator")
+        first_socket, second_socket = self.open_control(first), self.open_control(second)
+        self.assertEqual(self.request("POST", "/api/auth/logout", cookie=first)[0], 200)
+        self.assert_closed_for_session(first_socket)
+        self.assert_still_open(second_socket)
 
     def test_capabilities_and_logout_reflect_the_integrated_server(self):
         cookie = self.login()

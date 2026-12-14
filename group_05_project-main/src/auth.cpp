@@ -268,6 +268,35 @@ bool load_auth_records(std::vector<AuthRecord> *out) {
   return !out->empty();
 }
 
+// Each user's role in auth.conf now, reread whenever the file changes, so a
+// session ends when its user is removed or given another role. The first line
+// for a user wins, as at sign-in.
+std::mutex g_roles_mu;
+std::map<std::string, std::string> g_roles;
+bool g_roles_loaded = false;
+struct stat g_roles_stat{};
+
+bool session_user_current(const AuthUser &u) {
+  std::lock_guard<std::mutex> lock(g_roles_mu);
+  struct stat st{};
+  if (stat(g_auth_conf.c_str(), &st) == 0 &&
+      (!g_roles_loaded || st.st_ino != g_roles_stat.st_ino || st.st_size != g_roles_stat.st_size ||
+       st.st_mtim.tv_sec != g_roles_stat.st_mtim.tv_sec ||
+       st.st_mtim.tv_nsec != g_roles_stat.st_mtim.tv_nsec)) {
+    std::vector<AuthRecord> records;
+    // A file that cannot be opened keeps the last roles read, rather than
+    // signing everyone out over a passing error; an empty one has no users.
+    if (load_auth_records(&records) || std::ifstream(g_auth_conf).is_open()) {
+      g_roles.clear();
+      for (const auto &r : records) g_roles.emplace(r.user, r.role);
+      g_roles_loaded = true;
+      g_roles_stat = st;
+    }
+  }
+  auto it = g_roles.find(u.user);
+  return it != g_roles.end() && it->second == u.role;
+}
+
 bool verify_sha256_hash(const std::string &encoded, const std::string &password) {
   // Format: sha256$<hex_salt>$<hex_digest> where digest = SHA256(salt_bytes || password)
   if (encoded.compare(0, 7, "sha256$") != 0) return false;
@@ -490,7 +519,23 @@ bool auth_check(const struct mg_http_message *hm, AuthUser *out) {
   }
   std::string token;
   if (!parse_cookie(hm, &token)) return false;
-  return load_session_file(token, out, nullptr);
+  return auth_session_token_valid(token, out);
+}
+
+std::string auth_session_token(const struct mg_http_message *hm) {
+  std::string token;
+  return parse_cookie(hm, &token) ? token : std::string();
+}
+
+bool auth_session_token_valid(const std::string &token, AuthUser *out) {
+  if (g_auth_disabled) {
+    if (out) *out = AuthUser{"lab", "admin"};
+    return true;
+  }
+  AuthUser u;
+  if (!load_session_file(token, &u, nullptr) || !session_user_current(u)) return false;
+  if (out) *out = u;
+  return true;
 }
 
 bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {

@@ -35,6 +35,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <map>
 #include <set>
 #include <vector>
 #include <algorithm>
@@ -508,9 +509,27 @@ static int control_number(double value, int lo, int hi) {
     return static_cast<int>(value);
 }
 
-// Browser HID sockets. When the last one closes, anything still held is
-// released so a dropped session cannot leave a key or button stuck down.
-static std::set<unsigned long> s_control_sockets;
+// Browser HID sockets and the session each was opened with. When the last one
+// closes, anything still held is released so a dropped session cannot leave a
+// key or button stuck down.
+static std::map<unsigned long, std::string> s_control_sockets;
+static struct mg_mgr *s_mgr = nullptr;
+
+// Close keyboard and mouse sockets whose session has ended: signed out, expired,
+// or its user removed or given another role. 1008 sends the page to sign in.
+static void close_ended_control_sockets() {
+    if (!s_mgr) return;
+    for (struct mg_connection *c = s_mgr->conns; c != NULL; c = c->next) {
+        auto it = s_control_sockets.find(c->id);
+        if (it == s_control_sockets.end() || c->is_closing || c->is_draining) continue;
+        if (auth_session_token_valid(it->second)) continue;
+        static const char reason[] = "\x03\xf0session ended";
+        mg_ws_send(c, reason, sizeof(reason) - 1, WEBSOCKET_OP_CLOSE);
+        c->is_draining = 1;
+    }
+}
+
+static void session_recheck_timer(void *) { close_ended_control_sockets(); }
 
 static void hid_release_all() {
     if (hid_uart_enabled()) {
@@ -586,7 +605,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         struct mg_http_message *hm = (struct mg_http_message *) ev_data;
 
         // Auth routes (login/logout/me/verify) — login & verify are public
-        if (auth_handle_http(c, hm)) return;
+        if (auth_handle_http(c, hm)) {
+            if (mg_match(hm->uri, mg_str("/api/auth/logout"), NULL)) close_ended_control_sockets();
+            return;
+        }
 
         // Gate APIs, WebSockets, and static files (except the login allowlist).
         if (!auth_is_public(hm)) {
@@ -911,7 +933,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         if (mg_match(hm->uri, mg_str("/control"), NULL)) {
             mg_ws_upgrade(c, hm, NULL);
-            if (c->is_websocket) s_control_sockets.insert(c->id);
+            if (c->is_websocket) s_control_sockets[c->id] = auth_session_token(hm);
         }
         else if (mg_match(hm->uri, mg_str("/api/mount_file"), NULL)) {
             if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
@@ -1284,6 +1306,12 @@ int main(int argc, char *argv[]) {
     if (hid_uart_enabled()) {
         mg_timer_add(&mgr, HID_KEEPALIVE_MS, MG_TIMER_REPEAT, hid_keepalive_timer, NULL);
     }
+    s_mgr = &mgr;
+    // How often open keyboard and mouse sockets are checked against their session.
+    const char *recheck = std::getenv("KVM_SESSION_RECHECK_S");
+    int recheck_s = recheck && *recheck ? std::atoi(recheck) : 30;
+    if (recheck_s < 1 || recheck_s > 3600) recheck_s = 30;
+    mg_timer_add(&mgr, static_cast<uint64_t>(recheck_s) * 1000, MG_TIMER_REPEAT, session_recheck_timer, NULL);
 
     struct mg_connection *listener = mg_http_listen(&mgr, http_addr.c_str(), ev_handler, NULL);
     if (listener == NULL) {

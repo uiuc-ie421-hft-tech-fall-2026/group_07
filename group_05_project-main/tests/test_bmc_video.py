@@ -412,9 +412,9 @@ class FakeBrowser:
     sends that many bytes of input in frames of chunk bytes, as fast as the
     bridge takes them."""
 
-    def __init__(self, frames=BROWSER_FRAMES, flood=0, chunk=65536, path="/bmc-vnc"):
+    def __init__(self, frames=BROWSER_FRAMES, flood=0, chunk=65536, path="/bmc-vnc", headers=None):
         self.inbox = []
-        self.request = types.SimpleNamespace(path=path)
+        self.request = types.SimpleNamespace(path=path, headers=headers or {})
         self.closed_code = None
         self.outbox = asyncio.Queue()
         for frame in frames:
@@ -758,6 +758,45 @@ class ViewersTest(BridgeCase):
         self.assertFalse(two.done())
         self.assertEqual(self.logins, [TARGET, TARGET])
         self.assertEqual(self.aio.expired, [])
+
+
+class SessionEndTest(BridgeCase):
+    handler = ViewersTest.handler
+    relay = ViewersTest.relay
+
+    async def test_a_viewer_is_closed_once_its_console_session_ends(self):
+        # kvm-web accepts the session, cannot be reached once (a restart must not close
+        # the viewer), then says it has ended: the user was signed out or removed.
+        answers = [200, None, 401]
+        asked = []
+
+        def session_status(cookie):
+            asked.append(cookie)
+            return answers.pop(0) if answers else 401
+
+        self.patch("session_status", session_status)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser(headers={"Cookie": "kvm_session=abc"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        self.assertTrue(await finished(task), "the viewer outlived its session")
+        self.assertEqual(browser.closed_code, 1008)
+        self.assertEqual(asked, ["kvm_session=abc"] * 3)
+        self.assertEqual(set(self.aio.slept) - {3}, {video.SESSION_RECHECK_S})
+        self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
+
+    async def test_a_viewer_with_a_live_session_stays(self):
+        asked = []
+        self.patch("session_status", lambda cookie: asked.append(cookie) or 200)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser(headers={"Cookie": "kvm_session=abc"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: len(asked) >= 3), "the session was not rechecked")
+        await self.relay(browser, bmc.sessions[0], b"still here")
+        self.assertFalse(task.done())
+        self.assertIsNone(browser.closed_code)
 
 
 class RefusalTest(BridgeCase):
