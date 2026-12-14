@@ -56,6 +56,9 @@ from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
 DEFAULT_LISTEN = "127.0.0.1:8003"
 CADDY_CA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+# A *.ts.net name is served with Tailscale's Let's Encrypt certificate, not Caddy's, and its
+# ECDSA chain ends at ISRG Root X2. The disk client trusts exactly the root it is given.
+PUBLIC_CA = "/etc/ssl/certs/ISRG_Root_X2.pem"
 HUB_ENV = "/etc/kvm/hub.env"
 MAX_BODY = 1 << 20
 ROLE_RANK = {"viewer": 0, "operator": 1, "admin": 2}
@@ -137,6 +140,7 @@ class HubService:
         self.fleet = fleet or Fleet(hub, agents)
         self.auth_url = (auth_url or os.environ.get("KVM_WEB_URL") or "http://127.0.0.1:8000").rstrip("/")
         self.ca_path = ca_path or os.environ.get("KVM_CADDY_CA") or CADDY_CA
+        self.public_ca_path = os.environ.get("KVM_PUBLIC_CA") or PUBLIC_CA
         self.network_conf = network_conf
         self.playbook = Playbook(hub, self.auth_url, agents.state_dir, agents)
         self.diagnostic_run = DiagnosticRun(hub, self.auth_url, agents.state_dir)
@@ -323,8 +327,12 @@ class Handler(BaseHTTPRequestHandler):
     # /ca.crt
 
     def ca(self):
+        # The root that signs the certificate this name is served with, so the disk client and
+        # Import-Certificate trust what the browser on this name sees.
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].rstrip(".").lower()
+        path = self.service.public_ca_path if host.endswith(".ts.net") else self.service.ca_path
         try:
-            data = Path(self.service.ca_path).read_bytes()
+            data = Path(path).read_bytes()
         except OSError:
             return self.send_json(404, {"error": "the hub has no local certificate authority yet (is Caddy running "
                                                  "with tls internal?)"})

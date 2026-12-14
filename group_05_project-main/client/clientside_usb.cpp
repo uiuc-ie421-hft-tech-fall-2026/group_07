@@ -547,7 +547,7 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       std::memcpy(&req, io->buf, sizeof(req));
 
       if (ntohl(req.magic) != NBD_MAGIC_REQ) {
-        printf("[ERROR] Invalid NBD magic: 0x%08x\n", ntohl(req.magic));
+        printf("[ERROR] Invalid NBD magic: 0x%08x\n", (unsigned)ntohl(req.magic));
         c->is_closing = 1;
         return;
       }
