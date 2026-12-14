@@ -43,6 +43,8 @@ CONVERSATIONS_FILE = "conversations.json"  # in STATE_DIR: the Hub page's chats,
 PROVIDERS = ("off", "anthropic", "openai", "local")
 OPENAI_URL = "https://api.openai.com/v1"
 ACCESS_LEVELS = ("read", "control", "full")
+# The most a person of each console role may have the agent do, by asking for it or approving it.
+ROLE_ACCESS = {"viewer": "read", "operator": "control", "admin": "full"}
 CONFIRM_POLICIES = ("control", "destructive", "never")
 EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
 DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "", "local": ""}
@@ -133,6 +135,10 @@ def call_level(name, args):
         return mcp.required_level(name, args)
     except Exception:
         return mcp.TOOLS_BY_NAME[name]["level"]
+
+
+def level_allowed(level, cap):
+    return ACCESS_LEVELS.index(level) <= ACCESS_LEVELS.index(cap)
 
 
 class AgentError(Exception):
@@ -819,6 +825,9 @@ class AgentHost:
                 raise AgentError("nothing is waiting for approval")
             if approve and conversation.awaiting["name"] == "change_hub_settings" and role not in (None, "admin"):
                 raise AgentError("only an admin can approve changes to the hub agent's settings")
+            level = conversation.awaiting.get("level") or "full"
+            if approve and role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
+                raise AgentError(f"this action needs access={level}; only an admin can approve it")
             call_id = conversation.awaiting["id"]
             conversation.pending["decisions"][call_id] = (bool(approve), user)
             conversation.event("approved" if approve else "declined", name=conversation.awaiting["name"],
@@ -1047,6 +1056,10 @@ class AgentHost:
         if ACCESS_LEVELS.index(level) > ACCESS_LEVELS.index(access):
             return (f"{name} needs access={level}; the hosted agent is limited to access={access} "
                     "(an admin can raise it on the Hub page)")
+        role = getattr(conversation, "role", None)
+        if role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
+            return (f"{name} needs access={level}, more than a person with the {role} role may have the agent "
+                    "do; ask an admin")
         if name in MEMORY_TOOLS and (conversation is None or conversation.kind != "chat"):
             return "memory changes only in a chat with a person; unattended runs only read it"
         if name == "change_hub_settings":

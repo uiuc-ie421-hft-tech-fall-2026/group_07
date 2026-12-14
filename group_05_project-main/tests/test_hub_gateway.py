@@ -770,6 +770,31 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(self.work.read_state()["power"], "on")
         self.assertEqual(done["events"][-1]["text"], "Understood.")
 
+    def test_an_operator_cannot_have_the_agent_run_or_approve_full_access_calls(self):
+        self.configure(ACCESS="full", CONFIRM="never")
+        raw = {"server": "x9-lab", "netfn": 6, "command": 1}
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="ipmi_raw", input=raw), stop="tool_use"),
+            message(block("text", text="I can't do that.")),
+        ]
+        done = self.service.agents.chat("send a raw get-device-id", user="bob", role="operator", wait=True)
+        self.assertIsNone(done["awaiting"])
+        refused = self.anthropic.requests[-1]["messages"][-1]["content"][0]
+        self.assertTrue(refused["is_error"])
+        self.assertIn("ask an admin", refused["content"][0]["text"])
+        # An admin's request may wait for approval; an operator cannot approve it, an admin can.
+        self.configure(ACCESS="full", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t2", name="reset_bmc", input={"server": "x9-lab"}), stop="tool_use"),
+            message(block("text", text="Done.")),
+        ]
+        waiting = self.service.agents.chat("reset the BMC", user="alice", role="admin", wait=True)
+        self.assertEqual(waiting["awaiting"]["name"], "reset_bmc")
+        with self.assertRaisesRegex(hosted.AgentError, "only an admin"):
+            self.service.agents.decide(waiting["id"], True, user="bob", role="operator", wait=True)
+        self.assertEqual(self.service.agents.get(waiting["id"]).awaiting["name"], "reset_bmc")
+        self.service.agents.decide(waiting["id"], False, user="bob", role="operator", wait=True)  # declining is fine
+
     def test_watch_records_alerts_only(self):
         self.configure(ACCESS="full", CONFIRM="never")
         self.anthropic.replies = [message(block("text", text="ALERT: x9-lab FAN2 reads 0 RPM."))]
