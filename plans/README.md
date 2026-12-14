@@ -1,6 +1,6 @@
 # IE 421 FA26 — Master Implementation Plans
 
-Implementation guides for the **Out-of-Band Remote Recovery Platform**, extending `group_05_project-main/`.
+Implementation guides for the **Out-of-Band Remote Recovery Platform**, extending `group_07_project-main/`.
 
 ## Read first (contracts)
 

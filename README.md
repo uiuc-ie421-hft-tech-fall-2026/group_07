@@ -14,7 +14,7 @@ and `scripts/activate_release.sh`), and read its `README.md` and
 | [`hardware/kvm16/`](hardware/kvm16/README.md) | 16-server KVM/BMC appliance: enclosure, 16:1 VGA tree, 1-of-16 USB selector | Design checks pass; carrier PCB routing and bench tests open |
 | [`hardware/vga-switcher/`](hardware/vga-switcher/README.md) | 3- and 4-input VGA switcher boards; `4in-no-esd` is the KVM16 module | Circuit checks pass; bench relock untested |
 | [`plans/`](plans/README.md) | Semester plans, as of the October integration | Current status is on `main` |
-| [`group_05_project-main/`](group_05_project-main/README.md) | Historical single-board KVM server (no login) | Not for deployment; its installer refuses to run without `KVM_LEGACY_INSTALL=1` |
+| [`group_07_project-main/`](group_07_project-main/README.md) | Historical single-board KVM server (no login) | Not for deployment; its installer refuses to run without `KVM_LEGACY_INSTALL=1` |
 
 ## Superseded chassis revisions
 

@@ -6,8 +6,8 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     # Git for Windows executes hooks in Git Bash. Run Linux tests through WSL.
     exec wsl.exe -d "${KVM_TEST_WSL_DISTRO:-Ubuntu-22.04}" -- bash -c \
-      'cd "$(wslpath "$1")" && exec bash group_05_project-main/scripts/check_staged.sh' \
+      'cd "$(wslpath "$1")" && exec bash group_07_project-main/scripts/check_staged.sh' \
       bash "$(pwd -W)"
     ;;
-  *) exec bash group_05_project-main/scripts/check_staged.sh ;;
+  *) exec bash group_07_project-main/scripts/check_staged.sh ;;
 esac

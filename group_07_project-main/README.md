@@ -1,4 +1,6 @@
-# group_05_project
+# group_07_project
+
+> IE421 fall 2026, group 7. This historical copy started from the fall 2025 IE421 HFT group 5 PiKVM project: the team below is that group, and the clone URL under Installation is their original repository.
 
 ## Team
 ---

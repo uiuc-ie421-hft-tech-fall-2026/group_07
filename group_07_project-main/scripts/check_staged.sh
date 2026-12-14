@@ -18,6 +18,6 @@ fi
 snapshot=$(mktemp -d "$repo/.commit-tests.XXXXXXXX")
 trap 'rm -rf -- "$snapshot"' EXIT
 git checkout-index --all --prefix="$snapshot/"
-cd "$snapshot/group_05_project-main"
+cd "$snapshot/group_07_project-main"
 echo 'Running the full regression suite against staged files...'
 make test NODE="$node_bin"
