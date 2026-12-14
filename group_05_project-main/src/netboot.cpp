@@ -729,20 +729,22 @@ static std::string make_upload_id() {
     return id;
 }
 
-static bool upload_filename_reserved(const std::string &filename) {
-    for (const auto &entry : g_uploads) if (entry.second.filename == filename) return true;
+// own_id: the session asking, whose own reservation is not a clash.
+static bool upload_filename_reserved(const std::string &filename, const std::string &own_id) {
+    for (const auto &entry : g_uploads)
+        if (entry.first != own_id && entry.second.filename == filename) return true;
     return false;
 }
 
-static std::string unique_upload_filename(const std::string &raw) {
+static std::string unique_upload_filename(const std::string &raw, const std::string &own_id = "") {
     std::string candidate = new_filename(raw);
-    if (!upload_filename_reserved(candidate)) return candidate;
+    if (!upload_filename_reserved(candidate, own_id)) return candidate;
     size_t dot = candidate.find_last_of('.');
     std::string stem = dot == std::string::npos ? candidate : candidate.substr(0, dot);
     std::string ext = dot == std::string::npos ? "" : candidate.substr(dot);
     for (unsigned n = 2; n < 100000; ++n) {
         std::string next = stem + "-" + std::to_string(n) + ext;
-        if (!upload_filename_reserved(next) && !file_size(next, nullptr)) return next;
+        if (!upload_filename_reserved(next, own_id) && !file_size(next, nullptr)) return next;
     }
     return "image-" + std::to_string(static_cast<long long>(std::time(nullptr))) + ext;
 }
@@ -853,7 +855,7 @@ static bool upload_complete(struct mg_connection *c, struct mg_http_message *hm)
     }
     close(session.fd);
     found->second.fd = -1;
-    session.filename = unique_upload_filename(session.filename);
+    session.filename = unique_upload_filename(session.filename, session.id);
     if (!commit_temp_file(session.temp_name, session.filename)) {
         g_uploads.erase(found);
         reply_error(c, 500, "Could not finalize the uploaded image");

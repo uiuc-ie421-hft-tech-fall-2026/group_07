@@ -71,6 +71,7 @@ class NetbootApiTest(unittest.TestCase):
         status, _, body = self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})
         self.assertEqual(status, 201)
         uploaded = json.loads(body)["image"]
+        self.assertEqual(uploaded["filename"], "uploaded.img")
         self.assertEqual((self.images / uploaded["filename"]).read_bytes(), b"abcdef")
 
         status, _, body = self.request("/api/boot-images/import", "POST", {
