@@ -30,5 +30,7 @@ git checkout-index --all --prefix="$snapshot/"
 cd "$snapshot/group_05_project-main"
 # The Makefile sets KVM_TEST_BINARY itself; drop an inherited one anyway so nothing tests a stale binary.
 unset KVM_TEST_BINARY
+# A test that skips for want of a tool or file this machine should have fails instead (tests/required.py).
+export KVM_TEST_REQUIRE=1
 echo 'Running the full regression suite against staged files...'
 make test NODE="$node_bin"

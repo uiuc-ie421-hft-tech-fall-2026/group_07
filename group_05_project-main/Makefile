@@ -202,11 +202,12 @@ test-jtag-probe:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_jtag_probe
 
 # Repository checks: they read files outside this directory, so a release
-# copy, which has only this directory, skips them.
+# copy, which has only this directory, skips them (and test_required checks
+# that the commit hook, with KVM_TEST_REQUIRE=1, fails such skips instead).
 .PHONY: test-repo
 test: test-repo
 test-repo:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene test_plans_index
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene test_plans_index test_required
 
 .PHONY: test-usb-ncm
 test-usb-ncm: $(BUILD_DIR)/kvm-web-test

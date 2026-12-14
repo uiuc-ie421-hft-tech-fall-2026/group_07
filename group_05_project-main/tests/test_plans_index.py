@@ -7,6 +7,8 @@ import re
 import unittest
 from pathlib import Path
 
+from required import needs
+
 PROJECT = Path(__file__).resolve().parents[1]
 INDEX = PROJECT.parent / "plans" / "README.md"
 HEADING = "## Baseline"
@@ -43,7 +45,7 @@ def server_routes():
     return routes
 
 
-@unittest.skipUnless(INDEX.is_file(), "needs the repository's plans/ directory")
+@needs(INDEX.is_file(), "needs the repository's plans/ directory")
 class PlansIndexTest(unittest.TestCase):
     def test_baseline_rows_name_real_routes_and_built_rows_say_done(self):
         rows = baseline_rows(INDEX.read_text())

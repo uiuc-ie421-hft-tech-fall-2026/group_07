@@ -26,6 +26,8 @@ import warnings
 # dropped again, and a later import would replace the urllib.request SessionTest patches.
 import urllib.request  # noqa: F401
 
+from required import needs, skip
+
 ROOT = Path(__file__).resolve().parents[1]
 try:
     from websockets.asyncio.server import serve  # noqa: F401
@@ -229,7 +231,7 @@ class FakeBmcWeb:
         self.server.server_close()
 
 
-@unittest.skipUnless(shutil.which("openssl"), "needs the openssl command for a self-signed certificate")
+@needs(shutil.which("openssl"), "needs the openssl command for a self-signed certificate")
 class HttpsLoginTest(unittest.TestCase):
     """new_session() against FakeBmcWeb with a self-signed certificate."""
 
@@ -298,7 +300,7 @@ class HttpsLoginTest(unittest.TestCase):
             context.set_ciphers("ALL:@SECLEVEL=0")
             client.set_ciphers("ALL:@SECLEVEL=0")
         except (ssl.SSLError, ValueError):
-            self.skipTest("this OpenSSL cannot be set to TLS 1.0")
+            skip(self, "this OpenSSL cannot be set to TLS 1.0")
         bmc = self.serve(context)
         # Whether this OpenSSL completes a TLS 1.0 handshake at all, with a
         # client that allows it: if not, there is nothing to test here.
@@ -306,7 +308,7 @@ class HttpsLoginTest(unittest.TestCase):
             with socket.create_connection(("127.0.0.1", bmc.port), timeout=5) as raw:
                 client.wrap_socket(raw).close()
         except OSError:
-            self.skipTest("this OpenSSL does not complete a TLS 1.0 handshake")
+            skip(self, "this OpenSSL does not complete a TLS 1.0 handshake")
         self.assertEqual(self.login(bmc.url, False), ("ikvm-user", "ikvm-pass"))
         self.assertEqual(self.requests[0], ("/cgi/login.cgi", "name=ADMIN&pwd=s3cret"))
 
@@ -1207,6 +1209,7 @@ def ask_ready(port):
             connection.close()
 
 
+# An ordinary skip even under KVM_TEST_REQUIRE=1: the commit hook's WSL has no websockets 13 (see required.py).
 @unittest.skipIf(video.serve is None, "needs websockets 13 or later (websockets.asyncio.server)")
 class ServedReadinessTest(unittest.IsolatedAsyncioTestCase):
     """main() under the real websockets server on loopback."""

@@ -23,6 +23,7 @@ import threading
 import time
 import unittest
 
+from required import skip
 
 SERVER_BINARY = None
 SMALL_LIMIT_SERVER_BINARY = None
@@ -550,7 +551,7 @@ class UploadTests(unittest.TestCase):
 
     def test_file_size_limit_excludes_multipart_envelope(self):
         if SMALL_LIMIT_SERVER_BINARY is None:
-            self.skipTest("Use --small-limit-server compiled with UPLOAD_MAX_FILE_BYTES=4096")
+            skip(self, "Use --small-limit-server compiled with UPLOAD_MAX_FILE_BYTES=4096")
         self.restart(server_binary=SMALL_LIMIT_SERVER_BINARY)
         # Both requests fit beneath the 4096-byte file cap plus 64 KiB framing
         # allowance. Only the image bytes determine which one must be rejected.

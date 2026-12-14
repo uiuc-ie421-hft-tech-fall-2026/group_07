@@ -87,6 +87,9 @@ when finished. On Git for Windows it uses WSL `Ubuntu-22.04`; set
 `KVM_TEST_WSL_DISTRO` to select another installed distribution. It uses Linux
 `node` when available, with Windows `node.exe` as a fallback. A custom Node path
 can be supplied in `NODE`. Builds intentionally run afresh for each commit.
+The hook sets `KVM_TEST_REQUIRE=1`, so a test that would skip for want of the
+`openssl` command, a TLS 1.0-capable OpenSSL, the repository root or the
+small-limit upload server fails instead (`tests/required.py`).
 
 ## Hardware and platform checks
 
