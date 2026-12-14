@@ -471,16 +471,24 @@ static void end_nbd_session() {
   close_session_drive();
 }
 
+// The hub's address as this client reached it; set when it asks to serve.
+static struct mg_addr g_hub_addr{};
+
+static bool same_ip(const struct mg_addr &a, const struct mg_addr &b) {
+  if (a.is_ip6 != b.is_ip6) return false;
+  return a.is_ip6 ? std::memcmp(a.ip, b.ip, sizeof(a.ip)) == 0 : a.ip4 == b.ip4;
+}
+
+static bool is_loopback(const struct mg_addr &a) {
+  if (!a.is_ip6) return (ntohl(a.ip4) >> 24) == 127;
+  static const uint8_t v6_loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  return std::memcmp(a.ip, v6_loopback, sizeof(v6_loopback)) == 0;
+}
+
 static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
   (void) ev_data;
   
   if (ev == MG_EV_ACCEPT) {
-    // Track this client connection
-    if (g_nbd_client_count < 8) {
-      g_nbd_clients[g_nbd_client_count++] = c;
-      printf("[DEBUG] NBD client connected (total: %d)\n", g_nbd_client_count);
-    }
-    
     // The drive was opened when the hub asked to serve it; with no session
     // (never served, or already ended) there is nothing to offer.
     if (!g_drive_is_open || g_session_ending) {
@@ -488,6 +496,24 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       c->is_closing = 1;
       return;
     }
+    // The port is open to the network and NBD has no authentication: only
+    // the hub that asked for the drive gets it. A hub on this PC (in WSL,
+    // say) may come from another local address, so it is not checked.
+    if (!same_ip(c->rem, g_hub_addr) && !is_loopback(g_hub_addr)) {
+      char from[64];
+      mg_snprintf(from, sizeof(from), "%M", mg_print_ip, &c->rem);
+      printf("[ERROR] Refusing NBD connection from %s: not the hub\n", from);
+      c->is_closing = 1;
+      return;
+    }
+    // One connection per session: the drive is not shared.
+    if (g_nbd_client_count > 0) {
+      printf("[ERROR] Refusing a second NBD connection to the drive\n");
+      c->is_closing = 1;
+      return;
+    }
+    g_nbd_clients[g_nbd_client_count++] = c;
+    printf("[DEBUG] NBD client connected\n");
 
     // Send NBD handshake to this client
     uint64_t h[2] = { my_htonll(0x4e42444d41474943ULL), my_htonll(0x00420281861253ULL) };
@@ -651,6 +677,7 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
 
       // A new request replaces any session still running.
       end_nbd_session();
+      g_hub_addr = c->rem;
 
       // Open (and lock) the drive now, so a drive in use is refused here
       // and stays ours from now until the session ends.

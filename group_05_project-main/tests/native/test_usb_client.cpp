@@ -148,6 +148,13 @@ void reset_nbd_state() {
   std::fill(std::begin(g_nbd_clients), std::end(g_nbd_clients), nullptr);
   g_drive_is_open = false;
   g_drive_size = 0;
+  g_hub_addr = mg_addr{};
+}
+
+mg_addr ipv4(const char *text) {
+  mg_addr address{};
+  CHECK(mg_aton(mg_str(text), &address));
+  return address;
 }
 
 void test_raw_file_io() {
@@ -292,18 +299,18 @@ void test_nbd_handshake_and_framed_io() {
   check_reply(first, 0, handle("short001"), EIO);
   first.clear_sent();
 
+  // The drive is not shared: a second connection gets nothing.
   FakeConnection second;
   nbd_handler(&second.connection, MG_EV_ACCEPT, nullptr);
-  CHECK(!second.connection.is_closing);
-  CHECK(g_nbd_client_count == 2);
-  CHECK(g_drive_is_open);
-  CHECK(second.connection.send.len == 152);
-
-  nbd_handler(&first.connection, MG_EV_CLOSE, nullptr);
+  CHECK(second.connection.is_closing);
+  CHECK(second.connection.send.len == 0);
+  CHECK(g_nbd_client_count == 1);
+  nbd_handler(&second.connection, MG_EV_CLOSE, nullptr);
   CHECK(g_nbd_client_count == 1);
   CHECK(g_drive_is_open);
   CHECK(g_fd >= 0);
-  nbd_handler(&second.connection, MG_EV_CLOSE, nullptr);
+
+  nbd_handler(&first.connection, MG_EV_CLOSE, nullptr);
   CHECK(g_nbd_client_count == 0);
   CHECK(!g_drive_is_open);
   CHECK(g_drive_size == 0);
@@ -336,7 +343,7 @@ void test_invalid_and_unopenable_requests_close() {
   nbd_handler(&no_drive.connection, MG_EV_ACCEPT, nullptr);
   CHECK(no_drive.connection.is_closing);
   CHECK(no_drive.connection.send.len == 0);
-  CHECK(g_nbd_client_count == 1);
+  CHECK(g_nbd_client_count == 0);
   nbd_handler(&no_drive.connection, MG_EV_CLOSE, nullptr);
   CHECK(g_nbd_client_count == 0);
   CHECK(!g_drive_is_open);
@@ -437,6 +444,7 @@ struct HubSession {
     reset_nbd_state();
     mg_mgr_init(&manager);
     hub.connection.mgr = &manager;
+    hub.connection.rem = ipv4("127.0.0.1");
     g_nbd_listen_url = listen_url.c_str();
   }
 
@@ -631,6 +639,41 @@ void test_hub_names_resolve_with_the_system_resolver() {
   g_client_done = false;
 }
 
+void test_only_the_hub_gets_the_drive() {
+  TemporaryImage image;
+  HubSession session;
+  session.hub.connection.rem = ipv4("10.0.0.5");
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  CHECK(g_drive_is_open);
+
+  FakeConnection stranger;
+  stranger.connection.rem = ipv4("10.0.0.9");
+  nbd_handler(&stranger.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(stranger.connection.is_closing);
+  CHECK(stranger.connection.send.len == 0);
+  nbd_handler(&stranger.connection, MG_EV_CLOSE, nullptr);
+  CHECK(g_drive_is_open);
+
+  FakeConnection hub;
+  hub.connection.rem = ipv4("10.0.0.5");
+  nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(!hub.connection.is_closing);
+  CHECK(hub.connection.send.len == 152);
+
+  // Not even the hub's address gets a second connection while one is open,
+  // and its closing leaves the session's drive open.
+  FakeConnection again;
+  again.connection.rem = ipv4("10.0.0.5");
+  nbd_handler(&again.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(again.connection.is_closing);
+  nbd_handler(&again.connection, MG_EV_CLOSE, nullptr);
+  CHECK(g_drive_is_open);
+  CHECK(g_nbd_client_count == 1);
+
+  nbd_handler(&hub.connection, MG_EV_CLOSE, nullptr);
+  CHECK(!g_drive_is_open);
+}
+
 void test_disks_in_use_are_recognised() {
   const std::string mounts =
       "/dev/sda2 / ext4 rw 0 0\n"
@@ -673,6 +716,7 @@ int main() {
   run_test("every serve request is answered and served", test_every_serve_request_is_served);
   run_test("stop waits for the hub's NBD disconnect", test_stop_lets_the_hub_finish_with_the_drive);
   run_test("hub names resolve with the system resolver", test_hub_names_resolve_with_the_system_resolver);
+  run_test("only the hub gets one NBD connection", test_only_the_hub_gets_the_drive);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;
