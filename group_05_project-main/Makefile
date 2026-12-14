@@ -10,6 +10,9 @@ INCLUDES := -I./src -I./src/vendor
 CXXFLAGS := -std=c++17 -Wall -O2 -pthread $(INCLUDES) $(MG_FLAGS) -Wno-unknown-pragmas
 CFLAGS   := -Wall -O2 -I./src/vendor $(MG_FLAGS)
 LDFLAGS  := -pthread -lm
+# The compiler writes each object's header dependencies beside it (build/src/main.d), with an
+# empty rule per header (-MP) so that a deleted header does not stop the next build.
+DEPFLAGS := -MMD -MP
 LDLIBS   := -largon2
 
 # Project details
@@ -56,12 +59,12 @@ $(BUILD_DIR)/$(TARGET_BIN): $(OBJS)
 $(BUILD_DIR)/%.o: %.cpp
 	@echo "Compiling $<"
 	@mkdir -p $(dir $@)
-	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/%.o: %.c
 	@echo "Compiling $<"
 	@mkdir -p $(dir $@)
-	@$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	@$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # The upload harness uses the production HTTP parser/handler without Pi devices.
 # Its shorter timeout keeps failure-path tests fast; production stays at 30s.
@@ -108,7 +111,7 @@ test-system: $(BUILD_DIR)/$(TARGET_BIN)
 # hardware wrappers used by the standalone netboot branch.
 $(BUILD_DIR)/tests/hardware_shim.o: tests/hardware_shim.c
 	@mkdir -p $(dir $@)
-	$(CC) -Wall -Wextra -O2 -c $< -o $@
+	$(CC) -Wall -Wextra -O2 $(DEPFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
 	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=open64,--wrap=stat64,--wrap=access,--wrap=system,--wrap=ioctl,--wrap=usleep
@@ -214,6 +217,12 @@ test-frontend:
 test-scripts:
 	@for script in install.sh uninstall.sh scripts/*.sh tests/native/*.sh lab/*.sh; do bash -n "$$script" || exit; done
 
+# A header change rebuilds the objects that include it (DEPFLAGS), in a build folder of its own.
+.PHONY: test-build-deps
+test: test-build-deps
+test-build-deps:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_makefile_deps
+
 test-playbook:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_playbook
 
@@ -222,16 +231,10 @@ test-diagnostic-run:
 
 test: test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts
 
-# Rebuild when the shared receive-buffer limits or upload interface changes.
+# Rebuild when the shared receive-buffer limits change, and when a header an object
+# includes changes (the .d files DEPFLAGS writes; none exist before the first build).
 $(OBJS): Makefile
-$(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/upload_handler.o: src/upload_handler.hpp
-$(BUILD_DIR)/src/main.o: src/upload_access.hpp $(wildcard src/auth.hpp src/audit.hpp)
-$(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/upload_storage.o: src/upload_storage.hpp
-$(BUILD_DIR)/src/upload_handler.o $(BUILD_DIR)/src/upload_worker.o: src/upload_worker.hpp
-$(BUILD_DIR)/src/auth.o: src/auth.hpp src/audit.hpp
-$(BUILD_DIR)/src/audit.o: src/audit.hpp
-$(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/gpio.o: src/gpio.hpp
-$(BUILD_DIR)/src/main.o $(BUILD_DIR)/src/kvm_server.o: src/kvm_server.hpp
+-include $(OBJS:.o=.d) $(BUILD_DIR)/tests/hardware_shim.d
 
 clean:
 	@echo "Cleaning build directory..."
