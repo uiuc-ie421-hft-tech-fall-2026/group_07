@@ -19,6 +19,7 @@ AUTH_HEADER = """#pragma once
 #include <string>
 struct AuthUser { std::string user; std::string role; };
 bool auth_check(const mg_http_message *, AuthUser *);
+bool auth_can_control(const AuthUser &);
 """
 AUDIT_HEADER = """#pragma once
 #include <string>
@@ -35,14 +36,16 @@ static mg_http_message request{};
 static bool allow = false;
 static unsigned checks = 0;
 static unsigned records = 0;
+static std::string role = "admin";
 bool auth_check(const mg_http_message *hm, AuthUser *out) {
     assert(hm == &request);
     ++checks;
     if (!allow) return false;
     out->user = "operator";
-    out->role = "admin";
+    out->role = role;
     return true;
 }
+bool auth_can_control(const AuthUser &user) { return user.role == "admin" || user.role == "operator"; }
 void audit_log(const std::string &user, const std::string &action,
                const std::string &target, const std::string &via,
                const std::string &result, const std::string &meta) {
@@ -64,6 +67,11 @@ int main() {
     allow = true;
     assert(hooks.authorize(&request, user));
     assert(checks == 2 && user == "operator");
+    role = "viewer";  // signed in, but may not change anything
+    std::string viewer;
+    assert(!hooks.authorize(&request, viewer));
+    assert(checks == 3);
+    role = "admin";
     assert(hooks.audit != nullptr);
     hooks.audit(user, "disk.iso", "ok");
     hooks.audit(user, "disk.iso", "error");

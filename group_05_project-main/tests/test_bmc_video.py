@@ -786,6 +786,15 @@ class SessionEndTest(BridgeCase):
         self.assertEqual(set(self.aio.slept) - {3}, {video.SESSION_RECHECK_S})
         self.assertTrue(await until(bmc.sessions[0].ended.is_set), "the X9 connection was left open")
 
+    async def test_a_viewer_is_closed_once_demoted_to_watching(self):
+        self.patch("session_status", lambda cookie: 403)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser(headers={"Cookie": "kvm_session=abc"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await finished(task), "the viewer outlived its operator role")
+        self.assertEqual(browser.closed_code, 1008)
+
     async def test_a_viewer_with_a_live_session_stays(self):
         asked = []
         self.patch("session_status", lambda cookie: asked.append(cookie) or 200)
@@ -1136,6 +1145,18 @@ class OriginTest(unittest.IsolatedAsyncioTestCase):
         for origin in ("https://evil.example", "https://hub.example.com.evil.example", "", "null"):
             with self.subTest(origin=origin):
                 self.assertFalse(await self.opens(process_request, "kvm.lab", origin))
+
+    async def test_a_viewer_may_not_open_the_console(self):
+        roles = {"kvm_session=view": 403, "kvm_session=op": 200, "kvm_session=away": None}
+        with patch.object(video, "session_status", roles.get):
+            process_request = await self.process_request({"EXTRA_HOSTS": ""})
+            for cookie, refused in (("kvm_session=view", True), ("kvm_session=op", False),
+                                    ("kvm_session=away", False), ("", False)):
+                with self.subTest(cookie=cookie):
+                    answer = await process_request(FakeConnection(), types.SimpleNamespace(
+                        path="/bmc-vnc", headers={"Host": "kvm.lab", "Origin": "https://kvm.lab",
+                                                  "Cookie": cookie}))
+                    self.assertEqual(answer, (403, "Operator role required") if refused else None)
 
     async def test_without_extra_hosts_only_the_host_itself(self):
         process_request = await self.process_request({"EXTRA_HOSTS": "", "KVM_BMC_VIDEO_ORIGINS": ""})

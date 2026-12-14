@@ -458,6 +458,15 @@ test("a keyboard and mouse socket closed by an expired session goes to the login
   assert.equal([...h.timers.values()].some((timer) => timer.delay === 1000), false);
 });
 
+test("a viewer gets no keyboard and mouse socket and cannot change media", async () => {
+  const h = createHarness(async (url) => (url === "/api/auth/me" ? response({ user: "carol", role: "viewer" }) : undefined),
+                          { immediateTimerDelays: [] });
+  await h.settle();
+  assert.equal(h.sockets.some((socket) => socket.url.endsWith("/control")), false);
+  assert.equal(h.byId("upload-btn").disabled, true);
+  assert.equal(h.byId("eject-btn").disabled, true);
+});
+
 test("WHEP negotiates receive-only video, attaches tracks, and updates connection state", async () => {
   const h = createHarness(undefined, { immediateTimerDelays: [] });
   await h.settle();

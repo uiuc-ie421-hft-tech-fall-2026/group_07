@@ -54,6 +54,7 @@ class ServerTests(unittest.TestCase):
         encoded = f"sha256${salt.hex()}${digest}"
         (self.root / "config/auth.conf").write_text(
             f"admin:{encoded}:admin\noperator:{encoded}:operator\n"
+            f"viewer:{encoded}:viewer\nauditor:{encoded}:auditor\n"
         )
         (self.root / "config/gpio_pinout.conf").write_text(
             "POWER_PIN=17\nRESET_PIN=18\nCMOS_CLEAR_PIN=19\nPOWER_LED_PIN=20\n"
@@ -291,6 +292,48 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/auth/logout", cookie=first)[0], 200)
         self.assert_closed_for_session(first_socket)
         self.assert_still_open(second_socket)
+
+    def test_viewers_read_but_change_nothing(self):
+        viewer = self.login("viewer")
+        self.assertEqual(self.request("GET", "/api/capabilities", cookie=viewer)[0], 200)
+        self.assertEqual(self.request("GET", "/api/files", cookie=viewer)[0], 200)
+        for method, path, body in (("POST", "/api/power", {"action": "pulse"}), ("POST", "/api/power", b""),
+                                   ("POST", "/api/reset", {}), ("POST", "/api/mount_file", {"filename": ""}),
+                                   ("POST", "/api/delete", {"filename": "x.iso"}),
+                                   ("POST", "/api/boot/select", {"id": "x"}),
+                                   ("PATCH", "/api/netboot", {"enabled": False})):
+            with self.subTest(method=method, path=path):
+                status, _, reply = self.request(method, path, body, viewer)
+                self.assertEqual(status, 403, reply)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
+            sock.sendall((
+                "GET /control HTTP/1.1\r\nHost: localhost\r\n"
+                "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                f"Cookie: {viewer}\r\n\r\n"
+            ).encode())
+            self.assertTrue(sock.recv(4096).startswith(b"HTTP/1.1 403"))
+        self.assertEqual(self.audit(), [])
+        upload = (
+            f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; '
+            'filename="viewer.iso"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        ).encode() + b"x" * 64 + f"\r\n--{BOUNDARY}--\r\n".encode()
+        self.assertEqual(self.request("POST", "/api/upload", upload, viewer, {
+            "Content-Type": f"multipart/form-data; boundary={BOUNDARY}"})[0], 401)
+        self.assertFalse((self.root / "uploads/viewer.iso").exists())
+        self.assertEqual(self.pin_commands(), [])
+        # Signing out is not a change to the server.
+        self.assertEqual(self.request("POST", "/api/auth/logout", cookie=viewer)[0], 200)
+
+    def test_roles_other_than_admin_operator_and_viewer_cannot_sign_in(self):
+        status, _, body = self.request("POST", "/api/auth/login", {
+            "username": "auditor", "password": PASSWORD,
+        })
+        self.assertEqual((status, json.loads(body)["error"]), (403, "role_not_allowed"))
+        self.assertNotIn("Set-Cookie", self.request("POST", "/api/auth/login", {
+            "username": "auditor", "password": PASSWORD,
+        })[1])
 
     def test_capabilities_and_logout_reflect_the_integrated_server(self):
         cookie = self.login()

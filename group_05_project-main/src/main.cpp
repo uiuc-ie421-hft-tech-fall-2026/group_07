@@ -630,8 +630,17 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 }
                 return;
             }
-            // Stash for mutation handlers via re-check; user available below
-            (void)user;
+            // A viewer reads only: every other method, and the keyboard/mouse and
+            // disk sockets, need an operator or admin.
+            const bool reads = (mg_strcasecmp(hm->method, mg_str("GET")) == 0 ||
+                                mg_strcasecmp(hm->method, mg_str("HEAD")) == 0 ||
+                                mg_strcasecmp(hm->method, mg_str("OPTIONS")) == 0) &&
+                               !mg_match(hm->uri, mg_str("/control"), NULL) &&
+                               !mg_match(hm->uri, mg_str("/ws/client"), NULL);
+            if (!nbd_client && !reads && !auth_can_control(user)) {
+                reply_json_error(c, 403, "forbidden", "operator role required");
+                return;
+            }
         }
 
         AuthUser session;

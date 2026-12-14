@@ -261,14 +261,18 @@ KVM_WEB_URL = os.environ.get("KVM_WEB_URL", "http://127.0.0.1:8000").rstrip("/")
 SESSION_RECHECK_S = float(os.environ.get("KVM_SESSION_RECHECK_S") or 30)
 
 
+CONTROL_ROLES = ("admin", "operator")
+
+
 def session_status(cookie):
-    """kvm-web's HTTP status for this console session (200, or 401 once it has ended), or
-    None when kvm-web could not be asked; a kvm-web restart must not close the viewer."""
+    """kvm-web's answer for this console session: 200 with an operator or admin, 403 for a
+    role that may only watch (a viewer), 401 once it has ended, or None when kvm-web could
+    not be asked; a kvm-web restart must not close the viewer."""
     request = urllib.request.Request(KVM_WEB_URL + "/api/auth/me", headers={"Cookie": cookie})
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
-            json.loads(response.read())
-            return response.status
+            user = json.loads(response.read())
+            return 200 if isinstance(user, dict) and user.get("role") in CONTROL_ROLES else 403
     except urllib.error.HTTPError as error:
         return error.code
     except (OSError, ValueError):
@@ -279,7 +283,7 @@ async def close_when_session_ends(websocket, cookie):
     """Close the viewer once kvm-web no longer accepts its session; the bridge then ends."""
     while True:
         await asyncio.sleep(SESSION_RECHECK_S)
-        if await asyncio.to_thread(session_status, cookie) == 401:
+        if await asyncio.to_thread(session_status, cookie) in (401, 403):
             await websocket.close(code=1008, reason="Session ended")
             return
 
@@ -358,6 +362,10 @@ async def main():
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
         if not origin_allowed(request.headers.get("Origin", ""), request.headers.get("Host", ""), extra):
             return connection.respond(HTTPStatus.FORBIDDEN, "Origin mismatch")
+        # The console types and clicks on the server: a viewer may not open it.
+        cookie = request.headers.get("Cookie", "")
+        if cookie and await asyncio.to_thread(session_status, cookie) == 403:
+            return connection.respond(HTTPStatus.FORBIDDEN, "Operator role required")
         return None
 
     async def handler(websocket):

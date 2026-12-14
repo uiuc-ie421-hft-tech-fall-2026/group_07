@@ -43,3 +43,9 @@ bool auth_consume_confirm_token(const std::string &token, const std::string &use
 
 // True if role is admin (case-sensitive per catalog: "admin").
 bool auth_is_admin(const AuthUser &u);
+
+// The roles that may sign in: admin, operator and viewer.
+bool auth_role_known(const std::string &role);
+
+// True if the user may change anything (admin or operator); a viewer only reads.
+bool auth_can_control(const AuthUser &u);

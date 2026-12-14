@@ -136,6 +136,8 @@ if (typeof document !== "undefined") {
           (!viaBmc && !gpioReady) || (button.dataset.powerAction === "pulse" && !gpioReady);
         if (button.dataset.powerAction === "force_off") button.hidden = !viaBmc;
       }
+      // A viewer may not press anything; the server refuses it either way.
+      if (role === "viewer") for (const button of buttons) button.disabled = true;
       if (cmosButton) cmosButton.disabled = busy || role !== "admin" || !gpioReady;
       if (badge) {
         badge.textContent = powerState === "on" ? "On" : powerState === "off" ? "Off" : "Unknown";

@@ -29,7 +29,9 @@ bash scripts/gen_password.sh | sudo tee /etc/kvm/auth.conf >/dev/null
 sudo chmod 600 /etc/kvm/auth.conf
 ```
 
-This replaces the password file; preserve other accounts when editing a multiuser installation. To generate another account, use `bash scripts/gen_password.sh alice operator` and append its output to the file securely. Passwords are read from the terminal by default, or as one line of standard input with `--stdin`; no password belongs in command arguments. Hashing always uses Argon2id. Password-file changes apply to subsequent logins; existing sessions remain valid until expiry or removal from the configured session directory.
+This replaces the password file; preserve other accounts when editing a multiuser installation. To generate another account, use `bash scripts/gen_password.sh alice operator` and append its output to the file securely. Passwords are read from the terminal by default, or as one line of standard input with `--stdin`; no password belongs in command arguments. Hashing always uses Argon2id. Password changes apply to subsequent logins. Removing an account or changing its role ends its sessions at once, and closes its open keyboard/mouse and BMC console sockets within `KVM_SESSION_RECHECK_S` seconds (default 30); other sessions remain valid until expiry or sign-out.
+
+Roles: `admin` may do everything; `operator` everything except admin-only actions (CMOS clear, USB profile, automatic fan control); `viewer` reads only, with no keyboard/mouse, BMC console, uploads or other changes. Accounts with any other role cannot sign in.
 
 ## Local development
 

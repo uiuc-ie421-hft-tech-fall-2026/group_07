@@ -33,6 +33,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   const panelOverlay = document.getElementById("panel-overlay");
   const sessionUserLabel = document.getElementById("session-user");
   const logoutBtn = document.getElementById("logout-btn");
+  // Viewers may watch but not change anything; the server refuses them either way.
+  const canControl = !sessionUser || sessionUser.role === "admin" || sessionUser.role === "operator";
   if (sessionUserLabel && sessionUser && typeof sessionUser.user === "string") {
     const role = typeof sessionUser.role === "string" ? ` (${sessionUser.role})` : "";
     sessionUserLabel.textContent = `${sessionUser.user}${role}`;
@@ -559,6 +561,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024;
+
+  if (!canControl) {
+    for (const button of [uploadBtn, ejectBtn]) {
+      if (button) {
+        button.disabled = true;
+        button.title = "Viewers cannot change media";
+      }
+    }
+  }
 
   if (uploadBtn && fileInput) {
     uploadBtn.onclick = async (e) => {
@@ -1245,7 +1256,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     connectHid();
   });
 
-  connectHid();
+  // A viewer's keyboard and mouse socket is refused, so do not keep retrying it.
+  if (canControl) connectHid();
+  else hidInputDown = true;
 
   function sendHidEvent(payload) {
     if (hid_ws && hid_ws.readyState === WebSocket.OPEN) {

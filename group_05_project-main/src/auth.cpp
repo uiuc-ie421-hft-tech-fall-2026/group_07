@@ -574,7 +574,8 @@ bool auth_session_token_valid(const std::string &token, AuthUser *out) {
     return true;
   }
   AuthUser u;
-  if (!load_session_file(token, &u, nullptr) || !session_user_current(u)) return false;
+  if (!load_session_file(token, &u, nullptr) || !auth_role_known(u.role) || !session_user_current(u))
+    return false;
   if (out) *out = u;
   return true;
 }
@@ -649,6 +650,13 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
             return;
           }
           const AuthUser &u = attempt->found;
+          if (!auth_role_known(u.role)) {
+            // A role kvm-web does not know would otherwise get the run of everything
+            // that is not admin-only.
+            audit_log(u.user, "login", client, "api", "denied_role");
+            if (conn) json_error(conn, 403, "role_not_allowed", "this account's role cannot sign in");
+            return;
+          }
           g_login_failures.erase(bucket);
           audit_log(u.user, "login", client, "api", "ok");
           std::string token = random_token_hex(32);
@@ -755,6 +763,12 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
 }
 
 bool auth_is_admin(const AuthUser &u) { return u.role == "admin"; }
+
+bool auth_role_known(const std::string &role) {
+  return role == "admin" || role == "operator" || role == "viewer";
+}
+
+bool auth_can_control(const AuthUser &u) { return u.role == "admin" || u.role == "operator"; }
 
 bool auth_consume_confirm_token(const std::string &token, const std::string &user,
                                 const std::string &action) {
