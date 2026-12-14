@@ -859,6 +859,26 @@ class HostedAgentTest(GatewayCase):
             status, _ = self.json_request("POST", "/hub/api/agent/watch", {}, {"Cookie": "session=op"})
             self.assertEqual(status, 409)
 
+    def test_long_chats_send_only_recent_screenshots_and_stay_bounded(self):
+        self.configure(MAX_STEPS="64")
+        picture = base64.b64encode(b"\xff\xd8" + b"x" * 150000).decode()
+        call = lambda name, args, caller=None: ({"ok": True, "log": "y" * 20000},
+                                               [{"type": "image", "mimeType": "image/jpeg", "data": picture}])
+        self.anthropic.replies = [
+            message(block("tool_use", id=f"s{i}", name="console_screenshot", input={"server": "x9-lab"}),
+                    stop="tool_use") for i in range(30)] + [message(block("text", text="Watched it boot."))]
+        with mock.patch.object(self.service.agents.hub, "call", side_effect=call):
+            done = self.chat("watch x9-lab boot")
+        self.assertEqual(done["events"][-1]["text"], "Watched it boot.")
+        sent = json.dumps(self.anthropic.requests[-1]["messages"], default=str)
+        self.assertEqual(sent.count(picture), hosted.KEEP_IMAGES)
+        self.assertLess(len(sent), hosted.HISTORY_BUDGET + 2 * len(picture))
+        self.assertIn(hosted.IMAGE_DROPPED, sent)
+        # Over the budget, the oldest exchanges go, up to a person's message.
+        history = [{"role": "user", "content": "first " + "z" * hosted.HISTORY_BUDGET},
+                   {"role": "assistant", "content": "ok"}, {"role": "user", "content": "second"}]
+        self.assertEqual(hosted.compact_history(history)[0]["content"], hosted.HISTORY_DROPPED + "second")
+
     def restarted(self):
         """A new AgentHost on the same state dir, as after a kvm-hub restart."""
         old = self.service.agents

@@ -732,6 +732,98 @@ class Conversation:
         return conversation
 
 
+# What the model is sent of a long conversation: the newest screenshots, older tool output cut short,
+# and, past a total size, the oldest exchanges dropped at a person's message.
+KEEP_IMAGES = 2                 # messages with images that keep them
+KEEP_RECENT = 8                 # newest messages whose tool output is sent whole
+OLD_RESULT_CHARS = 2000         # older tool output is cut to this
+HISTORY_BUDGET = 400000         # characters (as JSON) of model history before old turns are dropped
+IMAGE_DROPPED = "(screenshot no longer kept in this conversation; take a new one if needed)"
+TRIMMED = " …(trimmed from history)"
+HISTORY_DROPPED = "(Earlier turns of this conversation were dropped to keep it short.)\n"
+
+
+def _trim_text(text):
+    if isinstance(text, str) and len(text) > OLD_RESULT_CHARS and not text.endswith(TRIMMED):
+        return text[:OLD_RESULT_CHARS] + TRIMMED
+    return text
+
+
+def _compact_block(block, drop_images, trim):
+    """One content block or message of any provider's format, with images and long output cut."""
+    if isinstance(block, list):
+        return [_compact_block(item, drop_images, trim) for item in block]
+    if not isinstance(block, dict):
+        return block
+    kind = block.get("type")
+    if drop_images and kind in ("image", "image_url"):
+        return {"type": "text", "text": IMAGE_DROPPED}
+    if drop_images and kind == "input_image":
+        return {"type": "input_text", "text": IMAGE_DROPPED}
+    block = dict(block)
+    if kind == "tool_result" and isinstance(block.get("content"), list):
+        block["content"] = _compact_block(block["content"], drop_images, trim)
+    elif trim and kind == "text" and "text" in block:
+        block["text"] = _trim_text(block["text"])
+    elif trim and kind == "function_call_output":
+        block["output"] = _trim_text(block.get("output"))
+    elif block.get("role") == "tool":
+        block["content"] = _trim_text(block.get("content")) if trim else block.get("content")
+    elif block.get("role") == "user" and isinstance(block.get("content"), list):
+        block["content"] = _compact_block(block["content"], drop_images, trim)
+    return block
+
+
+def _has_image(node):
+    if isinstance(node, list):
+        return any(_has_image(item) for item in node)
+    if not isinstance(node, dict):
+        return False
+    return node.get("type") in ("image", "image_url", "input_image") or _has_image(node.get("content"))
+
+
+def _image_chars(node):
+    if isinstance(node, list):
+        return sum(_image_chars(item) for item in node)
+    if not isinstance(node, dict):
+        return 0
+    kind = node.get("type")
+    if kind == "image":
+        return len(str((node.get("source") or {}).get("data", "")))
+    if kind in ("image_url", "input_image"):
+        return len(json.dumps(node.get("image_url"), default=str))
+    return _image_chars(node.get("content"))
+
+
+def compact_history(messages):
+    """The model history to send: only the newest KEEP_IMAGES messages with images keep them, tool
+    output older than the newest KEEP_RECENT messages is cut to OLD_RESULT_CHARS, and while the whole
+    is over HISTORY_BUDGET the oldest turns are dropped up to a person's message (so tool calls and
+    their results stay paired). Assistant messages are never changed."""
+    out, images = [], 0
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        has_image = _has_image(message)
+        if has_image:
+            images += 1
+        if isinstance(message, dict) and (message.get("role") in ("user", "tool")
+                                          or message.get("type") == "function_call_output"):
+            message = _compact_block(message, has_image and images > KEEP_IMAGES,
+                                     len(messages) - index > KEEP_RECENT)
+        out.append(message)
+    out.reverse()
+    # The kept screenshots are not counted: they are few, and would otherwise cost every older turn.
+    while len(json.dumps(out, default=str)) - _image_chars(out) > HISTORY_BUDGET:
+        cut = next((i for i in range(1, len(out)) if isinstance(out[i], dict) and out[i].get("role") == "user"
+                    and isinstance(out[i].get("content"), str)), None)
+        if cut is None:
+            break
+        out = out[cut:]
+        if not out[0]["content"].startswith(HISTORY_DROPPED):
+            out[0] = dict(out[0], content=HISTORY_DROPPED + out[0]["content"])
+    return out
+
+
 def watch_status(text, errors):
     """alert, error, ok or unclear for a health check's final reply. Only a first line of OK (alone or
     followed by punctuation or a space, e.g. "OK - all healthy") is ok; "Okay..." is not, and a run that
@@ -1055,6 +1147,7 @@ class AgentHost:
                     conversation.event("error", text=f"stopped after {values['MAX_STEPS']} model turns (MAX_STEPS)")
                     return
                 steps -= 1
+                conversation.messages = compact_history(conversation.messages)
                 reply = provider.complete(SYSTEM_PROMPT + self.memory.prompt(), conversation.messages, tools)
                 conversation.model = getattr(provider, "model", "") or conversation.model
                 conversation.messages.extend(reply.history)
