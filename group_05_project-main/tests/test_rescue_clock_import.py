@@ -1,6 +1,8 @@
 """Rescue PTP discovery imports remain bounded and do not claim timing health."""
 
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -58,6 +60,36 @@ class RescueClockImportTest(unittest.TestCase):
         self.write()
         self.assertEqual(module.import_snapshots(self.export, self.store), 0)
         self.assertEqual(self.records(), [])
+
+    def test_deeply_nested_file_skips_only_its_own_target(self):
+        (self.export / "aaa").mkdir()
+        (self.export / "aaa" / "clock.json").write_text("[" * 8192)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertIn("Skipping aaa", err.getvalue())
+        self.assertEqual([record["machine_id"] for record in self.records()], ["target-01"])
+
+    def test_snapshot_from_a_clock_far_ahead_does_not_block_later_ones(self):
+        correct = self.data["observed_at"]
+        self.data["observed_at"] = "2099-01-01T00:00:00Z"
+        self.write()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.assertIn("ahead of this hub's clock", err.getvalue())
+        self.assertEqual(self.store.read_text(), "")
+        self.data["observed_at"] = correct
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+        self.assertIn("not newer than stored", err.getvalue())
+        # A future-dated record already in the store does not hold back a newer, correct snapshot.
+        stored = dict(self.data, observed_at="2099-01-01T00:00:00Z", recorded_by="rescue_nfs")
+        with self.store.open("a") as handle:
+            handle.write(json.dumps(stored) + "\n")
+        self.data["observed_at"] = correct.replace("T12:00", "T12:05")
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
 
 
 if __name__ == "__main__":

@@ -60,7 +60,7 @@ def snapshot(root_fd, machine_id):
     return record
 
 
-def latest_observations(fd):
+def latest_observations(fd, limit):
     result = {}
     with os.fdopen(os.dup(fd), "r", encoding="utf-8", errors="replace") as stream:
         for line in stream:
@@ -68,7 +68,7 @@ def latest_observations(fd):
                 record = json.loads(line)
                 machine_id = record.get("machine_id")
                 observed = record.get("observed_at")
-                if isinstance(machine_id, str) and isinstance(observed, str):
+                if isinstance(machine_id, str) and isinstance(observed, str) and observed <= limit:
                     result[machine_id] = max(observed, result.get(machine_id, ""))
             except (ValueError, AttributeError):
                 continue
@@ -76,6 +76,8 @@ def latest_observations(fd):
 
 
 def import_snapshots(export, store):
+    # A target whose clock runs far ahead must not lock out its own later, correct snapshots.
+    limit = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     root_fd = os.open(export, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         candidates = sorted(name for name in os.listdir(root_fd) if SLUG.fullmatch(name))
@@ -85,17 +87,24 @@ def import_snapshots(export, store):
         try:
             if not stat.S_ISREG(os.fstat(store_fd).st_mode):
                 raise ValueError("inventory store is not a regular file")
-            latest = latest_observations(store_fd)
+            latest = latest_observations(store_fd, limit)
             imported = 0
             for name in candidates:
                 try:
                     record = snapshot(root_fd, name)
                 except FileNotFoundError:
                     continue
-                except (OSError, ValueError, UnicodeError) as exc:
+                except Exception as exc:  # one bad file (even deeply nested JSON) skips only its target
                     print(f"Skipping {name}: {exc}", file=sys.stderr)
                     continue
-                if record is None or record["observed_at"] <= latest.get(name, ""):
+                if record is None:
+                    continue
+                if record["observed_at"] > limit:
+                    print(f"Skipping {name}: observed_at {record['observed_at']} is more than a day ahead "
+                          "of this hub's clock", file=sys.stderr)
+                    continue
+                if record["observed_at"] <= latest.get(name, ""):
+                    print(f"Skipping {name}: not newer than stored", file=sys.stderr)
                     continue
                 record["recorded_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 record["recorded_by"] = "rescue_nfs"

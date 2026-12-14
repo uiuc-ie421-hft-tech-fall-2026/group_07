@@ -31,7 +31,8 @@ class NetbootSetupTest(unittest.TestCase):
                     "KVM_SHELL_LOG": str(self.log), "KVM_FAKE_DEFAULT_ROUTE": "0",
                     "KVM_FAKE_HAS_ADDR": "0", "KVM_FAKE_MISSING_LINK": "0",
                     "KVM_FAKE_ROUTE_FAILURE": "0",
-                    "KVM_FAKE_DNSMASQ_FAILURE": "0"}
+                    "KVM_FAKE_DNSMASQ_FAILURE": "0",
+                    "KVM_HUB_NET_RUN_DIR": str(self.root / "hub-net")}
         self.fake("ip", '''
 printf 'ip %s\\n' "$*" >> "$KVM_SHELL_LOG"
 case "$*" in
@@ -142,6 +143,29 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
         self.assertEqual(commands[-2:], [f"dnsmasq --test --conf-file={self.root}/run/dnsmasq.conf",
                                          f"dnsmasq --no-daemon --conf-file={self.root}/run/dnsmasq.conf"])
 
+    def test_reservations_become_dhcp_hosts(self):
+        result = self.run_setup(NETBOOT_RESERVATIONS="52:54:00:AB:cd:01=192.168.66.20 52:54:00:ab:cd:02=192.168.66.60")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (self.root / "run/dnsmasq.conf").read_text().splitlines()
+        self.assertEqual([line for line in lines if line.startswith("dhcp-host=")],
+                         ["dhcp-host=52:54:00:ab:cd:01,192.168.66.20", "dhcp-host=52:54:00:ab:cd:02,192.168.66.60"])
+        self.run_setup()
+        self.assertFalse(any(line.startswith("dhcp-host=")
+                             for line in (self.root / "run/dnsmasq.conf").read_text().splitlines()))
+
+    def test_invalid_reservations_are_rejected_before_network_mutation(self):
+        for value in ("52:54:00:ab:cd=192.168.66.20", "52:54:00:ab:cd:01;x=192.168.66.20",
+                      "52:54:00:ab:cd:01=192.168.67.20", "52:54:00:ab:cd:01=192.168.66.1",
+                      "52:54:00:ab:cd:01=192.168.66.255", "52:54:00:ab:cd:01",
+                      "52:54:00:ab:cd:01=192.168.66.20 52:54:00:ab:cd:01=192.168.66.21",
+                      "52:54:00:ab:cd:01=192.168.66.20 52:54:00:ab:cd:02=192.168.66.20"):
+            with self.subTest(value=value):
+                self.log.unlink(missing_ok=True)
+                result = self.run_setup(NETBOOT_RESERVATIONS=value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid NETBOOT_RESERVATIONS", result.stderr)
+                self.assertFalse(any("link set" in command or "dnsmasq" in command for command in self.commands()))
+
     def test_existing_address_is_not_added_twice(self):
         self.env["KVM_FAKE_HAS_ADDR"] = "1"
         result = self.run_setup()
@@ -153,6 +177,25 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
         result = self.run_setup()
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertFalse(any("--no-daemon" in command for command in self.commands()))
+
+    def test_port_already_serving_hub_net_dhcp_is_refused(self):
+        hub_net = self.root / "hub-net"
+        hub_net.mkdir()
+        (hub_net / "dnsmasq.conf").write_text("port=0\ninterface=boot0\nbind-interfaces\n")
+        (hub_net / "pid").write_text(f"{os.getpid()}\n")  # a live process stands in for its dnsmasq
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("kvm-hub-net already serves BMC DHCP", result.stderr)
+        self.assertFalse(any("link set" in command or "dnsmasq" in command for command in self.commands()))
+        # A left-over config from a stopped kvm-hub-net, or one for another port, does not block netboot.
+        for conf, pid in (("interface=boot0\n", "999999999\n"), ("interface=eth1\n", f"{os.getpid()}\n")):
+            with self.subTest(conf=conf, pid=pid):
+                (hub_net / "dnsmasq.conf").write_text(conf)
+                (hub_net / "pid").write_text(pid)
+                self.log.unlink(missing_ok=True)
+                result = self.run_setup()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"dnsmasq --no-daemon --conf-file={self.root}/run/dnsmasq.conf", self.commands())
 
 
 if __name__ == "__main__":

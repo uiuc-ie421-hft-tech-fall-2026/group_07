@@ -94,6 +94,7 @@ struct DownloadJob {
     uint64_t received = 0;
     uint64_t size = 0;
     int64_t created_at = 0;
+    int64_t finished_at = 0;  // when it completed or failed; expiry counts from here
     bool finalizing = false;
 };
 
@@ -728,20 +729,22 @@ static std::string make_upload_id() {
     return id;
 }
 
-static bool upload_filename_reserved(const std::string &filename) {
-    for (const auto &entry : g_uploads) if (entry.second.filename == filename) return true;
+// own_id: the session asking, whose own reservation is not a clash.
+static bool upload_filename_reserved(const std::string &filename, const std::string &own_id) {
+    for (const auto &entry : g_uploads)
+        if (entry.first != own_id && entry.second.filename == filename) return true;
     return false;
 }
 
-static std::string unique_upload_filename(const std::string &raw) {
+static std::string unique_upload_filename(const std::string &raw, const std::string &own_id = "") {
     std::string candidate = new_filename(raw);
-    if (!upload_filename_reserved(candidate)) return candidate;
+    if (!upload_filename_reserved(candidate, own_id)) return candidate;
     size_t dot = candidate.find_last_of('.');
     std::string stem = dot == std::string::npos ? candidate : candidate.substr(0, dot);
     std::string ext = dot == std::string::npos ? "" : candidate.substr(dot);
     for (unsigned n = 2; n < 100000; ++n) {
         std::string next = stem + "-" + std::to_string(n) + ext;
-        if (!upload_filename_reserved(next) && !file_size(next, nullptr)) return next;
+        if (!upload_filename_reserved(next, own_id) && !file_size(next, nullptr)) return next;
     }
     return "image-" + std::to_string(static_cast<long long>(std::time(nullptr))) + ext;
 }
@@ -852,7 +855,7 @@ static bool upload_complete(struct mg_connection *c, struct mg_http_message *hm)
     }
     close(session.fd);
     found->second.fd = -1;
-    session.filename = unique_upload_filename(session.filename);
+    session.filename = unique_upload_filename(session.filename, session.id);
     if (!commit_temp_file(session.temp_name, session.filename)) {
         g_uploads.erase(found);
         reply_error(c, 500, "Could not finalize the uploaded image");
@@ -874,7 +877,8 @@ static void expire_download_jobs() {
     {
         std::lock_guard<std::mutex> lock(g_download_mutex);
         for (auto it = g_downloads.begin(); it != g_downloads.end();) {
-            if (it->second.status != "downloading" && !it->second.finalizing && now - it->second.created_at >= 7200) {
+            int64_t since = it->second.finished_at ? it->second.finished_at : it->second.created_at;
+            if (it->second.status != "downloading" && !it->second.finalizing && now - since >= 7200) {
                 if (!it->second.temp_name.empty()) temp_files.push_back(it->second.temp_name);
                 it = g_downloads.erase(it);
             } else {
@@ -940,6 +944,7 @@ static bool start_download_import(struct mg_connection *c, const std::string &ur
             found->second.size = size;
             found->second.status = ok ? "ready" : "failed";
             found->second.error = ok ? "" : (error.empty() ? "Could not download the image" : error);
+            if (!ok) found->second.finished_at = static_cast<int64_t>(std::time(nullptr));
         }).detach();
     } catch (...) {
         std::lock_guard<std::mutex> lock(g_download_mutex);
@@ -959,57 +964,61 @@ static bool start_download_import(struct mg_connection *c, const std::string &ur
     return true;
 }
 
+// Moves a downloaded image into the catalog. Runs on the event loop, from netboot_poll() so an
+// import lands even when no browser is watching it, and from the status route.
+static void finalize_download(const std::string &id) {
+    DownloadJob job;
+    {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        auto found = g_downloads.find(id);
+        if (found == g_downloads.end() || found->second.status != "ready" || found->second.finalizing) return;
+        found->second.finalizing = true;
+        job = found->second;
+    }
+    job.filename = new_filename(job.filename);
+    if (!commit_temp_file(job.temp_name, job.filename)) {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        auto found = g_downloads.find(id);
+        if (found != g_downloads.end()) {
+            found->second.status = "failed";
+            found->second.finalizing = false;
+            found->second.error = "Could not finalize the downloaded image";
+            found->second.finished_at = static_cast<int64_t>(std::time(nullptr));
+        }
+    } else {
+        BootImage image;
+        image.name = job.name;
+        image.filename = job.filename;
+        image.source = "url";
+        image.source_url = job.source_url;
+        image.size = job.size;
+        std::string error;
+        BootImage registered;
+        bool ok = register_image(image, &registered, &error);
+        if (!ok) unlink((g_image_root + "/" + job.filename).c_str());
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        auto found = g_downloads.find(id);
+        if (found != g_downloads.end()) {
+            found->second.finalizing = false;
+            found->second.status = ok ? "completed" : "failed";
+            found->second.error = ok ? "" : error;
+            found->second.filename = job.filename;
+            found->second.image_id = ok ? registered.id : "";
+            found->second.finished_at = static_cast<int64_t>(std::time(nullptr));
+        }
+    }
+}
+
 static bool route_download_status(struct mg_connection *c, const std::string &id) {
     if (!valid_upload_id(id)) { reply_error(c, 404, "Download job not found"); return true; }
     expire_download_jobs();
+    finalize_download(id);
     DownloadJob job;
-    bool should_finalize = false;
     {
         std::lock_guard<std::mutex> lock(g_download_mutex);
         auto found = g_downloads.find(id);
         if (found == g_downloads.end()) { reply_error(c, 404, "Download job not found or expired"); return true; }
         job = found->second;
-        if (job.status == "ready" && !found->second.finalizing) {
-            found->second.finalizing = true;
-            should_finalize = true;
-        }
-    }
-    if (should_finalize) {
-        job.filename = new_filename(job.filename);
-        if (!commit_temp_file(job.temp_name, job.filename)) {
-            std::lock_guard<std::mutex> lock(g_download_mutex);
-            auto found = g_downloads.find(id);
-            if (found != g_downloads.end()) {
-                found->second.status = "failed";
-                found->second.finalizing = false;
-                found->second.error = "Could not finalize the downloaded image";
-            }
-        } else {
-            BootImage image;
-            image.name = job.name;
-            image.filename = job.filename;
-            image.source = "url";
-            image.source_url = job.source_url;
-            image.size = job.size;
-            std::string error;
-            BootImage registered;
-            bool ok = register_image(image, &registered, &error);
-            if (!ok) unlink((g_image_root + "/" + job.filename).c_str());
-            std::lock_guard<std::mutex> lock(g_download_mutex);
-            auto found = g_downloads.find(id);
-            if (found != g_downloads.end()) {
-                found->second.finalizing = false;
-                found->second.status = ok ? "completed" : "failed";
-                found->second.error = ok ? "" : error;
-                found->second.filename = job.filename;
-                found->second.image_id = ok ? registered.id : "";
-            }
-        }
-        {
-            std::lock_guard<std::mutex> lock(g_download_mutex);
-            auto found = g_downloads.find(id);
-            if (found != g_downloads.end()) job = found->second;
-        }
     }
 
     cJSON *body = cJSON_CreateObject();
@@ -1326,6 +1335,16 @@ bool netboot_init() {
 }
 
 bool netboot_enabled() { return g_enabled; }
+
+void netboot_poll() {
+    std::vector<std::string> ready;
+    {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        for (const auto &entry : g_downloads)
+            if (entry.second.status == "ready" && !entry.second.finalizing) ready.push_back(entry.first);
+    }
+    for (const auto &id : ready) finalize_download(id);
+}
 
 bool netboot_try_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
     if (!g_initialized) netboot_init();
