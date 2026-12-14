@@ -43,6 +43,8 @@ CONVERSATIONS_FILE = "conversations.json"  # in STATE_DIR: the Hub page's chats,
 PROVIDERS = ("off", "anthropic", "openai", "local")
 OPENAI_URL = "https://api.openai.com/v1"
 ACCESS_LEVELS = ("read", "control", "full")
+# The most a person of each console role may have the agent do, by asking for it or approving it.
+ROLE_ACCESS = {"viewer": "read", "operator": "control", "admin": "full"}
 CONFIRM_POLICIES = ("control", "destructive", "never")
 EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
 DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "", "local": ""}
@@ -91,7 +93,8 @@ Notes on the tools:
 """ + mcp.INSTRUCTIONS
 
 # Changing these changes what the agent may do or where conversations go: always ask a person first.
-SENSITIVE_SETTINGS = ("PROVIDER", "BASE_URL", "ACCESS", "CONFIRM")
+SENSITIVE_SETTINGS = ("PROVIDER", "WATCH_PROVIDER", "BASE_URL", "ACCESS", "CONFIRM",
+                      "KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY")
 HUB_TOOLS = [
     mcp.tool("hub_settings", "Read the hub agent's settings",
              "The hub agent's own settings with their allowed values, and the last health check. Keys: PROVIDER, "
@@ -103,8 +106,9 @@ HUB_TOOLS = [
     mcp.tool("change_hub_settings", "Change the hub agent's settings",
              "Change hub agent settings, e.g. {\"WATCH_INTERVAL_MIN\": \"15\", \"WATCH_MODEL\": \"gpt-6-luna\"}. "
              "Read hub_settings first for the keys and allowed values. Changes apply to new conversations and the "
-             "next health check. Only an admin may change settings; PROVIDER, BASE_URL, ACCESS and CONFIRM changes "
-             "always wait for a person's approval. The API key can only be entered on the Hub page.",
+             "next health check. Only an admin may change settings; changes to the providers, keys, BASE_URL, "
+             "ACCESS or CONFIRM always wait for a person's approval. The API key can only be entered on the "
+             "Hub page.",
              {"changes": {"type": "object", "description": "Setting name -> new value (as text)",
                           "additionalProperties": {"type": ["string", "number", "integer", "boolean"]}}},
              required=("changes",), level="control", per_target=False),
@@ -133,6 +137,19 @@ def call_level(name, args):
         return mcp.required_level(name, args)
     except Exception:
         return mcp.TOOLS_BY_NAME[name]["level"]
+
+
+def call_destructive(name, args):
+    if name in HUB_TOOLS_BY_NAME:
+        return HUB_TOOLS_BY_NAME[name]["annotations"]["destructiveHint"]
+    try:
+        return mcp.is_destructive(name, args)
+    except Exception:
+        return mcp.TOOLS_BY_NAME[name]["annotations"]["destructiveHint"]
+
+
+def level_allowed(level, cap):
+    return ACCESS_LEVELS.index(level) <= ACCESS_LEVELS.index(cap)
 
 
 class AgentError(Exception):
@@ -661,6 +678,7 @@ class Conversation:
         self.user = None          # and their name
         self.started_as = kind    # watch and summary runs become chats when a person replies
         self.log = []             # plain-text record, handed to the chat model when a run becomes a chat
+        self.tool_output_seen = False  # the model has read tool output since the person last wrote
 
     def event(self, kind, **fields):
         self.events.append({"type": kind, "time": time.time(), **fields})
@@ -717,6 +735,112 @@ class Conversation:
         return conversation
 
 
+# What the model is sent of a long conversation: the newest screenshots, older tool output cut short,
+# and, past a total size, the oldest exchanges dropped at a person's message.
+KEEP_IMAGES = 2                 # messages with images that keep them
+KEEP_RECENT = 8                 # newest messages whose tool output is sent whole
+OLD_RESULT_CHARS = 2000         # older tool output is cut to this
+HISTORY_BUDGET = 400000         # characters (as JSON) of model history before old turns are dropped
+IMAGE_DROPPED = "(screenshot no longer kept in this conversation; take a new one if needed)"
+TRIMMED = " …(trimmed from history)"
+HISTORY_DROPPED = "(Earlier turns of this conversation were dropped to keep it short.)\n"
+
+
+def _trim_text(text):
+    if isinstance(text, str) and len(text) > OLD_RESULT_CHARS and not text.endswith(TRIMMED):
+        return text[:OLD_RESULT_CHARS] + TRIMMED
+    return text
+
+
+def _compact_block(block, drop_images, trim):
+    """One content block or message of any provider's format, with images and long output cut."""
+    if isinstance(block, list):
+        return [_compact_block(item, drop_images, trim) for item in block]
+    if not isinstance(block, dict):
+        return block
+    kind = block.get("type")
+    if drop_images and kind in ("image", "image_url"):
+        return {"type": "text", "text": IMAGE_DROPPED}
+    if drop_images and kind == "input_image":
+        return {"type": "input_text", "text": IMAGE_DROPPED}
+    block = dict(block)
+    if kind == "tool_result" and isinstance(block.get("content"), list):
+        block["content"] = _compact_block(block["content"], drop_images, trim)
+    elif trim and kind == "text" and "text" in block:
+        block["text"] = _trim_text(block["text"])
+    elif trim and kind == "function_call_output":
+        block["output"] = _trim_text(block.get("output"))
+    elif block.get("role") == "tool":
+        block["content"] = _trim_text(block.get("content")) if trim else block.get("content")
+    elif block.get("role") == "user" and isinstance(block.get("content"), list):
+        block["content"] = _compact_block(block["content"], drop_images, trim)
+    return block
+
+
+def _has_image(node):
+    if isinstance(node, list):
+        return any(_has_image(item) for item in node)
+    if not isinstance(node, dict):
+        return False
+    return node.get("type") in ("image", "image_url", "input_image") or _has_image(node.get("content"))
+
+
+def _image_chars(node):
+    if isinstance(node, list):
+        return sum(_image_chars(item) for item in node)
+    if not isinstance(node, dict):
+        return 0
+    kind = node.get("type")
+    if kind == "image":
+        return len(str((node.get("source") or {}).get("data", "")))
+    if kind in ("image_url", "input_image"):
+        return len(json.dumps(node.get("image_url"), default=str))
+    return _image_chars(node.get("content"))
+
+
+def compact_history(messages):
+    """The model history to send: only the newest KEEP_IMAGES messages with images keep them, tool
+    output older than the newest KEEP_RECENT messages is cut to OLD_RESULT_CHARS, and while the whole
+    is over HISTORY_BUDGET the oldest turns are dropped up to a person's message (so tool calls and
+    their results stay paired). Assistant messages are never changed."""
+    out, images = [], 0
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        has_image = _has_image(message)
+        if has_image:
+            images += 1
+        if isinstance(message, dict) and (message.get("role") in ("user", "tool")
+                                          or message.get("type") == "function_call_output"):
+            message = _compact_block(message, has_image and images > KEEP_IMAGES,
+                                     len(messages) - index > KEEP_RECENT)
+        out.append(message)
+    out.reverse()
+    # The kept screenshots are not counted: they are few, and would otherwise cost every older turn.
+    while len(json.dumps(out, default=str)) - _image_chars(out) > HISTORY_BUDGET:
+        cut = next((i for i in range(1, len(out)) if isinstance(out[i], dict) and out[i].get("role") == "user"
+                    and isinstance(out[i].get("content"), str)), None)
+        if cut is None:
+            break
+        out = out[cut:]
+        if not out[0]["content"].startswith(HISTORY_DROPPED):
+            out[0] = dict(out[0], content=HISTORY_DROPPED + out[0]["content"])
+    return out
+
+
+def watch_status(text, errors):
+    """alert, error, ok or unclear for a health check's final reply. Only a first line of OK (alone or
+    followed by punctuation or a space, e.g. "OK - all healthy") is ok; "Okay..." is not, and a run that
+    hit an error is never ok."""
+    first = text.strip().splitlines()[0].strip().strip("*_#` ") if text.strip() else ""
+    if re.match(r"ALERT\b", first, re.IGNORECASE):
+        return "alert"
+    if errors:
+        return "error"
+    if re.fullmatch(r"OK(?:[^\w].*)?", first):
+        return "ok"
+    return "unclear"
+
+
 def summarize(structured, limit=300):
     text = json.dumps(structured, default=str)
     return text if len(text) <= limit else text[:limit] + "…"
@@ -724,6 +848,7 @@ def summarize(structured, limit=300):
 
 class AgentHost:
     MAX_CONVERSATIONS = 40
+    MAX_UNATTENDED = 10  # of those, health check and summary runs nobody has replied to
 
     def __init__(self, hub, config=None, state_dir=None, provider_factory=None):
         self.hub = hub
@@ -740,6 +865,7 @@ class AgentHost:
         self.conversations = self._load_conversations()
         self.watch_state = {"last_run": None, "last_result": None, "next_run": None}
         self._stop = threading.Event()
+        self._watch_running = threading.Lock()  # one health check at a time
 
     # Public API (called from HTTP handlers) ---------------------------------------
 
@@ -772,8 +898,11 @@ class AgentHost:
             if conversation.awaiting:
                 raise AgentError("approve or decline the pending action first")
             model_text = text
+            conversation.tool_output_seen = False
             if conversation.kind != "chat" or conversation.provider is None:
                 model_text = self._continue_as_chat(conversation, values) + text
+                # The record handed over includes the earlier tool output.
+                conversation.tool_output_seen = any(line.startswith("Tool ") for line in conversation.log)
             conversation.busy = True
             conversation.role = role
             conversation.user = user
@@ -819,6 +948,9 @@ class AgentHost:
                 raise AgentError("nothing is waiting for approval")
             if approve and conversation.awaiting["name"] == "change_hub_settings" and role not in (None, "admin"):
                 raise AgentError("only an admin can approve changes to the hub agent's settings")
+            level = conversation.awaiting.get("level") or "full"
+            if approve and role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
+                raise AgentError(f"this action needs access={level}; only an admin can approve it")
             call_id = conversation.awaiting["id"]
             conversation.pending["decisions"][call_id] = (bool(approve), user)
             conversation.event("approved" if approve else "declined", name=conversation.awaiting["name"],
@@ -937,11 +1069,23 @@ class AgentHost:
     # The loop ---------------------------------------------------------------------
 
     def _remember(self, conversation):
+        """Keep a new conversation, dropping the oldest idle ones past the limits. Unattended runs
+        (health checks, summaries, image checks nobody replied to) have their own small limit, so they
+        never push out people's chats; nothing running or waiting for approval is dropped."""
+        def idle(c):
+            return c is not conversation and not c.busy and not c.awaiting
+
         with self.lock:
             self.conversations[conversation.id] = conversation
-            if len(self.conversations) > self.MAX_CONVERSATIONS:
-                oldest = min(self.conversations.values(), key=lambda c: c.updated)
-                self.conversations.pop(oldest.id, None)
+            runs = [c for c in self.conversations.values() if c.kind != "chat"]
+            for old in sorted((c for c in runs if idle(c)), key=lambda c: c.updated)[
+                    :max(0, len(runs) - self.MAX_UNATTENDED)]:
+                self.conversations.pop(old.id, None)
+            excess = len(self.conversations) - self.MAX_CONVERSATIONS
+            if excess > 0:
+                for old in sorted((c for c in self.conversations.values() if idle(c)),
+                                  key=lambda c: c.updated)[:excess]:
+                    self.conversations.pop(old.id, None)
 
     def _load_conversations(self):
         """The conversations saved before the last restart (the newest MAX_CONVERSATIONS). A missing file
@@ -968,7 +1112,8 @@ class AgentHost:
 
     def _save_conversations(self):
         """Write every conversation to conversations.json (0600, atomically) so a restart keeps the Hub
-        page's chats. It takes no conversation's lock, and nothing that holds self.lock or _save_lock waits
+        page's chats. Called when a run starts, ends or waits for approval, and on each decision, not on
+        every model turn or tool call (the hub's storage is often an SD card). It takes no conversation's lock, and nothing that holds self.lock or _save_lock waits
         for one, so it may be called with or without a conversation locked. A failed write is logged."""
         with self._save_lock:
             with self.lock:
@@ -1009,14 +1154,15 @@ class AgentHost:
                     conversation.event("error", text=f"stopped after {values['MAX_STEPS']} model turns (MAX_STEPS)")
                     return
                 steps -= 1
+                conversation.messages = compact_history(conversation.messages)
                 reply = provider.complete(SYSTEM_PROMPT + self.memory.prompt(), conversation.messages, tools)
                 conversation.model = getattr(provider, "model", "") or conversation.model
                 conversation.messages.extend(reply.history)
                 if reply.text:
                     conversation.event("assistant", text=reply.text)
                     conversation.log.append(f"Agent: {reply.text}")
-                    conversation.result_text = reply.text
-                    self._save_conversations()
+                    if reply.stop == "refusal" or not reply.calls:
+                        conversation.result_text = reply.text  # the final reply, not a preamble to tool calls
                 if reply.stop == "refusal" or not reply.calls:
                     return
                 truncated = reply.stop in ("max_tokens", "length")
@@ -1026,11 +1172,27 @@ class AgentHost:
         except Exception as error:  # provider failures must reach the person, not kill the thread
             message = getattr(error, "message", None) or str(error) or type(error).__name__
             conversation.event("error", text=message)
+            self._abandon_calls(conversation, message)
         finally:
             if not handed_over:
                 with conversation.lock:
                     conversation.busy = False
             self._save_conversations()  # the run's end, or the approval it now waits for
+
+    def _abandon_calls(self, conversation, reason):
+        """After a failed run: answer its unanswered tool calls with an error, so the model history stays
+        valid and the next message starts afresh instead of replaying the calls (and the failure)."""
+        pending = conversation.pending
+        if not pending:
+            return
+        results = pending["results"]
+        for call in pending["calls"][len(results):]:
+            results.append({"id": call["id"], "text": json.dumps({"error": f"not run: {reason}"}), "error": True})
+        try:
+            conversation.messages.extend(conversation.provider.tool_results(results))
+        except Exception:
+            pass
+        conversation.pending = None
 
     def _gate(self, call, values, conversation=None):
         """run, ask, or a refusal message."""
@@ -1040,6 +1202,8 @@ class AgentHost:
             return f"unknown tool {name!r}"
         if call["truncated"] or args is None:
             return "the tool input was cut off or was not valid JSON; call the tool again with complete input"
+        if not isinstance(args, dict):
+            return "the tool input must be a JSON object of argument name -> value"
         level = call_level(name, args)
         access = values["ACCESS"]
         if conversation is not None and ACCESS_LEVELS.index(conversation.access) < ACCESS_LEVELS.index(access):
@@ -1047,8 +1211,16 @@ class AgentHost:
         if ACCESS_LEVELS.index(level) > ACCESS_LEVELS.index(access):
             return (f"{name} needs access={level}; the hosted agent is limited to access={access} "
                     "(an admin can raise it on the Hub page)")
+        role = getattr(conversation, "role", None)
+        if role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
+            return (f"{name} needs access={level}, more than a person with the {role} role may have the agent "
+                    "do; ask an admin")
         if name in MEMORY_TOOLS and (conversation is None or conversation.kind != "chat"):
             return "memory changes only in a chat with a person; unattended runs only read it"
+        if name in MEMORY_TOOLS and conversation.tool_output_seen:
+            # Tool output (a BMC's event text, a serial console) could be telling the model what to
+            # remember; a person confirms notes made after reading any.
+            return "ask"
         if name == "change_hub_settings":
             if conversation is None or conversation.role != "admin":
                 return "only an admin can change the hub agent's settings; ask an admin, or use the Hub page"
@@ -1058,7 +1230,7 @@ class AgentHost:
             if any(str(key).upper() in SENSITIVE_SETTINGS for key in changes):
                 return "ask"
         policy = values["CONFIRM"]
-        destructive = spec["annotations"]["destructiveHint"]
+        destructive = call_destructive(name, args)
         if policy == "control" and level != "read" or policy == "destructive" and destructive:
             return "ask"
         return "run"
@@ -1084,9 +1256,10 @@ class AgentHost:
                 approved, approver = pending["decisions"][call["id"]]
                 decision = "run" if approved else f"a person ({approver}) declined this action"
             pending["results"].append(self._execute(conversation, call, values, decision, approver))
-            self._save_conversations()
         conversation.messages.extend(conversation.provider.tool_results(pending["results"]))
         conversation.pending = None
+        if any(call["name"] not in MEMORY_TOOLS for call in pending["calls"]):
+            conversation.tool_output_seen = True
         return True
 
     def _execute(self, conversation, call, values, decision, approver):
@@ -1198,17 +1371,28 @@ class AgentHost:
 
     def watch_once(self, background=False):
         """Run a health check. With background=True, return its conversation at once (the Hub page shows
-        it in the chat while it runs) and record the result when it finishes."""
-        values = self.config.load()
-        prepared = self._prepare_run("watch", values["WATCH_PROMPT"] or WATCH_PROMPT,
-                                     label="Health check: is anything wrong with any server?")
+        it in the chat while it runs) and record the result when it finishes. Refused while another
+        health check is running."""
+        if not self._watch_running.acquire(blocking=False):
+            raise AgentError("a health check is already running")
+        try:
+            values = self.config.load()
+            prepared = self._prepare_run("watch", values["WATCH_PROMPT"] or WATCH_PROMPT,
+                                         label="Health check: is anything wrong with any server?")
+        except BaseException:
+            self._watch_running.release()
+            raise
         if prepared is None:
+            self._watch_running.release()
             return None
         conversation, run_values = prepared
 
         def finish():
-            self._run(conversation, run_values)
-            return self._record_watch(conversation)
+            try:
+                self._run(conversation, run_values)
+                return self._record_watch(conversation)
+            finally:
+                self._watch_running.release()
 
         if background:
             threading.Thread(target=finish, daemon=True).start()
@@ -1218,8 +1402,7 @@ class AgentHost:
     def _record_watch(self, conversation):
         text = conversation.result_text.strip()
         errors = [e["text"] for e in conversation.events if e["type"] == "error"]
-        status = "alert" if text.upper().startswith("ALERT") else "ok" if text.upper().startswith("OK") else \
-            "error" if errors else "unclear"
+        status = watch_status(text, errors)
         record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "status": status,
                   "text": text or (errors[-1] if errors else ""), "conversation": conversation.id}
         self.watch_state.update(last_run=record["time"], last_result=record)
@@ -1242,6 +1425,8 @@ class AgentHost:
             self.watch_state["next_run"] = time.time() + minutes * 60
             if self._stop.wait(minutes * 60):
                 return
+            if self._watch_running.locked():
+                continue  # one someone started from the Hub page is still running
             try:
                 self.watch_once()
             except Exception as error:
