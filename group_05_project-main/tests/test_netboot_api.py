@@ -560,6 +560,29 @@ class NetbootApiTest(unittest.TestCase):
         _, _, body = self.request("/api/boot-images")
         self.assertEqual(len(json.loads(body)["images"]), 1)
 
+    def test_url_imports_register_without_anyone_polling_the_job(self):
+        def start(name):
+            return self.request("/api/boot-images/import", "POST", {
+                "source": "url", "name": name, "url": f"http://127.0.0.1:{self.source_port}/remote.iso"})
+
+        def wait_for_catalog(names):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                images = json.loads(self.request("/api/boot-images")[2])["images"]
+                if names <= {image["name"] for image in images}:
+                    return images
+                time.sleep(0.1)
+            self.fail(f"{names} did not reach the catalog without polling the import job")
+
+        for name in ("Unwatched 1", "Unwatched 2"):
+            self.assertEqual(start(name)[0], 202)
+        images = wait_for_catalog({"Unwatched 1", "Unwatched 2"})
+        for image in images:
+            self.assertEqual((self.images / image["filename"]).read_bytes(), (self.remote / "remote.iso").read_bytes())
+        # Registered jobs no longer count against the two-download limit.
+        status, _, body = start("Third")
+        self.assertEqual(status, 202, body)
+
     def test_failed_online_imports_leave_no_catalog_entry(self):
         for filename in ("missing.iso", "large.iso"):
             with self.subTest(filename=filename):

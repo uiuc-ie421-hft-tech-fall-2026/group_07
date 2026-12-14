@@ -530,6 +530,7 @@ static void close_ended_control_sockets() {
 }
 
 static void session_recheck_timer(void *) { close_ended_control_sockets(); }
+static void netboot_timer(void *) { netboot_poll(); }
 
 static void hid_release_all() {
     if (hid_uart_enabled()) {
@@ -1321,6 +1322,8 @@ int main(int argc, char *argv[]) {
     int recheck_s = recheck && *recheck ? std::atoi(recheck) : 30;
     if (recheck_s < 1 || recheck_s > 3600) recheck_s = 30;
     mg_timer_add(&mgr, static_cast<uint64_t>(recheck_s) * 1000, MG_TIMER_REPEAT, session_recheck_timer, NULL);
+    // Finished URL imports join the catalog within a second, watched or not.
+    mg_timer_add(&mgr, 1000, MG_TIMER_REPEAT, netboot_timer, NULL);
 
     struct mg_connection *listener = mg_http_listen(&mgr, http_addr.c_str(), ev_handler, NULL);
     if (listener == NULL) {
