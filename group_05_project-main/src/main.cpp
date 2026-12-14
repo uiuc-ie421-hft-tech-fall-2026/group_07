@@ -16,6 +16,7 @@
 #include "vendor/cJSON.h"
 
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -495,6 +496,16 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
     report[0] = modifiers;
     memcpy(&report[2], keys, 6);
     hid_write_report_locked(g_kybd_fd, s_hid_kybd_stalled, report, sizeof(report), "keyboard");
+}
+
+// A number from a control message as an integer in [lo, hi]. It is clamped
+// while still a double: converting one outside the integer's range (1e999
+// parses as infinity) is undefined behaviour. lo <= 0 <= hi.
+static int control_number(double value, int lo, int hi) {
+    if (std::isnan(value)) return 0;
+    if (value <= lo) return lo;
+    if (value >= hi) return hi;
+    return static_cast<int>(value);
 }
 
 // Browser HID sockets. When the last one closes, anything still held is
@@ -1185,10 +1196,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 uint8_t modifiers = 0;
                 uint8_t keys[6] = {0};
                 double m = 0;
-                if (mg_json_get_num(json, "$.modifiers", &m)) modifiers = (uint8_t)m;
+                if (mg_json_get_num(json, "$.modifiers", &m)) modifiers = (uint8_t)control_number(m, 0, 255);
                 for(int i=0; i<6; ++i) {
                     char p[32]; snprintf(p,32,"$.keys[%d]",i);
-                    double v=0; if(mg_json_get_num(json,p,&v)) keys[i]=(uint8_t)v;
+                    double v=0; if(mg_json_get_num(json,p,&v)) keys[i]=(uint8_t)control_number(v, 0, 255);
                 }
                 send_kybd_report(modifiers, keys);
             }
@@ -1197,12 +1208,12 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 int8_t dx=0, dy=0, wheel=0;
                 double v=0;
                 // Get buttons
-                if (mg_json_get_num(json, "$.buttons", &v)) buttons = (uint8_t)v;
+                if (mg_json_get_num(json, "$.buttons", &v)) buttons = (uint8_t)control_number(v, 0, 255);
                 
                 // Get movement (Cleaned up logic)
-                if (mg_json_get_num(json, "$.movementX", &v)) dx = (int8_t)std::max(-127, std::min(127, (int)v));
-                if (mg_json_get_num(json, "$.movementY", &v)) dy = (int8_t)std::max(-127, std::min(127, (int)v));
-                if (mg_json_get_num(json, "$.deltaY", &v))    wheel = (int8_t)std::max(-127, std::min(127, (int)v));
+                if (mg_json_get_num(json, "$.movementX", &v)) dx = (int8_t)control_number(v, -127, 127);
+                if (mg_json_get_num(json, "$.movementY", &v)) dy = (int8_t)control_number(v, -127, 127);
+                if (mg_json_get_num(json, "$.deltaY", &v))    wheel = (int8_t)control_number(v, -127, 127);
 
                 send_mouse_report(buttons, dx, dy, wheel);
             }

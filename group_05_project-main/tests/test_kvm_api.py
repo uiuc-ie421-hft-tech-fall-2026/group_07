@@ -84,7 +84,10 @@ class WebSocket:
         return json.loads(payload)
 
     def send(self, value):
-        payload = json.dumps(value).encode()
+        self.send_text(json.dumps(value))
+
+    def send_text(self, text):
+        payload = text.encode()
         mask = os.urandom(4)
         if len(payload) < 126:
             header = bytes([0x81, 0x80 | len(payload)])
@@ -848,6 +851,22 @@ class InputEmulatorLinkTest(unittest.TestCase):
             return (0x03, b"") in items[last + 1:]
 
         self.assertTrue(released(self.frames(released)))
+
+    def test_out_of_range_numbers_are_clamped(self):
+        # 1e999 parses as infinity; converting that to an integer is undefined, and on
+        # x86 turned +infinity into the most negative value.
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send_text('{"type": "keyboard", "modifiers": 1e999, "keys": [1e300, -5, 4.7, -1e999]}')
+        ws.send_text('{"type": "mouse", "buttons": 1e300, "movementX": 1e999, "movementY": -1e999, '
+                     '"deltaY": 3e9}')
+        ws.send_text('{"type": "mouse", "buttons": -1e999, "movementX": -2.5e9, "movementY": 12.9, '
+                     '"deltaY": -1e300}')
+        frames = self.frames(lambda items: sum(kind == 0x02 for kind, _ in items) >= 2)
+        reports = [frame for frame in frames if frame[0] in (0x01, 0x02)]
+        self.assertEqual(reports, [(0x01, bytes([255, 0, 255, 0, 4, 0, 0, 0])),
+                                   (0x02, bytes([255, 127, 0x81, 127])),
+                                   (0x02, bytes([0, 0x81, 12, 0x81]))])
 
 
 if __name__ == "__main__":
