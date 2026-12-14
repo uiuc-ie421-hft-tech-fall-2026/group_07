@@ -132,6 +132,29 @@ class UninstallScriptTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.link))
         self.assertEqual((checkout / "uploads" / "keep.iso").read_text(), "only copy")
 
+    def test_bmc_and_rescue_units_stop_before_the_link_goes_and_are_removed(self):
+        # kvm-bmc's ExecStopPost hands the fans back by running a script through the link.
+        checkout = self.tmp / "checkout"
+        checkout.mkdir()
+        self.link.symlink_to(checkout, target_is_directory=True)
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_log.read_text().splitlines()
+        unlink = commands.index(f"rm -f -- {self.link}")
+        units = ["kvm-bmc.service"] + [f"kvm-rescue-{name}.{kind}" for name in ("inventory", "edac", "clock")
+                                       for kind in ("timer", "service")]
+        for unit in units:
+            with self.subTest(unit=unit):
+                stops = [i for i, c in enumerate(commands)
+                         if c in (f"systemctl disable --now {unit}", f"systemctl disable --now {unit.removesuffix('.service')}")]
+                self.assertTrue(stops, f"{unit} is never stopped")
+                self.assertLess(stops[0], unlink)
+                self.assertTrue(any(c.split()[:2] == ["rm", "-f"] and f"/etc/systemd/system/{unit}" in c.split()
+                                    for c in commands), f"{unit} is not removed")
+        for name in ("inventory", "edac", "clock"):
+            self.assertLess(commands.index(f"systemctl disable --now kvm-rescue-{name}.timer"),
+                            commands.index(f"systemctl disable --now kvm-rescue-{name}.service"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,16 @@ sudo rm -f /etc/avahi/services/kvm-hub.service
 sudo systemctl stop kvm-monitor 2>/dev/null || true
 sudo systemctl disable kvm-monitor 2>/dev/null || true
 sudo rm -f /etc/systemd/system/kvm-monitor.service
+
+# kvm-bmc hands the fans back to the BMC as it stops (ExecStopPost runs from /opt/pikvm),
+# so it stops while the link is still there. Timers stop before the importers they start.
+sudo systemctl disable --now kvm-bmc 2>/dev/null || true
+sudo rm -f /etc/systemd/system/kvm-bmc.service
+for unit in kvm-rescue-inventory kvm-rescue-edac kvm-rescue-clock; do
+    sudo systemctl disable --now "$unit.timer" 2>/dev/null || true
+    sudo systemctl disable --now "$unit.service" 2>/dev/null || true
+    sudo rm -f "/etc/systemd/system/$unit.timer" "/etc/systemd/system/$unit.service"
+done
 sudo systemctl daemon-reload
 
 # /opt/pikvm links to the checkout or release the services ran from. Remove the
