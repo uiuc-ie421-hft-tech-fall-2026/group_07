@@ -5,6 +5,8 @@
 #   sudo cloudflared service install
 # Put Cloudflare Access in front of hub.example.com for people, with a bypass (or a
 # service token) for the /mcp path so agents can send their hub bearer token.
+# Add hub.example.com to EXTRA_HOSTS in /etc/kvm/hub-network.conf: the tunnel sends
+# Host kvm.lab, and the BMC console accepts the browser's Origin only if it is listed.
 tunnel: <TUNNEL-ID>
 credentials-file: /etc/cloudflared/<TUNNEL-ID>.json
 ingress:

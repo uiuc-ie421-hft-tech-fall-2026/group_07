@@ -1103,6 +1103,46 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await ask(), (503, video.STILL_CHECKING))
 
 
+class OriginTest(unittest.IsolatedAsyncioTestCase):
+    """/bmc-vnc's Origin check, through main()'s process_request."""
+
+    async def process_request(self, environ):
+        served = asyncio.get_running_loop().create_future()
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, host, port, process_request=None, **options):
+            served.set_result(process_request)
+            yield None
+
+        with patch.dict(os.environ, environ), patch.object(video, "configuration", return_value=TARGET), \
+                patch.object(video, "serve", serve):
+            main = asyncio.create_task(video.main())
+            self.addCleanup(main.cancel)
+            return await asyncio.wait_for(served, 5)
+
+    async def opens(self, process_request, host, origin):
+        answer = await process_request(FakeConnection(), types.SimpleNamespace(
+            path="/bmc-vnc", headers={"Host": host, "Origin": origin}))
+        return answer is None
+
+    async def test_a_tunnel_name_listed_in_extra_hosts_may_open_the_console(self):
+        environ = {"EXTRA_HOSTS": "hub.example.com 192.0.2.7", "KVM_BMC_VIDEO_ORIGINS": "https://other.example:8443"}
+        process_request = await self.process_request(environ)
+        # Cloudflare's tunnel rewrites Host to the hub's own site name.
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://HUB.example.com"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://other.example:8443"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
+        for origin in ("https://evil.example", "https://hub.example.com.evil.example", "", "null"):
+            with self.subTest(origin=origin):
+                self.assertFalse(await self.opens(process_request, "kvm.lab", origin))
+
+    async def test_without_extra_hosts_only_the_host_itself(self):
+        process_request = await self.process_request({"EXTRA_HOSTS": "", "KVM_BMC_VIDEO_ORIGINS": ""})
+        self.assertFalse(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
+        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
+
+
 def ask_ready(port):
     """GET /bmc-video-ready once the server listens: (status, body, seconds the answer took)."""
     deadline = time.monotonic() + 5

@@ -8,6 +8,9 @@ ConditionPathExists=/etc/kvm/bmc-targets.ini
 Type=simple
 DynamicUser=yes
 EnvironmentFile=-/etc/kvm/bmc-video.conf
+# EXTRA_HOSTS: names the browser may reach the hub by that Caddy does not pass on as
+# Host, such as a Cloudflare Tunnel's public name; /bmc-vnc accepts them as Origin.
+EnvironmentFile=-/etc/kvm/hub-network.conf
 LoadCredential=bmc-config:/etc/kvm/bmc-targets.ini
 # Password files: this dynamic user cannot open /etc/kvm. Each file in the folder arrives
 # as credential bmc-secrets_<its path there, with / as _>. Without the folder the unit

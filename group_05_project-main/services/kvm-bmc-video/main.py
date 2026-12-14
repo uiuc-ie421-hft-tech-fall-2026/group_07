@@ -284,6 +284,20 @@ async def close_when_session_ends(websocket, cookie):
             return
 
 
+def extra_origins():
+    """Hosts a browser may open /bmc-vnc from besides the Host Caddy passes on: EXTRA_HOSTS
+    from /etc/kvm/hub-network.conf and KVM_BMC_VIDEO_ORIGINS, space separated, as names or
+    origins. A Cloudflare Tunnel sends Host kvm.lab for a page served as its public name."""
+    names = (os.environ.get("EXTRA_HOSTS", "") + " " + os.environ.get("KVM_BMC_VIDEO_ORIGINS", "")).split()
+    return {urllib.parse.urlsplit(name if "//" in name else "//" + name).netloc.lower()
+            for name in names} - {""}
+
+
+def origin_allowed(origin, host, extra):
+    netloc = urllib.parse.urlsplit(origin).netloc.lower()
+    return bool(netloc) and (netloc == host.lower() or netloc in extra)
+
+
 class Readiness:
     """check_ready for /bmc-video-ready, answered within READY_BUDGET. One check runs at a time;
     requests share it, and a request that stops waiting leaves it running for later ones. Its
@@ -329,6 +343,7 @@ async def main():
     readiness = Readiness(target)
     admission = asyncio.Lock()
     active = None
+    extra = extra_origins()
 
     async def process_request(connection, request):
         path = urllib.parse.urlsplit(request.path).path
@@ -341,8 +356,7 @@ async def main():
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
         if path != "/bmc-vnc":
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
-        origin = request.headers.get("Origin", "")
-        if urllib.parse.urlparse(origin).netloc != request.headers.get("Host", ""):
+        if not origin_allowed(request.headers.get("Origin", ""), request.headers.get("Host", ""), extra):
             return connection.respond(HTTPStatus.FORBIDDEN, "Origin mismatch")
         return None
 
