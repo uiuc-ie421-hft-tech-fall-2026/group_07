@@ -684,6 +684,56 @@ class HubApiTest(GatewayCase):
         self.assertNotIn("sk-ant-secret", json.dumps(state))
 
 
+    def test_admins_add_and_remove_agent_keys_that_are_never_sent_back(self):
+        secret = "sk-ant-agent-secret-9876"
+        keys_file = self.temp / "agent-keys.json"
+        config = self.service.agents.config
+
+        def audited():
+            return [json.loads(line) for line in self.work.audit.read_text().splitlines()
+                    if json.loads(line)["tool"] == "hub_agent_key"] if self.work.audit.exists() else []
+
+        body = {"provider": "anthropic", "secret": secret, "label": "lab"}
+        for headers in ({}, self.OPERATOR, {"Cookie": "session=view"}):
+            self.assertIn(self.json_request("POST", "/hub/api/agent/keys", body, headers)[0], (401, 403))
+        self.assertFalse(keys_file.exists())
+        self.assertEqual(audited(), [])
+
+        status, _, raw = self.request("POST", "/hub/api/agent/keys", body, self.ADMIN)
+        self.assertEqual(status, 201, raw)
+        self.assertNotIn(secret.encode(), raw)
+        added = json.loads(raw)
+        key_id = added["key"]["id"]
+        self.assertEqual((added["key"]["provider"], added["key"]["label"], added["key"]["hint"], added["models"]),
+                         ("anthropic", "lab", "…9876", 1))
+        # Kept only in the key file, which only the hub's user may read.
+        self.assertEqual(stat.S_IMODE(keys_file.stat().st_mode), 0o600)
+        self.assertIn(secret, keys_file.read_text())
+        self.assertEqual(config.load()["KEY_ANTHROPIC"], key_id)  # the provider's first key is its active one
+        for headers in (self.ADMIN, self.OPERATOR):
+            status, _, raw = self.request("GET", "/hub/api/agent", headers=headers)
+            self.assertEqual(status, 200)
+            self.assertNotIn(secret.encode(), raw)
+            self.assertIn(key_id, [key["id"] for key in json.loads(raw)["config"]["keys"]])
+        self.assertEqual([(r["actor"], r["arguments"]) for r in audited()],
+                         [("alice", {"add": key_id, "provider": "anthropic"})])
+        self.assertNotIn(secret, self.work.audit.read_text())
+
+        # The chat and the health checks may use it too; removing it leaves none of them naming it.
+        config.update({"CHAT_KEY": key_id, "WATCH_KEY": key_id})
+        path = f"/hub/api/agent/keys/{key_id}"
+        self.assertEqual(self.json_request("DELETE", path, headers=self.OPERATOR)[0], 403)
+        self.assertIsNotNone(config.keys.get(key_id))
+        self.assertEqual(self.json_request("DELETE", path, headers=self.ADMIN), (200, {"removed": key_id}))
+        self.assertIsNone(config.keys.get(key_id))
+        saved = config.load()
+        self.assertEqual({setting: saved[setting] for setting in ("KEY_ANTHROPIC", "CHAT_KEY", "WATCH_KEY")},
+                         {"KEY_ANTHROPIC": "", "CHAT_KEY": "", "WATCH_KEY": ""})
+        self.assertNotIn(secret, keys_file.read_text())
+        self.assertEqual(stat.S_IMODE(keys_file.stat().st_mode), 0o600)
+        self.assertEqual([(r["actor"], r["arguments"]) for r in audited()][-1:], [("alice", {"remove": key_id})])
+
+
 class HostedAgentTest(GatewayCase):
     def test_clear_api_key_setting(self):
         config = self.service.agents.config

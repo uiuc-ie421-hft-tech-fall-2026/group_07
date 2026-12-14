@@ -35,13 +35,16 @@ Pi even when the real NBD device is present.
 | `make test-scripts` | Bash syntax validation for installation and device scripts. |
 | `make test-install-scripts` | `install.sh` and `uninstall.sh` with a fake `sudo` and `make`: a failed build stops nothing and keeps the running binary, and uninstall unlinks `/opt/pikvm` but leaves an ordinary directory there in place. |
 
-The API fixture starts `build/kvm-web-test`, which links the production server
+The API fixture starts `build/kvm-web-test` with `PORT=0`: kvm-web takes a free
+port and writes it to the file `KVM_PORT_FILE` names. The test binary links the production server
 objects with test-only hardware wrappers. The wrappers deny device opens and
 ioctls, record `system()` commands without executing them, and remove hardware
 delays. Tests inspect the recorded commands, including injected failure paths.
 `KVM_TEST_HID_DIR` stands in for the gadget's keyboard and mouse: the test
 binary opens `hidg0` and `hidg1` in that directory instead of the device nodes.
 `KVM_TEST_NO_USB_GADGET=1` makes the board look as if it had no USB gadget.
+`KVM_TEST_NBD_PORT` sends the server's NBD connection, which goes to the fixed
+port 10809, to that port instead, where the test's own NBD stand-in listens.
 The production binaries contain none of these wrappers. `KVM_TEST_BINARY` can
 select a separately built **hardware-isolated test binary**; do not point it at
 a production server on a machine with attached hardware.
@@ -84,6 +87,9 @@ when finished. On Git for Windows it uses WSL `Ubuntu-22.04`; set
 `KVM_TEST_WSL_DISTRO` to select another installed distribution. It uses Linux
 `node` when available, with Windows `node.exe` as a fallback. A custom Node path
 can be supplied in `NODE`. Builds intentionally run afresh for each commit.
+The hook sets `KVM_TEST_REQUIRE=1`, so a test that would skip for want of the
+`openssl` command, a TLS 1.0-capable OpenSSL, the repository root or the
+small-limit upload server fails instead (`tests/required.py`).
 
 ## Hardware and platform checks
 

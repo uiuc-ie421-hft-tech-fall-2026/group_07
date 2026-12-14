@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from required import needs
+
 ROOT = Path(__file__).resolve().parents[2]
 IGNORE_FILES = (".gitignore", "group_05_project-main/.gitignore")
 IGNORED = [
@@ -39,8 +41,7 @@ def git_env(home):
     return env
 
 
-@unittest.skipUnless(shutil.which("git") and (ROOT / ".gitignore").is_file(),
-                     "needs git and the repository root")
+@needs(shutil.which("git") and (ROOT / ".gitignore").is_file(), "needs git and the repository root")
 class RepositoryIgnoreTest(unittest.TestCase):
     def ignored(self, ignorecase):
         with tempfile.TemporaryDirectory() as scratch:

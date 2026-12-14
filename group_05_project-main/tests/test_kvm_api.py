@@ -590,18 +590,19 @@ class GadgetMediaSwitchTest(unittest.TestCase):
 
 
 class FakeNbdServer:
-    """Stands in for the disk client's NBD server on the fixed NBD port.
+    """Stands in for the disk client's NBD server.
 
-    It sends the 152-byte old-style handshake and holds each connection open
-    until closed, which is when the server's NBD_DO_IT stand-in returns.
+    The server dials the fixed NBD port; the test binary sends that connection
+    to KVM_TEST_NBD_PORT, this server's own free port, so parallel runs do not
+    share it. It sends the 152-byte old-style handshake and holds each
+    connection open until closed, which is when the server's NBD_DO_IT
+    stand-in returns.
     """
-
-    PORT = 10809
 
     def __init__(self):
         self.listener = socket.socket()
-        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.listener.bind(("127.0.0.1", self.PORT))
+        self.listener.bind(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
         self.listener.listen(4)
         self.listener.settimeout(0.1)
         self.connections = []
@@ -659,12 +660,10 @@ class NetworkDriveFixture(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         device = Path(directory.name) / "nbd0"
         device.write_bytes(bytes(512))
-        try:
-            self.nbd = FakeNbdServer()
-        except OSError as error:
-            self.skipTest(f"NBD port {FakeNbdServer.PORT} is in use: {error}")
+        self.nbd = FakeNbdServer()
         self.addCleanup(self.nbd.close)
-        self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device), **self.extra_env}).start()
+        self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device),
+                                               "KVM_TEST_NBD_PORT": str(self.nbd.port), **self.extra_env}).start()
         self.addCleanup(self.server.stop)
         self.client = WebSocket(self.server.port, "/ws/client")
         self.addCleanup(self.client.close)
@@ -719,12 +718,11 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         # Requested but not yet served: still one at a time.
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}), busy)
 
-        # A repeated ready must not start a second NBD session on the same device.
+        # A repeated ready must not start a second NBD session on the same device
+        # (counted below, once the session has ended).
         self.client.send({"type": "ready"})
         self.client.send({"type": "ready"})
         self.wait_for(self.mounted)
-        time.sleep(0.3)
-        self.assertEqual(len(self.nbd.connections), 1)
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}), busy)
 
         # Unmounting ends the session; the drive is ejected and a new mount may start.
@@ -735,6 +733,9 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertFalse(self.mounted())
         self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+        # Both readies were handled before the unmount, and a session from either has
+        # connected and ended by now: there was only the one.
+        self.assertEqual(len(self.nbd.connections), 1)
 
     def test_unmount_ejects_the_drive_before_disconnecting_it(self):
         # Ejecting flushes the target's last writes through NBD, so the drive
@@ -784,6 +785,21 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.wait_for(lambda: self.json_request("/api/drives")[1]["connected"])
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
 
+
+    def test_the_drive_is_served_from_this_tests_nbd_server_while_the_nbd_port_is_taken(self):
+        # Another run's stand-in, or a real disk client, may hold the NBD port.
+        taken = socket.socket()
+        self.addCleanup(taken.close)
+        try:
+            taken.bind(("127.0.0.1", 10809))
+            taken.listen(1)
+        except OSError:
+            pass  # held already: just as good
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        self.assertEqual(len(self.nbd.connections), 1)
 
     def test_ready_without_a_mount_request_is_ignored(self):
         self.client.send({"type": "ready"})

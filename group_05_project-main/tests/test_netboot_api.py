@@ -5,7 +5,7 @@ import socket
 import time
 import unittest
 
-from server_fixture import ServerFixture
+from server_fixture import NETBOOT_HOST, ServerFixture
 
 
 class NetbootApiTest(unittest.TestCase):
@@ -138,8 +138,8 @@ class NetbootApiTest(unittest.TestCase):
         netboot = json.loads(body)
         self.assertTrue(netboot["enabled"])
         self.assertEqual(netboot["status"], "enabled")
-        self.assertEqual(netboot["host"], f"127.0.0.1:{self.port}")
-        self.assertEqual(netboot["menuUrl"], f"{self.base}/boot/menu.ipxe")
+        self.assertEqual(netboot["host"], NETBOOT_HOST)
+        self.assertEqual(netboot["menuUrl"], f"http://{NETBOOT_HOST}/boot/menu.ipxe")
         self.assertEqual(netboot["imageCount"], 0)
         self.assertIsNone(netboot["current"])
 

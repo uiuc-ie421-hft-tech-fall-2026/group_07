@@ -96,10 +96,10 @@ class ServerTests(unittest.TestCase):
             "LOG_LEVEL": "error",
         })
         env.update(self.SERVER_ENV.get(self._testMethodName, {}))
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        env["PORT"] = str(self.port)
+        # The server takes a free port itself and says which, so none can be taken in between.
+        port_file = self.root / "kvm-web.port"
+        env.update(PORT="0", KVM_PORT_FILE=str(port_file))
+        self.port = None
         self.log = tempfile.TemporaryFile(mode="w+b")
         self.addCleanup(self.log.close)
         self.process = subprocess.Popen(
@@ -111,6 +111,12 @@ class ServerTests(unittest.TestCase):
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 self.fail("Server exited during startup:\n" + self.server_log())
+            if self.port is None:
+                try:
+                    self.port = int(port_file.read_text())
+                except (OSError, ValueError):
+                    time.sleep(0.01)
+                    continue
             try:
                 if self.request("GET", "/login.html")[0] == 200:
                     self.pin_log.write_text("")  # Exclude startup pin setup.
@@ -540,9 +546,11 @@ class ServerTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(observation.get("action_in_progress"), "power cycle")
 
-        started = time.monotonic()
+        # Answered while the cycle (two presses 2 s apart) still runs.
         self.assertEqual(self.request("GET", "/api/capabilities", cookie=cookie)[0], 200)
-        self.assertLess(time.monotonic() - started, 0.5)
+        status, _, body = self.request("GET", "/api/agent/observation", cookie=cookie)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["action_in_progress"], "power cycle")
 
         status, _, body = self.request("POST", "/api/reset", {}, cookie)
         self.assertEqual(status, 409, body)

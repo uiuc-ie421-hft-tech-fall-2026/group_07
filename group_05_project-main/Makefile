@@ -45,7 +45,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-jtag-probe test-pico-hid test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-netboot test-netboot-control test-netboot-toggle test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-jtag-probe test-pico-hid test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -71,8 +71,10 @@ $(BUILD_DIR)/%.o: %.c
 PYTHON ?= python3
 STRESS_MIB ?= 0
 # Server-backed Python tests default to build/kvm-web-test; point them at the
-# binary this invocation built so a custom BUILD_DIR works for every target.
-export KVM_TEST_BINARY ?= $(abspath $(BUILD_DIR)/kvm-web-test)
+# binary this invocation built so a custom BUILD_DIR works for every target. An
+# inherited KVM_TEST_BINARY is ignored: it could name a stale binary from another
+# build. Override it on the command line (make KVM_TEST_BINARY=...) instead.
+export KVM_TEST_BINARY := $(abspath $(BUILD_DIR)/kvm-web-test)
 UPLOAD_TEST_BIN := $(BUILD_DIR)/tests/upload-server
 UPLOAD_LIMIT_TEST_BIN := $(BUILD_DIR)/tests/upload-server-small-limit
 
@@ -114,7 +116,7 @@ $(BUILD_DIR)/tests/hardware_shim.o: tests/hardware_shim.c
 	$(CC) -Wall -Wextra -O2 $(DEPFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/kvm-web-test: $(OBJS) $(BUILD_DIR)/tests/hardware_shim.o
-	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=open64,--wrap=stat64,--wrap=access,--wrap=system,--wrap=ioctl,--wrap=usleep
+	$(CXX) $^ -o $@ $(LDFLAGS) $(LDLIBS) -Wl,--wrap=open,--wrap=open64,--wrap=stat64,--wrap=access,--wrap=system,--wrap=ioctl,--wrap=usleep,--wrap=connect
 
 test-netboot: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_api test_netboot_setup test_boot_asset_server
@@ -200,19 +202,30 @@ test-jtag-probe:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_jtag_probe
 
 # Repository checks: they read files outside this directory, so a release
-# copy, which has only this directory, skips them.
+# copy, which has only this directory, skips them (and test_required checks
+# that the commit hook, with KVM_TEST_REQUIRE=1, fails such skips instead).
 .PHONY: test-repo
 test: test-repo
 test-repo:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene test_plans_index
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_repo_hygiene test_plans_index test_required
 
 .PHONY: test-usb-ncm
 test-usb-ncm: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_usb_ncm_probe test_usb_gadget_apply test_usb_gadget_boot_profile test_usb_profile_api
 
-NODE ?= node
+# Under WSL there may be only the Windows node.exe. Without either, a run that
+# includes the frontend tests stops here, before the other targets take minutes.
+ifeq ($(origin NODE),undefined)
+NODE := $(shell command -v node || command -v node.exe)
+endif
+ifneq ($(filter test test-frontend,$(MAKECMDGOALS)),)
+ifeq ($(strip $(NODE)),)
+$(error Node.js 18+ is needed for the frontend tests: install node, or pass NODE=/path/to/node)
+endif
+endif
+FRONTEND_TESTS := $(wildcard tests/*.test.cjs tests/frontend/*.test.cjs)
 test-frontend:
-	"$(NODE)" --test tests/frontend/*.test.cjs tests/audit_ui.test.cjs tests/video_health_ui.test.cjs tests/panel_tabs_ui.test.cjs tests/memory_findings_ui.test.cjs tests/memory_sel_ui.test.cjs tests/clock_observations_ui.test.cjs tests/component_map_ui.test.cjs tests/bmc_monitoring_ui.test.cjs tests/fan_control_ui.test.cjs tests/inventory_ui.test.cjs tests/playbook_ui.test.cjs tests/diagnostic_run_ui.test.cjs tests/console_ui.test.cjs tests/hub_ui.test.cjs tests/servers_ui.test.cjs tests/rack_ui.test.cjs
+	"$(NODE)" --test $(FRONTEND_TESTS)
 
 # The native disk client's NBD handling, against temporary image files only.
 .PHONY: test-usb-client

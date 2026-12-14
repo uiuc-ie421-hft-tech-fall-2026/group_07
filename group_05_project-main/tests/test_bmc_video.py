@@ -26,6 +26,8 @@ import warnings
 # dropped again, and a later import would replace the urllib.request SessionTest patches.
 import urllib.request  # noqa: F401
 
+from required import needs, skip
+
 ROOT = Path(__file__).resolve().parents[1]
 try:
     from websockets.asyncio.server import serve  # noqa: F401
@@ -229,7 +231,7 @@ class FakeBmcWeb:
         self.server.server_close()
 
 
-@unittest.skipUnless(shutil.which("openssl"), "needs the openssl command for a self-signed certificate")
+@needs(shutil.which("openssl"), "needs the openssl command for a self-signed certificate")
 class HttpsLoginTest(unittest.TestCase):
     """new_session() against FakeBmcWeb with a self-signed certificate."""
 
@@ -298,7 +300,7 @@ class HttpsLoginTest(unittest.TestCase):
             context.set_ciphers("ALL:@SECLEVEL=0")
             client.set_ciphers("ALL:@SECLEVEL=0")
         except (ssl.SSLError, ValueError):
-            self.skipTest("this OpenSSL cannot be set to TLS 1.0")
+            skip(self, "this OpenSSL cannot be set to TLS 1.0")
         bmc = self.serve(context)
         # Whether this OpenSSL completes a TLS 1.0 handshake at all, with a
         # client that allows it: if not, there is nothing to test here.
@@ -306,7 +308,7 @@ class HttpsLoginTest(unittest.TestCase):
             with socket.create_connection(("127.0.0.1", bmc.port), timeout=5) as raw:
                 client.wrap_socket(raw).close()
         except OSError:
-            self.skipTest("this OpenSSL does not complete a TLS 1.0 handshake")
+            skip(self, "this OpenSSL does not complete a TLS 1.0 handshake")
         self.assertEqual(self.login(bmc.url, False), ("ikvm-user", "ikvm-pass"))
         self.assertEqual(self.requests[0], ("/cgi/login.cgi", "name=ADMIN&pwd=s3cret"))
 
@@ -330,7 +332,7 @@ CLIENT_INIT = b"\x01"  # a shared session
 BROWSER_FRAMES = [REPLY, b"\x10", PLACEHOLDER, CLIENT_INIT]
 TARGET = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
           "driver": "supermicro-x9", "web": "auto", "verify_tls": False}
-GUARD = 5  # seconds; far longer than any wait the tests expect to end
+GUARD = 20  # seconds; far longer than any wait the tests expect to end, even under load
 FLOOD = 32 << 20  # bytes of input, far more than loopback buffers hold
 
 
@@ -348,26 +350,41 @@ def credentials(number):
 
 class BridgeAsyncio:
     """Stands in for main.py's asyncio, whose time limits are literals: an
-    asyncio.wait_for limit there lasts scale times as long, and an
-    asyncio.sleep beat times. The limits that ran out are kept in expired,
-    and the sleeps in slept, in main.py's seconds. open_connection dials the
-    fake X9 instead and keeps the address the bridge asked for in dialed.
-    All else is asyncio's own."""
+    asyncio.wait_for limit there that short names lasts scale times as long,
+    and any other at least GUARD, so that under load only the limit a test is
+    about runs out. short names the web login's limit "login" (it is 30 s, as
+    is the wait for the screen) and every other limit by its seconds. An
+    asyncio.sleep lasts beat times as long. The limits that ran out are kept
+    in expired, and the sleeps in slept, in main.py's seconds. open_connection
+    dials the fake X9 instead and keeps the address the bridge asked for in
+    dialed. All else is asyncio's own."""
 
-    def __init__(self, scale, beat=0.01):
+    def __init__(self, scale, beat=0.01, short=()):
         self.scale = scale
         self.beat = beat
+        self.short = set(short)
+        self.waits = []  # each limit, named as in short
         self.expired = []
         self.slept = []
         self.dialed = []
+        self.logins = []  # the web logins' to_thread calls, which wait_for may be given
         self.port = None  # the fake X9's
 
     def __getattr__(self, name):
         return getattr(asyncio, name)
 
+    def to_thread(self, func, /, *args, **kwargs):
+        call = asyncio.to_thread(func, *args, **kwargs)
+        if func is video.new_session:
+            self.logins.append(call)
+        return call
+
     async def wait_for(self, awaitable, timeout):
+        name = "login" if any(awaitable is login for login in self.logins) else timeout
+        self.waits.append(name)
+        scaled = timeout * self.scale
         try:
-            return await asyncio.wait_for(awaitable, timeout * self.scale)
+            return await asyncio.wait_for(awaitable, scaled if name in self.short else max(scaled, GUARD))
         except asyncio.TimeoutError:
             self.expired.append(timeout)
             raise
@@ -546,9 +563,11 @@ class FakeBmc:
 
 class BridgeCase(unittest.IsolatedAsyncioTestCase):
     """bridge() with a web login that hands out a new token each time and
-    records the target, and main.py's time limits scale times as long."""
+    records the target, and main.py's time limits in short scale times as
+    long (the others at least GUARD)."""
 
     scale = 1  # main.py's own limits: none of them should run out
+    short = ()
 
     def setUp(self):
         self.logins = []
@@ -558,7 +577,7 @@ class BridgeCase(unittest.IsolatedAsyncioTestCase):
             return token(len(self.logins))
 
         self.patch("new_session", new_session)
-        self.aio = BridgeAsyncio(self.scale)
+        self.aio = BridgeAsyncio(self.scale, short=self.short)
         self.patch("asyncio", self.aio)
 
     def patch(self, name, value):
@@ -856,9 +875,11 @@ class RefusalTest(BridgeCase):
 class StallTest(BridgeCase):
     scale = 0.02  # a 10 s limit runs out after 0.2 s
 
-    async def assert_gives_up(self, browser, limit):
+    async def assert_gives_up(self, browser, limit, name=None):
         """bridge() ends with TimeoutError once main.py's limit of that
-        many seconds runs out, and no other."""
+        many seconds (called name in BridgeAsyncio.short) runs out, and no
+        other."""
+        self.aio.short = {name or limit}
         task = self.spawn(browser)
         self.assertTrue(await finished(task), "the bridge kept waiting")
         self.assertIsInstance(task.exception(), asyncio.TimeoutError)
@@ -898,7 +919,7 @@ class StallTest(BridgeCase):
             return token(1)
 
         self.patch("new_session", new_session)
-        await self.assert_gives_up(FakeBrowser(), 30)
+        await self.assert_gives_up(FakeBrowser(), 30, "login")
         self.assertEqual(self.aio.dialed, [])
 
     async def test_a_bmc_that_stops_drawing_ends_the_session(self):
@@ -909,14 +930,21 @@ class StallTest(BridgeCase):
         task = self.spawn(browser)
         self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
         session = bmc.sessions[0]
-        # A frame every 10 s keeps the session past the 30 s limit...
+        # Each frame starts a new 30 s wait for the next, so frames keep the
+        # session going however long it lasts. (Counted, not timed: sleeps
+        # that overrun under load would make a timed check flaky.)
+        self.aio.short = set()
         for frame in range(4):
-            await asyncio.sleep(10 * self.scale)
             session.writer.write(b"frame %d" % frame)
-        self.assertTrue(await until(lambda: browser.screen().endswith(b"frame 3")))
+            self.assertTrue(await until(lambda: browser.screen().endswith(b"frame %d" % frame)))
+            self.assertTrue(await until(lambda: self.aio.waits.count(30) == frame + 2))
         self.assertFalse(task.done(), "the bridge ended while the X9 was still drawing")
-        # ...and 30 s without one end it, heartbeats and all.
+        # ...and 30 s without one end it, heartbeats and all: the wait after
+        # this last frame lasts scale times as long.
+        self.aio.short = {30}
+        session.writer.write(b"last frame")
         self.assertTrue(await finished(task), "the bridge kept waiting for the screen")
+        self.assertTrue(browser.screen().endswith(b"last frame"))
         self.assertIsInstance(task.exception(), asyncio.TimeoutError)
         self.assertEqual(self.aio.expired, [30])
         self.assertIn(HEARTBEAT, session.received)
@@ -925,6 +953,7 @@ class StallTest(BridgeCase):
 
 class TeardownTest(BridgeCase):
     scale = 0.02  # a 30 s limit runs out after 0.6 s
+    short = (30, 3)
 
     async def test_close_gives_up_on_a_bmc_that_stopped_reading(self):
         # The X9 stops reading and drawing while the browser floods it with
@@ -1070,11 +1099,9 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await readiness.answer(), False)
         now[0] = 11.0
         self.release.clear()
-        loop = asyncio.get_running_loop()
-        with patch.object(video, "STALE_FAILURE_WAIT", 0.1), patch.object(video, "READY_BUDGET", 1):
-            started = loop.time()
-            self.assertIs(await readiness.answer(), False)
-            self.assertLess(loop.time() - started, 0.5)
+        # On the full budget the answer would take 60 s, and be None: the check is still running.
+        with patch.object(video, "STALE_FAILURE_WAIT", 0.1), patch.object(video, "READY_BUDGET", 60):
+            self.assertIs(await asyncio.wait_for(readiness.answer(), GUARD), False)
             # The re-check carries on, and the next request gets its answer.
             self.result = True
             self.release.set()
@@ -1182,6 +1209,7 @@ def ask_ready(port):
             connection.close()
 
 
+# An ordinary skip even under KVM_TEST_REQUIRE=1: the commit hook's WSL has no websockets 13 (see required.py).
 @unittest.skipIf(video.serve is None, "needs websockets 13 or later (websockets.asyncio.server)")
 class ServedReadinessTest(unittest.IsolatedAsyncioTestCase):
     """main() under the real websockets server on loopback."""

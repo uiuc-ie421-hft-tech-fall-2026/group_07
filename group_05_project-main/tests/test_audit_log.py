@@ -9,6 +9,9 @@ import unittest
 from server_fixture import ServerFixture
 
 
+SPARSE_PREFIX = 64 << 30
+
+
 def record(index, action="pulse", pad=0):
     return json.dumps({"ts": f"2026-11-15T12:00:{index % 60:02d}Z", "request_id": str(index), "user": "lab",
                        "action": action, "target": "x" * pad, "via": "api", "result": "ok", "meta": {}},
@@ -29,14 +32,18 @@ class AuditLogTest(unittest.TestCase):
             # near the start, and a final line still being written (no newline).
             lines = [record(0, action="cmos_clear")]
             lines += [record(i, pad=(i * 37) % 900) for i in range(1, 8000)]
-            log.write_text("\n".join(lines) + "\n" + record(8000, action="power_cycle"))
-            server, _ = self.start(directory)
+            # After a 64 GiB hole, which takes no disk: reading the whole file would take
+            # many seconds (or all the memory), where reading from the end takes a few blocks.
+            with log.open("wb") as out:
+                out.seek(SPARSE_PREFIX)
+                out.write(("\n" + "\n".join(lines) + "\n" + record(8000, action="power_cycle")).encode())
+            server, _ = self.start(directory, KVM_AUDIT_MAX_BYTES="0")
 
             started = time.monotonic()
             status, _, body = server.request("/api/audit?limit=3")
             self.assertEqual(status, 200)
             self.assertEqual([entry["request_id"] for entry in json.loads(body)], ["8000", "7999", "7998"])
-            self.assertLess(time.monotonic() - started, 1.0)
+            self.assertLess(time.monotonic() - started, 5)
 
             status, _, body = server.request("/api/audit?limit=5&action=cmos_clear")
             self.assertEqual([entry["request_id"] for entry in json.loads(body)], ["0"])
