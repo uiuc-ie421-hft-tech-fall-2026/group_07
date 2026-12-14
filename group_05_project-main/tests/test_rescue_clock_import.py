@@ -1,6 +1,8 @@
 """Rescue PTP discovery imports remain bounded and do not claim timing health."""
 
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -58,6 +60,14 @@ class RescueClockImportTest(unittest.TestCase):
         self.write()
         self.assertEqual(module.import_snapshots(self.export, self.store), 0)
         self.assertEqual(self.records(), [])
+
+    def test_deeply_nested_file_skips_only_its_own_target(self):
+        (self.export / "aaa").mkdir()
+        (self.export / "aaa" / "clock.json").write_text("[" * 8192)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertIn("Skipping aaa", err.getvalue())
+        self.assertEqual([record["machine_id"] for record in self.records()], ["target-01"])
 
 
 if __name__ == "__main__":

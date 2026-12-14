@@ -1,6 +1,8 @@
 """Hub-side rescue inventory import from a mounted NFS work directory."""
 
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -64,6 +66,14 @@ class RescueImportTest(unittest.TestCase):
         self.store.write_text(json.dumps(reviewed) + "\n")
         self.assertEqual(module.import_snapshots(self.export, self.store), 0)
         self.assertEqual(len(self.records()), 1)
+
+    def test_deeply_nested_file_skips_only_its_own_target(self):
+        (self.export / "aaa").mkdir()
+        (self.export / "aaa" / "inventory.json").write_text("[" * 8192)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertIn("Skipping aaa", err.getvalue())
+        self.assertEqual([record["machine_id"] for record in self.records()], ["target-01"])
 
 
 if __name__ == "__main__":

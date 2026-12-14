@@ -97,7 +97,7 @@ def import_snapshots(export, store):
                     record = snapshot(root_fd, name)
                 except FileNotFoundError:
                     continue
-                except (OSError, ValueError, UnicodeError) as exc:
+                except Exception as exc:  # one bad file (even deeply nested JSON) skips only its target
                     print(f"Skipping {name}: {exc}", file=sys.stderr)
                     continue
                 if record["observed_at"] <= latest.get(name, ""):
