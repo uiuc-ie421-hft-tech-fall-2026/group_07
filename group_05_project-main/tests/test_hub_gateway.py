@@ -795,6 +795,13 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(self.service.agents.get(waiting["id"]).awaiting["name"], "reset_bmc")
         self.service.agents.decide(waiting["id"], False, user="bob", role="operator", wait=True)  # declining is fine
 
+    def test_sweeping_a_named_network_needs_control(self):
+        self.assertEqual(mcp.required_level("discover_bmcs", {}), "read")
+        self.assertEqual(mcp.required_level("discover_bmcs", {"network": "10.20.0.0/22"}), "control")
+        with self.assertRaisesRegex(mcp.ToolError, "needs access=control"):
+            self.service.hub.call("discover_bmcs", {"network": "10.20.0.0/22"},
+                                  caller={"name": "reader", "access": "read"})
+
     def test_confirm_destructive_asks_for_harmful_arguments_to_mild_tools(self):
         self.configure(ACCESS="control", CONFIRM="destructive")
         self.anthropic.replies = [

@@ -87,7 +87,7 @@ TOOLS = [
          "RMCP-ping every address in an IPv4 network (at most /22) and list the BMCs that answer, with the "
          "hub's DHCP leases for them. Without network, sweeps the hub's management network (or its LAN when "
          "the hub has a single port). With fingerprint=true also reads each one's web page to guess the "
-         "vendor. Unauthenticated.",
+         "vendor. Unauthenticated. Naming a network needs access=control.",
          {"network": {"type": "string", "description": "CIDR, e.g. 192.168.67.0/24 (default: management network)"},
           "fingerprint": {"type": "boolean", "default": False}},
          required=(), per_target=False),
@@ -568,9 +568,12 @@ class Hub:
 # --- MCP protocol --------------------------------------------------------------
 
 def required_level(name, args):
-    """The access level one call needs: the tool's, raised for serial input."""
+    """The access level one call needs: the tool's, raised for serial input and for sweeping a network
+    other than the hub's own."""
     level = TOOLS_BY_NAME[name]["level"]
     if name == "serial_console" and (args.get("keys") or args.get("text") or args.get("takeover")):
+        level = "control"
+    if name == "discover_bmcs" and args.get("network"):
         level = "control"
     return level
 
