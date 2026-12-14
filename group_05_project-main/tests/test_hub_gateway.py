@@ -18,6 +18,7 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -159,6 +160,16 @@ class HubNetworkTest(unittest.TestCase):
         self.assertIn("hub.example.com", names)
         self.assertNotIn("bad/name", names)
         self.assertEqual(names.count("kvm.lab"), 1)
+
+    def test_tailscale_name_joins_only_when_tailscale_can_certify_it(self):
+        status = {"Self": {"DNSName": "opi4.tail1234.ts.net.", "TailscaleIPs": ["100.94.42.24", "fd7a::1"]}}
+        with mock.patch.object(hub_network.shutil, "which", return_value="/usr/bin/tailscale"):
+            # HTTPS certificates off in the tailnet: Caddy could not serve the name, so leave it out.
+            names = hub_network.tailscale_names(lambda argv: json.dumps(dict(status, CertDomains=None)))
+            self.assertEqual(names, ["100.94.42.24"])
+            names = hub_network.tailscale_names(
+                lambda argv: json.dumps(dict(status, CertDomains=["opi4.tail1234.ts.net"])))
+            self.assertEqual(names, ["opi4.tail1234.ts.net", "100.94.42.24"])
 
 
 class TokenStoreTest(unittest.TestCase):

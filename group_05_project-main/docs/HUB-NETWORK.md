@@ -120,8 +120,14 @@ Neither option needs a port forward or a public IP.
 
 **Tailscale** (simplest): install Tailscale on the hub and on your PC (`curl -fsSL
 https://tailscale.com/install.sh | sh`, then `sudo tailscale up`), then run `sudo
-/opt/pikvm/scripts/hub_refresh.sh`. The hub's Tailscale name and 100.x address join its certificate, and
-the Hub page offers them in its address list. The setup paste works unchanged.
+/opt/pikvm/scripts/hub_refresh.sh`. The hub's 100.x address joins its certificate, and the Hub page
+offers it in its address list. The setup paste works unchanged.
+
+The Tailscale name (`<host>.<tailnet>.ts.net`) joins only when the tailnet issues certificates for it:
+Caddy always asks tailscaled for a `*.ts.net` certificate and refuses the connection when it gets none.
+To use the name, turn on HTTPS Certificates in the Tailscale admin console (DNS page), add
+`TS_PERMIT_CERT_UID=caddy` to `/etc/default/tailscaled`, `sudo systemctl restart tailscaled`, then run
+`hub_refresh.sh` again. Browsers trust that certificate without the CA step.
 
 **Cloudflare Tunnel** (a public `https://hub.example.com`): see `config/cloudflared.yml.example`.
 Cloudflare serves a public certificate, so PCs need no CA step. Put Cloudflare Access in front for

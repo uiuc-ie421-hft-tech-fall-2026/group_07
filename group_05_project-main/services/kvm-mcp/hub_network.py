@@ -336,7 +336,12 @@ def tailscale_names(runner=default_runner):
     except ValueError:
         return []
     me = data.get("Self") or {}
-    names = [(me.get("DNSName") or "").rstrip(".")]
+    # Caddy fetches a certificate for any *.ts.net name from tailscaled, whatever the site's `tls`
+    # says, and fails every handshake for it when the tailnet has HTTPS certificates turned off.
+    # So the name joins only when Tailscale says it can certify it (CertDomains); the 100.x
+    # address always works with the hub's own CA.
+    dns_name = (me.get("DNSName") or "").rstrip(".")
+    names = [dns_name] if dns_name in (data.get("CertDomains") or []) else []
     names += [ip for ip in me.get("TailscaleIPs", []) if ":" not in ip]
     return [name for name in names if name]
 
