@@ -1615,6 +1615,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         body: JSON.stringify(driveClient === null ? { path } : { path, client: driveClient }),
       });
       if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        if (data.error === "busy") {
+          // Another network drive is mounted or mounting; the list is still current.
+          alert(data.message || "A network drive is already mounted; unmount it first.");
+          driveStatus.textContent = prevText;
+          return;
+        }
         alert("The disk client has changed since this drive list was loaded. Check the new list, then mount again.");
         driveListRetries = 0;
         await refreshDrives();

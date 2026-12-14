@@ -17,3 +17,7 @@ void kvm_on_close(struct mg_connection *c);
 void kvm_startup();
 
 extern bool set_usb_image(const std::string& filename);
+// Ejects only if `media` is still attached; true once it is not.
+extern bool eject_usb_image_if_current(const std::string& media);
+// Called by the image switch, under its lock, whenever the attached media changes.
+void kvm_usb_media_changed(const std::string& media);

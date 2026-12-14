@@ -1,5 +1,6 @@
 """HTTP and WebSocket regressions against the real, hardware-isolated server."""
 import base64
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -7,6 +8,7 @@ import os
 import socket
 import struct
 import tempfile
+import threading
 import time
 import unittest
 
@@ -82,7 +84,10 @@ class WebSocket:
         return json.loads(payload)
 
     def send(self, value):
-        payload = json.dumps(value).encode()
+        self.send_text(json.dumps(value))
+
+    def send_text(self, text):
+        payload = text.encode()
         mask = os.urandom(4)
         if len(payload) < 126:
             header = bytes([0x81, 0x80 | len(payload)])
@@ -159,12 +164,40 @@ class KvmApiTest(unittest.TestCase):
                 self.assertEqual(self.upload(filename)[0], 400)
         self.assertEqual(outside.read_bytes(), b"preserve")
         self.assertEqual(list((self.server.work / "uploads").iterdir()), [])
-        self.assertEqual(self.request("/api/delete", "POST", {"filename": "missing.img"})[0], 500)
+        self.assertEqual(self.json_request("/api/delete", "POST", {"filename": "missing.img"}),
+                         (404, {"status": "error", "error": "not_found", "message": "No such file"}))
+
+    def test_upload_mount_and_delete_accept_the_same_names(self):
+        uploads = self.server.work / "uploads"
+        # Anything that can be uploaded can be mounted and deleted, up to 255 bytes.
+        for filename in ("a" * 196 + ".img", "b" * 251 + ".iso"):
+            with self.subTest(length=len(filename)):
+                self.assertEqual(self.upload(filename)[0], 200)
+                self.assertEqual(self.request("/api/mount_file", "POST", {"filename": filename})[0], 200)
+                self.assertEqual(self.json_request("/api/delete", "POST", {"filename": filename}),
+                                 (200, {"status": "ok", "deleted": filename}))
+                self.assertFalse((uploads / filename).exists())
+        self.assertEqual(self.request("/api/delete", "POST", {"filename": "c" * 252 + ".iso"})[0], 400)
+        # Names that do not start with a letter or digit are refused, so an upload
+        # still being written (".upload-XXXXXX") can be neither mounted nor deleted.
+        (uploads / ".upload-Ab12Cd").write_bytes(b"partial")
+        for filename in (".upload-Ab12Cd", ".hidden.img", "-dash.img", " space.img", "two..dots.img"):
+            with self.subTest(filename=filename):
+                self.assertEqual(self.request("/api/delete", "POST", {"filename": filename})[0], 400)
+                self.assertEqual(self.request("/api/mount_file", "POST", {"filename": filename})[0], 400)
+        self.assertEqual((uploads / ".upload-Ab12Cd").read_bytes(), b"partial")
+        self.assertEqual(sum("lun.0/file" in command and "upload-" in command
+                             for command in self.usb_commands()), 0)
 
     def test_mount_and_eject_sequence_uses_isolated_hardware(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
-        self.assertEqual(self.request("/api/mount_file", "POST", {"filename": "missing.img"})[0], 500)
+        (self.server.work / "uploads" / "folder.img").mkdir()
+        for filename in ("missing.img", "folder.img"):
+            with self.subTest(filename=filename):
+                self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": filename}),
+                                 (404, {"status": "error", "error": "not_found", "message": "No such image"}))
         self.assertEqual(self.usb_commands(), [])
+        (self.server.work / "uploads" / "folder.img").rmdir()
         self.assertEqual(self.request("/api/mount_file", "POST", {})[0], 400)
         # Only plain upload names may be mounted: no shell syntax, no paths outside
         # the upload directory, and no device nodes.
@@ -195,6 +228,24 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.json_request("/api/power", "POST"), (200, {"status": "triggered"}))
         self.assertEqual(self.server.command_log.read_text().splitlines(),
                          ["pinctrl set 23 op dh", "pinctrl set 23 dl", "pinctrl set 23 dh"])
+
+    def test_hardware_actions_require_post(self):
+        config = self.server.work / "config"
+        config.mkdir()
+        (config / "gpio_pinout.conf").write_text("POWER_PIN = 23\n")
+        self.server.restart()
+        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
+        audit = Path(self.server.env["KVM_AUDIT_PATH"])
+        before = self.server.command_log.read_text(), audit.read_text() if audit.exists() else ""
+        for path in ("/api/power", "/api/mount_file", "/api/delete", "/api/mount", "/api/unmount"):
+            for method in ("GET", "PUT", "DELETE"):
+                with self.subTest(method=method, path=path):
+                    self.assertEqual(self.json_request(path, method),
+                                     (405, {"error": "method_not_allowed", "message": "POST required"}))
+        # Nothing was pressed, switched or deleted.
+        self.assertEqual((self.server.command_log.read_text(), audit.read_text() if audit.exists() else ""),
+                         before)
+        self.assertTrue((self.server.work / "uploads" / "disk.img").exists())
 
     def test_client_configuration_and_ip_response(self):
         status, config = self.json_request("/api/client_config", headers={"Host": "kvm.example:8123"})
@@ -538,6 +589,218 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         self.assertTrue(self.key_reaches_keyboard())
 
 
+class FakeNbdServer:
+    """Stands in for the disk client's NBD server on the fixed NBD port.
+
+    It sends the 152-byte old-style handshake and holds each connection open
+    until closed, which is when the server's NBD_DO_IT stand-in returns.
+    """
+
+    PORT = 10809
+
+    def __init__(self):
+        self.listener = socket.socket()
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", self.PORT))
+        self.listener.listen(4)
+        self.listener.settimeout(0.1)
+        self.connections = []
+        self.running = True
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        handshake = b"NBDMAGIC" + bytes.fromhex("00420281861253") + b"\x00" + struct.pack("!Q", 512)
+        handshake += bytes(152 - len(handshake))
+        while self.running:
+            try:
+                connection, _ = self.listener.accept()
+            except (socket.timeout, OSError):
+                continue
+            connection.sendall(handshake)
+            self.connections.append(connection)
+
+    def close_connections(self):
+        for connection in self.connections:
+            connection.close()
+
+    def close(self):
+        self.running = False
+        self.thread.join(timeout=5)
+        self.close_connections()
+        self.listener.close()
+
+
+class NetworkDriveSessionTest(unittest.TestCase):
+    """One network drive at a time on /dev/nbd0, with a stand-in device and NBD server."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-")
+        self.addCleanup(directory.cleanup)
+        device = Path(directory.name) / "nbd0"
+        device.write_bytes(bytes(512))
+        try:
+            self.nbd = FakeNbdServer()
+        except OSError as error:
+            self.skipTest(f"NBD port {FakeNbdServer.PORT} is in use: {error}")
+        self.addCleanup(self.nbd.close)
+        self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device)}).start()
+        self.addCleanup(self.server.stop)
+        self.client = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(self.client.close)
+        self.assertEqual(self.client.receive(), {"cmd": "list"})
+
+    def json_request(self, *args, **kwargs):
+        status, _, body = self.server.request(*args, **kwargs)
+        return status, json.loads(body)
+
+    def wait_for(self, predicate, timeout=10):
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            if time.monotonic() > deadline:
+                self.fail("timed out waiting for the network drive")
+            time.sleep(0.02)
+
+    def command(self):
+        """The client's next command, past the list requests that /api/drives sends."""
+        while True:
+            message = self.client.receive()
+            if message != {"cmd": "list"}:
+                return message
+
+    def mounted(self):
+        return self.json_request("/api/drives")[1]["mounted"]
+
+    def lun_writes(self):
+        if not self.server.command_log.exists():
+            return []
+        return [line for line in self.server.command_log.read_text().splitlines() if "lun.0/file" in line]
+
+    def test_mount_needs_a_path_string(self):
+        for body in ({}, {"path": 5}, {"path": None}, {"path": ""}, {"path": ["/dev/sdb"]}):
+            with self.subTest(body=body):
+                self.assertEqual(self.json_request("/api/mount", "POST", body),
+                                 (400, {"error": "path must be a non-empty string"}))
+        # None of those reached the client: the next thing it hears is a valid request.
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": 'E:\\ "x"'}),
+                         (200, {"status": "init"}))
+        self.assertEqual(self.command(), {"cmd": "serve", "path": 'E:\\ "x"'})
+
+    def test_second_mount_is_refused_while_a_drive_is_active(self):
+        busy = (409, {"error": "busy",
+                      "message": "A network drive is already mounted or being mounted; unmount it first"})
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}),
+                         (200, {"status": "init"}))
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        # Requested but not yet served: still one at a time.
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}), busy)
+
+        # A repeated ready must not start a second NBD session on the same device.
+        self.client.send({"type": "ready"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        time.sleep(0.3)
+        self.assertEqual(len(self.nbd.connections), 1)
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}), busy)
+
+        # Unmounting ends the session; the drive is ejected and a new mount may start.
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        eject = "echo > /sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file"
+        self.wait_for(lambda: self.lun_writes()[-1] == eject)
+        self.assertFalse(self.mounted())
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+
+    def test_drive_ending_after_another_image_was_mounted_leaves_that_image(self):
+        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        # An uploaded image replaces the network drive as the gadget's media.
+        self.assertEqual(self.json_request("/api/mount_file", "POST", {"filename": "disk.img"}),
+                         (200, {"status": "ok", "mounted": "disk.img"}))
+        self.assertFalse(self.mounted())
+        # The disk client stops serving; the drive's cleanup must not eject the image.
+        self.nbd.close_connections()
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0] == 200)
+        self.assertEqual(self.lun_writes()[-1], "echo 'uploads/disk.img' > /sys/kernel/config/usb_gadget/"
+                                                "pikvm/functions/mass_storage.usb0/lun.0/file")
+        self.assertFalse(self.mounted())
+
+    def test_unmount_before_the_client_answers_frees_the_device(self):
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.assertEqual(self.json_request("/api/unmount", "POST")[0], 200)
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        # So does the client going away before it answers.
+        self.client.close()
+        self.wait_for(lambda: not self.json_request("/api/drives")[1]["connected"])
+        replacement = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(replacement.close)
+        self.assertEqual(replacement.receive(), {"cmd": "list"})
+        self.wait_for(lambda: self.json_request("/api/drives")[1]["connected"])
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+
+
+class StalledTargetTest(unittest.TestCase):
+    """A target that stops taking keyboard and mouse reports must not freeze the server.
+
+    The stand-in endpoints are FIFOs whose reader never reads, with a one-page
+    buffer: once it fills, a blocking write would never return.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hidg-stall-")
+        self.addCleanup(directory.cleanup)
+        self.hid = Path(directory.name)
+        self.readers = {}
+        for name in ("hidg0", "hidg1"):
+            os.mkfifo(self.hid / name)
+            reader = os.open(self.hid / name, os.O_RDONLY | os.O_NONBLOCK)
+            self.addCleanup(os.close, reader)
+            fcntl.fcntl(reader, fcntl.F_SETPIPE_SZ, 4096)
+            self.readers[name] = reader
+        self.server = ServerFixture(extra_env={"KVM_TEST_HID_DIR": str(self.hid)}).start()
+        self.addCleanup(self.server.stop)
+
+    def drain(self, name):
+        data = b""
+        while True:
+            try:
+                chunk = os.read(self.readers[name], 65536)
+            except BlockingIOError:
+                return data
+            if not chunk:
+                return data
+            data += chunk
+
+    def test_server_keeps_answering_when_the_target_stops_reading(self):
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        # 8-byte keyboard and 4-byte mouse reports: far more than the buffers hold.
+        for index in range(1200):
+            ws.send({"type": "keyboard", "modifiers": 0, "keys": [4 + index % 20]})
+            ws.send({"type": "mouse", "movementX": 1})
+        started = time.monotonic()
+        status, _, _ = self.server.request("/api/files")
+        self.assertEqual(status, 200)
+        self.assertLess(time.monotonic() - started, 3)
+        # Reports were dropped, not queued without limit, and the endpoints stay open:
+        # once the target reads again, new input reaches it.
+        self.assertLessEqual(len(self.drain("hidg0")), 4096)
+        self.drain("hidg1")
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [30]})
+        deadline = time.monotonic() + 2
+        received = b""
+        while time.monotonic() < deadline and bytes([0, 0, 30, 0, 0, 0, 0, 0]) not in received:
+            received += self.drain("hidg0")
+            time.sleep(0.02)
+        self.assertIn(bytes([0, 0, 30, 0, 0, 0, 0, 0]), received)
+
+
 class InputEmulatorLinkTest(unittest.TestCase):
     """KVM_HID_UART sends framed reports to the RP2040 input emulator."""
 
@@ -588,6 +851,22 @@ class InputEmulatorLinkTest(unittest.TestCase):
             return (0x03, b"") in items[last + 1:]
 
         self.assertTrue(released(self.frames(released)))
+
+    def test_out_of_range_numbers_are_clamped(self):
+        # 1e999 parses as infinity; converting that to an integer is undefined, and on
+        # x86 turned +infinity into the most negative value.
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send_text('{"type": "keyboard", "modifiers": 1e999, "keys": [1e300, -5, 4.7, -1e999]}')
+        ws.send_text('{"type": "mouse", "buttons": 1e300, "movementX": 1e999, "movementY": -1e999, '
+                     '"deltaY": 3e9}')
+        ws.send_text('{"type": "mouse", "buttons": -1e999, "movementX": -2.5e9, "movementY": 12.9, '
+                     '"deltaY": -1e300}')
+        frames = self.frames(lambda items: sum(kind == 0x02 for kind, _ in items) >= 2)
+        reports = [frame for frame in frames if frame[0] in (0x01, 0x02)]
+        self.assertEqual(reports, [(0x01, bytes([255, 0, 255, 0, 4, 0, 0, 0])),
+                                   (0x02, bytes([255, 127, 0x81, 127])),
+                                   (0x02, bytes([0, 0x81, 12, 0x81]))])
 
 
 if __name__ == "__main__":

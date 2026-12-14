@@ -2,6 +2,7 @@
 #include "kvm_server.hpp" 
 #include "upload_access.hpp"
 #include "upload_storage.hpp"
+#include "upload_worker.hpp"
 #include "auth.hpp"
 #include "audit.hpp"
 #include "gpio.hpp"
@@ -15,16 +16,19 @@
 #include "vendor/cJSON.h"
 
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -69,6 +73,8 @@ static bool s_hid_seen_keyboard = false;
 static bool s_hid_seen_mouse = false;
 // One gadget rebind at a time: mounts from the API worker and the NBD threads.
 static std::mutex s_usb_mutex;
+// The media this server last wrote to the LUN ("" for none), under s_usb_mutex.
+static std::string s_usb_media;
 
 // Global GPIO Config
 GpioConfig g_gpio;
@@ -82,19 +88,10 @@ static bool body_is_json_object(const struct mg_str &body) {
     return i < body.len && body.buf[i] == '{';
 }
 
-// HTTP mount and delete requests only accept plain upload basenames, so a
-// request can never name a path outside the upload directory or reach the shell.
+// HTTP mount and delete requests only accept plain upload names
+// (upload_name_is_safe, as uploads do), so a request can never name a path
+// outside the upload directory, an upload still in progress, or reach the shell.
 // set_usb_image keeps its own /dev handling for the internal NBD path.
-static bool is_safe_upload_filename(const std::string &filename) {
-    if (filename.empty() || filename.size() > 180 || filename == "." || filename == "..") return false;
-    for (unsigned char ch : filename) {
-        const bool alphanumeric = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                                  (ch >= '0' && ch <= '9');
-        if (!alphanumeric && ch != ' ' && ch != '.' && ch != '_' && ch != '-' &&
-            ch != '(' && ch != ')' && ch != '"') return false;
-    }
-    return true;
-}
 
 // A JSON string literal, quoted and escaped.
 static std::string json_string(const std::string &value) {
@@ -270,13 +267,20 @@ enum class UsbSwitch {
     MediaUnchanged,     // the LUN write failed; the gadget is back with its old media
     UsbOffline,         // the gadget could not be rebound
     InputOffline,       // the media changed, but a keyboard or mouse endpoint did not come back
+    NotCurrent,         // only_if_current named media that is no longer attached; nothing was touched
 };
+
+// The endpoints are non-blocking, like the UART link: a target that stops
+// taking reports (asleep, halted in firmware) must not stall the event loop.
+static int hid_open_endpoint(const char *path) {
+    return open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+}
 
 // Open whichever of the keyboard and mouse endpoints is closed, and note which
 // ones have opened. Hold s_hid_fd_mutex.
 static void hid_open_missing_locked() {
-    if (g_kybd_fd < 0 && (g_kybd_fd = open("/dev/hidg0", O_WRONLY)) >= 0) s_hid_seen_keyboard = true;
-    if (g_mouse_fd < 0 && (g_mouse_fd = open("/dev/hidg1", O_WRONLY)) >= 0) s_hid_seen_mouse = true;
+    if (g_kybd_fd < 0 && (g_kybd_fd = hid_open_endpoint("/dev/hidg0")) >= 0) s_hid_seen_keyboard = true;
+    if (g_mouse_fd < 0 && (g_mouse_fd = hid_open_endpoint("/dev/hidg1")) >= 0) s_hid_seen_mouse = true;
 }
 
 // Like the UART link, reopen a lost endpoint the next time it is needed, so input
@@ -285,8 +289,42 @@ static void hid_open_missing_locked() {
 // Hold s_hid_fd_mutex.
 static void hid_reopen_lost_locked() {
     if (s_hid_switching) return;
-    if (s_hid_seen_keyboard && g_kybd_fd < 0) g_kybd_fd = open("/dev/hidg0", O_WRONLY);
-    if (s_hid_seen_mouse && g_mouse_fd < 0) g_mouse_fd = open("/dev/hidg1", O_WRONLY);
+    if (s_hid_seen_keyboard && g_kybd_fd < 0) g_kybd_fd = hid_open_endpoint("/dev/hidg0");
+    if (s_hid_seen_mouse && g_mouse_fd < 0) g_mouse_fd = hid_open_endpoint("/dev/hidg1");
+}
+
+// The gadget takes one report per host poll (every 1-10 ms), so a report that
+// finds the previous one still queued waits briefly rather than being dropped:
+// losing a key release would leave the key held. A target that is not polling
+// at all costs that wait once; its reports are then dropped at once until one
+// is taken again. Hold s_hid_fd_mutex.
+static const int HID_WRITE_WAIT_MS = 20;
+static bool s_hid_kybd_stalled = false;
+static bool s_hid_mouse_stalled = false;
+
+static void hid_write_report_locked(int fd, bool &stalled, const uint8_t *report, size_t size,
+                                    const char *what) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const ssize_t sent = write(fd, report, size);
+        if (sent >= 0) {
+            if (sent != static_cast<ssize_t>(size))
+                std::cerr << "Warning: Short write to " << what << " HID" << std::endl;
+            stalled = false;
+            return;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            std::cerr << "Error writing to " << what << " HID: " << std::strerror(errno) << std::endl;
+            return;
+        }
+        if (stalled || attempt > 0) break;
+        struct pollfd ready{};
+        ready.fd = fd;
+        ready.events = POLLOUT;
+        if (poll(&ready, 1, HID_WRITE_WAIT_MS) <= 0) break;
+    }
+    if (!stalled) std::cerr << "Warning: the target is not taking " << what
+                            << " reports; dropping them until it does" << std::endl;
+    stalled = true;
 }
 
 // Bind the gadget to the board's UDC, once more after a short wait if that fails.
@@ -302,7 +340,10 @@ static bool usb_rebind() {
     return false;
 }
 
-static UsbSwitch usb_switch_image(const std::string& filename) {
+// only_if_current makes the switch conditional on that media still being
+// attached, checked under the USB mutex so no other switch can come between.
+static UsbSwitch usb_switch_image(const std::string& filename,
+                                  const std::string *only_if_current = nullptr) {
     std::string full_path = "";
     
     if (!filename.empty()) {
@@ -328,6 +369,7 @@ static UsbSwitch usb_switch_image(const std::string& filename) {
     }
 
     std::lock_guard<std::mutex> usb_lock(s_usb_mutex);
+    if (only_if_current && s_usb_media != *only_if_current) return UsbSwitch::NotCurrent;
     std::cout << "Initiating USB Cycle..." << std::endl;
 
     // 1. Close FDs only once
@@ -352,6 +394,10 @@ static UsbSwitch usb_switch_image(const std::string& filename) {
     
     const bool media_changed = system(cmd.c_str()) == 0;
     if (!media_changed) std::cerr << "Error: Failed to update LUN file; restoring the gadget.\n";
+    if (media_changed) {
+        s_usb_media = full_path;
+        kvm_usb_media_changed(full_path);
+    }
 
     // 4. Rebind UDC whatever step 3 did: the unbind also took the keyboard and mouse away.
     const bool bound = usb_rebind();
@@ -396,6 +442,14 @@ bool set_usb_image(const std::string& filename) {
     return result == UsbSwitch::Ok || result == UsbSwitch::InputOffline;
 }
 
+// Eject only while the given media is still the one attached: a network
+// drive's cleanup must not eject an image mounted after it. True when that
+// media is no longer attached.
+bool eject_usb_image_if_current(const std::string& media) {
+    const UsbSwitch result = usb_switch_image("", &media);
+    return result == UsbSwitch::Ok || result == UsbSwitch::InputOffline || result == UsbSwitch::NotCurrent;
+}
+
 // --- Helper: List files ---
 std::string get_file_list_json() {
     std::string json = "[";
@@ -427,13 +481,7 @@ void send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
     hid_reopen_lost_locked();
     if (g_mouse_fd < 0) return;
     uint8_t report[4] = {buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel};
-    
-    ssize_t sent = write(g_mouse_fd, report, sizeof(report));
-    if (sent < 0) {
-        perror("Error writing to mouse HID");
-    } else if (sent != sizeof(report)) {
-        std::cerr << "Warning: Short write to mouse HID" << std::endl;
-    }
+    hid_write_report_locked(g_mouse_fd, s_hid_mouse_stalled, report, sizeof(report), "mouse");
 }
 
 void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
@@ -447,10 +495,17 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
     uint8_t report[8] = {0};
     report[0] = modifiers;
     memcpy(&report[2], keys, 6);
-    
-    if (write(g_kybd_fd, report, sizeof(report)) < 0) {
-        perror("Error writing to keyboard HID");
-    }
+    hid_write_report_locked(g_kybd_fd, s_hid_kybd_stalled, report, sizeof(report), "keyboard");
+}
+
+// A number from a control message as an integer in [lo, hi]. It is clamped
+// while still a double: converting one outside the integer's range (1e999
+// parses as infinity) is undefined behaviour. lo <= 0 <= hi.
+static int control_number(double value, int lo, int hi) {
+    if (std::isnan(value)) return 0;
+    if (value <= lo) return lo;
+    if (value >= hi) return hi;
+    return static_cast<int>(value);
 }
 
 // Browser HID sockets. When the last one closes, anything still held is
@@ -859,6 +914,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             if (c->is_websocket) s_control_sockets.insert(c->id);
         }
         else if (mg_match(hm->uri, mg_str("/api/mount_file"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
             struct mg_str json = hm->body;
             char *fname = mg_json_get_str(json, "$.filename");
             // An explicit empty filename ejects; a missing one is a malformed request.
@@ -868,9 +927,19 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             }
             std::string filename = fname;
             mg_free(fname);
-            if (!filename.empty() && !is_safe_upload_filename(filename)) {
+            if (!filename.empty() && !upload_name_is_safe(filename)) {
                 audit_log(audit_user, "mount_file", "(rejected name)", "usb", "denied");
                 mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
+                return;
+            }
+            // A missing image is the request's fault, not the hardware's: say so
+            // before the gadget is touched.
+            struct stat image{};
+            if (!filename.empty() && (stat((std::string(s_upload_dir) + "/" + filename).c_str(), &image) != 0 ||
+                                      !S_ISREG(image.st_mode))) {
+                audit_log(audit_user, "mount_file", filename, "usb", "not_found");
+                mg_http_reply(c, 404, "Content-Type: application/json\r\n",
+                              "{\"status\":\"error\",\"error\":\"not_found\",\"message\":\"No such image\"}\n");
                 return;
             }
             const std::string action = filename.empty() ? "unmount_file" : "mount_file";
@@ -896,17 +965,25 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             });
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
             struct mg_str json = hm->body;
             char *fname = mg_json_get_str(json, "$.filename");
             std::string filename = (fname == NULL) ? "" : fname;
             if (fname) mg_free(fname);
-            if (!is_safe_upload_filename(filename)) {
+            if (!upload_name_is_safe(filename)) {
                  mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
             } else {
                 std::string full_path = std::string(s_upload_dir) + "/" + filename;
                 if (remove(full_path.c_str()) == 0) {
                     audit_log(audit_user, "delete", filename, "usb", "ok");
                     mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\",\"deleted\":%s}\n", json_string(filename).c_str());
+                } else if (errno == ENOENT) {
+                    audit_log(audit_user, "delete", filename, "usb", "not_found");
+                    mg_http_reply(c, 404, "Content-Type: application/json\r\n",
+                                  "{\"status\":\"error\",\"error\":\"not_found\",\"message\":\"No such file\"}\n");
                 } else {
                     audit_log(audit_user, "delete", filename, "usb", "error");
                     mg_http_reply(c, 500, "Content-Type: application/json\r\n", "{\"status\":\"error\"}\n");
@@ -1002,6 +1079,11 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             });
         }
         else if (mg_match(hm->uri, mg_str("/api/power"), NULL)) {
+            // A GET (a link, a prefetch, a crawler) must never press the button.
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
             // Legacy: empty / non-JSON body → GPIO short-press pulse
             if (!body_is_json_object(hm->body)) {
                 const std::string user = audit_user;
@@ -1114,10 +1196,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 uint8_t modifiers = 0;
                 uint8_t keys[6] = {0};
                 double m = 0;
-                if (mg_json_get_num(json, "$.modifiers", &m)) modifiers = (uint8_t)m;
+                if (mg_json_get_num(json, "$.modifiers", &m)) modifiers = (uint8_t)control_number(m, 0, 255);
                 for(int i=0; i<6; ++i) {
                     char p[32]; snprintf(p,32,"$.keys[%d]",i);
-                    double v=0; if(mg_json_get_num(json,p,&v)) keys[i]=(uint8_t)v;
+                    double v=0; if(mg_json_get_num(json,p,&v)) keys[i]=(uint8_t)control_number(v, 0, 255);
                 }
                 send_kybd_report(modifiers, keys);
             }
@@ -1126,12 +1208,12 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 int8_t dx=0, dy=0, wheel=0;
                 double v=0;
                 // Get buttons
-                if (mg_json_get_num(json, "$.buttons", &v)) buttons = (uint8_t)v;
+                if (mg_json_get_num(json, "$.buttons", &v)) buttons = (uint8_t)control_number(v, 0, 255);
                 
                 // Get movement (Cleaned up logic)
-                if (mg_json_get_num(json, "$.movementX", &v)) dx = (int8_t)std::max(-127, std::min(127, (int)v));
-                if (mg_json_get_num(json, "$.movementY", &v)) dy = (int8_t)std::max(-127, std::min(127, (int)v));
-                if (mg_json_get_num(json, "$.deltaY", &v))    wheel = (int8_t)std::max(-127, std::min(127, (int)v));
+                if (mg_json_get_num(json, "$.movementX", &v)) dx = (int8_t)control_number(v, -127, 127);
+                if (mg_json_get_num(json, "$.movementY", &v)) dy = (int8_t)control_number(v, -127, 127);
+                if (mg_json_get_num(json, "$.deltaY", &v))    wheel = (int8_t)control_number(v, -127, 127);
 
                 send_mouse_report(buttons, dx, dy, wheel);
             }
