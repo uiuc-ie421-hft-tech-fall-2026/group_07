@@ -16,7 +16,7 @@ NoNewPrivileges=true
 CapabilityBoundingSet=
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=true
+ProtectHome=read-only
 PrivateTmp=true
 ReadOnlyPaths=/var/lib/kvm
 

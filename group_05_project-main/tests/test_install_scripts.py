@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+UNIT_FILES = sorted(p.name for pattern in ("*.service", "*.timer") for p in (ROOT / "system").glob(pattern))
 
 # Answers the installer's checks the way an existing install with an admin account would.
 # rm runs only when every path it names is inside TEST_ROOT.
@@ -53,6 +54,7 @@ class InstallScriptTest(unittest.TestCase):
         (self.project / "web").mkdir()
         shutil.copy(ROOT / "install.sh", self.project / "install.sh")
         shutil.copy(ROOT / "config" / "Caddyfile", self.project / "config" / "Caddyfile")
+        shutil.copytree(ROOT / "system", self.project / "system")
         # The KVM this checkout is already running.
         (self.project / "build").mkdir()
         (self.project / "build" / "kvm-web").write_text("running binary")
@@ -87,6 +89,37 @@ class InstallScriptTest(unittest.TestCase):
         self.assertFalse((self.project / "build-new").exists())
         self.assertFalse((self.project / "build-old").exists())
         self.assertIn("systemctl restart kvm-web", self.sudo_commands())
+
+    def test_installs_every_unit_in_system(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installed = set()
+        for command in self.sudo_commands():
+            args = command.split()
+            if args[:1] == ["install"] and args[-1] == "/etc/systemd/system/":
+                installed.update(Path(a).name for a in args[1:-1] if not a.startswith("-") and a != "644")
+        self.assertIn("kvm-rescue-clock.timer", UNIT_FILES)
+        self.assertEqual(sorted(installed), UNIT_FILES)
+
+    def test_run_folders_are_declared_for_every_boot_before_services_start(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        install = next(i for i, c in enumerate(commands)
+                       if c.split()[:1] == ["install"] and c.split()[-1] == "/etc/tmpfiles.d/")
+        self.assertIn("system/tmpfiles.d/kvm.conf", commands[install].split())
+        create = commands.index("systemd-tmpfiles --create /etc/tmpfiles.d/kvm.conf")
+        self.assertLess(install, create)
+        self.assertLess(create, commands.index("systemctl restart kvm-web"))
+
+    def test_installs_the_video_tools_the_stream_scripts_run(self):
+        # stream_loop.sh runs ffmpeg; init_csi.sh and stream_loop.sh run v4l2-ctl (v4l-utils).
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        installs = [c.split() for c in self.sudo_commands() if c.startswith("apt-get install")]
+        self.assertEqual(len(installs), 1, installs)
+        for package in ("ffmpeg", "v4l-utils"):
+            self.assertIn(package, installs[0])
 
 
 class UninstallScriptTest(unittest.TestCase):
@@ -131,6 +164,99 @@ class UninstallScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(os.path.lexists(self.link))
         self.assertEqual((checkout / "uploads" / "keep.iso").read_text(), "only copy")
+
+    def test_bmc_and_rescue_units_stop_before_the_link_goes_and_are_removed(self):
+        # kvm-bmc's ExecStopPost hands the fans back by running a script through the link.
+        checkout = self.tmp / "checkout"
+        checkout.mkdir()
+        self.link.symlink_to(checkout, target_is_directory=True)
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_log.read_text().splitlines()
+        unlink = commands.index(f"rm -f -- {self.link}")
+        units = ["kvm-bmc.service"] + [f"kvm-rescue-{name}.{kind}" for name in ("inventory", "edac", "clock")
+                                       for kind in ("timer", "service")]
+        for unit in units:
+            with self.subTest(unit=unit):
+                stops = [i for i, c in enumerate(commands)
+                         if c in (f"systemctl disable --now {unit}", f"systemctl disable --now {unit.removesuffix('.service')}")]
+                self.assertTrue(stops, f"{unit} is never stopped")
+                self.assertLess(stops[0], unlink)
+                self.assertTrue(any(c.split()[:2] == ["rm", "-f"] and f"/etc/systemd/system/{unit}" in c.split()
+                                    for c in commands), f"{unit} is not removed")
+        for name in ("inventory", "edac", "clock"):
+            self.assertLess(commands.index(f"systemctl disable --now kvm-rescue-{name}.timer"),
+                            commands.index(f"systemctl disable --now kvm-rescue-{name}.service"))
+
+    def test_every_unit_in_system_is_stopped_and_removed(self):
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_log.read_text().splitlines()
+        for unit in UNIT_FILES:
+            with self.subTest(unit=unit):
+                self.assertIn(f"systemctl disable --now {unit}", commands)
+                self.assertIn(f"rm -f /etc/systemd/system/{unit}", commands)
+        self.assertIn("rm -f /etc/tmpfiles.d/kvm.conf", commands)
+
+
+class UsbGadgetScriptTest(unittest.TestCase):
+    """scripts/usb_gadget.sh against a plain folder standing in for configfs."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.gadgets = self.tmp / "usb_gadget"
+        self.udc = self.tmp / "udc"
+        # Where systemd starts the script; nothing may be written here.
+        self.cwd = self.tmp / "cwd"
+        self.cwd.mkdir()
+        self.env = dict(os.environ, USB_GADGET_ROOT=str(self.gadgets), UDC_DIR=str(self.udc), MODPROBE="true")
+
+    def run_gadget(self, **env):
+        return subprocess.run(["bash", str(ROOT / "scripts" / "usb_gadget.sh")], env={**self.env, **env},
+                              cwd=self.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    def test_missing_configfs_fails_and_creates_nothing(self):
+        result = self.run_gadget()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("configured successfully", result.stdout)
+        self.assertEqual(list(self.cwd.iterdir()), [])
+        self.assertFalse(self.gadgets.exists())
+
+    def test_failed_modprobe_fails(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        (self.udc / "fe980000.usb").touch()
+        result = self.run_gadget(MODPROBE="false")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(list(self.gadgets.iterdir()), [])
+
+    def test_binds_only_the_first_controller(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        for name in ("fe980000.usb", "ff000000.usb"):
+            (self.udc / name).touch()
+        result = self.run_gadget()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.gadgets / "pikvm" / "UDC").read_text(), "fe980000.usb\n")
+        self.assertEqual(list(self.cwd.iterdir()), [])
+
+    def test_no_controller_fails(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        result = self.run_gadget()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("configured successfully", result.stdout)
+
+    def test_busy_controller_fails(self):
+        self.gadgets.mkdir()
+        self.udc.mkdir()
+        (self.udc / "fe980000.usb").touch()
+        # A write to UDC that the kernel refuses (EBUSY) stands as a UDC that cannot be written.
+        (self.gadgets / "pikvm" / "UDC").mkdir(parents=True)
+        result = self.run_gadget()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("configured successfully", result.stdout)
 
 
 if __name__ == "__main__":

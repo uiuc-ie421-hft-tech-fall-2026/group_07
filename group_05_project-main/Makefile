@@ -150,10 +150,11 @@ test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy
 
 # install.sh builds before it stops or replaces anything; uninstall.sh only unlinks /opt/pikvm.
+# The units in system/ are checked statically.
 .PHONY: test-install-scripts
 test: test-install-scripts
 test-install-scripts:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_install_scripts test_system_units
 
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy

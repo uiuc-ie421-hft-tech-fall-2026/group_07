@@ -16,6 +16,8 @@ LINK=${PIKVM_LINK:-/opt/pikvm}
 STATE=${STATE_DIR:-/var/lib/kvm}
 CONFIG=${CONFIG_DIR:-/etc/kvm}
 UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
+TMPFILES_DIR=${TMPFILES_DIR:-/etc/tmpfiles.d}
+SYSTEMD_TMPFILES=${SYSTEMD_TMPFILES:-systemd-tmpfiles}
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
 MAKE=${MAKE:-make}
 KEEP=${KEEP_RELEASES:-5}
@@ -44,7 +46,6 @@ declare -A WATCH=(
     [kvm-boot-http]="scripts/boot_asset_server.py"
     [kvm-monitor]="services/kvm-monitor"
 )
-UNITS=(kvm-stream kvm-usb kvm-web kvm-nbd kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video kvm-hub kvm-hub-net kvm-monitor)
 # Services that exit 0 at once, which is not a failed start, when their config in /etc leaves them
 # nothing to run: kvm-hub-net in single-port mode (hub_network.py apply), kvm-monitor with ENABLED=0.
 MAY_EXIT=(kvm-hub-net kvm-monitor)
@@ -173,27 +174,33 @@ exited_cleanly() {
         [[ $("$SYSTEMCTL" show -p Result --value "$1" 2>/dev/null) == success ]]
 }
 
+# Every unit in the tree's system/, as install.sh and uninstall.sh have it. UNITS_CHANGED names a
+# service without .service, as SERVICES does.
 install_units() {
-    local dir=$1 unit file
+    local dir=$1 file name
     UNITS_CHANGED=()
-    for unit in "${UNITS[@]}"; do
-        [[ -f "$dir/system/$unit.service" ]] || continue
-        if ! cmp -s "$dir/system/$unit.service" "$UNIT_DIR/$unit.service"; then
-            install -m 644 "$dir/system/$unit.service" "$UNIT_DIR/$unit.service"
-            echo "Updated $unit.service"
-            UNITS_CHANGED+=("$unit")
-        fi
-    done
-    for file in kvm-rescue-inventory.service kvm-rescue-inventory.timer kvm-rescue-edac.service kvm-rescue-edac.timer kvm-rescue-clock.service kvm-rescue-clock.timer; do
-        if [[ -f "$dir/system/$file" ]] && ! cmp -s "$dir/system/$file" "$UNIT_DIR/$file"; then
-            install -m 644 "$dir/system/$file" "$UNIT_DIR/$file"
-            echo "Updated $file"
-            UNITS_CHANGED+=("$file")
+    for file in "$dir"/system/*.service "$dir"/system/*.timer; do
+        [[ -f $file ]] || continue
+        name=${file##*/}
+        if ! cmp -s "$file" "$UNIT_DIR/$name"; then
+            install -m 644 "$file" "$UNIT_DIR/$name"
+            echo "Updated $name"
+            UNITS_CHANGED+=("${name%.service}")
         fi
     done
     if (( ${#UNITS_CHANGED[@]} )); then
         "$SYSTEMCTL" daemon-reload
     fi
+    # Folders under /run that services need (/run/kvm), made now and at every boot.
+    for file in "$dir"/system/tmpfiles.d/*.conf; do
+        [[ -f $file ]] || continue
+        name=${file##*/}
+        if ! cmp -s "$file" "$TMPFILES_DIR/$name"; then
+            install -D -m 644 "$file" "$TMPFILES_DIR/$name"
+            echo "Updated tmpfiles.d/$name"
+        fi
+        "$SYSTEMD_TMPFILES" --create "$TMPFILES_DIR/$name"
+    done
 }
 
 # kvm-bmc-video gets the password files in $CONFIG/secrets as systemd credentials, and a unit

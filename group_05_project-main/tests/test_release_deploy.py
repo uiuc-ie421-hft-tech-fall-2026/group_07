@@ -75,6 +75,9 @@ class ActivateReleaseTest(unittest.TestCase):
         fake_curl = self.tmp / "curl"
         fake_curl.write_text(FAKE_CURL)
         fake_curl.chmod(0o755)
+        fake_tmpfiles = self.tmp / "systemd-tmpfiles"
+        fake_tmpfiles.write_text('#!/bin/bash\necho "tmpfiles $*" >> "$SYSTEMCTL_LOG"\n')
+        fake_tmpfiles.chmod(0o755)
         fake_make = self.tmp / "make"
         fake_make.write_text("#!/bin/bash\nmkdir -p build && cp src/kvm-web build/kvm-web\n")
         fake_make.chmod(0o755)
@@ -86,6 +89,8 @@ class ActivateReleaseTest(unittest.TestCase):
             STATE_DIR=str(self.tmp / "state"),
             CONFIG_DIR=str(self.tmp / "etc-kvm"),
             UNIT_DIR=str(self.tmp / "units"),
+            TMPFILES_DIR=str(self.tmp / "tmpfiles.d"),
+            SYSTEMD_TMPFILES=str(fake_tmpfiles),
             SYSTEMCTL=str(fake),
             SYSTEMCTL_LOG=str(self.log),
             MAKE=str(fake_make),
@@ -250,6 +255,28 @@ class ActivateReleaseTest(unittest.TestCase):
         self.env["CLEAN_EXIT"] = "kvm-monitor ddd"
         self.run_script(tree("d", "v3"), "ddd")
         self.assertEqual(self.running(), self.tmp / "releases" / "ddd")
+
+    def test_every_unit_in_the_release_is_installed(self):
+        path = self.make_tree(self.tmp / "in-units")
+        names = ["kvm-rescue-clock.service", "kvm-rescue-clock.timer", "kvm-new.service", "kvm-new.timer"]
+        for name in names:
+            (path / "system" / name).write_text("[Unit]\n")
+        self.run_script(str(path), "units")
+        for name in names + ["kvm-hub.service"]:
+            self.assertTrue((self.tmp / "units" / name).exists(), name)
+
+    def test_run_folders_are_declared_and_made_before_any_restart(self):
+        path = self.make_tree(self.tmp / "in-tmpfiles")
+        (path / "system" / "tmpfiles.d").mkdir()
+        (path / "system" / "tmpfiles.d" / "kvm.conf").write_text("d /run/kvm 0755 root root -\n")
+        self.run_script(str(path), "tmpfiles")
+        installed = self.tmp / "tmpfiles.d" / "kvm.conf"
+        self.assertEqual(installed.read_text(), "d /run/kvm 0755 root root -\n")
+        log = self.log.read_text().splitlines()
+        self.assertIn(f"tmpfiles --create {installed}", log)
+        restarts = [i for i, line in enumerate(log) if line.startswith("restart ")]
+        self.assertTrue(restarts)
+        self.assertLess(log.index(f"tmpfiles --create {installed}"), restarts[0])
 
     def test_stream_restarts_when_mediamtx_its_config_or_the_edid_changes(self):
         self.env["ACTIVE"] += " kvm-stream"

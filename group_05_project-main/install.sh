@@ -11,9 +11,9 @@ if [[ ! "$KVM_HOST" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]]; then
     exit 1
 fi
 
-echo "Installing build, password hashing, and HTTPS dependencies..."
+echo "Installing build, password hashing, HTTPS and video capture dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils
 
 # Build beside the running copy first. If this fails, nothing has been stopped,
 # rotated or replaced, and the KVM keeps running.
@@ -24,7 +24,9 @@ make BUILD_DIR=build-new
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
 sudo install -d -m 700 /etc/kvm /etc/kvm/secrets /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory /var/lib/kvm/alerts /var/lib/kvm/fans
-sudo install -d -m 755 /run/kvm
+# /run/kvm is on a tmpfs; tmpfiles.d makes it again at every boot.
+sudo install -m 644 system/tmpfiles.d/*.conf /etc/tmpfiles.d/
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/kvm.conf
 if ! sudo test -f /etc/kvm/monitor.conf; then
     sudo install -m 0600 config/monitor.conf.example /etc/kvm/monitor.conf
 fi
@@ -123,11 +125,9 @@ sudo install -d -m 0700 /var/lib/kvm/agent
 
 echo "Installing HTTPS proxy and systemd services..."
 sudo install -m 644 "$CADDY_TMP" /etc/caddy/Caddyfile
-sudo install -m 644 system/kvm-stream.service system/kvm-usb.service \
-    system/kvm-web.service system/kvm-nbd.service system/kvm-netboot.service \
-    system/kvm-boot-http.service system/kvm-bmc.service system/kvm-bmc-video.service system/kvm-hub.service \
-    system/kvm-hub-net.service system/kvm-monitor.service /etc/systemd/system/
-sudo install -m 644 system/kvm-rescue-inventory.service system/kvm-rescue-inventory.timer system/kvm-rescue-edac.service system/kvm-rescue-edac.timer /etc/systemd/system/
+# Every unit in system/; uninstall.sh and scripts/activate_release.sh use the same list.
+# The rescue import timers are installed but stay off until enabled (docs/INVENTORY.md).
+sudo install -m 644 system/*.service system/*.timer /etc/systemd/system/
 # Advertise the hub as <hostname>.local with an HTTPS service record.
 sudo install -D -m 644 system/avahi/kvm-hub.service /etc/avahi/services/kvm-hub.service
 sudo systemctl daemon-reload

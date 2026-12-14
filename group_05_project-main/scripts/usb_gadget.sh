@@ -4,44 +4,54 @@
 # PiKVM USB Gadget Initialization Script
 # Fixed for Raspberry Pi OS Lite / Console
 # ==========================================
+#
+# Any step that fails stops the script with a non-zero exit, so kvm-usb shows the failure
+# instead of reporting a gadget that was never bound. USB_GADGET_ROOT, UDC_DIR and MODPROBE
+# stand in for configfs, /sys/class/udc and modprobe in tests.
+set -euo pipefail
 
-# 1. Cleanup existing gadget if it exists
-if [ -d /sys/kernel/config/usb_gadget/pikvm ]; then
-    cd /sys/kernel/config/usb_gadget/pikvm
-    
+GADGET_ROOT=${USB_GADGET_ROOT:-/sys/kernel/config/usb_gadget}
+UDC_DIR=${UDC_DIR:-/sys/class/udc}
+MODPROBE=${MODPROBE:-modprobe}
+
+# The gadget framework; a no-op when it is built into the kernel or already loaded.
+"$MODPROBE" libcomposite
+[ -d "$GADGET_ROOT" ] || { echo "usb_gadget: $GADGET_ROOT is missing (configfs not mounted?)" >&2; exit 1; }
+
+# 1. Cleanup existing gadget if it exists. Each step may find nothing to undo.
+if [ -d "$GADGET_ROOT/pikvm" ]; then
+    cd "$GADGET_ROOT/pikvm" || exit 1
+
     # Unbind the gadget
     if [ -f UDC ]; then
-        echo "" > UDC 2>/dev/null
+        echo "" > UDC 2>/dev/null || true
     fi
-    
+
     # Remove configuration links
-    rm -f configs/c.1/hid.usb0 2>/dev/null
-    rm -f configs/c.1/hid.usb1 2>/dev/null
-    rm -f configs/c.1/mass_storage.usb0 2>/dev/null
-    rm -f configs/c.1/ncm.usb0 2>/dev/null
-    
+    rm -f configs/c.1/hid.usb0 configs/c.1/hid.usb1 configs/c.1/mass_storage.usb0 configs/c.1/ncm.usb0 2>/dev/null || true
+
     # Remove functions
-    rmdir functions/hid.usb0 2>/dev/null
-    rmdir functions/hid.usb1 2>/dev/null
-    rmdir functions/mass_storage.usb0 2>/dev/null
-    rmdir functions/ncm.usb0 2>/dev/null
-    
+    rmdir functions/hid.usb0 2>/dev/null || true
+    rmdir functions/hid.usb1 2>/dev/null || true
+    rmdir functions/mass_storage.usb0 2>/dev/null || true
+    rmdir functions/ncm.usb0 2>/dev/null || true
+
     # Remove configuration
-    rmdir configs/c.1/strings/0x409 2>/dev/null
-    rmdir configs/c.1 2>/dev/null
-    
+    rmdir configs/c.1/strings/0x409 2>/dev/null || true
+    rmdir configs/c.1 2>/dev/null || true
+
     # Remove strings
-    rmdir strings/0x409 2>/dev/null
-    
+    rmdir strings/0x409 2>/dev/null || true
+
     # Remove gadget
-    cd ..
-    rmdir pikvm 2>/dev/null
+    cd "$GADGET_ROOT" || exit 1
+    rmdir pikvm 2>/dev/null || true
 fi
 
 # 2. Create new gadget
-cd /sys/kernel/config/usb_gadget/
+cd "$GADGET_ROOT" || exit 1
 mkdir -p pikvm
-cd pikvm
+cd pikvm || exit 1
 
 # 3. Define Device ID and Class
 echo 0x1d6b > idVendor  # Linux Foundation
@@ -86,7 +96,8 @@ echo -ne \\x05\\x01\\x09\\x02\\xa1\\x01\\x09\\x01\\xa1\\x00\\x05\\x09\\x19\\x01\
 ln -s functions/hid.usb1 configs/c.1/
 
 # 8. Mass Storage Function
-mkdir -p functions/mass_storage.usb0
+# configfs makes lun.0 with the function; -p leaves it as it is.
+mkdir -p functions/mass_storage.usb0/lun.0
 echo 1 > functions/mass_storage.usb0/stall
 echo 0 > functions/mass_storage.usb0/lun.0/cdrom
 echo 0 > functions/mass_storage.usb0/lun.0/ro
@@ -94,8 +105,10 @@ echo 1 > functions/mass_storage.usb0/lun.0/removable
 echo "" > functions/mass_storage.usb0/lun.0/file
 ln -s functions/mass_storage.usb0 configs/c.1/
 
-# 9. Enable Gadget
-ls /sys/class/udc > UDC
+# 9. Enable Gadget on exactly one controller, the first. A busy controller fails the write.
+UDC_NAME=$(ls -1 "$UDC_DIR" 2>/dev/null | head -n 1 || true)
+[ -n "$UDC_NAME" ] || { echo "usb_gadget: no USB device controller in $UDC_DIR" >&2; exit 1; }
+echo "$UDC_NAME" > UDC
 
 echo "USB Gadget configured successfully"
 echo "Keyboard: Boot Protocol (BIOS safe)"
