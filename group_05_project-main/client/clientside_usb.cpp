@@ -46,6 +46,7 @@ static uint64_t my_htonll(uint64_t n) {
   #include <winioctl.h>
   #include <shellapi.h>
   #include <shlobj.h>
+  #include <ws2tcpip.h>
 
   static HANDLE g_hDrive = INVALID_HANDLE_VALUE;
 
@@ -136,6 +137,8 @@ g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
 
 #else
   #include <unistd.h>
+  #include <netdb.h>
+  #include <arpa/inet.h>
   #include <fcntl.h>
   
   static int g_fd = -1;
@@ -682,6 +685,75 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
   }
 }
 
+// Mongoose resolves host names itself, by asking 8.8.8.8, which knows
+// nothing of kvm.lab, *.local or Tailscale names. Ask the system resolver
+// instead: the address to connect to, as it goes in a URL ([v6]), IPv4
+// preferred, or "" when the name does not resolve.
+static std::string resolve_host(const std::string &host) {
+  struct addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *found = nullptr;
+  if (getaddrinfo(host.c_str(), nullptr, &hints, &found) != 0 || !found) return {};
+  std::string v4, v6;
+  for (struct addrinfo *ai = found; ai; ai = ai->ai_next) {
+    char text[INET6_ADDRSTRLEN] = {0};
+    if (ai->ai_family == AF_INET && v4.empty() &&
+        inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in *>(ai->ai_addr)->sin_addr, text, sizeof(text)))
+      v4 = text;
+    else if (ai->ai_family == AF_INET6 && v6.empty() &&
+             inet_ntop(AF_INET6, &reinterpret_cast<struct sockaddr_in6 *>(ai->ai_addr)->sin6_addr, text, sizeof(text)))
+      v6 = std::string("[") + text + "]";
+  }
+  freeaddrinfo(found);
+  return v4.empty() ? v6 : v4;
+}
+
+// The hub URL with its host name replaced by the address it resolves to; the
+// URL itself when it already names an address or the name does not resolve.
+static std::string hub_connect_url(const std::string &url) {
+  const struct mg_str host = mg_url_host(url.c_str());
+  if (host.len == 0) return url;
+  const std::string name(host.buf, host.len);
+  struct in_addr v4{};
+  if (name[0] == '[' || inet_pton(AF_INET, name.c_str(), &v4) == 1) return url;
+  const std::string address = resolve_host(name);
+  if (address.empty()) {
+    std::fprintf(stderr, "Cannot resolve %s; trying the built-in resolver.\n", name.c_str());
+    return url;
+  }
+  const size_t at = static_cast<size_t>(host.buf - url.c_str());
+  return url.substr(0, at) + address + url.substr(at + host.len);
+}
+
+// Put the hub's name back into a request's Host header, which mongoose wrote
+// from the address it connected to: the hub's web server picks its site by it.
+static std::string with_host_header(const std::string &request, const std::string &address,
+                                    const std::string &name) {
+  const std::string from = "\r\nHost: " + address + "\r\n";
+  const size_t at = request.find(from);
+  if (at == std::string::npos) return request;
+  return request.substr(0, at) + "\r\nHost: " + name + "\r\n" + request.substr(at + from.size());
+}
+
+// Open the hub WebSocket: to the address the hub's name resolves to, with the
+// name kept for the Host header and (g_tls_name) TLS verification.
+static struct mg_connection *connect_hub(struct mg_mgr *mgr) {
+  const std::string url = hub_connect_url(g_server_url);
+  struct mg_connection *c = mg_ws_connect(mgr, url.c_str(), ws_handler, NULL,
+      g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
+  if (c && url != g_server_url) {
+    const struct mg_str address = mg_url_host(url.c_str());
+    const struct mg_str name = mg_url_host(g_server_url.c_str());
+    const std::string request = with_host_header(
+        std::string(reinterpret_cast<const char *>(c->send.buf), c->send.len),
+        std::string(address.buf, address.len), std::string(name.buf, name.len));
+    mg_iobuf_del(&c->send, 0, c->send.len);
+    mg_iobuf_add(&c->send, 0, request.data(), request.size());
+  }
+  return c;
+}
+
 int main(int argc, char **argv) {
   std::string token_file, ca_file;
   for (int i = 1; i < argc; i++) {
@@ -747,8 +819,7 @@ int main(int argc, char **argv) {
   struct mg_mgr mgr;
   mg_mgr_init(&mgr);
 
-  struct mg_connection *connection = mg_ws_connect(&mgr, g_server_url.c_str(), ws_handler, NULL,
-      g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
+  struct mg_connection *connection = connect_hub(&mgr);
   std::fill(g_hub_token.begin(), g_hub_token.end(), '\0');
   g_hub_token.clear();
   if (!connection) {

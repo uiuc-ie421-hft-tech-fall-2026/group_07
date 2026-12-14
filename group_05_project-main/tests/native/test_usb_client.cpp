@@ -584,6 +584,53 @@ void test_stop_lets_the_hub_finish_with_the_drive() {
   CHECK(g_fd == -1);
 }
 
+void test_hub_names_resolve_with_the_system_resolver() {
+  CHECK(resolve_host("localhost") == "127.0.0.1");
+  CHECK(hub_connect_url("wss://localhost:8443/ws/client") == "wss://127.0.0.1:8443/ws/client");
+  CHECK(hub_connect_url("wss://localhost/ws/client") == "wss://127.0.0.1/ws/client");
+  CHECK(hub_connect_url("wss://192.168.1.50/ws/client") == "wss://192.168.1.50/ws/client");
+  CHECK(hub_connect_url("wss://[::1]:443/ws/client") == "wss://[::1]:443/ws/client");
+  CHECK(with_host_header("GET / HTTP/1.1\r\nUpgrade: websocket\r\nHost: 10.0.0.2\r\nX: y\r\n\r\n",
+                         "10.0.0.2", "kvm.lab") ==
+        "GET / HTTP/1.1\r\nUpgrade: websocket\r\nHost: kvm.lab\r\nX: y\r\n\r\n");
+
+  // The connection goes to the resolved address and still names the hub.
+  const int listener = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t length = sizeof(address);
+  CHECK(bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
+  CHECK(getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length) == 0);
+  CHECK(listen(listener, 1) == 0);
+  fcntl(listener, F_SETFL, O_NONBLOCK);
+  const std::string saved_url = g_server_url;
+  g_server_url = "ws://localhost:" + std::to_string(ntohs(address.sin_port)) + "/ws/client";
+  mg_mgr manager{};
+  mg_mgr_init(&manager);
+  CHECK(connect_hub(&manager) != nullptr);
+  std::string request;
+  int accepted = -1;
+  for (int i = 0; i < 400 && request.find("\r\n\r\n") == std::string::npos; ++i) {
+    mg_mgr_poll(&manager, 5);
+    if (accepted < 0) {
+      accepted = accept(listener, nullptr, nullptr);
+      if (accepted >= 0) fcntl(accepted, F_SETFL, O_NONBLOCK);
+      continue;
+    }
+    char buffer[1024];
+    const ssize_t count = recv(accepted, buffer, sizeof(buffer), 0);
+    if (count > 0) request.append(buffer, static_cast<size_t>(count));
+  }
+  CHECK(request.rfind("GET /ws/client HTTP/1.1\r\n", 0) == 0);
+  CHECK(request.find("\r\nHost: localhost\r\n") != std::string::npos);
+  if (accepted >= 0) close(accepted);
+  close(listener);
+  mg_mgr_free(&manager);
+  g_server_url = saved_url;
+  g_client_done = false;
+}
+
 void test_disks_in_use_are_recognised() {
   const std::string mounts =
       "/dev/sda2 / ext4 rw 0 0\n"
@@ -625,6 +672,7 @@ int main() {
   run_test("disks with mounted or swap partitions are in use", test_disks_in_use_are_recognised);
   run_test("every serve request is answered and served", test_every_serve_request_is_served);
   run_test("stop waits for the hub's NBD disconnect", test_stop_lets_the_hub_finish_with_the_drive);
+  run_test("hub names resolve with the system resolver", test_hub_names_resolve_with_the_system_resolver);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;
