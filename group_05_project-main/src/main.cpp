@@ -21,10 +21,12 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -272,11 +274,17 @@ enum class UsbSwitch {
     InputOffline,       // the media changed, but a keyboard or mouse endpoint did not come back
 };
 
+// The endpoints are non-blocking, like the UART link: a target that stops
+// taking reports (asleep, halted in firmware) must not stall the event loop.
+static int hid_open_endpoint(const char *path) {
+    return open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+}
+
 // Open whichever of the keyboard and mouse endpoints is closed, and note which
 // ones have opened. Hold s_hid_fd_mutex.
 static void hid_open_missing_locked() {
-    if (g_kybd_fd < 0 && (g_kybd_fd = open("/dev/hidg0", O_WRONLY)) >= 0) s_hid_seen_keyboard = true;
-    if (g_mouse_fd < 0 && (g_mouse_fd = open("/dev/hidg1", O_WRONLY)) >= 0) s_hid_seen_mouse = true;
+    if (g_kybd_fd < 0 && (g_kybd_fd = hid_open_endpoint("/dev/hidg0")) >= 0) s_hid_seen_keyboard = true;
+    if (g_mouse_fd < 0 && (g_mouse_fd = hid_open_endpoint("/dev/hidg1")) >= 0) s_hid_seen_mouse = true;
 }
 
 // Like the UART link, reopen a lost endpoint the next time it is needed, so input
@@ -285,8 +293,42 @@ static void hid_open_missing_locked() {
 // Hold s_hid_fd_mutex.
 static void hid_reopen_lost_locked() {
     if (s_hid_switching) return;
-    if (s_hid_seen_keyboard && g_kybd_fd < 0) g_kybd_fd = open("/dev/hidg0", O_WRONLY);
-    if (s_hid_seen_mouse && g_mouse_fd < 0) g_mouse_fd = open("/dev/hidg1", O_WRONLY);
+    if (s_hid_seen_keyboard && g_kybd_fd < 0) g_kybd_fd = hid_open_endpoint("/dev/hidg0");
+    if (s_hid_seen_mouse && g_mouse_fd < 0) g_mouse_fd = hid_open_endpoint("/dev/hidg1");
+}
+
+// The gadget takes one report per host poll (every 1-10 ms), so a report that
+// finds the previous one still queued waits briefly rather than being dropped:
+// losing a key release would leave the key held. A target that is not polling
+// at all costs that wait once; its reports are then dropped at once until one
+// is taken again. Hold s_hid_fd_mutex.
+static const int HID_WRITE_WAIT_MS = 20;
+static bool s_hid_kybd_stalled = false;
+static bool s_hid_mouse_stalled = false;
+
+static void hid_write_report_locked(int fd, bool &stalled, const uint8_t *report, size_t size,
+                                    const char *what) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const ssize_t sent = write(fd, report, size);
+        if (sent >= 0) {
+            if (sent != static_cast<ssize_t>(size))
+                std::cerr << "Warning: Short write to " << what << " HID" << std::endl;
+            stalled = false;
+            return;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            std::cerr << "Error writing to " << what << " HID: " << std::strerror(errno) << std::endl;
+            return;
+        }
+        if (stalled || attempt > 0) break;
+        struct pollfd ready{};
+        ready.fd = fd;
+        ready.events = POLLOUT;
+        if (poll(&ready, 1, HID_WRITE_WAIT_MS) <= 0) break;
+    }
+    if (!stalled) std::cerr << "Warning: the target is not taking " << what
+                            << " reports; dropping them until it does" << std::endl;
+    stalled = true;
 }
 
 // Bind the gadget to the board's UDC, once more after a short wait if that fails.
@@ -427,13 +469,7 @@ void send_mouse_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel) {
     hid_reopen_lost_locked();
     if (g_mouse_fd < 0) return;
     uint8_t report[4] = {buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)wheel};
-    
-    ssize_t sent = write(g_mouse_fd, report, sizeof(report));
-    if (sent < 0) {
-        perror("Error writing to mouse HID");
-    } else if (sent != sizeof(report)) {
-        std::cerr << "Warning: Short write to mouse HID" << std::endl;
-    }
+    hid_write_report_locked(g_mouse_fd, s_hid_mouse_stalled, report, sizeof(report), "mouse");
 }
 
 void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
@@ -447,10 +483,7 @@ void send_kybd_report(uint8_t modifiers, const uint8_t keys[6]) {
     uint8_t report[8] = {0};
     report[0] = modifiers;
     memcpy(&report[2], keys, 6);
-    
-    if (write(g_kybd_fd, report, sizeof(report)) < 0) {
-        perror("Error writing to keyboard HID");
-    }
+    hid_write_report_locked(g_kybd_fd, s_hid_kybd_stalled, report, sizeof(report), "keyboard");
 }
 
 // Browser HID sockets. When the last one closes, anything still held is

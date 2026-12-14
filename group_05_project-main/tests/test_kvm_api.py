@@ -1,5 +1,6 @@
 """HTTP and WebSocket regressions against the real, hardware-isolated server."""
 import base64
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -536,6 +537,62 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         self.assertFalse(self.key_reaches_keyboard())
         self.assertEqual(self.mount(), (200, {"status": "ok", "mounted": "disk.img"}))
         self.assertTrue(self.key_reaches_keyboard())
+
+
+class StalledTargetTest(unittest.TestCase):
+    """A target that stops taking keyboard and mouse reports must not freeze the server.
+
+    The stand-in endpoints are FIFOs whose reader never reads, with a one-page
+    buffer: once it fills, a blocking write would never return.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hidg-stall-")
+        self.addCleanup(directory.cleanup)
+        self.hid = Path(directory.name)
+        self.readers = {}
+        for name in ("hidg0", "hidg1"):
+            os.mkfifo(self.hid / name)
+            reader = os.open(self.hid / name, os.O_RDONLY | os.O_NONBLOCK)
+            self.addCleanup(os.close, reader)
+            fcntl.fcntl(reader, fcntl.F_SETPIPE_SZ, 4096)
+            self.readers[name] = reader
+        self.server = ServerFixture(extra_env={"KVM_TEST_HID_DIR": str(self.hid)}).start()
+        self.addCleanup(self.server.stop)
+
+    def drain(self, name):
+        data = b""
+        while True:
+            try:
+                chunk = os.read(self.readers[name], 65536)
+            except BlockingIOError:
+                return data
+            if not chunk:
+                return data
+            data += chunk
+
+    def test_server_keeps_answering_when_the_target_stops_reading(self):
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        # 8-byte keyboard and 4-byte mouse reports: far more than the buffers hold.
+        for index in range(1200):
+            ws.send({"type": "keyboard", "modifiers": 0, "keys": [4 + index % 20]})
+            ws.send({"type": "mouse", "movementX": 1})
+        started = time.monotonic()
+        status, _, _ = self.server.request("/api/files")
+        self.assertEqual(status, 200)
+        self.assertLess(time.monotonic() - started, 3)
+        # Reports were dropped, not queued without limit, and the endpoints stay open:
+        # once the target reads again, new input reaches it.
+        self.assertLessEqual(len(self.drain("hidg0")), 4096)
+        self.drain("hidg1")
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [30]})
+        deadline = time.monotonic() + 2
+        received = b""
+        while time.monotonic() < deadline and bytes([0, 0, 30, 0, 0, 0, 0, 0]) not in received:
+            received += self.drain("hidg0")
+            time.sleep(0.02)
+        self.assertIn(bytes([0, 0, 30, 0, 0, 0, 0, 0]), received)
 
 
 class InputEmulatorLinkTest(unittest.TestCase):
