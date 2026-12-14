@@ -573,7 +573,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "agent/watch" and method == "POST":
                 if not need("operator"):
                     return
-                started = service.agents.watch_once(background=True)
+                try:
+                    started = service.agents.watch_once(background=True)
+                except hosted.AgentError as error:  # one is already running
+                    return self.send_json(409, {"error": str(error)})
                 if started is None:
                     return self.send_json(409, {"error": "the hub agent is off; pick a model provider first"})
                 return self.send_json(202, {"started": True, "conversation": started})

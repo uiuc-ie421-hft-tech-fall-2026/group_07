@@ -835,6 +835,30 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(hosted.watch_status("**OK**\nall healthy", []), "ok")
         self.assertEqual(hosted.watch_status("OK - all healthy", ["stopped after 16 model turns"]), "error")
 
+    def test_unattended_runs_never_push_out_a_chat_waiting_for_approval(self):
+        self.configure(ACCESS="control", CONFIRM="control")
+        self.anthropic.replies = [
+            message(block("tool_use", id="t1", name="power", input={"server": "x9-lab", "action": "soft"}),
+                    stop="tool_use"),
+        ]
+        waiting = self.chat("Shut down x9-lab")
+        agents = self.service.agents
+        for _ in range(45):
+            self.anthropic.replies = [message(block("text", text="HEADLINE: fine."))]
+            agents.run_once("summary", "Summarize")
+        runs = [c for c in agents.list() if c["kind"] != "chat"]
+        self.assertEqual(len(runs), agents.MAX_UNATTENDED)
+        self.anthropic.replies = [message(block("text", text="Shut down x9-lab."))]
+        done = agents.decide(waiting["id"], True, user="alice", wait=True)
+        self.assertEqual(done["events"][-1]["text"], "Shut down x9-lab.")
+        self.assertEqual(self.work.read_state()["power"], "off")
+        # Only one health check at a time.
+        with agents._watch_running:
+            with self.assertRaisesRegex(hosted.AgentError, "already running"):
+                agents.watch_once(background=True)
+            status, _ = self.json_request("POST", "/hub/api/agent/watch", {}, {"Cookie": "session=op"})
+            self.assertEqual(status, 409)
+
     def restarted(self):
         """A new AgentHost on the same state dir, as after a kvm-hub restart."""
         old = self.service.agents

@@ -753,6 +753,7 @@ def summarize(structured, limit=300):
 
 class AgentHost:
     MAX_CONVERSATIONS = 40
+    MAX_UNATTENDED = 10  # of those, health check and summary runs nobody has replied to
 
     def __init__(self, hub, config=None, state_dir=None, provider_factory=None):
         self.hub = hub
@@ -769,6 +770,7 @@ class AgentHost:
         self.conversations = self._load_conversations()
         self.watch_state = {"last_run": None, "last_result": None, "next_run": None}
         self._stop = threading.Event()
+        self._watch_running = threading.Lock()  # one health check at a time
 
     # Public API (called from HTTP handlers) ---------------------------------------
 
@@ -969,11 +971,23 @@ class AgentHost:
     # The loop ---------------------------------------------------------------------
 
     def _remember(self, conversation):
+        """Keep a new conversation, dropping the oldest idle ones past the limits. Unattended runs
+        (health checks, summaries, image checks nobody replied to) have their own small limit, so they
+        never push out people's chats; nothing running or waiting for approval is dropped."""
+        def idle(c):
+            return c is not conversation and not c.busy and not c.awaiting
+
         with self.lock:
             self.conversations[conversation.id] = conversation
-            if len(self.conversations) > self.MAX_CONVERSATIONS:
-                oldest = min(self.conversations.values(), key=lambda c: c.updated)
-                self.conversations.pop(oldest.id, None)
+            runs = [c for c in self.conversations.values() if c.kind != "chat"]
+            for old in sorted((c for c in runs if idle(c)), key=lambda c: c.updated)[
+                    :max(0, len(runs) - self.MAX_UNATTENDED)]:
+                self.conversations.pop(old.id, None)
+            excess = len(self.conversations) - self.MAX_CONVERSATIONS
+            if excess > 0:
+                for old in sorted((c for c in self.conversations.values() if idle(c)),
+                                  key=lambda c: c.updated)[:excess]:
+                    self.conversations.pop(old.id, None)
 
     def _load_conversations(self):
         """The conversations saved before the last restart (the newest MAX_CONVERSATIONS). A missing file
@@ -1235,17 +1249,28 @@ class AgentHost:
 
     def watch_once(self, background=False):
         """Run a health check. With background=True, return its conversation at once (the Hub page shows
-        it in the chat while it runs) and record the result when it finishes."""
-        values = self.config.load()
-        prepared = self._prepare_run("watch", values["WATCH_PROMPT"] or WATCH_PROMPT,
-                                     label="Health check: is anything wrong with any server?")
+        it in the chat while it runs) and record the result when it finishes. Refused while another
+        health check is running."""
+        if not self._watch_running.acquire(blocking=False):
+            raise AgentError("a health check is already running")
+        try:
+            values = self.config.load()
+            prepared = self._prepare_run("watch", values["WATCH_PROMPT"] or WATCH_PROMPT,
+                                         label="Health check: is anything wrong with any server?")
+        except BaseException:
+            self._watch_running.release()
+            raise
         if prepared is None:
+            self._watch_running.release()
             return None
         conversation, run_values = prepared
 
         def finish():
-            self._run(conversation, run_values)
-            return self._record_watch(conversation)
+            try:
+                self._run(conversation, run_values)
+                return self._record_watch(conversation)
+            finally:
+                self._watch_running.release()
 
         if background:
             threading.Thread(target=finish, daemon=True).start()
@@ -1278,6 +1303,8 @@ class AgentHost:
             self.watch_state["next_run"] = time.time() + minutes * 60
             if self._stop.wait(minutes * 60):
                 return
+            if self._watch_running.locked():
+                continue  # one someone started from the Hub page is still running
             try:
                 self.watch_once()
             except Exception as error:
