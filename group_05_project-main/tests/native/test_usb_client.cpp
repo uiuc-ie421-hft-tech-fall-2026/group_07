@@ -11,6 +11,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -128,13 +130,14 @@ std::array<char, 8> handle(const char *value) {
 }
 
 void check_reply(const FakeConnection &fake, size_t offset,
-                 const std::array<char, 8> &expected_handle) {
+                 const std::array<char, 8> &expected_handle,
+                 uint32_t expected_error = 0) {
   CHECK(fake.connection.send.len >= offset + sizeof(nbd_rep));
   if (fake.connection.send.len < offset + sizeof(nbd_rep)) return;
   nbd_rep reply{};
   std::memcpy(&reply, fake.connection.send.buf + offset, sizeof(reply));
   CHECK(ntohl(reply.magic) == NBD_MAGIC_REP);
-  CHECK(ntohl(reply.err) == 0);
+  CHECK(ntohl(reply.err) == expected_error);
   CHECK(std::memcmp(reply.h, expected_handle.data(), expected_handle.size()) == 0);
 }
 
@@ -145,6 +148,13 @@ void reset_nbd_state() {
   std::fill(std::begin(g_nbd_clients), std::end(g_nbd_clients), nullptr);
   g_drive_is_open = false;
   g_drive_size = 0;
+  g_hub_addr = mg_addr{};
+}
+
+mg_addr ipv4(const char *text) {
+  mg_addr address{};
+  CHECK(mg_aton(mg_str(text), &address));
+  return address;
 }
 
 void test_raw_file_io() {
@@ -171,6 +181,7 @@ void test_mock_drive_has_backing_storage() {
   g_mock_drives = true;
   g_active_drive = "MOCK:\\\\USB0";
   g_mock_data.clear();
+  CHECK(open_session_drive());
 
   FakeConnection fake;
   nbd_handler(&fake.connection, MG_EV_ACCEPT, nullptr);
@@ -205,6 +216,7 @@ void test_nbd_handshake_and_framed_io() {
   TemporaryImage image;
   reset_nbd_state();
   g_active_drive = image.path();
+  CHECK(open_session_drive());
 
   FakeConnection first;
   nbd_handler(&first.connection, MG_EV_ACCEPT, nullptr);
@@ -278,30 +290,27 @@ void test_nbd_handshake_and_framed_io() {
         image.contents().substr(30, 3));
   first.clear_sent();
 
-  // Reads that pass the end of the image return available bytes and zero-fill the rest.
+  // A read that passes the end of the image is an error with no payload, not
+  // the available bytes padded with zeros.
   const auto short_read = make_request(0, 62, "", handle("short001"), 5);
   first.push(short_read);
   nbd_handler(&first.connection, MG_EV_READ, nullptr);
-  CHECK(first.connection.send.len == sizeof(nbd_rep) + 5);
-  check_reply(first, 0, handle("short001"));
-  const unsigned char *short_data = first.connection.send.buf + sizeof(nbd_rep);
-  CHECK(short_data[0] == static_cast<unsigned char>(image.contents()[62]));
-  CHECK(short_data[1] == static_cast<unsigned char>(image.contents()[63]));
-  CHECK(short_data[2] == 0 && short_data[3] == 0 && short_data[4] == 0);
+  CHECK(first.connection.send.len == sizeof(nbd_rep));
+  check_reply(first, 0, handle("short001"), EIO);
   first.clear_sent();
 
+  // The drive is not shared: a second connection gets nothing.
   FakeConnection second;
   nbd_handler(&second.connection, MG_EV_ACCEPT, nullptr);
-  CHECK(!second.connection.is_closing);
-  CHECK(g_nbd_client_count == 2);
-  CHECK(g_drive_is_open);
-  CHECK(second.connection.send.len == 152);
-
-  nbd_handler(&first.connection, MG_EV_CLOSE, nullptr);
+  CHECK(second.connection.is_closing);
+  CHECK(second.connection.send.len == 0);
+  CHECK(g_nbd_client_count == 1);
+  nbd_handler(&second.connection, MG_EV_CLOSE, nullptr);
   CHECK(g_nbd_client_count == 1);
   CHECK(g_drive_is_open);
   CHECK(g_fd >= 0);
-  nbd_handler(&second.connection, MG_EV_CLOSE, nullptr);
+
+  nbd_handler(&first.connection, MG_EV_CLOSE, nullptr);
   CHECK(g_nbd_client_count == 0);
   CHECK(!g_drive_is_open);
   CHECK(g_drive_size == 0);
@@ -329,17 +338,401 @@ void test_invalid_and_unopenable_requests_close() {
   nbd_handler(&unknown_type.connection, MG_EV_READ, nullptr);
   CHECK(unknown_type.connection.is_closing);
 
-  g_active_drive = image.path() + ".missing";
+  // A connection while no drive is being served gets nothing.
   FakeConnection no_drive;
   nbd_handler(&no_drive.connection, MG_EV_ACCEPT, nullptr);
   CHECK(no_drive.connection.is_closing);
   CHECK(no_drive.connection.send.len == 0);
-  CHECK(g_nbd_client_count == 1);
+  CHECK(g_nbd_client_count == 0);
   nbd_handler(&no_drive.connection, MG_EV_CLOSE, nullptr);
   CHECK(g_nbd_client_count == 0);
   CHECK(!g_drive_is_open);
   CHECK(g_fd == -1);
   reset_nbd_state();
+}
+
+// Swap the open drive for another descriptor on the same image, so the next
+// read or write fails the way a failing disk does.
+void reopen_drive_as(const TemporaryImage &image, int flags) {
+  const int fd = open(image.path().c_str(), flags);
+  CHECK(fd >= 0);
+  close(g_fd);
+  g_fd = fd;
+}
+
+void test_drive_errors_reach_the_hub() {
+  TemporaryImage image;
+  reset_nbd_state();
+  g_active_drive = image.path();
+  CHECK(open_session_drive());
+  FakeConnection hub;
+  nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(g_drive_is_open);
+  hub.clear_sent();
+
+  // A read error is reported as EIO before any data, never as success.
+  reopen_drive_as(image, O_WRONLY);
+  hub.push(make_request(0, 0, "", handle("rd-error"), 8));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep));
+  check_reply(hub, 0, handle("rd-error"), EIO);
+  hub.clear_sent();
+
+  // So is a write the drive refuses; the image is unchanged.
+  reopen_drive_as(image, O_RDONLY);
+  hub.push(make_request(1, 0, "lost", handle("wr-error")));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.recv.len == 0);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep));
+  check_reply(hub, 0, handle("wr-error"), EIO);
+  CHECK(image.read_at(0, 4) == image.contents().substr(0, 4));
+  hub.clear_sent();
+
+  // The connection stays in step: the next request on it succeeds.
+  reopen_drive_as(image, O_RDWR);
+  hub.push(make_request(0, 0, "", handle("rd-again"), 4));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep) + 4);
+  check_reply(hub, 0, handle("rd-again"));
+  CHECK(!hub.connection.is_closing);
+
+  nbd_handler(&hub.connection, MG_EV_CLOSE, nullptr);
+  reset_nbd_state();
+}
+
+void test_mock_drive_write_past_the_end_fails() {
+  reset_nbd_state();
+  g_mock_drives = true;
+  g_active_drive = "MOCK:\\\\USB0";
+  g_mock_data.clear();
+  CHECK(open_session_drive());
+  FakeConnection hub;
+  nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
+  hub.clear_sent();
+  hub.push(make_request(1, kMockDriveBytes - 2, "tail", handle("pastend")));
+  nbd_handler(&hub.connection, MG_EV_READ, nullptr);
+  CHECK(hub.connection.send.len == sizeof(nbd_rep));
+  check_reply(hub, 0, handle("pastend"), EIO);
+  nbd_handler(&hub.connection, MG_EV_CLOSE, nullptr);
+  g_mock_drives = false;
+  g_mock_data.clear();
+  reset_nbd_state();
+}
+
+// A port nothing listens on, for the client's NBD listener under test.
+std::string free_listen_url() {
+  const int probe = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t length = sizeof(address);
+  if (probe < 0 || bind(probe, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 ||
+      getsockname(probe, reinterpret_cast<sockaddr *>(&address), &length) != 0) {
+    throw std::runtime_error("no free port");
+  }
+  close(probe);
+  return "tcp://127.0.0.1:" + std::to_string(ntohs(address.sin_port));
+}
+
+// The client's hub WebSocket, with a real event manager behind it.
+struct HubSession {
+  mg_mgr manager{};
+  FakeConnection hub;
+  std::string listen_url = free_listen_url();
+
+  HubSession() {
+    reset_nbd_state();
+    mg_mgr_init(&manager);
+    hub.connection.mgr = &manager;
+    hub.connection.rem = ipv4("127.0.0.1");
+    g_nbd_listen_url = listen_url.c_str();
+  }
+
+  ~HubSession() {
+    mg_mgr_free(&manager);
+    reset_nbd_state();
+    g_nbd_listen_url = "tcp://0.0.0.0:10809";
+  }
+
+  void command(const std::string &json) {
+    mg_ws_message message{};
+    message.data = mg_str_n(json.data(), json.size());
+    ws_handler(&hub.connection, MG_EV_WS_MSG, &message);
+  }
+
+  std::string sent() const {
+    return std::string(reinterpret_cast<const char *>(hub.connection.send.buf), hub.connection.send.len);
+  }
+
+  size_t count_sent(const std::string &text) const {
+    const std::string all = sent();
+    size_t count = 0;
+    for (size_t at = all.find(text); at != std::string::npos; at = all.find(text, at + 1)) ++count;
+    return count;
+  }
+
+  // Connect to the client's NBD port as the hub does; the bytes of the
+  // handshake that arrive (152 when served), or 0 when refused.
+  size_t nbd_handshake_bytes() {
+    const int port = std::stoi(listen_url.substr(listen_url.rfind(':') + 1));
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<uint16_t>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    size_t received = 0;
+    if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0) {
+      fcntl(fd, F_SETFL, O_NONBLOCK);
+      char buffer[256];
+      for (int i = 0; i < 400 && received < 152; ++i) {
+        mg_mgr_poll(&manager, 5);
+        const ssize_t count = recv(fd, buffer, sizeof(buffer), 0);
+        if (count == 0) break;
+        if (count > 0) received += static_cast<size_t>(count);
+      }
+    }
+    if (fd >= 0) close(fd);
+    for (int i = 0; i < 5; ++i) mg_mgr_poll(&manager, 5);
+    return received;
+  }
+};
+
+void test_serve_holds_the_drive_for_the_session() {
+  TemporaryImage image;
+  HubSession session;
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  // The drive is opened when the hub asks for it, before any NBD connection.
+  CHECK(session.sent().find("\"type\":\"ready\"") != std::string::npos);
+  CHECK(g_drive_is_open);
+  CHECK(g_fd >= 0);
+  CHECK(g_drive_size == image.contents().size());
+
+  FakeConnection nbd;
+  nbd_handler(&nbd.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(nbd.connection.send.len == 152);
+  CHECK(!nbd.connection.is_closing);
+  nbd_handler(&nbd.connection, MG_EV_CLOSE, nullptr);
+  CHECK(!g_drive_is_open);
+  CHECK(g_fd == -1);
+}
+
+void test_serve_of_an_unopenable_drive_is_refused() {
+  TemporaryImage image;
+  HubSession session;
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + ".missing\"}");
+  const std::string sent = session.sent();
+  CHECK(sent.find("\"type\":\"ready\"") == std::string::npos);
+  CHECK(sent.find("\"type\":\"error\"") != std::string::npos);
+  CHECK(!g_drive_is_open);
+  CHECK(g_nbd_listener == nullptr);
+}
+
+void test_every_serve_request_is_served() {
+  TemporaryImage image;
+  HubSession session;
+  const std::string serve = "{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}";
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 1);
+  CHECK(session.nbd_handshake_bytes() == 152);
+
+  // Unmount, then mount again: the NBD port must be listening again at once.
+  session.command("{\"cmd\":\"stop\"}");
+  CHECK(!g_drive_is_open);
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 2);
+  CHECK(session.nbd_handshake_bytes() == 152);
+
+  // So must a request that replaces a session the hub never stopped.
+  session.command(serve);
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 4);
+  CHECK(session.count_sent("\"type\":\"error\"") == 0);
+  CHECK(session.nbd_handshake_bytes() == 152);
+}
+
+void test_stop_lets_the_hub_finish_with_the_drive() {
+  TemporaryImage image;
+  HubSession session;
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  FakeConnection nbd;
+  nbd_handler(&nbd.connection, MG_EV_ACCEPT, nullptr);
+  nbd.clear_sent();
+
+  // The hub sends stop before it has ejected and disconnected the drive:
+  // its connection, and the drive, must stay up until then.
+  session.command("{\"cmd\":\"stop\"}");
+  CHECK(!nbd.connection.is_closing);
+  CHECK(g_drive_is_open);
+  const std::string payload = "last";
+  nbd.push(make_request(1, 8, payload, handle("lastwrit")));
+  nbd_handler(&nbd.connection, MG_EV_READ, nullptr);
+  check_reply(nbd, 0, handle("lastwrit"));
+  CHECK(image.read_at(8, payload.size()) == payload);
+  nbd.clear_sent();
+
+  // No one else gets in meanwhile.
+  FakeConnection late;
+  nbd_handler(&late.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(late.connection.is_closing);
+  nbd_handler(&late.connection, MG_EV_CLOSE, nullptr);
+  CHECK(g_drive_is_open);
+
+  // NBD_CMD_DISC: queued replies go out, then the connection and session end.
+  std::vector<unsigned char> frames = make_request(0, 0, "", handle("read-end"), 4);
+  const auto disconnect = make_request(2, 0, "", handle("disc"), 0);
+  frames.insert(frames.end(), disconnect.begin(), disconnect.end());
+  nbd.push(frames);
+  nbd_handler(&nbd.connection, MG_EV_READ, nullptr);
+  CHECK(nbd.connection.is_draining);
+  CHECK(!nbd.connection.is_closing);
+  CHECK(nbd.connection.send.len == sizeof(nbd_rep) + 4);
+  check_reply(nbd, 0, handle("read-end"));
+  nbd_handler(&nbd.connection, MG_EV_CLOSE, nullptr);
+  CHECK(!g_drive_is_open);
+  CHECK(g_fd == -1);
+}
+
+void test_hub_names_resolve_with_the_system_resolver() {
+  CHECK(resolve_host("localhost") == "127.0.0.1");
+  CHECK(hub_connect_url("wss://localhost:8443/ws/client") == "wss://127.0.0.1:8443/ws/client");
+  CHECK(hub_connect_url("wss://localhost/ws/client") == "wss://127.0.0.1/ws/client");
+  CHECK(hub_connect_url("wss://192.168.1.50/ws/client") == "wss://192.168.1.50/ws/client");
+  CHECK(hub_connect_url("wss://[::1]:443/ws/client") == "wss://[::1]:443/ws/client");
+  CHECK(with_host_header("GET / HTTP/1.1\r\nUpgrade: websocket\r\nHost: 10.0.0.2\r\nX: y\r\n\r\n",
+                         "10.0.0.2", "kvm.lab") ==
+        "GET / HTTP/1.1\r\nUpgrade: websocket\r\nHost: kvm.lab\r\nX: y\r\n\r\n");
+
+  // The connection goes to the resolved address and still names the hub.
+  const int listener = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t length = sizeof(address);
+  CHECK(bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
+  CHECK(getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length) == 0);
+  CHECK(listen(listener, 1) == 0);
+  fcntl(listener, F_SETFL, O_NONBLOCK);
+  const std::string saved_url = g_server_url;
+  g_server_url = "ws://localhost:" + std::to_string(ntohs(address.sin_port)) + "/ws/client";
+  mg_mgr manager{};
+  mg_mgr_init(&manager);
+  CHECK(connect_hub(&manager) != nullptr);
+  std::string request;
+  int accepted = -1;
+  for (int i = 0; i < 400 && request.find("\r\n\r\n") == std::string::npos; ++i) {
+    mg_mgr_poll(&manager, 5);
+    if (accepted < 0) {
+      accepted = accept(listener, nullptr, nullptr);
+      if (accepted >= 0) fcntl(accepted, F_SETFL, O_NONBLOCK);
+      continue;
+    }
+    char buffer[1024];
+    const ssize_t count = recv(accepted, buffer, sizeof(buffer), 0);
+    if (count > 0) request.append(buffer, static_cast<size_t>(count));
+  }
+  CHECK(request.rfind("GET /ws/client HTTP/1.1\r\n", 0) == 0);
+  CHECK(request.find("\r\nHost: localhost\r\n") != std::string::npos);
+  if (accepted >= 0) close(accepted);
+  close(listener);
+  mg_mgr_free(&manager);
+  g_server_url = saved_url;
+  g_client_done = false;
+}
+
+void test_only_the_hub_gets_the_drive() {
+  TemporaryImage image;
+  HubSession session;
+  session.hub.connection.rem = ipv4("10.0.0.5");
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  CHECK(g_drive_is_open);
+
+  FakeConnection stranger;
+  stranger.connection.rem = ipv4("10.0.0.9");
+  nbd_handler(&stranger.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(stranger.connection.is_closing);
+  CHECK(stranger.connection.send.len == 0);
+  nbd_handler(&stranger.connection, MG_EV_CLOSE, nullptr);
+  CHECK(g_drive_is_open);
+
+  FakeConnection hub;
+  hub.connection.rem = ipv4("10.0.0.5");
+  nbd_handler(&hub.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(!hub.connection.is_closing);
+  CHECK(hub.connection.send.len == 152);
+
+  // Not even the hub's address gets a second connection while one is open,
+  // and its closing leaves the session's drive open.
+  FakeConnection again;
+  again.connection.rem = ipv4("10.0.0.5");
+  nbd_handler(&again.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(again.connection.is_closing);
+  nbd_handler(&again.connection, MG_EV_CLOSE, nullptr);
+  CHECK(g_drive_is_open);
+  CHECK(g_nbd_client_count == 1);
+
+  nbd_handler(&hub.connection, MG_EV_CLOSE, nullptr);
+  CHECK(!g_drive_is_open);
+}
+
+// A stand-in hub that accepts the client's WebSocket and then drops it.
+int hub_upgrades = 0;
+void dropping_hub(mg_connection *c, int ev, void *ev_data) {
+  if (ev == MG_EV_HTTP_MSG) {
+    mg_ws_upgrade(c, static_cast<mg_http_message *>(ev_data), nullptr);
+    ++hub_upgrades;
+    c->is_draining = 1;
+  }
+}
+
+void test_client_reconnects_after_losing_the_hub() {
+  mg_mgr manager{};
+  mg_mgr_init(&manager);
+  const std::string hub_url = free_listen_url();
+  CHECK(mg_http_listen(&manager, ("http://" + hub_url.substr(6)).c_str(), dropping_hub, nullptr) != nullptr);
+  const std::string saved_url = g_server_url;
+  g_server_url = "ws://" + hub_url.substr(6) + "/ws/client";
+  hub_upgrades = 0;
+  CHECK(run_hub_client(&manager, 50, 3) == 1);
+  CHECK(hub_upgrades == 3);
+  mg_mgr_free(&manager);
+
+  // A hub that is not there at all is reported once, not retried for ever.
+  mg_mgr_init(&manager);
+  g_server_url = "ws://" + free_listen_url().substr(6) + "/ws/client";
+  const uint64_t started = mg_millis();
+  CHECK(run_hub_client(&manager, 60000, 3) == 1);
+  CHECK(mg_millis() - started < 30000);
+  mg_mgr_free(&manager);
+  g_server_url = saved_url;
+  g_client_done = false;
+}
+
+void test_configured_drive_is_the_only_one_offered() {
+  g_configured_drive = "/tmp/pikvm-configured.img";
+  char *json = scan_drives_json();
+  cJSON *message = cJSON_Parse(json);
+  std::free(json);
+  const cJSON *drives = cJSON_GetObjectItem(message, "data");
+  CHECK(cJSON_GetArraySize(drives) == 1);
+  const cJSON *path = cJSON_GetObjectItem(cJSON_GetArrayItem(drives, 0), "path");
+  CHECK(cJSON_IsString(path) && std::string(path->valuestring) == g_configured_drive);
+  cJSON_Delete(message);
+  g_configured_drive.clear();
+}
+
+void test_disks_in_use_are_recognised() {
+  const std::string mounts =
+      "/dev/sda2 / ext4 rw 0 0\n"
+      "tmpfs /run tmpfs rw 0 0\n"
+      "/dev/nvme0n1p1 /boot/efi vfat rw 0 0\n";
+  CHECK(mount_table_uses_disk(mounts, "sda"));
+  CHECK(mount_table_uses_disk(mounts, "nvme0n1"));
+  CHECK(!mount_table_uses_disk(mounts, "sdb"));
+  CHECK(!mount_table_uses_disk("/dev/sdab1 /data ext4 rw 0 0\n", "sda"));
+  CHECK(mount_table_uses_disk("/dev/sdc /mnt ext4 rw 0 0", "sdc"));
+  const std::string swaps =
+      "Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n/dev/sdd3\t\t\t\tpartition\t1\t0\t-2\n";
+  CHECK(mount_table_uses_disk(swaps, "sdd"));
 }
 
 void run_test(const char *name, void (*test)()) {
@@ -361,6 +754,17 @@ int main() {
   run_test("mock drive NBD backing storage", test_mock_drive_has_backing_storage);
   run_test("NBD handshake, fragmented framing, read/write, and disconnect", test_nbd_handshake_and_framed_io);
   run_test("invalid NBD requests and drive-open failure", test_invalid_and_unopenable_requests_close);
+  run_test("drive read and write errors are reported as EIO", test_drive_errors_reach_the_hub);
+  run_test("mock drive write past the end is reported as EIO", test_mock_drive_write_past_the_end_fails);
+  run_test("serve opens the drive and holds it for the session", test_serve_holds_the_drive_for_the_session);
+  run_test("serve of a drive that cannot be opened reports an error", test_serve_of_an_unopenable_drive_is_refused);
+  run_test("disks with mounted or swap partitions are in use", test_disks_in_use_are_recognised);
+  run_test("every serve request is answered and served", test_every_serve_request_is_served);
+  run_test("stop waits for the hub's NBD disconnect", test_stop_lets_the_hub_finish_with_the_drive);
+  run_test("hub names resolve with the system resolver", test_hub_names_resolve_with_the_system_resolver);
+  run_test("only the hub gets one NBD connection", test_only_the_hub_gets_the_drive);
+  run_test("the client reconnects after losing the hub", test_client_reconnects_after_losing_the_hub);
+  run_test("--drive offers only the configured drive", test_configured_drive_is_the_only_one_offered);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;

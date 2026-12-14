@@ -605,6 +605,8 @@ class FakeNbdServer:
         self.listener.listen(4)
         self.listener.settimeout(0.1)
         self.connections = []
+        # Called when the server cuts a connection (NBD_DISCONNECT shuts its socket).
+        self.on_disconnect = None
         self.running = True
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
@@ -619,9 +621,25 @@ class FakeNbdServer:
                 continue
             connection.sendall(handshake)
             self.connections.append(connection)
+            threading.Thread(target=self.watch, args=(connection,), daemon=True).start()
+
+    def watch(self, connection):
+        try:
+            while connection.recv(4096):
+                pass
+        except OSError:
+            return
+        if self.on_disconnect:
+            self.on_disconnect()
 
     def close_connections(self):
         for connection in self.connections:
+            # shutdown first: a plain close leaves the socket open while the
+            # watching thread is still blocked reading it.
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             connection.close()
 
     def close(self):
@@ -631,8 +649,10 @@ class FakeNbdServer:
         self.listener.close()
 
 
-class NetworkDriveSessionTest(unittest.TestCase):
-    """One network drive at a time on /dev/nbd0, with a stand-in device and NBD server."""
+class NetworkDriveFixture(unittest.TestCase):
+    """A server with a stand-in /dev/nbd0 and NBD server, and a connected disk client."""
+
+    extra_env = {}
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-")
@@ -644,7 +664,7 @@ class NetworkDriveSessionTest(unittest.TestCase):
         except OSError as error:
             self.skipTest(f"NBD port {FakeNbdServer.PORT} is in use: {error}")
         self.addCleanup(self.nbd.close)
-        self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device)}).start()
+        self.server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device), **self.extra_env}).start()
         self.addCleanup(self.server.stop)
         self.client = WebSocket(self.server.port, "/ws/client")
         self.addCleanup(self.client.close)
@@ -675,6 +695,10 @@ class NetworkDriveSessionTest(unittest.TestCase):
         if not self.server.command_log.exists():
             return []
         return [line for line in self.server.command_log.read_text().splitlines() if "lun.0/file" in line]
+
+
+class NetworkDriveSessionTest(NetworkDriveFixture):
+    """One network drive at a time on /dev/nbd0, with a stand-in device and NBD server."""
 
     def test_mount_needs_a_path_string(self):
         for body in ({}, {"path": 5}, {"path": None}, {"path": ""}, {"path": ["/dev/sdb"]}):
@@ -712,6 +736,22 @@ class NetworkDriveSessionTest(unittest.TestCase):
         self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
 
+    def test_unmount_ejects_the_drive_before_disconnecting_it(self):
+        # Ejecting flushes the target's last writes through NBD, so the drive
+        # must leave the gadget while its NBD connection is still up.
+        lun_writes_at_disconnect = []
+        self.nbd.on_disconnect = lambda: lun_writes_at_disconnect.append(self.lun_writes())
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        self.wait_for(lambda: lun_writes_at_disconnect)
+        eject = "echo > /sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file"
+        self.assertEqual(lun_writes_at_disconnect[0][-1], eject)
+        self.assertFalse(self.mounted())
+
     def test_drive_ending_after_another_image_was_mounted_leaves_that_image(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
@@ -743,6 +783,40 @@ class NetworkDriveSessionTest(unittest.TestCase):
         self.assertEqual(replacement.receive(), {"cmd": "list"})
         self.wait_for(lambda: self.json_request("/api/drives")[1]["connected"])
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+
+
+    def test_ready_without_a_mount_request_is_ignored(self):
+        self.client.send({"type": "ready"})
+        time.sleep(0.3)
+        self.assertEqual(self.nbd.connections, [])
+        self.assertFalse(self.mounted())
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}),
+                         (200, {"status": "init"}))
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+
+    def test_client_that_cannot_serve_frees_the_device(self):
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        # The drive is in use on the client's PC: it says so instead of "ready".
+        self.client.send({"type": "error", "message": "Cannot open the drive"})
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+
+
+class UnansweredMountTest(NetworkDriveFixture):
+    """A client that never answers a mount request does not block mounts for good."""
+
+    extra_env = {"KVM_NBD_REQUEST_TIMEOUT_MS": "800"}
+
+    def test_unanswered_request_expires(self):
+        busy = 409
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0], busy)
+        time.sleep(1)
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}),
+                         (200, {"status": "init"}))
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
 
 
 class StalledTargetTest(unittest.TestCase):

@@ -46,6 +46,7 @@ static uint64_t my_htonll(uint64_t n) {
   #include <winioctl.h>
   #include <shellapi.h>
   #include <shlobj.h>
+  #include <ws2tcpip.h>
 
   static HANDLE g_hDrive = INVALID_HANDLE_VALUE;
 
@@ -68,13 +69,19 @@ g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
     }
 
     DWORD bytes = 0;
-    
-    // Attempt to lock. If this fails (e.g. Explorer has it open), we log it but usually continue 
-    // because we might still be able to read. However, NBD writes might fail later if not locked.
+
+    // The lock keeps Windows and every other program off the volume while the
+    // target writes to it; it lasts as long as this handle, i.e. the session.
+    // A volume something still has open is refused rather than dismounted
+    // under it, which would corrupt it from both sides.
     if (!DeviceIoControl(g_hDrive, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &bytes, NULL)) {
-        printf("[DEBUG] Warning: Could not lock volume (Error %lu). Proceeding anyway...\n", GetLastError());
+        printf("[ERROR] Could not lock %s (Error %lu): close any program or window using it and try again.\n",
+               path, GetLastError());
+        CloseHandle(g_hDrive);
+        g_hDrive = INVALID_HANDLE_VALUE;
+        return false;
     }
-    
+
     // Dismount to flush filesystem buffers
     if (!DeviceIoControl(g_hDrive, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &bytes, NULL)) {
          printf("[DEBUG] Warning: Could not dismount volume (Error %lu).\n", GetLastError());
@@ -130,13 +137,17 @@ g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
 
 #else
   #include <unistd.h>
+  #include <netdb.h>
+  #include <arpa/inet.h>
   #include <fcntl.h>
   
   static int g_fd = -1;
   static bool has_admin_rights() { return geteuid() == 0; }
 
   static bool open_drive_exclusive(const char *path, uint64_t *size) {
-    g_fd = open(path, O_RDWR | O_SYNC);
+    // O_EXCL on a block device fails while it, or any of its partitions, is
+    // mounted or otherwise claimed, and keeps others off it while we hold it.
+    g_fd = open(path, O_RDWR | O_SYNC | O_EXCL);
     if (g_fd < 0) return false;
     off_t end = lseek(g_fd, 0, SEEK_END);
     if (end < 0) { close(g_fd); g_fd = -1; return false; }
@@ -175,8 +186,14 @@ static std::string g_hub_ca;
 static std::string g_tls_name;
 static bool g_use_tls = false;
 static bool g_client_done = false;
+// The hub accepted the current WebSocket (it answered the upgrade).
+static bool g_hub_opened = false;
 static std::string g_active_drive;
+// --drive: offer only this drive, instead of the ones the scan finds.
+static std::string g_configured_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
+// Listen on 0.0.0.0 so WSL can connect. Tests use a free port of their own.
+static const char *g_nbd_listen_url = "tcp://0.0.0.0:10809";
 static bool g_mock_drives = false;
 static constexpr uint64_t kMockDriveBytes = 16ULL * 1024 * 1024;
 static std::vector<unsigned char> g_mock_data;
@@ -199,13 +216,65 @@ static int mock_write(uint64_t off, const void *buf, uint32_t len) {
   return static_cast<int>(count);
 }
 
+// NBD replies carry Linux errno values, whatever this client runs on.
+static constexpr uint32_t kNbdEIO = 5;
+static constexpr uint32_t kNbdENOMEM = 12;
+
+// Transfer all of len bytes at off, retrying partial transfers. False when the
+// drive fails or ends first: the hub must then see an error, not zeros.
+static bool drive_read_all(uint64_t off, char *buf, uint32_t len) {
+  uint32_t done = 0;
+  while (done < len) {
+    const int r = serving_mock_drive() ? mock_read(off + done, buf + done, len - done)
+                                       : read_sector(off + done, buf + done, len - done);
+    if (r <= 0) return false;
+    done += static_cast<uint32_t>(r);
+  }
+  return true;
+}
+
+static bool drive_write_all(uint64_t off, const char *buf, uint32_t len) {
+  uint32_t done = 0;
+  while (done < len) {
+    const int w = serving_mock_drive() ? mock_write(off + done, buf + done, len - done)
+                                       : write_sector(off + done, buf + done, len - done);
+    if (w <= 0) return false;
+    done += static_cast<uint32_t>(w);
+  }
+  return true;
+}
+
 // Track all NBD client connections
 static struct mg_connection *g_nbd_clients[8] = {nullptr};
 static int g_nbd_client_count = 0;
 
-// Global drive state - open once, share among all connections
+// The served drive is opened, and on Windows locked, when the hub asks for it,
+// and stays open until the session ends, whatever its NBD connections do.
 static uint64_t g_drive_size = 0;
 static bool g_drive_is_open = false;
+// The hub asked to stop while its NBD connection was up: the session ends
+// when that connection does (NBD_CMD_DISC), and takes no new connections.
+static bool g_session_ending = false;
+
+static bool open_session_drive() {
+  if (serving_mock_drive()) {
+    if (g_mock_data.empty()) g_mock_data.resize(kMockDriveBytes);
+    g_drive_size = g_mock_data.size();
+  } else if (!open_drive_exclusive(g_active_drive.c_str(), &g_drive_size)) {
+    printf("[ERROR] Failed to open drive: %s\n", g_active_drive.c_str());
+    return false;
+  }
+  g_drive_is_open = true;
+  printf("[DEBUG] Drive opened with size: %llu bytes\n", (unsigned long long)g_drive_size);
+  return true;
+}
+
+static void close_session_drive() {
+  close_drive();
+  g_drive_is_open = false;
+  g_drive_size = 0;
+  g_session_ending = false;
+}
 
 static void usage(const char *argv0) {
   std::printf(
@@ -225,6 +294,58 @@ static std::string read_file(const std::string &path) {
   return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
 }
 
+#ifndef _WIN32
+// Whether /proc/mounts or /proc/swaps text names /dev/<disk> or one of its
+// partitions (sda1, nvme0n1p2) as a source: such a disk is in use here.
+static bool mount_table_uses_disk(const std::string &table, const std::string &disk) {
+  const std::string dev = "/dev/" + disk;
+  size_t line = 0;
+  while (line < table.size()) {
+    size_t end = table.find('\n', line);
+    if (end == std::string::npos) end = table.size();
+    if (table.compare(line, dev.size(), dev) == 0 && line + dev.size() <= end) {
+      size_t i = line + dev.size();
+      if (i < end && table[i] == 'p') ++i;
+      while (i < end && table[i] >= '0' && table[i] <= '9') ++i;
+      if (i == end || table[i] == ' ' || table[i] == '\t') return true;
+    }
+    line = end + 1;
+  }
+  return false;
+}
+
+// A disk is in use when a filesystem or swap on it is active or another
+// device (LVM, RAID, dm-crypt) is built on it or on one of its partitions.
+static bool linux_disk_in_use(const char *name) {
+  if (mount_table_uses_disk(read_file("/proc/mounts"), name) ||
+      mount_table_uses_disk(read_file("/proc/swaps"), name))
+    return true;
+  const std::string base = std::string("/sys/block/") + name;
+  auto has_holders = [](const std::string &dir) {
+    DIR *holders = opendir((dir + "/holders").c_str());
+    if (!holders) return false;
+    bool any = false;
+    while (struct dirent *ent = readdir(holders)) {
+      if (ent->d_name[0] != '.') { any = true; break; }
+    }
+    closedir(holders);
+    return any;
+  };
+  if (has_holders(base)) return true;
+  DIR *dir = opendir(base.c_str());
+  if (!dir) return false;
+  bool used = false;
+  while (struct dirent *ent = readdir(dir)) {
+    if (std::strncmp(ent->d_name, name, std::strlen(name)) == 0 && has_holders(base + "/" + ent->d_name)) {
+      used = true;
+      break;
+    }
+  }
+  closedir(dir);
+  return used;
+}
+#endif
+
 static char *scan_drives_json() {
   cJSON *arr = cJSON_CreateArray();
   int found_count = 0;
@@ -236,6 +357,13 @@ static char *scan_drives_json() {
     cJSON *item = cJSON_CreateObject();
     cJSON_AddStringToObject(item, "label", "Mock USB Drive");
     cJSON_AddStringToObject(item, "path", "MOCK:\\\\USB0");
+    cJSON_AddItemToArray(arr, item);
+    found_count++;
+  } else if (!g_configured_drive.empty()) {
+    printf("[DEBUG] Offering only the drive given with --drive\n");
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "label", ("Configured drive (" + g_configured_drive + ")").c_str());
+    cJSON_AddStringToObject(item, "path", g_configured_drive.c_str());
     cJSON_AddItemToArray(arr, item);
     found_count++;
   } else {
@@ -291,10 +419,13 @@ static char *scan_drives_json() {
         // We usually want sd* (SCSI/USB) or nvme* (SSD)
         // Adjust filter as needed. Accepting sd* and nvme* here.
         bool is_disk = (strncmp(ent->d_name, "sd", 2) == 0) || (strncmp(ent->d_name, "nvme", 4) == 0);
+        // The system disk, and any other disk this PC is using, is not offered.
+        if (is_disk && linux_disk_in_use(ent->d_name)) {
+            printf("[DEBUG] Skipping /dev/%s: in use on this PC\n", ent->d_name);
+            continue;
+        }
         
         if (is_disk) {
-            // Check if it's removable (optional, but good for filtering system drives)
-            // For now, we list all physical disks found in /sys/block
             
             cJSON *item = cJSON_CreateObject();
             
@@ -341,57 +472,59 @@ static void close_all_nbd_clients() {
   g_nbd_client_count = 0;
 }
 
-// Helper to stop the NBD listener
-static void stop_nbd_listener() {
-  printf("[DEBUG] Stopping NBD listener...\n");
-  
-  // First close all client connections
+// End the NBD session: close its connections and unlock and close the drive.
+// The listener stays up for the next session: closing it only marks it, and
+// the port is not free again until a later poll, so listening anew at once
+// would fail.
+static void end_nbd_session() {
+  printf("[DEBUG] Ending NBD session...\n");
   close_all_nbd_clients();
-  
-  // Then close the listener
-  if (g_nbd_listener) {
-    g_nbd_listener->is_closing = 1;
-    g_nbd_listener = nullptr;
-  }
-  
-  // Close the drive and reset state
-  close_drive();
-  g_drive_is_open = false;
-  g_drive_size = 0;
-  
-  // Give Mongoose time to actually close the sockets
-#ifdef _WIN32
-  Sleep(100); // 100ms
-#else
-  usleep(100000); // 100ms
-#endif
-  
-  printf("[DEBUG] NBD listener stopped and port released\n");
+  close_session_drive();
+}
+
+// The hub's address as this client reached it; set when it asks to serve.
+static struct mg_addr g_hub_addr{};
+
+static bool same_ip(const struct mg_addr &a, const struct mg_addr &b) {
+  if (a.is_ip6 != b.is_ip6) return false;
+  return a.is_ip6 ? std::memcmp(a.ip, b.ip, sizeof(a.ip)) == 0 : a.ip4 == b.ip4;
+}
+
+static bool is_loopback(const struct mg_addr &a) {
+  if (!a.is_ip6) return (ntohl(a.ip4) >> 24) == 127;
+  static const uint8_t v6_loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  return std::memcmp(a.ip, v6_loopback, sizeof(v6_loopback)) == 0;
 }
 
 static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
   (void) ev_data;
   
   if (ev == MG_EV_ACCEPT) {
-    // Track this client connection
-    if (g_nbd_client_count < 8) {
-      g_nbd_clients[g_nbd_client_count++] = c;
-      printf("[DEBUG] NBD client connected (total: %d)\n", g_nbd_client_count);
+    // The drive was opened when the hub asked to serve it; with no session
+    // (never served, or already ended) there is nothing to offer.
+    if (!g_drive_is_open || g_session_ending) {
+      printf("[ERROR] NBD connection with no drive being served; closing it\n");
+      c->is_closing = 1;
+      return;
     }
-    
-    // If drive not already open, open it now
-    if (!g_drive_is_open) {
-      if (serving_mock_drive()) {
-        if (g_mock_data.empty()) g_mock_data.resize(kMockDriveBytes);
-        g_drive_size = g_mock_data.size();
-      } else if (!open_drive_exclusive(g_active_drive.c_str(), &g_drive_size)) {
-        printf("[ERROR] Failed to open drive: %s\n", g_active_drive.c_str());
-        c->is_closing = 1;
-        return;
-      }
-      g_drive_is_open = true;
-      printf("[DEBUG] Drive opened with size: %llu bytes\n", (unsigned long long)g_drive_size);
+    // The port is open to the network and NBD has no authentication: only
+    // the hub that asked for the drive gets it. A hub on this PC (in WSL,
+    // say) may come from another local address, so it is not checked.
+    if (!same_ip(c->rem, g_hub_addr) && !is_loopback(g_hub_addr)) {
+      char from[64];
+      mg_snprintf(from, sizeof(from), "%M", mg_print_ip, &c->rem);
+      printf("[ERROR] Refusing NBD connection from %s: not the hub\n", from);
+      c->is_closing = 1;
+      return;
     }
+    // One connection per session: the drive is not shared.
+    if (g_nbd_client_count > 0) {
+      printf("[ERROR] Refusing a second NBD connection to the drive\n");
+      c->is_closing = 1;
+      return;
+    }
+    g_nbd_clients[g_nbd_client_count++] = c;
+    printf("[DEBUG] NBD client connected\n");
 
     // Send NBD handshake to this client
     uint64_t h[2] = { my_htonll(0x4e42444d41474943ULL), my_htonll(0x00420281861253ULL) };
@@ -435,20 +568,26 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
 
       if (type == 0) {  // READ
         mg_iobuf_del(io, 0, sizeof(req));
+        // The reply header goes out after the read, so a failed or short read
+        // is an error with no payload rather than zeros reported as data.
+        char *buf = len ? static_cast<char *>(std::malloc(len)) : nullptr;
+        const bool ok = len == 0 || (buf && drive_read_all(off, buf, len));
+        if (!ok) rep.err = htonl(len && !buf ? kNbdENOMEM : kNbdEIO);
         mg_send(c, &rep, sizeof(rep));
-
-        char *buf = (char *) std::malloc(len);
-        if (buf) {
-          int r = serving_mock_drive() ? mock_read(off, buf, len) : read_sector(off, buf, len);
-          if (r < (int) len) std::memset(buf + r, 0, len - (uint32_t) r);
-          mg_send(c, buf, len);
-          std::free(buf);
-        }
+        if (ok && len) mg_send(c, buf, len);
+        std::free(buf);
       } else if (type == 1) {  // WRITE
-        if (serving_mock_drive()) mock_write(off, io->buf + sizeof(req), len);
-        else write_sector(off, io->buf + sizeof(req), len);
+        if (!drive_write_all(off, reinterpret_cast<const char *>(io->buf) + sizeof(req), len))
+          rep.err = htonl(kNbdEIO);
         mg_iobuf_del(io, 0, sizeof(req) + len);
         mg_send(c, &rep, sizeof(rep));
+      } else if (type == 2) {  // DISC: the hub has finished with the drive
+        // Replies already queued still go out, then the connection closes
+        // and with it the session.
+        printf("[DEBUG] NBD disconnect requested; finishing the session\n");
+        mg_iobuf_del(io, 0, sizeof(req));
+        c->is_draining = 1;
+        return;
       } else {
         printf("[ERROR] Unknown NBD command type: %u\n", type);
         c->is_closing = 1;
@@ -456,9 +595,16 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       }
     }
   } else if (ev == MG_EV_CLOSE) {
-    // Remove this client from tracking
+    if (c == g_nbd_listener) {
+      printf("[ERROR] NBD listener closed; the next serve request listens again\n");
+      g_nbd_listener = nullptr;
+      return;
+    }
+    // Remove this client from tracking.
+    bool tracked = false;
     for (int i = 0; i < g_nbd_client_count; i++) {
       if (g_nbd_clients[i] == c) {
+        tracked = true;
         // Shift remaining clients down
         for (int j = i; j < g_nbd_client_count - 1; j++) {
           g_nbd_clients[j] = g_nbd_clients[j + 1];
@@ -469,11 +615,9 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       }
     }
     
-    // Only close drive if all clients are gone
-    if (g_nbd_client_count == 0) {
-      close_drive();
-      g_drive_is_open = false;
-      g_drive_size = 0;
+    // The session ends with its last connection: unlock and close the drive.
+    if (tracked && g_nbd_client_count == 0 && g_drive_is_open) {
+      close_session_drive();
       printf("[DEBUG] All NBD clients gone, drive closed\n");
     }
   }
@@ -488,12 +632,29 @@ static struct mg_str unquote(struct mg_str s) {
   return s;
 }
 
+// Tells the hub why it will get no "ready" for its serve request.
+static void send_serve_error(struct mg_connection *c, const char *message) {
+  cJSON *msg = cJSON_CreateObject();
+  cJSON_AddStringToObject(msg, "type", "error");
+  cJSON_AddStringToObject(msg, "message", message);
+  char *text = cJSON_PrintUnformatted(msg);
+  cJSON_Delete(msg);
+  if (text) {
+    mg_ws_send(c, text, std::strlen(text), WEBSOCKET_OP_TEXT);
+    std::free(text);
+  }
+}
+
 static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
   if (ev == MG_EV_ERROR) {
     std::fprintf(stderr, "Hub connection failed: %s\n", ev_data ? static_cast<const char *>(ev_data) : "unknown error");
     g_client_done = true;
   }
   if (ev == MG_EV_CLOSE) g_client_done = true;
+  if (ev == MG_EV_WS_OPEN) {
+    g_hub_opened = true;
+    printf("Connected to the hub.\n");
+  }
   if (ev == MG_EV_CONNECT && g_use_tls) {
     struct mg_tls_opts opts{};
     opts.ca = mg_str_n(g_hub_ca.data(), g_hub_ca.size());
@@ -529,27 +690,138 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
 
       printf("[DEBUG] Serving path: [%s]\n", g_active_drive.c_str());
 
-      // Properly stop any existing NBD session
-      if (g_nbd_listener) {
-        printf("[DEBUG] Stopping existing NBD listener before starting new one...\n");
-        stop_nbd_listener();
+      // A new request replaces any session still running.
+      end_nbd_session();
+      g_hub_addr = c->rem;
+
+      // Open (and lock) the drive now, so a drive in use is refused here
+      // and stays ours from now until the session ends.
+      if (!open_session_drive()) {
+        send_serve_error(c, "Cannot open the drive: it is in use on this PC, missing, or not permitted");
+        return;
       }
-      
-      // Listen on 0.0.0.0 so WSL can connect
-      g_nbd_listener = mg_listen(c->mgr, "tcp://0.0.0.0:10809", nbd_handler, NULL);
+
+      // One listener serves every session; it is opened by the first request.
+      if (!g_nbd_listener) g_nbd_listener = mg_listen(c->mgr, g_nbd_listen_url, nbd_handler, NULL);
 
       if (g_nbd_listener) {
         printf("[DEBUG] NBD Server listening on port 10809. Sending ready signal.\n");
         mg_ws_send(c, "{\"type\":\"ready\"}", 16, WEBSOCKET_OP_TEXT);
       } else {
         printf("[ERROR] Failed to listen on port 10809 (Is it already in use?)\n");
+        close_session_drive();
+        send_serve_error(c, "Cannot listen on NBD port 10809 on this PC: is another disk client running?");
       }
 
     } else if (mg_strcmp(cmd, mg_str("stop")) == 0) {
       printf("[DEBUG] Received stop command\n");
-      stop_nbd_listener();
+      // Cutting a live NBD connection would lose the target's last writes:
+      // the hub ejects the drive, then disconnects, and the session ends
+      // with that. With no connection there is nothing to wait for.
+      if (g_nbd_client_count > 0 && g_drive_is_open) {
+        g_session_ending = true;
+      } else {
+        end_nbd_session();
+      }
     }
   }
+}
+
+// Mongoose resolves host names itself, by asking 8.8.8.8, which knows
+// nothing of kvm.lab, *.local or Tailscale names. Ask the system resolver
+// instead: the address to connect to, as it goes in a URL ([v6]), IPv4
+// preferred, or "" when the name does not resolve.
+static std::string resolve_host(const std::string &host) {
+  struct addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *found = nullptr;
+  if (getaddrinfo(host.c_str(), nullptr, &hints, &found) != 0 || !found) return {};
+  std::string v4, v6;
+  for (struct addrinfo *ai = found; ai; ai = ai->ai_next) {
+    char text[INET6_ADDRSTRLEN] = {0};
+    if (ai->ai_family == AF_INET && v4.empty() &&
+        inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in *>(ai->ai_addr)->sin_addr, text, sizeof(text)))
+      v4 = text;
+    else if (ai->ai_family == AF_INET6 && v6.empty() &&
+             inet_ntop(AF_INET6, &reinterpret_cast<struct sockaddr_in6 *>(ai->ai_addr)->sin6_addr, text, sizeof(text)))
+      v6 = std::string("[") + text + "]";
+  }
+  freeaddrinfo(found);
+  return v4.empty() ? v6 : v4;
+}
+
+// The hub URL with its host name replaced by the address it resolves to; the
+// URL itself when it already names an address or the name does not resolve.
+static std::string hub_connect_url(const std::string &url) {
+  const struct mg_str host = mg_url_host(url.c_str());
+  if (host.len == 0) return url;
+  const std::string name(host.buf, host.len);
+  struct in_addr v4{};
+  if (name[0] == '[' || inet_pton(AF_INET, name.c_str(), &v4) == 1) return url;
+  const std::string address = resolve_host(name);
+  if (address.empty()) {
+    std::fprintf(stderr, "Cannot resolve %s; trying the built-in resolver.\n", name.c_str());
+    return url;
+  }
+  const size_t at = static_cast<size_t>(host.buf - url.c_str());
+  return url.substr(0, at) + address + url.substr(at + host.len);
+}
+
+// Put the hub's name back into a request's Host header, which mongoose wrote
+// from the address it connected to: the hub's web server picks its site by it.
+static std::string with_host_header(const std::string &request, const std::string &address,
+                                    const std::string &name) {
+  const std::string from = "\r\nHost: " + address + "\r\n";
+  const size_t at = request.find(from);
+  if (at == std::string::npos) return request;
+  return request.substr(0, at) + "\r\nHost: " + name + "\r\n" + request.substr(at + from.size());
+}
+
+// Open the hub WebSocket: to the address the hub's name resolves to, with the
+// name kept for the Host header and (g_tls_name) TLS verification.
+static struct mg_connection *connect_hub(struct mg_mgr *mgr) {
+  const std::string url = hub_connect_url(g_server_url);
+  struct mg_connection *c = mg_ws_connect(mgr, url.c_str(), ws_handler, NULL,
+      g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
+  if (c && url != g_server_url) {
+    const struct mg_str address = mg_url_host(url.c_str());
+    const struct mg_str name = mg_url_host(g_server_url.c_str());
+    const std::string request = with_host_header(
+        std::string(reinterpret_cast<const char *>(c->send.buf), c->send.len),
+        std::string(address.buf, address.len), std::string(name.buf, name.len));
+    mg_iobuf_del(&c->send, 0, c->send.len);
+    mg_iobuf_add(&c->send, 0, request.data(), request.size());
+  }
+  return c;
+}
+
+// Stay connected to the hub. A connection that was up and is lost (the hub
+// restarted, the network dropped) is opened again every retry_ms; a drive
+// being served stays served meanwhile. A hub that cannot be reached or
+// refuses this client from the start is reported, and the client stops.
+// max_connections bounds the attempts for tests; 0 means no bound.
+static int run_hub_client(struct mg_mgr *mgr, unsigned retry_ms, int max_connections) {
+  bool was_connected = false;
+  for (int attempt = 0; max_connections == 0 || attempt < max_connections; ++attempt) {
+    if (attempt > 0) {
+      printf("Lost the hub connection; reconnecting in %u s...\n", retry_ms / 1000);
+      const uint64_t until = mg_millis() + retry_ms;
+      while (mg_millis() < until) mg_mgr_poll(mgr, 100);
+    }
+    g_client_done = false;
+    g_hub_opened = false;
+    if (!connect_hub(mgr)) {
+      std::fprintf(stderr, "Cannot open a hub connection.\n");
+      if (!was_connected) return 1;
+      continue;
+    }
+    printf("Client running. Connecting to %s...\n", g_server_url.c_str());
+    while (!g_client_done) mg_mgr_poll(mgr, 1000);
+    if (g_hub_opened) was_connected = true;
+    if (!was_connected) return 1;
+  }
+  return 1;
 }
 
 int main(int argc, char **argv) {
@@ -560,7 +832,7 @@ int main(int argc, char **argv) {
     } else if (std::strcmp(argv[i], "--mock-drives") == 0) {
       g_mock_drives = true;
     } else if (std::strcmp(argv[i], "--drive") == 0 && i + 1 < argc) {
-      g_active_drive = argv[++i];
+      g_configured_drive = argv[++i];
     } else if (std::strcmp(argv[i], "--token-file") == 0 && i + 1 < argc) {
       token_file = argv[++i];
     } else if (std::strcmp(argv[i], "--ca-file") == 0 && i + 1 < argc) {
@@ -617,20 +889,9 @@ int main(int argc, char **argv) {
   struct mg_mgr mgr;
   mg_mgr_init(&mgr);
 
-  struct mg_connection *connection = mg_ws_connect(&mgr, g_server_url.c_str(), ws_handler, NULL,
-      g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
-  std::fill(g_hub_token.begin(), g_hub_token.end(), '\0');
-  g_hub_token.clear();
-  if (!connection) {
-    std::fprintf(stderr, "Cannot open a hub connection.\n");
-    mg_mgr_free(&mgr);
-    return 1;
-  }
-  
-  printf("Client running. Connecting to %s...\n", g_server_url.c_str());
-
-  while (!g_client_done) mg_mgr_poll(&mgr, 1000);
+  // The token stays in memory: reconnecting sends it again.
+  const int status = run_hub_client(&mgr, 5000, 0);
 
   mg_mgr_free(&mgr);
-  return 1;
+  return status;
 }

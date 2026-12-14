@@ -259,5 +259,63 @@ class UsbGadgetScriptTest(unittest.TestCase):
         self.assertNotIn("configured successfully", result.stdout)
 
 
+# Compilers that log their arguments and write an empty output file.
+FAKE_COMPILER = r"""#!/bin/bash
+echo "$(basename "$0") $*" >> "$COMPILER_LOG"
+if [[ "$1" == -dumpmachine ]]; then echo "$FAKE_TARGET"; exit 0; fi
+while [[ $# -gt 0 ]]; do
+    if [[ "$1" == -o ]]; then : > "$2"; fi
+    shift
+done
+"""
+
+
+class BuildUsbClientsTest(unittest.TestCase):
+    """scripts/build_usb_clients.sh with fake compilers, writing to a temporary folder."""
+
+    def run_build(self, target, cross=True):
+        temp = Path(tempfile.mkdtemp(prefix="usb-client-build-"))
+        self.addCleanup(shutil.rmtree, temp)
+        bin_dir = temp / "bin"
+        bin_dir.mkdir()
+        names = ["gcc", "g++"] + (["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++"] if cross else [])
+        for name in names:
+            (bin_dir / name).write_text(FAKE_COMPILER)
+            (bin_dir / name).chmod(0o755)
+        out = temp / "out"
+        out.mkdir()
+        log = temp / "compilers.log"
+        env = dict(os.environ, PATH=f"{bin_dir}:/usr/bin:/bin", COMPILER_LOG=str(log),
+                   FAKE_TARGET=target, USB_CLIENT_OUT_DIR=str(out))
+        if not cross:
+            env.update(WIN_CC="missing-mingw-gcc", WIN_CXX="missing-mingw-g++")
+        result = subprocess.run(["bash", str(ROOT / "scripts" / "build_usb_clients.sh")], env=env,
+                                capture_output=True, text=True, timeout=60)
+        calls = log.read_text().splitlines() if log.exists() else []
+        return result, calls, sorted(p.name for p in out.iterdir())
+
+    def test_linux_client_is_static_and_built_for_x86_64(self):
+        result, calls, outputs = self.run_build("x86_64-linux-gnu")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        link = [call for call in calls if call.startswith("g++ ")]
+        self.assertEqual(len(link), 1)
+        self.assertIn(" -static ", link[0] + " ")
+        self.assertEqual(outputs, ["usb_client", "usb_client.exe"])
+
+    def test_build_on_another_architecture_stops_before_compiling(self):
+        result, calls, outputs = self.run_build("aarch64-linux-gnu")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("x86_64 Linux machine", result.stderr)
+        self.assertEqual(calls, ["gcc -dumpmachine"])
+        self.assertEqual(outputs, [])
+
+    def test_missing_cross_compiler_is_named_before_compiling(self):
+        result, calls, outputs = self.run_build("x86_64-linux-gnu", cross=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing-mingw-gcc not found", result.stderr)
+        self.assertEqual(calls, ["gcc -dumpmachine"])
+        self.assertEqual(outputs, [])
+
+
 if __name__ == "__main__":
     unittest.main()

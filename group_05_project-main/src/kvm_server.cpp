@@ -61,11 +61,31 @@ static pthread_mutex_t g_nbd_mutex = PTHREAD_MUTEX_INITIALIZER;
 enum NbdSession : int { kNbdIdle, kNbdRequested, kNbdServing };
 static std::atomic<int> g_nbd_session{kNbdIdle};
 
+// Counts unmount requests. A session started before the latest one must not
+// go on to attach its drive: the unmount found nothing to disconnect yet.
+static std::atomic<unsigned> g_nbd_unmounts{0};
+static std::atomic<unsigned> g_nbd_session_unmounts{0};
+static bool nbd_unmounted_since_ready() {
+  return g_nbd_unmounts.load() != g_nbd_session_unmounts.load();
+}
+
 // A mount the client was asked for but has not started is dropped, so a
 // client that goes away or never answers does not block the next mount.
 static void nbd_forget_request() {
   int requested = kNbdRequested;
   g_nbd_session.compare_exchange_strong(requested, kNbdIdle);
+}
+
+// When the current request was sent (event-loop thread only). A client that
+// neither says "ready" nor reports an error within this time is not coming.
+static uint64_t g_nbd_requested_at = 0;
+static uint64_t nbd_request_timeout_ms() {
+  static const uint64_t timeout = [] {
+    const char *configured = std::getenv("KVM_NBD_REQUEST_TIMEOUT_MS");
+    const long long value = configured ? std::atoll(configured) : 0;
+    return value > 0 ? static_cast<uint64_t>(value) : 30000ULL;
+  }();
+  return timeout;
 }
 
 static std::string json_quote(const std::string &value) {
@@ -134,6 +154,11 @@ static void* delayed_mount_func(void* arg) {
 
     if (!wait_for_nbd_ready("/dev/nbd0", 5000)) {
         MG_ERROR(("Delayed Mount: /dev/nbd0 not ready in time; not attaching gadget"));
+        return nullptr;
+    }
+
+    if (nbd_unmounted_since_ready()) {
+        MG_INFO(("Delayed Mount: unmounted meanwhile; not attaching gadget"));
         return nullptr;
     }
 
@@ -211,6 +236,11 @@ static void *nbd_thread_func(void *arg) {
   uint64_t size_bytes = mg_ntohll(net_size);
 
   MG_INFO(("NBD Thread: Handshake complete. Drive Size: %llu bytes", (unsigned long long)size_bytes));
+
+  if (nbd_unmounted_since_ready()) {
+      MG_INFO(("NBD Thread: Unmounted while connecting; not starting the drive"));
+      close(sock); free(ip); return nullptr;
+  }
 
   nbd = open(NBD_DEV, O_RDWR);
   if (nbd < 0) { 
@@ -298,7 +328,7 @@ void kvm_startup() {
 
 // Unmount, second half: disconnecting the device makes NBD_DO_IT return, and
 // nbd_thread_func then clears the device and ejects the USB image.
-static void nbd_disconnect_device(void *) {
+static void nbd_disconnect_device() {
     MG_INFO(("Unmount: Disconnecting NBD device..."));
     int fd = open(NBD_DEV, O_RDWR);
     if (fd >= 0) {
@@ -311,6 +341,22 @@ static void nbd_disconnect_device(void *) {
     } else {
         MG_ERROR(("Unmount: Failed to open device for disconnect: %s", strerror(errno)));
     }
+}
+
+// Unmount in a safe order, off the event loop (the gadget switch takes
+// seconds): eject the drive from the gadget first, which closes its backing
+// file and so flushes the target's last writes through the still-open NBD
+// connection; only then disconnect, which sends the client NBD_CMD_DISC.
+static void *nbd_unmount_func(void *) {
+    pthread_mutex_lock(&g_nbd_mutex);
+    const bool mounted = g_nbd_is_mounted;
+    pthread_mutex_unlock(&g_nbd_mutex);
+    if (mounted) {
+        MG_INFO(("Unmount: Ejecting the network drive from the USB gadget..."));
+        if (!eject_usb_image_if_current(NBD_DEV)) MG_ERROR(("Unmount: Failed to eject USB image"));
+    }
+    nbd_disconnect_device();
+    return nullptr;
 }
 
 // Mounting and unmounting change what the target sees, so a GET (a link, a
@@ -410,6 +456,11 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       mg_http_reply(c, 503, "", "{\"error\": \"No Client Connected\"}");
       return true;
     }
+    if (g_nbd_session.load() == kNbdRequested &&
+        mg_millis() - g_nbd_requested_at > nbd_request_timeout_ms()) {
+      MG_ERROR(("API Mount: The client never answered the last mount request; dropping it"));
+      nbd_forget_request();
+    }
     int idle = kNbdIdle;
     if (!g_nbd_session.compare_exchange_strong(idle, kNbdRequested)) {
       audit_log(auser, "mount", target, "nbd", "busy");
@@ -418,6 +469,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                     "being mounted; unmount it first\"}");
       return true;
     }
+    g_nbd_requested_at = mg_millis();
     MG_INFO(("API Mount: Requesting mount for path: %s", target.c_str()));
     const std::string msg = "{\"cmd\": \"serve\", \"path\": " + json_quote(target) + "}";
     mg_ws_send(g_client_ws, msg.data(), msg.size(), WEBSOCKET_OP_TEXT);
@@ -432,20 +484,24 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     // when its NBD thread has cleaned up.
     nbd_forget_request();
     
-    // Step 1: Tell client to stop serving (close NBD server)
+    ++g_nbd_unmounts;
+
+    // The client ends a session that has not connected yet at once; one that
+    // is serving it ends when the disconnect below reaches it.
     if (g_client_ws) {
         MG_INFO(("Unmount: Sending stop command to client..."));
         mg_ws_send(g_client_ws, "{\"cmd\": \"stop\"}", 15, WEBSOCKET_OP_TEXT);
     }
-    
-    // Step 2: Give the client 200 ms to close its NBD server, then disconnect
-    // the device (which makes NBD_DO_IT exit). A timer rather than a sleep:
-    // sleeping here would hold the stop command in the send buffer and stall
-    // every other connection.
-    mg_timer_add(c->mgr, 200, MG_TIMER_ONCE, nbd_disconnect_device, nullptr);
 
-    // Note: The actual USB gadget eject will happen in nbd_thread_func cleanup
-    // This ensures proper ordering: disconnect NBD, clear device, THEN eject USB
+    // Eject, then disconnect (which makes NBD_DO_IT exit and nbd_thread_func
+    // clean up), on a thread of its own.
+    pthread_t unmount_tid;
+    if (pthread_create(&unmount_tid, nullptr, nbd_unmount_func, nullptr) == 0) {
+        pthread_detach(unmount_tid);
+    } else {
+        MG_ERROR(("Unmount: Failed to start the unmount thread: %s", strerror(errno)));
+        nbd_unmount_func(nullptr);
+    }
     
     audit_log(auser, "unmount", "", "nbd", "ok");
     mg_http_reply(c, 200, "", "{\"status\": \"ok\"}");
@@ -467,15 +523,25 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
       g_drive_cache.assign(data.buf, data.len);
       MG_INFO(("WS: Drive cache updated. Len: %lu", g_drive_cache.length()));
       return true;
+    } else if (mg_strcmp(type, mg_str("error")) == 0) {
+      // The client could not serve the drive it was asked for (in use, or
+      // its NBD port taken): the request is over and the next mount may go.
+      struct mg_str message = unquote(mg_json_get_tok(wm->data, "$.message"));
+      MG_ERROR(("WS: Disk client cannot serve the drive: %.*s", (int) message.len, message.buf));
+      nbd_forget_request();
+      return true;
     } else if (mg_strcmp(type, mg_str("ready")) == 0) {
       std::string target = g_client_ip;
       MG_INFO(("WS: Client ready signal from IP: %s", target.c_str()));
-      // Only one NBD thread may own /dev/nbd0: a repeated "ready" is ignored.
-      int state = g_nbd_session.load();
-      if (state == kNbdServing || !g_nbd_session.compare_exchange_strong(state, kNbdServing)) {
-          MG_ERROR(("WS: Ignoring ready signal; a network drive is already being served"));
+      // Only a mount this server asked for starts serving, and only one NBD
+      // thread may own /dev/nbd0: a "ready" with no request pending, or a
+      // repeated one, is ignored.
+      int requested = kNbdRequested;
+      if (!g_nbd_session.compare_exchange_strong(requested, kNbdServing)) {
+          MG_ERROR(("WS: Ignoring ready signal; no mount is waiting for one"));
           return true;
       }
+      g_nbd_session_unmounts = g_nbd_unmounts.load();
       pthread_t tid;
       char *ip = strdup(target.c_str());
       if (pthread_create(&tid, nullptr, nbd_thread_func, ip) != 0) {
