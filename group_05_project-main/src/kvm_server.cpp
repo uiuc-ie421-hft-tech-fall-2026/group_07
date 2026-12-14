@@ -533,10 +533,12 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
     } else if (mg_strcmp(type, mg_str("ready")) == 0) {
       std::string target = g_client_ip;
       MG_INFO(("WS: Client ready signal from IP: %s", target.c_str()));
-      // Only one NBD thread may own /dev/nbd0: a repeated "ready" is ignored.
-      int state = g_nbd_session.load();
-      if (state == kNbdServing || !g_nbd_session.compare_exchange_strong(state, kNbdServing)) {
-          MG_ERROR(("WS: Ignoring ready signal; a network drive is already being served"));
+      // Only a mount this server asked for starts serving, and only one NBD
+      // thread may own /dev/nbd0: a "ready" with no request pending, or a
+      // repeated one, is ignored.
+      int requested = kNbdRequested;
+      if (!g_nbd_session.compare_exchange_strong(requested, kNbdServing)) {
+          MG_ERROR(("WS: Ignoring ready signal; no mount is waiting for one"));
           return true;
       }
       g_nbd_session_unmounts = g_nbd_unmounts.load();

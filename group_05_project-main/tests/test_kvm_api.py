@@ -785,6 +785,15 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
 
 
+    def test_ready_without_a_mount_request_is_ignored(self):
+        self.client.send({"type": "ready"})
+        time.sleep(0.3)
+        self.assertEqual(self.nbd.connections, [])
+        self.assertFalse(self.mounted())
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}),
+                         (200, {"status": "init"}))
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+
     def test_client_that_cannot_serve_frees_the_device(self):
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
