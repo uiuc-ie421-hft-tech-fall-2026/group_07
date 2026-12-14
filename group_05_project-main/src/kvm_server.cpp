@@ -313,6 +313,15 @@ static void nbd_disconnect_device(void *) {
     }
 }
 
+// Mounting and unmounting change what the target sees, so a GET (a link, a
+// prefetch) must not do either.
+static bool require_post(struct mg_connection *c, struct mg_http_message *hm) {
+  if (mg_strcasecmp(hm->method, mg_str("POST")) == 0) return true;
+  mg_http_reply(c, 405, "Content-Type: application/json\r\n",
+                "{\"error\":\"method_not_allowed\",\"message\":\"POST required\"}\n");
+  return false;
+}
+
 bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                          const char *audit_user) {
   const char *auser = (audit_user && audit_user[0]) ? audit_user : "anonymous";
@@ -367,6 +376,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/mount"), nullptr)) {
+    if (!require_post(c, hm)) return true;
     char *requested_path = mg_json_get_str(hm->body, "$.path");
     const std::string target = requested_path ? requested_path : "";
     if (requested_path) mg_free(requested_path);
@@ -416,6 +426,7 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     return true;
   }
   else if (mg_match(hm->uri, mg_str("/api/unmount"), nullptr)) {
+    if (!require_post(c, hm)) return true;
     MG_INFO(("API Unmount received"));
     // A mount the client has not started yet ends here; a running one ends
     // when its NBD thread has cleaned up.

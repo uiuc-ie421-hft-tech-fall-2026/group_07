@@ -257,7 +257,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("power", json.loads(body))
         self.assertEqual(self.request("GET", "/api/capabilities", headers=monitor)[0], 200)
 
-        # GET /api/power presses the power button; the token must not reach it,
+        # /api/power presses the power button; the token must not reach it,
         # nor anything that changes state, nor the audit log or files.
         pins = self.pin_commands()
         for method, path in (("GET", "/api/power"), ("POST", "/api/power"), ("POST", "/api/reset"),

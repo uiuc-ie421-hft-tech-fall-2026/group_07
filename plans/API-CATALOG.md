@@ -13,7 +13,7 @@ Auth default: session cookie `kvm_session` (HttpOnly; Secure; SameSite=Strict) u
 |---|---|---|
 | `WS /control` | **Yes — canonical HID** | Do not rename in MVP. Catalog previously wrongly said `/ws`. |
 | `WS /ws/client` | Yes | NBD client |
-| `GET/POST /api/power` (no body) | **Yes — legacy** | Always GPIO short-press pulse; response `{"status":"triggered"}`. Prefer JSON body form below for new UI/agent. |
+| `POST /api/power` (no body) | **Yes — legacy** | Always GPIO short-press pulse; response `{"status":"triggered"}`. Prefer JSON body form below for new UI/agent. |
 | `/api/files`, `/api/upload`, `/api/mount_file`, `/api/delete` | **Yes — USB media** | Do **not** merge with netboot catalog. |
 | `/api/drives`, `/api/mount`, `/api/unmount` | Yes | NBD |
 | `/api/ip`, `/api/client_config` | Yes | |
@@ -70,7 +70,7 @@ POST /api/auth/confirm
 
 | Method | Path | Behavior |
 |---|---|---|
-| ANY | `/api/power` with **empty / non-JSON body** | GPIO short-press pulse only. `{"status":"triggered"}`. |
+| POST | `/api/power` with **empty / non-JSON body** | GPIO short-press pulse only. `{"status":"triggered"}`. Other methods, here and on `/api/mount_file`, `/api/delete`, `/api/mount` and `/api/unmount`: **405**. |
 
 ### Canonical (new UI + agent)
 

@@ -903,6 +903,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             if (c->is_websocket) s_control_sockets.insert(c->id);
         }
         else if (mg_match(hm->uri, mg_str("/api/mount_file"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
             struct mg_str json = hm->body;
             char *fname = mg_json_get_str(json, "$.filename");
             // An explicit empty filename ejects; a missing one is a malformed request.
@@ -940,6 +944,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             });
         }
         else if (mg_match(hm->uri, mg_str("/api/delete"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
             struct mg_str json = hm->body;
             char *fname = mg_json_get_str(json, "$.filename");
             std::string filename = (fname == NULL) ? "" : fname;
@@ -1046,6 +1054,11 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             });
         }
         else if (mg_match(hm->uri, mg_str("/api/power"), NULL)) {
+            // A GET (a link, a prefetch, a crawler) must never press the button.
+            if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "POST required");
+                return;
+            }
             // Legacy: empty / non-JSON body → GPIO short-press pulse
             if (!body_is_json_object(hm->body)) {
                 const std::string user = audit_user;

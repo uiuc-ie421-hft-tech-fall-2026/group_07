@@ -220,6 +220,24 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.server.command_log.read_text().splitlines(),
                          ["pinctrl set 23 op dh", "pinctrl set 23 dl", "pinctrl set 23 dh"])
 
+    def test_hardware_actions_require_post(self):
+        config = self.server.work / "config"
+        config.mkdir()
+        (config / "gpio_pinout.conf").write_text("POWER_PIN = 23\n")
+        self.server.restart()
+        (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
+        audit = Path(self.server.env["KVM_AUDIT_PATH"])
+        before = self.server.command_log.read_text(), audit.read_text() if audit.exists() else ""
+        for path in ("/api/power", "/api/mount_file", "/api/delete", "/api/mount", "/api/unmount"):
+            for method in ("GET", "PUT", "DELETE"):
+                with self.subTest(method=method, path=path):
+                    self.assertEqual(self.json_request(path, method),
+                                     (405, {"error": "method_not_allowed", "message": "POST required"}))
+        # Nothing was pressed, switched or deleted.
+        self.assertEqual((self.server.command_log.read_text(), audit.read_text() if audit.exists() else ""),
+                         before)
+        self.assertTrue((self.server.work / "uploads" / "disk.img").exists())
+
     def test_client_configuration_and_ip_response(self):
         status, config = self.json_request("/api/client_config", headers={"Host": "kvm.example:8123"})
         self.assertEqual((status, config), (200, {"ws_url": "ws://kvm.example:8123/ws/client"}))
