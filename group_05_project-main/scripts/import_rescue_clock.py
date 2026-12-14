@@ -72,6 +72,8 @@ def snapshot(root_fd, machine_id):
 
 
 def import_snapshots(export, store):
+    # A target whose clock runs far ahead must not lock out its own later, correct snapshots.
+    limit = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     root_fd = os.open(export, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         candidates = sorted(name for name in os.listdir(root_fd) if SLUG.fullmatch(name))
@@ -87,7 +89,7 @@ def import_snapshots(export, store):
                     try:
                         record = json.loads(line)
                         name, observed = record.get("machine_id"), record.get("observed_at")
-                        if isinstance(name, str) and isinstance(observed, str):
+                        if isinstance(name, str) and isinstance(observed, str) and observed <= limit:
                             latest[name] = max(observed, latest.get(name, ""))
                     except (ValueError, AttributeError):
                         continue
@@ -100,7 +102,12 @@ def import_snapshots(export, store):
                 except Exception as exc:  # one bad file (even deeply nested JSON) skips only its target
                     print(f"Skipping {name}: {exc}", file=sys.stderr)
                     continue
+                if record["observed_at"] > limit:
+                    print(f"Skipping {name}: observed_at {record['observed_at']} is more than a day ahead "
+                          "of this hub's clock", file=sys.stderr)
+                    continue
                 if record["observed_at"] <= latest.get(name, ""):
+                    print(f"Skipping {name}: not newer than stored", file=sys.stderr)
                     continue
                 record.update(recorded_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                               recorded_by="rescue_nfs")
