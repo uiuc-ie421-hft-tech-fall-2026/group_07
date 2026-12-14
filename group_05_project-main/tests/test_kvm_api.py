@@ -718,12 +718,11 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         # Requested but not yet served: still one at a time.
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}), busy)
 
-        # A repeated ready must not start a second NBD session on the same device.
+        # A repeated ready must not start a second NBD session on the same device
+        # (counted below, once the session has ended).
         self.client.send({"type": "ready"})
         self.client.send({"type": "ready"})
         self.wait_for(self.mounted)
-        time.sleep(0.3)
-        self.assertEqual(len(self.nbd.connections), 1)
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}), busy)
 
         # Unmounting ends the session; the drive is ejected and a new mount may start.
@@ -734,6 +733,9 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertFalse(self.mounted())
         self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+        # Both readies were handled before the unmount, and a session from either has
+        # connected and ended by now: there was only the one.
+        self.assertEqual(len(self.nbd.connections), 1)
 
     def test_unmount_ejects_the_drive_before_disconnecting_it(self):
         # Ejecting flushes the target's last writes through NBD, so the drive
