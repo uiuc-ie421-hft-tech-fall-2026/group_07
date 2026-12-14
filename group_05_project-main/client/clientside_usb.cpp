@@ -189,6 +189,8 @@ static bool g_client_done = false;
 // The hub accepted the current WebSocket (it answered the upgrade).
 static bool g_hub_opened = false;
 static std::string g_active_drive;
+// --drive: offer only this drive, instead of the ones the scan finds.
+static std::string g_configured_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
 // Listen on 0.0.0.0 so WSL can connect. Tests use a free port of their own.
 static const char *g_nbd_listen_url = "tcp://0.0.0.0:10809";
@@ -355,6 +357,13 @@ static char *scan_drives_json() {
     cJSON *item = cJSON_CreateObject();
     cJSON_AddStringToObject(item, "label", "Mock USB Drive");
     cJSON_AddStringToObject(item, "path", "MOCK:\\\\USB0");
+    cJSON_AddItemToArray(arr, item);
+    found_count++;
+  } else if (!g_configured_drive.empty()) {
+    printf("[DEBUG] Offering only the drive given with --drive\n");
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "label", ("Configured drive (" + g_configured_drive + ")").c_str());
+    cJSON_AddStringToObject(item, "path", g_configured_drive.c_str());
     cJSON_AddItemToArray(arr, item);
     found_count++;
   } else {
@@ -823,7 +832,7 @@ int main(int argc, char **argv) {
     } else if (std::strcmp(argv[i], "--mock-drives") == 0) {
       g_mock_drives = true;
     } else if (std::strcmp(argv[i], "--drive") == 0 && i + 1 < argc) {
-      g_active_drive = argv[++i];
+      g_configured_drive = argv[++i];
     } else if (std::strcmp(argv[i], "--token-file") == 0 && i + 1 < argc) {
       token_file = argv[++i];
     } else if (std::strcmp(argv[i], "--ca-file") == 0 && i + 1 < argc) {

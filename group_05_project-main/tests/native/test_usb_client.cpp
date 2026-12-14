@@ -707,6 +707,19 @@ void test_client_reconnects_after_losing_the_hub() {
   g_client_done = false;
 }
 
+void test_configured_drive_is_the_only_one_offered() {
+  g_configured_drive = "/tmp/pikvm-configured.img";
+  char *json = scan_drives_json();
+  cJSON *message = cJSON_Parse(json);
+  std::free(json);
+  const cJSON *drives = cJSON_GetObjectItem(message, "data");
+  CHECK(cJSON_GetArraySize(drives) == 1);
+  const cJSON *path = cJSON_GetObjectItem(cJSON_GetArrayItem(drives, 0), "path");
+  CHECK(cJSON_IsString(path) && std::string(path->valuestring) == g_configured_drive);
+  cJSON_Delete(message);
+  g_configured_drive.clear();
+}
+
 void test_disks_in_use_are_recognised() {
   const std::string mounts =
       "/dev/sda2 / ext4 rw 0 0\n"
@@ -751,6 +764,7 @@ int main() {
   run_test("hub names resolve with the system resolver", test_hub_names_resolve_with_the_system_resolver);
   run_test("only the hub gets one NBD connection", test_only_the_hub_gets_the_drive);
   run_test("the client reconnects after losing the hub", test_client_reconnects_after_losing_the_hub);
+  run_test("--drive offers only the configured drive", test_configured_drive_is_the_only_one_offered);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;
