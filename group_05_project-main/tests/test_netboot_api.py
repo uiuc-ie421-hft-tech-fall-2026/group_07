@@ -439,6 +439,7 @@ class NetbootApiTest(unittest.TestCase):
         # Startup refuses a whole catalog over one record it cannot use, so every record the API
         # stores must pass the loader's checks. Each route gets inputs at the edges of those checks.
         (self.images / "second.img").write_bytes(b"second image" * 64)
+        (self.images / "third.img").write_bytes(b"third image" * 64)
         long_extension = "a." + "b" * 200
         (self.remote / long_extension).write_bytes(b"long extension" * 64)
 
@@ -462,7 +463,7 @@ class NetbootApiTest(unittest.TestCase):
         for payload in (
             {"source": "local", "filename": "local.img", "name": quoted},
             {"source": "local", "filename": "second.img", "name": "Ubuntu 24.04 — résumé ✓"},
-            {"source": "local", "filename": "local.img", "name": ""},
+            {"source": "local", "filename": "third.img", "name": ""},
             {"source": "iscsi", "name": "shell", "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:a"},
             {"source": "iscsi", "name": "", "target": "iscsi:192.168.66.20:::1:iqn.2026-10.example:b"},
             {"source": "ipxe", "name": "failed", "url": "http://192.168.66.1/rescue/alpine/boot.ipxe"},
@@ -573,6 +574,34 @@ class NetbootApiTest(unittest.TestCase):
         _, _, body = self.request("/api/boot-images")
         self.assertEqual(json.loads(body)["images"], [])
         self.assertEqual(list(self.images.glob(".boot-download-*.part")), [])
+
+    def test_a_file_belongs_to_one_catalog_entry(self):
+        _, _, body = self.request("/api/boot-images/upload/start", "POST", {
+            "filename": "shared.img", "name": "Uploaded", "size": 3})
+        upload_id = json.loads(body)["uploadId"]
+        self.assertEqual(self.request(
+            f"/api/boot-images/upload/chunk?uploadId={upload_id}&offset=0", "POST", b"abc")[0], 200)
+        _, _, body = self.request("/api/boot-images/upload/complete", "POST", {"uploadId": upload_id})
+        uploaded = json.loads(body)["image"]
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"})
+        self.assertEqual(status, 201, body)
+
+        # Neither the uploaded file nor an already registered local file can be registered again.
+        for filename in (uploaded["filename"], "local.img"):
+            with self.subTest(filename=filename):
+                status, _, body = self.request("/api/boot-images/import", "POST", {
+                    "source": "local", "filename": filename, "name": "Second entry"})
+                self.assertEqual((status, json.loads(body)["error"]),
+                                 (409, "Another boot image already uses this file"))
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual(len(json.loads(body)["images"]), 2)
+
+        # So deleting the upload removes its file without stranding another entry.
+        self.assertEqual(self.request(f"/api/boot-images/{uploaded['id']}", "DELETE")[0], 200)
+        self.assertFalse((self.images / uploaded["filename"]).exists())
+        _, _, body = self.request("/api/boot-images")
+        self.assertEqual([image["filename"] for image in json.loads(body)["images"]], ["local.img"])
 
     def test_delete_clears_selection_and_preserves_pi_owned_image(self):
         _, _, body = self.request("/api/boot-images/import", "POST", {

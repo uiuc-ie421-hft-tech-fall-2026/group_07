@@ -1049,6 +1049,14 @@ static bool route_import(struct mg_connection *c, struct mg_http_message *hm) {
         return start_download_import(c, url, name);
     } else if (source == "local") {
         if (!safe_basename(filename)) { reply_error(c, 400, "Local filename must be a plain filename inside the configured image storage root"); return true; }
+        // Deleting an uploaded or downloaded entry removes its file, so two
+        // entries must never share one: the other would be left pointing at nothing.
+        for (const auto &existing : g_images) {
+            if (existing.source != "iscsi" && existing.source != "ipxe" && existing.filename == filename) {
+                reply_error(c, 409, "Another boot image already uses this file");
+                return true;
+            }
+        }
         if (!read_local_regular_file(filename, &image.size)) { reply_error(c, 404, "Local image is missing, empty, not a regular file, or exceeds the size limit"); return true; }
         image.filename = filename;
     } else if (source == "iscsi") {
