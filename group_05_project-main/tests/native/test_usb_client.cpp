@@ -542,6 +542,48 @@ void test_every_serve_request_is_served() {
   CHECK(session.nbd_handshake_bytes() == 152);
 }
 
+void test_stop_lets_the_hub_finish_with_the_drive() {
+  TemporaryImage image;
+  HubSession session;
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  FakeConnection nbd;
+  nbd_handler(&nbd.connection, MG_EV_ACCEPT, nullptr);
+  nbd.clear_sent();
+
+  // The hub sends stop before it has ejected and disconnected the drive:
+  // its connection, and the drive, must stay up until then.
+  session.command("{\"cmd\":\"stop\"}");
+  CHECK(!nbd.connection.is_closing);
+  CHECK(g_drive_is_open);
+  const std::string payload = "last";
+  nbd.push(make_request(1, 8, payload, handle("lastwrit")));
+  nbd_handler(&nbd.connection, MG_EV_READ, nullptr);
+  check_reply(nbd, 0, handle("lastwrit"));
+  CHECK(image.read_at(8, payload.size()) == payload);
+  nbd.clear_sent();
+
+  // No one else gets in meanwhile.
+  FakeConnection late;
+  nbd_handler(&late.connection, MG_EV_ACCEPT, nullptr);
+  CHECK(late.connection.is_closing);
+  nbd_handler(&late.connection, MG_EV_CLOSE, nullptr);
+  CHECK(g_drive_is_open);
+
+  // NBD_CMD_DISC: queued replies go out, then the connection and session end.
+  std::vector<unsigned char> frames = make_request(0, 0, "", handle("read-end"), 4);
+  const auto disconnect = make_request(2, 0, "", handle("disc"), 0);
+  frames.insert(frames.end(), disconnect.begin(), disconnect.end());
+  nbd.push(frames);
+  nbd_handler(&nbd.connection, MG_EV_READ, nullptr);
+  CHECK(nbd.connection.is_draining);
+  CHECK(!nbd.connection.is_closing);
+  CHECK(nbd.connection.send.len == sizeof(nbd_rep) + 4);
+  check_reply(nbd, 0, handle("read-end"));
+  nbd_handler(&nbd.connection, MG_EV_CLOSE, nullptr);
+  CHECK(!g_drive_is_open);
+  CHECK(g_fd == -1);
+}
+
 void test_disks_in_use_are_recognised() {
   const std::string mounts =
       "/dev/sda2 / ext4 rw 0 0\n"
@@ -582,6 +624,7 @@ int main() {
   run_test("serve of a drive that cannot be opened reports an error", test_serve_of_an_unopenable_drive_is_refused);
   run_test("disks with mounted or swap partitions are in use", test_disks_in_use_are_recognised);
   run_test("every serve request is answered and served", test_every_serve_request_is_served);
+  run_test("stop waits for the hub's NBD disconnect", test_stop_lets_the_hub_finish_with_the_drive);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;

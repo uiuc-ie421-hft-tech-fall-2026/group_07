@@ -245,6 +245,9 @@ static int g_nbd_client_count = 0;
 // and stays open until the session ends, whatever its NBD connections do.
 static uint64_t g_drive_size = 0;
 static bool g_drive_is_open = false;
+// The hub asked to stop while its NBD connection was up: the session ends
+// when that connection does (NBD_CMD_DISC), and takes no new connections.
+static bool g_session_ending = false;
 
 static bool open_session_drive() {
   if (serving_mock_drive()) {
@@ -263,6 +266,7 @@ static void close_session_drive() {
   close_drive();
   g_drive_is_open = false;
   g_drive_size = 0;
+  g_session_ending = false;
 }
 
 static void usage(const char *argv0) {
@@ -476,7 +480,7 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
     
     // The drive was opened when the hub asked to serve it; with no session
     // (never served, or already ended) there is nothing to offer.
-    if (!g_drive_is_open) {
+    if (!g_drive_is_open || g_session_ending) {
       printf("[ERROR] NBD connection with no drive being served; closing it\n");
       c->is_closing = 1;
       return;
@@ -537,6 +541,13 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
           rep.err = htonl(kNbdEIO);
         mg_iobuf_del(io, 0, sizeof(req) + len);
         mg_send(c, &rep, sizeof(rep));
+      } else if (type == 2) {  // DISC: the hub has finished with the drive
+        // Replies already queued still go out, then the connection closes
+        // and with it the session.
+        printf("[DEBUG] NBD disconnect requested; finishing the session\n");
+        mg_iobuf_del(io, 0, sizeof(req));
+        c->is_draining = 1;
+        return;
       } else {
         printf("[ERROR] Unknown NBD command type: %u\n", type);
         c->is_closing = 1;
@@ -659,7 +670,14 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
 
     } else if (mg_strcmp(cmd, mg_str("stop")) == 0) {
       printf("[DEBUG] Received stop command\n");
-      end_nbd_session();
+      // Cutting a live NBD connection would lose the target's last writes:
+      // the hub ejects the drive, then disconnects, and the session ends
+      // with that. With no connection there is nothing to wait for.
+      if (g_nbd_client_count > 0 && g_drive_is_open) {
+        g_session_ending = true;
+      } else {
+        end_nbd_session();
+      }
     }
   }
 }

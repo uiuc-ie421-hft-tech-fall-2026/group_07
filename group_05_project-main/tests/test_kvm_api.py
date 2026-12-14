@@ -605,6 +605,8 @@ class FakeNbdServer:
         self.listener.listen(4)
         self.listener.settimeout(0.1)
         self.connections = []
+        # Called when the server cuts a connection (NBD_DISCONNECT shuts its socket).
+        self.on_disconnect = None
         self.running = True
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
@@ -619,9 +621,25 @@ class FakeNbdServer:
                 continue
             connection.sendall(handshake)
             self.connections.append(connection)
+            threading.Thread(target=self.watch, args=(connection,), daemon=True).start()
+
+    def watch(self, connection):
+        try:
+            while connection.recv(4096):
+                pass
+        except OSError:
+            return
+        if self.on_disconnect:
+            self.on_disconnect()
 
     def close_connections(self):
         for connection in self.connections:
+            # shutdown first: a plain close leaves the socket open while the
+            # watching thread is still blocked reading it.
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             connection.close()
 
     def close(self):
@@ -717,6 +735,22 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertFalse(self.mounted())
         self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdc"})[0] == 200)
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+
+    def test_unmount_ejects_the_drive_before_disconnecting_it(self):
+        # Ejecting flushes the target's last writes through NBD, so the drive
+        # must leave the gadget while its NBD connection is still up.
+        lun_writes_at_disconnect = []
+        self.nbd.on_disconnect = lambda: lun_writes_at_disconnect.append(self.lun_writes())
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.client.send({"type": "ready"})
+        self.wait_for(self.mounted)
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        self.wait_for(lambda: lun_writes_at_disconnect)
+        eject = "echo > /sys/kernel/config/usb_gadget/pikvm/functions/mass_storage.usb0/lun.0/file"
+        self.assertEqual(lun_writes_at_disconnect[0][-1], eject)
+        self.assertFalse(self.mounted())
 
     def test_drive_ending_after_another_image_was_mounted_leaves_that_image(self):
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
