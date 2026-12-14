@@ -186,6 +186,8 @@ static std::string g_hub_ca;
 static std::string g_tls_name;
 static bool g_use_tls = false;
 static bool g_client_done = false;
+// The hub accepted the current WebSocket (it answered the upgrade).
+static bool g_hub_opened = false;
 static std::string g_active_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
 // Listen on 0.0.0.0 so WSL can connect. Tests use a free port of their own.
@@ -640,6 +642,10 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
     g_client_done = true;
   }
   if (ev == MG_EV_CLOSE) g_client_done = true;
+  if (ev == MG_EV_WS_OPEN) {
+    g_hub_opened = true;
+    printf("Connected to the hub.\n");
+  }
   if (ev == MG_EV_CONNECT && g_use_tls) {
     struct mg_tls_opts opts{};
     opts.ca = mg_str_n(g_hub_ca.data(), g_hub_ca.size());
@@ -781,6 +787,34 @@ static struct mg_connection *connect_hub(struct mg_mgr *mgr) {
   return c;
 }
 
+// Stay connected to the hub. A connection that was up and is lost (the hub
+// restarted, the network dropped) is opened again every retry_ms; a drive
+// being served stays served meanwhile. A hub that cannot be reached or
+// refuses this client from the start is reported, and the client stops.
+// max_connections bounds the attempts for tests; 0 means no bound.
+static int run_hub_client(struct mg_mgr *mgr, unsigned retry_ms, int max_connections) {
+  bool was_connected = false;
+  for (int attempt = 0; max_connections == 0 || attempt < max_connections; ++attempt) {
+    if (attempt > 0) {
+      printf("Lost the hub connection; reconnecting in %u s...\n", retry_ms / 1000);
+      const uint64_t until = mg_millis() + retry_ms;
+      while (mg_millis() < until) mg_mgr_poll(mgr, 100);
+    }
+    g_client_done = false;
+    g_hub_opened = false;
+    if (!connect_hub(mgr)) {
+      std::fprintf(stderr, "Cannot open a hub connection.\n");
+      if (!was_connected) return 1;
+      continue;
+    }
+    printf("Client running. Connecting to %s...\n", g_server_url.c_str());
+    while (!g_client_done) mg_mgr_poll(mgr, 1000);
+    if (g_hub_opened) was_connected = true;
+    if (!was_connected) return 1;
+  }
+  return 1;
+}
+
 int main(int argc, char **argv) {
   std::string token_file, ca_file;
   for (int i = 1; i < argc; i++) {
@@ -846,19 +880,9 @@ int main(int argc, char **argv) {
   struct mg_mgr mgr;
   mg_mgr_init(&mgr);
 
-  struct mg_connection *connection = connect_hub(&mgr);
-  std::fill(g_hub_token.begin(), g_hub_token.end(), '\0');
-  g_hub_token.clear();
-  if (!connection) {
-    std::fprintf(stderr, "Cannot open a hub connection.\n");
-    mg_mgr_free(&mgr);
-    return 1;
-  }
-  
-  printf("Client running. Connecting to %s...\n", g_server_url.c_str());
-
-  while (!g_client_done) mg_mgr_poll(&mgr, 1000);
+  // The token stays in memory: reconnecting sends it again.
+  const int status = run_hub_client(&mgr, 5000, 0);
 
   mg_mgr_free(&mgr);
-  return 1;
+  return status;
 }

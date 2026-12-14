@@ -674,6 +674,39 @@ void test_only_the_hub_gets_the_drive() {
   CHECK(!g_drive_is_open);
 }
 
+// A stand-in hub that accepts the client's WebSocket and then drops it.
+int hub_upgrades = 0;
+void dropping_hub(mg_connection *c, int ev, void *ev_data) {
+  if (ev == MG_EV_HTTP_MSG) {
+    mg_ws_upgrade(c, static_cast<mg_http_message *>(ev_data), nullptr);
+    ++hub_upgrades;
+    c->is_draining = 1;
+  }
+}
+
+void test_client_reconnects_after_losing_the_hub() {
+  mg_mgr manager{};
+  mg_mgr_init(&manager);
+  const std::string hub_url = free_listen_url();
+  CHECK(mg_http_listen(&manager, ("http://" + hub_url.substr(6)).c_str(), dropping_hub, nullptr) != nullptr);
+  const std::string saved_url = g_server_url;
+  g_server_url = "ws://" + hub_url.substr(6) + "/ws/client";
+  hub_upgrades = 0;
+  CHECK(run_hub_client(&manager, 50, 3) == 1);
+  CHECK(hub_upgrades == 3);
+  mg_mgr_free(&manager);
+
+  // A hub that is not there at all is reported once, not retried for ever.
+  mg_mgr_init(&manager);
+  g_server_url = "ws://" + free_listen_url().substr(6) + "/ws/client";
+  const uint64_t started = mg_millis();
+  CHECK(run_hub_client(&manager, 60000, 3) == 1);
+  CHECK(mg_millis() - started < 30000);
+  mg_mgr_free(&manager);
+  g_server_url = saved_url;
+  g_client_done = false;
+}
+
 void test_disks_in_use_are_recognised() {
   const std::string mounts =
       "/dev/sda2 / ext4 rw 0 0\n"
@@ -717,6 +750,7 @@ int main() {
   run_test("stop waits for the hub's NBD disconnect", test_stop_lets_the_hub_finish_with_the_drive);
   run_test("hub names resolve with the system resolver", test_hub_names_resolve_with_the_system_resolver);
   run_test("only the hub gets one NBD connection", test_only_the_hub_gets_the_drive);
+  run_test("the client reconnects after losing the hub", test_client_reconnects_after_losing_the_hub);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures
             << " failure(s)\n";
   return failures == 0 ? 0 : 1;
