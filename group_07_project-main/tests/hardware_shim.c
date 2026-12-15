@@ -282,7 +282,7 @@ int __wrap_usleep(useconds_t usec) { (void) usec; return 0; }
 
 /* The disk client's NBD server listens on the fixed port 10809, which parallel
  * test runs would share. KVM_TEST_NBD_PORT names the port the test's stand-in
- * NBD server got instead; other connections are left alone. */
+ * NBD server got instead, over IPv4 or IPv6; other connections are left alone. */
 int __real_connect(int fd, const struct sockaddr *address, socklen_t length);
 int __wrap_connect(int fd, const struct sockaddr *address, socklen_t length) {
     const char *port = getenv("KVM_TEST_NBD_PORT");
@@ -292,6 +292,14 @@ int __wrap_connect(int fd, const struct sockaddr *address, socklen_t length) {
         struct sockaddr_in mapped;
         memcpy(&mapped, address, sizeof mapped);
         mapped.sin_port = htons((unsigned short) atoi(port));
+        return __real_connect(fd, (const struct sockaddr *) &mapped, sizeof mapped);
+    }
+    if (port && *port && address && address->sa_family == AF_INET6 &&
+        length >= (socklen_t) sizeof(struct sockaddr_in6) &&
+        ntohs(((const struct sockaddr_in6 *) address)->sin6_port) == 10809) {
+        struct sockaddr_in6 mapped;
+        memcpy(&mapped, address, sizeof mapped);
+        mapped.sin6_port = htons((unsigned short) atoi(port));
         return __real_connect(fd, (const struct sockaddr *) &mapped, sizeof mapped);
     }
     return __real_connect(fd, address, length);

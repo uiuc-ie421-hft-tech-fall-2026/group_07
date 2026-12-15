@@ -12,8 +12,10 @@
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 
@@ -173,6 +175,87 @@ static void* delayed_mount_func(void* arg) {
     return nullptr;
 }
 
+// A disk client's address, as Caddy's {remote_host} or a peer address gives
+// it: IPv4, or IPv6 with or without brackets and with an optional zone, by
+// interface name or index (fe80::1%eth0, for a client on a link-local
+// address). An IPv4-mapped IPv6 address is the IPv4 address it maps. The
+// port is left 0.
+static bool parse_client_address(std::string text, struct sockaddr_storage &addr,
+                                 socklen_t &addr_len) {
+  if (text.size() > 2 && text.front() == '[' && text.back() == ']')
+    text = text.substr(1, text.size() - 2);
+  addr = {};
+  auto *v4 = reinterpret_cast<struct sockaddr_in *>(&addr);
+  auto *v6 = reinterpret_cast<struct sockaddr_in6 *>(&addr);
+  if (inet_pton(AF_INET, text.c_str(), &v4->sin_addr) == 1) {
+    v4->sin_family = AF_INET;
+    addr_len = sizeof(*v4);
+    return true;
+  }
+  const size_t percent = text.find('%');
+  struct in6_addr parsed{};
+  if (inet_pton(AF_INET6, text.substr(0, percent).c_str(), &parsed) != 1) return false;
+  if (IN6_IS_ADDR_V4MAPPED(&parsed)) {
+    if (percent != std::string::npos) return false;
+    v4->sin_family = AF_INET;
+    std::memcpy(&v4->sin_addr, &parsed.s6_addr[12], sizeof(v4->sin_addr));
+    addr_len = sizeof(*v4);
+    return true;
+  }
+  v6->sin6_family = AF_INET6;
+  v6->sin6_addr = parsed;
+  if (percent != std::string::npos) {
+    const std::string zone = text.substr(percent + 1);
+    unsigned long index = if_nametoindex(zone.c_str());
+    if (index == 0) {
+      if (zone.empty() || zone.find_first_not_of("0123456789") != std::string::npos) return false;
+      index = std::strtoul(zone.c_str(), nullptr, 10);
+      if (index == 0 || index > UINT32_MAX) return false;
+    }
+    v6->sin6_scope_id = static_cast<uint32_t>(index);
+  }
+  addr_len = sizeof(*v6);
+  return true;
+}
+
+// The address as the NBD thread is given it and the log shows it: IPv4, or
+// IPv6 without brackets and with its zone as an interface index.
+static std::string client_address_text(const struct sockaddr_storage &addr) {
+  char text[INET6_ADDRSTRLEN] = {0};
+  if (addr.ss_family == AF_INET) {
+    const auto *v4 = reinterpret_cast<const struct sockaddr_in *>(&addr);
+    return inet_ntop(AF_INET, &v4->sin_addr, text, sizeof(text)) ? text : "";
+  }
+  const auto *v6 = reinterpret_cast<const struct sockaddr_in6 *>(&addr);
+  if (!inet_ntop(AF_INET6, &v6->sin6_addr, text, sizeof(text))) return "";
+  std::string result = text;
+  if (v6->sin6_scope_id) result += "%" + std::to_string(v6->sin6_scope_id);
+  return result;
+}
+
+static std::string normalized_client_address(const std::string &text) {
+  struct sockaddr_storage addr{};
+  socklen_t addr_len = 0;
+  return parse_client_address(text, addr, addr_len) ? client_address_text(addr) : "";
+}
+
+// The address a connection came from, in the same form.
+static std::string peer_address(const struct mg_connection *c) {
+  struct sockaddr_storage addr{};
+  if (c->rem.is_ip6) {
+    auto *v6 = reinterpret_cast<struct sockaddr_in6 *>(&addr);
+    v6->sin6_family = AF_INET6;
+    std::memcpy(&v6->sin6_addr, c->rem.ip, sizeof(v6->sin6_addr));
+    v6->sin6_scope_id = c->rem.scope_id;
+  } else {
+    auto *v4 = reinterpret_cast<struct sockaddr_in *>(&addr);
+    v4->sin_family = AF_INET;
+    std::memcpy(&v4->sin_addr, &c->rem.ip4, sizeof(v4->sin_addr));
+  }
+  // Through the text form, so that an IPv4-mapped peer becomes IPv4.
+  return normalized_client_address(client_address_text(addr));
+}
+
 // NBD thread
 static void *nbd_thread_func(void *arg) {
   // However it ends, the session is over once this thread is.
@@ -182,34 +265,22 @@ static void *nbd_thread_func(void *arg) {
   char *ip = static_cast<char *>(arg);
   int sock = -1, nbd = -1;
 
-  MG_INFO(("NBD Thread: Connecting to %s:%d...", ip, NBD_PORT));
+  MG_INFO(("NBD Thread: Connecting to %s port %d...", ip, NBD_PORT));
 
   struct sockaddr_storage addr{};
   socklen_t addr_len = 0;
-  int family = AF_INET;
-  struct in6_addr parsed6{};
-  if (inet_pton(AF_INET6, ip, &parsed6) == 1) family = AF_INET6;
-  sock = ::socket(family, SOCK_STREAM, 0);
-  if (sock < 0) { 
-      MG_ERROR(("NBD Thread: Failed to create socket: %s", strerror(errno))); 
-      free(ip); return nullptr; 
+  if (!parse_client_address(ip, addr, addr_len)) {
+      MG_ERROR(("NBD Thread: Invalid IP address format: %s", ip));
+      free(ip); return nullptr;
   }
-
-  if (family == AF_INET6) {
-    auto *v6 = reinterpret_cast<struct sockaddr_in6 *>(&addr);
-    v6->sin6_family = AF_INET6;
-    v6->sin6_port = htons(NBD_PORT);
-    v6->sin6_addr = parsed6;
-    addr_len = sizeof(*v6);
-  } else {
-    auto *v4 = reinterpret_cast<struct sockaddr_in *>(&addr);
-    v4->sin_family = AF_INET;
-    v4->sin_port = htons(NBD_PORT);
-    if (inet_pton(AF_INET, ip, &v4->sin_addr) != 1) {
-        MG_ERROR(("NBD Thread: Invalid IP address format: %s", ip));
-        close(sock); free(ip); return nullptr;
-    }
-    addr_len = sizeof(*v4);
+  if (addr.ss_family == AF_INET6)
+    reinterpret_cast<struct sockaddr_in6 *>(&addr)->sin6_port = htons(NBD_PORT);
+  else
+    reinterpret_cast<struct sockaddr_in *>(&addr)->sin_port = htons(NBD_PORT);
+  sock = ::socket(addr.ss_family, SOCK_STREAM, 0);
+  if (sock < 0) {
+      MG_ERROR(("NBD Thread: Failed to create socket: %s", strerror(errno)));
+      free(ip); return nullptr;
   }
 
   bool connected = false;
@@ -396,20 +467,18 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     // A request without a WebSocket handshake has just been refused with
     // 426 and will close: it must not displace the connected disk client.
     if (!c->is_websocket) return true;
+    // Caddy names the disk client's address; a client that reached this
+    // server directly is the connection's peer.
     g_client_ip.clear();
     const struct mg_str *client_ip = mg_http_get_header(hm, "X-KVM-Client-IP");
-    if (client_ip && client_ip->len < INET6_ADDRSTRLEN) {
-      std::string candidate(client_ip->buf, client_ip->len);
-      struct in_addr parsed{};
-      struct in6_addr parsed6{};
-      if (inet_pton(AF_INET, candidate.c_str(), &parsed) == 1 ||
-          inet_pton(AF_INET6, candidate.c_str(), &parsed6) == 1) g_client_ip = candidate;
+    if (client_ip && client_ip->len <= INET6_ADDRSTRLEN + IF_NAMESIZE + 2) {
+      g_client_ip = normalized_client_address(std::string(client_ip->buf, client_ip->len));
     }
-    if (g_client_ip.empty()) {
-      char peer[64];
-      mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
-      g_client_ip = peer;
+    if (client_ip && g_client_ip.empty()) {
+      MG_ERROR(("WS: Ignoring X-KVM-Client-IP %.*s: not an IP address",
+                (int) std::min<size_t>(client_ip->len, 64), client_ip->buf));
     }
+    if (g_client_ip.empty()) g_client_ip = peer_address(c);
     g_client_ws = c;
     ++g_client_number;
     nbd_forget_request();  // the client that was asked to serve has been replaced

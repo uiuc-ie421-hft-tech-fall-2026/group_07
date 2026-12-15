@@ -302,6 +302,16 @@ class BuildUsbClientsTest(unittest.TestCase):
         self.assertIn(" -static ", link[0] + " ")
         self.assertEqual(outputs, ["usb_client", "usb_client.exe"])
 
+    def test_clients_are_built_with_ipv6(self):
+        # Mongoose and the client must agree; V6ONLY lets the IPv4 and IPv6
+        # NBD listeners share their port.
+        result, calls, _ = self.run_build("x86_64-linux-gnu")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        builds = [call for call in calls if "mongoose.c" in call or "clientside_usb.cpp" in call]
+        self.assertEqual(len(builds), 4)
+        for call in builds:
+            self.assertIn(" -DMG_ENABLE_IPV6=1 -DMG_IPV6_V6ONLY=1 ", call + " ")
+
     def test_build_on_another_architecture_stops_before_compiling(self):
         result, calls, outputs = self.run_build("aarch64-linux-gnu")
         self.assertNotEqual(result.returncode, 0)

@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import select
+import signal
 import socket
 import subprocess
 import tempfile
@@ -900,6 +901,24 @@ class UploadTests(unittest.TestCase):
                 filename = "patient-sync.iso" if syncing else "patient-write.iso"
                 self.assert_success(self.server.upload(filename, BLOCK[:1024]), filename, 1024)
                 self.assertEqual((self.directory / filename).read_bytes(), BLOCK[:1024])
+
+    def test_stalled_server_does_not_blame_the_client_for_idling(self):
+        # A loaded host can hold the server up for longer than the harness's
+        # 2000 ms idle limit while the client keeps sending. Its bytes wait in
+        # the socket, so the upload is not idle. (A likely cause of a one-off
+        # "timed out" failure of test_simultaneous_uploads under load.)
+        filename = "stalled.iso"
+        with self.server.connect() as connection:
+            connection.sendall(self.server.start(filename, len(BLOCK) * 2) + BLOCK)
+            self.assertTrue(wait_for(lambda: bool(list(self.directory.iterdir()))))
+            os.kill(self.server.process.pid, signal.SIGSTOP)
+            try:
+                connection.sendall(BLOCK + part_suffix())
+                time.sleep(2.5)
+            finally:
+                os.kill(self.server.process.pid, signal.SIGCONT)
+            self.assert_success(self.server.response(connection), filename, len(BLOCK) * 2)
+        self.assertEqual((self.directory / filename).read_bytes(), BLOCK * 2)
 
     def check_bounded_memory_upload(self, mebibytes):
         size = mebibytes * 1024 * 1024
