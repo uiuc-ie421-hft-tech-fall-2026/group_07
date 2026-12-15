@@ -1,6 +1,8 @@
-# Hardware test plan and gap list (2026-12-14)
+# Hardware test plan and gap list (2026-12-14, results 2026-12-15)
 
 This compares the semester targets in [SEMESTER-MVP.md](SEMESTER-MVP.md) with what has actually been tested. It lists every software component with its tests and what it still lacks (section 3), gives a step-by-step test for every path that has never run on hardware, and ends with everything still missing.
+
+Results of the 2026-12-15 test pass are in [section 6](#6-results-2026-12-15), and what only a person can do next is in [USER-TODO.md](USER-TODO.md).
 
 It draws on the dated records in [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) and [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md), and on the hub checks of 2026-12-14. It doesn't replace them.
 
@@ -59,7 +61,7 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 
 | Component | Code | What works now | Tests | Live | Missing in software |
 |---|---|---|---|---|---|
-| Sign-in, sessions, roles, audit, HTTPS proxy | `src/auth.cpp`, `src/audit.cpp`, `config/Caddyfile` | Argon2 passwords, admin/operator/viewer roles, lockout, confirm tokens, append-only audit, Caddy `forward_auth` for WHEP and `/control` | `test-integration`, `test-audit`, `test-kvm-api`, auth adapter | Yes | `GET /api/video/token` and `POST /api/audit/internal`, planned in API-CATALOG.md but not needed so far. `docs/AUTH.md` "Deferred" is out of date: lockout and drive-client TLS are done. |
+| Sign-in, sessions, roles, audit, HTTPS proxy | `src/auth.cpp`, `src/audit.cpp`, `config/Caddyfile` | Argon2 passwords, admin/operator/viewer roles, lockout, confirm tokens, append-only audit, Caddy `forward_auth` for WHEP and `/control` | `test-integration`, `test-audit`, `test-kvm-api`, auth adapter | Yes | Built 2026-12-15: `GET /api/video/token` and `POST /api/audit/internal`, and `docs/AUTH.md` "Deferred" brought up to date. Still to check on the hub: that Caddy's `forward_auth` passes the token's query string, and that MediaMTX ignores it. |
 | Motherboard pins | `src/gpio.cpp`, `config/gpio_pinout.conf` | Power, reset, CMOS pulses; LED sense; CMOS interlock; one action at a time; release on error; Linux GPIO v2 backend with line-name and chip selection | Stand-in GPIO chips in `test-kvm-api`; `test-system` (pinctrl) | No | Verify the Orange Pi chip/line mapping, opto wiring, polarity and pulses. Release-on-silence if pins move off the hub. |
 | Keyboard and mouse | `src/main.cpp` (`/control`), `config/hid_mappings.csv` | Gadget transport (`/dev/hidg0/1`) or Pico UART transport (`KVM_HID_UART`); release when the last socket closes | `test-system`, `test-pico-hid` | Gadget bound on the hub; never seen by a target | Pico status channel (enumerated, lock LEDs). Absolute mouse mode. |
 | Pico firmware | `firmware/pico-hid/` | CircuitPython boot keyboard and mouse, frame parser, release after 1 s of silence | `test-pico-hid` (host only) | No | Nothing known until it runs on a Pico. |
@@ -67,9 +69,9 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 | Uploads and virtual media | `src/kvm_server.cpp`, `src/main.cpp` | Streaming uploads with crash recovery; mount/eject an image as a USB drive | `test-upload`, `test-integration` | Uploads yes; target never saw the drive | Nothing known. One unreproduced flake in `test_simultaneous_uploads`. |
 | Network drive (NBD) | `client/clientside_usb.cpp`, `web/usb_client(.exe)`, `src/kvm_server.cpp`, hub `/hub/nbd-auth` | PC shares a drive over WSS with a hub token; hub attaches `/dev/nbd0` to the USB gadget; accepts IPv4 or IPv6 client addresses | `test-usb-client`, `test-hub-gateway` | Client connects and checks TLS with fake drives | Live IPv6 NBD round trip and target enumeration remain unverified. |
 | Video capture | `scripts/stream_loop.sh`, `init_csi.sh`, `start_stream.sh`, `config/mediamtx.yml`, `config/edid.txt` | FFmpeg from CSI to MediaMTX on the same board; configurable remote publish URL; 3B+ install script and service; hub remote receiver and snapshot/heartbeat worker; health and snapshot APIs; optional remote-capture alert | `test-video-health`, `test-video-snapshot`, `test-monitor` | No (no capture device) | Live capture verification. |
-| Netboot | `src/netboot.cpp`, `scripts/netboot_setup.sh`, `netboot_control.py`, `boot_asset_server.py` | Boot catalog (local, URL, iSCSI, iPXE entries), iPXE menu, isolated DHCP/TFTP, boot HTTP listener, toggle API | `test-netboot`, `test-netboot-control`, `test-netboot-toggle` | APIs answer; services off | iSCSI target management (`/api/iscsi/luns`); `iscsi` capability is hard-coded false. |
+| Netboot | `src/netboot.cpp`, `scripts/netboot_setup.sh`, `netboot_control.py`, `boot_asset_server.py` | Boot catalog (local, URL, iSCSI, iPXE entries), iPXE menu, isolated DHCP/TFTP, boot HTTP listener, toggle API | `test-netboot`, `test-netboot-control`, `test-netboot-toggle` | APIs answer; services off | Built 2026-12-15: iSCSI LUNs with tgt (`/api/iscsi/luns`, off by default, `docs/ISCSI.md`); not yet run on the hub. `ADDR=auto` for a hub without a reserved lease. |
 | Rescue image and collectors | `images/alpine-rescue/`, `scripts/import_rescue_*.py`, `system/kvm-rescue-*` | Pinned Alpine bundle builder; inventory, EDAC and PTP collectors; NFS work storage; hub import timers and APIs; bearer-only boot report ingress and verified-HTTPS rescue client | `test-rescue`, `test-inventory`, `test-memory-findings` | Importers ran; no snapshot yet | Protected CA/token provisioning to the rescue machine and live report verification. |
-| BMC sidecar | `services/kvm-bmc/` | Redfish or IPMI probe and cache, sensors/events proxy, opt-in power actions, fan controller (advise by default) | `test-bmc`, `test-bmc-sidecar`, `test-bmc-proxy`, `test-bmc-fans` | Redfish mode runs; IPMI mode not yet live on X9 | Configure and verify IPMI sidecar against X9. `/api/bmc/dump` and `/api/bmc/thermal-policy`, planned in API-CATALOG.md. |
+| BMC sidecar | `services/kvm-bmc/` | Redfish or IPMI probe and cache, sensors/events proxy, opt-in power actions, fan controller (advise by default) | `test-bmc`, `test-bmc-sidecar`, `test-bmc-proxy`, `test-bmc-fans` | IPMI mode live on the X9 since 2026-12-15 (sensors, events, power state) | `/api/bmc/dump` and `/api/bmc/thermal-policy` built 2026-12-15; the dump's time on the X9 is unmeasured. |
 | BMC drivers and MCP server | `services/kvm-mcp/` | Detection; drivers for Supermicro X9 and X10+, Dell iDRAC 7/8, generic IPMI and Redfish; power, boot device, identify LED, fans, PCIe, SOL | `test-bmc-mcp` | X9 reads yes; power, SOL, boot device never run | Dell and Redfish PCIe checked only against fakes. |
 | BMC console bridge | `services/kvm-bmc-video/`, `web/bmc-console.html` | ATEN iKVM relay to the browser with certificate pinning, stall detection, display wake | `test-bmc-video` | Yes (X9 video and input) | Other vendors' consoles. Long-run reliability unmeasured. The X9 screenshot CGI is unverified. |
 | Hub gateway | `services/kvm-hub/hub.py`, `tokens.py`, `fleet.py` | Single web entry, `/mcp` with hub tokens, `/ca.crt` (Tailscale root for `*.ts.net`), fleet view and summary, alerts list | `test-hub-gateway` | Yes | Nothing known. |
@@ -329,13 +331,13 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 
 | ID | Missing |
 |---|---|
-| M1 | The live denial sweep (T0). |
+| M1 | ~~The live denial sweep (T0).~~ Step 4 passed 2026-12-15. Steps 2–3 need a password typed by a person ([USER-TODO](USER-TODO.md) item 4). |
 | M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
-| M3 | A target PXE boot: proxy mode on VLAN 1 (T8a–T8d), or the boot adapter and isolated cable (T8e). |
+| M3 | ~~A target PXE boot.~~ Proxy mode on VLAN 1 passed T8a–T8d on the X9, 2026-12-15. Isolated mode (T8e) still needs the boot adapter. |
 | M4 | Storage, NFS export, built rescue bundle, target boot, persistence marker (T9). |
 | M5 | VGA capture (3.2, T6). Hub keyboard or Pico keyboard on a target (T1/T4). |
-| M6 | BMC power actions, SOL, virtual media (T7). Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
-| M7 | Screen interpretation on a live frame, CMOS approval gate on real pins (T11). No playbook has done a fix action. |
+| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup; virtual media is untested. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
+| M7 | Screen interpretation on a live frame, CMOS approval gate on real pins (T11). A fix-action playbook exists since 2026-12-15 (hung host: propose a BMC reset, act on approval; `docs/HUNG-HOST-RECOVERY.md`) and has not yet run on the X9 (T12). |
 | M8 | Both fault runs (T12). |
 
 ### Platform and direction
@@ -343,11 +345,11 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | ID | Missing |
 |---|---|
 | P2 | Capture node software and hardware (3.2, T6). |
-| P3 | Pico run on hardware (T4), or T1 showing it isn't needed. |
+| P3 | Pico run on hardware (T4), or T1 showing it isn't needed. Firmware 1.1 (2026-12-15) reports status back over UART; that needs GP0 wired to the hub's RX. |
 | P4 | Pins (3.1, T5). |
 | P5 | Boot and capture network adapters. |
 | D1 | BMC power and virtual media as the preferred path (T7). |
-| D2 | Alert delivery to a person (T10). |
+| D2 | ~~Alert delivery~~ to a webhook passed 2026-12-15 (T10). Pointing it at a phone (ntfy or Discord) is a person's choice. |
 | D3 | Any unattended routine task done by the agent. Approval machinery exists only in tests. |
 | D4 | Fan control on a BMC that accepts it (X10DRU). The controller needs Redfish temperatures, which the X9 lacks. |
 
@@ -378,6 +380,36 @@ The next step for each is ordering or cutting the first article and following it
 
 ### Known small issues
 
-- `test_simultaneous_uploads` failed once and has not been reproduced.
-- The drive client's client-IP header has no IPv6 support.
+- ~~`test_simultaneous_uploads` failed once.~~ Fixed 2026-12-15: a stalled event loop could answer 408 to a client whose bytes were waiting. There is a test that stops the server to reproduce it.
+- ~~The drive client's client-IP header has no IPv6 support.~~ Fixed 2026-12-15, including the rebuilt downloads. A live IPv6 round trip is untested.
 - The checked-in `config/netboot.conf` names `eth1`, which doesn't exist on the Orange Pi. For the X9 on VLAN 1, use proxy mode on `end0` (T8a).
+
+## 6. Results (2026-12-15)
+
+Run on the Orange Pi hub (release e194dbc, plus the fixes noted) and the X9 test server. The X9 boots UEFI on its Intel 82574L port `0c:c4:7a:01:59:96`, on VLAN 1; the router, which the team does not control, gives it 100.69.0.117 and the hub 100.69.0.120/23.
+
+| Test | Result | Notes |
+|---|---|---|
+| T0 step 1 | Pass | No failed units; kvm-web, kvm-hub, kvm-usb, kvm-bmc-video, kvm-stream and caddy active. |
+| T0 step 4 | **Pass** | Without a cookie, all 31 changing routes in API-CATALOG.md answered 401, and so did `/control`, `/ws/client` and WHEP (as WebSocket upgrades and as a POST). |
+| T0 steps 2–3 | Not run | Need a password typed by a person. |
+| T7 power | **Pass** | Through `ipmitool` from the hub. ACPI soft-off 12 s to "off". Power on: 3 s to "on", 56 s until Debian answers ping. Reset: ping lost after 5 s, back after 48 s. |
+| T7 SOL | Pass | Shows BIOS setup and GRUB at 115.2 kbps. |
+| X9 screenshot | **Pass** | kvm-mcp `console_screenshot` (ATEN `CapturePreview.cgi`) returned a 1024×768 PNG of the X9's Debian login screen in a few seconds. This closes the "screenshot CGI unverified" note. |
+| T7 boot device | Partial | `bootdev bios` works. `bootdev pxe`, with or without `options=efiboot`, is ignored by this board, so netboot used the BIOS one-time boot override. |
+| BMC sidecar | **Pass** | `kvm-bmc` set to `PREFER=ipmi`, `IPMI_DRIVER=supermicro-x9`, power actions off. Through kvm-web: health (BMC firmware 3.19, power on), 18 sensors (temperatures, fan RPM) and the event log. With `KVM_BMC_VERIFIED=1` (a drop-in on the hub), `/api/capabilities` reports the BMC and the fan controller answers in `advise` mode with control off. Its unit also needed `/var/lib/kvm/fans`, which b8853c6 now declares. |
+| T8a | **Pass** | Empty catalog: UEFI PXE → proxy offer → `snponly.efi` → menu → "No netboot images are registered. Booting from the local disk." |
+| T8b | **Pass** | Debian netinst kernel and initrd straight from deb.debian.org reached the installer's language screen. |
+| T8c | **Pass** | Ubuntu 26.04 live server stored on the Pi's SD card: the 2.9 GB ISO went to the X9 in about 40 s (about 70 MB/s), and the installer's first screen appeared. |
+| T8d | **Pass** | Alpine 3.24 rescue bundle, built for the LAN, served from `/var/lib/kvm/rescue/alpine`: 64 packages from the hub's repository, overlay applied, `kvm-rescue` login prompt. With netboot disabled through `PATCH /api/netboot`, both boot services stopped and the X9's PXE got no offer. |
+| T8e | Not run | Needs the USB Ethernet adapter. |
+| T10 | **Pass** | `kvm-monitor` posted to a webhook listener on the hub. Stopping kvm-web raised "Hub status unavailable"; starting it sent "cleared". It also raised a real alert: `fleet:x9-lab:vbat`. |
+| T1–T6, T9, T11, T12 | Not run | Need parts, a person's password or a team decision; see [USER-TODO.md](USER-TODO.md). |
+
+Fixed on the way, all on `main`:
+
+- **iPXE hung on the X9.** The full `ipxe.efi` hung at "Configuring (net0 …)" on two of four boots. UEFI clients now get `snponly.efi`, which uses the firmware's network driver and worked every time after (0b72cbf).
+- **kvm-monitor never started on the hub.** Its `ReadWritePaths=/var/lib/kvm/alerts` did not exist on a hub installed before install.sh made it. tmpfiles.d now declares every such folder, and release activation applies it (b8853c6).
+- **The rescue builder refused the LAN**, which is numbered from 100.64.0.0/10. It now accepts RFC 6598 space. `rescue-inventory-report` lacked `eol=lf` and shipped with CRLF from a Windows checkout (743f1ee).
+- **The hub cannot reach its own LAN address, and LAN clients cannot reach the hub,** because Tailscale drops 100.64.0.0/10 from any other interface. During the tests, two temporary iptables rules let the X9's MACs in. The `kvm-hub-lan` service is the lasting fix.
+

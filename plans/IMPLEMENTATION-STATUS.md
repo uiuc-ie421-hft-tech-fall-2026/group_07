@@ -1,5 +1,30 @@
 # Implementation status and integration order
 
+## Hardware test pass and the deferred items (2026-12-15)
+
+The hardware test plan's open items were worked through on the Orange Pi hub
+and the X9. Results are in [HARDWARE-TEST-PLAN.md § 6](HARDWARE-TEST-PLAN.md#6-results-2026-12-15),
+and what only a person can do is in [USER-TODO.md](USER-TODO.md).
+
+- **Live:** proxy-mode netboot of the X9 with an empty menu, the Debian
+  installer from the internet, the Ubuntu 26.04 installer from the Pi, and the
+  Alpine rescue bundle in RAM (T8a–T8d); IPMI power, SOL and timings (T7);
+  the no-cookie denial sweep (T0 step 4); alerts to a webhook (T10); the X9
+  console screenshot; the IPMI sidecar's sensors and events.
+- **Fixed on `main`:** `snponly.efi` for UEFI clients (0b72cbf), tmpfiles for
+  every `/var/lib/kvm` folder a unit writes (b8853c6), rescue bundles on a
+  100.64.0.0/10 LAN (743f1ee).
+- **Built, merged, software only until deployed:** `ADDR=auto` for proxy
+  netboot (085d52c); the `kvm-hub-lan` guard that keeps a CGNAT-numbered LAN
+  reachable past Tailscale (ca29948); a hung-host recovery playbook that
+  proposes a BMC reset and acts on approval (0938a29); Pico status frames and
+  an absolute pointer, firmware 1.1 (e7ce580); iSCSI LUNs with tgt, off by
+  default (a346221); IPv6 in the drive client and kvm-web's client-address
+  path, plus the `test_simultaneous_uploads` stall fix (64cd4b3); the four
+  deferred catalog routes: video token, internal audit, thermal policy and BMC
+  dump (67081a9). The shipped `web/usb_client` and `usb_client.exe` were
+  rebuilt with IPv6.
+
 ## Read-only diagnostic snapshot (2026-12-12)
 
 The Diagnose page can now ask an operator to select one configured BMC and
