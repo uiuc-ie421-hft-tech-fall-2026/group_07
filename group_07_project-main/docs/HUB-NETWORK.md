@@ -134,11 +134,50 @@ Cloudflare serves a public certificate, so PCs need no CA step. Put Cloudflare A
 people, and bypass it for `/mcp`: agents authenticate there with their hub token. Add the public
 name to `EXTRA_HOSTS` and restart `kvm-bmc-video`, or the BMC console refuses the tunnel's pages.
 
+## A LAN inside 100.64.0.0/10
+
+Some routers (carrier gear, phone hotspots, some campus networks) hand the LAN addresses from
+100.64.0.0/10, the range Tailscale uses for its own addresses. Tailscale's firewall rules drop every
+packet from that range that does not arrive on `tailscale0`: a jump to `ts-input` at the top of
+INPUT, then `-s 100.64.0.0/10 ! -i tailscale0 -j DROP` there. On such a LAN the hub stops answering
+its LAN as soon as Tailscale runs: the web UI on its LAN address and `<hostname>.local`, SSH, and
+netboot TFTP and HTTP in proxy mode. Even the hub cannot reach its own LAN address.
+
+`kvm-hub-lan` (`hub_network.py lan-guard`) fixes this. It finds each of the hub's networks inside
+that range (the uplink, a VLAN such as `end0.10`, a management or boot port) and puts this rule
+ahead of Tailscale's jump:
+
+```sh
+iptables -I INPUT 1 -i end0 -s 100.69.0.0/23 -m comment --comment kvm-hub-lan -j ACCEPT
+```
+
+Only that subnet on that port is accepted, so a tailnet address arriving from the LAN is still
+dropped. A second rule accepts the hub's own LAN address on `lo`. It works in one-port and two-port
+mode, and does nothing while no network is in the range or INPUT has no jump to `ts-input`
+(Tailscale absent, stopped, or in nodivert mode). Without iptables it exits at once. Stopping it
+removes its rules.
+
+It checks every 10 seconds. A restarted tailscaled puts its jump back on top, and only once it has
+its configuration, some seconds after systemd reports it started. So ordering the unit after
+`tailscaled` or tying it to tailscaled's restarts would still race. DHCP may also move the LAN; the
+new rule goes in before the old one comes out. Each check is one `ip` and one `iptables -S`.
+
+On a hub that is already running, the first deploy installs the unit but does not start it:
+`sudo systemctl enable --now kvm-hub-lan` (or run `install.sh` again). `journalctl -u kvm-hub-lan`
+shows each rule it adds or removes.
+
+**Why not `tailscale set --netfilter-mode=nodivert`?** In that mode tailscaled keeps its chains but
+adds no jumps to them, so its drop never applies. But nothing then jumps to `ts-forward` or
+`ts-postrouting` either, which subnet routing and exit nodes need, unless the hub adds every jump
+itself, with the same ordering problem. It is also a setting on the node, outside the release:
+`tailscale up --reset` puts it back to `on` and the LAN goes dark again. kvm-hub-lan
+needs no Tailscale settings and leaves everything else of Tailscale's alone.
+
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `services/kvm-mcp/hub_network.py` | roles, interface detection, leases, certificate names; `apply` for two-port mode |
+| `services/kvm-mcp/hub_network.py` | roles, interface detection, leases, certificate names; `apply` for two-port mode; `lan-guard` for a LAN inside 100.64.0.0/10 |
 | `services/kvm-hub/hub.py` | the gateway service (`kvm-hub.service`, 127.0.0.1:8003) and its CLI |
 | `services/kvm-hub/agent.py` | the hub's own agent: providers, approvals, health checks |
 | `services/kvm-hub/agent_keys.py`, `agent_memory.py` | the agent's API key list and its notes about servers |
@@ -148,7 +187,7 @@ name to `EXTRA_HOSTS` and restart `kvm-bmc-video`, or the BMC console refuses th
 | `web/console_frames.js` | shares the browser BMC console's frames for `console_screenshot` |
 | `scripts/deploy_to_hub.sh`, `scripts/activate_release.sh` | deploying a commit to the hub, rollback |
 | `web/servers.html`, `web/servers.js` | the Servers page and the console's All servers block |
-| `system/kvm-hub.service`, `system/kvm-hub-net.service` | the services |
+| `system/kvm-hub.service`, `system/kvm-hub-net.service`, `system/kvm-hub-lan.service` | the services |
 | `system/avahi/kvm-hub.service` | mDNS advertisement |
 | `/etc/kvm/agent.conf` | the hub agent's settings (0600) |
 | `/etc/kvm/agent-keys.json` | the hub agent's API keys (0600, never shown back) |

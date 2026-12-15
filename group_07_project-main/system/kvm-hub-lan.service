@@ -1,0 +1,17 @@
+[Unit]
+Description=Hub LAN inside 100.64.0.0/10: accept it ahead of Tailscale's drop
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Checks every 10 seconds: tailscaled puts its INPUT jump back on top when it restarts, and DHCP
+# may move the LAN. Does nothing while the LAN is outside 100.64.0.0/10 or Tailscale's rules are
+# absent; exits 0 at once without iptables. Stopping it removes its rules.
+ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-mcp/hub_network.py lan-guard
+ExecStopPost=/usr/bin/python3 /opt/pikvm/services/kvm-mcp/hub_network.py lan-guard --remove
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
