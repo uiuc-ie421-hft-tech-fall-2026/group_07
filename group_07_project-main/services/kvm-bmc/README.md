@@ -10,6 +10,10 @@ remains off unless separately enabled. IPMI `off` requests a graceful ACPI
 shutdown; `force_off` is the hard power-off action. The adapter deliberately
 leaves SEL event times unknown because IPMI SEL timestamps do not carry a
 timezone.
+The IPMI poll interval defaults to 30 seconds when omitted from the config;
+sensor values are cached by the driver for 30 seconds and SEL entries for a
+minute. Set `POLL_INTERVAL_S` explicitly only after measuring the BMC's reply
+time. The example file's three-second value is intended for Redfish.
 
 Copy `config/bmc.conf.example` to `/etc/kvm/bmc.conf`, edit the target IPv4 address and credentials, and set mode 0600. Keep `VERIFY_TLS=1` with a trusted BMC certificate. For a lab BMC with a self-signed certificate, `VERIFY_TLS=0` is an explicit local configuration choice.
 

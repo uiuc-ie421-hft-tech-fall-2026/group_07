@@ -25,6 +25,8 @@ class SnapshotCache:
     def __init__(self, config, client_factory=None, clock=time.monotonic, wall=time.time):
         self.config = config
         self.client_factory = client_factory or (IpmiClient if config.get("prefer") == "ipmi" else RedfishClient)
+        self.client = self.client_factory(config) if config["enabled"] else None
+        self.client_lock = threading.Lock()
         self.clock = clock
         self.wall = wall
         # Numeric sensor readings over time, sampled together so they share one time axis.
@@ -41,7 +43,8 @@ class SnapshotCache:
         if not self.config["enabled"]:
             return
         try:
-            data = self.client_factory(self.config).snapshot()
+            with self.client_lock:
+                data = self.client.snapshot()
             if not isinstance(data, dict):
                 raise ProbeError("invalid BMC snapshot")
             with self.lock:
@@ -87,7 +90,8 @@ class SnapshotCache:
 
     def power(self, action):
         """Run one power action. Raises ProbeError (or a network error) if it could not be sent."""
-        result = self.client_factory(self.config).power_action(action)
+        with self.client_lock:
+            result = self.client.power_action(action)
         with self.lock:
             self.updated_at = None  # the cached power state is out of date until the next poll
         return result

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kvm-mcp"))
 import detect  # noqa: E402
@@ -21,13 +22,22 @@ class IpmiClient:
                 "driver": config.get("ipmi_driver", "ipmi"), "access": "read", "redfish": "off"})
             driver = detect.make_driver(target)
         self.driver = driver
+        self.cached_events = None
+        self.events_at = 0.0
+        self.cached_info = None
 
     def snapshot(self):
         try:
             power = self.driver.power_state()
-            raw_sensors = self.driver.sensors(thresholds=False)
-            event_log = self.driver.event_log(last=100)
-            info = self.driver.bmc_info()
+            raw_sensors = self.driver.sensors(thresholds=False, max_age=30)
+            now = time.monotonic()
+            if self.cached_events is None or now - self.events_at >= 60:
+                self.cached_events = self.driver.event_log(last=100)
+                self.events_at = now
+            if self.cached_info is None:
+                self.cached_info = self.driver.bmc_info()
+            event_log = self.cached_events
+            info = self.cached_info
         except ipmi.IpmiError as error:
             from probe import ProbeError
             raise ProbeError("IPMI telemetry unavailable") from error

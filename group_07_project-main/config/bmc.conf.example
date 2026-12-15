@@ -7,6 +7,7 @@ PREFER=redfish
 # For an IPMI-only BMC such as the X9, set PREFER=ipmi. Optional driver:
 # IPMI_DRIVER=supermicro-x9
 VERIFY_TLS=1
+# IPMI-only BMCs are slower; use 30 seconds when PREFER=ipmi.
 POLL_INTERVAL_S=3
 # Set to 1 only after the probe shows this BMC's power control works on the
 # target. Until then the sidecar is read-only and the hub uses its own pins.

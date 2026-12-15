@@ -16,18 +16,22 @@ import probe  # noqa: E402
 class Driver:
     def __init__(self):
         self.actions = []
+        self.event_reads = 0
+        self.info_reads = 0
 
     def power_state(self):
         return "on"
 
-    def sensors(self, thresholds=False):
+    def sensors(self, thresholds=False, max_age=0):
         return [{"name": "CPU Temp", "value": 42, "unit": "degrees C", "status": "ok"},
                 {"name": "FAN1", "value": 1700, "unit": "RPM", "status": "ok"}]
 
     def event_log(self, last=100):
+        self.event_reads += 1
         return {"events": [{"id": "1", "sensor": "FAN1", "event": "lower critical"}]}
 
     def bmc_info(self):
+        self.info_reads += 1
         return {"firmware": "3.48"}
 
     def power(self, action):
@@ -44,6 +48,8 @@ class IpmiSidecarTest(unittest.TestCase):
                          ("ipmi", {"state": "on", "source": "bmc"}, "3.48"))
         self.assertEqual([sensor["name"] for sensor in data["sensors"]], ["CPU Temp", "FAN1"])
         self.assertEqual(data["events"][0]["message"], "FAN1 lower critical")
+        client.snapshot()
+        self.assertEqual((driver.event_reads, driver.info_reads), (1, 1))
         self.assertEqual(client.power_action("off")["ipmi_action"], "soft")
         self.assertEqual(client.power_action("force_off")["ipmi_action"], "off")
         self.assertEqual(driver.actions, ["soft", "off"])
