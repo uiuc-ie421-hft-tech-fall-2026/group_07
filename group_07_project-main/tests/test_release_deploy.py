@@ -143,6 +143,7 @@ class ActivateReleaseTest(unittest.TestCase):
             "scripts/init_csi.sh": "csi",
             "bin/mediamtx": "mediamtx",
             "config/mediamtx.yml": "paths: {}\n",
+            "config/mediamtx-remote.yml": "paths: {}\n",
             "config/edid.txt": "edid",
             "system/kvm-stream.service": "[Service]\n",
         }
@@ -283,12 +284,20 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(self.stream_tree("a"), "a")
         self.run_script(self.stream_tree("b"), "b")
         self.assertEqual(self.restarted(), [], "nothing kvm-stream loads changed")
-        for rel in ("bin/mediamtx", "config/mediamtx.yml", "config/edid.txt"):
+        for rel in ("bin/mediamtx", "config/mediamtx.yml", "config/mediamtx-remote.yml", "config/edid.txt"):
             name = rel.replace("/", "-")
             self.run_script(self.stream_tree(name, **{rel: "changed"}), name)
             self.assertEqual(self.restarted(), ["kvm-stream"], rel)
             self.run_script(self.stream_tree(name + "-back"), name + "-back")
             self.assertEqual(self.restarted(), ["kvm-stream"], rel)
+
+    def test_a_watched_file_neither_release_has_is_not_a_change(self):
+        self.env["ACTIVE"] += " kvm-stream"
+        for name in ("a", "b"):
+            tree = Path(self.stream_tree(name))
+            (tree / "config/mediamtx-remote.yml").unlink()
+            self.run_script(str(tree), name)
+        self.assertEqual(self.restarted(), [])
 
     def test_unit_change_restarts_a_running_service_after_daemon_reload(self):
         self.env["ACTIVE"] += " kvm-stream"
@@ -491,7 +500,11 @@ class ActivateReleaseTest(unittest.TestCase):
         secrets = self.tmp / "etc-kvm" / "secrets"
         no_secrets = Path(str(self.log) + ".no-secrets")
         self.env["ACTIVE"] += " kvm-bmc-video"
-        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        tree = self.make_tree(self.tmp / "in-a")
+        # A change to its code is what restarts it.
+        (Path(tree) / "services/kvm-bmc-video").mkdir(parents=True, exist_ok=True)
+        (Path(tree) / "services/kvm-bmc-video/main.py").write_text("# new\n")
+        self.run_script(str(tree), "aaa")
         self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o700)
         self.assertIn("restart kvm-bmc-video", self.log.read_text())
         self.assertFalse(no_secrets.exists(), "systemctl ran before the folder was there")

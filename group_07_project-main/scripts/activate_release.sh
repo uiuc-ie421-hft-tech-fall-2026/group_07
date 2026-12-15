@@ -118,6 +118,8 @@ restart_changed() {
             changed=1
         else
             for path in ${WATCH[$svc]}; do
+                # A watched file that neither release has is not a change.
+                [[ -e "$old/$path" || -e "$new/$path" ]] || continue
                 if ! diff -rq --exclude=__pycache__ "$old/$path" "$new/$path" >/dev/null 2>&1; then
                     changed=1
                     break
