@@ -1,5 +1,7 @@
 # Agent — BIOS / Firmware Optimization Mode
 
+> **Status (2026-12-15):** a first cut is built: profiles, comparison, reviewed plans, admin approval, Redfish apply to pending settings, X9 checklists, verify and rollback. See [IMPLEMENTATION.md](IMPLEMENTATION.md#built-2026-12-15-bios-optimize-mode-s7) and `group_07_project-main/docs/BIOS-OPTIMIZE.md`. Not built: the benchmark loop (step 4), the VLM menu graph (step 2), vaulted service keys (step 3) and auto-revert.
+
 ## Idea
 
 After the machine is healthy, optionally optimize BIOS settings (perf vs thermals vs power) **even with bad documentation** — explore menus via HID, use Redfish BIOS attribute registries when present, apply OEM keys if required, measure impact.

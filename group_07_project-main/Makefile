@@ -259,6 +259,12 @@ test-diagnostic-run:
 test-recovery:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_recovery
 
+# BIOS optimize mode: catalog, fake Redfish BIOS, plans, approval, apply, verify, the /hub/api/bios routes.
+.PHONY: test-bios-optimize
+test: test-bios-optimize
+test-bios-optimize:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bios_optimize
+
 test: test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits change, and when a header an object

@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import bios  # noqa: E402
 import detect  # noqa: E402
 import hub_network  # noqa: E402
 from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
@@ -195,6 +196,7 @@ TOOLS = [
          {"last": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20}},
          required=(), per_target=False),
 ]
+TOOLS += bios.tool_specs(tool)  # BIOS optimize mode: profiles, settings, plans (bios.py)
 TOOLS_BY_NAME = {entry["name"]: entry for entry in TOOLS}
 
 
@@ -220,7 +222,7 @@ def validate(schema, arguments):
         ok = {"string": isinstance(value, str), "boolean": isinstance(value, bool),
               "integer": isinstance(value, int) and not isinstance(value, bool),
               "number": isinstance(value, (int, float)) and not isinstance(value, bool),
-              "array": isinstance(value, list)}[expected]
+              "array": isinstance(value, list), "object": isinstance(value, dict)}[expected]
         if not ok:
             raise ToolError(f"{key} must be a{'n' if expected[0] in 'aeiou' else ''} {expected}")
         if "enum" in spec and value not in spec["enum"]:
@@ -240,7 +242,7 @@ def validate(schema, arguments):
 
 # --- the hub -----------------------------------------------------------------
 
-class Hub:
+class Hub(bios.BiosTools):
     # A detection that found no BMC is probed again after this long, so a BMC that was still
     # booting (after a power cut or reset_bmc) is picked up without detect_bmc refresh=true.
     DETECT_RETRY_S = 30

@@ -19,5 +19,5 @@ Extends [05-agentic-maintenance](../05-agentic-maintenance/). Triage is the defa
 
 - [ ] On incident start, agent outputs ranked hypotheses + next test (not immediately CMOS clear)
 - [ ] Quick-test catalog wired to tools (power LED, sensors, memtest, PXE alpine, SEL)
-- [ ] Optimization mode is opt-in, snapshots BIOS settings, requires approval for each change batch
-- [ ] Fan/thermal policy awareness from Feature 10 integrated into both modes
+- [x] Optimization mode is opt-in, snapshots BIOS settings, requires approval for each change batch (software, 2026-12-15: `docs/BIOS-OPTIMIZE.md`; fakes only, not yet run on a BMC)
+- [ ] Fan/thermal policy awareness from Feature 10 integrated into both modes (optimize mode warns about the BMC fan mode; the fan controller's policy is not read yet)

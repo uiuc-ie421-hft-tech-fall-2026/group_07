@@ -77,6 +77,7 @@ Unchanged intent; paths per [API-CATALOG.md](../API-CATALOG.md):
 - Component map: `GET /api/component-map/:id` supplies reviewed FRU labels and exact source locators; show an unverified-location fallback on 404 and never invent a physical slot.
 - Thermal: `/api/thermal/stream`, `/api/thermal/snapshot`
 - Agent: `/api/agent/*`, `/ws/agent`
+- BIOS page (`web/bios.html`, S7): `GET /hub/api/bios`, `PUT /hub/api/bios/mode` (admin), `GET /hub/api/bios/servers/:server/settings`, `POST .../record`, `POST .../preview`, `POST /hub/api/bios/plans`, and `POST /hub/api/bios/plans/:id/{step,verify,rollback,cancel}`. Approval stays on the Hub page (`/hub.html?conversation=<id>`); never offer an apply button here.
 - Audit: `GET /api/audit`
 
 ## Error handling UX

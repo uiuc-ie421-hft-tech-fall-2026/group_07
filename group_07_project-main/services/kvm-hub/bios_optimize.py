@@ -1,0 +1,743 @@
+"""BIOS optimize mode (SEMESTER-MVP S7): compare a server's BIOS settings with a recommended
+profile, and turn the difference into a reviewed change plan that a person approves.
+
+Where the settings come from:
+
+- A BMC with Redfish `Bios` attributes (X10 and later Supermicro, iDRAC, iLO, XClarity, ...):
+  read live, with the BMC's attribute registry when it publishes one.
+- A board without them (Supermicro X9: IPMI only): the latest *record*, a structured list of
+  values a person read in BIOS setup, or the agent read from the screen during a guided walk
+  (marked unreviewed until a person records them again).
+
+What a plan does once an admin approves it on the Hub page (the same approval as the hub agent's
+own actions, `AgentHost.open_proposal`; the call is `apply_bios_plan`, which needs access=full,
+so only an admin may approve):
+
+- Redfish: the changed attributes are written to the BIOS settings object
+  (`@Redfish.Settings`, ApplyTime OnReset where offered) and the plan waits in `pending_reboot`.
+  The hub never resets the server for it; a reset is a separate power action with its own
+  approval. Verify reads the attributes back after the reset.
+- Checklist (X9): nothing is sent. The approval lets a person follow the keystroke checklist in
+  the BMC console, ticking steps on the BIOS page; Verify compares a record made afterwards,
+  ideally after a full power cycle (the X9 flags its CMOS battery, and a setting saved on
+  2026-12-15 did not survive a reboot).
+
+Nothing is applied unattended: plans are made only while an admin has turned the mode on, every
+proposal, decision, apply, step and verification is in the hub's audit log, and a plan that
+waits longer than APPROVAL_TTL_S expires. A rollback is a new plan back to the previous values,
+approved the same way.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+
+import bios
+from ipmi import IpmiError
+import server as mcp  # services/kvm-mcp/server.py
+import targets as target_config
+
+STATE_FILE = "bios.json"
+APPROVAL_TTL_S = 4 * 3600
+REGISTRY_TTL_S = 600
+MAX_PLANS = 100
+MAX_RECORDS = 20
+RECORD_STALE_S = 30 * 86400
+CALLER = {"name": "bios-optimize", "access": "read"}
+ROLE_RANK = {"viewer": 0, "operator": 1, "admin": 2}
+SERVER_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+PLAN_RE = re.compile(r"b[0-9a-f]{8,24}")
+BATTERY_RE = re.compile(r"vbat|battery|cmos", re.I)
+# Plan states. awaiting_approval is the only one a decision can change.
+FINAL = ("declined", "expired", "superseded", "withdrawn", "blocked", "verified")
+
+
+class BiosError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def iso(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds)) if seconds else None
+
+
+def copy(value):
+    return json.loads(json.dumps(value, default=str))
+
+
+class BiosOptimizer:
+    def __init__(self, hub, agents, state_dir, clock=time.time, approval_ttl=APPROVAL_TTL_S):
+        self.hub = hub
+        self.agents = agents
+        self.clock = clock
+        self.approval_ttl = approval_ttl
+        self.path = Path(state_dir) / STATE_FILE
+        self.lock = threading.Lock()
+        self.registry_cache = {}  # server -> (time, registry name, entries)
+        self.state = self._load()
+        hub.bios = self  # the MCP tools (bios.py's tool specs in server.py) reach the plans through this
+
+    # State ------------------------------------------------------------------------------
+
+    def _load(self):
+        empty = {"mode": {"enabled": False, "changed_by": None, "changed_at": None}, "records": {}, "plans": []}
+        try:
+            state = json.loads(self.path.read_text())
+            if not isinstance(state, dict) or not isinstance(state.get("plans"), list):
+                raise ValueError("not a BIOS optimizer state file")
+        except FileNotFoundError:
+            return empty
+        except (OSError, ValueError) as error:
+            print(f"kvm-hub: ignoring unreadable {self.path}: {error}", file=sys.stderr, flush=True)
+            return empty
+        state.setdefault("mode", empty["mode"])
+        state.setdefault("records", {})
+        changed = False
+        for plan in state["plans"]:
+            # As with the agent's own approvals, nothing waiting survives a restart.
+            if plan.get("state") == "awaiting_approval":
+                plan.update(state="expired", detail="The hub restarted before anyone decided; nothing was done.")
+                changed = True
+            elif plan.get("state") == "applying":
+                plan.update(state="apply_failed", detail="The hub restarted while writing the settings; read them "
+                                                         "again (Verify) before trying anything else.")
+                changed = True
+        if changed:
+            self._write(state)
+        return state
+
+    def _write(self, state):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                json.dump(state, handle, separators=(",", ":"), default=str)
+            os.replace(temporary, self.path)
+        except OSError as error:
+            print(f"kvm-hub: could not save {self.path}: {error}", file=sys.stderr, flush=True)
+
+    def _save(self):
+        """Write the state; the caller holds self.lock."""
+        self.state["plans"] = self.state["plans"][-MAX_PLANS:]
+        self._write(self.state)
+
+    def _plan(self, plan_id):
+        plan = next((p for p in self.state["plans"] if p["id"] == plan_id), None)
+        if plan is None:
+            raise BiosError("no such plan", 404)
+        return plan
+
+    def _update(self, plan_id, **fields):
+        with self.lock:
+            plan = self._plan(plan_id)
+            plan.update(fields)
+            self._save()
+            return copy(plan)
+
+    def _audit(self, tool, actor, ok=True, **arguments):
+        self.hub.audit({"tool": tool, "actor": actor, "ok": ok, "arguments": arguments})
+
+    def _note(self, plan, text, kind="assistant"):
+        if plan.get("conversation"):
+            self.agents.note(plan["conversation"], text, kind=kind)
+
+    def _expire(self):
+        now = self.clock()
+        expired = []
+        with self.lock:
+            for plan in self.state["plans"]:
+                if plan["state"] == "awaiting_approval" and now - plan["created_at"] > self.approval_ttl:
+                    plan.update(state="expired", detail=f"Nobody decided within {self.approval_ttl // 60} min; "
+                                                        "nothing was done.")
+                    expired.append(plan)
+            if expired:
+                self._save()
+        for plan in expired:
+            if plan.get("conversation"):
+                self.agents.close_proposal(plan["conversation"], "This BIOS plan expired; nothing was done.")
+
+    # Reading -------------------------------------------------------------------------------
+
+    def _target(self, server):
+        if not isinstance(server, str) or not SERVER_RE.fullmatch(server) or server not in self.hub.targets:
+            raise BiosError("server not found", 404)
+        return self.hub.targets[server]
+
+    def _driver(self, server):
+        try:
+            return self.hub.driver(server)
+        except (IpmiError, mcp.ToolError) as error:
+            raise BiosError(f"the BMC of {server} is not available: {error}", 503) from error
+
+    def _redfish_client(self, server, driver):
+        target = self.hub.targets[server]
+        client = getattr(driver, "redfish", None)
+        return client if client is not None and target.get("redfish", "auto") != "off" else None
+
+    def _registry(self, server, client, name):
+        cached = self.registry_cache.get(server)
+        if cached and cached[1] == name and self.clock() - cached[0] < REGISTRY_TTL_S:
+            return cached[2]
+        entries = bios.attribute_registry(client, name)
+        self.registry_cache[server] = (self.clock(), name, entries)
+        return entries
+
+    def latest_record(self, server):
+        with self.lock:
+            records = self.state["records"].get(server) or []
+            return copy(records[-1]) if records else None
+
+    def _current(self, server, driver=None):
+        """(source, {setting id: found}, redfish info or None, record or None)."""
+        self._target(server)
+        driver = driver or self._driver(server)
+        client = self._redfish_client(server, driver)
+        if client is not None:
+            try:
+                info = bios.read_redfish(client, registry=False)
+            except IpmiError as error:
+                if error.kind != "unsupported":
+                    raise BiosError(f"reading the BIOS settings of {server} over Redfish failed: {error}",
+                                    503) from error
+            else:
+                info["registry_entries"] = self._registry(server, client, info.get("attribute_registry"))
+                return "redfish", bios.redfish_current(info), info, None
+        record = self.latest_record(server)
+        if record is None:
+            return "none", {}, None, None
+        found = {key: {"status": "recorded", "value": value} for key, value in record["settings"].items()}
+        return "record", found, None, record
+
+    def settings(self, server, driver=None, raw=False):
+        """A server's BIOS settings as the catalog names them, and where they came from."""
+        source, found, info, record = self._current(server, driver)
+        result = {"server": server, "source": source, "record": record,
+                  "settings": {key: {k: v for k, v in value.items() if k in
+                                     ("status", "value", "attribute", "raw", "read_only", "display", "candidates")}
+                               for key, value in found.items()}}
+        if info is not None:
+            result.update({"bios_version": info.get("bios_version"),
+                           "attribute_registry": info.get("attribute_registry"),
+                           "registry": info.get("registry_entries") is not None,
+                           "settings_path": info.get("settings_path"), "apply_times": info.get("apply_times"),
+                           "pending": info.get("pending"), "attribute_count": len(info["attributes"])})
+            if raw:
+                result["attributes"] = dict(list(info["attributes"].items())[:400])
+        elif source == "none":
+            result["note"] = (f"{server} has no Redfish BIOS attributes and no recorded settings. Record them from "
+                              "a walk through BIOS setup on the BIOS page (or let the agent record what it reads).")
+        return result
+
+    # Plans -------------------------------------------------------------------------------------
+
+    def _overview(self, server):
+        try:
+            overview, _ = self.hub.call("server_overview", {"server": server, "events": 0}, caller=CALLER)
+            return overview, None
+        except Exception as error:  # a slow or absent BMC only costs the plan its warnings
+            return None, str(error)[:200]
+
+    def _warnings(self, server, settings_list, items, source, info, record):
+        warnings = []
+
+        def warn(kind, text, severity="warning"):
+            warnings.append({"kind": kind, "severity": severity, "text": text})
+
+        overview, error = self._overview(server)
+        battery = False
+        if overview is None:
+            warn("bmc", f"The BMC's health could not be read ({error}); the battery and fan checks did not run.")
+        else:
+            power = str((overview.get("chassis") or {}).get("power", "unknown")).lower()
+            problems = (overview.get("sensors") or {}).get("problems") or []
+            flagged = [p for p in problems if BATTERY_RE.search(str(p.get("name", "")))]
+            if flagged:
+                battery = True
+                warn("cmos_battery", f"The BMC flags {flagged[0]['name']} ({flagged[0].get('status')}): the CMOS "
+                     "battery may be weak, so BIOS settings can be lost at the next power loss. Replace it first, and "
+                     "check the settings after a full power cycle.", "high")
+            if power == "off":
+                warn("power", f"{server} is off: " + ("pending changes apply when it next starts."
+                                                      if source == "redfish" else "power it on to enter setup."),
+                     "info")
+            fan_mode = overview.get("fan_mode")
+            targets = {setting: target for setting, target, *_ in settings_list}
+            if isinstance(fan_mode, str):
+                if targets.get("power_profile") == "power_saving" and fan_mode == "full":
+                    warn("fans", "The BMC runs the fans at full speed: they draw more than a low-power BIOS profile "
+                         "saves. Consider fan mode standard or optimal (docs/FANS.md).")
+                turbo = next((i for i in items if i["id"] == "turbo" and i["status"] == "change"), None)
+                if turbo and turbo["target"] == "enabled" and fan_mode in ("standard", "optimal"):
+                    warn("thermal", f"Turbo raises peak heat while the BMC fan mode is {fan_mode}; watch the CPU "
+                         "temperatures after the change.", "info")
+        if info is not None:
+            if info.get("pending"):
+                names = ", ".join(sorted(info["pending"])[:6])
+                warn("pending", f"The BMC already holds pending BIOS changes ({names}); they apply at the same "
+                     "reset as this plan.")
+            if info.get("registry_entries") is None:
+                warn("registry", "The BMC publishes no attribute registry the hub could read: target values follow "
+                     "the style of the current ones and the BMC may refuse them.", "info")
+            if not info.get("settings_path"):
+                warn("settings_object", "The BMC names no BIOS settings object, so it cannot take changes over "
+                     "Redfish.", "high")
+        if record is not None:
+            if not record.get("reviewed"):
+                warn("unreviewed", "These settings were read from the screen by the agent and nobody has confirmed "
+                     "them yet: check the values on the BIOS page before approving.", "high")
+            if self.clock() - record["recorded_at"] > RECORD_STALE_S:
+                warn("stale_record", f"The record is from {iso(record['recorded_at'])}; settings may have changed "
+                     "since.")
+        for item in items:
+            if item["importance"] == "required" and item["status"] in ("unsupported", "ambiguous", "read_only"):
+                detail = {"unsupported": "was not found on this board",
+                          "ambiguous": "matches several attributes (" + ", ".join(item.get("candidates", [])) + ")",
+                          "read_only": "is read-only on this BMC"}[item["status"]]
+                warn("setting", f"{item['label']} {detail}; check it by hand.")
+        return warnings, battery
+
+    def _build(self, server, settings_list, profile, kind, actor, driver=None):
+        source, found, info, record = self._current(server, driver)
+        items = bios.compare_targets(settings_list, found, source)
+        notes = []
+        redfish = None
+        if source == "redfish":
+            changes, notes = bios.redfish_changes(items, info)
+            redfish = {"settings_path": info.get("settings_path"), "apply_times": info.get("apply_times"),
+                       "changes": changes, "registry": info.get("registry_entries") is not None,
+                       "bios_version": info.get("bios_version")}
+        warnings, battery = self._warnings(server, settings_list, items, source, info, record)
+        method = "redfish" if source == "redfish" else "checklist"
+        steps = None
+        if method == "checklist":
+            steps = bios.checklist(items, server, battery_flagged=battery, record_paths=(record or {}).get("paths"))
+        actionable = [i for i in items if i["status"] == "change" and (method == "checklist" or "raw_target" in i)]
+        if method == "checklist" and source != "none":  # a check step only where some values are known
+            actionable += [i for i in items if i["status"] == "unknown"]
+        changes = [{"id": i["id"], "label": i["label"], "from": i.get("current"), "to": i["target"],
+                    **({"attribute": i["attribute"], "raw_from": i.get("raw"), "raw_to": i["raw_target"]}
+                       if "raw_target" in i else {}),
+                    **({"check_only": True} if i["status"] == "unknown" else {})}
+                   for i in sorted(actionable, key=lambda i: i["order"])]
+        return {
+            "id": None, "server": server, "profile": profile, "kind": kind, "method": method, "state": "preview",
+            "created_at": self.clock(), "created_by": actor, "source": {
+                "kind": source, "record": (record or {}).get("id"), "recorded_at": (record or {}).get("recorded_at"),
+                "recorded_by": (record or {}).get("recorded_by"), "reviewed": (record or {}).get("reviewed"),
+                "bios_version": (record or {}).get("bios_version") or (info or {}).get("bios_version")},
+            "items": items, "changes": changes, "notes": notes, "warnings": warnings, "redfish": redfish,
+            "steps": steps, "conversation": None, "approval": None, "apply": None, "verification": None,
+            "rollback_of": None, "detail": None,
+        }
+
+    def preview(self, server, profile, actor="console", driver=None):
+        self._expire()
+        if profile not in bios.PROFILES:
+            raise BiosError(f"unknown profile {profile!r}; known: {', '.join(bios.PROFILES)}")
+        plan = self._build(server, bios.PROFILES[profile]["settings"], profile, "optimize", actor, driver)
+        plan["mode_enabled"] = self.state["mode"]["enabled"]
+        return plan
+
+    def propose(self, server, profile, actor="console", driver=None):
+        """Store a plan and put it up for approval on the Hub page."""
+        self._expire()
+        if not self.state["mode"]["enabled"]:
+            raise BiosError("BIOS optimize mode is off; an admin turns it on on the BIOS page", 409)
+        plan = self.preview(server, profile, actor, driver)
+        plan.pop("mode_enabled", None)
+        return self._propose(plan, actor)
+
+    def _propose(self, plan, actor):
+        server = plan["server"]
+        if not plan["changes"]:
+            reason = ("the settings already match" if plan["source"]["kind"] != "none" else
+                      "no settings are known: record them first")
+            raise BiosError(f"nothing to change on {server}: {reason}", 409)
+        plan["id"] = f"b{time.time_ns():x}"[:25]
+        target = self.hub.targets[server]
+        blocked = None
+        if plan["method"] == "redfish" and not plan["redfish"]["settings_path"]:
+            blocked = "the BMC names no BIOS settings object, so it cannot take changes over Redfish"
+        elif plan["method"] == "redfish" and not target_config.allows(target, "full"):
+            blocked = (f"{server} is configured with access={target['access']} in bmc-targets.ini; writing BIOS "
+                       "settings needs access=full")
+        superseded = []
+        with self.lock:
+            for old in self.state["plans"]:
+                if old["server"] == server and old["state"] == "awaiting_approval":
+                    old.update(state="superseded", detail=f"Replaced by plan {plan['id']}.")
+                    superseded.append(old)
+            plan["state"] = "blocked" if blocked else "awaiting_approval"
+            if blocked:
+                plan["detail"] = f"Not proposed: {blocked}."
+            self.state["plans"].append(plan)
+            self._save()
+        for old in superseded:
+            if old.get("conversation"):
+                self.agents.close_proposal(old["conversation"], f"Replaced by a newer BIOS plan ({plan['id']}).")
+        summary = {"server": server, "plan": plan["id"], "profile": plan["profile"], "kind": plan["kind"],
+                   "method": plan["method"], "changes": [c["id"] for c in plan["changes"]]}
+        if blocked:
+            self._audit("bios_proposal", actor, ok=False, blocked=blocked, **summary)
+            return copy(plan)
+        title = (f"BIOS plan for {server}: " + (bios.PROFILES[plan["profile"]]["label"] if plan["profile"]
+                                               else "roll back plan " + str(plan["rollback_of"])))
+        conversation = self.agents.open_proposal(
+            title, self.proposal_text(plan),
+            {"name": "apply_bios_plan", "arguments": {"server": server, "plan": plan["id"]}},
+            lambda approved, user, _conversation: self.decided(plan["id"], approved, user))
+        conversation.kind = conversation.started_as = "bios"
+        plan = self._update(plan["id"], conversation=conversation.id)
+        self.agents.note(conversation.id, f"Plan {plan['id']}; details and the checklist are on the BIOS page "
+                                          f"(/bios.html?plan={plan['id']}).")
+        self._audit("bios_proposal", actor, **summary)
+        return plan
+
+    @staticmethod
+    def proposal_text(plan):
+        lines = []
+        for change in plan["changes"]:
+            if change.get("check_only"):
+                lines.append(f"- {change['label']}: not recorded; check it and set it to {change['to']}")
+            else:
+                raw = (f" ({change['attribute']}: {change['raw_from']!r} -> {change['raw_to']!r})"
+                       if change.get("attribute") else "")
+                lines.append(f"- {change['label']}: {change['from']} -> {change['to']}{raw}")
+        if plan["method"] == "redfish":
+            how = ("Approving writes these values to the BMC's pending BIOS settings. They take effect at the next "
+                   "reset, which this plan does not do: reset the server separately, then press Verify on the BIOS "
+                   "page.")
+        else:
+            how = ("This board's BIOS can only be changed on its setup screens. Approving lets a person (or a "
+                   "supervised agent, one approved keystroke at a time) follow the checklist on the BIOS page in the "
+                   "BMC console; the hub sends nothing itself.")
+        text = f"{plan['server']}: {len(plan['changes'])} BIOS change(s).\n" + "\n".join(lines) + "\n\n" + how
+        serious = [w["text"] for w in plan["warnings"] if w["severity"] in ("high", "warning")]
+        if serious:
+            text += "\n\nBefore approving:\n" + "\n".join("- " + text_ for text_ in serious)
+        return text
+
+    def decided(self, plan_id, approved, user):
+        with self.lock:
+            plan = next((p for p in self.state["plans"] if p["id"] == plan_id), None)
+            if plan is None or plan["state"] != "awaiting_approval":
+                return
+            plan = copy(plan)
+        now = self.clock()
+        approval = {"decision": "approved" if approved else "declined", "by": user, "at": now}
+        if not approved:
+            self._update(plan_id, state="declined", approval=approval, detail=f"{user} declined; nothing was done.")
+            self._note(plan, f"{user} declined. Nothing was changed on {plan['server']}.")
+            return
+        if now - plan["created_at"] > self.approval_ttl:
+            self._update(plan_id, state="expired", approval=approval,
+                         detail="Approved after the plan expired; nothing was done.")
+            self._note(plan, "This plan had expired, so nothing was done. Make a new one.", kind="error")
+            return
+        if plan["method"] == "checklist":
+            self._update(plan_id, state="approved", approval=approval,
+                         detail=f"Approved by {user}: follow the checklist on the BIOS page, then record the "
+                                "settings again and press Verify.")
+            self._note(plan, f"Approved by {user}. Follow the checklist on the BIOS page (/bios.html?plan={plan_id}); "
+                             "the hub changes nothing itself.")
+            return
+        self._update(plan_id, state="approved", approval=approval)
+        self._note(plan, f"Approved by {user}. Writing {len(plan['changes'])} setting(s) to the BMC.")
+        try:
+            self.hub.call("apply_bios_plan", {"server": plan["server"], "plan": plan_id},
+                          caller={"name": f"bios-optimize (approved by {user})", "access": "full"})
+        except Exception as error:  # apply() records and reports its own failures once it has started
+            with self.lock:
+                current = self._plan(plan_id)
+                early = current["state"] == "approved"
+                if early:
+                    current.update(state="apply_failed", detail=f"Not written: {str(error)[:300]}")
+                    self._save()
+            if early:
+                self._note(plan, f"The BIOS settings were not written: {error}", kind="error")
+
+    def apply(self, plan_id, server=None, driver=None):
+        """Write an approved Redfish plan's changes to the BMC's pending BIOS settings. Refuses any plan
+        a person has not approved on the Hub page; called through the apply_bios_plan tool."""
+        if not isinstance(plan_id, str) or not PLAN_RE.fullmatch(plan_id):
+            raise IpmiError("no such BIOS plan", "invalid")
+        with self.lock:
+            try:
+                plan = self._plan(plan_id)
+            except BiosError as error:
+                raise IpmiError(str(error), "invalid") from error
+            if server is not None and plan["server"] != server:
+                raise IpmiError(f"plan {plan_id} is for {plan['server']}, not {server}", "invalid")
+            if plan["method"] != "redfish":
+                raise IpmiError("this plan is a checklist for a person to follow in BIOS setup; the hub cannot apply "
+                                "it", "unsupported")
+            if plan["state"] not in ("approved", "apply_failed") or (plan.get("approval") or {}).get(
+                    "decision") != "approved":
+                raise IpmiError(f"plan {plan_id} is {plan['state']}; only a plan a person approved on the Hub page "
+                                "can be applied", "denied")
+            plan["state"] = "applying"
+            self._save()
+            plan = copy(plan)
+        try:
+            if driver is None:
+                try:
+                    driver = self._driver(plan["server"])
+                except BiosError as error:
+                    raise IpmiError(str(error), "unreachable") from error
+            client = self._redfish_client(plan["server"], driver)
+            if client is None:
+                raise IpmiError("the BMC no longer answers over Redfish", "unsupported")
+            info = bios.read_redfish(client, registry=False)
+            drifted = [c["attribute"] for c in plan["changes"]
+                       if info["attributes"].get(c["attribute"]) != c["raw_from"]]
+            if drifted:
+                raise IpmiError("the settings changed since the plan was made (" + ", ".join(drifted) +
+                                "); make a new plan", "invalid")
+            result = bios.apply_redfish(client, info.get("settings_path") or plan["redfish"]["settings_path"],
+                                        plan["redfish"]["changes"], info.get("apply_times") or ())
+        except IpmiError as error:
+            plan = self._update(plan_id, state="apply_failed", detail=f"Not written: {error}")
+            self._note(plan, f"The BIOS settings were not written: {error}", kind="error")
+            raise
+        missing = [key for key, value in plan["redfish"]["changes"].items()
+                   if result["pending"] is not None and result["pending"].get(key) != value]
+        snapshot = {c["attribute"]: c["raw_from"] for c in plan["changes"]}
+        detail = ("Written to the BMC's pending BIOS settings; they take effect at the next reset. Reset the server "
+                  "(a power action with its own approval), then press Verify.")
+        if missing:
+            detail += " The BMC does not list " + ", ".join(missing) + " as pending; Verify after the reset will tell."
+        plan = self._update(plan_id, state="pending_reboot", detail=detail,
+                            apply={"at": self.clock(), "sent": result["sent"], "apply_time": result["apply_time"],
+                                   "pending": result["pending"], "not_pending": missing, "snapshot": snapshot})
+        self._note(plan, detail)
+        return {"server": plan["server"], "plan": plan_id, "state": plan["state"], "sent": result["sent"],
+                "pending": result["pending"]}
+
+    def step(self, plan_id, number, done, note, actor):
+        with self.lock:
+            plan = self._plan(plan_id)
+            if plan["method"] != "checklist" or plan["state"] not in ("approved", "mismatch"):
+                raise BiosError("only an approved checklist's steps can be ticked", 409)
+            step = next((s for s in plan["steps"] if s["n"] == number), None)
+            if step is None:
+                raise BiosError("no such step", 404)
+            note = str(note or "").strip()[:300] or None
+            step.update(done=bool(done), done_by=actor if done else None, done_at=self.clock() if done else None,
+                        note=note)
+            self._save()
+            plan = copy(plan)
+        self._audit("bios_step", actor, server=plan["server"], plan=plan_id, step=number, done=bool(done))
+        return plan
+
+    def verify(self, plan_id, actor, driver=None):
+        with self.lock:
+            plan = copy(self._plan(plan_id))
+        allowed = ("pending_reboot", "verified", "mismatch", "apply_failed") if plan["method"] == "redfish" else \
+            ("approved", "verified", "mismatch")
+        if plan["state"] not in allowed:
+            raise BiosError(f"plan {plan_id} is {plan['state']}; nothing to verify", 409)
+        results = []
+        if plan["method"] == "redfish":
+            client = self._redfish_client(plan["server"], driver or self._driver(plan["server"]))
+            if client is None:
+                raise BiosError("the BMC does not answer over Redfish", 503)
+            try:
+                info = bios.read_redfish(client, registry=False)
+            except IpmiError as error:
+                raise BiosError(f"reading the BIOS settings failed: {error}", 503) from error
+            for change in plan["changes"]:
+                now = info["attributes"].get(change["attribute"])
+                status = "applied" if now == change["raw_to"] else \
+                    "pending" if info["pending"].get(change["attribute"]) == change["raw_to"] else "mismatch"
+                results.append({"id": change["id"], "attribute": change["attribute"], "expected": change["raw_to"],
+                                "now": now, "status": status})
+            source = {"kind": "redfish", "bios_version": info.get("bios_version")}
+        else:
+            record = self.latest_record(plan["server"])
+            since = (plan.get("approval") or {}).get("at") or plan["created_at"]
+            if record is None or record["recorded_at"] <= since:
+                raise BiosError("record the settings as they are now (after following the checklist and a full power "
+                                "cycle) before verifying", 409)
+            for change in plan["changes"]:
+                now = record["settings"].get(change["id"])
+                status = "applied" if now == change["to"] else "not_recorded" if now is None else "mismatch"
+                results.append({"id": change["id"], "expected": change["to"], "now": now, "status": status})
+            source = {"kind": "record", "record": record["id"], "reviewed": record.get("reviewed"),
+                      "recorded_at": record["recorded_at"]}
+        statuses = {r["status"] for r in results}
+        if statuses == {"applied"}:
+            state, detail = "verified", "Every change is in effect."
+            if source.get("reviewed") is False:
+                state, detail = "mismatch", "The values match, but the record is the agent's and is not reviewed."
+        elif plan["method"] == "redfish" and statuses <= {"applied", "pending"}:
+            state, detail = "pending_reboot", "Still pending: reset the server so the BMC applies them, then verify."
+        else:
+            bad = [r["id"] for r in results if r["status"] not in ("applied",)]
+            state, detail = "mismatch", "Not in effect: " + ", ".join(bad) + "."
+            if plan["method"] == "checklist":
+                detail += (" If they were saved, the CMOS battery may have lost them; if a value was never "
+                           "recorded, record it.")
+        plan = self._update(plan_id, state=state, detail=detail,
+                            verification={"at": self.clock(), "by": actor, "results": results, "source": source})
+        self._audit("bios_verify", actor, ok=state == "verified", server=plan["server"], plan=plan_id, state=state)
+        self._note(plan, f"Verify ({actor}): {detail}")
+        return plan
+
+    def rollback(self, plan_id, actor, driver=None):
+        """Propose a new plan that sets the changed settings back to their earlier values."""
+        self._expire()
+        with self.lock:
+            plan = copy(self._plan(plan_id))
+        if plan["state"] not in ("pending_reboot", "verified", "mismatch", "apply_failed", "approved"):
+            raise BiosError(f"plan {plan_id} is {plan['state']}; there is nothing to roll back", 409)
+        settings_list = [(c["id"], c["from"], "required", f"Back to its value before plan {plan_id}.")
+                         for c in plan["changes"] if c.get("from") and not c.get("check_only")]
+        if not settings_list:
+            raise BiosError("the plan recorded no earlier values to go back to", 409)
+        rollback = self._build(plan["server"], settings_list, None, "rollback", actor, driver)
+        rollback["rollback_of"] = plan_id
+        return self._propose(rollback, actor)
+
+    def cancel(self, plan_id, actor):
+        with self.lock:
+            plan = self._plan(plan_id)
+            if plan["state"] != "awaiting_approval":
+                raise BiosError(f"plan {plan_id} is {plan['state']}, not waiting for approval", 409)
+            plan.update(state="withdrawn", detail=f"Withdrawn by {actor}; nothing was done.")
+            self._save()
+            plan = copy(plan)
+        if plan.get("conversation"):
+            self.agents.close_proposal(plan["conversation"], f"{actor} withdrew this BIOS plan; nothing was done.")
+        self._audit("bios_withdraw", actor, server=plan["server"], plan=plan_id)
+        return plan
+
+    # Records and mode --------------------------------------------------------------------------
+
+    def record(self, server, settings, actor, source="manual", bios_version=None, note=None, paths=None):
+        """Keep a structured record of a server's BIOS settings, read on its setup screens."""
+        self._target(server)
+        try:
+            clean = bios.validate_record(settings)
+        except ValueError as error:
+            raise BiosError(str(error)) from error
+        clean_paths = {}
+        for key, value in (paths or {}).items():
+            if key not in bios.SETTINGS or not isinstance(value, dict):
+                raise BiosError(f"paths.{key} must name a catalog setting and be an object")
+            path = value.get("path")
+            if not isinstance(path, list) or not 1 <= len(path) <= 6 or not all(
+                    isinstance(p, str) and 0 < len(p) <= 80 for p in path):
+                raise BiosError(f"paths.{key}.path must list 1 to 6 menu names")
+            item = value.get("item")
+            if item is not None and (not isinstance(item, str) or not 0 < len(item) <= 80):
+                raise BiosError(f"paths.{key}.item must be a menu item's name")
+            clean_paths[key] = {"path": path, "item": item}
+        entry = {"id": f"r{time.time_ns():x}"[:25], "server": server, "source": source,
+                 "reviewed": source == "manual", "recorded_by": actor, "recorded_at": self.clock(),
+                 "bios_version": (str(bios_version).strip()[:64] or None) if bios_version else None,
+                 "note": (str(note).strip()[:500] or None) if note else None, "settings": clean,
+                 "paths": clean_paths or None}
+        with self.lock:
+            records = self.state["records"].setdefault(server, [])
+            records.append(entry)
+            del records[:-MAX_RECORDS]
+            self._save()
+        self._audit("bios_record", actor, server=server, record=entry["id"], source=source,
+                    settings=sorted(clean))
+        return copy(entry)
+
+    def set_mode(self, enabled, actor):
+        if not isinstance(enabled, bool):
+            raise BiosError("enabled must be true or false")
+        with self.lock:
+            self.state["mode"] = {"enabled": enabled, "changed_by": actor, "changed_at": self.clock()}
+            self._save()
+            mode = dict(self.state["mode"])
+        self._audit("bios_optimize_mode", actor, enabled=enabled)
+        return mode
+
+    def status(self):
+        self._expire()
+        with self.lock:
+            plans = copy(self.state["plans"][-30:][::-1])
+            records = {name: copy(items[-1]) for name, items in self.state["records"].items() if items}
+            mode = dict(self.state["mode"])
+        servers = []
+        for name, target in sorted(self.hub.targets.items()):
+            detection = (getattr(self.hub, "detections", None) or {}).get(name) or {}
+            redfish = target.get("redfish", "auto") != "off" and (
+                target.get("driver") == "redfish" or bool(detection.get("redfish")))
+            servers.append({"name": name, "driver": target.get("driver"), "redfish_detected": redfish,
+                            "record": records.get(name)})
+        return {"mode": mode, "approval_ttl_s": self.approval_ttl, **bios.catalog(), "servers": servers,
+                "plans": plans}
+
+    def get(self, plan_id):
+        self._expire()
+        with self.lock:
+            return copy(self._plan(plan_id))
+
+    # HTTP ------------------------------------------------------------------------------------------
+
+    def route(self, method, path, read_json, user, role):
+        """Answer /hub/api/<path> for paths under bios; returns (status, payload)."""
+        rank = ROLE_RANK.get(role, -1)
+
+        def need(wanted):
+            if rank < ROLE_RANK[wanted]:
+                raise BiosError(f"{wanted} role required", 403)
+
+        try:
+            if path == "bios" and method == "GET":
+                return 200, self.status()
+            if path == "bios/mode" and method == "PUT":
+                need("admin")
+                return 200, {"mode": self.set_mode(read_json().get("enabled"), user)}
+            match = re.fullmatch(r"bios/servers/([^/]+)/(settings|record|preview)", path)
+            if match:
+                server, action = match.groups()
+                if action == "settings" and method == "GET":
+                    return 200, self.settings(server)
+                if action == "record" and method == "POST":
+                    need("operator")
+                    body = read_json()
+                    return 201, {"record": self.record(server, body.get("settings"), user, "manual",
+                                                       body.get("bios_version"), body.get("note"), body.get("paths"))}
+                if action == "preview" and method == "POST":
+                    return 200, {"plan": self.preview(server, read_json().get("profile"), user)}
+            if path == "bios/plans" and method == "GET":
+                return 200, {"plans": self.status()["plans"]}
+            if path == "bios/plans" and method == "POST":
+                need("operator")
+                body = read_json()
+                return 201, {"plan": self.propose(body.get("server"), body.get("profile"), user)}
+            match = re.fullmatch(r"bios/plans/(b[0-9a-f]{8,24})(?:/(step|verify|rollback|cancel))?", path)
+            if match:
+                plan_id, action = match.groups()
+                if action is None and method == "GET":
+                    return 200, {"plan": self.get(plan_id)}
+                if method == "POST" and action:
+                    need("operator")
+                    body = read_json()
+                    if action == "step":
+                        number = body.get("step")
+                        if not isinstance(number, int) or isinstance(number, bool):
+                            raise BiosError("step must be a step number")
+                        return 200, {"plan": self.step(plan_id, number, body.get("done", True), body.get("note"),
+                                                       user)}
+                    if action == "verify":
+                        return 200, {"plan": self.verify(plan_id, user)}
+                    if action == "rollback":
+                        return 201, {"plan": self.rollback(plan_id, user)}
+                    return 200, {"plan": self.cancel(plan_id, user)}
+            return 404, {"error": "not found"}
+        except BiosError as error:
+            return error.status, {"error": str(error)}
+        except IpmiError as error:
+            return 503, {"error": str(error)}

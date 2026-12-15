@@ -103,6 +103,13 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `clear_event_log` | full | erase the SEL |
 | `ipmi_raw` | full | any raw IPMI request |
 | `recent_actions` | read | tail of the hub's audit log |
+| `bios_profiles`, `get_bios_settings`, `preview_bios_plan` | read | BIOS optimize mode: profiles, settings (Redfish `Bios` attributes, or the hub's records), a plan preview |
+| `propose_bios_plan` | read | put a BIOS plan up for an admin's approval on the Hub page (writes nothing to the server) |
+| `record_bios_settings` | control | save BIOS values read on the setup screens (unreviewed) |
+| `apply_bios_plan` | full | write an approved Redfish BIOS plan to the BMC's pending settings |
+
+The BIOS tools (`bios.py`) keep their plans and records in kvm-hub; over stdio only `bios_profiles` and the
+Redfish read work. See `docs/BIOS-OPTIMIZE.md`.
 
 Each target's `access` (read, control, full) caps what the agent can do there. Tools are also
 annotated (`readOnlyHint`, `destructiveHint`) so MCP clients can ask before destructive calls.
