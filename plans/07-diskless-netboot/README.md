@@ -15,6 +15,7 @@ This extends [01-network-boot](../01-network-boot/) with the persistence archite
 | [01-pxe-then-nfs-iscsi.md](01-pxe-then-nfs-iscsi.md) | Two-stage boot; RO RAM vs nfsroot; RW netdisk |
 | [02-pi-nvme-backing.md](02-pi-nvme-backing.md) | NVMe on Pi as NFS/iSCSI backing store |
 | [03-boot-mode-comparison.md](03-boot-mode-comparison.md) | RAM-only vs NFS vs iSCSI tradeoffs + eval metrics |
+| [04-t9-live-test.md](04-t9-live-test.md) | Step-by-step live T9 run on the LAN: SD-card export, rescue boot, marker across a reboot, collectors, import timers, timing |
 
 ## Success criteria
 
