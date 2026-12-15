@@ -235,7 +235,8 @@ class SweepTest(RoutineCase):
 
     def test_settings_are_checked(self):
         self.assertEqual(self.config.load(), routine.DEFAULTS)
-        for bad in ({"ENABLED": "2"}, {"SEL_CLEAR": "auto"}, {"SEL_FULL_PERCENT": "20"}, {"NOPE": "1"}):
+        for bad in ({"ENABLED": "2"}, {"SEL_CLEAR": "auto"}, {"ROUTINE_CLEAR_GRANT": "yes"},
+                    {"SEL_FULL_PERCENT": "20"}, {"NOPE": "1"}):
             with self.assertRaises(routine.RoutineError, msg=bad):
                 self.config.update(bad)
         self.config.update({"SEL_FULL_PERCENT": 90})
@@ -339,6 +340,27 @@ class ActionTest(RoutineCase):
         self.hub.targets["x9"]["access"] = "control"
         self.agent_config.update({"ACCESS": "full"})
         self.assertIn("access=control in bmc-targets.ini", self.actions._blocked("x9"))
+
+    def test_routine_clear_grant_does_not_raise_chat_access(self):
+        self.agent_config.update({"ACCESS": "control"})
+        self.config.update({"ROUTINE_CLEAR_GRANT": "1"})
+        session, conversation = self.full_log()
+        self.assertEqual(conversation.kind, "routine")
+        self.assertEqual(conversation.access, "control")
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        clears = [call for call in self.hub.calls if call[0] == "clear_event_log"]
+        self.assertEqual(len(clears), 1)
+        self.assertEqual(clears[0][2]["access"], "full")
+        self.assertEqual(self.agent_config.load()["ACCESS"], "control")
+
+    def test_revoked_routine_clear_grant_blocks_an_approved_proposal(self):
+        self.agent_config.update({"ACCESS": "control"})
+        self.config.update({"ROUTINE_CLEAR_GRANT": "1"})
+        session, conversation = self.full_log()
+        self.config.update({"ROUTINE_CLEAR_GRANT": "0"})
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        self.assertEqual(self.actions.status()["sessions"][0]["outcome"], "not_run")
+        self.assertNotIn("clear_event_log", self.hub.tools())
 
     def test_an_undecided_proposal_expires_and_a_restart_does_not_resume_it(self):
         _, conversation = self.full_log()

@@ -37,12 +37,14 @@ test("findings and proposals read as sentences", () => {
 
 test("the Servers page card shows the check and gives admins the switch", async () => {
   const ids = ["routine-card", "routine-headline", "routine-findings", "routine-sessions", "routine-error", "routine-meta",
-    "routine-run", "routine-report", "routine-enabled-field", "routine-enabled"];
+    "routine-run", "routine-report", "routine-enabled-field", "routine-enabled",
+    "routine-clear-grant-field", "routine-clear-grant"];
   const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
   const document = documentDouble(nodes);
   const requests = [];
   let status = {
-    role: "admin", enabled: true, schedule: "daily at 06:15 hub time (kvm-routine.timer)", running: null, last_run: RUN,
+    role: "admin", enabled: true, settings: { ROUTINE_CLEAR_GRANT: "0" },
+    schedule: "daily at 06:15 hub time (kvm-routine.timer)", running: null, last_run: RUN,
     findings: [{ id: "x9:sel-full", severity: "warn", text: "x9: its BMC event log is 86% full", new: true }],
     sessions: [{ state: "awaiting_approval", server: "x9", conversation: "abc123def456",
       proposal: { title: "Clear the BMC event log of x9" } }],
@@ -67,12 +69,17 @@ test("the Servers page card shows the check and gives admins the switch", async 
   assert.equal(nodes["routine-report"].attributes.href, "/hub/api/routine/reports/2026-12-15T061533Z.json");
   assert.equal(nodes["routine-enabled-field"].hidden, false);
   assert.equal(nodes["routine-enabled"].checked, true);
+  assert.equal(nodes["routine-clear-grant-field"].hidden, false);
+  assert.equal(nodes["routine-clear-grant"].checked, false);
   assert.equal(nodes["routine-run"].hidden, false);
   assert.equal(timers.at(-1).delay, 30000);
 
   await nodes["routine-enabled"].listeners.change({ target: { checked: false } });
   assert.deepEqual(requests.find(([url]) => url === "/hub/api/routine/settings"),
     ["/hub/api/routine/settings", "PUT", JSON.stringify({ ENABLED: "0" })]);
+  await nodes["routine-clear-grant"].listeners.change({ target: { checked: true } });
+  assert.ok(requests.some(([url, method, body]) => url === "/hub/api/routine/settings" &&
+    method === "PUT" && body === JSON.stringify({ ROUTINE_CLEAR_GRANT: "1" })));
 
   status = { ...status, role: "viewer", running: { by: "bob" }, sessions: [] };
   await nodes["routine-run"].listeners.click();
@@ -80,6 +87,7 @@ test("the Servers page card shows the check and gives admins the switch", async 
   assert.ok(requests.some(([url, method]) => url === "/hub/api/routine/run" && method === "POST"));
   assert.equal(nodes["routine-run"].hidden, true);   // viewers cannot run it
   assert.equal(nodes["routine-enabled-field"].hidden, true);
+  assert.equal(nodes["routine-clear-grant-field"].hidden, true);
   assert.equal(nodes["routine-card"].dataset.state, "running");
   assert.equal(timers.at(-1).delay, 2500);   // polls quickly while it runs
 });

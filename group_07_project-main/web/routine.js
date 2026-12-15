@@ -153,6 +153,8 @@
 
     $("routine-enabled-field").hidden = status.role !== "admin";
     $("routine-enabled").checked = !!status.enabled;
+    $("routine-clear-grant-field").hidden = status.role !== "admin";
+    $("routine-clear-grant").checked = status.settings && status.settings.ROUTINE_CLEAR_GRANT === "1";
   }
 
   async function load() {
@@ -198,10 +200,21 @@
     load();
   }
 
+  async function setClearGrant(event) {
+    try {
+      await api("routine/settings", { method: "PUT", body: JSON.stringify({
+        ROUTINE_CLEAR_GRANT: event.target.checked ? "1" : "0" }) });
+    } catch (error) {
+      showError(error);
+    }
+    load();
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     if (!$("routine-card")) return;
     $("routine-run").addEventListener("click", runNow);
     $("routine-enabled").addEventListener("change", setEnabled);
+    $("routine-clear-grant").addEventListener("change", setClearGrant);
     load();
   });
 })(typeof window !== "undefined" ? window : globalThis);

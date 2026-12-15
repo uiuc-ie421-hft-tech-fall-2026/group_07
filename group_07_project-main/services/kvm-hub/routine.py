@@ -19,14 +19,14 @@ SEL_CLEAR=propose, makes it a candidate for a clear.
 
 The clear itself (`RoutineActions`, in kvm-hub) goes to a person through the same approval as the hosted
 agent's own actions (AgentHost.open_proposal), whatever CONFIRM says. Clearing the log needs access=full,
-so only an admin can approve it, the hosted agent's ACCESS must be full and so must the server's access
-in bmc-targets.ini; otherwise the proposal is recorded as blocked and says why. After an approval the
+so only an admin can approve it. The server's access in bmc-targets.ini must be full; the hub may use
+the separate ROUTINE_CLEAR_GRANT instead of raising the hosted chat agent's ACCESS. After approval the
 hub looks again, archives the whole log once more, clears it, reads it back to check, and records the
 run for evaluation/score.py. A declined, expired or blocked proposal is not repeated while the log stays
 full (an operator can ask again).
 
 Settings live in /etc/kvm/routine.conf (KVM_ROUTINE_CONF), edited by admins on the Servers page:
-ENABLED, SEL_FULL_PERCENT, SEL_CLEAR (propose or off) and KEEP_REPORTS.
+ENABLED, SEL_FULL_PERCENT, SEL_CLEAR (propose or off), ROUTINE_CLEAR_GRANT and KEEP_REPORTS.
 """
 
 import contextlib
@@ -51,7 +51,8 @@ from playbook import triage
 from recovery import iso, parse_iso, slug
 
 CONF_PATH = "/etc/kvm/routine.conf"
-DEFAULTS = {"ENABLED": "1", "SEL_FULL_PERCENT": "80", "SEL_CLEAR": "propose", "KEEP_REPORTS": "60"}
+DEFAULTS = {"ENABLED": "1", "SEL_FULL_PERCENT": "80", "SEL_CLEAR": "propose",
+            "ROUTINE_CLEAR_GRANT": "0", "KEEP_REPORTS": "60"}
 SEL_CLEAR_POLICIES = ("propose", "off")
 STATE_FILE = "routine.json"            # the sweep's: findings, candidates, last runs (written under the lock)
 ACTIONS_FILE = "routine-actions.json"  # kvm-hub's: proposals and what came of them
@@ -176,6 +177,8 @@ class RoutineConfig:
             raise RoutineError("ENABLED must be 0 or 1")
         if values["SEL_CLEAR"] not in SEL_CLEAR_POLICIES:
             raise RoutineError("SEL_CLEAR must be propose or off")
+        if values["ROUTINE_CLEAR_GRANT"] not in ("0", "1"):
+            raise RoutineError("ROUTINE_CLEAR_GRANT must be 0 or 1")
         for key, low, high in (("SEL_FULL_PERCENT", 50, 100), ("KEEP_REPORTS", 7, 365)):
             if not values[key].isdigit() or not low <= int(values[key]) <= high:
                 raise RoutineError(f"{key} must be a whole number from {low} to {high}")
@@ -711,9 +714,10 @@ class RoutineActions:
 
     def _blocked(self, name):
         values = self.agents.config.load()
-        if target_config.ACCESS_LEVELS.index(values["ACCESS"]) < target_config.ACCESS_LEVELS.index("full"):
-            return (f"the hosted agent is limited to ACCESS={values['ACCESS']}, and clearing an event log needs "
-                    "full; an admin can raise it on the Hub page")
+        grant = self.config.load()["ROUTINE_CLEAR_GRANT"] == "1"
+        if not grant and target_config.ACCESS_LEVELS.index(values["ACCESS"]) < target_config.ACCESS_LEVELS.index("full"):
+            return (f"the hosted agent is limited to ACCESS={values['ACCESS']}; an admin can set "
+                    "ROUTINE_CLEAR_GRANT=1 for approved routine clears without widening chat access")
         target = self.hub.targets[name]
         if not target_config.allows(target, "full"):
             return f"{name} is configured with access={target['access']} in bmc-targets.ini; a clear needs full"
@@ -844,8 +848,10 @@ class RoutineActions:
         started = self.clock()
         arguments = {"server": name}
         try:
+            routine_grant = self.config.load()["ROUTINE_CLEAR_GRANT"] == "1"
+            access = "full" if routine_grant else self.agents.config.load()["ACCESS"]
             result, _ = self.hub.call("clear_event_log", arguments,
-                                      caller={"name": actor, "access": self.agents.config.load()["ACCESS"]})
+                                      caller={"name": actor, "access": access})
         except Exception as error:  # refused or failed half-way: Hub.call has audited it
             detail = short(error, 300)
             self._update(session_id, state="action_failed", outcome="action_failed",

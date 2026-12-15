@@ -81,9 +81,11 @@ approval as the agent's own actions (`AgentHost.open_proposal`), whatever
 
 - Clearing the event log needs access `full`, so **only an admin can approve**.
   Operators and viewers get an error.
-- The hosted agent's `ACCESS` must be `full`, and so must the server's `access`
-  in `bmc-targets.ini`. Otherwise the hub records a `blocked` session and an
-  alert that says which one to raise, and proposes nothing.
+- The server's `access` in `bmc-targets.ini` must be `full`. For the hub, either
+  the hosted agent's `ACCESS` is `full` or an admin explicitly sets
+  `ROUTINE_CLEAR_GRANT=1` in `routine.conf`. This grant applies only to an
+  approved routine event-log clear; it does not raise chat access. Otherwise
+  the hub records a `blocked` session and an alert that says what is missing.
 - The hub checks that the sweep's archive is still there and unchanged.
 
 What happens after each decision:
@@ -114,6 +116,7 @@ changes **Run every day**; without the file the defaults apply.
 ENABLED=1            # 0: the timer's runs only record that they were skipped
 SEL_FULL_PERCENT=80  # 50-100
 SEL_CLEAR=propose    # propose, or off to only archive and report
+ROUTINE_CLEAR_GRANT=0 # 1: allow approved routine clears without agent ACCESS=full
 KEEP_REPORTS=60      # 7-365
 ```
 
@@ -152,7 +155,7 @@ All routes need a console sign-in.
 | `POST /hub/api/routine/run` | operator | Run a sweep now (202; 409 if one is running) |
 | `POST /hub/api/routine/retry` | operator | Propose again for a server whose log is still full |
 | `POST /hub/api/routine/plan` | operator | `{"server", "expected_first_tests"?, "fault_injected_at"?}` for the next proposal |
-| `PUT /hub/api/routine/settings` | admin | Change `ENABLED`, `SEL_FULL_PERCENT`, `SEL_CLEAR`, `KEEP_REPORTS`; audited |
+| `PUT /hub/api/routine/settings` | admin | Change `ENABLED`, `SEL_FULL_PERCENT`, `SEL_CLEAR`, `ROUTINE_CLEAR_GRANT`, `KEEP_REPORTS`; audited |
 | `POST /hub/api/agent/decide` | admin, for a clear | The Hub page's Approve/Decline |
 
 On the hub, `sudo systemctl start kvm-routine.service` runs a sweep at once,
