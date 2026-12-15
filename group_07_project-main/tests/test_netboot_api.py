@@ -52,6 +52,8 @@ class NetbootApiTest(unittest.TestCase):
         _, _, menu = self.request("/boot/menu.ipxe")
         self.assertIn(b"sanboot", menu)
         self.assertIn(b"local.img", menu)
+        self.assertIn(f"choose --default {local['id']} ".encode(), menu)
+        self.assertIn(b"item boot_local Boot from the local disk", menu)
 
         status, _, body = self.request("/boot-images/local.img", headers={"Range": "bytes=0-15"})
         self.assertEqual(status, 206)
@@ -130,7 +132,7 @@ class NetbootApiTest(unittest.TestCase):
         _, _, body = self.request("/api/boot/current")
         self.assertIsNone(json.loads(body)["image"])
         _, _, menu = self.request("/boot/menu.ipxe")
-        self.assertNotIn(b"sanboot", menu)
+        self.assertNotIn(b"sanboot http", menu)
 
     def test_netboot_status_and_api_method_contract(self):
         status, _, body = self.request("/api/netboot")
@@ -314,6 +316,10 @@ class NetbootApiTest(unittest.TestCase):
         status, _, body = server.request("/boot/menu.ipxe")
         self.assertEqual(status, 200)
         self.assertIn(b"No netboot images", body)
+        # With nothing to offer, a target that tries the network first goes on to its own disk.
+        self.assertIn(b"goto boot_local", body)
+        self.assertIn(b":boot_local\n", body)
+        self.assertNotIn(b"choose", body)
 
     def test_restart_clears_stale_uploads_and_unavailable_selection(self):
         status, _, body = self.request("/api/boot-images/import", "POST", {

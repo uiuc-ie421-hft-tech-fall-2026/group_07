@@ -366,35 +366,44 @@ static std::string build_menu() {
     std::ostringstream out;
     out << "#!ipxe\n";
     out << "set boot-server " << g_http_host << "\n";
+    // A target whose boot order puts the network first must still reach its own disk when nobody
+    // picked an image, so local boot is the default. Image ids never contain '_', so these labels
+    // cannot collide with one.
     if (g_images.empty()) {
-        out << "echo No netboot images are registered.\n";
-        out << "shell\n";
-        return out.str();
-    }
-    out << "menu Network boot images\n";
-    out << "item shell iPXE shell\n";
-    for (const auto &image : g_images) {
-        if (!image_available(image)) continue;
-        out << "item " << image.id << " " << ipxe_escape_label(image.name) << "\n";
-    }
-    std::string default_id = "shell";
-    auto selected = std::find_if(g_images.begin(), g_images.end(), [&](const BootImage &image) { return image.id == g_selected_id; });
-    if (selected != g_images.end() && image_available(*selected)) default_id = selected->id;
-    out << "choose --default " << default_id << " --timeout 5000 selected || goto shell\n";
-    out << "goto ${selected}\n";
-    for (const auto &image : g_images) {
-        if (!image_available(image)) continue;
-        out << ':' << image.id << "\n";
-        if (image.source == "iscsi") {
-            out << "sanboot " << image.iscsi_target << " || goto failed\n";
-        } else if (image.source == "ipxe") {
-            out << "chain " << image.source_url << " || goto failed\n";
-        } else {
-            out << "sanboot http://${boot-server}/boot-images/" << url_encode_path(image.filename) << " || goto failed\n";
+        out << "echo No netboot images are registered. Booting from the local disk.\n";
+        out << "goto boot_local\n";
+    } else {
+        out << "menu Network boot images\n";
+        out << "item boot_local Boot from the local disk\n";
+        out << "item shell iPXE shell\n";
+        for (const auto &image : g_images) {
+            if (!image_available(image)) continue;
+            out << "item " << image.id << " " << ipxe_escape_label(image.name) << "\n";
         }
-        out << "goto shell\n";
+        std::string default_id = "boot_local";
+        auto selected = std::find_if(g_images.begin(), g_images.end(), [&](const BootImage &image) { return image.id == g_selected_id; });
+        if (selected != g_images.end() && image_available(*selected)) default_id = selected->id;
+        out << "choose --default " << default_id << " --timeout 5000 selected || goto shell\n";
+        out << "goto ${selected}\n";
+        for (const auto &image : g_images) {
+            if (!image_available(image)) continue;
+            out << ':' << image.id << "\n";
+            if (image.source == "iscsi") {
+                out << "sanboot " << image.iscsi_target << " || goto failed\n";
+            } else if (image.source == "ipxe") {
+                out << "chain " << image.source_url << " || goto failed\n";
+            } else {
+                out << "sanboot http://${boot-server}/boot-images/" << url_encode_path(image.filename) << " || goto failed\n";
+            }
+            out << "goto shell\n";
+        }
+        out << ":failed\necho Failed to boot the selected image.\ngoto shell\n";
     }
-    out << ":failed\necho Failed to boot the selected image.\ngoto shell\n";
+    // Legacy BIOS: boot the first hard disk directly. UEFI (or if that fails): leave iPXE so the
+    // firmware moves on to the next device in its boot order.
+    out << ":boot_local\n";
+    out << "iseq ${platform} pcbios && sanboot --no-describe --drive 0x80 ||\n";
+    out << "exit\n";
     out << ":shell\nshell\n";
     return out.str();
 }

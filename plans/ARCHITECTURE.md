@@ -116,7 +116,7 @@ Engineer browser ──TLS──► Caddy :443
 | Zone | Interface | Exposed to browser? |
 |---|---|---|
 | Uplink | Onboard Ethernet (PoE+), optionally wwan0 + wg0 | Yes (via Caddy) |
-| Target boot | eth-boot (USB adapter), `BOOT_IFACE` | No |
+| Target boot | eth-boot (USB adapter), `BOOT_IFACE`; or the LAN port with `NETBOOT_MODE=proxy` (proxy DHCP for listed MACs only) | No |
 | BMC | eth-bmc (USB adapter) | No |
 | Capture | eth-cap (USB adapter) to the capture node | No |
 | Input | UART to the Pico | No |
