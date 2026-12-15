@@ -32,6 +32,7 @@ class ServerTests(unittest.TestCase):
     # Extra server environment for particular tests.
     SERVER_ENV = {
         "test_a_full_throttle_table_does_not_lift_a_lockout": {"KVM_LOGIN_LOCKOUT_S": "120"},
+        "test_thermal_policy_and_dump_follow_the_roles": {"KVM_BMC_VERIFIED": "1"},
     }
 
     def setUp(self):
@@ -398,6 +399,160 @@ class ServerTests(unittest.TestCase):
         (self.root / "run/alerts.json").write_text("{not json")
         self.assertEqual(json.loads(self.request("GET", "/api/alerts", cookie=cookie)[2]), {"running": False})
         self.assertEqual(self.request("POST", "/api/alerts", {}, cookie)[0], 405)
+
+    def verify_whep(self, uri, cookie=None):
+        """What Caddy's forward_auth would hear for the original request `uri`."""
+        return self.request("GET", "/api/auth/verify", cookie=cookie,
+                            headers={"X-Forwarded-Method": "POST", "X-Forwarded-Uri": uri})[0]
+
+    def test_video_tokens_open_whep_only_and_end_with_the_session(self):
+        self.assertEqual(self.request("GET", "/api/video/token")[0], 401)
+        viewer = self.login("viewer")
+        status, headers, body = self.request("GET", "/api/video/token", cookie=viewer)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        reply = json.loads(body)
+        token = reply["token"]
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        self.assertEqual((reply["url"], reply["expires_in"]), (f"/whep/hdmi/whep?token={token}", 60))
+        self.assertEqual(self.request("POST", "/api/video/token", b"", viewer)[0], 405)
+
+        # Without any cookie the token opens the WHEP offer and its session resource...
+        self.assertEqual(self.verify_whep(f"/whep/hdmi/whep?token={token}"), 204)
+        self.assertEqual(self.verify_whep(f"/whep/hdmi/whep/4f1c-aa_9?x=1&token={token}"), 204)
+        # ...and nothing else: no other path, no path that cleans to another, no other token.
+        for uri in (f"/api/files?token={token}", f"/whep/../api/files?token={token}",
+                    f"/whep/%2e%2e/api/files?token={token}", f"/whep//hdmi?token={token}",
+                    f"/whep/./hdmi?token={token}", f"/WHEP/hdmi/whep?token={token}",
+                    f"/bmc-vnc?token={token}", "/whep/hdmi/whep?token=" + "0" * 64,
+                    "/whep/hdmi/whep", f"/whep/hdmi/whep#token={token}"):
+            with self.subTest(uri=uri):
+                self.assertEqual(self.verify_whep(uri), 401)
+        self.assertEqual(self.request("GET", "/api/auth/verify")[0], 401)
+        self.assertEqual(self.request("GET", f"/api/files?token={token}")[0], 401)
+        self.assertEqual(self.request("GET", "/api/files", headers={"X-Forwarded-Uri": f"/whep/x?token={token}"})[0],
+                         401)
+        # The monitor token cannot mint one.
+        monitor = {"X-KVM-Monitor-Token": (self.root / "run/monitor.token").read_text().strip()}
+        self.assertEqual(self.request("GET", "/api/video/token", headers=monitor)[0], 401)
+
+        # Signing out ends the session's video tokens too; another session's stay.
+        other = self.login("operator")
+        second = json.loads(self.request("GET", "/api/video/token", cookie=other)[2])["token"]
+        self.assertEqual(self.request("POST", "/api/auth/logout", cookie=viewer)[0], 200)
+        self.assertEqual(self.verify_whep(f"/whep/hdmi/whep?token={token}"), 401)
+        self.assertEqual(self.verify_whep(f"/whep/hdmi/whep?token={second}"), 204)
+        self.assertNotIn(token, (self.root / "audit/actions.jsonl").read_text())
+
+    def test_a_session_holds_a_bounded_number_of_video_tokens(self):
+        cookie = self.login("viewer")
+        tokens = [json.loads(self.request("GET", "/api/video/token", cookie=cookie)[2])["token"]
+                  for _ in range(9)]
+        self.assertEqual(len(set(tokens)), 9)
+        self.assertEqual(self.verify_whep(f"/whep/hdmi/whep?token={tokens[0]}"), 401)  # the oldest is dropped
+        for token in tokens[1:]:
+            self.assertEqual(self.verify_whep(f"/whep/hdmi/whep?token={token}"), 204)
+
+    def internal(self, body, token=None, headers=None, method="POST"):
+        if token is None:
+            token = (self.root / "run/audit.token").read_text().strip()
+        request_headers = {"X-KVM-Internal-Token": token, **(headers or {})}
+        status, _, reply = self.request(method, "/api/audit/internal", body, headers=request_headers)
+        return status, json.loads(reply) if reply else None
+
+    def test_internal_audit_records_need_the_service_token_and_a_valid_shape(self):
+        token_file = self.root / "run/audit.token"
+        self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
+        self.assertRegex(token_file.read_text(), r"^[0-9a-f]{64}$")
+        record = {"source": "kvm-hub", "action": "playbook_takeover", "result": "ok",
+                  "user": "alice (hub token)", "target": "server-1", "meta": {"step": 3, "source": "spoofed"}}
+
+        status, reply = self.internal(record)
+        self.assertEqual((status, reply["status"]), (200, "ok"), reply)
+        self.assertRegex(reply["request_id"], r"^[0-9a-f]{16}$")
+        written = self.audit()[-1]
+        self.assertEqual({key: written[key] for key in ("request_id", "user", "action", "target", "via", "result")},
+                         {"request_id": reply["request_id"], "user": "alice (hub token)",
+                          "action": "playbook_takeover", "target": "server-1", "via": "internal", "result": "ok"})
+        self.assertEqual(written["meta"], {"step": 3, "source": "kvm-hub"})
+        status, reply = self.internal({"source": "kvm-bmc", "action": "fan_release", "result": "ok"})
+        self.assertEqual(status, 200)
+        self.assertEqual((self.audit()[-1]["user"], self.audit()[-1]["target"]), ("kvm-bmc", ""))
+        admin = self.login()
+        rows = json.loads(self.request("GET", "/api/audit?action=fan_release", cookie=admin)[2])
+        self.assertEqual([row["via"] for row in rows], ["internal"])
+
+        written_before = len(self.audit())
+        # A browser, even an admin's, gets nowhere without the token, and Caddy's
+        # forwarded requests are refused even with it.
+        self.assertEqual(self.request("POST", "/api/audit/internal", record, cookie=admin)[0], 401)
+        self.assertEqual(self.internal(record, token="0" * 64)[0], 401)
+        self.assertEqual(self.internal(record, token="")[0], 401)
+        self.assertEqual(self.internal(record, headers={"X-Forwarded-For": "127.0.0.1"})[0], 403)
+        self.assertEqual(self.internal(record, headers={"Forwarded": "for=192.0.2.1"})[0], 403)
+        self.assertEqual(self.internal(None, method="GET")[0], 405)
+        for bad in ({**record, "ts": "2020-01-01T00:00:00Z"}, {**record, "via": "gpio"},
+                    {**record, "request_id": "x"}, {**record, "action": "Power Cycle"},
+                    {**record, "action": ""}, {**record, "result": "OK"}, {**record, "source": "../x"},
+                    {key: value for key, value in record.items() if key != "source"},
+                    {**record, "user": "a\nb"}, {**record, "target": "x" * 257}, {**record, "meta": [1]},
+                    {**record, "meta": {"pad": "x" * 5000}}, {**record, "user": 5}):
+            with self.subTest(bad=bad):
+                status, reply = self.internal(bad)
+                self.assertEqual((status, reply["error"]), (400, "invalid_record"))
+        self.assertEqual(self.internal(b"not json")[0], 400)
+        self.assertEqual(self.internal(json.dumps({**record, "meta": {"pad": "x" * 9000}}).encode())[0], 413)
+        self.assertEqual(len(self.audit()), written_before)
+
+    def test_thermal_policy_and_dump_follow_the_roles(self):
+        import http.server
+
+        posts = []
+
+        class Sidecar(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                posts.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                reply = b'{"status":"ok"}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+            def log_message(self, *_args):
+                pass
+
+        try:
+            sidecar = http.server.ThreadingHTTPServer(("127.0.0.1", 8002), Sidecar)
+        except OSError:
+            self.skipTest("port 8002 (the BMC sidecar's) is in use on this host")
+        thread = threading.Thread(target=sidecar.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 1)
+        self.addCleanup(sidecar.server_close)
+        self.addCleanup(sidecar.shutdown)
+
+        viewer, operator, admin = self.login("viewer"), self.login("operator"), self.login()
+        policy = "/api/bmc/thermal-policy"
+        self.assertEqual(self.request("POST", policy, {"profile": "cool"})[0], 401)
+        self.assertEqual(self.request("POST", policy, {"profile": "cool"}, viewer)[0], 403)
+        self.assertEqual(self.request("POST", "/api/bmc/dump", b"", viewer)[0], 403)
+        self.assertEqual(self.request("GET", "/api/bmc/dump", cookie=operator)[0], 405)
+        status, _, reply = self.request("POST", policy, {"mode": "auto"}, operator)
+        self.assertEqual((status, json.loads(reply)["error"]), (403, "forbidden"))
+        self.assertEqual(posts, [])
+
+        self.assertEqual(self.request("POST", policy, {"targets": {"cpu": 65}}, operator)[0], 200)
+        self.assertEqual(self.request("POST", policy, {"mode": "auto", "targets": {"cpu": 75}}, admin)[0], 200)
+        self.assertEqual(self.request("POST", "/api/bmc/dump", b"", operator)[0], 200)
+        # The sidecar decides what loosens cooling, from the role kvm-web passes on.
+        self.assertEqual(posts, [("/thermal-policy", {"targets": {"cpu": 65}, "admin": False}),
+                                 ("/thermal-policy", {"mode": "auto", "targets": {"cpu": 75}, "admin": True}),
+                                 ("/dump", {})])
+        rows = [(row["user"], row["action"], row["target"], row["result"]) for row in self.audit()]
+        self.assertEqual(rows, [("operator", "thermal_policy", "mode=auto", "denied"),
+                                ("operator", "thermal_policy", "targets=cpu:65", "ok"),
+                                ("admin", "thermal_policy", "mode=auto targets=cpu:75", "ok"),
+                                ("operator", "bmc_dump", "bmc", "ok")])
 
     def test_failed_sign_ins_are_throttled_per_client_and_audited(self):
         wrong = {"username": "admin", "password": "not-the-password"}

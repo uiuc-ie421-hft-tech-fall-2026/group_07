@@ -264,6 +264,65 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(state["fan_power_pct"], 3)  # 30 % speed is about 3 % of full power
 
 
+class ThermalPolicyTest(unittest.TestCase):
+    def test_policy_lists_each_class_with_its_bounds(self):
+        policy = Harness().controller.policy()
+        self.assertEqual((policy["mode"], policy["profile"]), ("advise", "balanced"))
+        cpu = next(item for item in policy["classes"] if item["class"] == "cpu")
+        self.assertEqual(cpu, {"class": "cpu", "default_target": 70, "target": 70, "overridden": False,
+                               "effective_target": 70, "limit": 85, "min_target": 30, "max_target": 75})
+        self.assertEqual(len(policy["classes"]), len(fans.CLASS_NAMES))
+        self.assertEqual(policy["zones"][0], {"zone": 0, "classes": ["cpu", "vrm", "dimm", "pch", "system"]})
+        self.assertEqual(policy["safety"]["stale_polls_before_hand_back"], fans.STALE_TICKS)
+
+    def test_lower_targets_drive_the_fans_harder_and_raising_needs_an_admin(self):
+        h = Harness()
+        for _ in range(3):
+            before = h.tick(cool_server(cpu=66))["zones"][0]["duty"]
+        policy = h.controller.set_policy(targets={"cpu": 60})
+        cpu = next(item for item in policy["classes"] if item["class"] == "cpu")
+        self.assertEqual((cpu["target"], cpu["overridden"], cpu["effective_target"]), (60, True, 60))
+        after = h.tick(cool_server(cpu=66))
+        self.assertGreater(after["zones"][0]["duty"], before)
+        self.assertRegex(after["zones"][0]["reason"], r"6 °C over its 60 °C target")
+        self.assertIn("CPU target set to 60 °C", [item["text"] for item in after["decisions"]])
+
+        for targets, code in (({"cpu": 75}, "admin_required"), ({"cpu": 76}, "target_out_of_range"),
+                              ({"cpu": 29}, "target_out_of_range"), ({"gpu": 50}, "invalid_targets"),
+                              ({"cpu": 65.0}, "target_out_of_range"), ({"cpu": True}, "target_out_of_range")):
+            with self.subTest(targets=targets), self.assertRaises(fans.FanError) as refused:
+                h.controller.set_policy(targets=targets, admin=code != "admin_required")
+            self.assertEqual(str(refused.exception), code)
+        # A refused change leaves everything as it was, including a mode in the same request.
+        with self.assertRaises(fans.FanError):
+            h.controller.set_policy(mode="bmc", targets={"disk": 50})
+        self.assertEqual((h.controller.mode, h.controller.targets), ("advise", {"cpu": 60}))
+        with self.assertRaises(fans.FanError) as refused:
+            h.controller.set_policy(mode="auto")
+        self.assertEqual(str(refused.exception), "admin_required")
+        policy = h.controller.set_policy(mode="auto", profile="quiet", targets={"cpu": 75, "disk": None},
+                                         admin=True)
+        self.assertEqual((policy["mode"], policy["profile"]), ("auto", "quiet"))
+        cpu = next(item for item in policy["classes"] if item["class"] == "cpu")
+        # Quiet shifts the target by 5 °C; the 85 °C limit itself never moves.
+        self.assertEqual((cpu["target"], cpu["effective_target"], cpu["limit"]), (75, 80, 85))
+        self.assertEqual(fans.thresholds({}, "cpu", 5, {"cpu": 75}), (80, 85))
+        self.assertEqual(fans.thresholds({"upper_critical": 80}, "cpu", 0, {"cpu": 75}), (65, 75))
+        state = h.tick(cool_server(cpu=86))
+        self.assertEqual(state["zones"][0]["duty"], 100)  # the limit still forces full speed
+        self.assertEqual(h.controller.set_policy(targets=None, clear_targets=True)["classes"][0]["target"], 70)
+        self.assertEqual(h.controller.targets, {})
+
+    def test_targets_survive_a_restart_and_bad_saved_ones_are_dropped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            Harness(state_path=str(path)).controller.set_policy(targets={"cpu": 62, "disk": 40})
+            self.assertEqual(json.loads(path.read_text())["targets"], {"cpu": 62, "disk": 40})
+            self.assertEqual(Harness(state_path=str(path)).controller.targets, {"cpu": 62, "disk": 40})
+            path.write_text(json.dumps({"mode": "advise", "targets": {"cpu": 99, "gpu": 50, "disk": 41}}))
+            self.assertEqual(Harness(state_path=str(path)).controller.targets, {"disk": 41})
+
+
 class SupermicroBackendTest(unittest.TestCase):
     def test_commands_and_secret_handling(self):
         calls = []
@@ -472,9 +531,9 @@ class SidecarFanApiTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_port}"
 
-        def call(method, body=None):
+        def call(method, body=None, path="/fans"):
             data = json.dumps(body).encode() if body is not None else None
-            request = urllib.request.Request(base + "/fans", data=data, method=method,
+            request = urllib.request.Request(base + path, data=data, method=method,
                                              headers={"Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(request, timeout=2) as response:
@@ -494,6 +553,30 @@ class SidecarFanApiTest(unittest.TestCase):
         self.assertEqual((status, state["mode"], state["profile"]), (200, "bmc", "quiet"))
         call = self.serve(control=True)
         self.assertEqual(call("POST", {"mode": "auto"})[1]["mode"], "auto")
+
+    def test_thermal_policy_api(self):
+        call = self.serve(control=False)
+
+        def policy(body=None):
+            return call("POST" if body is not None else "GET", body, "/thermal-policy")
+
+        status, state = policy()
+        self.assertEqual((status, state["mode"], len(state["classes"])), (200, "advise", len(fans.CLASS_NAMES)))
+        status, state = policy({"profile": "cool", "targets": {"cpu": 60}})
+        cpu = next(item for item in state["classes"] if item["class"] == "cpu")
+        self.assertEqual((status, state["profile"], cpu["effective_target"]), (200, "cool", 52))
+        # Without the admin flag kvm-web adds, nothing may loosen cooling.
+        self.assertEqual(policy({"targets": {"cpu": 72}}), (403, {"error": "admin_required"}))
+        self.assertEqual(policy({"targets": {"cpu": 72}, "admin": True})[0], 200)
+        self.assertEqual(policy({"mode": "auto", "admin": True}), (403, {"error": "fan_control_disabled"}))
+        self.assertEqual(policy({"targets": {"cpu": 90}, "admin": True}), (400, {"error": "target_out_of_range"}))
+        for bad in ({}, {"admin": True}, {"admin": "yes", "mode": "bmc"}, {"speed": 100}, [],
+                    {"targets": [60]}):
+            with self.subTest(bad=bad):
+                self.assertEqual(policy(bad)[0], 400)
+        status, state = policy({"targets": None})
+        self.assertEqual((status, [item["overridden"] for item in state["classes"]]),
+                         (200, [False] * len(fans.CLASS_NAMES)))
 
 
 if __name__ == "__main__":

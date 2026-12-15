@@ -62,8 +62,8 @@ Do **not** call `/api/boot-images` from the Media tab.
 | Sensors | `GET /api/bmc/sensors` + `/ws/telemetry` |
 | SEL | `GET /api/bmc/events` |
 | Serial | `/ws/serial` |
-| Thermal policy | `/api/bmc/thermal-policy` |
-| Dump | `POST /api/bmc/dump` |
+| Thermal policy | `GET/POST /api/bmc/thermal-policy` (mode, profile, per-class targets; raising a target or `auto` is admin-only) |
+| Dump | `POST /api/bmc/dump` → bounded JSON diagnostic dump (operator+; 409 busy, 429 too soon) |
 | Health | `GET /api/bmc/health` |
 | Sensor/event freshness | Read `stale` and `observed_at` from authenticated `/api/bmc/sensors` and `/api/bmc/events`; an absent BMC remains capability-off. |
 

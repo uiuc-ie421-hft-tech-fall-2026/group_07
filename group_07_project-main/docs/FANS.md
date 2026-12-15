@@ -66,6 +66,24 @@ The probe reads temperatures and fans from `Chassis/Sensors` or, on older BMCs s
 
 `POST` needs the BMC to be verified (`KVM_BMC_VERIFIED=1`); otherwise the console answers 503 `bmc_unavailable`. `GET` goes to the sidecar either way, but the BMC tab shows fan control only on a verified BMC.
 
+### Thermal policy
+
+`/api/bmc/thermal-policy` is the controller's policy as a whole: mode, profile and per-class target overrides.
+
+| Call | Behaviour |
+|---|---|
+| `GET /api/bmc/thermal-policy` | `mode`, `profile`, `modes`, `profiles` (offset and floor of each), `control_enabled`, `min_duty`, `fan_min_duty`, `zones[{zone,classes}]`, `classes[{class,default_target,target,overridden,effective_target,limit,min_target,max_target}]` and `safety` (the fixed protections above). `effective_target` is the class target after the profile's offset; a sensor whose BMC publishes an upper critical threshold may get a lower one. |
+| `POST /api/bmc/thermal-policy` `{mode?, profile?, targets?}` | `targets` maps a sensor class (cpu, vrm, dimm, pch, disk, pcie, peripheral, system) to whole °C, or to `null` to go back to the built-in target; `"targets": null` drops every override. Overrides are base targets: the profile's offset still applies. Answers the new policy. Audited as `thermal_policy` via `bmc`. |
+
+The class **limits never change**, nor do the protections: a sensor at its limit, a critical sensor or a failed fan still sends the zones to 100 %, and stale telemetry still hands the fans back. A target must lie between 30 °C and 10 °C under its class limit (`400 target_out_of_range`). Who may change what:
+
+- A viewer reads only.
+- An operator may change the mode between `bmc` and `advise`, pick any profile (as with `/api/bmc/fans`), lower a class target, or put targets back to their defaults.
+- Only an admin may switch to `auto` (kvm-web answers `403 forbidden` and audits `denied`) or raise a target above its built-in value, which runs that class hotter (the sidecar answers `403 admin_required`). kvm-web tells the sidecar whether the session is an admin; the sidecar holds the built-in targets, so it decides what loosens cooling.
+- `POST` needs `KVM_BMC_VERIFIED=1`, as for `/api/bmc/fans`; `auto` still needs `FAN_CONTROL=1`.
+
+The whole request is checked before anything changes, so a refused target leaves the mode and profile as they were. Overrides are kept in the state file with the mode and profile; an override outside today's bounds is dropped when the file is read.
+
 ## Trying it on the server
 
 1. Probe the BMC (`python3 services/kvm-bmc/probe.py --snapshot`) and check that the temperatures and fans you expect are listed.

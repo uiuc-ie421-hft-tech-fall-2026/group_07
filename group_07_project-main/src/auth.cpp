@@ -37,6 +37,22 @@ std::string g_session_dir;
 int g_session_ttl = kDefaultTtlSec;
 bool g_auth_disabled = false;
 std::string g_monitor_token;  // empty: the monitor token is disabled
+std::string g_internal_token;  // empty: POST /api/audit/internal is disabled
+
+// Short-lived WHEP tokens from GET /api/video/token, for players that cannot send
+// the session cookie. Each is bound to the session that asked for it and ends with
+// it; /api/auth/verify accepts one only for a /whep/ request (see video_token_allows).
+struct VideoToken {
+  std::string session;  // "" with auth disabled
+  std::string user;
+  time_t expires = 0;
+  uint64_t serial = 0;  // issue order, so the oldest can be dropped first
+};
+const int kVideoTokenTtlSec = 60;
+const size_t kVideoTokensPerSession = 8;
+const size_t kVideoTokensMax = 1024;
+std::mutex g_video_mu;
+std::map<std::string, VideoToken> g_video_tokens;
 
 // Failed sign-ins per client address. Password checks are deliberately slow and
 // run on the control loop, so repeated guesses are refused before the check.
@@ -424,6 +440,108 @@ void json_error(struct mg_connection *c, int status, const char *err, const char
                 "{\"error\":\"%s\",\"message\":\"%s\"}\n", err, msg);
 }
 
+// A fresh random token for a local service, written to `path` (mode 0600) and
+// returned, or "" if it could not be written. Never sent to browsers.
+std::string write_service_token(const std::string &path, const char *what) {
+  std::string token = random_token_hex(32);
+  size_t slash = path.rfind('/');
+  if (slash != std::string::npos && slash > 0) mkdir_p(path.substr(0, slash), 0755);
+  std::string temporary = path + ".tmp";
+  int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+  bool written = fd >= 0 && fchmod(fd, 0600) == 0 &&
+                 write(fd, token.data(), token.size()) == static_cast<ssize_t>(token.size());
+  if (fd >= 0) close(fd);
+  if (written && rename(temporary.c_str(), path.c_str()) == 0) return token;
+  unlink(temporary.c_str());
+  std::cerr << "Warning: could not write the " << what << " token to " << path << std::endl;
+  return "";
+}
+
+bool token_matches(const struct mg_str *given, const std::string &expected) {
+  if (!given || expected.empty() || given->len != expected.size()) return false;
+  unsigned char difference = 0;
+  for (size_t i = 0; i < given->len; ++i) difference |= given->buf[i] ^ expected[i];
+  return difference == 0;
+}
+
+// Whether a forwarded URI names a WHEP resource, and nothing else: "/whep/" then
+// path segments of letters, digits, '-', '_' and '.', with no empty, "." or ".."
+// segment and no escapes. Caddy routes such a path to MediaMTX exactly as written,
+// so a token cannot be stretched to another route by a path that cleans differently.
+bool whep_path(const std::string &path) {
+  if (path.compare(0, 6, "/whep/") != 0 || path.size() > 256) return false;
+  size_t start = 6;
+  while (start <= path.size()) {
+    size_t end = path.find('/', start);
+    if (end == std::string::npos) end = path.size();
+    std::string segment = path.substr(start, end - start);
+    if (segment.empty() || segment == "." || segment == "..") return false;
+    for (unsigned char ch : segment) {
+      if (!std::isalnum(ch) && ch != '-' && ch != '_' && ch != '.') return false;
+    }
+    start = end + 1;
+  }
+  return true;
+}
+
+// For Caddy's forward_auth: true when the original request (X-Forwarded-Uri) is
+// a WHEP request carrying a live video token whose session is still valid.
+bool video_token_allows(const struct mg_http_message *hm) {
+  struct mg_str *forwarded = mg_http_get_header((struct mg_http_message *)hm, "X-Forwarded-Uri");
+  if (!forwarded || forwarded->len == 0 || forwarded->len > 1024) return false;
+  std::string uri(forwarded->buf, forwarded->len);
+  size_t question = uri.find('?');
+  if (question == std::string::npos || !whep_path(uri.substr(0, question))) return false;
+  std::string query_text = uri.substr(question + 1);
+  struct mg_str query = mg_str_n(query_text.data(), query_text.size());
+  char given[80] = {0};
+  if (mg_http_get_var(&query, "token", given, sizeof(given)) != 64) return false;
+  VideoToken found;
+  {
+    std::lock_guard<std::mutex> lock(g_video_mu);
+    auto it = g_video_tokens.find(given);
+    if (it == g_video_tokens.end()) return false;
+    if (it->second.expires <= std::time(nullptr)) {
+      g_video_tokens.erase(it);
+      return false;
+    }
+    found = it->second;
+  }
+  // Signing out, or losing the account or its role, ends the token with the session.
+  AuthUser current;
+  return auth_session_token_valid(found.session, &current) && current.user == found.user;
+}
+
+// Issue a video token for the session `session` (user `user`). Expired tokens are
+// dropped; a session holding the most tokens loses its oldest.
+std::string issue_video_token(const std::string &session, const std::string &user) {
+  std::string token = random_token_hex(32);
+  std::lock_guard<std::mutex> lock(g_video_mu);
+  time_t now = std::time(nullptr);
+  auto oldest_of = [&](bool same_session) {
+    auto oldest = g_video_tokens.end();
+    for (auto it = g_video_tokens.begin(); it != g_video_tokens.end(); ++it) {
+      if (same_session && it->second.session != session) continue;
+      if (oldest == g_video_tokens.end() || it->second.serial < oldest->second.serial) oldest = it;
+    }
+    return oldest;
+  };
+  size_t held = 0;
+  for (auto it = g_video_tokens.begin(); it != g_video_tokens.end();) {
+    if (it->second.expires <= now) {
+      it = g_video_tokens.erase(it);
+      continue;
+    }
+    if (it->second.session == session) ++held;
+    ++it;
+  }
+  if (held >= kVideoTokensPerSession) g_video_tokens.erase(oldest_of(true));
+  if (g_video_tokens.size() >= kVideoTokensMax) g_video_tokens.erase(oldest_of(false));
+  static uint64_t issued = 0;
+  g_video_tokens[token] = VideoToken{session, user, now + kVideoTokenTtlSec, ++issued};
+  return token;
+}
+
 }  // namespace
 
 void auth_init() {
@@ -468,23 +586,15 @@ void auth_init() {
   // A fresh read-only token for the hub monitor on every start. It is only
   // readable by this service's user and is never sent to browsers.
   const std::string monitor_path = env_or("KVM_MONITOR_TOKEN_PATH", "/run/kvm/monitor.token");
-  g_monitor_token.clear();
-  if (monitor_path != "off") {
-    std::string token = random_token_hex(32);
-    size_t slash = monitor_path.rfind('/');
-    if (slash != std::string::npos && slash > 0) mkdir_p(monitor_path.substr(0, slash), 0755);
-    std::string temporary = monitor_path + ".tmp";
-    int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    bool written = fd >= 0 && fchmod(fd, 0600) == 0 &&
-                   write(fd, token.data(), token.size()) == static_cast<ssize_t>(token.size());
-    if (fd >= 0) close(fd);
-    if (written && rename(temporary.c_str(), monitor_path.c_str()) == 0) {
-      g_monitor_token = token;
-    } else {
-      unlink(temporary.c_str());
-      std::cerr << "Warning: could not write the monitor token to " << monitor_path << std::endl;
-    }
-  }
+  g_monitor_token = monitor_path != "off" ? write_service_token(monitor_path, "monitor") : "";
+
+  // Likewise a token for local services that append to the audit log through
+  // POST /api/audit/internal. By default it sits beside the monitor token.
+  size_t monitor_slash = monitor_path.rfind('/');
+  const std::string internal_default = monitor_path != "off" && monitor_slash != std::string::npos
+      ? monitor_path.substr(0, monitor_slash + 1) + "audit.token" : "/run/kvm/audit.token";
+  const std::string internal_path = env_or("KVM_AUDIT_TOKEN_PATH", internal_default.c_str());
+  g_internal_token = internal_path != "off" ? write_service_token(internal_path, "audit") : "";
 
   std::cout << "Auth: conf=" << g_auth_conf
             << " sessions=" << g_session_dir
@@ -705,12 +815,32 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
   }
 
   if (mg_match(hm->uri, mg_str("/api/auth/verify"), NULL)) {
-    // Caddy forward_auth: 204 if valid, 401 otherwise. No body.
-    if (auth_check(hm, nullptr)) {
+    // Caddy forward_auth: 204 if valid, 401 otherwise. No body. A video token
+    // counts only for the WHEP request Caddy is asking about, never as a session.
+    if (auth_check(hm, nullptr) || video_token_allows(hm)) {
       mg_http_reply(c, 204, "", "");
     } else {
       mg_http_reply(c, 401, "", "");
     }
+    return true;
+  }
+
+  if (mg_match(hm->uri, mg_str("/api/video/token"), NULL)) {
+    if (mg_strcasecmp(hm->method, mg_str("GET")) != 0) {
+      json_error(c, 405, "method_not_allowed", "GET required");
+      return true;
+    }
+    // Any signed-in role may watch the video, as with the session cookie itself.
+    AuthUser u;
+    if (!auth_check(hm, &u) || u.role == "monitor") {
+      json_error(c, 401, "unauthorized", "authentication required");
+      return true;
+    }
+    std::string token = issue_video_token(auth_session_token(hm), u.user);
+    // Never written to the audit log or console output.
+    mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                  "{\"url\":\"/whep/hdmi/whep?token=%s\",\"token\":\"%s\",\"expires_in\":%d}\n",
+                  token.c_str(), token.c_str(), kVideoTokenTtlSec);
     return true;
   }
 
@@ -773,6 +903,11 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
   }
 
   return false;
+}
+
+bool auth_internal_token_valid(const struct mg_http_message *hm) {
+  return token_matches(mg_http_get_header((struct mg_http_message *)hm, "X-KVM-Internal-Token"),
+                       g_internal_token);
 }
 
 bool auth_is_admin(const AuthUser &u) { return u.role == "admin"; }

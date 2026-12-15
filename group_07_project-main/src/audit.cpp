@@ -1,9 +1,11 @@
 #include "audit.hpp"
+#include "auth.hpp"
 #include "vendor/cJSON.h"
 
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <algorithm>
 #include <fcntl.h>
@@ -104,6 +106,110 @@ off_t audit_max_bytes() {
   return (end && *end == '\0' && value >= 0) ? static_cast<off_t>(value) : 16 * 1024 * 1024;
 }
 
+// POST /api/audit/internal: one record from a local service. The body is small
+// and every field is checked, so a record reads like kvm-web's own.
+constexpr size_t kInternalBodyMax = 8192;
+constexpr size_t kInternalMetaMax = 4096;
+
+struct InternalRecord {
+  std::string user;
+  std::string action;
+  std::string target;
+  std::string result;
+  std::string meta;  // a JSON object with "source" set
+};
+
+// Lower-case word: a letter, then up to max-1 of letters, digits and `extra`.
+bool word_ok(const std::string &value, size_t max, const char *extra) {
+  if (value.empty() || value.size() > max || value[0] < 'a' || value[0] > 'z') return false;
+  for (char ch : value) {
+    bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || std::strchr(extra, ch);
+    if (!ok || ch == '\0') return false;
+  }
+  return true;
+}
+
+// Free text for user and target: printable, no control characters.
+bool text_ok(const std::string &value, size_t max) {
+  if (value.size() > max) return false;
+  for (unsigned char ch : value) {
+    if (ch < 0x20 || ch == 0x7f) return false;
+  }
+  return true;
+}
+
+bool parse_internal_record(const struct mg_str &body, InternalRecord *out, std::string *problem) {
+  cJSON *root = cJSON_ParseWithLength(body.buf, body.len);
+  struct Cleanup {
+    cJSON *item;
+    ~Cleanup() { cJSON_Delete(item); }
+  } cleanup{root};
+  if (!cJSON_IsObject(root)) {
+    *problem = "body must be a JSON object";
+    return false;
+  }
+  for (cJSON *item = root->child; item; item = item->next) {
+    const std::string key = item->string ? item->string : "";
+    if (key != "source" && key != "action" && key != "result" && key != "user" && key != "target" &&
+        key != "meta") {
+      *problem = "unknown field";
+      return false;
+    }
+  }
+  auto string_field = [&](const char *name, std::string *value) {
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, name);
+    if (!item) return true;
+    if (!cJSON_IsString(item) || !item->valuestring) return false;
+    *value = item->valuestring;
+    return true;
+  };
+  std::string source;
+  if (!string_field("source", &source) || !word_ok(source, 32, "-")) {
+    *problem = "source must be a service name such as kvm-hub";
+    return false;
+  }
+  if (!string_field("action", &out->action) || !word_ok(out->action, 64, "_.-")) {
+    *problem = "action must be a lower-case name of up to 64 characters";
+    return false;
+  }
+  if (!string_field("result", &out->result) || !word_ok(out->result, 32, "_")) {
+    *problem = "result must be a lower-case word such as ok or error";
+    return false;
+  }
+  out->user.clear();
+  if (!string_field("user", &out->user) || !text_ok(out->user, 64)) {
+    *problem = "user must be text of up to 64 characters";
+    return false;
+  }
+  if (out->user.empty()) out->user = source;
+  out->target.clear();
+  if (!string_field("target", &out->target) || !text_ok(out->target, 256)) {
+    *problem = "target must be text of up to 256 characters";
+    return false;
+  }
+  cJSON *meta = cJSON_GetObjectItemCaseSensitive(root, "meta");
+  if (meta && !cJSON_IsObject(meta)) {
+    *problem = "meta must be a JSON object";
+    return false;
+  }
+  cJSON *record_meta = meta ? cJSON_Duplicate(meta, 1) : cJSON_CreateObject();
+  if (!record_meta) {
+    *problem = "meta could not be read";
+    return false;
+  }
+  cJSON_DeleteItemFromObjectCaseSensitive(record_meta, "source");
+  cJSON_AddStringToObject(record_meta, "source", source.c_str());
+  char *printed = cJSON_PrintUnformatted(record_meta);
+  cJSON_Delete(record_meta);
+  out->meta = printed ? printed : "";
+  if (printed) cJSON_free(printed);
+  if (out->meta.empty() || out->meta.size() > kInternalMetaMax) {
+    *problem = "meta must be at most 4096 bytes";
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 std::vector<std::string> audit_tail_lines(const std::string &path, size_t want,
@@ -164,16 +270,17 @@ void audit_init() {
   std::cout << "Audit: path=" << g_audit_path << std::endl;
 }
 
-void audit_log(const std::string &user, const std::string &action,
-               const std::string &target, const std::string &via,
-               const std::string &result, const std::string &meta_json) {
-  if (g_audit_path.empty()) return;
+std::string audit_log(const std::string &user, const std::string &action,
+                      const std::string &target, const std::string &via,
+                      const std::string &result, const std::string &meta_json) {
+  if (g_audit_path.empty()) return "";
 
   std::string meta = meta_json.empty() ? "{}" : meta_json;
+  const std::string request_id = random_id();
   std::ostringstream line;
   line << "{"
        << "\"ts\":\"" << iso8601_now() << "\","
-       << "\"request_id\":\"" << random_id() << "\","
+       << "\"request_id\":\"" << request_id << "\","
        << "\"user\":\"" << json_escape(user) << "\","
        << "\"action\":\"" << json_escape(action) << "\","
        << "\"target\":\"" << json_escape(target) << "\","
@@ -194,10 +301,56 @@ void audit_log(const std::string &user, const std::string &action,
   std::ofstream out(g_audit_path, std::ios::app);
   if (!out.is_open()) {
     std::cerr << "audit: failed to open " << g_audit_path << std::endl;
-    return;
+    return "";
   }
   out << line.str();
   out.flush();
+  return out ? request_id : "";
+}
+
+bool audit_handle_internal(struct mg_connection *c, struct mg_http_message *hm) {
+  if (!mg_match(hm->uri, mg_str("/api/audit/internal"), NULL)) return false;
+  const char *json = "Content-Type: application/json\r\nCache-Control: no-store\r\n";
+  if (mg_strcasecmp(hm->method, mg_str("POST")) != 0) {
+    mg_http_reply(c, 405, json, "{\"error\":\"method_not_allowed\",\"message\":\"POST required\"}\n");
+    return true;
+  }
+  // Only a service on this machine, talking to kvm-web directly. Caddy is also on
+  // loopback but always adds X-Forwarded-For, so anything it forwards is refused
+  // here, token or not; a browser's session cookie never counts.
+  char peer[64];
+  mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
+  const std::string address = peer;
+  const bool loopback = address.compare(0, 4, "127.") == 0 || address == "::1" || address == "[::1]";
+  if (!loopback || mg_http_get_header(hm, "X-Forwarded-For") || mg_http_get_header(hm, "X-Forwarded-Host") ||
+      mg_http_get_header(hm, "Forwarded")) {
+    mg_http_reply(c, 403, json, "{\"error\":\"internal_only\",\"message\":\"local services only\"}\n");
+    return true;
+  }
+  if (!auth_internal_token_valid(hm)) {
+    mg_http_reply(c, 401, json,
+                  "{\"error\":\"unauthorized\",\"message\":\"the internal audit token is required\"}\n");
+    return true;
+  }
+  if (hm->body.len > kInternalBodyMax) {
+    mg_http_reply(c, 413, json, "{\"error\":\"too_large\",\"message\":\"record too large\"}\n");
+    return true;
+  }
+  InternalRecord record;
+  std::string problem;
+  if (!parse_internal_record(hm->body, &record, &problem)) {
+    mg_http_reply(c, 400, json, "{\"error\":\"invalid_record\",\"message\":\"%s\"}\n", problem.c_str());
+    return true;
+  }
+  // ts, request_id and via are kvm-web's own; a service cannot set them.
+  const std::string id = audit_log(record.user, record.action, record.target, "internal",
+                                   record.result, record.meta);
+  if (id.empty()) {
+    mg_http_reply(c, 500, json, "{\"error\":\"audit_unavailable\",\"message\":\"the record was not written\"}\n");
+    return true;
+  }
+  mg_http_reply(c, 200, json, "{\"status\":\"ok\",\"request_id\":\"%s\"}\n", id.c_str());
+  return true;
 }
 
 bool audit_handle_http(struct mg_connection *c, struct mg_http_message *hm) {

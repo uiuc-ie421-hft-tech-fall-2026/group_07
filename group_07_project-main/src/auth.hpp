@@ -26,7 +26,7 @@ bool auth_check(const struct mg_http_message *hm, AuthUser *out);
 std::string auth_session_token(const struct mg_http_message *hm);
 bool auth_session_token_valid(const std::string &token, AuthUser *out = nullptr);
 
-// Handle /api/auth/* routes. Returns true if handled.
+// Handle /api/auth/* routes and GET /api/video/token. Returns true if handled.
 bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm);
 
 // Build Set-Cookie / clear-Cookie header fragments (includes trailing CRLF pairs as needed).
@@ -40,6 +40,10 @@ bool auth_request_is_secure(const struct mg_http_message *hm);
 // Returns false if missing/expired/wrong user/action (does not consume on mismatch).
 bool auth_consume_confirm_token(const std::string &token, const std::string &user,
                                 const std::string &action);
+
+// True if the request carries the local services' audit token (X-KVM-Internal-Token),
+// which kvm-web writes to KVM_AUDIT_TOKEN_PATH at startup. A session never counts.
+bool auth_internal_token_valid(const struct mg_http_message *hm);
 
 // True if role is admin (case-sensitive per catalog: "admin").
 bool auth_is_admin(const AuthUser &u);

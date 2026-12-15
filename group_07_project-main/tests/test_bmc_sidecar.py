@@ -233,5 +233,128 @@ class BmcHistoryTest(unittest.TestCase):
         self.assertLess(len(body), 200000)  # the kvm-web proxy refuses larger replies
 
 
+class BmcDumpTest(unittest.TestCase):
+    def make_client(self, reads, sel_size=3):
+        class FakeClient:
+            def __init__(self, _config):
+                pass
+
+            def snapshot(self):
+                return {"power": {"state": "on", "source": "bmc"}, "firmwareVersion": "3.19",
+                        "sensors": [], "events": []}
+
+            def dump_sections(self):
+                def failing():
+                    error = RuntimeError("secret BMC detail")
+                    error.kind = "timeout"
+                    raise error
+
+                def sel():
+                    reads.append("sel")
+                    return {"entries": sel_size, "events": [{"id": str(i), "event": "x" * 400}
+                                                             for i in range(sel_size)]}
+
+                return [("power", lambda: reads.append("power") or "on"),
+                        ("chassis", failing),
+                        ("inventory", lambda: reads.append("inventory") or {"fru": {"Board Product": "X9DRL",
+                                                                                     "Junk": object()}}),
+                        ("sel", sel)]
+        return FakeClient
+
+    def test_dump_collects_sections_bounds_them_and_reports_failures_plainly(self):
+        reads = []
+        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3},
+                                      client_factory=self.make_client(reads))
+        cache.poll_once()
+        dump = sidecar.Dumper(cache).run()
+        self.assertEqual(dump["format"], "kvm-bmc-dump/1")
+        self.assertEqual(dump["cache"]["firmwareVersion"], "3.19")
+        self.assertEqual(dump["sections"]["power"], "on")
+        self.assertEqual(dump["sections"]["inventory"], {"fru": {"Board Product": "X9DRL", "Junk": None}})
+        self.assertEqual(dump["errors"], {"chassis": "timeout"})
+        self.assertNotIn("secret", json.dumps(dump))
+        self.assertEqual((dump["skipped"], dump["truncated"]), ([], False))
+        self.assertEqual(reads, ["power", "inventory", "sel"])
+
+    def test_dump_stops_at_its_time_budget_and_fits_the_proxy_limit(self):
+        ticks = [0.0]
+        reads = []
+        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3},
+                                      client_factory=self.make_client(reads, sel_size=5000))
+
+        def clock():
+            ticks[0] += 20   # every read of the clock is twenty seconds later
+            return ticks[0]
+
+        dump = sidecar.Dumper(cache, clock=clock, budget_s=45).run()
+        self.assertEqual(reads, ["power"])
+        self.assertEqual(dump["skipped"], ["inventory", "sel"])
+        big = sidecar.Dumper(cache, interval_s=0).run()
+        self.assertTrue(big["truncated"])
+        self.assertLessEqual(len(json.dumps(big, separators=(",", ":"))), sidecar.DUMP_MAX_BYTES)
+        self.assertGreater(len(big["sections"]["sel"]["events"]), 0)
+
+    def test_dump_endpoint_runs_one_at_a_time_and_not_too_often(self):
+        reads = []
+        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3},
+                                      client_factory=self.make_client(reads))
+        dumper = sidecar.Dumper(cache, interval_s=30)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar.handler_for(cache, dumper=dumper))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 1)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        def post(data=b"{}"):
+            request = urllib.request.Request(base + "/dump", data=data, method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as error:
+                return error.code, json.load(error)
+
+        status, dump = post()
+        self.assertEqual((status, dump["sections"]["power"]), (200, "on"))
+        status, busy = post()
+        self.assertEqual((status, busy["error"]), (429, "dump_too_soon"))
+        self.assertGreaterEqual(busy["retry_after_s"], 1)
+        with dumper.running:
+            dumper.last_at = None
+            self.assertEqual(post(), (409, {"error": "dump_in_progress"}))
+        self.assertEqual(post(b"x" * 300)[0], 400)
+        with self.assertRaises(urllib.error.HTTPError) as read:
+            urllib.request.urlopen(base + "/dump", timeout=2)
+        self.assertEqual(read.exception.code, 404)
+
+        off = sidecar.SnapshotCache({"enabled": False})
+        self.assertEqual(sidecar.Dumper(off).build()["sections"], {})
+
+    def test_redfish_dump_is_a_bounded_summary_without_credentials(self):
+        resources = {
+            "/redfish/v1/": {"RedfishVersion": "1.6.0", "Systems": {"@odata.id": "/redfish/v1/Systems"},
+                             "Chassis": {"@odata.id": "/redfish/v1/Chassis"},
+                             "Managers": {"@odata.id": "/redfish/v1/Managers"}},
+            "/redfish/v1/Systems": {"Members": [{"@odata.id": "/redfish/v1/Systems/1"}]},
+            "/redfish/v1/Systems/1": {"Id": "1", "Model": "X10DRU-i+", "SerialNumber": "S1",
+                                      "PowerState": "On", "Boot": {"BootSourceOverrideTarget": "Pxe"}},
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {"Id": "1", "ChassisType": "RackMount"},
+            "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
+            "/redfish/v1/Managers/1": {"Id": "1", "FirmwareVersion": "3.80"},
+        }
+        client = sidecar.RedfishClient({"host": "192.0.2.1", "user": "admin", "password": "secret",
+                                        "verify_tls": True}, transport=lambda path: resources[path])
+        sections = dict(client.dump_sections())
+        inventory = sections["inventory"]()
+        self.assertEqual(inventory["system"], {"Id": "1", "Model": "X10DRU-i+", "SerialNumber": "S1",
+                                               "PowerState": "On"})
+        self.assertEqual(inventory["manager"]["FirmwareVersion"], "3.80")
+        self.assertEqual(sections["power"](), {"state": "on", "source": "bmc"})
+        self.assertEqual(sections["sel"](), {"events": []})
+        self.assertNotIn("secret", json.dumps(inventory))
+
+
 if __name__ == "__main__":
     unittest.main()

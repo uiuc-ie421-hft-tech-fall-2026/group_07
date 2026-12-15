@@ -144,6 +144,54 @@ class BmcPowerProxyTest(unittest.TestCase):
         self.assertEqual(events, sorted([("mode=auto profile=quiet", "bmc", "ok"),
                                          ("profile=cool", "bmc", "ok"), ("mode=auto", "bmc", "denied")]))
 
+    def test_thermal_policy_is_read_validated_forwarded_with_the_role_and_audited(self):
+        server = self.start(verified=True)
+        status, _, body = server.request("/api/bmc/thermal-policy")
+        self.assertEqual((status, json.loads(body)["path"]), (200, "/thermal-policy"))
+
+        def policy(body):
+            status, _, reply = server.request("/api/bmc/thermal-policy", "POST", body)
+            return status, json.loads(reply)
+
+        self.assertEqual(policy({"mode": "advise", "profile": "cool", "targets": {"cpu": 65, "disk": None}}),
+                         (200, {"status": "ok"}))
+        self.assertEqual(policy({"targets": None})[0], 200)
+        # The lab user is an admin, so the sidecar is told it may loosen cooling.
+        self.assertEqual(SidecarHandler.posts, [
+            ("/thermal-policy", {"mode": "advise", "profile": "cool", "targets": {"cpu": 65, "disk": None},
+                                 "admin": True}),
+            ("/thermal-policy", {"targets": None, "admin": True})])
+        for bad in ({}, {"mode": "turbo"}, {"profile": "silent"}, {"targets": {"gpu": 60}},
+                    {"targets": {"cpu": 65.5}}, {"targets": {"cpu": "65"}}, {"targets": [65]},
+                    {"admin": False, "mode": "advise"}, {"speed": 100}, "[]", "x"):
+            with self.subTest(bad=bad):
+                status, reply = policy(bad)
+                self.assertEqual((status, reply["error"]), (400, "invalid_thermal_policy"))
+        self.assertEqual(len(SidecarHandler.posts), 2)
+        SidecarHandler.post_status = 403
+        self.assertEqual(policy({"targets": {"cpu": 75}}), (403, {"error": "x"}))  # the sidecar's answer
+        status, _, body = server.request("/api/audit?action=thermal_policy")
+        events = sorted((event["target"], event["via"], event["result"]) for event in json.loads(body))
+        self.assertEqual(events, sorted([("mode=advise profile=cool targets=cpu:65,disk:default", "bmc", "ok"),
+                                         ("targets=default", "bmc", "ok"), ("targets=cpu:75", "bmc", "denied")]))
+
+    def test_thermal_policy_changes_need_a_verified_bmc(self):
+        server = self.start(verified=False)
+        status, _, reply = server.request("/api/bmc/thermal-policy", "POST", {"mode": "advise"})
+        self.assertEqual((status, json.loads(reply)["error"]), (503, "bmc_unavailable"))
+        self.assertEqual(SidecarHandler.posts, [])
+
+    def test_dump_is_forwarded_relayed_and_audited(self):
+        server = self.start(verified=False)  # read-only: no verification needed
+        status, _, reply = server.request("/api/bmc/dump", "POST", b"")
+        self.assertEqual((status, json.loads(reply)), (200, {"status": "ok"}))
+        self.assertEqual(SidecarHandler.posts, [("/dump", {})])
+        self.assertEqual(server.request("/api/bmc/dump")[0], 405)
+        SidecarHandler.post_status = 429
+        self.assertEqual(server.request("/api/bmc/dump", "POST", b"")[0], 429)
+        status, _, body = server.request("/api/audit?action=bmc_dump")
+        self.assertEqual(sorted(event["result"] for event in json.loads(body)), ["busy", "ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
