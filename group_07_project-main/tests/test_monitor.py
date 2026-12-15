@@ -45,6 +45,14 @@ class Opener:
 
 
 class AlertRuleTest(unittest.TestCase):
+    def test_remote_capture_alert_ignores_target_power_state(self):
+        state = {"capture_node_expected": True,
+                 "observation": {"power": {"state": "off"},
+                                 "video_health": {"ok": False, "last_frame_age_s": None}}}
+        self.assertEqual([item["id"] for item in monitor.evaluate(state)], ["capture_node_stale"])
+        state["observation"]["video_health"]["ok"] = True
+        self.assertEqual(monitor.evaluate(state), [])
+
     def test_rules_match_the_shared_cases(self):
         cases = json.loads((SERVICE / "alert-cases.json").read_text())["cases"]
         self.assertGreaterEqual(len(cases), 12)

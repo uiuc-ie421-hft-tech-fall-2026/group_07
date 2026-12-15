@@ -19,3 +19,7 @@ writes `/run/kvm/last_frame.jpg` and `/run/kvm/last_frame`, which the existing
 snapshot and health APIs read. A stalled or disconnected stream stops updating
 the hub heartbeat. Verify the receiver and node with an actual capture device
 before using health status as evidence.
+
+Set `CAPTURE_NODE=1` in `/etc/kvm/monitor.conf` and enable `kvm-monitor` to
+receive a capture-node alert when the incoming frames go stale, regardless of
+target power state. Configure a webhook or email channel there for delivery.

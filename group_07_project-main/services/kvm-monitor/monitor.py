@@ -63,7 +63,10 @@ def evaluate(state):
     observation = state.get("observation") if isinstance(state.get("observation"), dict) else {}
     power = observation.get("power", {}).get("state") if isinstance(observation.get("power"), dict) else None
     video = observation.get("video_health")
-    if isinstance(video, dict) and video.get("ok") is False and power != "off":
+    if state.get("capture_node_expected") and isinstance(video, dict) and video.get("ok") is False:
+        add("capture_node_stale", "warn", "Capture node stream unavailable",
+            "The hub is not receiving fresh frames from the remote capture node.", "monitoring")
+    if isinstance(video, dict) and video.get("ok") is False and power != "off" and not state.get("capture_node_expected"):
         add("video_stale", "warn", "No fresh video from the target",
             "The target reports power on but frames are not arriving." if power == "on"
             else "Frames are not arriving and the power state is unknown.")
@@ -513,6 +516,7 @@ class Monitor:
     def poll_once(self):
         now = self.clock()
         state = self.client.collect()
+        state["capture_node_expected"] = self.config.get("capture_node", False)
         self.last_check_ok = isinstance(state.get("observation"), dict)
         alerts = evaluate(state)
         if self.config.get("fleet_path"):
@@ -598,7 +602,7 @@ def read_config(path):
                 "tracking_path": "/var/lib/kvm/alerts/tracking.json",
                 "fleet_path": "/var/lib/kvm/agent/fleet-servers.json",
                 "poll_s": 15, "raise_after": 2, "clear_after": 2, "remind_s": 3600, "notify_cleared": True,
-                "hub_name": "hub", "webhook_url": "", "webhook_format": "json", "smtp_host": "", "smtp_port": 587,
+                "hub_name": "hub", "capture_node": False, "webhook_url": "", "webhook_format": "json", "smtp_host": "", "smtp_port": 587,
                 "smtp_user": "", "smtp_password": "", "smtp_from": "", "smtp_to": "", "smtp_starttls": True}
     path = Path(path)
     if not path.exists():
@@ -657,7 +661,9 @@ def main(argv=None):
         return 0 if all(result == "ok" for result in results.values()) else 1
     client = HubClient(config["base_url"], config["token_path"])
     if args.once:
-        alerts = evaluate(client.collect()) + evaluate_fleet(read_fleet(config["fleet_path"]), time.time())
+        state = client.collect()
+        state["capture_node_expected"] = config.get("capture_node", False)
+        alerts = evaluate(state) + evaluate_fleet(read_fleet(config["fleet_path"]), time.time())
         print(json.dumps(alerts, indent=2))
         return 0
     if not config["enabled"]:

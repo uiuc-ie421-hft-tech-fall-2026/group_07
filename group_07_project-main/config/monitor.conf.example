@@ -3,6 +3,10 @@
 #   sudo python3 /opt/pikvm/services/kvm-monitor/monitor.py --test-notify
 ENABLED=0
 
+# Set to 1 when the hub receives video from a remote capture node. A stale
+# incoming stream then alerts even when the target's power state is off.
+CAPTURE_NODE=0
+
 # Name used in notification subjects, e.g. the rack and server it watches.
 HUB_NAME=hub
 
