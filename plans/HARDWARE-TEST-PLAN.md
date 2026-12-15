@@ -401,12 +401,17 @@ Run on the Orange Pi hub (release e194dbc, plus the fixes noted) and the X9 test
 | T8a | **Pass** | Empty catalog: UEFI PXE → proxy offer → `snponly.efi` → menu → "No netboot images are registered. Booting from the local disk." |
 | T8b | **Pass** | Debian netinst kernel and initrd straight from deb.debian.org reached the installer's language screen. |
 | T8c | **Pass** | Ubuntu 26.04 live server stored on the Pi's SD card: the 2.9 GB ISO went to the X9 in about 40 s (about 70 MB/s), and the installer's first screen appeared. |
-| T8d | **Pass** | Alpine 3.24 rescue bundle, built for the LAN, served from `/var/lib/kvm/rescue/alpine`: 64 packages from the hub's repository, overlay applied, `kvm-rescue` login prompt. With netboot disabled through `PATCH /api/netboot`, both boot services stopped and the X9's PXE got no offer. |
+| T8d | **Pass** | Alpine 3.24 rescue bundle, built for the LAN, served from `/var/lib/kvm/rescue/alpine`: 64 packages from the hub's repository, overlay applied, `kvm-rescue` login prompt. With netboot disabled through `PATCH /api/netboot`, both boot services stopped and the X9's PXE got no offer. Both boots logged `df: /tmp/rescue.apkovl.tar.gz: can't find mount point` before OpenRC started; the boot was not affected. |
+| Release 97f5a00 | **Pass** | All seven merged features deployed to the hub. All units active, `caddy validate` passes with the new `/api/audit/internal` block, the tmpfiles folders exist, and kvm-web writes `/run/kvm/audit.token`. |
+| `kvm-hub-lan` | **Pass** | Enabled once with `systemctl enable --now kvm-hub-lan`. It put `-s 100.69.0.0/23 -i end0` and `-s 100.69.0.120/32 -i lo` ACCEPT rules ahead of `ts-input`. The temporary MAC rules were then removed. The hub reached its own LAN address (HTTPS 302), and the X9 loaded the boot menu over HTTP through the guard alone. |
+| `ADDR=auto` | **Pass** | `ADDR=auto` and `NETBOOT_HTTP_HOST=auto:8001` in `/etc/pikvm/netboot.conf`. kvm-netboot published `100.69.0.120:8001`, `GET /api/netboot` reported `hostStatus: ok`, and the X9 netbooted the rescue bundle again from that address. |
 | T8e | Not run | Needs the USB Ethernet adapter. |
 | T10 | **Pass** | `kvm-monitor` posted to a webhook listener on the hub. Stopping kvm-web raised "Hub status unavailable"; starting it sent "cleared". It also raised a real alert: `fleet:x9-lab:vbat`. |
 | T1–T6, T9, T11, T12 | Not run | Need parts, a person's password or a team decision; see [USER-TODO.md](USER-TODO.md). |
 
 Fixed on the way, all on `main`:
+
+- **iSCSI refused to work with `ADDR=auto`.** The two features were built apart. The helper now reads the address kvm-netboot publishes. This was found after the deploy and is not yet on the hub.
 
 - **iPXE hung on the X9.** The full `ipxe.efi` hung at "Configuring (net0 …)" on two of four boots. UEFI clients now get `snponly.efi`, which uses the firmware's network driver and worked every time after (0b72cbf).
 - **kvm-monitor never started on the hub.** Its `ReadWritePaths=/var/lib/kvm/alerts` did not exist on a hub installed before install.sh made it. tmpfiles.d now declares every such folder, and release activation applies it (b8853c6).

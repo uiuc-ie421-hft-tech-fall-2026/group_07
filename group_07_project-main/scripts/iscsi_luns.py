@@ -69,6 +69,24 @@ def tgtadm_path():
     return "/usr/sbin/tgtadm"
 
 
+def netboot_run_dir():
+    override = os.environ.get("ISCSI_LUNS_TEST_RUN_DIR")
+    return Path(override if override and test_mode() else "/run/kvm-netboot")
+
+
+def published_boot_address():
+    """The host part of kvm-netboot's http-host file (host:port), or "" while it is missing."""
+    try:
+        text = (netboot_run_dir() / "http-host").read_text().strip()
+    except OSError:
+        return ""
+    host = text.rsplit(":", 1)[0] if ":" in text else text
+    try:
+        return str(ipaddress.IPv4Address(host))
+    except ValueError:
+        return ""
+
+
 def read_config(path):
     try:
         metadata = path.lstat()
@@ -106,11 +124,16 @@ class Settings:
         except ValueError:
             self.max_bytes = 0
         address = values["ADDR"].split("/", 1)[0].strip()
+        problems = []
+        if address == "auto":
+            # Proxy netboot with ADDR=auto: kvm-netboot publishes the address it found on IFACE.
+            address = published_boot_address()
+            if not address:
+                problems.append(f"ADDR is auto and kvm-netboot has not published the hub's address in {netboot_run_dir() / 'http-host'}; start netboot first")
         try:
-            self.boot_address = str(ipaddress.IPv4Address(address))
+            self.boot_address = str(ipaddress.IPv4Address(address)) if address else ""
         except ValueError:
             self.boot_address = ""
-        problems = []
         for raw in values["ISCSI_ALLOWED_INITIATORS"].replace(",", " ").split():
             try:
                 self.initiators.append(str(ipaddress.ip_address(raw)))
@@ -124,8 +147,8 @@ class Settings:
             problems.append("ISCSI_IQN_BASE must look like iqn.2026-12.lan.example")
         if self.max_bytes < MIN_LUN_MIB * MIB:
             problems.append(f"ISCSI_MAX_LUN_BYTES must be at least {MIN_LUN_MIB} MiB")
-        if not self.boot_address:
-            problems.append("ADDR must hold the hub's IPv4 address on the boot network")
+        if not self.boot_address and not problems:
+            problems.append("ADDR must hold the hub's IPv4 address on the boot network, or auto")
         if not self.initiators:
             problems.append("ISCSI_ALLOWED_INITIATORS lists no target address")
         self.problem = "; ".join(problems)

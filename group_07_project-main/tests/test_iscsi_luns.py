@@ -197,6 +197,22 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertIn("could not listen on 192.168.66.1:3260", reply["error"])
         self.assertEqual(self.tgt()["portals"], [])
 
+    def test_addr_auto_follows_the_address_netboot_published(self):
+        run = self.root / "run"
+        run.mkdir()
+        os.environ["ISCSI_LUNS_TEST_RUN_DIR"] = str(run)
+        self.addCleanup(os.environ.pop, "ISCSI_LUNS_TEST_RUN_DIR", None)
+        self.values["ADDR"] = "auto"
+        code, reply = self.run_helper("create", "auto-disk", "64")
+        self.assertEqual(code, 5)
+        self.assertIn("ADDR is auto", reply["error"])
+
+        (run / "http-host").write_text("192.168.66.7:8001\n")
+        code, reply = self.run_helper("create", "auto-disk", "64")
+        self.assertEqual(code, 0, reply)
+        self.assertTrue(reply["target"].startswith("iscsi:192.168.66.7:::"), reply["target"])
+        self.assertIn("192.168.66.7:3260", self.tgt()["portals"])
+
     def test_rejects_a_config_others_can_change_and_ignores_linked_files(self):
         self.config.write_text("ISCSI_ENABLE=1\n")
         self.config.chmod(0o666)
