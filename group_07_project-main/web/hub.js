@@ -37,14 +37,16 @@
   }
 
   function conversationLabel(conversation) {
-    const tag = { watch: "[check] ", summary: "[summary] ", recovery: "[recovery] " }[
+    const tag = { watch: "[check] ", summary: "[summary] ", recovery: "[recovery] ",
+      bios: "[BIOS] ", routine: "[routine] " }[
       conversation.started_as || conversation.kind] || "";
     return tag + (conversation.title || conversation.id);
   }
 
   // Under a finished health check or summary run: replying turns it into a chat that keeps its findings.
   function runReplyNote(conversation) {
-    const noun = { summary: "summary", recovery: "recovery" }[conversation.kind] || "check";
+    const noun = { summary: "summary", recovery: "recovery", bios: "BIOS plan",
+      routine: "routine proposal" }[conversation.kind] || "check";
     return "Reply below to ask about this " + noun +
       ": the chat model takes over with the agent's normal access and this " + noun + "'s findings.";
   }

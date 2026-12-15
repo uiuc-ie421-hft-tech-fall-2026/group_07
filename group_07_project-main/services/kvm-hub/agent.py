@@ -933,14 +933,17 @@ class AgentHost:
             return (f"This conversation began before the hub restarted. Its record so far:\n\n{record}\n\n"
                     "The person continues:\n")
         label = {"watch": "a health check", "summary": "the Servers summary",
-                 "recovery": "its hung-host recovery playbook"}.get(conversation.kind, "a run")
+                 "recovery": "a hung-host recovery proposal", "bios": "a BIOS plan proposal",
+                 "routine": "a routine event-log proposal"}.get(conversation.kind, "a run")
+        activity = "ran" if conversation.kind in ("watch", "summary") else "created"
+        access_note = ", read-only" if conversation.kind in ("watch", "summary") else ""
         conversation.kind = "chat"
         conversation.provider = provider
         conversation.provider_name = provider.name
         conversation.model = getattr(provider, "model", "") or conversation.model
         conversation.access = values["ACCESS"]
         conversation.messages = []
-        return (f"Earlier in this conversation the hub ran {label} on its own, read-only. Its record:\n\n"
+        return (f"Earlier in this conversation the hub {activity} {label} on its own{access_note}. Its record:\n\n"
                 f"{record}\n\nA person now replies to it:\n")
 
     def decide(self, conversation_id, approve, user="console", wait=False, role=None):
@@ -975,11 +978,13 @@ class AgentHost:
     # decision. No model is involved. As with the agent's approvals, one still waiting when the hub
     # restarts is dropped, not resumed.
 
-    def open_proposal(self, title, text, call, handler):
+    def open_proposal(self, title, text, call, handler, kind="recovery"):
         """Show `call` ({"name", "arguments"}) waiting for approval in a new conversation; after the
         decision, `handler(approved, user, conversation)` runs once (in a thread unless decide waits)."""
         values = self.config.load()
-        conversation = Conversation("recovery", "hub", "playbook", values["ACCESS"])
+        if kind not in ("recovery", "bios", "routine"):
+            raise ValueError("unknown proposal kind")
+        conversation = Conversation(kind, "hub", "playbook", values["ACCESS"])
         conversation.event("user", text=title, user="playbook")
         conversation.event("assistant", text=text)
         conversation.log += [f"Hub (playbook): {title}", f"Agent: {text}"]

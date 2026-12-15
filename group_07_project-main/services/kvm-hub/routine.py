@@ -764,7 +764,7 @@ class RoutineActions:
                 f"keeps the entries.")
         conversation = self.agents.open_proposal(
             title, text, {"name": "clear_event_log", "arguments": {"server": name}},
-            lambda approved, user, _conversation: self.decided(session["id"], approved, user))
+            lambda approved, user, _conversation: self.decided(session["id"], approved, user), kind="routine")
         session = self._update(session["id"], conversation=conversation.id)
         self.hub.audit({"tool": "routine_proposal", "actor": "routine", "ok": True,
                         "arguments": {"server": name, "session": session["id"], "action": "clear_event_log"}})

@@ -391,8 +391,7 @@ class BiosOptimizer:
         conversation = self.agents.open_proposal(
             title, self.proposal_text(plan),
             {"name": "apply_bios_plan", "arguments": {"server": server, "plan": plan["id"]}},
-            lambda approved, user, _conversation: self.decided(plan["id"], approved, user))
-        conversation.kind = conversation.started_as = "bios"
+            lambda approved, user, _conversation: self.decided(plan["id"], approved, user), kind="bios")
         plan = self._update(plan["id"], conversation=conversation.id)
         self.agents.note(conversation.id, f"Plan {plan['id']}; details and the checklist are on the BIOS page "
                                           f"(/bios.html?plan={plan['id']}).")
