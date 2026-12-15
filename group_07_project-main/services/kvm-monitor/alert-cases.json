@@ -39,6 +39,34 @@
       ]
     },
     {
+      "name": "input emulator link open but no status, as with firmware 1.0",
+      "state": {"observation": {"power": {"state": "off"}, "input": {"transport": "uart", "ready": false, "state": "no_status", "emulator": null}}},
+      "expected": [
+        ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The input emulator sends no status. Check that it is powered, that its GP0 is wired to the hub's RX, and that it runs firmware 1.1 or later."]
+      ]
+    },
+    {
+      "name": "input emulator status stopped",
+      "state": {"observation": {"power": {"state": "off"}, "input": {"transport": "uart", "ready": false, "state": "stale", "emulator": {"status_age_s": 12.5}}}},
+      "expected": [
+        ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The input emulator stopped sending status."]
+      ]
+    },
+    {
+      "name": "input emulator not enumerated by the target",
+      "state": {"observation": {"power": {"state": "off"}, "input": {"transport": "uart", "ready": false, "state": "not_enumerated", "emulator": {"usb_configured": false}}}},
+      "expected": [
+        ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The target has not enumerated the input emulator's USB keyboard and mouse."]
+      ]
+    },
+    {
+      "name": "input emulator does not hear the hub",
+      "state": {"observation": {"power": {"state": "off"}, "input": {"transport": "uart", "ready": false, "state": "not_receiving", "emulator": {"hears_hub": false}}}},
+      "expected": [
+        ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The input emulator does not receive the hub's frames. Check the wire from the hub's TX to its GP1."]
+      ]
+    },
+    {
       "name": "no video is expected while the target is off",
       "state": {"observation": {"power": {"state": "off"}, "video_health": {"ok": false, "last_frame_age_s": null}}},
       "expected": []

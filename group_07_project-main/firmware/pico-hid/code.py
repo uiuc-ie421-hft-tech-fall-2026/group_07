@@ -1,17 +1,35 @@
-# Input emulator: replay keyboard and mouse reports from the hub to the target.
+# Input emulator: replay keyboard and mouse reports from the hub to the target,
+# and report back to the hub whether the target has enumerated us.
 #
-# Wire protocol and behaviour: docs/HID-LINK.md. The frame parser below is the
-# same code the host tests exercise (tests/test_pico_hid_protocol.py).
+# Wire protocol and behaviour: docs/HID-LINK.md. The frame parser, the status
+# encoder and the release logic below are the same code the host tests exercise
+# (tests/test_pico_hid_protocol.py).
 #
 # NOT YET RUN ON HARDWARE. See README.md before relying on it.
 
+FIRMWARE_VERSION = (1, 1)  # 1.0 had no status channel and no absolute pointer
+
 SYNC = 0xA5
+# Hub -> Pico
 KEYBOARD = 0x01
 MOUSE = 0x02
 RELEASE_ALL = 0x03
 KEEPALIVE = 0x04
-PAYLOAD_LENGTH = {KEYBOARD: 8, MOUSE: 4, RELEASE_ALL: 0, KEEPALIVE: 0}
+MOUSE_ABSOLUTE = 0x05
+PAYLOAD_LENGTH = {KEYBOARD: 8, MOUSE: 4, RELEASE_ALL: 0, KEEPALIVE: 0, MOUSE_ABSOLUTE: 6}
+# Pico -> hub
+STATUS = 0x81
+STATUS_LENGTH = 8
+
+# Status flags
+STATUS_USB = 0x01          # the target has configured the USB device
+STATUS_HUB = 0x02          # a valid frame from the hub arrived within SILENCE_S
+STATUS_SEND_FAILED = 0x04  # the last HID report could not be handed to USB
+STATUS_ABSOLUTE = 0x08     # the absolute pointer device is present (boot.py)
+
 SILENCE_S = 1.0  # release everything if the hub says nothing for this long
+STATUS_INTERVAL_S = 0.5  # status heartbeat
+STATUS_MIN_GAP_S = 0.05  # a change is reported at once, but no faster than this
 
 
 def crc8(data):
@@ -23,11 +41,25 @@ def crc8(data):
     return crc
 
 
+def encode_frame(kind, payload=b""):
+    body = bytes((kind, len(payload))) + bytes(payload)
+    return bytes((SYNC,)) + body + bytes((crc8(body),))
+
+
+def encode_status(sequence, flags, leds, rx_errors):
+    """sequence, flags, LED output report, version major, minor, bad frames (u16 LE), 0."""
+    errors = min(rx_errors, 0xFFFF)
+    return encode_frame(STATUS, bytes((sequence & 0xFF, flags & 0xFF, leds & 0xFF,
+                                       FIRMWARE_VERSION[0], FIRMWARE_VERSION[1],
+                                       errors & 0xFF, errors >> 8, 0)))
+
+
 class FrameParser:
     """Incremental decoder. Bad frames are dropped and parsing resynchronises."""
 
     def __init__(self):
         self.buffer = bytearray()
+        self.errors = 0  # frames dropped for a bad checksum
 
     def feed(self, data):
         """Add received bytes and return the complete (type, payload) frames."""
@@ -54,6 +86,7 @@ class FrameParser:
                 frames.append((kind, body[2:]))
                 position += length + 4
             else:
+                self.errors += 1
                 position += 1
         self.buffer = bytearray(buffer[position:])
         return frames
@@ -62,23 +95,33 @@ class FrameParser:
 class Emulator:
     """Applies frames to the HID devices and releases on silence."""
 
-    def __init__(self, keyboard, mouse, clock):
+    def __init__(self, keyboard, mouse, clock, absolute=None):
         self.keyboard = keyboard
         self.mouse = mouse
+        self.absolute = absolute  # None when boot.py did not add the absolute pointer
         self.clock = clock
         self.last_frame = clock()
         self.held = False
+        self.send_failed = False
+        # The last absolute report. It always carries a position, so releasing
+        # its buttons repeats that position instead of jumping to the corner.
+        self.absolute_report = bytearray(6)
         self.release()
 
     def _send(self, device, report):
         try:
             device.send_report(report)
+            self.send_failed = False
         except OSError:
-            pass  # target asleep or not enumerated yet; the hub will send again
+            self.send_failed = True  # target asleep or not enumerated yet; the hub will send again
 
     def release(self):
         self._send(self.keyboard, bytes(8))
         self._send(self.mouse, bytes(4))
+        if self.absolute is not None and self.absolute_report[0]:
+            self.absolute_report[0] = 0  # buttons up
+            self.absolute_report[5] = 0  # no wheel
+            self._send(self.absolute, bytes(self.absolute_report))
         self.held = False
 
     def handle(self, kind, payload):
@@ -88,6 +131,12 @@ class Emulator:
             self.held = self.held or any(payload)
         elif kind == MOUSE:
             self._send(self.mouse, payload)
+            self.held = self.held or bool(payload[0])
+        elif kind == MOUSE_ABSOLUTE:
+            if self.absolute is None:
+                return  # boot.py left the absolute pointer out: ignore it like an unknown type
+            self.absolute_report[:] = payload
+            self._send(self.absolute, payload)
             self.held = self.held or bool(payload[0])
         elif kind == RELEASE_ALL:
             self.release()
@@ -99,6 +148,49 @@ class Emulator:
             self.release()
         return alive
 
+    def status_flags(self, usb_connected, alive):
+        return ((STATUS_USB if usb_connected else 0) | (STATUS_HUB if alive else 0) |
+                (STATUS_SEND_FAILED if self.send_failed else 0) |
+                (STATUS_ABSOLUTE if self.absolute is not None else 0))
+
+
+def read_leds(keyboard, previous):
+    """The keyboard's lock LEDs (bit 0 Num, 1 Caps, 2 Scroll) from its last output report.
+
+    CircuitPython 8 returns each output report once and then None until the host
+    sends another, so the last value is carried forward. 7.x had a property.
+    """
+    getter = getattr(keyboard, "get_last_received_report", None)
+    try:
+        report = getter() if getter is not None else getattr(keyboard, "last_received_report", None)
+    except (OSError, ValueError):
+        report = None
+    return report[0] if report else previous
+
+
+class StatusReporter:
+    """Status frames for the hub: on every change, and at least every STATUS_INTERVAL_S."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.sequence = 0
+        self.sent_at = None
+        self.last = None
+
+    def poll(self, flags, leds, rx_errors):
+        """Returns the frame to send now, or None. The error count alone never forces one."""
+        now = self.clock()
+        if self.sent_at is not None:
+            since = now - self.sent_at
+            changed = (flags, leds) != self.last
+            if since < STATUS_MIN_GAP_S or (not changed and since < STATUS_INTERVAL_S):
+                return None
+        frame = encode_status(self.sequence, flags, leds, rx_errors)
+        self.sequence = (self.sequence + 1) & 0xFF
+        self.sent_at = now
+        self.last = (flags, leds)
+        return frame
+
 
 def main():
     import time
@@ -106,27 +198,41 @@ def main():
     import board
     import busio
     import digitalio
+    import supervisor
     import usb_hid
 
     def find(usage):
-        for device in usb_hid.devices:
-            if device.usage_page == 0x01 and device.usage == usage:
-                return device
-        raise RuntimeError("HID device missing; check boot.py")
+        return [device for device in usb_hid.devices if device.usage_page == 0x01 and device.usage == usage]
 
-    # Hub TX -> GP1 (UART0 RX). GP0 (UART0 TX) is reserved for a status channel.
+    keyboards = find(0x06)
+    # Both pointers are Generic Desktop / Mouse. boot.py enables the relative one
+    # first, and usb_hid.devices keeps the order they were enabled in.
+    mice = find(0x02)
+    if not keyboards or not mice:
+        raise RuntimeError("HID device missing; check boot.py")
+    keyboard = keyboards[0]
+
+    # Hub TX -> GP1 (UART0 RX). GP0 (UART0 TX) -> hub RX carries the status frames.
     uart = busio.UART(board.GP0, board.GP1, baudrate=115200, timeout=0, receiver_buffer_size=256)
     led = digitalio.DigitalInOut(board.LED)
     led.switch_to_output(False)
 
     parser = FrameParser()
-    emulator = Emulator(find(0x06), find(0x02), time.monotonic)
+    emulator = Emulator(keyboard, mice[0], time.monotonic, mice[1] if len(mice) > 1 else None)
+    status = StatusReporter(time.monotonic)
+    leds = 0
     while True:
         data = uart.read(64)
         if data:
             for kind, payload in parser.feed(data):
                 emulator.handle(kind, payload)
-        led.value = emulator.tick()  # lit while the hub is talking
+        alive = emulator.tick()
+        led.value = alive  # lit while the hub is talking
+        leds = read_leds(keyboard, leds)
+        frame = status.poll(emulator.status_flags(supervisor.runtime.usb_connected, alive),
+                            leds, parser.errors)
+        if frame:
+            uart.write(frame)
 
 
 try:

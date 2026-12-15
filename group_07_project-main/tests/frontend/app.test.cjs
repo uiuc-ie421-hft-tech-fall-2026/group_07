@@ -137,7 +137,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     "boot-upload-form", "boot-url-form", "boot-iscsi-form", "boot-ipxe-form", "boot-local-form", "boot-local-filename",
     "ip-display", "connection-status", "refresh-drives", "mount-drive", "unmount-drive",
     "drive-select", "drive-status", "drive-availability", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
-    "boot-upload-file",
+    "boot-upload-file", "absolute-pointer", "absolute-pointer-note", "keyboard-leds",
   ];
   const elements = new Map(ids.map((id) => [id, new FakeElement(id === "video" ? "video" : id.endsWith("-form") ? "form" : "div", id)]));
   if (consoleHidden) {
@@ -372,6 +372,77 @@ test("HID capture gates keyboard and mouse input, maps reports, scales scroll, a
   assert.equal(h.byId("capture-area").classList.contains("capturing"), false);
   assert.deepEqual(socket.sent.at(-2), { type: "mouse", buttons: 0, eventType: "mouseup" });
   assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+});
+
+test("absolute pointer is offered by the input emulator and places the cursor on the video", async () => {
+  const h = createHarness();
+  await h.settle();
+  const socket = latestSocket(h);
+  const checkbox = h.byId("absolute-pointer");
+  const leds = h.byId("keyboard-leds");
+  const status = (input) => h.document.dispatchEvent({ type: "console:status", detail: { observation: { input } } });
+  const flush = () => {
+    const timer = [...h.timers.entries()].find(([, item]) => item.delay === 8);
+    h.timers.delete(timer[0]);
+    timer[1].callback();
+  };
+
+  status({ transport: "uart", ready: true, state: "ready", emulator: { absolute_pointer: true,
+           leds: { num_lock: true, caps_lock: false, scroll_lock: true } } });
+  assert.equal(checkbox.disabled, false);
+  assert.equal(leds.hidden, false);
+  assert.equal(leds.textContent, "Lock keys: Num · Scroll");
+
+  // A 100x100 picture letterboxed in a 200x100 element: 50 px bars left and right.
+  const video = h.byId("video");
+  video.videoWidth = 100;
+  video.videoHeight = 100;
+  video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 });
+
+  checkbox.checked = true;
+  await checkbox.fire("change", { target: checkbox });
+  assert.equal(h.byId("capture-area").classList.contains("absolute"), true);
+  const before = socket.sent.length;
+  const start = await h.byId("capture-area").fire("mousedown", { button: 0 });
+  assert.equal(start.defaultPrevented, true);
+  assert.equal(start.propagationStopped, true);  // the click that starts capture is not a click on the target
+  assert.equal(h.document.pointerLockElement, null);
+  assert.equal(h.byId("capture-area").classList.contains("capturing"), true);
+  assert.equal(socket.sent.length, before);
+
+  await h.document.fire("mousemove", { clientX: 90, clientY: 10 });
+  await h.document.fire("mousemove", { clientX: 100, clientY: 25 });
+  assert.equal(socket.sent.length, before);
+  flush();
+  assert.deepEqual(socket.sent.slice(before), [{ type: "mouse_abs", buttons: 0, x: 16384, y: 8192 }]);
+  // On the bars the last position on the picture is kept.
+  await h.document.fire("mousedown", { button: 0, clientX: 20, clientY: 50 });
+  assert.deepEqual(socket.sent.at(-1), { type: "mouse_abs", buttons: 1, x: 16384, y: 8192 });
+  await h.document.fire("wheel", { clientX: 150, clientY: 75, deltaX: 0, deltaY: -8, deltaZ: 0 });
+  assert.deepEqual(socket.sent.at(-1), { type: "mouse_abs", buttons: 1, x: 32767, y: 24575, deltaY: -0.08 });
+  // Dragging off the video lets go of the button where the pointer left.
+  await h.byId("capture-area").fire("mouseleave");
+  assert.deepEqual(socket.sent.at(-1), { type: "mouse_abs", buttons: 0, x: 32767, y: 24575 });
+  const outside = socket.sent.length;
+  await h.document.fire("mousemove", { clientX: 100, clientY: 50 });
+  assert.equal([...h.timers.values()].some((timer) => timer.delay === 8), false);
+  assert.equal(socket.sent.length, outside);
+
+  await h.byId("capture-area").fire("mouseenter");
+  await h.document.fire("keydown", { code: "KeyA" });
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [4, 0, 0, 0, 0, 0] });
+  await h.document.fire("keydown", { code: "KeyP", ctrlKey: true, altKey: true, shiftKey: true });
+  assert.equal(h.byId("capture-area").classList.contains("capturing"), false);
+  assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
+
+  // Without the emulator's absolute pointer the option goes away and relative mode returns.
+  status({ transport: "gadget", ready: true });
+  assert.equal(checkbox.disabled, true);
+  assert.equal(checkbox.checked, false);
+  assert.equal(h.byId("capture-area").classList.contains("absolute"), false);
+  assert.equal(leds.hidden, true);
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  assert.equal(h.document.pointerLockElement, h.byId("capture-area"));
 });
 
 test("keys held when capture ends by Esc or a lost focus are released on the target", async () => {

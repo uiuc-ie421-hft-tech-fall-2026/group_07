@@ -113,6 +113,18 @@ function consoleSensorTone(status) {
   return "ok";
 }
 
+// Why the input emulator is not ready, by the observation's input.state
+// (docs/HID-LINK.md). Worded as in services/kvm-monitor/monitor.py.
+const CONSOLE_INPUT_EMULATOR_PROBLEMS = {
+  closed: "The hub cannot open its link to the input emulator.",
+  no_status: "The input emulator sends no status. Check that it is powered, that its GP0 is wired " +
+    "to the hub's RX, and that it runs firmware 1.1 or later.",
+  stale: "The input emulator stopped sending status.",
+  not_enumerated: "The target has not enumerated the input emulator's USB keyboard and mouse.",
+  not_receiving: "The input emulator does not receive the hub's frames. Check the wire from the " +
+    "hub's TX to its GP1.",
+};
+
 // Only conditions that need a person. A quiet list means nothing was observed
 // to be wrong, not that the machine is proven healthy. The hub monitor applies
 // the same rules (services/kvm-monitor/monitor.py); both are checked against
@@ -136,7 +148,8 @@ function consoleAlerts(state) {
   const input = state.observation?.input;
   if (!state.bmcVideoSource && input && input.ready === false) {
     add("input_unavailable", "warn", "Keyboard and mouse output unavailable",
-        input.transport === "uart" ? "The hub cannot open its link to the input emulator."
+        input.transport === "uart"
+          ? CONSOLE_INPUT_EMULATOR_PROBLEMS[input.state] || CONSOLE_INPUT_EMULATOR_PROBLEMS.closed
           : hardware?.usb_udc_state === "not attached"
             ? "The hub USB device port is not attached to a target."
             : "The USB gadget endpoints on the hub are not open.", "control");

@@ -2,20 +2,29 @@
 import base64
 import fcntl
 import hashlib
+import importlib.util
 import ipaddress
 import json
 import os
+import pty
 import shutil
 import socket
 import struct
 import tempfile
 import threading
 import time
+import tty
 import unittest
 
 from pathlib import Path
 
 from server_fixture import ServerFixture
+
+
+_firmware_spec = importlib.util.spec_from_file_location(
+    "pico_hid_firmware", Path(__file__).resolve().parents[1] / "firmware/pico-hid/code.py")
+pico_firmware = importlib.util.module_from_spec(_firmware_spec)
+_firmware_spec.loader.exec_module(pico_firmware)
 
 
 def crc8(data):
@@ -965,6 +974,20 @@ class StalledTargetTest(unittest.TestCase):
                 return data
             data += chunk
 
+    def test_absolute_pointer_messages_are_ignored_by_the_gadget(self):
+        # The gadget's mouse is relative; an absolute position has nowhere to go.
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        self.drain("hidg1")
+        ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+        ws.send({"type": "mouse", "movementX": 3})
+        deadline = time.monotonic() + 2
+        received = b""
+        while time.monotonic() < deadline and len(received) < 4:
+            received += self.drain("hidg1")
+            time.sleep(0.02)
+        self.assertEqual(received, bytes([0, 3, 0, 0]))
+
     def test_server_keeps_answering_when_the_target_stops_reading(self):
         ws = WebSocket(self.server.port, "/control")
         self.addCleanup(ws.close)
@@ -1012,8 +1035,11 @@ class InputEmulatorLinkTest(unittest.TestCase):
             time.sleep(0.02)
 
     def test_reports_keepalive_and_release_on_disconnect(self):
+        # A port the hub can write to is not enough: without a status from the
+        # emulator (old firmware, unpowered, RX not wired) input is not ready.
         status, _, body = self.server.request("/api/agent/observation")
-        self.assertEqual(json.loads(body)["input"], {"transport": "uart", "ready": True})
+        self.assertEqual(json.loads(body)["input"],
+                         {"transport": "uart", "ready": False, "state": "no_status", "emulator": None})
         # The link starts from a known state: everything released.
         self.assertEqual(self.frames(bool)[0], (0x03, b""))
 
@@ -1055,6 +1081,119 @@ class InputEmulatorLinkTest(unittest.TestCase):
         self.assertEqual(reports, [(0x01, bytes([255, 0, 255, 0, 4, 0, 0, 0])),
                                    (0x02, bytes([255, 127, 0x81, 127])),
                                    (0x02, bytes([0, 0x81, 12, 0x81]))])
+
+
+class InputEmulatorStatusTest(unittest.TestCase):
+    """Status frames from the emulator, over a pty standing in for the UART.
+
+    The frames are built by the firmware's own encoder and the hub's output is
+    decoded by the firmware's own parser, so both ends are held to one format.
+    """
+
+    def setUp(self):
+        self.master, slave = pty.openpty()
+        self.addCleanup(os.close, self.master)
+        self.addCleanup(os.close, slave)  # kept open so the line never hangs up
+        tty.setraw(slave)
+        os.set_blocking(self.master, False)
+        # The test binary refuses every /dev path (tests/hardware_shim.c), so the
+        # hub is pointed at this test's own pty through a link elsewhere.
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hid-pty-")
+        self.addCleanup(directory.cleanup)
+        link = Path(directory.name) / "uart"
+        link.symlink_to(os.ttyname(slave))
+        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(link)}).start()
+        self.addCleanup(self.server.stop)
+        self.parser = pico_firmware.FrameParser()
+        self.received = []
+
+    def observe(self):
+        status, _, body = self.server.request("/api/agent/observation")
+        self.assertEqual(status, 200)
+        return json.loads(body)["input"]
+
+    def wait_for(self, predicate, timeout=5):
+        deadline = time.monotonic() + timeout
+        while True:
+            value = self.observe()
+            if predicate(value) or time.monotonic() > deadline:
+                return value
+            time.sleep(0.05)
+
+    def hub_frames(self, wanted, timeout=5):
+        deadline = time.monotonic() + timeout
+        while not wanted(self.received) and time.monotonic() < deadline:
+            try:
+                self.received += self.parser.feed(os.read(self.master, 4096))
+            except BlockingIOError:
+                time.sleep(0.02)
+        return self.received
+
+    def emulator_says(self, sequence, flags, leds=0, errors=0):
+        os.write(self.master, pico_firmware.encode_status(sequence, flags, leds, errors))
+
+    def test_no_status_is_not_ready(self):
+        self.assertEqual(self.hub_frames(bool)[0], (pico_firmware.RELEASE_ALL, b""))
+        self.assertEqual(self.observe(),
+                         {"transport": "uart", "ready": False, "state": "no_status", "emulator": None})
+
+    def test_status_makes_input_ready_and_reports_leds_and_version(self):
+        flags = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB | pico_firmware.STATUS_ABSOLUTE
+        self.emulator_says(5, flags, leds=0x03, errors=2)
+        observed = self.wait_for(lambda value: value["ready"])
+        self.assertEqual((observed["ready"], observed["state"]), (True, "ready"))
+        emulator = observed["emulator"]
+        self.assertLess(emulator.pop("status_age_s"), 1.5)
+        self.assertEqual(emulator, {
+            "firmware": "%d.%d" % pico_firmware.FIRMWARE_VERSION, "sequence": 5,
+            "usb_configured": True, "hears_hub": True, "send_failed": False, "absolute_pointer": True,
+            "rx_errors": 2, "leds": {"num_lock": True, "caps_lock": True, "scroll_lock": False}})
+
+    def test_garbage_partial_and_corrupt_frames(self):
+        ready = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB
+        good = pico_firmware.encode_status(9, ready, 0x04, 0)
+        corrupt = bytearray(pico_firmware.encode_status(10, ready, 0x01, 0))
+        corrupt[5] ^= 0x01
+        # Noise, a false start, a corrupt frame, then a good one split across writes.
+        os.write(self.master, b"\x00\xff\xa5\x81" + bytes(corrupt) + good[:5])
+        time.sleep(0.4)
+        self.assertEqual(self.observe()["state"], "no_status")
+        os.write(self.master, good[5:])
+        observed = self.wait_for(lambda value: value["emulator"] is not None)
+        self.assertEqual(observed["emulator"]["sequence"], 9)
+        self.assertEqual(observed["emulator"]["leds"],
+                         {"num_lock": False, "caps_lock": False, "scroll_lock": True})
+        self.assertTrue(observed["ready"])
+
+    def test_emulator_problems_are_named(self):
+        self.emulator_says(1, pico_firmware.STATUS_HUB)
+        observed = self.wait_for(lambda value: value["state"] != "no_status")
+        self.assertEqual((observed["ready"], observed["state"]), (False, "not_enumerated"))
+        self.emulator_says(2, pico_firmware.STATUS_USB)
+        observed = self.wait_for(lambda value: value["emulator"]["sequence"] == 2)
+        self.assertEqual((observed["ready"], observed["state"]), (False, "not_receiving"))
+
+    def test_status_goes_stale(self):
+        self.emulator_says(1, pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB)
+        self.assertTrue(self.wait_for(lambda value: value["ready"])["ready"])
+        time.sleep(1.7)
+        observed = self.observe()
+        self.assertEqual((observed["ready"], observed["state"]), (False, "stale"))
+        self.assertGreater(observed["emulator"]["status_age_s"], 1.5)
+
+    def test_absolute_pointer_frames(self):
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "mouse_abs", "x": 16384, "y": 40000, "buttons": 1, "deltaY": -3})
+        ws.send_text('{"type": "mouse_abs", "x": -1e999, "y": 1e999, "buttons": 1e300}')
+        absolute = pico_firmware.MOUSE_ABSOLUTE
+        frames = self.hub_frames(lambda items: sum(kind == absolute for kind, _ in items) >= 2)
+        self.assertEqual([payload for kind, payload in frames if kind == absolute],
+                         [bytes([1, 0x00, 0x40, 0xFF, 0x7F, 0xFD]), bytes([255, 0, 0, 0xFF, 0x7F, 0])])
+        # Closing the last control socket releases everything, the absolute button included.
+        ws.close()
+        frames = self.hub_frames(lambda items: items[-1] == (pico_firmware.RELEASE_ALL, b""))
+        self.assertEqual(frames[-1], (pico_firmware.RELEASE_ALL, b""))
 
 
 if __name__ == "__main__":

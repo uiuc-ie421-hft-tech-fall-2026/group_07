@@ -51,6 +51,19 @@ def is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+# Why the input emulator is not ready, by the observation's input.state
+# (docs/HID-LINK.md). The console words them the same way.
+INPUT_EMULATOR_PROBLEMS = {
+    "closed": "The hub cannot open its link to the input emulator.",
+    "no_status": "The input emulator sends no status. Check that it is powered, that its GP0 is wired "
+                 "to the hub's RX, and that it runs firmware 1.1 or later.",
+    "stale": "The input emulator stopped sending status.",
+    "not_enumerated": "The target has not enumerated the input emulator's USB keyboard and mouse.",
+    "not_receiving": "The input emulator does not receive the hub's frames. Check the wire from the "
+                     "hub's TX to its GP1.",
+}
+
+
 def evaluate(state):
     """Return the alerts for one status snapshot, faults first."""
     alerts = []
@@ -73,7 +86,8 @@ def evaluate(state):
     link = observation.get("input")
     if isinstance(link, dict) and link.get("ready") is False:
         add("input_unavailable", "warn", "Keyboard and mouse output unavailable",
-            "The hub cannot open its link to the input emulator." if link.get("transport") == "uart"
+            INPUT_EMULATOR_PROBLEMS.get(link.get("state"), INPUT_EMULATOR_PROBLEMS["closed"])
+            if link.get("transport") == "uart"
             else "The USB gadget endpoints on the hub are not open.", "control")
     netboot = state.get("netboot")
     if isinstance(netboot, dict) and netboot.get("controlStatus") == "failed":
