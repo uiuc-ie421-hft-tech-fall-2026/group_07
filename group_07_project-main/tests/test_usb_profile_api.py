@@ -17,7 +17,9 @@ class UsbProfileApiTest(unittest.TestCase):
             self.assertEqual(state["target_enumeration"], "unverified")
             self.assertEqual(server.request("/api/usb/profile", "POST", {"profile": "netboot"})[0], 503)
             self.assertEqual(server.request("/api/usb/profile", "DELETE")[0], 405)
-            self.assertNotIn("usb_gadget_apply.py", server.command_log.read_text())
+            # No log at all means nothing ran.
+            calls = server.command_log.read_text() if server.command_log.exists() else ""
+            self.assertNotIn("usb_gadget_apply.py", calls)
 
     def test_explicit_gate_validates_profile_and_serializes_switch(self):
         with ServerFixture(extra_env={"KVM_USB_PROFILE_ACTIONS": "1"}) as server:

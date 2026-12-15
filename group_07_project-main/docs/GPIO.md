@@ -6,27 +6,43 @@ Contracts: `plans/API-CATALOG.md`, `plans/03-bios-level-control/`.
 
 | Key | Meaning |
 |-----|---------|
-| `GPIO_BACKEND` | `pinctrl` (Raspberry Pi default) or `chardev` (Linux GPIO character device) |
-| `GPIO_CHIP` | Character device path, for example `/dev/gpiochip0`; used with `chardev` |
-| `POWER_PIN` | ATX power-button opto (required; default 17) |
+| `GPIO_BACKEND` | `auto` (default): `pinctrl` if that tool is on PATH, else `chardev`. `pinctrl`: the Raspberry Pi tool. `chardev`: the Linux GPIO character device, used on the Orange Pi hub. |
+| `GPIO_CHIP` | Chip for bare line numbers with `chardev` (default `gpiochip0`) |
+| `POWER_PIN` | ATX power-button opto (−1 or absent = not wired; there is no default pin) |
 | `RESET_PIN` | Reset button opto (−1 = disabled) |
 | `CMOS_CLEAR_PIN` | CMOS clear opto (−1 = disabled) |
 | `POWER_LED_PIN` | Power-LED sense input (−1 = state always `unknown`) |
 | `POWER_LED_ACTIVE_HIGH` | `1` if LED GPIO reads high when powered on |
 | `POWER_PRESS_MS` / `RESET_PULSE_MS` / `CMOS_PULSE_MS` | Pulse widths |
 
+A pin is written one of three ways:
+
+| Form | Example | Means |
+|---|---|---|
+| Number | `23` | With `pinctrl`, BCM GPIO 23. With `chardev`, line 23 of `GPIO_CHIP`. |
+| Chip and line | `gpiochip1:12` | Line 12 of `/dev/gpiochip1` (`chardev` only) |
+| Line name | `PH9` | The line the kernel names `PH9`, on whichever chip has it (`chardev` only). The name must appear exactly once; a missing or repeated name leaves the pin unusable, and its actions fail with `gpio_error`. |
+
 Idle outputs are driven **high** (button released). Pulses drive **low** then release.
-With `chardev`, each configured output is requested at startup with an initial
-high value and held by the process. `POWER_PIN`, `RESET_PIN`, `CMOS_CLEAR_PIN`
-and `POWER_LED_PIN` are **line offsets on the selected chip**. Verify the
-Orange Pi's chip, offsets, voltage and optocoupler polarity against the actual
-wiring before enabling a pin. The service needs permission to open the chip.
-Do not reuse Raspberry Pi BCM numbers as Orange Pi line offsets.
 Every attempted pulse also attempts release after setup, drive-low, or wait errors.
-A failed release is retried once with output-high; the pulse still reports failure
-and the journal records whether idle-high could be restored. Software cannot
-guarantee release if the process is killed or power is lost; verify the electrical
-idle state and failure behavior on the board before relying on it.
+A failed release is retried once (`pinctrl`: output-high again; `chardev`: the line
+is requested again at the released level); the pulse still reports failure and the
+journal records whether idle-high could be restored. Software cannot guarantee
+release if the process is killed or power is lost; verify the electrical idle state
+and failure behavior on the board before relying on it.
+
+### Backends
+
+- **`pinctrl`** runs the Raspberry Pi `pinctrl` tool for every change, as the single-board prototype did. It takes BCM numbers only.
+- **`chardev`** uses the kernel's GPIO character device (uAPI v2, Linux 5.10 or later) directly, with no extra package. kvm-web requests each output once at startup with the released level already set, so the line never passes through low, and holds the request until it exits; the LED line is held as an input. Another program cannot take a held line. When kvm-web exits, the kernel frees the lines; what level a freed line keeps depends on the board's driver, so check it on the bench (restart kvm-web and reboot the hub with an LED on each output) before wiring a target.
+
+### Finding the pins on the Orange Pi hub
+
+1. Install the tools: `apt install gpiod`.
+2. `gpioinfo` lists every chip and line with its kernel name and current user. Lines kvm-web holds show `"kvm-web"`.
+3. Match the 40-pin header position from the board's pinout to a line name (for example `PH9`) or to a chip and offset, and put that in the config. Prefer names when the kernel provides them: they survive changes in chip numbering.
+4. Verify chip, voltage, optocoupler polarity, and released electrical level on the actual Orange Pi wiring before enabling any output. Do not reuse Raspberry Pi BCM numbers as Orange Pi line offsets.
+5. Restart kvm-web. Its log prints each pin as `name (gpiochipN:line)` and whether it is held.
 
 ## APIs (auth required)
 

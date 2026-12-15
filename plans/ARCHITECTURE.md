@@ -52,7 +52,7 @@ These keep the peripherals replaceable and the hub the only authority.
 | Capture node → hub | Video | The capture node encodes H.264 and publishes over RTSP to MediaMTX on the hub; browsers still receive WHEP from the hub only. The frame heartbeat and snapshot the server reads are produced on the hub from that stream. | To build. Today ffmpeg publishes to MediaMTX on the same board. |
 | Hub → capture node | Supervision | The hub can tell whether the capture node is up and restart its stream. | To design |
 | Hub → Pico | Input | Framed HID reports over UART. The Pico releases all keys and buttons if the link goes quiet. See `group_07_project-main/docs/HID-LINK.md`. | Hub side built and tested; firmware written, not yet run on hardware. |
-| Hub → pins | Power, reset, CMOS, LED sense | Depends on where the pins are wired ([BOM](BOM-AND-PORTS.md)). Whichever board holds them returns every output to released if the hub stops talking to it. | To decide. Today the server calls the Raspberry Pi `pinctrl` tool locally. |
+| Hub → pins | Power, reset, CMOS, LED sense | Depends on where the pins are wired ([BOM](BOM-AND-PORTS.md)). Whichever board holds them returns every output to released if the hub stops talking to it. | To decide. The server drives pins on its own board: the Linux GPIO character device on the hub, or the Raspberry Pi `pinctrl` tool where that exists (`group_07_project-main/docs/GPIO.md`). A pin service on another board is not built. |
 | Hub → BMC | Management | The `kvm-bmc` sidecar on a dedicated interface. Read-only today. | Partly built |
 
 Peripherals never accept requests from the uplink, the boot network or the BMC segment. A pin service on the capture node, if chosen, accepts only the hub.

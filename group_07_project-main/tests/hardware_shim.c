@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <linux/gpio.h>
 #include <linux/nbd.h>
 #include <netinet/in.h>
 #include <stdarg.h>
@@ -29,6 +30,121 @@ static const char *nbd_stand_in(const char *path) {
 int __real_open(const char *path, int flags, ...);
 int __real_open64(const char *path, int flags, ...);
 
+/* KVM_TEST_GPIO_DIR stands in for the GPIO character devices: a file named
+ * gpiochipN there is /dev/gpiochipN, one kernel line name per text line, and
+ * the file "level" holds the level ("0" or "1") every input line reads.
+ * Requests, level changes and reads are appended to KVM_TEST_GPIO_LOG as
+ * "request gpiochipN:L out=1", "request gpiochipN:L in", "set gpiochipN:L V"
+ * and "get gpiochipN:L". An entry containing KVM_TEST_GPIO_FAIL fails. */
+#define GPIO_FDS 1024
+static struct { int chip; int line; } gpio_fds[GPIO_FDS];  /* chip+1, 0 = not ours */
+
+static void gpio_reset_fd(int fd) {
+    if (fd >= 0 && fd < GPIO_FDS) gpio_fds[fd].chip = 0;
+}
+
+static int gpio_chip_number(const char *path) {
+    const char *dir = getenv("KVM_TEST_GPIO_DIR");
+    if (!dir || !*dir || strncmp(path, "/dev/gpiochip", 13) || !path[13]) return -1;
+    for (const char *p = path + 13; *p; p++)
+        if (*p < '0' || *p > '9') return -1;
+    return atoi(path + 13);
+}
+
+/* Copy the name of line `line` of chip `chip` into out; returns the line count. */
+static int gpio_chip_lines(int chip, int line, char *out, size_t size) {
+    char path[4096];
+    snprintf(path, sizeof path, "%s/gpiochip%d", getenv("KVM_TEST_GPIO_DIR"), chip);
+    FILE *stream = fopen(path, "r");
+    if (!stream) return 0;
+    char text[256];
+    int count = 0;
+    while (fgets(text, sizeof text, stream)) {
+        text[strcspn(text, "\r\n")] = 0;
+        if (count == line && out) snprintf(out, size, "%.*s", (int) size - 1, text);
+        count++;
+    }
+    fclose(stream);
+    return count;
+}
+
+/* Log one event; returns -1 with errno set when KVM_TEST_GPIO_FAIL names it. */
+static int gpio_event(const char *format, int chip, int line, int value) {
+    char entry[128];
+    snprintf(entry, sizeof entry, format, chip, line, value);
+    const char *log = getenv("KVM_TEST_GPIO_LOG");
+    if (log && *log) {
+        FILE *stream = fopen(log, "a");
+        if (stream) { fprintf(stream, "%s\n", entry); fclose(stream); }
+    }
+    const char *fail = getenv("KVM_TEST_GPIO_FAIL");
+    if (fail && *fail && strstr(entry, fail)) { errno = EBUSY; return -1; }
+    return 0;
+}
+
+static int gpio_ioctl(int fd, unsigned long request, unsigned long arg, int *result) {
+    if (fd < 0 || fd >= GPIO_FDS || !gpio_fds[fd].chip) return 0;
+    if (request != GPIO_GET_CHIPINFO_IOCTL && request != GPIO_V2_GET_LINEINFO_IOCTL &&
+        request != GPIO_V2_GET_LINE_IOCTL && request != GPIO_V2_LINE_SET_VALUES_IOCTL &&
+        request != GPIO_V2_LINE_GET_VALUES_IOCTL)
+        return 0;
+    int chip = gpio_fds[fd].chip - 1, line = gpio_fds[fd].line;
+    *result = -1;
+    if (line < 0 && request == GPIO_GET_CHIPINFO_IOCTL) {
+        struct gpiochip_info *info = (struct gpiochip_info *) arg;
+        snprintf(info->name, sizeof info->name, "gpiochip%d", chip);
+        snprintf(info->label, sizeof info->label, "test");
+        info->lines = (unsigned) gpio_chip_lines(chip, -1, NULL, 0);
+        *result = 0;
+    } else if (line < 0 && request == GPIO_V2_GET_LINEINFO_IOCTL) {
+        struct gpio_v2_line_info *info = (struct gpio_v2_line_info *) arg;
+        memset(info->name, 0, sizeof info->name);
+        if ((int) info->offset >= gpio_chip_lines(chip, (int) info->offset, info->name, sizeof info->name))
+            errno = EINVAL;
+        else
+            *result = 0;
+    } else if (line < 0 && request == GPIO_V2_GET_LINE_IOCTL) {
+        struct gpio_v2_line_request *req = (struct gpio_v2_line_request *) arg;
+        int offset = (int) req->offsets[0];
+        int output = (req->config.flags & GPIO_V2_LINE_FLAG_OUTPUT) != 0;
+        int initial = output && req->config.num_attrs == 1 &&
+                      req->config.attrs[0].attr.id == GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES &&
+                      (req->config.attrs[0].attr.values & 1);
+        if (req->num_lines != 1 || offset >= gpio_chip_lines(chip, -1, NULL, 0)) {
+            errno = EINVAL;
+        } else if (gpio_event(output ? "request gpiochip%d:%d out=%d" : "request gpiochip%d:%d in",
+                              chip, offset, initial) == 0) {
+            int line_fd = __real_open("/dev/null", O_RDWR);
+            if (line_fd >= 0 && line_fd < GPIO_FDS) {
+                gpio_fds[line_fd].chip = chip + 1;
+                gpio_fds[line_fd].line = offset;
+                req->fd = line_fd;
+                *result = 0;
+            }
+        }
+    } else if (line >= 0 && request == GPIO_V2_LINE_SET_VALUES_IOCTL) {
+        struct gpio_v2_line_values *values = (struct gpio_v2_line_values *) arg;
+        *result = gpio_event("set gpiochip%d:%d %d", chip, line, (int) (values->bits & 1));
+    } else if (line >= 0 && request == GPIO_V2_LINE_GET_VALUES_IOCTL) {
+        struct gpio_v2_line_values *values = (struct gpio_v2_line_values *) arg;
+        if (gpio_event("get gpiochip%d:%d", chip, line, 0) == 0) {
+            char path[4096], level[8] = "";
+            snprintf(path, sizeof path, "%s/level", getenv("KVM_TEST_GPIO_DIR"));
+            FILE *stream = fopen(path, "r");
+            if (stream) { if (!fgets(level, sizeof level, stream)) level[0] = 0; fclose(stream); }
+            if (level[0] == '0' || level[0] == '1') {
+                values->bits = level[0] == '1';
+                *result = 0;
+            } else {
+                errno = EIO;
+            }
+        }
+    } else {
+        errno = ENOTTY;
+    }
+    return 1;
+}
+
 /* The server is built with _FILE_OFFSET_BITS=64, so its open() calls link to
  * open64. Both names come here; without open64 the test binary would open the
  * real /dev/hidg0 and type into whatever the board is plugged into. */
@@ -37,6 +153,17 @@ static int shim_open(int (*real)(const char *, int, ...), const char *path, int 
      * hidg1 in that directory. A missing file acts like a missing device node. */
     const char *nbd = nbd_stand_in(path);
     if (nbd) return real(nbd, flags & ~O_CREAT, 0);
+    int chip = gpio_chip_number(path);
+    if (chip >= 0) {
+        char mapped[4096];
+        snprintf(mapped, sizeof mapped, "%s/gpiochip%d", getenv("KVM_TEST_GPIO_DIR"), chip);
+        int fd = real(mapped, O_RDONLY, 0);
+        if (fd >= 0 && fd < GPIO_FDS) {
+            gpio_fds[fd].chip = chip + 1;
+            gpio_fds[fd].line = -1;
+        }
+        return fd;
+    }
     const char *hid_dir = getenv("KVM_TEST_HID_DIR");
     if (hid_dir && (!strcmp(path, "/dev/hidg0") || !strcmp(path, "/dev/hidg1"))) {
         char mapped[4096];
@@ -44,7 +171,9 @@ static int shim_open(int (*real)(const char *, int, ...), const char *path, int 
             errno = ENAMETOOLONG;
             return -1;
         }
-        return real(mapped, flags & ~O_CREAT, 0);
+        int fd = real(mapped, flags & ~O_CREAT, 0);
+        gpio_reset_fd(fd);
+        return fd;
     }
     if ((!strncmp(path, "/dev/", 5) && strcmp(path, "/dev/null") &&
          strcmp(path, "/dev/urandom") && strcmp(path, "/dev/random")) ||
@@ -52,7 +181,9 @@ static int shim_open(int (*real)(const char *, int, ...), const char *path, int 
         errno = ENODEV;
         return -1;
     }
-    return real(path, flags, mode);
+    int fd = real(path, flags, mode);
+    gpio_reset_fd(fd);  /* a reused number is no longer a GPIO stand-in */
+    return fd;
 }
 
 static mode_t open_mode(int flags, va_list args) {
@@ -122,11 +253,12 @@ int __wrap_system(const char *command) {
 static int nbd_socket = -1;
 
 int __wrap_ioctl(int fd, unsigned long request, ...) {
-    (void) fd;
     va_list args;
     va_start(args, request);
     unsigned long arg = va_arg(args, unsigned long);
     va_end(args);
+    int gpio_result;
+    if (gpio_ioctl(fd, request, arg, &gpio_result)) return gpio_result;
     const char *nbd = getenv("KVM_TEST_NBD_DEVICE");
     if (nbd && *nbd) {
         int sock = __atomic_load_n(&nbd_socket, __ATOMIC_SEQ_CST);
