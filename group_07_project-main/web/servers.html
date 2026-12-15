@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
     <script src="servers.js?v=attention1" defer></script>
+    <script src="routine.js?v=routine1" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -60,6 +61,13 @@
       .fleet-error { color: var(--fault); }
       .fleet-topbar-link { color: var(--text-dim); text-decoration: none; margin-left: var(--space-3); }
       .fleet-topbar-link:hover { color: var(--text); }
+      .summary-card[data-state="findings"] { border-left-color: var(--warn); }
+      .routine-list { padding-left: 18px; display: grid; gap: 2px; overflow-wrap: anywhere; }
+      .routine-list li[data-tone="fault"] { color: var(--fault); }
+      .routine-list li[data-tone="warn"] { color: var(--warn); }
+      .routine-list .btn { height: 24px; padding: 0 8px; }
+      .routine-link { margin-left: var(--space-2); }
+      .routine-toggle { display: inline-flex; gap: var(--space-1); align-items: center; color: var(--text-dim); }
       [hidden] { display: none !important; }
       @media (max-width: 420px) { .server-grid { grid-template-columns: 1fr; } }
     </style>
@@ -107,6 +115,22 @@
           <button id="summary-rewrite" class="btn btn-primary" type="button" hidden>Rewrite summary</button>
           <a id="summary-open" class="btn" href="/hub.html" hidden>See how it got there</a>
           <a id="summary-setup" class="btn" href="/hub.html#agent-title" hidden>Set up the hub agent</a>
+        </div>
+      </section>
+
+      <section id="routine-card" class="summary-card" data-state="empty" aria-labelledby="routine-title">
+        <div class="summary-top">
+          <h2 id="routine-title">Daily routine check</h2>
+        </div>
+        <p id="routine-headline" class="summary-headline" aria-live="polite">Loading…</p>
+        <ul id="routine-findings" class="routine-list" aria-label="What the last check found" hidden></ul>
+        <ul id="routine-sessions" class="routine-list" aria-label="Event-log clears the agent proposed" hidden></ul>
+        <p id="routine-error" class="fleet-error" hidden></p>
+        <p id="routine-meta" class="summary-meta"></p>
+        <div class="summary-actions">
+          <button id="routine-run" class="btn" type="button" hidden>Run the check now</button>
+          <a id="routine-report" class="btn" href="#" target="_blank" rel="noopener" hidden>Latest report</a>
+          <label id="routine-enabled-field" class="routine-toggle" hidden><input id="routine-enabled" type="checkbox" /> Run every day</label>
         </div>
       </section>
 

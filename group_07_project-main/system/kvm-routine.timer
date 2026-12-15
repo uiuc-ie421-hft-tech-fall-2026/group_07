@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the hub agent's routine check once a day
+
+[Timer]
+# On by default (install.sh, and scripts/activate_release.sh when it first installs this timer): the
+# sweep only reads. Turn it off with ENABLED=0 in /etc/kvm/routine.conf (the Servers page), or with
+# systemctl disable --now kvm-routine.timer. Change the time with a drop-in (docs/ROUTINE-CHECKS.md).
+OnCalendar=*-*-* 06:15:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=kvm-routine.service
+
+[Install]
+WantedBy=timers.target

@@ -138,6 +138,9 @@ sudo install -m 644 system/*.service system/*.timer /etc/systemd/system/
 sudo install -D -m 644 system/avahi/kvm-hub.service /etc/avahi/services/kvm-hub.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now kvm-storage.timer
+# The hub agent's daily routine check only reads the BMCs; ENABLED=0 in /etc/kvm/routine.conf (the
+# Servers page) turns it off without touching the timer (docs/ROUTINE-CHECKS.md).
+sudo systemctl enable --now kvm-routine.timer
 for service in kvm-stream kvm-usb kvm-web kvm-nbd; do
     sudo systemctl enable "$service"
     sudo systemctl restart "$service"

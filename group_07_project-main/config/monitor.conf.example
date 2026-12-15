@@ -21,6 +21,9 @@ NOTIFY_CLEARED=1
 
 # The hub's BMC fleet checks (kvm-hub); empty to ignore every BMC server but this one.
 FLEET_PATH=/var/lib/kvm/agent/fleet-servers.json
+# The hub agent's daily routine check (kvm-routine): event-log findings, and a sweep that stopped.
+# Empty to ignore it.
+ROUTINE_PATH=/var/lib/kvm/agent/routine.json
 
 # Webhook: json (generic), slack, discord or ntfy. Leave WEBHOOK_URL empty to skip.
 WEBHOOK_URL=

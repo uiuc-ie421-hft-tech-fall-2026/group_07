@@ -1,0 +1,532 @@
+"""The hub agent's routine check: the read-only daily sweep, and the event-log clear that waits for approval.
+
+The BMC is a fake hub (no ipmitool) and time a fake clock. RoutineIntegrationTest at the end runs the
+whole path the way the hub does: `hub.py routine-sweep` as kvm-routine.service runs it, against the
+fake X9 (a fake ipmitool), then kvm-hub's HTTP API proposes the clear, an admin approves it, the clear
+runs through ipmitool, and the run is recorded, audited and scored by evaluation/score.py.
+"""
+
+import contextlib
+import http.server
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
+sys.path.insert(0, str(ROOT / "services/kvm-hub"))
+sys.path.insert(0, str(ROOT / "services/kvm-monitor"))
+
+import agent as hosted  # noqa: E402
+import hub  # noqa: E402
+import monitor  # noqa: E402
+import routine  # noqa: E402
+import targets  # noqa: E402
+from test_hub_gateway import GatewayCase  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("evaluation_score_routine", ROOT / "evaluation/score.py")
+score = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(score)
+
+START = 1_800_000_000.0
+DAY = 86400
+
+
+class Clock:
+    def __init__(self):
+        self.now = START
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def event(number, sensor="Fan #0x45", text="Lower Non-critical going low", direction="Asserted"):
+    return {"id": f"{number:x}", "date": "12/15/2026", "time": f"10:{number // 60 % 60:02d}:{number % 60:02d}",
+            "sensor": sensor, "event": text, "direction": direction}
+
+
+class FakeHub:
+    """Answers the BMC tools the routine uses; records every call."""
+
+    def __init__(self, access="full"):
+        self.config = {"hub": {}}
+        self.targets = {"x9": targets.make_target("x9", {"host": "10.0.0.9", "user": "ADMIN", "password": "ADMIN",
+                                                          "access": access, "driver": "supermicro-x9"})}
+        self.power = "on"
+        self.attention = []
+        self.down = False
+        self.no_sel = False
+        self.capacity = 512
+        self.events = [event(1), event(2)]
+        self.calls = []
+        self.audits = []
+
+    def percent(self):
+        return min(100, len(self.events) * 100 // self.capacity)
+
+    def call(self, name, args, caller):
+        self.calls.append((name, dict(args), dict(caller)))
+        if self.down:
+            raise OSError("BMC did not answer")
+        if name == "server_overview":
+            problems = [{"name": item.split(" is ")[0], "status": item.split(" is ")[-1]} for item in self.attention]
+            return {"chassis": {"power": self.power}, "sensors": {"count": 18, "problems": problems,
+                                                                  "hottest": {"name": "CPU1 Temp", "value": 41}},
+                    "attention": list(self.attention)}, []
+        if name == "get_event_log":
+            if self.no_sel:
+                raise OSError("no event log")
+            return {"entries": len(self.events), "percent_used": f"{self.percent()}%",
+                    "overflow": len(self.events) >= self.capacity, "events": self.events[-args["last"]:]}, []
+        if name == "clear_event_log":
+            assert caller["access"] == "full", caller
+            self.events = [event(1, "Event Logging Disabled #0x07", "Log area reset/cleared")]
+            return {"server": args["server"], "bmc_reply": "Clearing SEL."}, []
+        raise AssertionError(name)
+
+    def audit(self, entry):
+        self.audits.append(entry)
+
+    def tools(self):
+        return [name for name, _, _ in self.calls]
+
+
+class RoutineCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.clock = Clock()
+        self.hub = FakeHub()
+        self.agent_config = hosted.AgentConfig(self.dir / "agent.conf", keys_path=self.dir / "keys.json")
+        self.agent_config.update({"ACCESS": "full"})
+        self.agents = hosted.AgentHost(self.hub, self.agent_config, state_dir=self.dir / "agent")
+        self.config = routine.RoutineConfig(self.dir / "routine.conf")
+        self.console = []
+        self.actions = self.make()
+
+    def make(self):
+        return routine.RoutineActions(self.hub, self.agents, self.dir / "agent", config=self.config, clock=self.clock,
+                                      console_audit=self.console_record)
+
+    def console_record(self, action, result, target, meta, user="routine (hub agent)"):
+        self.console.append({"action": action, "result": result, "target": target, "meta": meta})
+        return "ok"
+
+    def sweep(self, trigger="timer", days=1):
+        self.clock.sleep(days * DAY)
+        return routine.Sweep(self.hub, self.dir / "agent", self.config, alerts=self.agents, clock=self.clock,
+                             console_audit=self.console_record).run(trigger)
+
+    def state(self):
+        return routine.sweep_state(self.dir / "agent")
+
+    def alerts(self):
+        return [alert["text"] for alert in self.agents.alerts(100)]
+
+    def fill(self, count):
+        self.hub.events = [event(n) for n in range(1, count + 1)]
+
+
+class SweepTest(RoutineCase):
+    def test_a_healthy_fleet_is_recorded_and_raises_nothing(self):
+        run = self.sweep()
+        self.assertEqual((run["status"], run["summary"]["servers"], run["summary"]["findings"]), ("ok", 1, 0))
+        self.assertEqual(self.alerts(), [])
+        report = self.actions.report(run["report"])
+        self.assertEqual(report["servers"][0]["power"], "on")
+        self.assertTrue(report["servers"][0]["sel"]["baseline"])  # the first look counts nothing as new
+        self.assertEqual(set(self.hub.tools()), {"server_overview", "get_event_log"})
+        self.assertTrue(all(caller["access"] == "read" for _, _, caller in self.hub.calls))  # read-only
+        self.assertEqual(self.hub.audits[-1]["tool"], "routine_sweep")
+        self.assertEqual(self.console[-1]["action"], "routine_sweep")
+        self.assertEqual(oct((self.dir / "agent" / "routine.json").stat().st_mode & 0o777), "0o600")
+
+    def test_findings_alert_once_while_they_last_and_then_clear(self):
+        self.sweep()
+        self.hub.attention = ["FANA is critical"]
+        self.hub.events.append(event(3, "Processor #0x01", "IERR"))
+        self.hub.events.append(event(4))
+        run = self.sweep()
+        self.assertEqual(run["summary"]["new"], 2)
+        alerts = self.alerts()
+        self.assertEqual(len(alerts), 2)
+        self.assertTrue(any("FANA is critical" in text for text in alerts))
+        self.assertTrue(any("1 new critical BMC event since the last sweep" in text and "IERR" in text
+                            for text in alerts))
+        report = self.actions.report(run["report"])
+        self.assertEqual([e["event"] for e in report["servers"][0]["sel"]["new_events"]],
+                         ["IERR", "Lower Non-critical going low"])
+
+        self.hub.attention = ["FANA is warning"]   # still the same finding: no second alert
+        run = self.sweep()
+        self.assertEqual((run["summary"]["new"], run["summary"]["ongoing"], run["summary"]["cleared"]), (0, 1, 1))
+        self.assertEqual(len(self.alerts()), 2)
+        self.hub.attention = []
+        run = self.sweep()
+        self.assertEqual((run["status"], run["summary"]["cleared"]), ("ok", 1))
+        self.assertEqual(len(self.alerts()), 2)
+        self.assertEqual(len(self.state()["history"]), 4)
+
+    def test_an_unreachable_bmc_keeps_what_was_found_before(self):
+        self.sweep()
+        self.hub.power = "off"
+        self.sweep()
+        self.hub.down = True
+        run = self.sweep()
+        findings = self.state()["findings"]
+        self.assertTrue(findings["x9:power-off"]["unconfirmed"])
+        self.assertIn("x9:unreachable", findings)
+        self.assertEqual(run["summary"]["cleared"], 0)
+        self.hub.down = False
+        self.sweep()
+        self.assertEqual([text for text in self.alerts() if "powered off" in text], ["Routine check: x9 is powered off"])
+        # The event log was not read while it was down, and nothing in it counts as new afterwards.
+        self.assertEqual(self.state()["findings"].keys(), {"x9:power-off"})
+
+    def test_a_full_log_is_archived_whole_and_becomes_a_candidate(self):
+        self.sweep()
+        self.fill(430)   # 83 %
+        run = self.sweep()
+        candidate = self.state()["candidates"][0]
+        self.assertEqual((candidate["server"], candidate["percent_used"], candidate["entries"]), ("x9", 83, 430))
+        archive = json.loads(Path(candidate["archive"]["path"]).read_text())
+        self.assertEqual((len(archive["events"]), archive["complete"]), (430, True))
+        self.assertEqual(candidate["archive"]["sha256"], routine.file_sha256(candidate["archive"]["path"]))
+        self.assertIn("archived on the hub", self.state()["findings"]["x9:sel-full"]["text"])
+        self.assertEqual(run["summary"]["candidates"], 1)
+        self.assertNotIn("clear_event_log", self.hub.tools())   # the sweep never changes anything
+
+    def test_a_log_too_long_to_archive_is_reported_but_never_proposed(self):
+        self.hub.capacity = 600
+        self.fill(560)
+        self.sweep()
+        self.assertEqual(self.state()["candidates"], [])
+        self.assertIn("only 500 of 560 entries", self.state()["findings"]["x9:sel-full"]["text"])
+        self.config.update({"SEL_CLEAR": "off"})
+        self.hub.capacity, self.hub.events = 512, self.hub.events[:450]
+        self.sweep()
+        self.assertEqual(self.state()["candidates"], [])
+        self.assertIn("SEL_CLEAR=off", self.state()["findings"]["x9:sel-full"]["text"])
+
+    def test_turned_off_the_timer_only_records_a_skip_but_a_person_may_still_run_it(self):
+        self.config.update({"ENABLED": False})
+        self.assertEqual(self.sweep()["status"], "skipped")
+        self.assertEqual(self.hub.calls, [])
+        self.assertFalse(self.state()["enabled"])
+        self.assertEqual(self.sweep(trigger="manual:alice")["status"], "ok")
+
+    def test_one_sweep_at_a_time(self):
+        sweep = routine.Sweep(self.hub, self.dir / "agent", self.config, alerts=self.agents, clock=self.clock)
+        with sweep.locked():
+            with self.assertRaises(routine.SweepBusy):
+                sweep.run()
+
+    def test_settings_are_checked(self):
+        self.assertEqual(self.config.load(), routine.DEFAULTS)
+        for bad in ({"ENABLED": "2"}, {"SEL_CLEAR": "auto"}, {"SEL_FULL_PERCENT": "20"}, {"NOPE": "1"}):
+            with self.assertRaises(routine.RoutineError, msg=bad):
+                self.config.update(bad)
+        self.config.update({"SEL_FULL_PERCENT": 90})
+        self.assertEqual(self.config.load()["SEL_FULL_PERCENT"], "90")
+        self.assertEqual(oct(self.config.path.stat().st_mode & 0o777), "0o600")
+        self.config.path.write_text("SEL_CLEAR=sometimes\n")
+        self.assertEqual(self.config.load(), routine.DEFAULTS)   # a broken file falls back to the defaults
+
+    def test_the_monitor_notifies_event_log_findings_and_a_stopped_sweep(self):
+        self.sweep()
+        self.fill(430)
+        self.hub.events.append(event(431, "Processor #0x01", "IERR"))
+        self.sweep()
+        state = json.loads((self.dir / "agent" / "routine.json").read_text())
+        alerts = monitor.evaluate_routine(state, self.clock())
+        self.assertEqual(sorted(a["id"] for a in alerts), ["routine:x9:sel_critical", "routine:x9:sel_full"])
+        self.assertTrue(all(a["severity"] == "warn" for a in alerts))
+        later = monitor.evaluate_routine(state, self.clock() + 3 * DAY)
+        self.assertIn("routine:stale", [a["id"] for a in later])
+        self.assertEqual(monitor.evaluate_routine(dict(state, enabled=False), self.clock() + 3 * DAY)[0]["id"],
+                         "routine:x9:sel_critical")
+        self.assertEqual(monitor.evaluate_routine("unreadable", 0), [])
+
+
+class ActionTest(RoutineCase):
+    def full_log(self):
+        self.sweep()
+        self.fill(430)
+        self.sweep()
+        self.assertEqual(self.actions.poll_once(), {"x9": "awaiting_approval"})
+        session = self.actions.status()["sessions"][0]
+        return session, self.agents.get(session["conversation"])
+
+    def test_the_clear_waits_for_an_admin_and_a_refusal_changes_nothing(self):
+        session, conversation = self.full_log()
+        self.assertEqual(conversation.awaiting["name"], "clear_event_log")
+        self.assertEqual(conversation.awaiting["arguments"], {"server": "x9"})
+        self.assertEqual(conversation.awaiting["level"], "full")
+        self.assertIn("waiting for an admin's approval", self.alerts()[0])
+        self.assertEqual(self.actions.poll_once(), {"x9": "proposed_already"})   # never twice
+        self.clock.sleep(3600)
+        self.assertNotIn("clear_event_log", self.hub.tools())   # time alone never acts
+        with self.assertRaisesRegex(hosted.AgentError, "access=full"):
+            self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+        self.agents.decide(conversation.id, False, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["approval"]["by"]), ("declined", "alice"))
+        self.assertNotIn("clear_event_log", self.hub.tools())
+        self.sweep()   # still full the next day: not proposed again in this episode
+        self.assertEqual(self.actions.poll_once(), {"x9": "proposed_this_episode"})
+        self.assertEqual(self.actions.retry("x9"), "awaiting_approval")   # unless an operator asks again
+
+    def test_an_approved_clear_archives_again_clears_checks_and_scores(self):
+        self.sweep()
+        self.actions.plan("x9", expected_first_tests=["read_bmc_events"], fault_injected_at="now", actor="alice")
+        injected = self.clock()
+        self.fill(430)
+        self.sweep(days=0.25)   # score.py takes runs that recover within a day of the injection
+        self.assertEqual(self.actions.poll_once(), {"x9": "awaiting_approval"})
+        conversation = self.agents.get(self.actions.status()["sessions"][0]["conversation"])
+        self.hub.events.append(event(431))   # one more entry since the sweep's archive
+        self.clock.sleep(600)
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        clears = [call for call in self.hub.calls if call[0] == "clear_event_log"]
+        self.assertEqual(clears, [("clear_event_log", {"server": "x9"},
+                                   {"name": "routine:hosted-agent (approved by alice)", "access": "full"})])
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("done", "done"))
+        self.assertEqual(len(json.loads(Path(session["pre_clear_archive"]["path"]).read_text())["events"]), 431)
+        self.assertEqual(session["verify"]["percent_used"], 0)
+        self.assertIn("Done:", conversation.log[-1])
+        self.assertEqual([entry["action"] for entry in self.console], ["routine_sweep"] * 2 + ["routine_action"])
+        report = self.actions.evaluation()
+        self.assertEqual(report["incomplete"], [])
+        record = report["runs"][0]
+        self.assertEqual((record["approval"], record["action"], record["outcome"]),
+                         ("approved", "clear event log", "done"))
+        scored = score.score({"runs": report["runs"], "incomplete": report["incomplete"]})
+        run = scored["runs"][0]
+        self.assertTrue(run["first_test_correct"])
+        self.assertEqual(run["time_to_recovery_s"], int(session["recovered_at"] - injected))
+        self.assertEqual(set(run["intervals_s"]), {"detection_s", "approval_s", "action_s", "verification_s"})
+
+    def test_it_looks_again_before_clearing(self):
+        _, conversation = self.full_log()
+        self.fill(10)   # someone cleared it meanwhile
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        self.assertEqual(self.actions.status()["sessions"][0]["outcome"], "not_needed")
+        self.assertNotIn("clear_event_log", self.hub.tools())
+
+    def test_without_full_access_it_is_blocked_and_says_why(self):
+        self.agent_config.update({"ACCESS": "control"})
+        self.sweep()
+        self.fill(430)
+        self.sweep()
+        self.assertEqual(self.actions.poll_once(), {"x9": "blocked"})
+        session = self.actions.status()["sessions"][0]
+        self.assertIn("ACCESS=control", session["detail"])
+        self.assertEqual(self.agents.conversations, {})
+        self.assertIn("no clear proposed", self.alerts()[0])
+        self.hub.targets["x9"]["access"] = "control"
+        self.agent_config.update({"ACCESS": "full"})
+        self.assertIn("access=control in bmc-targets.ini", self.actions._blocked("x9"))
+
+    def test_an_undecided_proposal_expires_and_a_restart_does_not_resume_it(self):
+        _, conversation = self.full_log()
+        restarted = self.make()
+        self.assertEqual(restarted.status()["sessions"][0]["state"], "expired")
+        self.clock.sleep(routine.APPROVAL_TTL_S + 1)
+        self.actions.poll_once()
+        self.assertEqual(self.actions.status()["sessions"][0]["state"], "expired")
+        self.assertIsNone(conversation.awaiting)
+        self.assertNotIn("clear_event_log", self.hub.tools())
+
+    def test_a_failed_clear_is_reported(self):
+        _, conversation = self.full_log()
+        original = self.hub.call
+
+        def refuse(name, args, caller):
+            if name == "clear_event_log":
+                raise OSError("BMC refused")
+            return original(name, args, caller)
+
+        self.hub.call = refuse
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual(session["outcome"], "action_failed")
+        self.assertIn("approved clear", self.alerts()[0])
+        self.assertIn("not recovered (outcome action_failed)", self.actions.evaluation()["incomplete"][0]["reasons"])
+
+
+class RoutineIntegrationTest(GatewayCase):
+    """End to end on the fake X9: the timer's command, kvm-hub's API, an admin's approval, ipmitool."""
+
+    def setUp(self):
+        super().setUp()
+        config = self.temp / "targets.ini"
+        self.targets_ini = config
+        config.write_text(config.read_text().replace("access = control", "access = full"))
+        self.service.hub.targets = targets.load(str(config))["targets"]
+        self.service.agents.config.update({"ACCESS": "full"})
+        state = self.work.read_state()
+        state.update(sel=[["12/14/2026", "08:00:00", "Fan #0x45", "Lower Non-critical going low", "Asserted"]],
+                     sel_capacity=100)
+        self.work.state.write_text(json.dumps(state))
+        self.console_records = []
+        self.web = self.fake_kvm_web()
+        token = self.temp / "audit.token"
+        token.write_text("internal-test-token\n")
+        os.environ.update(KVM_ROUTINE_CONF=str(self.temp / "routine.conf"), KVM_AUDIT_TOKEN_PATH=str(token),
+                          KVM_WEB_URL=self.web, KVM_AGENT_STATE=str(self.temp / "agent"))
+        self.service.routine = routine.RoutineActions(self.service.hub, self.service.agents, self.temp / "agent")
+
+    def fake_kvm_web(self):
+        """kvm-web's POST /api/audit/internal: keeps what a local service would append to the audit log."""
+        records = self.console_records
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                ok = (self.path == "/api/audit/internal"
+                      and self.headers.get("X-KVM-Internal-Token") == "internal-test-token")
+                if ok:
+                    records.append(json.loads(body))
+                self.send_response(200 if ok else 401)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def timer_run(self):
+        """What kvm-routine.service runs, as a separate process."""
+        result = subprocess.run([sys.executable, str(ROOT / "services/kvm-hub/hub.py"), "--config",
+                                 str(self.targets_ini), "routine-sweep", "--trigger", "timer"],
+                                env=dict(os.environ), capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def fill_sel(self, count):
+        state = self.work.read_state()
+        state["sel"] += [["12/15/2026", f"09:{n // 60:02d}:{n % 60:02d}", "Memory #0x02", "Correctable ECC",
+                          "Asserted"] for n in range(count)]
+        self.work.state.write_text(json.dumps(state))
+
+    def wait_for(self, predicate):
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            value = predicate()
+            if value:
+                return value
+            time.sleep(0.05)
+        self.fail("timed out")
+
+    def test_the_sweep_finds_a_full_log_and_an_approved_clear_runs_and_is_scored(self):
+        admin, op, viewer = {"Cookie": "session=admin"}, {"Cookie": "session=op"}, {"Cookie": "session=view"}
+        self.assertEqual(self.json_request("GET", "/hub/api/routine")[0], 401)
+
+        # Day 1: the timer's sweep sees a healthy log.
+        first = self.timer_run()
+        self.assertEqual(first["status"], "findings")   # the fake X9's FANA reads critical
+        status, page = self.json_request("GET", "/hub/api/routine", headers=viewer)
+        self.assertEqual((status, page["role"], page["last_run"]["id"]), (200, "viewer", first["id"]))
+        self.assertTrue(page["enabled"])
+
+        # The evaluation plan, then the "fault": the log fills up.
+        plan = {"server": "x9-lab", "expected_first_tests": ["read_bmc_events"], "fault_injected_at": "now"}
+        self.assertEqual(self.json_request("POST", "/hub/api/routine/plan", plan, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", "/hub/api/routine/plan", plan, op)[0], 200)
+        self.fill_sel(85)
+
+        # Day 2: the timer's sweep finds it, archives it and files a candidate; it changes nothing.
+        second = self.timer_run()
+        self.assertEqual(second["summary"]["candidates"], 1)
+        calls = [" ".join(call["argv"][-3:]) for call in self.work.read_state()["calls"]]
+        self.assertNotIn("sel clear", " | ".join(calls))
+        report = self.json_request("GET", f"/hub/api/routine/reports/{second['report']}", headers=viewer)[1]
+        self.assertEqual(report["servers"][0]["sel"]["percent_used"], 86)
+        self.assertEqual(report["servers"][0]["sel"]["new_event_count"], 85)
+        self.assertEqual(len(report["servers"][0]["sel"]["new_events"]), 50)
+        self.assertEqual(self.json_request("GET", "/hub/api/routine/reports/..%2Fagent.conf", headers=viewer)[0], 404)
+
+        # kvm-hub turns the candidate into a proposal.
+        self.assertEqual(self.service.routine.poll_once(), {"x9-lab": "awaiting_approval"})
+        session = self.json_request("GET", "/hub/api/routine", headers=viewer)[1]["sessions"][0]
+        conversation = self.json_request("GET", f"/hub/api/agent/conversations/{session['conversation']}",
+                                         headers=viewer)[1]
+        self.assertEqual(conversation["awaiting"]["name"], "clear_event_log")
+        decide = {"conversation": session["conversation"], "approve": True}
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 400)   # needs an admin
+        self.assertEqual(self.work.read_state().get("sel_clears", 0), 0)
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, admin)[0], 200)
+        session = self.wait_for(lambda: next((s for s in self.json_request("GET", "/hub/api/routine", headers=viewer)
+                                              [1]["sessions"] if s["state"] not in ("awaiting_approval", "acting")),
+                                             None))
+        self.assertEqual(session["outcome"], "done", session.get("detail"))
+        self.assertEqual(self.work.read_state()["sel_clears"], 1)
+
+        # Recorded: the hub's audit log, the console's audit log, and the run for evaluation/score.py.
+        audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        clear = [entry for entry in audit if entry["tool"] == "clear_event_log"]
+        self.assertEqual(len(clear), 1)
+        self.assertEqual(clear[0]["actor"], "routine:hosted-agent (approved by alice)")
+        for tool in ("routine_sweep", "routine_plan", "routine_proposal", "agent_approval"):
+            self.assertIn(tool, [entry["tool"] for entry in audit])
+        self.wait_for(lambda: len(self.console_records) == 3)   # posted just after the outcome is saved
+        self.assertEqual([r["action"] for r in self.console_records], ["routine_sweep", "routine_sweep",
+                                                                       "routine_action"])
+        self.assertEqual(self.console_records[-1]["meta"]["outcome"], "done")
+        runs_file = self.temp / "runs.json"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(hub.main(["routine-runs", "--state", str(self.temp / "agent" / routine.ACTIONS_FILE)]), 0)
+        runs_file.write_text(output.getvalue())
+        scored = subprocess.run([sys.executable, str(ROOT / "evaluation/score.py"), str(runs_file)],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(scored.returncode, 0, scored.stderr)
+        result = json.loads(scored.stdout)
+        self.assertEqual(result["summary"]["run_count"], 1)
+        self.assertTrue(result["runs"][0]["first_test_correct"])
+        self.assertEqual(result["runs"][0]["outcome"], "done")
+
+        # Day 3: the log is fine again, so the finding clears and nothing is proposed.
+        third = self.timer_run()
+        self.assertEqual(third["summary"]["candidates"], 0)
+        self.assertNotIn("x9-lab:sel-full", [f["id"] for f in self.json_request("GET", "/hub/api/routine",
+                                                                                 headers=viewer)[1]["findings"]])
+
+    def test_settings_and_a_manual_sweep_from_the_servers_page(self):
+        admin, op = {"Cookie": "session=admin"}, {"Cookie": "session=op"}
+        off = {"ENABLED": False}
+        self.assertEqual(self.json_request("PUT", "/hub/api/routine/settings", off, op)[0], 403)
+        status, result = self.json_request("PUT", "/hub/api/routine/settings", off, admin)
+        self.assertEqual((status, result["settings"]["ENABLED"]), (200, "0"))
+        self.assertEqual(self.json_request("PUT", "/hub/api/routine/settings", {"SEL_CLEAR": "now"}, admin)[0], 400)
+        self.assertEqual(self.timer_run()["status"], "skipped")
+        self.assertEqual(self.json_request("POST", "/hub/api/routine/run", {}, op)[0], 202)
+        page = self.wait_for(lambda: (lambda p: p if p["last_run"] and not p["running"] else None)(
+            self.json_request("GET", "/hub/api/routine", headers=op)[1]))
+        self.assertEqual(page["last_run"]["trigger"], "manual:bob")
+        self.assertFalse(page["enabled"])
+        self.assertEqual(page["last_manual"]["status"], "findings")
+
+
+if __name__ == "__main__":
+    unittest.main()
