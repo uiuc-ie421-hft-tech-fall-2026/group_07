@@ -5,6 +5,7 @@
 #include <argon2.h>
 
 #include <cctype>
+#include <chrono>
 #include <cerrno>
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -58,8 +59,8 @@ std::map<std::string, VideoToken> g_video_tokens;
 // run on the control loop, so repeated guesses are refused before the check.
 struct LoginFailures {
   int count = 0;
-  time_t window_start = 0;
-  time_t blocked_until = 0;
+  std::chrono::steady_clock::time_point window_start;
+  std::chrono::steady_clock::time_point blocked_until;
 };
 const int kLoginMaxFailures = 5;
 const int kLoginWindowSec = 60;
@@ -128,15 +129,18 @@ std::string login_bucket(std::string address) {
 int login_wait_seconds(const std::string &client) {
   auto it = g_login_failures.find(client);
   if (it == g_login_failures.end()) return 0;
-  time_t now = std::time(nullptr);
-  return it->second.blocked_until > now ? static_cast<int>(it->second.blocked_until - now) : 0;
+  auto now = std::chrono::steady_clock::now();
+  if (it->second.blocked_until <= now) return 0;
+  auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(it->second.blocked_until - now);
+  return static_cast<int>((remaining.count() + 999) / 1000);
 }
 
 void login_record_failure(const std::string &client) {
-  time_t now = std::time(nullptr);
+  auto now = std::chrono::steady_clock::now();
   if (g_login_failures.size() >= 1024 && !g_login_failures.count(client)) {
     for (auto it = g_login_failures.begin(); it != g_login_failures.end();) {
-      bool stale = it->second.blocked_until <= now && now - it->second.window_start > kLoginWindowSec;
+      bool stale = it->second.blocked_until <= now &&
+                   now - it->second.window_start > std::chrono::seconds(kLoginWindowSec);
       it = stale ? g_login_failures.erase(it) : std::next(it);
     }
     // Still full: forget the oldest clients that are not locked out. A lockout
@@ -152,12 +156,12 @@ void login_record_failure(const std::string &client) {
     }
   }
   LoginFailures &entry = g_login_failures[client];
-  if (now - entry.window_start > kLoginWindowSec) {
+  if (now - entry.window_start > std::chrono::seconds(kLoginWindowSec)) {
     entry.window_start = now;
     entry.count = 0;
   }
   if (++entry.count >= kLoginMaxFailures) {
-    entry.blocked_until = now + g_login_lockout_s;
+    entry.blocked_until = now + std::chrono::seconds(g_login_lockout_s);
     entry.count = 0;
     entry.window_start = now;
   }
