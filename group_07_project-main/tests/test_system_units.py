@@ -84,5 +84,23 @@ class RescueImporterSandboxTest(unittest.TestCase):
                     self.assertNotRegex(source, rf"(?m)^\s*(import|from)\s+{module}\b")
 
 
+class RoutineSweepUnitTest(unittest.TestCase):
+    # The agent's unattended routine check runs as root with the BMC passwords, so its sandbox lets it
+    # write only its own state and the hub's audit log; it changes nothing on a BMC (routine.py).
+    def test_the_sweep_is_a_sandboxed_oneshot_on_a_daily_timer(self):
+        service = unit_settings(SYSTEM / "kvm-routine.service")
+        self.assertEqual(service["Type"], ["oneshot"])
+        self.assertTrue(service["ExecStart"][0].endswith("hub.py routine-sweep --trigger timer"))
+        for key, value in {"NoNewPrivileges": "yes", "ProtectSystem": "strict", "PrivateTmp": "yes",
+                           "CapabilityBoundingSet": ""}.items():
+            with self.subTest(key=key):
+                self.assertEqual(service.get(key, [None])[-1], value)
+        self.assertEqual(service["ReadWritePaths"], ["/var/lib/kvm/agent /var/log/kvm"])
+        timer = unit_settings(SYSTEM / "kvm-routine.timer")
+        self.assertEqual(timer["Unit"], ["kvm-routine.service"])
+        self.assertEqual(timer["Persistent"], ["true"])
+        self.assertEqual(len(timer["OnCalendar"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

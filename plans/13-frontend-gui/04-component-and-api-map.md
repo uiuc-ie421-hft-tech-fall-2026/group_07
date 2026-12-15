@@ -66,6 +66,7 @@ Do **not** call `/api/boot-images` from the Media tab.
 | Dump | `POST /api/bmc/dump` → bounded JSON diagnostic dump (operator+; 409 busy, 429 too soon) |
 | Health | `GET /api/bmc/health` |
 | Sensor/event freshness | Read `stale` and `observed_at` from authenticated `/api/bmc/sensors` and `/api/bmc/events`; an absent BMC remains capability-off. |
+| Virtual media (BMC CD-ROM image) | No kvm-web route and no tab control yet. The hub agent and `/mcp` use the MCP tools `virtual_media_status`, `mount_virtual_media`, `unmount_virtual_media` (API-CATALOG, USB virtual media section; `docs/BMC-VIRTUAL-MEDIA.md`). |
 
 ## CAD / diagnostics / thermal / agent / audit
 
@@ -77,6 +78,7 @@ Unchanged intent; paths per [API-CATALOG.md](../API-CATALOG.md):
 - Component map: `GET /api/component-map/:id` supplies reviewed FRU labels and exact source locators; show an unverified-location fallback on 404 and never invent a physical slot.
 - Thermal: `/api/thermal/stream`, `/api/thermal/snapshot`
 - Agent: `/api/agent/*`, `/ws/agent`
+- BIOS page (`web/bios.html`, S7): `GET /hub/api/bios`, `PUT /hub/api/bios/mode` (admin), `GET /hub/api/bios/servers/:server/settings`, `POST .../record`, `POST .../preview`, `POST /hub/api/bios/plans`, and `POST /hub/api/bios/plans/:id/{step,verify,rollback,cancel}`. Approval stays on the Hub page (`/hub.html?conversation=<id>`); never offer an apply button here.
 - Audit: `GET /api/audit`
 
 ## Error handling UX

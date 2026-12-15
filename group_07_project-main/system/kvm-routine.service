@@ -1,0 +1,26 @@
+[Unit]
+Description=Hub agent's routine check: read-only BMC health sweep and event-log housekeeping
+Documentation=file:///opt/pikvm/docs/ROUTINE-CHECKS.md
+After=network-online.target kvm-web.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# root: reads /etc/kvm/bmc-targets.ini (BMC passwords) and runs ipmitool, as kvm-hub does. The sweep only
+# reads the BMCs; ENABLED=0 in /etc/kvm/routine.conf makes a timer run record that it was skipped.
+User=root
+ExecStart=/var/lib/kvm/hub-venv/bin/python3 /opt/pikvm/services/kvm-hub/hub.py routine-sweep --trigger timer
+WorkingDirectory=/opt/pikvm
+Environment=PYTHONUNBUFFERED=1
+Environment=KVM_WEB_URL=http://127.0.0.1:8000
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+# Its report, findings, event-log archives and the Hub page's alerts; the hub's BMC audit log.
+ReadWritePaths=/var/lib/kvm/agent /var/log/kvm
+ProtectKernelTunables=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

@@ -116,6 +116,8 @@ If `via=auto`: prefer BMC when `capabilities.bmc` and health OK; else GPIO rules
 
 Agent tool `mount_media` → `/api/mount_file` / upload flows.
 
+BMC virtual media is separate from these routes: the BMC itself presents an ISO to the target as a CD-ROM. It has no kvm-web route yet; it is the MCP tools `virtual_media_status` (read), `mount_virtual_media` and `unmount_virtual_media` (control, audited, approval-gated in the hub agent) in `services/kvm-mcp`, reached through `/mcp` and the hub agent. A mount is refused unless the image URL lies under the target's `vmedia_sources`. See `group_07_project-main/docs/BMC-VIRTUAL-MEDIA.md`.
+
 ---
 
 ## Netboot catalog (Feature 1, 7) — separate namespace
@@ -225,6 +227,27 @@ The live read-only playbook is served by the hub at `/hub/api/agent/playbook` (`
 | POST | `/api/agent/takeover` | |
 | GET | `/api/agent/snapshot` | JPEG+JSON — **see snapshot strategy below** |
 | POST | `/api/agent/tools/:name` | optional RPC; prefers REST above |
+
+### BIOS optimize mode (Feature 11, S7)
+
+Served by kvm-hub under `/hub/api/bios` with the console's sign-in (**exists**; see `docs/BIOS-OPTIMIZE.md`). Deviation: the proposed `POST /api/agent/mode {mode:"optimize"}` is `PUT /hub/api/bios/mode {enabled}`, admin only, off by default, audited `bios_optimize_mode`. Any role may read and preview; changes need operator. Approval is the Hub page's `POST /hub/api/agent/decide` on the plan's conversation, whose action `apply_bios_plan` needs access=full, so only an admin can approve.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/hub/api/bios` | `{mode, profiles, settings, servers[], plans[], approval_ttl_s}` |
+| PUT | `/hub/api/bios/mode` | `{enabled: bool}`; admin |
+| GET | `/hub/api/bios/servers/:server/settings` | `{source:"redfish"\|"record"\|"none", settings{id:{status,value,attribute?,raw?}}, record, pending?, bios_version?}`; Redfish live, else the latest record |
+| POST | `/hub/api/bios/servers/:server/record` | `{settings:{id:value}, bios_version?, note?, paths?}` → 201 `{record}`; operator; values a person read in BIOS setup (reviewed); audited `bios_record` |
+| POST | `/hub/api/bios/servers/:server/preview` | `{profile:"virtualization"\|"low_power"\|"netboot"}` → `{plan}`; not stored |
+| GET | `/hub/api/bios/plans` | `{plans[]}`, newest first |
+| POST | `/hub/api/bios/plans` | `{server, profile}` → 201 `{plan}` waiting for approval (or `blocked`); 409 when the mode is off or nothing would change; operator; audited `bios_proposal` |
+| GET | `/hub/api/bios/plans/:id` | `{plan}` |
+| POST | `/hub/api/bios/plans/:id/step` | `{step, done?, note?}`; approved checklist plans; operator; audited `bios_step` |
+| POST | `/hub/api/bios/plans/:id/verify` | Redfish: read back after the reset; checklist: compare a record made after the approval; operator; audited `bios_verify` |
+| POST | `/hub/api/bios/plans/:id/rollback` | → 201 a new plan back to the earlier values, waiting for approval; operator |
+| POST | `/hub/api/bios/plans/:id/cancel` | withdraws a waiting plan; operator; audited `bios_withdraw` |
+
+Plan states: `awaiting_approval`, `declined`, `expired` (4 h, or a hub restart), `superseded`, `withdrawn`, `blocked`, `approved` (a checklist to follow), `applying`, `apply_failed`, `pending_reboot` (Redfish values pending; the hub never resets for them), `verified`, `mismatch`. Agent tools: `bios_profiles`, `get_bios_settings`, `preview_bios_plan`, `propose_bios_plan` (read), `record_bios_settings` (control, unreviewed), `apply_bios_plan` (full; approved Redfish plans only).
 
 ### Agent snapshot strategy (mandatory)
 

@@ -299,7 +299,9 @@ class IpmiDriver:
     def capabilities(self):
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": True, "bmc_reset": True, "raw": True, "users": True,
-                "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True}
+                "lan_config": True, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
+                # IPMI has no standard virtual media; it goes over Redfish when the BMC has it.
+                "virtual_media": self.redfish is not None}
 
     # IPMI failures after which the same read is worth trying over Redfish. A timeout is not in
     # FALLBACK_CONTROL: the command may still have reached the BMC.
@@ -336,6 +338,26 @@ class IpmiDriver:
     def pcie(self, max_age=0, events=50, sensors=None, event_log=None):
         import pcie
         return pcie.collect(self, max_age=max_age, events=events, sensors=sensors, event_log=event_log)
+
+    # --- virtual media (Redfish VirtualMedia; the X9 driver overrides these) ----
+
+    def _virtual_media_client(self):
+        if self.redfish is None:
+            raise IpmiError("virtual media needs the BMC's Redfish service, and none was found "
+                            "(IPMI has no standard virtual media command)", "unsupported")
+        return self.redfish
+
+    def virtual_media_status(self):
+        import redfish
+        return redfish.virtual_media_status(self._virtual_media_client())
+
+    def mount_virtual_media(self, image):
+        import redfish
+        return redfish.insert_media(self._virtual_media_client(), image)
+
+    def unmount_virtual_media(self):
+        import redfish
+        return redfish.eject_media(self._virtual_media_client())
 
     # --- reads ---------------------------------------------------------------
 

@@ -188,6 +188,40 @@ def evaluate_fleet(fleet, now, stale_after=None):
     return alerts
 
 
+ROUTINE_STALE_S = 2 * 86400 + 6 * 3600   # a daily sweep, with a day's slack
+# The routine sweep's findings that the fleet checks above do not already raise.
+ROUTINE_KINDS = {"sel_critical": "New critical BMC events", "sel_full": "BMC event log nearly full"}
+
+
+def evaluate_routine(state, now):
+    """Alerts from the hub agent's daily routine sweep (kvm-hub/routine.py, routine.json): its event-log
+    findings, and a sweep that has stopped running while it is enabled. Warnings only: the sweep
+    runs once a day, so its findings stay until the next one and must not repeat every hour."""
+    if not isinstance(state, dict):
+        return []
+    alerts = []
+    last = state.get("last_run") if isinstance(state.get("last_run"), dict) else {}
+    finished = last.get("finished_epoch")
+    if state.get("enabled") is True and is_number(finished) and math.isfinite(finished) \
+            and now - finished > ROUTINE_STALE_S:
+        alerts.append({"id": "routine:stale", "severity": "warn", "title": "The daily routine check has stopped",
+                       "detail": f"The hub agent's last sweep finished {last.get('finished') or 'long ago'}; is "
+                                 "kvm-routine.timer enabled?", "tab": "servers"})
+    findings = state.get("findings") if isinstance(state.get("findings"), dict) else {}
+    seen = set()
+    for finding in list(findings.values())[:256]:
+        if not isinstance(finding, dict) or finding.get("kind") not in ROUTINE_KINDS:
+            continue
+        server = str(finding.get("server") or "").strip()[:64]
+        alert_id = f"routine:{server}:{finding['kind']}"
+        if not server or alert_id in seen:
+            continue
+        seen.add(alert_id)
+        alerts.append({"id": alert_id, "severity": "warn", "title": f"{server}: {ROUTINE_KINDS[finding['kind']]}",
+                       "detail": str(finding.get("text") or "")[:300], "tab": "servers"})
+    return alerts
+
+
 UNREADABLE = "unreadable"
 
 
@@ -541,6 +575,8 @@ class Monitor:
                 fleet = self.last_fleet
             self.last_fleet = fleet
             alerts += evaluate_fleet(fleet, now)
+        if self.config.get("routine_path"):
+            alerts += evaluate_routine(read_fleet(self.config["routine_path"]), now)
         events = self.tracker.update(alerts, now)
         if not self.config.get("notify_cleared", True):
             notify = [event for event in events if event["event"] != "cleared"]
@@ -615,6 +651,7 @@ def read_config(path):
                 "state_path": "/run/kvm/alerts.json", "history_path": "/var/lib/kvm/alerts/history.jsonl",
                 "tracking_path": "/var/lib/kvm/alerts/tracking.json",
                 "fleet_path": "/var/lib/kvm/agent/fleet-servers.json",
+                "routine_path": "/var/lib/kvm/agent/routine.json",
                 "poll_s": 15, "raise_after": 2, "clear_after": 2, "remind_s": 3600, "notify_cleared": True,
                 "hub_name": "hub", "capture_node": False, "webhook_url": "", "webhook_format": "json", "smtp_host": "", "smtp_port": 587,
                 "smtp_user": "", "smtp_password": "", "smtp_from": "", "smtp_to": "", "smtp_starttls": True}
@@ -678,6 +715,8 @@ def main(argv=None):
         state = client.collect()
         state["capture_node_expected"] = config.get("capture_node", False)
         alerts = evaluate(state) + evaluate_fleet(read_fleet(config["fleet_path"]), time.time())
+        if config["routine_path"]:
+            alerts += evaluate_routine(read_fleet(config["routine_path"]), time.time())
         print(json.dumps(alerts, indent=2))
         return 0
     if not config["enabled"]:

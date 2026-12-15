@@ -423,6 +423,43 @@ class FleetAlertTest(unittest.TestCase):
         self.assertEqual([a["id"] for a in monitor.evaluate_fleet(fleet, 1000.0)], ["fleet:x9-lab:unreachable"])
 
 
+class RoutineAlertTest(unittest.TestCase):
+    """The hub agent's daily sweep (kvm-hub/routine.py) writes routine.json; its event-log findings notify."""
+
+    def state(self, finished=1000.0, enabled=True):
+        return {"enabled": enabled, "last_run": {"finished": "2026-12-15T06:15:00Z", "finished_epoch": finished},
+                "findings": {"x9-lab:sel-full": {"server": "x9-lab", "kind": "sel_full", "severity": "warn",
+                                                 "text": "x9-lab: its BMC event log is 86% full"},
+                             "x9-lab:attention:fana": {"server": "x9-lab", "kind": "attention", "severity": "fault",
+                                                       "text": "x9-lab: FANA is critical"}}}
+
+    def test_event_log_findings_and_a_stopped_sweep(self):
+        alerts = monitor.evaluate_routine(self.state(), 1000.0)
+        # Attention lines are the fleet checks' to raise; the sweep adds only the event log.
+        self.assertEqual([(a["id"], a["severity"]) for a in alerts], [("routine:x9-lab:sel_full", "warn")])
+        stale = monitor.evaluate_routine(self.state(), 1000.0 + monitor.ROUTINE_STALE_S + 1)
+        self.assertEqual(stale[0]["id"], "routine:stale")
+        self.assertEqual([a["id"] for a in monitor.evaluate_routine(self.state(enabled=False), 10 ** 9)],
+                         ["routine:x9-lab:sel_full"])
+        for bad in (None, "unreadable", {"findings": [1]}, {"last_run": {"finished_epoch": float("nan")}, "enabled": True}):
+            self.assertEqual(monitor.evaluate_routine(bad, 10 ** 9), [])
+
+    def test_the_monitor_reads_the_file_and_the_config_names_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "routine.json"
+            config = {"state_path": str(Path(directory) / "alerts.json"), "routine_path": str(path),
+                      "raise_after": 1, "clear_after": 1, "remind_s": 0}
+            client = FakeClient()
+            client.state = {"observation": {"power": {"state": "on"}}}
+            service = monitor.Monitor(config, client, FakeNotifier(), clock=lambda: 1000.0)
+            path.write_text(json.dumps(self.state()))
+            self.assertEqual([e["title"] for e in service.poll_once()], ["x9-lab: BMC event log nearly full"])
+            conf = Path(directory) / "monitor.conf"
+            conf.write_text("ROUTINE_PATH=\n")
+            self.assertEqual(monitor.read_config(conf)["routine_path"], "")
+        self.assertEqual(monitor.read_config("/nonexistent")["routine_path"], "/var/lib/kvm/agent/routine.json")
+
+
 class EndToEndTest(unittest.TestCase):
     def test_monitor_reads_the_real_server_and_publishes_alerts(self):
         server = ServerFixture().start()

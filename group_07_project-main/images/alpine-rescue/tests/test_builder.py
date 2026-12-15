@@ -180,9 +180,9 @@ class BuilderTests(unittest.TestCase):
         self.assertIn("alpine-base", world)
         self.assertIn("nfs-utils", world)
         config = contents["etc/kvm-rescue.conf"][0].decode()
-        self.assertIn("192.168.66.1", config)
-        self.assertIn("/srv/kvm-rescue", config)
-        self.assertIn("lab-target-01", config)
+        self.assertEqual(config.splitlines(), [
+            "NFS_SERVER=192.168.66.1", "NFS_EXPORT=/srv/kvm-rescue", "WORK_DIR=/work",
+            "TARGET_ID=lab-target-01", "TARGET_IP=192.168.66.10"])
         runtime, member = contents["usr/local/sbin/rescue-work"]
         self.assertTrue(member.mode & 0o111, "rescue-work must be executable")
         self.assertTrue(runtime.startswith(b"#!"))
@@ -225,6 +225,68 @@ class BuilderTests(unittest.TestCase):
         self.save_inputs()
         self.build()
         self.assertIn("/srv/kvm-rescue", (self.output / "nfs" / "kvm-rescue.exports").read_text())
+
+    def rebuild(self, output, *, succeeds=True, extra=()):
+        result = subprocess.run(
+            [sys.executable, str(BUILDER), "build", "--from-bundle", str(self.output),
+             "--config", str(self.config_path), "--output", str(output), *extra],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
+        return result
+
+    def test_rebuild_from_a_bundle_reuses_its_verified_files_for_a_new_address_and_export(self):
+        self.build()
+        self.config.update(boot_server="192.168.66.2", target_ip="192.168.66.11",
+                           nfs_export="/srv/kvm-rescue-test", boot_port="8001")
+        self.save_inputs()
+        second = self.root / "bundle-2"
+        self.rebuild(second)
+        first_meta = json.loads((self.output / "meta.json").read_text())
+        meta = json.loads((second / "meta.json").read_text())
+        self.assertEqual(meta["sources"], first_meta["sources"])
+        self.assertEqual(meta["config"]["boot_server"], "192.168.66.2")
+        self.assertEqual(meta["boot"]["url"], "http://192.168.66.2:8001/rescue/alpine/boot.ipxe")
+        for name in ASSET_NAMES:
+            # Same filesystem: hard links, so a rebuild on the hub's SD card costs no space.
+            self.assertTrue((second / name).samefile(self.output / name), name)
+        for relative in self.packages_manifest["files"]:
+            self.assertEqual(sha256(second / "repository" / relative), self.packages_manifest["files"][relative])
+        self.assertIn("set base http://192.168.66.2:8001/rescue/alpine", (second / "boot.ipxe").read_text())
+        self.assertEqual((second / "nfs" / "kvm-rescue.exports").read_text().split(" ")[:2],
+                         ["/srv/kvm-rescue-test", "192.168.66.11/32(rw,sync,no_subtree_check,all_squash,"
+                          "anonuid=65534,anongid=65534,sec=sys)\n"])
+        original_output, self.output = self.output, second
+        config = self.overlay()["etc/kvm-rescue.conf"][0].decode()
+        self.output = original_output
+        self.assertIn("NFS_SERVER=192.168.66.2\nNFS_EXPORT=/srv/kvm-rescue-test\n", config)
+        self.assertIn("TARGET_IP=192.168.66.11\n", config)
+        self.assertEqual(meta["files"]["rescue.apkovl.tar.gz"], sha256(second / "rescue.apkovl.tar.gz"))
+
+    def test_rebuild_refuses_a_changed_or_incomplete_bundle(self):
+        self.build()
+        (self.output / "modloop-lts").unlink()
+        (self.output / "modloop-lts").write_bytes(b"replaced on the hub")
+        second = self.root / "bundle-2"
+        self.rebuild(second, succeeds=False)
+        self.assertFalse(second.exists())
+        meta = json.loads((self.output / "meta.json").read_text())
+        del meta["sources"]
+        write_json(self.output / "meta.json", meta)
+        self.rebuild(second, succeeds=False)
+        self.assertFalse(second.exists())
+
+    def test_build_takes_staged_inputs_or_a_bundle_never_both(self):
+        self.build()
+        second = self.root / "bundle-2"
+        for extra in (("--assets", str(self.assets)), ("--assets", str(self.assets), "--packages", str(self.packages))):
+            with self.subTest(extra=extra):
+                self.rebuild(second, succeeds=False, extra=extra)
+                self.assertFalse(second.exists())
+        result = subprocess.run([sys.executable, str(BUILDER), "build", "--assets", str(self.assets),
+                                 "--config", str(self.config_path), "--output", str(second)],
+                                capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(second.exists())
 
     def test_existing_output_is_never_replaced(self):
         self.output.mkdir()

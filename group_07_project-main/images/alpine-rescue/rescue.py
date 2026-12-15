@@ -103,7 +103,27 @@ def fetch(output, archive=None):
 
 def load_manifest(root, filename, packages=False):
     root = root.resolve(strict=True)
-    meta = json.loads((root / filename).read_text())
+    return check_manifest(root, json.loads((root / filename).read_text()), filename, packages)
+
+
+def bundle_inputs(bundle):
+    """The boot assets and package repository of an earlier bundle, checked against its meta.json.
+
+    Lets a hub that has no Docker or Alpine mirror rebuild the overlay and server files for a new
+    address or export, reusing the verified upstream files it already serves.
+    """
+    bundle = Path(bundle).resolve(strict=True)
+    meta = json.loads((bundle / "meta.json").read_text())
+    sources = meta.get("sources") if isinstance(meta, dict) else None
+    if not isinstance(sources, dict):
+        raise ValueError("meta.json: the bundle records no sources")
+    assets = check_manifest(bundle, sources.get("assets"), "bundle assets")
+    packages = check_manifest((bundle / "repository").resolve(strict=True), sources.get("packages"),
+                              "bundle packages", packages=True)
+    return assets, packages
+
+
+def check_manifest(root, meta, filename, packages=False):
     if not isinstance(meta, dict):
         raise ValueError(f"{filename}: manifest must be a JSON object")
     release = meta.get("release")
@@ -135,8 +155,8 @@ def load_manifest(root, filename, packages=False):
     return root, meta
 
 
-def configuration(path):
-    config = json.loads(Path(path).read_text())
+def configuration(source):
+    config = dict(source) if isinstance(source, dict) else json.loads(Path(source).read_text())
     required = {"boot_server", "target_ip", "boot_cidr", "target_id"}
     if not isinstance(config, dict) or not required.issubset(config) or set(config) - required - {"nfs_export", "boot_port"}:
         raise ValueError("config needs boot_server, target_ip, boot_cidr, target_id, optional nfs_export and boot_port")
@@ -167,7 +187,7 @@ def overlay(path, config):
         "etc/apk/world": (b"alpine-base\nnfs-utils\n", 0o644),
         "etc/kvm-rescue.conf": ((
             f"NFS_SERVER={config['boot_server']}\nNFS_EXPORT={config['nfs_export']}\n"
-            f"WORK_DIR=/work\nTARGET_ID={config['target_id']}\n").encode(), 0o644),
+            f"WORK_DIR=/work\nTARGET_ID={config['target_id']}\nTARGET_IP={config['target_ip']}\n").encode(), 0o644),
         "usr/local/sbin/rescue-work": ((HERE / "runtime/rescue-work").read_bytes(), 0o755),
         "usr/local/sbin/rescue-edac": ((HERE / "runtime/rescue-edac").read_bytes(), 0o755),
         "usr/local/sbin/rescue-inventory": ((HERE / "runtime/rescue-inventory").read_bytes(), 0o755),
@@ -223,10 +243,19 @@ echo "Created $export_dir; install the reviewed exports/config files separately.
             "    respond 404\n}\n")
 
 
-def build(assets, packages, config_path, output):
+def build(assets, packages, config_path, output, from_bundle=None):
+    """Render a bundle from fetched assets and staged packages, or from an earlier bundle.
+
+    With from_bundle, the earlier bundle's upstream files are hard-linked when they are on the same
+    filesystem (the files are never changed in place), so a rebuild on the hub's SD card costs
+    almost no space; they are copied otherwise. Either way each is checked against its checksum.
+    """
     config = configuration(config_path)
-    assets, asset_meta = load_manifest(Path(assets), "assets.json")
-    packages, package_meta = load_manifest(Path(packages), "packages.json", packages=True)
+    if from_bundle is not None:
+        (assets, asset_meta), (packages, package_meta) = bundle_inputs(from_bundle)
+    else:
+        assets, asset_meta = load_manifest(Path(assets), "assets.json")
+        packages, package_meta = load_manifest(Path(packages), "packages.json", packages=True)
     output = new_output(output)
     with tempfile.TemporaryDirectory(prefix=".rescue-build-", dir=output.parent) as tmp:
         stage = Path(tmp) / "bundle"
@@ -235,7 +264,15 @@ def build(assets, packages, config_path, output):
             for name, digest in meta["files"].items():
                 target = dest / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(root / name, target)
+                linked = False
+                if from_bundle is not None:
+                    try:
+                        os.link(root / name, target, follow_symlinks=False)
+                        linked = True
+                    except OSError:
+                        pass
+                if not linked:
+                    shutil.copyfile(root / name, target)
                 if sha256(target) != digest:
                     raise ValueError(f"artifact changed while copying: {name}")
         overlay(stage / "rescue.apkovl.tar.gz", config)
@@ -268,14 +305,21 @@ def main():
     get.add_argument("--output", required=True, type=Path)
     get.add_argument("--archive", type=Path, help="use an already downloaded, pinned release archive")
     make = commands.add_parser("build", help="verify local inputs and render a standalone bundle")
-    for name in ("assets", "packages", "config", "output"):
+    for name in ("config", "output"):
         make.add_argument("--" + name, required=True, type=Path)
+    make.add_argument("--assets", type=Path, help="fetched boot assets (with --packages)")
+    make.add_argument("--packages", type=Path, help="staged package repository (with --assets)")
+    make.add_argument("--from-bundle", type=Path,
+                      help="reuse the verified boot files and repository of an earlier bundle instead")
     args = parser.parse_args()
+    inputs = tuple(getattr(args, name, None) is not None for name in ("assets", "packages", "from_bundle"))
+    if args.command == "build" and inputs not in ((True, True, False), (False, False, True)):
+        parser.error("build needs either --assets and --packages, or --from-bundle")
     try:
         if args.command == "fetch":
             fetch(args.output, args.archive)
         else:
-            build(args.assets, args.packages, args.config, args.output)
+            build(args.assets, args.packages, args.config, args.output, args.from_bundle)
     except (ValueError, OSError, tarfile.TarError, KeyError, TypeError) as error:
         print(f"rescue: {error}", file=sys.stderr)
         return 1

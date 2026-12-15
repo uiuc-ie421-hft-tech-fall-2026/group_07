@@ -31,7 +31,8 @@ counter() {
 label() {
     value=
     if [ -r "$1" ]; then IFS= read -r value < "$1" || :; fi
-    if printf '%s\n' "$value" | LC_ALL=C grep -Eq '^[A-Za-z0-9_. -]{1,64}$'; then
+    # '#' because sb_edac and other Intel drivers label DIMMs CPU_SrcID#0_Ha#0_Chan#0_DIMM#0.
+    if printf '%s\n' "$value" | LC_ALL=C grep -Eq '^[A-Za-z0-9_.# -]{1,64}$'; then
         printf '"%s"' "$value"
     else
         printf 'null'

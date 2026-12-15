@@ -47,7 +47,7 @@ def validate(raw, machine_id):
             if not isinstance(dimm, dict) or not isinstance(dimm.get("id"), str) or not DIMM.fullmatch(dimm["id"]):
                 raise ValueError("invalid DIMM ID")
             label = dimm.get("label")
-            if label is not None and (not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_. -]{1,64}", label)):
+            if label is not None and (not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_.# -]{1,64}", label)):
                 raise ValueError("invalid DIMM label")
             if not all(counter(dimm.get(k)) for k in ("corrected", "uncorrected")):
                 raise ValueError("invalid DIMM counters")

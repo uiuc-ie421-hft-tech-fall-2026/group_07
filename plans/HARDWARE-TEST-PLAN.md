@@ -334,9 +334,9 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | M1 | ~~The live denial sweep (T0).~~ Step 4 passed 2026-12-15. Steps 2–3 need a password typed by a person ([USER-TODO](USER-TODO.md) item 4). |
 | M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
 | M3 | ~~A target PXE boot.~~ Proxy mode on VLAN 1 passed T8a–T8d on the X9, 2026-12-15. Isolated mode (T8e) still needs the boot adapter. |
-| M4 | Storage, NFS export, built rescue bundle, target boot, persistence marker (T9). |
+| M4 | Storage, NFS export, target boot, persistence marker (T9). Ready to run since 2026-12-15: `scripts/rescue_nfs_test.py apply` sets up an SD-card test export for the X9 only, and the checklist is `plans/07-diskless-netboot/04-t9-live-test.md`. It has not run on the hub. |
 | M5 | VGA capture (3.2, T6). Hub keyboard or Pico keyboard on a target (T1/T4). |
-| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup; virtual media is untested. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
+| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup; virtual media is built (2026-12-15, `docs/BMC-VIRTUAL-MEDIA.md`: the X9 needs an SMB1 share on the BMC VLAN, `scripts/bmc_vmedia_share.sh`) and has not run on the X9. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
 | M7 | Screen interpretation on a live frame, CMOS approval gate on real pins (T11). A fix-action playbook exists since 2026-12-15 (hung host: propose a BMC reset, act on approval; `docs/HUNG-HOST-RECOVERY.md`) and has not yet run on the X9 (T12). |
 | M8 | Both fault runs (T12). |
 
@@ -350,7 +350,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | P5 | Boot and capture network adapters. |
 | D1 | BMC power and virtual media as the preferred path (T7). |
 | D2 | ~~Alert delivery~~ to a webhook passed 2026-12-15 (T10). Pointing it at a phone (ntfy or Discord) is a person's choice. |
-| D3 | Any unattended routine task done by the agent. Approval machinery exists only in tests. |
+| D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves. An integration test runs the approval flow end to end on fakes. Not yet run on the hub. |
 | D4 | Fan control on a BMC that accepts it (X10DRU). The controller needs Redfish temperatures, which the X9 lacks. |
 
 ### Stretch and research
@@ -363,7 +363,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | S4 | Thermal camera preview: not built. |
 | S5 | 5G and WireGuard failover: not built or tested. |
 | S6 | Remote VLM: only the bounded screen read exists, and it needs T6. |
-| S7 | BIOS optimize mode: not built. |
+| S7 | BIOS optimize mode, built 2026-12-15 (`docs/BIOS-OPTIMIZE.md`). It compares settings with a profile and plans the changes; only an admin can approve. The X9 gets a checklist and Redfish boards get pending settings. Off by default and untested on hardware. |
 | S8 | Rack map: live, done. |
 | R1 / R2 / R3 | Chip sparing, JTAG and Android IR: notes or a probe only, with no hardware operation. |
 | R4 | Science primer: written (docs/), done. |
@@ -420,3 +420,34 @@ Fixed on the way, all on `main`:
 - **The rescue builder refused the LAN**, which is numbered from 100.64.0.0/10. It now accepts RFC 6598 space. `rescue-inventory-report` lacked `eol=lf` and shipped with CRLF from a Windows checkout (743f1ee).
 - **The hub cannot reach its own LAN address, and LAN clients cannot reach the hub,** because Tailscale drops 100.64.0.0/10 from any other interface. During the tests, two temporary iptables rules let the X9's MACs in. The `kvm-hub-lan` service is the lasting fix.
 
+## 7. Work that needs no hardware access (2026-12-15)
+
+Software that can be built and tested on fakes now, without the hub, the X9 or new parts. Grouped by what it touches; the source of each is in brackets.
+
+### Finish what the 2026-12-15 features left open
+
+1. **Hub page labels for the new proposal kinds.** BIOS plans and routine event-log clears show as plain "[recovery]" conversations. Add `bios` and `routine` kinds to `hub.js` (`conversationLabel`, `runReplyNote`) and `agent.py` (`_continue_as_chat`). [S7, D3]
+2. **A console route and button for virtual media.** Today it is reachable only through the hub agent, `/mcp` or the CLI. Needs a kvm-web proxy route, catalog entries and a BMC-tab control. [M6]
+3. **A button that uses the WHEP video token**, for opening the stream in another player. [catalog routes]
+4. **Move kvm-hub and kvm-mcp audit records to `POST /api/audit/internal`**, so the console's Activity view shows them; today each keeps its own JSONL file. [catalog routes]
+5. **A narrower grant for the routine task.** Proposing an event-log clear needs the agent's `ACCESS=full`, which widens what its chat may do too. A routine-only permission would avoid that. [D3]
+6. **Redfish BIOS `If-Match`/ETag** for Supermicro BMCs that need it on PATCH. [S7]
+7. **Supermicro X10/X11 OEM virtual media** (`/redfish/v1/Managers/1/VM1/CfgCD`), for the X10DRU if its standard VirtualMedia is missing. [M6]
+
+### Robustness
+
+8. **Login lockout on a monotonic clock.** `src/auth.cpp` uses `time()`, so a clock step can extend or end a lockout early. The system test failed once just after WSL started. [2026-12-15 hook run]
+9. **Follow a changed hub address everywhere.** `ADDR=auto` updates the menu, but iSCSI boot entries and the rescue bundle's NFS server keep the old address until re-registered or rebuilt, and `nfs-server` can fail if the hub boots before its lease. Re-register or rebuild on change, and order `nfs-server` after the address. [iSCSI, M4]
+10. **Rollback leaves new units behind.** Rolling back to a release without `kvm-routine` leaves its timer failing daily. `activate_release.sh --rollback` could disable units the target release does not ship. [D3]
+11. **IPv6 leftovers:** build kvm-web with `MG_ENABLE_IPV6=1` for a direct `LISTEN_ADDR=[::]`, and let the drive client accept the hub's connect-back from another of its IPv6 addresses (privacy addresses). [nbd-ipv6]
+12. **`.gitattributes` `eol=lf` for `*.html`, `*.js`, `*.css`, `*.md`**, so Windows checkouts stop converting them (the rescue script broke this way). [2026-12-15]
+
+### Smaller items
+
+13. **An option to put the rescue shell on SOL** (`console=ttyS1,115200` per target), so the agent can use it and boot timing can be read over IPMI. [M4]
+14. **Mask `rpcbind`** when the hub serves NFSv4 only. [M4]
+15. **A T12 fault-run harness:** script both injected faults and their scoring against the fake X9, so the live run is one command. [M8]
+16. **WireGuard failover (S5), software half:** the tunnel config, health check and switch-over, testable in network namespaces. The 5G modem stays hardware.
+17. **Stale text:** `services/kvm-bmc/README.md` still says power is the only write the sidecar makes.
+
+Everything else in section 5 needs the hub, the X9, a person's password or decision, or new parts.

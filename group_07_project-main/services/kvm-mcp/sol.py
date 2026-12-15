@@ -25,7 +25,7 @@ KEYS = {
     "f5": b"\x1b[15~", "f6": b"\x1b[17~", "f7": b"\x1b[18~", "f8": b"\x1b[19~",
     "f9": b"\x1b[20~", "f10": b"\x1b[21~", "f11": b"\x1b[23~", "f12": b"\x1b[24~",
     # AMI Aptio's VT100+ mode also accepts ESC-digit / ESC-letter for function keys.
-    "ami-f2": b"\x1b2", "ami-f10": b"\x1b0", "ami-del": b"\x1b-",
+    "ami-f2": b"\x1b2", "ami-f4": b"\x1b4", "ami-f10": b"\x1b0", "ami-del": b"\x1b-",
     "ctrl-c": b"\x03", "ctrl-d": b"\x04", "ctrl-z": b"\x1a", "ctrl-alt-del": b"\x1bR\x1br\x1bR",
 }
 
