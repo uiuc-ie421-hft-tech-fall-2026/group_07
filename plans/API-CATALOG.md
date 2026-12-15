@@ -294,7 +294,7 @@ Caddy must proxy `/control` and `/ws*`, not only `/ws*`.
 
 - `Authorization: Bearer <boot_token>`
 - Source IP must be on boot subnet (`192.168.66.0/24` or `usb0` subnet)
-- Token from `/etc/kvm/boot_token` (rotate manually MVP); optionally passed into utility image cmdline `kvm.boot_token=`
+- Token from `/etc/kvm/boot_token` (rotate manually MVP); provision it to the rescue machine through a protected channel, never in the public image or kernel command line
 - Rate-limited; no session cookie accepted on this path
 
 ---

@@ -1,0 +1,55 @@
+#!/bin/sh
+# Post a DMI snapshot over verified HTTPS from the isolated boot network.
+set -eu
+umask 077
+
+CONFIG=/etc/kvm-rescue.conf
+TOKEN=/run/kvm/boot_token
+CA=/etc/kvm-hub-ca.crt
+COLLECTOR=/usr/local/sbin/rescue-inventory
+if [ "${RESCUE_REPORT_TEST_MODE:-0}" = 1 ]; then
+    CONFIG=${RESCUE_REPORT_TEST_CONFIG:?}
+    TOKEN=${RESCUE_REPORT_TEST_TOKEN:?}
+    CA=${RESCUE_REPORT_TEST_CA:?}
+    COLLECTOR=${RESCUE_REPORT_TEST_COLLECTOR:?}
+fi
+[ -r "$CONFIG" ] && [ -r "$TOKEN" ] && [ -r "$CA" ] || {
+    echo 'rescue-inventory-report: config, boot token, or trusted hub CA is missing' >&2
+    exit 1
+}
+server=
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in NFS_SERVER=*) server=${line#NFS_SERVER=} ;; esac
+done < "$CONFIG"
+case "$server" in
+    ''|*[!0-9.]*) echo 'rescue-inventory-report: invalid boot server' >&2; exit 1 ;;
+esac
+token=$(cat "$TOKEN")
+case "$token" in
+    ''|*[!a-fA-F0-9]*) echo 'rescue-inventory-report: invalid token' >&2; exit 1 ;;
+esac
+[ "${#token}" -ge 32 ] && [ "${#token}" -le 128 ] || {
+    echo 'rescue-inventory-report: invalid token length' >&2; exit 1;
+}
+body=$(mktemp)
+reply=$(mktemp)
+trap 'rm -f -- "$body" "$reply"' EXIT HUP INT TERM
+"$COLLECTOR" > "$body"
+[ -s "$body" ] && [ "$(wc -c < "$body")" -le 8192 ] || {
+    echo 'rescue-inventory-report: inventory exceeds 8192 bytes' >&2; exit 1;
+}
+length=$(wc -c < "$body" | tr -d ' ')
+{
+    printf 'POST /api/inventory/report HTTP/1.1\r\n'
+    printf 'Host: %s\r\n' "$server"
+    printf 'Authorization: Bearer %s\r\n' "$token"
+    printf 'Content-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$length"
+    cat "$body"
+} | openssl s_client -quiet -verify_return_error -verify_ip "$server" \
+        -CAfile "$CA" -connect "$server:443" > "$reply" 2>/dev/null || {
+    echo 'rescue-inventory-report: verified HTTPS connection failed' >&2; exit 1;
+}
+case "$(head -n 1 "$reply" | tr -d '\r')" in
+    'HTTP/1.1 201 '*|'HTTP/2 201 '*) echo 'Inventory report accepted' ;;
+    *) echo 'rescue-inventory-report: hub refused inventory report' >&2; exit 1 ;;
+esac

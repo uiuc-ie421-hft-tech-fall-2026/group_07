@@ -168,6 +168,7 @@ def overlay(path, config):
         "usr/local/sbin/rescue-work": ((HERE / "runtime/rescue-work").read_bytes(), 0o755),
         "usr/local/sbin/rescue-edac": ((HERE / "runtime/rescue-edac").read_bytes(), 0o755),
         "usr/local/sbin/rescue-inventory": ((HERE / "runtime/rescue-inventory").read_bytes(), 0o755),
+        "usr/local/sbin/rescue-inventory-report": ((HERE / "runtime/rescue-inventory-report").read_bytes(), 0o755),
         "usr/local/sbin/rescue-clock": ((HERE / "runtime/rescue-clock").read_bytes(), 0o755),
         "etc/motd": (b"KVM Alpine rescue (RAM root). No target disks are mounted automatically.\n"
                      b"Run rescue-work mount, then rescue-work status before saving to /work.\n"

@@ -15,11 +15,15 @@ overwrites; kvm-web accepts only addresses in the subnet configured by
 There is a limit of ten reports per source address per minute. Accepted records
 have `recorded_by: rescue_boot` and are audited.
 
-The rescue image does not yet include an HTTPS posting client or a trusted
-copy of the hub's certificate. To submit directly from a rescue console, make
-the hub CA and token available there through a reviewed, protected procedure;
-send the collector's JSON over HTTPS with certificate verification. Do not
-put the token in a kernel command line on a shared boot network.
+The rescue image includes `rescue-inventory-report`. Before running it, place
+the hub's public Caddy CA certificate at `/etc/kvm-hub-ca.crt` and the bearer
+token at `/run/kvm/boot_token` on the rescue machine through a reviewed,
+protected procedure. The command runs `rescue-inventory`, verifies the hub IP
+against that CA, and sends the JSON over HTTPS. It reports only acceptance or
+failure; the token stays out of command arguments and logs. The token is a
+secret: never put it in a kernel command line or the publicly served rescue
+overlay. The hub certificate and token provisioning and actual boot-network
+round trip remain to be verified on hardware.
 
 ## Rescue NFS import
 
