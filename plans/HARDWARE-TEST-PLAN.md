@@ -88,17 +88,13 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 ### Blockers for the hardware tests
 
 1. **Orange Pi pin verification (blocks M2, T5).** The Linux GPIO character-device backend is implemented but has not been exercised on the Orange Pi. Select and verify the chip and line offsets, wire the opto board, check idle-high polarity, then run T5. If the pins end up on the 3B+ or the Pico instead, that board needs a pin service that releases every output when the hub goes quiet (ARCHITECTURE.md, "Hub → pins").
-2. **Capture node publishing to the hub (blocks P2, M5 video, T6).**
-   - `scripts/stream_loop.sh` hard-codes `rtsp://127.0.0.1`; make the target configurable.
-   - Add a capture-node install and service.
-   - Derive `/run/kvm/last_frame` and `last_frame.jpg` on the hub from the incoming stream.
-   - Add hub supervision of the node: up/down, restart its stream.
+2. **Capture node live verification (blocks P2, M5 video, T6).** The configurable publisher, 3B+ service, hub receiver, frame heartbeat/snapshot worker, and stale-stream alert are implemented. Install them on the capture hardware, verify the stream and snapshots, and test recovery after a node restart.
 3. **Config, not code.** Hub UART device for the Pico (`KVM_HID_UART`). The real boot adapter name in `/etc/pikvm/netboot.conf`. A target MAC reservation in `NETBOOT_RESERVATIONS`.
 4. **Optional:**
    - A status channel back from the Pico, so `ready` means more than "port opened".
-   - `POST /api/inventory/report`, for rescue images to report over the boot network.
-   - A fan controller that reads IPMI temperatures, for BMCs without Redfish.
-   - The client IP header for IPv6 drive connections.
+   - Provision the CA certificate and report token securely on a rescue machine, then verify `POST /api/inventory/report` from it.
+   - Verify IPMI sidecar temperatures and fan advice against the X9.
+   - Run an IPv6 network-drive round trip with a real client.
 
 ## 4. Test checklist
 
