@@ -164,8 +164,8 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | GET | `/api/bmc/fans` | Fan controller state: mode, profile, per-zone duty and reason, warnings, recent decisions; see `docs/FANS.md`. (**exists**) |
 | POST | `/api/bmc/fans` | `{mode?: "bmc"|"advise"|"auto", profile?: "quiet"|"balanced"|"cool"}`; `auto` needs admin and `FAN_CONTROL=1`; audited `fan_control`. (**exists**) |
 | GET | `/api/bmc/history` | `{reachable,stale,observed_at,interval_s,times[],series[{id,name,unit,values[]}]}`; numeric sensor readings for the last hour. (**exists**) |
-| POST | `/api/bmc/dump` | zip |
-| GET/POST | `/api/bmc/thermal-policy` | admin for non-`max` under load policies |
+| POST | `/api/bmc/dump` | Operator or admin. Bounded diagnostic dump as **JSON** (`format:"kvm-bmc-dump/1"`): cached health plus fresh `power`, `chassis`, `inventory` (BMC info, FRU), `sensors` (with thresholds) and `sel` sections, `errors`/`skipped` per section, under 180 000 bytes; 409 while one runs, 429 within 30 s of the last. Audited `bmc_dump`. (**exists**; deviation: JSON, not a zip of a Redfish crawl, since the X9 is IPMI-only and the reply is one document for the agent; nothing is stored on disk. See `services/kvm-bmc/README.md`.) |
+| GET/POST | `/api/bmc/thermal-policy` | Fan controller policy: GET `{mode,profile,classes[{class,default_target,target,effective_target,limit,min_target,max_target}],zones,safety,...}`; POST `{mode?, profile?, targets?:{class: °C\|null}\|null}`. Admin for `mode:"auto"` and for any target above its built-in value; operator may lower targets, reset them and pick a profile; limits and full-speed protections never change. Needs `KVM_BMC_VERIFIED=1` to POST. Audited `thermal_policy`. (**exists**; deviation: the planned `max`/`balanced`/`quiet` profiles are the existing controller's modes `bmc`/`advise`/`auto` and profiles `quiet`/`balanced`/`cool`, see `docs/FANS.md`.) |
 | GET | `/api/inventory` | `{machines:[...]}` latest reviewed DMI snapshot per machine. |
 | GET | `/api/inventory/:id` | Latest reviewed snapshot for one machine. |
 | GET | `/api/component-map/:id` | Root-managed reviewed FRU labels and optional exact source locators for one machine; 404 when absent, 422 when invalid. Read only. |
@@ -205,7 +205,7 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/audit` | `?limit=&action=` |
-| POST | `/api/audit/internal` | **localhost only**; sidecars |
+| POST | `/api/audit/internal` | **localhost only**; sidecars. Header `X-KVM-Internal-Token` from `/run/kvm/audit.token` (0600, new at each kvm-web start); loopback peer with no `X-Forwarded-For`/`Forwarded`; a session never counts; Caddy answers 404. Body `{source, action, result, user?, target?, meta?}`, validated, ≤ 8 KiB; kvm-web sets `ts`, `request_id`, `via:"internal"` and `meta.source`. → `{status:"ok", request_id}`. (**exists**; see `docs/AUTH.md`) |
 
 ---
 
@@ -257,7 +257,7 @@ Not a kvm-web JSON API, but part of the contract:
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies |
+| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for WHEP requests only (the offer and its session resource, `?token=` appended); `/api/auth/verify` accepts it only when Caddy's `X-Forwarded-Uri` is a plain `/whep/` path, never as a session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
 | GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
 | GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |

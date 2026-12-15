@@ -20,6 +20,27 @@ The installed backend binds to `127.0.0.1:8000`, explicitly enables auth, and fo
 
 MediaMTX's WHEP HTTP listener binds to `127.0.0.1:8889`. Its RTSP publisher binds to loopback and uses TCP; unused RTMP, HLS, and SRT listeners are disabled so they cannot bypass browser auth. The browser sends offers to `/whep/hdmi/whep`; Caddy authenticates the request and removes `/whep` before proxying it. WebRTC media still uses its configured ICE transports; this does not move the media stream onto the HTTP proxy.
 
+### Video tokens
+
+A player that cannot send the session cookie (an external WHEP client, a separate video window) can ask for a short-lived token with `GET /api/video/token` while signed in, as any role. The answer is `{url, token, expires_in}`, where `url` is `/whep/hdmi/whep?token=…` and `expires_in` is 60 seconds. Within that time the token may be used for any number of WHEP requests (the offer, then the `PATCH`/`DELETE` on the session resource MediaMTX returns, with `?token=` appended), and for nothing else:
+
+- Caddy's existing `forward_auth` still asks `/api/auth/verify`, which still accepts the session cookie exactly as before. Only when there is no valid session does it look for a token, and then only in the original request that Caddy reports in `X-Forwarded-Uri`: the path must be `/whep/` followed by plain segments (letters, digits, `-`, `_`, `.`; no empty, `.` or `..` segment, no `%` escapes), so it cannot clean to another route.
+- kvm-web never accepts a video token as a session: every `/api/*` route, static file and socket still needs the cookie.
+- A token belongs to the session that asked for it and ends with it: signing out, or removing the account or changing its role, ends it at once. A session holds at most 8 unexpired tokens; asking for a ninth drops its oldest. Tokens are kept in memory only, so a kvm-web restart ends them all, and they are never written to the audit log.
+
+MediaMTX receives the `token` query parameter with the request; it ignores parameters it does not use.
+
+### Internal audit records
+
+Local services append records to the audit log with `POST /api/audit/internal`. kvm-web writes a fresh random token to `/run/kvm/audit.token` (mode 0600; `KVM_AUDIT_TOKEN_PATH`, or `off` to disable the route) every time it starts, beside the monitor token. A request must carry it in `X-KVM-Internal-Token`, come from a loopback address, and carry no `X-Forwarded-For`, `X-Forwarded-Host` or `Forwarded` header, so nothing Caddy forwards is accepted; Caddy also answers this path with 404. A session cookie never counts, whatever its role.
+
+```json
+{"source": "kvm-hub", "action": "playbook_takeover", "result": "ok",
+ "user": "alice (hub token)", "target": "server-1", "meta": {"step": 3}}
+```
+
+`source` (a service name such as `kvm-hub`), `action` (lower-case, up to 64 characters of letters, digits, `_`, `.`, `-`) and `result` (lower-case word, up to 32) are required; `user` (up to 64 characters, defaults to `source`), `target` (up to 256) and `meta` (a JSON object, at most 4096 bytes once written) are optional, and no other field is accepted. Control characters are refused. kvm-web sets `ts`, `request_id` and `via` itself (`via` is always `internal`, and `meta.source` is always the `source` given), appends the record like its own, and answers `{"status":"ok","request_id":…}`. The body may be at most 8 KiB (`413` otherwise); an invalid one gets `400 invalid_record` and writes nothing. The log stays append-only: there is no route to change or remove a record.
+
 ## Password management
 
 To replace the single admin record manually:
@@ -58,9 +79,11 @@ The native `usb_client` connects through the hub over `wss://` with a hub token 
 | POST | `/api/auth/login` `{username,password}` | public; creates session cookie |
 | POST | `/api/auth/logout` | clears session and cookie |
 | GET | `/api/auth/me` | session; `{user, role}` |
-| GET | `/api/auth/verify` | `204` / `401` for Caddy `forward_auth` |
+| GET | `/api/auth/verify` | `204` / `401` for Caddy `forward_auth`; session cookie, or a video token on a `/whep/` request |
 | POST | `/api/auth/confirm` `{action,ttl_s?}` | session; one-time confirmation token |
-| GET | `/api/audit?limit=` | session |
+| GET | `/api/video/token` | session, any role; `{url, token, expires_in}` for WHEP only |
+| GET | `/api/audit?limit=&action=` | session |
+| POST | `/api/audit/internal` | internal audit token from loopback only; never a session |
 | GET | `/api/capabilities` | session |
 
 Cookie: `kvm_session`; HttpOnly, SameSite=Strict, and Secure for the installed service or an HTTPS forwarded request. Legacy empty-body `/api/power` requires auth and writes an audit entry.
@@ -74,6 +97,10 @@ Cookie: `kvm_session`; HttpOnly, SameSite=Strict, and Secure for the installed s
 | `KVM_AUDIT_PATH` | `/var/lib/kvm/audit/actions.jsonl` or `data/audit/actions.jsonl` | JSONL log |
 | `KVM_AUDIT_MAX_BYTES` | `16777216` (16 MiB) | rotate the log to `<path>.1` before it passes this size, replacing the previous `.1`; `0` never rotates. `/api/audit` reads from the end of the current file only |
 | `KVM_SESSION_TTL_S` | `86400` | session lifetime |
+| `KVM_LOGIN_LOCKOUT_S` | `60` | how long five failed sign-ins lock a client address out (1 to 3600) |
+| `KVM_SESSION_RECHECK_S` | `30` | how often open keyboard/mouse and BMC console sockets recheck their session |
+| `KVM_MONITOR_TOKEN_PATH` | `/run/kvm/monitor.token` | read-only token for the hub monitor (`docs/MONITOR.md`); `off` disables it |
+| `KVM_AUDIT_TOKEN_PATH` | `audit.token` beside the monitor token | token for `POST /api/audit/internal`; `off` disables the route |
 | `KVM_AUTH_DISABLED` | unset; installed service sets `0` | `1` disables auth for lab bring-up |
 | `KVM_COOKIE_SECURE` | unset; installed service sets `1` | force Secure cookie |
 | `LISTEN_ADDR` | `127.0.0.1` | bind address |
@@ -89,7 +116,15 @@ bash scripts/verify_auth.sh https://kvm.lab
 
 Trust the Caddy root certificate first. Hardware pulse checks are documented separately in `docs/GPIO.md`.
 
+## Done since the MVP
+
+- Sign-in lockout per client address, with audited `denied`/`throttled` attempts (above).
+- The native disk client reaches the hub over `wss://` with a hub token and a pinned CA (`--token-file`, `--ca-file`).
+- A third role, `viewer`, and sessions that end when an account is removed or its role changes.
+- Short-lived WHEP video tokens and the internal audit route (above).
+- The console's Activity history view reads `/api/audit`.
+
 ## Deferred
 
-- GUI overhaul, audit dock, and richer roles
+- Roles beyond admin, operator and viewer
 - WireGuard/5G and full deployment hardening

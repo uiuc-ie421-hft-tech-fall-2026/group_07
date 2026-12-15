@@ -322,9 +322,29 @@ def classify(sensor):
     return "system"
 
 
-def thresholds(sensor, sensor_class, offset):
-    """(target, limit) in °C for one sensor under the active profile."""
+def class_defaults(sensor_class):
+    """(target, limit) in °C built into the controller for a sensor class."""
     _, _, target, limit = next(item for item in SENSOR_CLASSES if item[0] == sensor_class)
+    return target, limit
+
+
+# Thermal policy: a class's base target may be set between these bounds. The upper
+# one keeps the same 10 °C below the class limit that thresholds() keeps; limits
+# themselves (and the BMC's critical thresholds) are never changed.
+TARGET_MIN = 30
+LIMIT_MARGIN = 10
+
+
+def target_bounds(sensor_class):
+    """(lowest, highest) base target in °C the thermal policy accepts for a class."""
+    return TARGET_MIN, class_defaults(sensor_class)[1] - LIMIT_MARGIN
+
+
+def thresholds(sensor, sensor_class, offset, targets=None):
+    """(target, limit) in °C for one sensor under the active profile and policy targets."""
+    target, limit = class_defaults(sensor_class)
+    if targets and sensor_class in targets:
+        target = targets[sensor_class]
     critical = sensor.get("upper_critical")
     if isinstance(critical, (int, float)) and not isinstance(critical, bool) and 20 < critical < 150:
         limit = min(limit, critical - 5)
@@ -375,6 +395,7 @@ class FanController:
         self.observed_at = None
         self.written = {}           # board zone -> latest duty actually sent
         self.folded = set()         # configured zones the board does not have
+        self.targets = {}           # thermal policy: sensor class -> base target °C
         self._load()
 
     # Persistence keeps the chosen mode across restarts and lets a restart
@@ -398,6 +419,14 @@ class FanController:
             self.profile = saved["profile"]
         if saved.get("saved_mode") in SupermicroIpmiBackend.MODES:
             self.saved_mode = saved["saved_mode"]
+        # A saved target outside today's bounds is dropped, not clamped.
+        targets = saved.get("targets")
+        if isinstance(targets, dict):
+            for name, value in targets.items():
+                if name in CLASS_NAMES and isinstance(value, int) and not isinstance(value, bool):
+                    low, high = target_bounds(name)
+                    if low <= value <= high:
+                        self.targets[name] = value
         if saved.get("engaged"):
             self.engaged = True
             self.release("the sidecar restarted while it controlled the fans")
@@ -410,7 +439,8 @@ class FanController:
             temporary = self.state_path.with_suffix(".tmp")
             with open(temporary, "w") as stream:
                 stream.write(json.dumps({"mode": self.mode, "profile": self.profile,
-                                         "engaged": self.engaged, "saved_mode": self.saved_mode}))
+                                         "engaged": self.engaged, "saved_mode": self.saved_mode,
+                                         "targets": self.targets}))
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.state_path)
@@ -452,6 +482,77 @@ class FanController:
                                          "auto": "The hub controls the fan zones"}[mode])
             self._save()
             return self.state()
+
+    def set_policy(self, mode=None, profile=None, targets=None, clear_targets=False, admin=False):
+        """Thermal policy: mode, profile and per-class base targets, checked as a whole first.
+
+        `targets` maps a class to whole °C, or None to go back to the built-in
+        target; `clear_targets` drops every override. A target above the built-in
+        one loosens cooling and needs `admin`; none may go past its class limit
+        less LIMIT_MARGIN. Raises FanError with a code for the API.
+        """
+        with self.lock:
+            if mode is not None and mode not in MODES:
+                raise FanError("invalid_mode")
+            if profile is not None and profile not in PROFILES:
+                raise FanError("invalid_profile")
+            if targets is not None and not isinstance(targets, dict):
+                raise FanError("invalid_targets")
+            for name, value in (targets or {}).items():
+                if name not in CLASS_NAMES:
+                    raise FanError("invalid_targets")
+                if value is None:
+                    continue
+                low, high = target_bounds(name)
+                if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                    raise FanError("target_out_of_range")
+                if value > class_defaults(name)[0] and not admin:
+                    raise FanError("admin_required")
+            if mode == "auto" and not admin:
+                raise FanError("admin_required")
+            if mode is not None or profile is not None:
+                self.configure(mode=mode, profile=profile)
+            changed = {}
+            if clear_targets:
+                changed = {name: None for name in self.targets}
+                self.targets = {}
+            for name, value in (targets or {}).items():
+                if value is None:
+                    if self.targets.pop(name, None) is not None:
+                        changed[name] = None
+                elif self.targets.get(name) != value:
+                    self.targets[name] = value
+                    changed[name] = value
+            for name, value in sorted(changed.items()):
+                label = name.upper() if name in ("cpu", "vrm", "pch") else name.capitalize()
+                self._record("setting", f"{label} target set to {value} °C" if value is not None
+                             else f"{label} target back to its default {class_defaults(name)[0]} °C")
+            self._save()
+            return self.policy()
+
+    def policy(self):
+        """The thermal policy: mode, profile and each class's targets and limits."""
+        with self.lock:
+            offset = PROFILES[self.profile]["offset"]
+            classes = []
+            for name in CLASS_NAMES:
+                default_target, limit = class_defaults(name)
+                low, high = target_bounds(name)
+                base = self.targets.get(name, default_target)
+                classes.append({"class": name, "default_target": default_target, "target": base,
+                                "overridden": name in self.targets,
+                                "effective_target": thresholds({}, name, offset, self.targets)[0],
+                                "limit": limit, "min_target": low, "max_target": high})
+            return {"mode": self.mode, "profile": self.profile, "modes": list(MODES),
+                    "profiles": {name: dict(values) for name, values in PROFILES.items()},
+                    "control_enabled": bool(self.config.get("fan_control")),
+                    "min_duty": max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"]),
+                    "fan_min_duty": self.config.get("fan_min_duty", 20),
+                    "zones": [{"zone": zone.zone, "classes": list(zone.classes)} for zone in self.zones],
+                    "classes": classes,
+                    "safety": {"full_speed_at_limit": True, "full_speed_on_critical": True,
+                               "no_sensor_full_speed": True, "stale_polls_before_hand_back": STALE_TICKS,
+                               "limit_margin": LIMIT_MARGIN}}
 
     def engage(self):
         if self.engaged:
@@ -536,7 +637,7 @@ class FanController:
             sensor_class = classify(sensor)
             if sensor_class not in zone.classes:
                 continue
-            target, limit = thresholds(sensor, sensor_class, offset)
+            target, limit = thresholds(sensor, sensor_class, offset, self.targets)
             value = float(sensor["value"])
             this = max(-1.0, (value - target) / (limit - target))
             if value >= limit and at_limit is None:

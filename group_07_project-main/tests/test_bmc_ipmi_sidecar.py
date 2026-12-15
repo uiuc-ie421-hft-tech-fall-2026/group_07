@@ -56,6 +56,27 @@ class IpmiSidecarTest(unittest.TestCase):
         with self.assertRaises(probe.ProbeError):
             client.power_action("invalid")
 
+    def test_dump_sections_read_fresh_detail_without_users_or_lan_settings(self):
+        driver = Driver()
+        reads = []
+        driver.chassis_status = lambda: reads.append("chassis") or {"power": "on", "cooling_fault": False}
+        driver.inventory = lambda: reads.append("inventory") or {
+            "bmc": {"firmware": "3.19"}, "fru": {"Board Product": "X9DRL-3F/iF"}}
+        driver.sensors = lambda thresholds=False, max_age=0: reads.append(("sensors", thresholds)) or [
+            {"name": f"S{i}", "value": i} for i in range(200)]
+        driver.event_log = lambda last=100: reads.append(("sel", last)) or {
+            "entries": 300, "percent_used": "60%", "overflow": None, "last_add_time": "x", "events": [{}] * 300}
+        driver.users = driver.lan_config = lambda *_: self.fail("not part of a dump")
+        sections = ipmi_client.IpmiClient({"host": "192.0.2.1"}, driver=driver).dump_sections()
+        self.assertEqual([name for name, _ in sections], ["power", "chassis", "inventory", "sensors", "sel"])
+        results = {name: read() for name, read in sections}
+        self.assertEqual(results["power"], "on")
+        self.assertEqual(results["inventory"], {"bmc": {"firmware": "3.19"}, "fru": {"Board Product": "X9DRL-3F/iF"}})
+        self.assertEqual(len(results["sensors"]), 128)
+        self.assertEqual((results["sel"]["entries"], len(results["sel"]["events"])), (300, 256))
+        self.assertIn(("sensors", True), reads)  # with thresholds, unlike the quick poll
+        self.assertIn(("sel", 256), reads)
+
     @unittest.skipIf(sys.platform == "win32", "config mode check is POSIX")
     def test_ipmi_config_is_explicit_and_restricts_driver(self):
         with tempfile.TemporaryDirectory() as folder:

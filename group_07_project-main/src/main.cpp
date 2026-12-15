@@ -606,6 +606,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         struct mg_http_message *hm = (struct mg_http_message *) ev_data;
 
         if (inventory_handle_boot_report(c, hm)) return;
+        // Local services append audit records with their own token, never a session.
+        if (audit_handle_internal(c, hm)) return;
 
         // Auth routes (login/logout/me/verify) — login & verify are public
         if (auth_handle_http(c, hm)) {
@@ -766,6 +768,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             bmc_proxy_fans(c, body, summary, audit_user);
             return;
         }
+        if (bmc_proxy_handle_post(c, hm, audit_user, have_session && auth_is_admin(session))) return;
         if (bmc_proxy_handle_http(c, hm)) return;
         if (component_map_handle_http(c, hm)) return;
         if (inventory_handle_http(c, hm, audit_user)) return;

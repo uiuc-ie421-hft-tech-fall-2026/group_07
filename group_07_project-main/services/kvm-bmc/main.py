@@ -128,7 +128,112 @@ class SnapshotCache:
                 "events": data.get("events", []) if data else []}
 
 
-def handler_for(cache, fans=None):
+DUMP_FORMAT = "kvm-bmc-dump/1"
+DUMP_MAX_BYTES = 180_000      # kvm-web relays at most 200 000 bytes
+DUMP_BUDGET_S = 45            # later sections are skipped once a dump has taken this long
+DUMP_INTERVAL_S = 30          # the least time between two dumps
+DUMP_LIST_MAX = 512
+DUMP_STRING_MAX = 512
+
+
+def bounded(value, depth=0):
+    """A JSON-safe copy with strings, lists and objects cut to size."""
+    if depth > 6:
+        return None
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) < 1e15 else None
+    if isinstance(value, float):
+        return value if value == value and abs(value) < 1e15 else None
+    if isinstance(value, str):
+        return value[:DUMP_STRING_MAX]
+    if isinstance(value, (list, tuple)):
+        return [bounded(item, depth + 1) for item in list(value)[:DUMP_LIST_MAX]]
+    if isinstance(value, dict):
+        return {str(key)[:64]: bounded(item, depth + 1) for key, item in list(value.items())[:128]}
+    return None
+
+
+class DumpBusy(Exception):
+    def __init__(self, code, retry_after=None):
+        super().__init__(code)
+        self.code = code
+        self.retry_after = retry_after
+
+
+class Dumper:
+    """Bounded diagnostic dumps: one at a time, not more often than DUMP_INTERVAL_S."""
+
+    def __init__(self, cache, clock=time.monotonic, budget_s=DUMP_BUDGET_S, interval_s=DUMP_INTERVAL_S):
+        self.cache = cache
+        self.clock = clock
+        self.budget_s = budget_s
+        self.interval_s = interval_s
+        self.running = threading.Lock()
+        self.last_at = None
+
+    def run(self):
+        if not self.running.acquire(blocking=False):
+            raise DumpBusy("dump_in_progress")
+        try:
+            now = self.clock()
+            if self.last_at is not None and now - self.last_at < self.interval_s:
+                raise DumpBusy("dump_too_soon", int(self.interval_s - (now - self.last_at)) + 1)
+            self.last_at = now
+            return self.build()
+        finally:
+            self.running.release()
+
+    def build(self):
+        cache = self.cache
+        started = self.clock()
+        snapshot = cache.snapshot()
+        result = {"format": DUMP_FORMAT,
+                  "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  "protocol": snapshot["protocol"],
+                  "cache": {key: snapshot[key] for key in (
+                      "reachable", "stale", "observed_at", "power", "firmwareVersion")},
+                  "sections": {}, "errors": {}, "skipped": [], "truncated": False}
+        sections = getattr(cache.client, "dump_sections", None)
+        # The poller shares the BMC session; old BMCs answer one client at a time.
+        with cache.client_lock:
+            for name, read in (sections() if callable(sections) else []):
+                if self.clock() - started > self.budget_s:
+                    result["skipped"].append(name)
+                    continue
+                try:
+                    result["sections"][name] = bounded(read())
+                except Exception as error:  # one section failing must not lose the rest
+                    kind = getattr(error, "kind", None)
+                    result["errors"][name] = kind if isinstance(kind, str) else type(error).__name__
+        result["duration_s"] = round(self.clock() - started, 1)
+        return self.shrink(result)
+
+    @staticmethod
+    def shrink(result):
+        """Cut the longest lists (SEL first, then sensors) until the dump fits."""
+        def size():
+            return len(json.dumps(result, separators=(",", ":"), allow_nan=False))
+        sections = result["sections"]
+        for key, path in (("sel", "events"), ("sensors", None)):
+            while size() > DUMP_MAX_BYTES:
+                holder = sections.get(key)
+                items = holder.get(path) if path and isinstance(holder, dict) else holder
+                if not isinstance(items, list) or not items:
+                    break
+                del items[len(items) // 2:]
+                result["truncated"] = True
+        if size() > DUMP_MAX_BYTES:
+            result["sections"] = {}
+            result["errors"]["dump"] = "too_large"
+            result["truncated"] = True
+        return result
+
+
+def handler_for(cache, fans=None, dumper=None):
+    dumper = dumper or Dumper(cache)
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urlsplit(self.path)
@@ -137,6 +242,12 @@ def handler_for(cache, fans=None):
                     self.reply(503, {"error": "fans_unavailable"})
                 else:
                     self.reply(200, fans.state())
+                return
+            if parsed.path == "/thermal-policy" and not parsed.query:
+                if fans is None or not cache.config.get("enabled"):
+                    self.reply(503, {"error": "fans_unavailable"})
+                else:
+                    self.reply(200, fans.policy())
                 return
             if parsed.path not in ("/health", "/sensors", "/events", "/history"):
                 self.send_error(404)
@@ -194,6 +305,12 @@ def handler_for(cache, fans=None):
             if urlsplit(self.path).path == "/fans":
                 self.post_fans()
                 return
+            if urlsplit(self.path).path == "/thermal-policy":
+                self.post_thermal_policy()
+                return
+            if urlsplit(self.path).path == "/dump":
+                self.post_dump()
+                return
             # Power actions are written only when the config opts in.
             if urlsplit(self.path).path != "/power":
                 self.send_error(405)
@@ -235,6 +352,48 @@ def handler_for(cache, fans=None):
             except FanError as error:
                 code = str(error)
                 self.reply(403 if code == "fan_control_disabled" else 400, {"error": code})
+
+        def post_thermal_policy(self):
+            if fans is None or not cache.config.get("enabled"):
+                self.reply(503, {"error": "fans_unavailable"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 1024:
+                    raise ValueError("bad length")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or not set(body) <= {"mode", "profile", "targets", "admin"} or \
+                        not set(body) - {"admin"} or not isinstance(body.get("admin", False), bool):
+                    raise ValueError("bad body")
+            except ValueError:
+                self.reply(400, {"error": "invalid_thermal_policy"})
+                return
+            targets = body.get("targets")
+            try:
+                self.reply(200, fans.set_policy(
+                    mode=body.get("mode"), profile=body.get("profile"),
+                    targets=targets if isinstance(targets, dict) or targets is None else "invalid",
+                    clear_targets="targets" in body and targets is None, admin=body.get("admin", False)))
+            except FanError as error:
+                code = str(error)
+                self.reply(403 if code in ("fan_control_disabled", "admin_required") else 400, {"error": code})
+
+        def post_dump(self):
+            if not cache.config.get("enabled"):
+                self.reply(503, {"error": "bmc_not_configured"})
+                return
+            length = self.headers.get("Content-Length", "0")
+            if not length.isdecimal() or int(length) > 256:
+                self.reply(400, {"error": "invalid_dump_request"})
+                return
+            self.rfile.read(int(length))
+            try:
+                self.reply(200, dumper.run())
+            except DumpBusy as busy:
+                result = {"error": busy.code}
+                if busy.retry_after:
+                    result["retry_after_s"] = busy.retry_after
+                self.reply(409 if busy.code == "dump_in_progress" else 429, result)
 
         def log_message(self, _format, *_args):
             pass

@@ -41,6 +41,13 @@ kvm.lab {
 		}
 	}
 
+	# Local services append audit records to kvm-web directly over loopback with
+	# their own token; the route is never reachable through Caddy (kvm-web also
+	# refuses anything carrying X-Forwarded-For there).
+	handle /api/audit/internal {
+		respond 404
+	}
+
 	# Only the login document, its stylesheet, and login API are public.
 	@public path /login.html /styles.css /api/auth/login
 	handle @public {
@@ -60,7 +67,9 @@ kvm.lab {
 
 	handle {
 		route {
-			# Gate every remaining route, including static files and WHEP.
+			# Gate every remaining route, including static files and WHEP. Besides the
+			# session cookie, kvm-web accepts a short-lived ?token= from GET /api/video/token,
+			# but only when X-Forwarded-Uri (set here by forward_auth) is a /whep/ path.
 			forward_auth 127.0.0.1:8000 {
 				uri /api/auth/verify
 			}

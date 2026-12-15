@@ -305,6 +305,39 @@ class RedfishClient:
             "events": events[:100],
         }
 
+    def dump_sections(self):
+        """Fresh reads for a diagnostic dump: a bounded summary, not a crawl of the whole tree."""
+        def pick(resource, keys):
+            return {key: resource.get(key) for key in keys if key in resource} if resource else None
+
+        def inventory():
+            root = self.get("/redfish/v1/")
+            system = self.first_member(root, "Systems")
+            chassis = self.first_member(root, "Chassis")
+            manager = self.first_member(root, "Managers")
+            return {
+                "service": pick(root, ("RedfishVersion", "UUID", "Vendor", "Product")),
+                "system": pick(system, ("Id", "Name", "Manufacturer", "Model", "SKU", "SerialNumber",
+                                        "PartNumber", "BiosVersion", "PowerState", "Status",
+                                        "ProcessorSummary", "MemorySummary")),
+                "chassis": pick(chassis, ("Id", "Name", "ChassisType", "Manufacturer", "Model",
+                                          "SerialNumber", "PartNumber", "Status")),
+                "manager": pick(manager, ("Id", "Name", "ManagerType", "Model", "FirmwareVersion",
+                                          "Status")),
+            }
+
+        snapshot = {}
+
+        def telemetry(key):
+            if not snapshot:
+                snapshot.update(self.snapshot())
+            return snapshot.get(key)
+
+        return [("inventory", inventory),
+                ("power", lambda: telemetry("power")),
+                ("sensors", lambda: telemetry("sensors")),
+                ("sel", lambda: {"events": telemetry("events")})]
+
     def probe(self):
         root = self.get("/redfish/v1/")
         system = self.first_member(root, "Systems")

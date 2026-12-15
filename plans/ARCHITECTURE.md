@@ -95,7 +95,7 @@ Engineer browser ──TLS──► Caddy :443
    /control WS                              OR embed in
    /ws/*                                    kvm-web
          │
-         └── audit JSONL; sidecars POST /api/audit/internal (localhost)
+         └── audit JSONL; sidecars POST /api/audit/internal (loopback + /run/kvm/audit.token)
 ```
 
 ## Locked decisions (no “or”)
@@ -103,7 +103,7 @@ Engineer browser ──TLS──► Caddy :443
 | Concern | Decision |
 |---|---|
 | TLS | **Caddy only** — not mongoose TLS |
-| Authz | **kvm-web** validates session (and `forward_auth` for WHEP/static gated paths) |
+| Authz | **kvm-web** validates session (and `forward_auth` for WHEP/static gated paths; WHEP alone also takes a 60 s `GET /api/video/token` token, checked against the forwarded `/whep/` URI) |
 | BMC | **kvm-bmc** sidecar; kvm-web proxies |
 | Boot catalog HTTP blobs | Dedicated `kvm-boot-http` static listener on the isolated boot address. Only menu and image bytes are public there; control APIs stay on authenticated `kvm-web`. |
 | Catalog “FastAPI on :8001” | **Rejected for MVP.** Implement catalog in kvm-web **or** a localhost sidecar **only if** kvm-web proxies it under `/api/boot-images/*` with auth. No direct Caddy→:8001. |

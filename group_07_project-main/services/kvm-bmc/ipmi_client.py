@@ -70,6 +70,23 @@ class IpmiClient:
                 "capabilities": {"power": True, "sensors": bool(data["sensors"]),
                                  "events": bool(data["events"])}}
 
+    def dump_sections(self):
+        """Fresh reads for a diagnostic dump, cheapest first. No users, LAN settings or secrets."""
+        def inventory():
+            found = self.driver.inventory()
+            return {"bmc": found.get("bmc"), "fru": found.get("fru")}
+
+        def sel():
+            log = self.driver.event_log(last=256)
+            summary = {key: log.get(key) for key in ("entries", "percent_used", "overflow", "last_add_time")}
+            return {**summary, "events": (log.get("events") or [])[:256]}
+
+        return [("power", self.driver.power_state),
+                ("chassis", getattr(self.driver, "chassis_status", lambda: None)),
+                ("inventory", inventory),
+                ("sensors", lambda: self.driver.sensors(thresholds=True)[:128]),
+                ("sel", sel)]
+
     def power_action(self, action):
         from probe import ProbeError
         if action not in POWER:
