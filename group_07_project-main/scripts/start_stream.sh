@@ -7,6 +7,16 @@ set -e
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "----------------------------------------"
+
+if [[ "${KVM_CAPTURE_MODE:-local}" == "remote" ]]; then
+    echo "Remote capture mode: starting hub receiver"
+    exec "$PROJECT_ROOT/bin/mediamtx" "$PROJECT_ROOT/config/mediamtx-remote.yml"
+fi
+
+if [[ "${KVM_CAPTURE_MODE:-local}" != "local" ]]; then
+    echo "KVM_CAPTURE_MODE must be local or remote" >&2
+    exit 1
+fi
 echo "Starting HDMI-CSI Bridge & Streaming Setup"
 echo "Project Root: $PROJECT_ROOT"
 echo "----------------------------------------"

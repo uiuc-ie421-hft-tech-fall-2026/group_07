@@ -1,0 +1,12 @@
+# Remote publisher mode. Restrict port 8554 to the private capture-node link.
+webrtcAddress: 127.0.0.1:8889
+rtspAddress: :8554
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+srt: no
+webrtcIPsFromInterfaces: yes
+webrtcAdditionalHosts: []
+
+paths:
+  hdmi:

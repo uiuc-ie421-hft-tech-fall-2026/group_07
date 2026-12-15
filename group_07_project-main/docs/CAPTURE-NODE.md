@@ -6,13 +6,16 @@ MediaMTX locally. On the 3B+, run `sudo scripts/install_capture_node.sh`, set
 `/etc/kvm/capture-node.env`, then run
 `sudo systemctl enable --now kvm-capture-node`.
 
-The hub must accept RTSP/TCP from the capture node and must not also run the
-local `runOnInit` publisher for the `hdmi` path. The checked-in MediaMTX config
-listens only on loopback and still starts local capture, so configure the hub
-receiver before enabling this unit. Keep the RTSP listener on a private link;
-the checked-in configuration does not authenticate publishers.
+On the hub, copy `config/capture-hub.env.example` to
+`/etc/kvm/capture-hub.env`, then restart `kvm-stream` and enable
+`kvm-remote-snapshot`. This selects `config/mediamtx-remote.yml`, which accepts
+RTSP/TCP publishers on port 8554 without launching local capture. Restrict
+that port to the capture node on a private network; this receiver configuration
+does not authenticate publishers.
 
-The node writes its frame heartbeat and snapshot locally. Hub-side health and
-snapshot endpoints still read the hub's local files, so they do not yet report
-the remote stream correctly. Verify the hub receiver and node with an actual
-capture device before using health status as evidence.
+The node writes its own heartbeat and snapshot locally. The hub's
+`kvm-remote-snapshot` process independently reads the incoming RTSP stream and
+writes `/run/kvm/last_frame.jpg` and `/run/kvm/last_frame`, which the existing
+snapshot and health APIs read. A stalled or disconnected stream stops updating
+the hub heartbeat. Verify the receiver and node with an actual capture device
+before using health status as evidence.

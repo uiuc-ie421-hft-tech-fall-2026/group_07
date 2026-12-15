@@ -1,0 +1,16 @@
+[Unit]
+Description=PiKVM snapshot and heartbeat from remote capture stream
+After=kvm-stream.service
+Requires=kvm-stream.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/pikvm/scripts/remote_snapshot_loop.sh
+WorkingDirectory=/opt/pikvm
+Restart=always
+RestartSec=3
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

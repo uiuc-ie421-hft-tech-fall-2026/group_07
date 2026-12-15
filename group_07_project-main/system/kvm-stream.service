@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
+EnvironmentFile=-/etc/kvm/capture-hub.env
 ExecStart=/opt/pikvm/scripts/start_stream.sh
 WorkingDirectory=/opt/pikvm
 
