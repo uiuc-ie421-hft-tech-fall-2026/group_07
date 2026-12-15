@@ -62,6 +62,27 @@ class EvaluationTest(unittest.TestCase):
         with self.assertRaises(evaluation.EvaluationError):
             evaluation.score({"runs": [base]})
 
+    def test_stage_times_give_intervals_and_incomplete_runs_are_reported(self):
+        record = run("hung-os", "2026-11-15T12:00:00Z", "2026-11-15T12:06:00Z", "check_power_state")
+        record.update(detected_at="2026-11-15T12:01:00Z", approved_at="2026-11-15T12:02:30Z",
+                      action_at="2026-11-15T12:02:31Z", outcome="recovered")
+        unrecovered = {"scenario_id": "hung-os-2", "reasons": ["not recovered (outcome not_recovered)"]}
+        report = evaluation.score({"runs": [record], "incomplete": [unrecovered]})
+        self.assertEqual(report["runs"][0]["intervals_s"], {"detection_s": 60, "approval_s": 90, "action_s": 1,
+                                                             "verification_s": 209})
+        self.assertEqual(report["runs"][0]["outcome"], "recovered")
+        self.assertEqual(report["summary"]["incomplete_run_count"], 1)
+        self.assertEqual(report["summary"]["incomplete_runs"], [unrecovered])
+        self.assertEqual(report["summary"]["run_count"], 1)
+        self.assertNotIn("intervals_s", evaluation.score({"runs": [run(
+            "plain", "2026-11-15T12:00:00Z", "2026-11-15T12:01:00Z", None)]})["runs"][0])
+        for field, value in (("approved_at", "2026-11-15T12:00:30Z"), ("detected_at", "2026-11-15T12:07:00Z")):
+            with self.assertRaises(evaluation.EvaluationError):
+                evaluation.score({"runs": [dict(record, **{field: value})]})
+        for bad in ({"scenario_id": "x"}, {"scenario_id": "hung-os", "reasons": ["dup"]}, "x"):
+            with self.assertRaises(evaluation.EvaluationError):
+                evaluation.score({"runs": [record], "incomplete": [bad]})
+
     def test_cli_never_overwrites_existing_report(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

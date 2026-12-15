@@ -6,6 +6,7 @@ OpenAI-compatible endpoint. No hardware, network or API key is needed.
 """
 
 import base64
+import contextlib
 import hashlib
 import http.server
 import io
@@ -32,6 +33,7 @@ import agent as hosted  # noqa: E402
 import fleet as fleet_module  # noqa: E402
 import hub  # noqa: E402
 import hub_network  # noqa: E402
+import recovery  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 import server as mcp  # noqa: E402
 import targets  # noqa: E402
@@ -488,6 +490,78 @@ class PlaybookPreviewApiTest(GatewayCase):
         status, result = self.json_request("POST", path, body, {"Cookie": "session=op"})
         self.assertEqual((status, result["session"]["state"]), (200, "observed"))
         self.assertEqual(seen, [("p1", "read_bmc_events", "session=op", "bob")])
+
+
+class RecoveryApiTest(GatewayCase):
+    """The hung-host playbook through the Hub API, resetting the fake X9 after an operator approves."""
+
+    def setUp(self):
+        super().setUp()
+        config = self.temp / "targets.ini"
+        config.write_text(config.read_text() + "os_check = ssh:127.0.0.1\nrecovery_timeout = 120\n")
+        self.service.hub.targets = targets.load(str(config))["targets"]
+        self.service.agents.config.update({"ACCESS": "control"})
+        self.now = [time.time()]
+        self.service.recovery = recovery.HungHostRecovery(
+            self.service.hub, self.service.agents, self.temp / "agent", checker=self.check,
+            clock=lambda: self.now[0], sleep=self.advance, interval=15)
+
+    def advance(self, seconds):
+        self.now[0] += seconds
+
+    def reset_sent(self):
+        try:
+            return any(json.loads(line).get("tool") == "power" for line in self.work.audit.read_text().splitlines())
+        except OSError:
+            return False
+
+    def check(self, check):
+        self.assertEqual(check, {"kind": "ssh", "host": "127.0.0.1", "port": 22})
+        return {"ok": self.reset_sent(), "detail": "banner" if self.reset_sent() else "timed out"}
+
+    def test_operator_approves_a_reset_and_the_run_is_recorded(self):
+        op, viewer = {"Cookie": "session=op"}, {"Cookie": "session=view"}
+        self.assertEqual(self.json_request("GET", "/hub/api/agent/recovery")[0], 401)
+        plan = {"server": "x9-lab", "expected_first_tests": ["check_power_state", "read_bmc_events"],
+                "fault_injected_at": "now"}
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/recovery/plan", plan, viewer)[0], 403)
+        status, result = self.json_request("POST", "/hub/api/agent/recovery/plan", plan, op)
+        self.assertEqual((status, result["plan"]["expected_first_tests"]), (200, plan["expected_first_tests"]))
+        for _ in range(4):
+            self.service.recovery.poll_once()
+            self.advance(15)
+        status, state = self.json_request("GET", "/hub/api/agent/recovery", headers=viewer)
+        session = state["sessions"][0]
+        self.assertEqual((status, session["state"]), (200, "awaiting_approval"))
+        self.assertEqual(state["monitor"]["x9-lab"]["os_check"], "ssh:127.0.0.1:22")
+        self.assertFalse(self.reset_sent())
+        conversation = self.json_request("GET", f"/hub/api/agent/conversations/{session['conversation']}",
+                                         headers=viewer)[1]
+        self.assertEqual(conversation["awaiting"]["arguments"], {"server": "x9-lab", "action": "reset"})
+        decide = {"conversation": session["conversation"], "approve": True}
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 200)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            session = self.json_request("GET", "/hub/api/agent/recovery", headers=viewer)[1]["sessions"][0]
+            if session["state"] not in ("awaiting_approval", "recovering"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(session["outcome"], "recovered")
+        audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        reset = [entry for entry in audit if entry["tool"] == "power"]
+        self.assertEqual(len(reset), 1)
+        self.assertEqual(reset[0]["actor"], "recovery:hosted-agent (approved by bob)")
+        self.assertEqual(reset[0]["arguments"], {"server": "x9-lab", "action": "reset"})
+        self.assertIn("chassis power reset", [" ".join(call["argv"][-3:]) for call in self.work.read_state()["calls"]])
+        self.assertTrue(any(entry["tool"] == "agent_approval" and entry["arguments"]["approve"] for entry in audit))
+        self.assertTrue(any(entry["tool"] == "recovery_proposal" for entry in audit))
+        runs = self.json_request("GET", "/hub/api/agent/recovery/runs", headers=viewer)[1]
+        self.assertEqual([run["outcome"] for run in runs["runs"]], ["recovered"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(hub.main(["recovery-runs", "--state", str(self.temp / "agent" / "recovery.json")]), 0)
+        self.assertEqual(json.loads(output.getvalue())["runs"], runs["runs"])
 
 
 class McpHttpTest(GatewayCase):

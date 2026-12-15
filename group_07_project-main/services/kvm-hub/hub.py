@@ -16,6 +16,7 @@ Runs behind Caddy on 127.0.0.1:8003 and serves:
     hub.py token add NAME [--access read|control|full] [--host HOST]
     hub.py token list | token rm NAME
     hub.py connect [--host HOST]           print how to connect a PC
+    hub.py recovery-runs [--state FILE]    the hung-host playbook's runs for evaluation/score.py
 """
 
 import argparse
@@ -51,6 +52,7 @@ from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
 from playbook import Playbook  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
+from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
@@ -144,6 +146,7 @@ class HubService:
         self.network_conf = network_conf
         self.playbook = Playbook(hub, self.auth_url, agents.state_dir, agents)
         self.diagnostic_run = DiagnosticRun(hub, self.auth_url, agents.state_dir)
+        self.recovery = HungHostRecovery(hub, agents, agents.state_dir)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -657,6 +660,29 @@ class Handler(BaseHTTPRequestHandler):
                                    "arguments": {"session": session["id"],
                                                  "count": len(session["manual_actions"])}})
                 return self.send_json(200, {"session": session})
+            if path == "agent/recovery" and method == "GET":
+                return self.send_json(200, service.recovery.status())
+            if path == "agent/recovery/runs" and method == "GET":
+                # Read-only: the playbook's proposals as evaluation/score.py fault-run records.
+                return self.send_json(200, service.recovery.evaluation())
+            if path == "agent/recovery/plan" and method == "POST":
+                if not need("operator"):
+                    return
+                body = self.read_json()
+                result = service.recovery.plan(str(body.get("server", "")), body.get("expected_first_tests"),
+                                               body.get("fault_injected_at"), actor=name)
+                service.hub.audit({"tool": "recovery_plan", "actor": name, "ok": True,
+                                   "arguments": {"server": body.get("server"), "session": result["session"],
+                                                 "expected_first_tests": body.get("expected_first_tests"),
+                                                 "fault_injected_at": body.get("fault_injected_at")}})
+                return self.send_json(200, result)
+            if path == "agent/recovery/check" and method == "POST":
+                if not need("operator"):
+                    return
+                server = str(self.read_json().get("server", ""))
+                decision = service.recovery.check_now(server)
+                return self.send_json(200, {"server": server, "decision": decision,
+                                            **service.recovery.status()})
             if path == "agent/chat" and method == "POST":
                 if not need("operator"):
                     return
@@ -715,7 +741,19 @@ def main(argv=None):
     remove.add_argument("name")
     connect = sub.add_parser("connect")
     connect.add_argument("--host")
+    runs = sub.add_parser("recovery-runs")
+    runs.add_argument("--state", default=str(Path(os.environ.get("KVM_AGENT_STATE") or hosted.STATE_DIR)
+                                             / "recovery.json"))
     options = parser.parse_args(argv)
+
+    if options.command == "recovery-runs":
+        try:
+            report = evaluation_from_file(options.state)
+        except (OSError, ValueError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
 
     if options.command == "token":
         store = TokenStore()
@@ -747,6 +785,7 @@ def main(argv=None):
     httpd = HubHTTPServer((host, port), service)
     threading.Thread(target=service.agents.watch_forever, daemon=True).start()
     threading.Thread(target=service.fleet.poll_forever, daemon=True).start()
+    threading.Thread(target=service.recovery.poll_forever, daemon=True).start()
     print(f"kvm-hub listening on {host}:{port}", file=sys.stderr, flush=True)
     try:
         httpd.serve_forever()

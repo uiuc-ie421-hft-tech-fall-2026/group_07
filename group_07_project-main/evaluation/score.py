@@ -42,6 +42,41 @@ def slug(value, field):
     return value
 
 
+# Optional stage times (hub-recorded runs carry them): interval name -> (from field, to field).
+STAGES = (("detection_s", "fault_injected_at", "detected_at"),
+          ("approval_s", "detected_at", "approved_at"),
+          ("action_s", "approved_at", "action_at"),
+          ("verification_s", "action_at", "recovered_at"))
+
+
+def intervals(run, start, end):
+    """Seconds between the stages whose times the run records; the stages must be in order."""
+    times = {"fault_injected_at": start, "recovered_at": end}
+    for field in ("detected_at", "approved_at", "action_at"):
+        if run.get(field) is not None:
+            times[field] = timestamp(run[field], field)
+            if not start <= times[field] <= end:
+                raise EvaluationError(f"{field} must fall between injection and recovery")
+    result = {}
+    for name, first, second in STAGES:
+        if first in times and second in times:
+            seconds = (times[second] - times[first]).total_seconds()
+            if seconds < 0:
+                raise EvaluationError(f"{second} must not be earlier than {first}")
+            result[name] = int(seconds)
+    return result
+
+
+def incomplete_run(entry):
+    if not isinstance(entry, dict):
+        raise EvaluationError("each incomplete run must be an object")
+    reasons = entry.get("reasons")
+    if not isinstance(reasons, list) or not 1 <= len(reasons) <= 16 or any(
+            not isinstance(item, str) or not 1 <= len(item) <= 256 for item in reasons):
+        raise EvaluationError("an incomplete run needs 1 to 16 reasons")
+    return {"scenario_id": slug(entry.get("scenario_id"), "incomplete scenario_id"), "reasons": reasons}
+
+
 def score_run(run):
     if not isinstance(run, dict):
         raise EvaluationError("each run must be an object")
@@ -65,17 +100,30 @@ def score_run(run):
     if not isinstance(evidence, list) or not 1 <= len(evidence) <= 32 or any(
             not isinstance(item, str) or not 1 <= len(item) <= 256 for item in evidence):
         raise EvaluationError("evidence must contain 1 to 32 nonempty references")
-    return {"scenario_id": scenario, "mode": mode, "time_to_recovery_s": int(elapsed),
-            "expected_first_tests": expected, "agent_first_test": first,
-            "first_test_correct": first in expected if first is not None else None,
-            "evidence": evidence}
+    outcome = run.get("outcome")
+    if outcome is not None and (not isinstance(outcome, str) or not 1 <= len(outcome) <= 64):
+        raise EvaluationError("outcome must be a short text")
+    result = {"scenario_id": scenario, "mode": mode, "time_to_recovery_s": int(elapsed),
+              "expected_first_tests": expected, "agent_first_test": first,
+              "first_test_correct": first in expected if first is not None else None,
+              "evidence": evidence}
+    stages = intervals(run, start, end)
+    if stages:
+        result["intervals_s"] = stages
+    if outcome is not None:
+        result["outcome"] = outcome
+    return result
 
 
 def score(document):
     if not isinstance(document, dict) or not isinstance(document.get("runs"), list):
         raise EvaluationError("input must contain a runs array")
     runs = [score_run(run) for run in document["runs"]]
-    ids = [run["scenario_id"] for run in runs]
+    unfinished = document.get("incomplete", [])
+    if not isinstance(unfinished, list):
+        raise EvaluationError("incomplete must be an array")
+    unfinished = [incomplete_run(entry) for entry in unfinished]
+    ids = [run["scenario_id"] for run in runs + unfinished]
     if len(ids) != len(set(ids)):
         raise EvaluationError("scenario IDs must be unique")
     attempted = [run for run in runs if run["first_test_correct"] is not None]
@@ -93,6 +141,8 @@ def score(document):
         "hardware_median_time_to_recovery_s": median,
         "unrecognized_test_ids": None if catalog is None else sorted(used - set(catalog)),
         "run_count": len(runs), "hardware_run_count": len(hardware),
+        # Runs recorded but not scorable (no recovery, missing times): reported, never dropped silently.
+        "incomplete_run_count": len(unfinished), "incomplete_runs": unfinished,
         "minimum_hardware_runs_recorded": len(hardware) >= 2,
         "agent_first_tests_recorded_for_hardware": len(hardware) >= 2 and all(
             run["agent_first_test"] is not None for run in hardware),

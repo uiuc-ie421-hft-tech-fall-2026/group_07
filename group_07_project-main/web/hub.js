@@ -37,15 +37,16 @@
   }
 
   function conversationLabel(conversation) {
-    const tag = { watch: "[check] ", summary: "[summary] " }[conversation.started_as || conversation.kind] || "";
+    const tag = { watch: "[check] ", summary: "[summary] ", recovery: "[recovery] " }[
+      conversation.started_as || conversation.kind] || "";
     return tag + (conversation.title || conversation.id);
   }
 
   // Under a finished health check or summary run: replying turns it into a chat that keeps its findings.
   function runReplyNote(conversation) {
-    return "Reply below to ask about this " + (conversation.kind === "summary" ? "summary" : "check") +
-      ": the chat model takes over with the agent's normal access and this " +
-      (conversation.kind === "summary" ? "summary's" : "check's") + " findings.";
+    const noun = { summary: "summary", recovery: "recovery" }[conversation.kind] || "check";
+    return "Reply below to ask about this " + noun +
+      ": the chat model takes over with the agent's normal access and this " + noun + "'s findings.";
   }
 
   const PROVIDERS = ["anthropic", "openai", "local"];

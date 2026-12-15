@@ -51,6 +51,8 @@ test("health checks keep their tag after a person replies, with a note on what r
   assert.equal(conversationLabel({ kind: "chat", started_as: "watch", title: "Health check" }), "[check] Health check");
   assert.equal(conversationLabel({ kind: "chat", title: "hi" }), "hi");
   assert.match(runReplyNote({ kind: "watch" }), /chat model takes over/);
+  assert.equal(conversationLabel({ kind: "recovery", title: "BMC power reset of x9" }), "[recovery] BMC power reset of x9");
+  assert.match(runReplyNote({ kind: "recovery" }), /this recovery's findings/);
 });
 
 test("memory notes show their server, who added them and when", () => {
