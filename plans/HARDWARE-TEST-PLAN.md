@@ -80,9 +80,10 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 | Evaluation scorer | `evaluation/score.py` | Time to recovery and first-test correctness from run records | `test-evaluation` | Not applicable | Nothing; it needs run data (T12). |
 | Install and release | `install.sh`, `scripts/deploy_to_hub.sh`, `activate_release.sh`, `system/*.service` | Release build, switch, changed-unit restarts, rollback | `test-install-scripts`, `test-release-deploy` | Yes | Capture-node install (as above). |
 | Hub networking | `system/kvm-hub-net.service`, `services/kvm-mcp/hub_network.py` | One- or two-port layouts, BMC VLAN, forwarding off | `test-hub-gateway` | BMC VLAN yes | Boot and capture adapter config, once bought. |
+| Local storage status | `scripts/storage_status.py`, `system/kvm-storage.*`, `src/main.cpp` | Periodic local disk inventory and SMART health at `/api/device/storage` | `test-storage-status` | No | Verify collector and drive permissions on the hub. This does not inspect target disks. |
 | Virtual lab | `lab/` | Compose stack with a fake BMC for development | `lab/check.py` | Not applicable | Nothing known. |
 | JTAG probe | `scripts/jtag_probe.py` | Allowlisted USB adapter detection | `test-jtag-probe` | No adapter chosen | Any JTAG operation (R2). |
-| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). 5G/WireGuard uplink (`/api/uplink`, S5). Storage and SMART status (`/api/device/storage`). Site API (`/api/site`, S8: the rack view works without it). Android IR (R3). |
+| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). 5G/WireGuard uplink (`/api/uplink`, S5). Site API (`/api/site`, S8: the rack view works without it). Android IR (R3). |
 
 ### Blockers for the hardware tests
 

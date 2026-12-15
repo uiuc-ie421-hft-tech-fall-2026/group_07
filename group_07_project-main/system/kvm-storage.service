@@ -1,0 +1,12 @@
+[Unit]
+Description=Collect local storage and SMART health
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/pikvm/scripts/storage_status.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/run/kvm

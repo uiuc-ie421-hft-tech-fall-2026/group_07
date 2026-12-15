@@ -904,6 +904,35 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             return;
         }
 
+        if (mg_match(hm->uri, mg_str("/api/device/storage"), NULL)) {
+            if (mg_strcasecmp(hm->method, mg_str("GET")) != 0) {
+                reply_json_error(c, 405, "method_not_allowed", "GET required");
+                return;
+            }
+            const char *configured = std::getenv("KVM_STORAGE_STATUS_PATH");
+            const char *path = configured && *configured ? configured : "/run/kvm/storage.json";
+            struct stat info{};
+            struct timespec now{};
+            if (stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 2 ||
+                info.st_size > 65536 || clock_gettime(CLOCK_REALTIME, &now) != 0 ||
+                now.tv_sec < info.st_mtim.tv_sec || now.tv_sec - info.st_mtim.tv_sec > 300) {
+                reply_json_error(c, 503, "storage_unavailable", "No recent storage scan");
+                return;
+            }
+            std::ifstream input(path);
+            std::string body((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+            cJSON *parsed = cJSON_Parse(body.c_str());
+            if (!parsed || !cJSON_IsObject(parsed)) {
+                cJSON_Delete(parsed);
+                reply_json_error(c, 503, "storage_unavailable", "Invalid storage scan");
+                return;
+            }
+            cJSON_Delete(parsed);
+            mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                          "%s", body.c_str());
+            return;
+        }
+
         if (mg_match(hm->uri, mg_str("/api/agent/snapshot"), NULL)) {
             if (mg_strcasecmp(hm->method, mg_str("GET")) != 0) {
                 reply_json_error(c, 405, "method_not_allowed", "GET required");

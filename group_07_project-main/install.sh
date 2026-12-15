@@ -13,7 +13,7 @@ fi
 
 echo "Installing build, password hashing, HTTPS and video capture dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils smartmontools
 
 # Build beside the running copy first. If this fails, nothing has been stopped,
 # rotated or replaced, and the KVM keeps running.
@@ -131,6 +131,7 @@ sudo install -m 644 system/*.service system/*.timer /etc/systemd/system/
 # Advertise the hub as <hostname>.local with an HTTPS service record.
 sudo install -D -m 644 system/avahi/kvm-hub.service /etc/avahi/services/kvm-hub.service
 sudo systemctl daemon-reload
+sudo systemctl enable --now kvm-storage.timer
 for service in kvm-stream kvm-usb kvm-web kvm-nbd; do
     sudo systemctl enable "$service"
     sudo systemctl restart "$service"

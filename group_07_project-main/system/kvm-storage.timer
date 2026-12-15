@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh local storage and SMART health
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=kvm-storage.service
+
+[Install]
+WantedBy=timers.target
