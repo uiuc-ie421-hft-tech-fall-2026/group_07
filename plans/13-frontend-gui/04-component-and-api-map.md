@@ -66,6 +66,7 @@ Do **not** call `/api/boot-images` from the Media tab.
 | Dump | `POST /api/bmc/dump` → bounded JSON diagnostic dump (operator+; 409 busy, 429 too soon) |
 | Health | `GET /api/bmc/health` |
 | Sensor/event freshness | Read `stale` and `observed_at` from authenticated `/api/bmc/sensors` and `/api/bmc/events`; an absent BMC remains capability-off. |
+| Virtual media (BMC CD-ROM image) | No kvm-web route and no tab control yet. The hub agent and `/mcp` use the MCP tools `virtual_media_status`, `mount_virtual_media`, `unmount_virtual_media` (API-CATALOG, USB virtual media section; `docs/BMC-VIRTUAL-MEDIA.md`). |
 
 ## CAD / diagnostics / thermal / agent / audit
 

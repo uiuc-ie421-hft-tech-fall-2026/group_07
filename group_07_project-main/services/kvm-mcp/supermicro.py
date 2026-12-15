@@ -20,6 +20,11 @@ API, so everything goes over IPMI-over-LAN plus the ATEN web CGI. Its quirks:
 - It serves one iKVM session at a time, and while the hub's browser console holds it the
   preview CGI returns nothing. The console page then shares the frames it decodes with the hub
   (POST /hub/api/console/frame), and the screenshot uses the latest one.
+- Virtual media without the Java console: the web page "Virtual Media > CD-ROM Image" stores
+  an SMB share host and image path on the BMC (virtual_media_share_img.cgi), and uisopin.cgi /
+  uisopout.cgi insert and eject it; vmstatus.cgi reports the drives. The BMC mounts the share
+  itself with its Linux 2.6.17 CIFS client (SMB1, NTLMv1), so the image must come from an SMB1
+  share; there is no HTTP or NFS option. See docs/BMC-VIRTUAL-MEDIA.md.
 """
 
 import os
@@ -31,6 +36,7 @@ import time
 import zlib
 
 from ipmi import IpmiDriver, IpmiError
+import vmedia
 import web
 
 def local_ikvm_sessions(host, port=5900, proc_net_tcp="/proc/net/tcp"):
@@ -176,6 +182,7 @@ class SupermicroX9Driver(SupermicroDriver):
     def capabilities(self):
         caps = super().capabilities()
         caps["screenshot"] = self.target.get("web") != "off"
+        caps["virtual_media"] = self.target.get("web") != "off"
         if self.duty_refused:
             caps["fan_duty"] = False
         return caps
@@ -294,6 +301,143 @@ class SupermicroX9Driver(SupermicroDriver):
                 session.request("/cgi/logout.cgi", timeout=5)
             except web.WebError:
                 pass
+
+
+    # --- virtual media: CD-ROM image from an SMB share ------------------------------
+
+    # The BMC mounts the share in the background after uisopin.cgi answers; give it this long.
+    VMEDIA_WAIT_S = 30
+    VMEDIA_POLL_S = 1.0
+    FORM = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "X-Requested-With": "XMLHttpRequest"}
+
+    def _vm_post(self, session, path, body):
+        """POST a form body exactly as the BMC's own page sends it, and return the reply text."""
+        try:
+            status, _, reply = session.request(path, body.encode("latin-1"), headers=self.FORM)
+        except web.WebError as error:
+            raise IpmiError(str(error), "unreachable") from error
+        if status != 200:
+            raise IpmiError(f"the BMC answered HTTP {status} to {path}", "failed")
+        text = reply.decode("latin-1", "replace").strip()
+        if "infficient priv" in text or "insufficient priv" in text:
+            raise IpmiError("the BMC user lacks the privilege for virtual media (it needs an "
+                            "administrator account on the BMC)", "privilege", text[:200])
+        return text
+
+    @staticmethod
+    def _stamp():
+        return str(int(time.time() * 1000))
+
+    def _vm_devices(self, session):
+        text = self._vm_post(session, "/cgi/vmstatus.cgi", "time_stamp=" + self._stamp())
+        try:
+            return vmedia.aten_status(text)
+        except vmedia.ImageError as error:
+            raise IpmiError(str(error), "failed", text[:200]) from error
+
+    def _vm_config(self, session):
+        """The share host and path stored on the BMC (its password is never returned)."""
+        try:
+            text = self._vm_post(session, "/cgi/ipmi.cgi",
+                                 "VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)&time_stamp=" + self._stamp())
+        except IpmiError as error:
+            if error.kind == "privilege":
+                raise
+            return None
+        return vmedia.aten_config(text)
+
+    @staticmethod
+    def _vm_url(config):
+        if not config or not config.get("host") or not config.get("path"):
+            return None
+        return "smb://" + config["host"] + config["path"].replace("\\", "/")
+
+    def _vm_wait(self, session, inserted, wait):
+        deadline = time.monotonic() + (self.VMEDIA_WAIT_S if wait is None else wait)
+        while True:
+            devices = self._vm_devices(session)
+            if (devices[2] != vmedia.ATEN_NO_DISK) == inserted or time.monotonic() >= deadline:
+                return devices
+            time.sleep(self.VMEDIA_POLL_S)
+
+    def _vm_session(self, action):
+        session = self._web_session()
+        try:
+            return action(session)
+        except web.WebError as error:
+            raise IpmiError(str(error), "unreachable") from error
+        finally:
+            try:
+                session.request("/cgi/logout.cgi", timeout=5)
+            except web.WebError:
+                pass
+
+    def _vm_report(self, devices, config):
+        cd = devices[2]
+        return {"method": "aten-smb",
+                "devices": [{"id": "cd", "device": 2, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
+                             "status_code": cd},
+                            {"id": "floppy", "device": 1, "media_types": ["Floppy", "USBStick"],
+                             "inserted": devices.get(1, vmedia.ATEN_NO_DISK) != vmedia.ATEN_NO_DISK,
+                             "status_code": devices.get(1)}],
+                "share": {"image": self._vm_url(config), "user_set": (config or {}).get("user_set")}
+                if config else None}
+
+    def virtual_media_status(self):
+        return self._vm_session(lambda session: self._vm_report(self._vm_devices(session), self._vm_config(session)))
+
+    def mount_virtual_media(self, image, wait=None):
+        """Store the share and image on the BMC (as a guest: no user or password), insert it, and
+        wait until the CD-ROM device reports a disk."""
+        try:
+            host, path = vmedia.aten_share(image)
+        except vmedia.ImageError as error:
+            raise IpmiError(str(error), "invalid") from error
+        wanted = "smb://" + host + path.replace("\\", "/")
+
+        def mount(session):
+            devices = self._vm_devices(session)
+            config = self._vm_config(session)
+            if devices[2] != vmedia.ATEN_NO_DISK:
+                current = self._vm_url(config)
+                if current == wanted:
+                    return {"method": "aten-smb", "image": wanted, "inserted": True,
+                            "note": "this image was already inserted"}
+                raise IpmiError(f"the BMC's virtual CD already holds {current or 'an image'}; unmount it first",
+                                "busy")
+            # Path characters are limited to letters, digits, spaces and _ $ . - \ (aten_share), so
+            # the form can go out unencoded, as the BMC's own page sends it.
+            self._vm_post(session, "/cgi/virtual_media_share_img.cgi", f"host={host}&path={path}&user=&pwd=")
+            reply = self._vm_post(session, "/cgi/uisopin.cgi", "time_stamp=" + self._stamp())
+            code = re.search(r"VMCOMCODE=(\d+)", reply)
+            devices = self._vm_wait(session, True, wait)
+            if devices[2] == vmedia.ATEN_NO_DISK:
+                raise IpmiError("the BMC took the image but its virtual CD still reports no disk. It mounts the "
+                                "share itself over SMB1 as a guest: check that the share answers SMB1 with "
+                                "NTLMv1 for the BMC's address (sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh status "
+                                "on the hub, and /var/log/kvm/vmedia-smb.log), that the file exists, and that the "
+                                "BMC's Virtual Media Attach Mode is not Detach", "failed",
+                                code.group(0) if code else reply[:200])
+            return {"method": "aten-smb", "image": wanted, "inserted": True,
+                    "bmc_reply": code.group(0) if code else reply[:200]}
+        return self._vm_session(mount)
+
+    def unmount_virtual_media(self, wait=None):
+        def unmount(session):
+            devices = self._vm_devices(session)
+            config = self._vm_config(session)
+            if devices[2] == vmedia.ATEN_NO_DISK:
+                return {"method": "aten-smb", "inserted": False, "note": "nothing was inserted"}
+            reply = self._vm_post(session, "/cgi/uisopout.cgi", "time_stamp=" + self._stamp())
+            code = re.search(r"VMCOMCODE=(\d+)", reply)
+            devices = self._vm_wait(session, False, wait)
+            if devices[2] != vmedia.ATEN_NO_DISK:
+                raise IpmiError("the BMC still reports a disk in its virtual CD after the eject", "failed",
+                                code.group(0) if code else reply[:200])
+            return {"method": "aten-smb", "ejected": self._vm_url(config), "inserted": False,
+                    "bmc_reply": code.group(0) if code else reply[:200]}
+        return self._vm_session(unmount)
 
 
 # --- image helpers -----------------------------------------------------------

@@ -24,6 +24,8 @@ import re
 import stat
 import sys
 
+import vmedia
+
 DEFAULT_TARGETS_PATH = "/etc/kvm/bmc-targets.ini"
 LEGACY_CONFIG_PATH = "/etc/kvm/bmc.conf"
 
@@ -166,6 +168,12 @@ def make_target(name, values, base_dir=None, read_file=None):
         os_check = parse_os_check(values.get("os_check"))
     except ConfigError as error:
         raise ConfigError(f"[{name}] {error}") from error
+    # Where mount_virtual_media may take images from: space-separated URL prefixes. Empty (the
+    # default) leaves mounting off for this server; status and unmount still work.
+    try:
+        vmedia_sources = [source["url"] for source in vmedia.parse_sources(values.get("vmedia_sources", ""))]
+    except vmedia.ImageError as error:
+        raise ConfigError(f"[{name}] {error}") from error
     recovery_timeout = values.get("recovery_timeout", "600").strip()
     if not recovery_timeout.isdecimal() or not 60 <= int(recovery_timeout) <= 3600:
         raise ConfigError(f"[{name}] recovery_timeout must be 60 to 3600 seconds")
@@ -188,6 +196,7 @@ def make_target(name, values, base_dir=None, read_file=None):
         "min_fan_duty": int(floor),
         "os_check": os_check,
         "recovery_timeout": int(recovery_timeout),
+        "vmedia_sources": vmedia_sources,
     }
 
 

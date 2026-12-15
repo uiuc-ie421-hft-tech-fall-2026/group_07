@@ -57,6 +57,12 @@ redfish = auto
 # set_fan_duty refuses lower duties unless the agent passes force_low.
 min_fan_duty = 25
 #
+# Where mount_virtual_media may take ISO images from: space-separated URL prefixes (a folder
+# ends with /). Empty or absent: mounting is off for this server. An X9 reads images only from
+# an SMB1 share, by IPv4 address; scripts/bmc_vmedia_share.sh sets one up on the hub and prints
+# this line. No user names or passwords in these URLs. See docs/BMC-VIRTUAL-MEDIA.md.
+; vmedia_sources = smb://192.168.67.1/vmedia/
+#
 # Health check of the server's own OS (its address, not the BMC's), for the hung-host
 # recovery playbook (docs/HUNG-HOST-RECOVERY.md). Without it the hub never proposes a reset.
 # ssh:HOST[:PORT] reads the SSH banner; tcp:HOST:PORT only connects; ping:HOST sends one echo.

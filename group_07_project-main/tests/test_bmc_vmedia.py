@@ -1,0 +1,693 @@
+"""BMC virtual media: image URLs and the allow list, the Supermicro X9 ATEN CGI, Redfish
+VirtualMedia, the MCP tools' gating and audit, and the hub's SMB share script, all on fakes.
+
+The fake X9 web server answers the virtual media CGIs the way Supermicro's GPL SDK for X9
+firmware 3.17 shows them (vmstatus.cgi XML, uisopin.cgi's VMCOMCODE reply); nothing here has
+been compared with a real BMC yet.
+"""
+
+import http.server
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICE = ROOT / "services/kvm-mcp"
+SCRIPT = ROOT / "scripts/bmc_vmedia_share.sh"
+sys.path.insert(0, str(SERVICE))
+
+import ipmi  # noqa: E402
+from ipmi import IpmiError  # noqa: E402
+import redfish  # noqa: E402
+import server  # noqa: E402
+import supermicro  # noqa: E402
+import targets  # noqa: E402
+import vmedia  # noqa: E402
+
+SHARE = "smb://192.168.50.2/vmedia/"
+IMAGE = "smb://192.168.50.2/vmedia/ubuntu-live.iso"
+
+
+# --- image URLs and the allow list ------------------------------------------------
+
+class ImageUrlTest(unittest.TestCase):
+    def test_smb_and_unc_forms(self):
+        image = vmedia.parse_image(IMAGE)
+        self.assertEqual((image["scheme"], image["protocol"], image["host"], image["path"]),
+                         ("smb", "CIFS", "192.168.50.2", "/vmedia/ubuntu-live.iso"))
+        self.assertEqual(vmedia.parse_image("\\\\192.168.50.2\\vmedia\\ubuntu-live.iso")["url"], IMAGE)
+        self.assertEqual(vmedia.parse_image("cifs://h/s/a.iso")["scheme"], "smb")
+        self.assertEqual(vmedia.parse_image("https://h/i/a.iso?x=1")["protocol"], "HTTPS")
+
+    def test_refused_urls(self):
+        for url in ("smb://user:pw@192.168.50.2/vmedia/a.iso", "\\\\u:p@h\\s\\a.iso", "ftp://h/a.iso",
+                    "smb://h/vmedia/../etc/a.iso", "smb://h/vmedia/%2e%2e/a.iso", "smb://h/vmedia/a.txt",
+                    "smb://h/vmedia/a.iso?x", "smb:///vmedia/a.iso", "", "smb://h/a\nb.iso", "x" * 600,
+                    "smb://h/vmedia\\a.iso"):
+            with self.subTest(url=url), self.assertRaises(vmedia.ImageError):
+                vmedia.parse_image(url)
+
+    def test_sources_match_folders_on_segment_boundaries(self):
+        sources = vmedia.parse_sources(SHARE + " http://10.0.0.5:8001/boot-images/one.iso")
+        allowed = lambda url: vmedia.allowed(vmedia.parse_image(url), sources)  # noqa: E731
+        self.assertTrue(allowed(IMAGE))
+        self.assertTrue(allowed("smb://192.168.50.2/vmedia/sub/a.iso"))
+        self.assertTrue(allowed("\\\\192.168.50.2\\vmedia\\a.iso"))
+        self.assertTrue(allowed("http://10.0.0.5:8001/boot-images/one.iso"))
+        self.assertFalse(allowed("smb://192.168.50.2/vmedia2/a.iso"))
+        self.assertFalse(allowed("smb://192.168.50.3/vmedia/a.iso"))
+        self.assertFalse(allowed("http://192.168.50.2/vmedia/a.iso"))
+        self.assertFalse(allowed("http://10.0.0.5:8001/boot-images/two.iso"))
+        self.assertFalse(allowed("http://10.0.0.5/boot-images/one.iso"))
+        self.assertFalse(vmedia.allowed(vmedia.parse_image(IMAGE), []))
+        with self.assertRaises(vmedia.ImageError):
+            vmedia.parse_sources("smb://u:p@h/x/")
+
+    def test_target_config(self):
+        base = {"host": "192.168.50.11", "user": "ADMIN", "password": "x"}
+        self.assertEqual(targets.make_target("x9", base)["vmedia_sources"], [])
+        target = targets.make_target("x9", {**base, "vmedia_sources": f"{SHARE}  https://h/isos/"})
+        self.assertEqual(target["vmedia_sources"], [SHARE, "https://h/isos/"])
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] vmedia_sources"):
+            targets.make_target("x9", {**base, "vmedia_sources": "ftp://h/x/"})
+
+    def test_aten_share_form(self):
+        self.assertEqual(vmedia.aten_share(vmedia.parse_image(IMAGE)), ("192.168.50.2", "\\vmedia\\ubuntu-live.iso"))
+        self.assertEqual(vmedia.aten_share(vmedia.parse_image("smb://10.1.2.3/isos/deb ian/x_1$.ISO"))[1],
+                         "\\isos\\deb ian\\x_1$.ISO")
+        for url in ("http://10.1.2.3/isos/a.iso", "smb://hub.local/isos/a.iso", "smb://10.1.2.3/a.iso",
+                    "smb://10.1.2.3/isos/a+b.iso", "smb://10.1.2.3/isos/a.img", "smb://10.1.2.3:139/isos/a.iso"):
+            with self.subTest(url=url), self.assertRaises(vmedia.ImageError):
+                vmedia.aten_share(vmedia.parse_image(url))
+
+    def test_aten_replies(self):
+        status = '<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n<DEVICE ID="1" STATUS="255"/>\n' \
+                 '<DEVICE ID="2" STATUS="1"/>\n</VM>'
+        self.assertEqual(vmedia.aten_status(status), {1: 255, 2: 1})
+        for text in ('<?xml version="1.0" ?><VM><CODE NO="2"/></VM>', "<html>login</html>", "",
+                     '<VM><CODE NO="1"/><DEVICE ID="1" STATUS="255"/></VM>'):
+            with self.subTest(text=text), self.assertRaises(vmedia.ImageError):
+                vmedia.aten_status(text)
+        config = vmedia.aten_config('<?xml version="1.0"?><IPMI><VM HOST="10.1.2.3" PATH="\\isos\\a.iso" '
+                                    'USER="bob" PWD="secret"/></IPMI>')
+        self.assertEqual(config, {"host": "10.1.2.3", "path": "\\isos\\a.iso", "user_set": True})
+        self.assertIsNone(vmedia.aten_config("<html></html>"))
+
+
+# --- Supermicro X9 ------------------------------------------------------------------
+
+class FakeAtenVirtualMedia(http.server.ThreadingHTTPServer):
+    """The X9 web CGIs for virtual media. The CD-ROM reports a disk `delay` status polls after
+    uisopin.cgi, and only when `share_ok` (the BMC could mount the share)."""
+
+    def __init__(self):
+        self.requests = []
+        self.devices = {1: 255, 2: 255}
+        self.config = {"host": "", "path": "", "user": "", "pwd": ""}
+        self.share_ok = True
+        self.delay = 2
+        self.pending = None
+        self.privilege = True
+        super().__init__(("127.0.0.1", 0), self.Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.shutdown()
+        self.server_close()
+
+    @property
+    def base(self):
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+    def posts(self, path):
+        return [request[2] for request in self.requests if request[0] == "POST" and request[1] == path]
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, body=b"", headers=None):
+            self.send_response(200)
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.server.requests.append(("GET", self.path))
+            self.reply(b"bye")
+
+        def do_POST(self):
+            fake = self.server
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("latin-1")
+            fake.requests.append(("POST", self.path, body))
+            if self.path == "/cgi/login.cgi":
+                if body == "name=ADMIN&pwd=ADMIN":
+                    return self.reply(b"<script></script>", {"Set-Cookie": "SID=vmsid; path=/"})
+                return self.reply(b"<html>login failed</html>")
+            if "SID=vmsid" not in (self.headers.get("Cookie") or ""):
+                return self.reply(b"<html><body>Please login</body></html>")
+            if self.path == "/cgi/vmstatus.cgi":
+                if fake.pending is not None:
+                    fake.pending -= 1
+                    if fake.pending <= 0:
+                        fake.devices[2], fake.pending = 1, None
+                devices = "".join(f'<DEVICE ID="{n}" STATUS="{s}"/>\n' for n, s in sorted(fake.devices.items()))
+                return self.reply(f'<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n{devices}</VM>\n'.encode(),
+                                  {"Content-Type": "text/xml"})
+            if self.path == "/cgi/ipmi.cgi" and body.startswith("VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)&"):
+                c = fake.config
+                return self.reply(f'<?xml version="1.0"?>\n<IPMI>\n<VM HOST="{c["host"]}" PATH="{c["path"]}" '
+                                  f'USER="{c["user"]}" PWD="{c["pwd"]}"/>\n</IPMI>\n'.encode("latin-1"))
+            if self.path == "/cgi/virtual_media_share_img.cgi":
+                fake.config = dict(field.split("=", 1) for field in body.split("&"))
+                return self.reply(b"ok")
+            if self.path == "/cgi/uisopin.cgi":
+                if not fake.privilege:
+                    return self.reply(b"the action is not allowed due to infficient priv 2!")
+                if fake.share_ok and fake.config.get("path"):
+                    fake.pending = fake.delay
+                return self.reply(b"VMCOMCODE=001")
+            if self.path == "/cgi/uisopout.cgi":
+                fake.devices[2], fake.pending = 255, None
+                return self.reply(b"VMCOMCODE=001")
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+
+class X9VirtualMediaTest(unittest.TestCase):
+    def setUp(self):
+        self.web = FakeAtenVirtualMedia()
+        self.addCleanup(self.web.close)
+        self.driver = self.make_driver(self.web.base)
+
+    def make_driver(self, web):
+        target = targets.make_target("x9", {"host": "127.0.0.1", "user": "ADMIN", "password": "ADMIN", "web": web})
+        driver = supermicro.SupermicroX9Driver(target)
+        driver.VMEDIA_POLL_S = 0.01
+        return driver
+
+    def test_capability_follows_the_web_setting(self):
+        self.assertTrue(self.driver.capabilities()["virtual_media"])
+        self.assertFalse(self.make_driver("off").capabilities()["virtual_media"])
+
+    def test_status_with_no_disk(self):
+        status = self.driver.virtual_media_status()
+        self.assertEqual(status["method"], "aten-smb")
+        self.assertEqual(status["devices"][0], {"id": "cd", "device": 2, "media_types": ["CD"], "inserted": False,
+                                                "status_code": 255})
+        self.assertIsNone(status["share"]["image"])
+        paths = [request[1] for request in self.web.requests]
+        self.assertEqual(paths[0], "/cgi/login.cgi")
+        self.assertEqual(paths[-1], "/cgi/logout.cgi")
+
+    def test_mount_stores_the_share_as_a_guest_inserts_and_waits(self):
+        result = self.driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertEqual(result, {"method": "aten-smb", "image": IMAGE, "inserted": True, "bmc_reply": "VMCOMCODE=001"})
+        # Exactly the form the BMC's own page sends: unencoded backslashes, no user or password.
+        self.assertEqual(self.web.posts("/cgi/virtual_media_share_img.cgi"),
+                         ["host=192.168.50.2&path=\\vmedia\\ubuntu-live.iso&user=&pwd="])
+        self.assertEqual(len(self.web.posts("/cgi/uisopin.cgi")), 1)
+        self.assertGreaterEqual(len(self.web.posts("/cgi/vmstatus.cgi")), 3)
+        self.assertEqual(self.web.requests[-1][1], "/cgi/logout.cgi")
+        status = self.driver.virtual_media_status()
+        self.assertTrue(status["devices"][0]["inserted"])
+        self.assertEqual(status["share"], {"image": IMAGE, "user_set": False})
+
+        again = self.driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertEqual(again["note"], "this image was already inserted")
+        self.assertEqual(len(self.web.posts("/cgi/uisopin.cgi")), 1)
+        with self.assertRaises(IpmiError) as caught:
+            self.driver.mount_virtual_media(vmedia.parse_image("smb://192.168.50.2/vmedia/other.iso"))
+        self.assertEqual(caught.exception.kind, "busy")
+        self.assertIn(IMAGE, str(caught.exception))
+
+    def test_unmount(self):
+        self.assertEqual(self.driver.unmount_virtual_media()["note"], "nothing was inserted")
+        self.assertEqual(self.web.posts("/cgi/uisopout.cgi"), [])
+        self.driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        result = self.driver.unmount_virtual_media()
+        self.assertEqual((result["inserted"], result["ejected"]), (False, IMAGE))
+        self.assertEqual(len(self.web.posts("/cgi/uisopout.cgi")), 1)
+        self.assertFalse(self.driver.virtual_media_status()["devices"][0]["inserted"])
+
+    def test_a_share_the_bmc_cannot_mount_is_reported(self):
+        self.web.share_ok = False
+        with self.assertRaises(IpmiError) as caught:
+            self.driver.mount_virtual_media(vmedia.parse_image(IMAGE), wait=0.2)
+        self.assertEqual(caught.exception.kind, "failed")
+        self.assertIn("SMB1", str(caught.exception))
+        self.assertEqual(caught.exception.detail, "VMCOMCODE=001")
+        self.assertEqual(self.web.requests[-1][1], "/cgi/logout.cgi")
+
+    def test_insufficient_bmc_privilege(self):
+        self.web.privilege = False
+        with self.assertRaises(IpmiError) as caught:
+            self.driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertEqual(caught.exception.kind, "privilege")
+
+    def test_images_the_x9_cannot_use_are_refused_before_logging_in(self):
+        for url in ("http://192.168.50.2:8001/boot-images/a.iso", "smb://hub.lan/vmedia/a.iso",
+                    "smb://192.168.50.2/vmedia/a+b.iso"):
+            with self.subTest(url=url), self.assertRaises(IpmiError) as caught:
+                self.driver.mount_virtual_media(vmedia.parse_image(url))
+            self.assertEqual(caught.exception.kind, "invalid")
+        self.assertEqual(self.web.requests, [])
+
+    def test_bad_login(self):
+        target = targets.make_target("x9", {"host": "127.0.0.1", "user": "ADMIN", "password": "nope",
+                                            "web": self.web.base})
+        with self.assertRaises(IpmiError) as caught:
+            supermicro.SupermicroX9Driver(target).virtual_media_status()
+        self.assertEqual(caught.exception.kind, "auth")
+
+
+# --- Redfish ------------------------------------------------------------------------
+
+def tree(actions=True, inserted=None, where="manager"):
+    owner = "/redfish/v1/Managers/1" if where == "manager" else "/redfish/v1/Systems/1"
+    cd = {"@odata.id": owner + "/VirtualMedia/CD1", "Id": "CD1", "Name": "Virtual CD", "MediaTypes": ["CD", "DVD"],
+          "Image": inserted, "Inserted": bool(inserted), "WriteProtected": True, "ConnectedVia": "NotConnected"}
+    if actions:
+        cd["Actions"] = {"#VirtualMedia.InsertMedia": {"target": cd["@odata.id"] + "/Actions/VirtualMedia.InsertMedia"},
+                         "#VirtualMedia.EjectMedia": {"target": cd["@odata.id"] + "/Actions/VirtualMedia.EjectMedia"}}
+    usb = {"@odata.id": owner + "/VirtualMedia/USB1", "Id": "USB1", "MediaTypes": ["USBStick"], "Image": None,
+           "Inserted": False}
+    resources = {
+        "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
+        "/redfish/v1/Managers/1": {"@odata.id": "/redfish/v1/Managers/1"},
+        "/redfish/v1/Systems": {"Members": [{"@odata.id": "/redfish/v1/Systems/1"}]},
+        "/redfish/v1/Systems/1": {"@odata.id": "/redfish/v1/Systems/1"},
+        owner + "/VirtualMedia": {"Members": [{"@odata.id": usb["@odata.id"]}, {"@odata.id": cd["@odata.id"]}]},
+        usb["@odata.id"]: usb, cd["@odata.id"]: cd,
+    }
+    resources[owner]["VirtualMedia"] = {"@odata.id": owner + "/VirtualMedia"}
+    return resources
+
+
+class VirtualMediaSession:
+    """A Redfish service that acts on InsertMedia, EjectMedia and PATCH like a BMC would.
+    `reject_options` answers 400 to an InsertMedia with more than Image."""
+
+    def __init__(self, resources, reject_options=False):
+        self.tree = resources
+        self.reject_options = reject_options
+        self.writes = []
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        if data is None:
+            if path not in self.tree:
+                return 404, {}, b"{}"
+            return 200, {}, json.dumps(self.tree[path]).encode()
+        body = json.loads(data)
+        self.writes.append((method or "POST", path, body))
+        if path.endswith("/Actions/VirtualMedia.InsertMedia"):
+            if self.reject_options and set(body) != {"Image"}:
+                return 400, {}, json.dumps({"error": {"message": "Unknown property TransferProtocolType"}}).encode()
+            member = self.tree[path.rsplit("/Actions/", 1)[0]]
+            member.update(Image=body["Image"], Inserted=True)
+        elif path.endswith("/Actions/VirtualMedia.EjectMedia"):
+            self.tree[path.rsplit("/Actions/", 1)[0]].update(Image=None, Inserted=False)
+        elif method == "PATCH":
+            self.tree[path].update(body)
+        return 204, {}, b""
+
+
+def rf_client(session):
+    return redfish.RedfishClient({"host": "10.0.0.9", "user": "a", "password": "b"}, session=session,
+                                 base="https://10.0.0.9")
+
+
+class RedfishVirtualMediaTest(unittest.TestCase):
+    def test_status_lists_every_device(self):
+        status = redfish.virtual_media_status(rf_client(VirtualMediaSession(tree())))
+        self.assertEqual(status["method"], "redfish")
+        self.assertEqual([device["id"] for device in status["devices"]], ["USB1", "CD1"])
+        self.assertEqual(status["devices"][1]["media_types"], ["CD", "DVD"])
+        self.assertFalse(status["devices"][1]["inserted"])
+
+    def test_insert_and_eject_through_the_actions(self):
+        session = VirtualMediaSession(tree())
+        client = rf_client(session)
+        url = "https://10.0.0.5/isos/a.iso"
+        result = redfish.insert_media(client, vmedia.parse_image(url))
+        self.assertEqual((result["device"], result["image"], result["inserted"]), ("CD1", url, True))
+        self.assertEqual(session.writes[-1], ("POST", "/redfish/v1/Managers/1/VirtualMedia/CD1/Actions/"
+                                              "VirtualMedia.InsertMedia",
+                                              {"Image": url, "Inserted": True, "WriteProtected": True,
+                                               "TransferProtocolType": "HTTPS"}))
+        self.assertEqual(redfish.insert_media(client, vmedia.parse_image(url))["note"],
+                         "this image was already inserted")
+        with self.assertRaises(IpmiError) as caught:
+            redfish.insert_media(client, vmedia.parse_image("https://10.0.0.5/isos/b.iso"))
+        self.assertEqual(caught.exception.kind, "busy")
+        ejected = redfish.eject_media(client)
+        self.assertEqual((ejected["ejected"], ejected["inserted"]), (url, False))
+        self.assertEqual(session.writes[-1][1:], ("/redfish/v1/Managers/1/VirtualMedia/CD1/Actions/"
+                                                  "VirtualMedia.EjectMedia", {}))
+        self.assertEqual(redfish.eject_media(client)["note"], "nothing was inserted")
+
+    def test_older_services_get_the_image_alone_or_a_patch(self):
+        session = VirtualMediaSession(tree(), reject_options=True)
+        result = redfish.insert_media(rf_client(session), vmedia.parse_image("smb://10.0.0.5/isos/a.iso"))
+        self.assertTrue(result["inserted"])
+        self.assertEqual(session.writes[-1][2], {"Image": "smb://10.0.0.5/isos/a.iso"})
+
+        session = VirtualMediaSession(tree(actions=False))
+        client = rf_client(session)
+        redfish.insert_media(client, vmedia.parse_image("http://10.0.0.5/a.iso"))
+        self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1",
+                                              {"Image": "http://10.0.0.5/a.iso", "Inserted": True}))
+        redfish.eject_media(client)
+        self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1",
+                                              {"Image": None, "Inserted": False}))
+
+    def test_virtual_media_under_the_system(self):
+        status = redfish.virtual_media_status(rf_client(VirtualMediaSession(tree(where="system"))))
+        self.assertEqual(status["devices"][1]["id"], "CD1")
+
+    def test_no_virtual_media(self):
+        resources = tree()
+        del resources["/redfish/v1/Managers/1"]["VirtualMedia"]
+        with self.assertRaises(IpmiError) as caught:
+            redfish.virtual_media_status(rf_client(VirtualMediaSession(resources)))
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_drivers(self):
+        target = {"host": "10.0.0.9", "user": "a", "password": "b"}
+        self.assertTrue(redfish.RedfishDriver(target, client=rf_client(VirtualMediaSession(tree())))
+                        .capabilities()["virtual_media"])
+        bare = ipmi.IpmiDriver(target, runner=lambda *args: None)
+        self.assertFalse(bare.capabilities()["virtual_media"])
+        with self.assertRaises(IpmiError) as caught:
+            bare.virtual_media_status()
+        self.assertEqual(caught.exception.kind, "unsupported")
+        beside = ipmi.IpmiDriver(target, runner=lambda *args: None, redfish=rf_client(VirtualMediaSession(tree())))
+        self.assertTrue(beside.capabilities()["virtual_media"])
+        self.assertTrue(beside.mount_virtual_media(vmedia.parse_image("http://h/a.iso"))["inserted"])
+        self.assertFalse(beside.unmount_virtual_media()["inserted"])
+
+
+# --- MCP tools: gating and audit ----------------------------------------------------
+
+class FakeDriver:
+    family = "fake"
+
+    def __init__(self):
+        self.mounted = []
+
+    def capabilities(self):
+        return {"virtual_media": True}
+
+    def virtual_media_status(self):
+        return {"method": "fake", "devices": []}
+
+    def mount_virtual_media(self, image):
+        self.mounted.append(image)
+        return {"method": "fake", "image": image["url"], "inserted": True}
+
+    def unmount_virtual_media(self):
+        return {"method": "fake", "inserted": False, "ejected": IMAGE}
+
+
+class VirtualMediaToolTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.audit = Path(temp.name) / "audit.jsonl"
+        base = {"host": "192.168.50.11", "user": "ADMIN", "password": "x"}
+        config = {"hub": {"audit_log": str(self.audit)}, "targets": {
+            "x9": targets.make_target("x9", {**base, "access": "control", "vmedia_sources": SHARE}),
+            "closed": targets.make_target("closed", {**base, "access": "control"}),
+            "ro": targets.make_target("ro", {**base, "access": "read", "vmedia_sources": SHARE})}}
+        self.hub = server.Hub(config)
+        self.drivers = {name: FakeDriver() for name in config["targets"]}
+        self.hub.drivers.update(self.drivers)
+
+    def call(self, name, caller=None, **arguments):
+        return server.McpServer(self.hub, output=None, caller=caller).call_tool(name, arguments)
+
+    def audit_entries(self):
+        return [json.loads(line) for line in self.audit.read_text().splitlines()] if self.audit.exists() else []
+
+    def test_tool_table(self):
+        tools = server.TOOLS_BY_NAME
+        self.assertEqual(tools["virtual_media_status"]["level"], "read")
+        self.assertTrue(tools["virtual_media_status"]["annotations"]["readOnlyHint"])
+        for name in ("mount_virtual_media", "unmount_virtual_media"):
+            self.assertEqual(tools[name]["level"], "control")
+            self.assertTrue(tools[name]["annotations"]["destructiveHint"])
+            self.assertTrue(server.is_destructive(name, {}))
+            self.assertEqual(server.required_level(name, {}), "control")
+
+    def test_status_is_read_only_and_not_audited(self):
+        result = self.call("virtual_media_status", server="ro")
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(self.audit_entries(), [])
+
+    def test_mount_inside_the_sources_is_audited(self):
+        result = self.call("mount_virtual_media", server="x9", image=IMAGE)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(self.drivers["x9"].mounted[0]["path"], "/vmedia/ubuntu-live.iso")
+        entry = self.audit_entries()[-1]
+        self.assertEqual((entry["tool"], entry["ok"], entry["arguments"]["image"]), ("mount_virtual_media", True, IMAGE))
+        self.assertEqual(entry["result"], {"image": IMAGE, "inserted": True})
+        result = self.call("unmount_virtual_media", server="x9")
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(self.audit_entries()[-1]["result"], {"inserted": False, "ejected": IMAGE})
+
+    def test_mount_is_refused_outside_the_sources_or_without_any(self):
+        for server_name, image, kind in (("closed", IMAGE, "denied"),
+                                         ("x9", "smb://192.168.50.2/other/a.iso", "denied"),
+                                         ("x9", "smb://192.168.50.9/vmedia/a.iso", "denied"),
+                                         ("x9", "smb://192.168.50.2/vmedia/../x/a.iso", "invalid")):
+            with self.subTest(server=server_name, image=image):
+                result = self.call("mount_virtual_media", server=server_name, image=image)
+                self.assertTrue(result["isError"])
+                self.assertEqual(result["structuredContent"]["kind"], kind)
+        self.assertEqual(self.drivers["x9"].mounted, [])
+        self.assertEqual(self.drivers["closed"].mounted, [])
+        self.assertTrue(all(not entry["ok"] for entry in self.audit_entries()))
+
+    def test_access_levels(self):
+        result = self.call("mount_virtual_media", server="ro", image=IMAGE)
+        self.assertEqual(result["structuredContent"]["kind"], "denied")
+        result = self.call("mount_virtual_media", caller={"name": "viewer", "access": "read"}, server="x9",
+                           image=IMAGE)
+        self.assertEqual(result["structuredContent"]["kind"], "denied")
+        self.assertEqual(self.drivers["ro"].mounted + self.drivers["x9"].mounted, [])
+        tools = server.McpServer(self.hub, output=None, caller={"name": "v", "access": "read"}).dispatch(
+            "tools/list", {})["tools"]
+        self.assertIn("virtual_media_status", [tool["name"] for tool in tools])
+        self.assertNotIn("mount_virtual_media", [tool["name"] for tool in tools])
+
+    def test_credentials_never_reach_the_audit_log(self):
+        result = self.call("mount_virtual_media", server="x9", image="smb://bob:hunter2@192.168.50.2/vmedia/a.iso")
+        self.assertTrue(result["isError"])
+        text = self.audit.read_text()
+        self.assertNotIn("hunter2", text)
+        self.assertIn("(removed)@192.168.50.2", text)
+
+
+# --- the hub's SMB share script -----------------------------------------------------
+
+ROUTE = "192.168.50.11 dev end0.10 src 192.168.50.2 uid 0 \\    cache "
+
+
+class ShareScriptTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="vmedia-share-test-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.images = self.root / "images"
+        self.images.mkdir()
+        (self.images / "ubuntu-live.iso").write_bytes(b"x" * 1024)
+        (self.images / "bad+name.iso").write_bytes(b"x")
+        self.log = self.root / "commands.log"
+        self.env = {**os.environ, "PATH": f"{self.bin}:/usr/bin:/bin",
+                    "KVM_VMEDIA_ETC_DIR": str(self.root / "etc"), "KVM_VMEDIA_UNIT_DIR": str(self.root / "units"),
+                    "KVM_VMEDIA_LIB_DIR": str(self.root / "lib/kvm-vmedia-smb"),
+                    "KVM_VMEDIA_RUN_DIR": str(self.root / "run/kvm-vmedia-smb"),
+                    "KVM_VMEDIA_LOG": str(self.root / "log/vmedia-smb.log"),
+                    "KVM_VMEDIA_POLICY_RC": str(self.root / "policy-rc.d"),
+                    "LOG": str(self.log), "FAKE_UID": "0", "FAKE_ROUTE": ROUTE, "FAKE_ACTIVE": "inactive",
+                    "FAKE_UNITS": "", "FAKE_DISTRO_ACTIVE": "inactive", "FAKE_DISTRO_ENABLED": "disabled",
+                    "FAKE_TESTPARM_FAIL": "0", "FAKE_BIN": str(self.bin)}
+        self.fake("id", 'echo "$FAKE_UID"')
+        self.fake("ip", '''
+echo "ip $*" >> "$LOG"
+[ "$*" = "-4 -o route get 192.168.50.11" ] || exit 2
+echo "$FAKE_ROUTE"''')
+        self.fake("systemctl", '''
+echo "systemctl $*" >> "$LOG"
+case "$1" in
+  cat) case " $FAKE_UNITS " in *" $2 "*) exit 0 ;; *) exit 1 ;; esac ;;
+  is-active)
+    unit=${@: -1}
+    if [ "$unit" = kvm-vmedia-smb.service ]; then state=$FAKE_ACTIVE; else state=$FAKE_DISTRO_ACTIVE; fi
+    [ "$2" = --quiet ] || echo "$state"
+    [ "$state" = active ] ;;
+  is-enabled) echo "$FAKE_DISTRO_ENABLED"; [ "$FAKE_DISTRO_ENABLED" = enabled ] ;;
+  *) exit 0 ;;
+esac''')
+        self.fake("smbd", "exit 0")
+        self.fake("testparm", '''
+echo "testparm $*" >> "$LOG"
+[ "$FAKE_TESTPARM_FAIL" = 0 ] || { echo "Ignoring unknown parameter" >&2; exit 1; }''')
+        self.fake("ss", 'echo "LISTEN 0 50 192.168.50.2:445 0.0.0.0:*"')
+
+    def fake(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/usr/bin/env bash\nset -u\n" + body + "\n")
+        path.chmod(0o755)
+
+    def run_script(self, *args, **env):
+        return subprocess.run(["bash", str(SCRIPT), *args], env={**self.env, **env}, capture_output=True, text=True,
+                              timeout=60)
+
+    def setup_share(self, **env):
+        return self.run_script("setup", "--bmc", "192.168.50.11", "--dir", str(self.images), **env)
+
+    def commands(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    @property
+    def conf(self):
+        return self.root / "etc/vmedia-smb.conf"
+
+    @property
+    def unit(self):
+        return self.root / "units/kvm-vmedia-smb.service"
+
+    def test_setup_writes_a_share_for_the_bmc_alone(self):
+        result = self.setup_share()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        conf = self.conf.read_text()
+        for line in ("server min protocol = NT1", "ntlm auth = ntlmv1-permitted", "map to guest = Bad User",
+                     "interfaces = 192.168.50.2", "bind interfaces only = yes", "hosts allow = 192.168.50.11",
+                     "hosts deny = ALL", "smb ports = 445", "[vmedia]", f"path = {self.images}", "read only = yes",
+                     "guest only = yes", "follow symlinks = no", "wide links = no", "load printers = no"):
+            self.assertIn(f"   {line}\n" if not line.startswith("[") else line + "\n", conf)
+        unit = self.unit.read_text()
+        self.assertIn(f"ExecStart={self.bin}/smbd --foreground --no-process-group --configfile={self.conf}\n", unit)
+        self.assertIn("RuntimeDirectory=kvm-vmedia-smb\n", unit)
+        self.assertIn("ExecReload=/bin/kill -HUP $MAINPID\n", unit)
+        commands = self.commands()
+        self.assertTrue(any(command.startswith("testparm -s ") for command in commands))
+        for expected in ("systemctl daemon-reload", "systemctl enable --quiet kvm-vmedia-smb.service",
+                         "systemctl restart kvm-vmedia-smb.service"):
+            self.assertIn(expected, commands)
+        self.assertIn("vmedia_sources = smb://192.168.50.2/vmedia/", result.stdout)
+        self.assertIn("smb://192.168.50.2/vmedia/ubuntu-live.iso", result.stdout)
+        self.assertIn("bad+name.iso: the X9 refuses this name", result.stdout)
+        state = (self.root / "etc/vmedia-smb.state").read_text()
+        self.assertIn("INSTALLED_SAMBA=0\nBMC=192.168.50.11\nADDR=192.168.50.2\nIFACE=end0.10\n", state)
+        self.assertNotIn("\r", conf + unit + state)
+
+    def test_running_again_changes_nothing(self):
+        self.assertEqual(self.setup_share().returncode, 0)
+        self.log.unlink()
+        result = self.setup_share(FAKE_ACTIVE="active")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("nothing changed", result.stdout)
+        self.assertNotIn("systemctl restart kvm-vmedia-smb.service", self.commands())
+        self.assertNotIn("systemctl daemon-reload", self.commands())
+        # A new BMC address rewrites the config and restarts the share, without a daemon-reload.
+        self.log.unlink()
+        route = ROUTE.replace("192.168.50.11", "192.168.50.12")
+        self.fake("ip", f'echo "{route}"')
+        result = self.run_script("setup", "--bmc", "192.168.50.12", "--dir", str(self.images), FAKE_ACTIVE="active")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("hosts allow = 192.168.50.12", self.conf.read_text())
+        self.assertIn("systemctl restart kvm-vmedia-smb.service", self.commands())
+
+    def test_refusals_write_nothing(self):
+        cases = (
+            ({"args": ("--bmc", "192.168.50.300")}, "IPv4"),
+            ({"args": ("--bmc", "192.168.50.11", "--name", "a/b")}, "--name"),
+            ({"args": ("--bmc", "192.168.50.11", "--name", "IPC$")}, "reserved"),
+            ({"args": ("--bmc", "192.168.50.11", "--dir", "relative")}, "--dir"),
+            ({"args": ("--bmc", "192.168.50.11", "--iface", "eth9")}, "not eth9"),
+            ({"env": {"FAKE_ROUTE": "192.168.50.11 via 100.69.0.1 dev end0 src 100.69.0.120"}}, "gateway"),
+            ({"env": {"FAKE_ROUTE": "192.168.50.11 dev tailscale0 src 100.101.1.2"}}, "not the BMC's network"),
+            ({"env": {"FAKE_UID": "1000"}}, "run as root"),
+            ({"env": {"FAKE_UNITS": "smbd.service", "FAKE_DISTRO_ACTIVE": "active"}}, "already runs Samba"),
+            ({"env": {"FAKE_UNITS": "smbd.service", "FAKE_DISTRO_ENABLED": "enabled"}}, "already runs Samba"),
+            ({"env": {"FAKE_TESTPARM_FAIL": "1"}}, "testparm rejected"),
+        )
+        for case, message in cases:
+            with self.subTest(message=message):
+                args = case.get("args") or ("--bmc", "192.168.50.11")
+                if "--dir" not in args:
+                    args = (*args, "--dir", str(self.images))
+                result = self.run_script("setup", *args, **case.get("env", {}))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.conf.exists())
+                self.assertFalse(self.unit.exists())
+        self.assertEqual(self.run_script("bogus").returncode, 2)
+
+    def test_installs_samba_quietly_and_undo_removes_it(self):
+        (self.bin / "smbd").unlink()
+        self.fake("apt-get", '''
+echo "apt-get $* policy=$( [ -e "$KVM_VMEDIA_POLICY_RC" ] && cat "$KVM_VMEDIA_POLICY_RC" | tail -1 )" >> "$LOG"
+if [ "$1" = install ]; then printf '#!/bin/sh\\nexit 0\\n' > "$FAKE_BIN/smbd"; chmod +x "$FAKE_BIN/smbd"; fi''')
+        result = self.setup_share(FAKE_UNITS="smbd.service nmbd.service")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = self.commands()
+        self.assertIn("apt-get install -y --no-install-recommends samba policy=exit 101", commands)
+        self.assertFalse((self.root / "policy-rc.d").exists())
+        for unit in ("smbd.service", "nmbd.service"):
+            self.assertIn(f"systemctl disable --now {unit}", commands)
+            self.assertIn(f"systemctl mask {unit}", commands)
+        self.assertNotIn("systemctl mask samba-ad-dc.service", commands)
+        self.assertIn("INSTALLED_SAMBA=1", (self.root / "etc/vmedia-smb.state").read_text())
+        # Run again: Samba is there now, and the masked distro units are not a reason to refuse.
+        result = self.setup_share(FAKE_UNITS="smbd.service nmbd.service", FAKE_DISTRO_ENABLED="masked")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.log.unlink()
+        result = self.run_script("undo", FAKE_UNITS="kvm-vmedia-smb.service")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = self.commands()
+        self.assertIn("systemctl disable --now kvm-vmedia-smb.service", commands)
+        self.assertIn("systemctl unmask smbd.service", commands)
+        self.assertLess(commands.index("systemctl unmask smbd.service"),
+                        next(i for i, c in enumerate(commands) if c.startswith("apt-get remove -y samba")))
+        for path in (self.conf, self.unit, self.root / "etc/vmedia-smb.state", self.root / "lib/kvm-vmedia-smb"):
+            self.assertFalse(path.exists(), path)
+
+    def test_undo_keeps_a_samba_it_did_not_install(self):
+        self.assertEqual(self.setup_share().returncode, 0)
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        result = self.run_script("undo")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(command.startswith("apt-get") for command in self.commands()))
+        self.assertFalse(any("unmask" in command for command in self.commands()))
+        self.assertFalse(self.conf.exists())
+        self.assertIn("systemctl daemon-reload", self.commands())
+        # Undo twice is harmless.
+        self.assertEqual(self.run_script("undo").returncode, 0)
+
+    def test_status(self):
+        self.assertEqual(self.run_script("status").returncode, 3)
+        self.assertEqual(self.setup_share().returncode, 0)
+        result = self.run_script("status", FAKE_ACTIVE="active")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("BMC 192.168.50.11; share [vmedia]", result.stdout)
+        self.assertIn("listening on 192.168.50.2:445", result.stdout)
+        self.assertIn("smb://192.168.50.2/vmedia/ubuntu-live.iso", result.stdout)
+        self.assertNotEqual(self.run_script("status", FAKE_ACTIVE="failed").returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

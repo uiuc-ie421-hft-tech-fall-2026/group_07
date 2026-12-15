@@ -38,7 +38,7 @@ The hub prefers the BMC and falls back to its own hardware. Both paths stay conn
 | Sensors, event log, inventory | Redfish/IPMI | Rescue-image collectors (EDAC, DMI); none while the OS is down |
 | Fans | Vendor Redfish/IPMI controls | None |
 | Screen and input | BMC remote console, where the vendor exposes one the hub can relay | Capture node video + Pico input |
-| Boot media | BMC virtual media | Netboot; USB mass storage only if the hub supports device mode |
+| Boot media | BMC virtual media (MCP tools; an X9 needs the hub's SMB1 share, Redfish BMCs take a URL; untested on hardware) | Netboot; USB mass storage only if the hub supports device mode |
 | CMOS clear | Usually unavailable | Motherboard pin, with the power-off interlock |
 
 `GET /api/capabilities` reports which path is usable. The console shows the active path and raises an alert when a verified BMC stops answering.

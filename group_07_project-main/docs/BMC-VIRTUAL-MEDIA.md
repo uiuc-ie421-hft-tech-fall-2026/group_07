@@ -1,0 +1,165 @@
+# BMC virtual media
+
+A BMC can present an ISO image to its server as a USB CD-ROM, so the server can boot an installer or a rescue system without the hub's own USB port or the network boot menu. The hub drives this through three MCP tools in `services/kvm-mcp` (the agent's and `/mcp`'s control path):
+
+| Tool | Access | What it does |
+| --- | --- | --- |
+| `virtual_media_status` | read | whether the virtual CD holds an image, and which |
+| `mount_virtual_media` | control, destructive | insert an image given as a URL; refused unless the URL lies under the server's `vmedia_sources` |
+| `unmount_virtual_media` | control, destructive | eject the image |
+
+Both changing tools are audited like `power` (`/var/log/kvm/bmc-mcp.jsonl`), and the hub agent asks a person before it runs them (its `CONFIRM` policy, `control` or `destructive`). Neither reboots the server or changes its boot order: boot the CD with the BIOS boot override menu, or try `set_boot_device` with `cdrom`.
+
+There is no kvm-web route or console button for it yet. People use it through the hub agent, `/mcp`, or `server.py --call` on the hub.
+
+## Which image a server may get: `vmedia_sources`
+
+Mounting is off for a server until its section in `/etc/kvm/bmc-targets.ini` lists where images may come from, as space-separated URL prefixes. A prefix ending in `/` allows that folder and everything under it; any other prefix allows that one file.
+
+```ini
+[x9-lab]
+vmedia_sources = smb://192.168.50.2/vmedia/
+```
+
+The image URL takes no user name or password: tool arguments go to the audit log, and a URL that has them is refused (the audit entry shows `(removed)` in their place). The share must let the BMC in as a guest.
+
+## Supermicro X9 (ATEN firmware): SMB1 only
+
+### What the X9 does
+
+| Finding | How sure | Source |
+| --- | --- | --- |
+| The web page Virtual Media > CD-ROM Image stores a share host and image path (`/cgi/virtual_media_share_img.cgi`, fields `host`, `path`, `user`, `pwd`), and its Mount and Unmount buttons call `/cgi/uisopin.cgi` and `/cgi/uisopout.cgi`. `/cgi/vmstatus.cgi` reports the drives as XML: `<CODE NO="1"/>` for success, then `<DEVICE ID="1" …/>` (floppy/USB image) and `<DEVICE ID="2" …/>` (CD-ROM), `STATUS="255"` meaning no disk. `/cgi/ipmi.cgi` with `VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)` returns the stored `HOST`, `PATH`, `USER` and `PWD`. | Confirmed for X9 firmware 3.17; inferred for the test board's 3.19 | The page (`vm_cdrom.www`) and the CGI binaries in Supermicro's GPL source release for X9 firmware 3.17 (`SDK_SMT_X9_317`, kernel `2.6.17.WB_WPCM450`). The same release has `CapturePreview.cgi`, which works on the 3.19 board. |
+| The BMC mounts the share itself: `mount -t cifs '//HOST PATH' /tmp/vm -o username=USER,password=PWD,nolock`, with `username=administrator` when no user is set, and opens the image under `/tmp/vm`. | Confirmed for 3.17 | Strings in that release's `uiso` daemon (`USB_VD/OS/Linux/uiso.o`) |
+| Its CIFS client is the Linux 2.6.17 kernel's: SMB1 (NT1) only, NTLMv1 authentication. There is no HTTP, HTTPS or NFS client for images, so a URL cannot be used. | Confirmed for 3.17 (kernel config `CONFIG_CIFS=y`, the mount command above); SMB1 and NTLMv1 also reported by Supermicro and VMware | Kernel config in the same release; Supermicro FAQ 32576 (Windows hosts need SMB1 turned on for X9 virtual media); VMware Edge Compute Stack docs (CIFS 1.0 and NTLMv1) |
+| The stored share password is kept in plain text in the BMC's flash (`/nv/vm_image.conf`). | Confirmed for 3.17 | Strings in `virtual_media_share_img.cgi` and `uiso.o` |
+| The image path must be `\SHARE\[FOLDER\]FILE.iso`, names of letters, digits, spaces and `_ $ . -`. | Confirmed for 3.17 | `CheckPath()` in that release's `js/utils.js` |
+| The CGIs need a BMC user with enough privilege (they answer "the action is not allowed due to infficient priv"). An administrator works. | Confirmed message; the minimum level is inferred | CGI strings |
+| A share host must be an IP address. | Inferred (some firmware fails with names) | ServeTheHome, for later HTML5 firmware |
+| Images over 4.7 GB fail. Images over 2 GiB may fail too, if the BMC reads with 32-bit file offsets. | Inferred | Thomas-Krenn wiki ("IPMI Virtual Media einbinden"); the 2 GiB point is a guess from the 2006-era kernel and is untested |
+| Virtual Media Attach Mode (Configuration > Remote Session) must not be Detach, or the host sees no drive. | Reported | Thomas-Krenn wiki |
+| The Java iKVM's Virtual Storage streams an ISO from the PC running the console over the iKVM connection. The X9 has no HTML5 console. The hub does not implement that protocol. | Reported | Supermicro and hosting-provider guides |
+| The host sees a USB CD-ROM named like "ATEN Virtual CDROM". | Inferred from other Supermicro boards | |
+
+The community scripts that drive the same CGIs (login, `virtual_media_share_img.cgi`, `uisopin.cgi`) date from 2015 to 2017 and name X8 and X9 boards. Nothing above has been seen on the test X9 yet.
+
+### How the hub does it
+
+`SupermicroX9Driver` (`services/kvm-mcp/supermicro.py`) logs in to the web interface (HTTPS with `web = auto`, as the screenshot does), then:
+
+1. reads `vmstatus.cgi` and the stored share; if the CD already holds the same image it says so, and if it holds another it refuses (`busy`);
+2. stores the share host and path with an empty user and password, as the BMC's own page sends the form;
+3. calls `uisopin.cgi` and polls `vmstatus.cgi` for up to 30 seconds until the CD reports a disk;
+4. logs out.
+
+`unmount_virtual_media` calls `uisopout.cgi` and waits until the CD reports no disk. The stored share stays on the BMC; it holds no password.
+
+### The share on the hub: `scripts/bmc_vmedia_share.sh`
+
+Modern Samba refuses SMB1 and NTLMv1 by default, and turning them on for a whole server is a bad idea. The script runs a separate smbd just for the BMC:
+
+- its own config `/etc/kvm/vmedia-smb.conf`, unit `kvm-vmedia-smb.service`, state in `/var/lib/kvm-vmedia-smb` and `/run/kvm-vmedia-smb`, log `/var/log/kvm/vmedia-smb.log`;
+- `server min protocol = NT1` and `ntlm auth = ntlmv1-permitted` for this smbd only;
+- it listens only on the hub's address toward the BMC (taken from the route to the BMC, which must not go through a gateway), port 445, and only the BMC's address may connect (`hosts allow`, `hosts deny = ALL`);
+- one read-only guest share, `[vmedia]` = `/var/lib/kvm/images` by default (where the netboot images already are), no symlinks out of it, no users, no printers, no NetBIOS. The BMC logs in as `administrator` with an empty password; no such user exists, so it becomes the guest (`map to guest = Bad User`, `guest account = nobody`), which needs read access to the images (the folder is 0755 and files are normally 0644).
+
+```sh
+sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh setup --bmc 192.168.50.11 --iface end0.10 [--dir DIR] [--name NAME]
+sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh status
+sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh undo
+```
+
+`setup` can run again (another BMC address, folder or hub address); it restarts the share only when something changed. It checks the generated config with `testparm` before using it. If Samba is not installed it installs it with apt, keeps the distro's own `smbd` and `nmbd` from starting (a `policy-rc.d` during the install, then masked), and `undo` removes the package again (its dependencies stay). If Samba was already installed and its `smbd` runs or is enabled, `setup` refuses, since both would want port 445. `undo` stops and removes the unit, config and state, and leaves the log. `uninstall.sh` does not know this unit: run `undo` first.
+
+Checked in WSL with Samba 4.15 (Ubuntu 22.04's packages, unpacked without installing): the generated config passes `testparm`; an `smbclient` limited to SMB1 with NTLMv1 and no SPNEGO, logging in as `administrator` with an empty password, read a file back byte for byte; writing was refused; and with the client's address outside `hosts allow` the connection was refused. The kernel CIFS client of 2006 has not been tried against it. Samba still ships SMB1 server support in its current releases, but has deprecated it.
+
+Security: SMB1 and NTLMv1 are weak, which is why the share is read-only, has no accounts, answers only on the BMC network and only the BMC. Anything on that VLAN that can take the BMC's address could read the images, which are public installers anyway. Supermicro's advisory on X9-and-later virtual media concerns the BMC's own virtual media service; keep the BMC on its isolated network either way.
+
+## Redfish BMCs (X10 and later, iDRAC, iLO, OpenBMC, …)
+
+When a BMC serves Redfish (alone, or beside IPMI, as detection finds it), the same tools use the standard `VirtualMedia` resources: under the first manager that lists any, else under the first system. The CD device is the one whose `MediaTypes` has `CD` or `DVD`. `mount_virtual_media` posts `#VirtualMedia.InsertMedia` with `Image`, `Inserted`, `WriteProtected` and `TransferProtocolType` (from the URL: `smb://` → CIFS, `http(s)://` → HTTP(S), `nfs://` → NFS), retries with `Image` alone when the BMC rejects the optional fields, and falls back to a PATCH of `Image` on services without the action. Eject is `#VirtualMedia.EjectMedia`, or a PATCH clearing `Image`.
+
+This is checked only against a fake Redfish service. Vendors differ in which URL forms they take (some want `//host/share/file.iso` for CIFS), and some license virtual media (Supermicro X11 and later HTML5 firmware, for one). Supermicro X10 and X11 firmware without the standard action has an OEM interface (`/redfish/v1/Managers/1/VM1/CfgCD`) that the hub does not use. A BMC with IPMI and no Redfish other than the X9 has no virtual media in the hub.
+
+## Live test on the X9 (not run yet)
+
+Needs: the release with this change on the hub, a person with sudo on the hub, SSH or console access to the X9's Debian, and the X9 owner's agreement before step 9 (it reboots the X9). The BMC is 192.168.50.11 on `end0.10`; `[x9-lab]` in `/etc/kvm/bmc-targets.ini` uses an administrator BMC user. Start with an ISO under 2 GiB (see the table above); the Ubuntu ISO in `/var/lib/kvm/images` is 2.9 GB.
+
+1. On the hub, put a small ISO into the share folder, named with letters, digits and `_ . -` only, and note its checksum. For example an Alpine "virt" ISO from the Alpine downloads page, checked against its published SHA-256:
+
+   ```sh
+   ls -l /var/lib/kvm/images/
+   sha256sum /var/lib/kvm/images/<small>.iso
+   ```
+
+2. Start the share and read what it prints (the hub's address on `end0.10`, and the `vmedia_sources` line):
+
+   ```sh
+   sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh setup --bmc 192.168.50.11 --iface end0.10
+   sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh status     # active, listening on <hub addr>:445
+   ```
+
+3. Allow that share for the X9: `sudoedit /etc/kvm/bmc-targets.ini`, add `vmedia_sources = smb://<hub addr>/vmedia/` to `[x9-lab]`, then `sudo systemctl restart kvm-hub` (it reads the file at start; `server.py --call` reads it each time).
+
+4. Read the state, and note the X9's drives before:
+
+   ```sh
+   cd /opt/pikvm/services/kvm-mcp
+   sudo python3 server.py --call virtual_media_status '{"server": "x9-lab"}'     # cd: inserted false
+   ```
+
+   On the X9: `lsblk -o NAME,MODEL,SIZE,TRAN,RM` and `lsusb`.
+
+5. Mount (in a second hub terminal first: `sudo tcpdump -ni end0.10 host 192.168.50.11 and port 445`):
+
+   ```sh
+   sudo python3 server.py --call mount_virtual_media '{"server": "x9-lab", "image": "smb://<hub addr>/vmedia/<small>.iso"}'
+   ```
+
+   Expected: `"inserted": true` and a `VMCOMCODE=…` reply within 30 s; tcpdump shows the BMC connecting to port 445; `sudo smbstatus --configfile=/etc/kvm/vmedia-smb.conf` lists 192.168.50.11 on `vmedia`. Record the `VMCOMCODE` value and `status_code` from `virtual_media_status`.
+
+6. On the X9: `sudo dmesg | tail -20` shows a new USB CD-ROM (likely "ATEN Virtual CDROM"); `lsblk -o NAME,MODEL,SIZE,TRAN,RM` shows an `srN` with the ISO's size; then
+
+   ```sh
+   sudo blkid /dev/srN
+   time sudo dd if=/dev/srN bs=1M status=progress | sha256sum   # same as step 1; note the MB/s
+   sudo mount -o ro /dev/srN /mnt && ls /mnt && sudo umount /mnt
+   ```
+
+7. In the BMC's web interface, Virtual Media > CD-ROM Image shows the hub's address and `\vmedia\<small>.iso`, and Device 2 with a disk. (Close that page afterwards: the X9 allows few web sessions.)
+
+8. `sudo python3 server.py --call recent_actions '{"last": 5}'` shows the `mount_virtual_media` entry with the image and `"inserted": true`.
+
+9. Optional, reboots the X9 (owner's agreement first): open SOL or the BMC console, `power` reset (or `reset` through the hub agent, which asks for approval), press F11 at POST, and pick the virtual CD-ROM; the ISO's boot menu appears. Also try `set_boot_device` `{"device": "cdrom", "efi": true}` before a reset and record whether the X9 honours it (it ignores `pxe`). Boot the X9 back into Debian afterwards.
+
+10. Unmount, and check the X9 lost the disk:
+
+    ```sh
+    sudo python3 server.py --call unmount_virtual_media '{"server": "x9-lab"}'   # "inserted": false
+    ```
+
+    On the X9, `lsblk` shows `srN` gone or with size 0.
+
+11. Optional, the larger image: repeat 5, 6 and 10 with `ubuntu-live.iso` (2.9 GB). If it fails past the 2 GiB mark, record that as the X9's limit.
+
+12. Optional, the agent path: in the Hub page's agent chat, ask it to mount the ISO on x9-lab. It should explain, wait for approval, then mount; decline once to see that nothing happens.
+
+**Undo:**
+
+```sh
+sudo python3 server.py --call unmount_virtual_media '{"server": "x9-lab"}'   # if still inserted
+sudoedit /etc/kvm/bmc-targets.ini                                            # remove the vmedia_sources line
+sudo systemctl restart kvm-hub
+sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh undo
+ss -tln | grep ':445 ' || echo "port 445 closed"
+```
+
+The BMC keeps the stored share host and path (no password); clear the fields on its CD-ROM Image page if wanted.
+
+**If the mount fails:**
+
+- No connection in tcpdump: the BMC never tried. Check the CD-ROM Image page shows the stored host and path, the Attach Mode, and that the BMC user is an administrator. Try the BMC page's own Mount button with the same values to tell a hub bug from a BMC one.
+- Connection to 139 only: the BMC's client fell back to NetBIOS; add 139 to `smb ports` (an open decision).
+- Connection refused or reset: `sudo bash …/bmc_vmedia_share.sh status`, `sudo tail -50 /var/log/kvm/vmedia-smb.log`, and `sudo iptables -S INPUT` for a filter on `end0.10`. More detail: `sudo smbcontrol --configfile=/etc/kvm/vmedia-smb.conf smbd debug 3`, retry, then `debug 1`.
+- Logon failures in the log: the guest mapping or NTLMv1 is not accepted by this Samba version.
+- Connects and reads, but the CD stays empty: the file name, the size limit, or the image itself.

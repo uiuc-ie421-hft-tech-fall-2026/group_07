@@ -411,6 +411,107 @@ def _event(item):
             "event": _text(item.get("Message")) or "", "severity": SEVERITY.get(str(item.get("Severity")).lower())}
 
 
+# --- virtual media -------------------------------------------------------------
+
+def virtual_media_members(client):
+    """The VirtualMedia resources: under the first manager that lists any (most BMCs), else under
+    the first system (Redfish 2021.1 and later may put them there)."""
+    owners = client.managers() + client.systems()
+    for owner in owners:
+        link = _id(owner.get("VirtualMedia"))
+        if link:
+            members = [member for member in client.members(link) if _id(member)]
+            if members:
+                return members
+    raise IpmiError("this BMC's Redfish service has no VirtualMedia (some BMCs need a licence for it)",
+                    "unsupported")
+
+
+def _media_types(member):
+    return [kind for kind in member.get("MediaTypes") if isinstance(kind, str)] \
+        if isinstance(member.get("MediaTypes"), list) else []
+
+
+def _cd_member(members):
+    """The virtual CD/DVD drive: by MediaTypes, else by its Id, else the first device."""
+    for member in members:
+        if any(kind in ("CD", "DVD") for kind in _media_types(member)):
+            return member
+    for member in members:
+        if re.search(r"cd|dvd", _text(member.get("Id")) or "", re.IGNORECASE):
+            return member
+    return members[0]
+
+
+def _media_entry(member):
+    image = _text(member.get("Image")) or None
+    inserted = member.get("Inserted")
+    return {"id": _text(member.get("Id")), "name": _text(member.get("Name")),
+            "media_types": _media_types(member),
+            "image": image, "image_name": _text(member.get("ImageName")),
+            # Some BMCs leave Inserted null: then an image means inserted.
+            "inserted": inserted if isinstance(inserted, bool) else bool(image),
+            "connected_via": _text(member.get("ConnectedVia")),
+            "write_protected": member.get("WriteProtected") if isinstance(member.get("WriteProtected"), bool)
+            else None}
+
+
+def virtual_media_status(client):
+    return {"method": "redfish", "devices": [_media_entry(member) for member in virtual_media_members(client)]}
+
+
+def _action_target(member, name):
+    target = _text(_obj(_obj(member.get("Actions")).get(name)).get("target"))
+    return target if target and target.startswith("/") else None
+
+
+def insert_media(client, image):
+    """Insert `image` (vmedia.parse_image) into the virtual CD drive: the standard InsertMedia
+    action, or a PATCH of Image on services that predate it. Refused while another image is in."""
+    member = _cd_member(virtual_media_members(client))
+    path, before = _id(member), _media_entry(member)
+    if before["inserted"]:
+        if before["image"] == image["url"]:
+            return {"method": "redfish", "device": before["id"], "image": image["url"], "inserted": True,
+                    "note": "this image was already inserted"}
+        raise IpmiError(f"virtual drive {before['id']} already holds {before['image']}; unmount it first", "busy")
+    target = _action_target(member, "#VirtualMedia.InsertMedia")
+    if target:
+        body = {"Image": image["url"], "Inserted": True, "WriteProtected": True,
+                "TransferProtocolType": image["protocol"]}
+        try:
+            client.post(target, body)
+        except IpmiError as error:
+            if error.kind != "invalid":
+                raise
+            # Older services reject the optional parameters; the image alone is enough for them.
+            client.post(target, {"Image": image["url"]})
+        reply = "InsertMedia accepted"
+    else:
+        client.patch(path, {"Image": image["url"], "Inserted": True})
+        reply = "Image accepted"
+    after = _media_entry(client.get(path))
+    return {"method": "redfish", "device": before["id"], "image": image["url"], "inserted": after["inserted"],
+            "bmc_reply": reply}
+
+
+def eject_media(client):
+    member = _cd_member(virtual_media_members(client))
+    path, before = _id(member), _media_entry(member)
+    if not before["inserted"]:
+        return {"method": "redfish", "device": before["id"], "inserted": False, "note": "nothing was inserted"}
+    target = _action_target(member, "#VirtualMedia.EjectMedia")
+    if target:
+        client.post(target, {})
+        reply = "EjectMedia accepted"
+    else:
+        client.patch(path, {"Image": None, "Inserted": False})
+        reply = "Image cleared"
+    after = _media_entry(client.get(path))
+    return {"method": "redfish", "device": before["id"], "ejected": before["image"], "inserted": after["inserted"],
+            "bmc_reply": reply}
+
+
 # --- the driver ------------------------------------------------------------------
 
 class RedfishDriver:
@@ -429,7 +530,8 @@ class RedfishDriver:
     def capabilities(self):
         return {"power": True, "boot_device": True, "sensors": True, "event_log": True, "inventory": True,
                 "identify": True, "serial_console": False, "bmc_reset": False, "raw": False, "users": False,
-                "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True}
+                "lan_config": False, "fan_mode": False, "fan_duty": False, "screenshot": False, "pcie": True,
+                "virtual_media": True}
 
     def sensors(self, kind=None, thresholds=True, max_age=0):
         sensors = read_sensors(self.redfish, max_age)
@@ -530,3 +632,12 @@ class RedfishDriver:
     def pcie(self, max_age=0, events=50, sensors=None, event_log=None):
         import pcie
         return pcie.collect(self, max_age=max_age, events=events, event_log=event_log)
+
+    def virtual_media_status(self):
+        return virtual_media_status(self.redfish)
+
+    def mount_virtual_media(self, image):
+        return insert_media(self.redfish, image)
+
+    def unmount_virtual_media(self):
+        return eject_media(self.redfish)
