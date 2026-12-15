@@ -50,6 +50,7 @@ from ipmi import IpmiError  # noqa: E402
 import targets as target_config  # noqa: E402
 from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
+from bios_optimize import BiosOptimizer  # noqa: E402
 from playbook import Playbook  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
@@ -147,6 +148,7 @@ class HubService:
         self.playbook = Playbook(hub, self.auth_url, agents.state_dir, agents)
         self.diagnostic_run = DiagnosticRun(hub, self.auth_url, agents.state_dir)
         self.recovery = HungHostRecovery(hub, agents, agents.state_dir)
+        self.bios = BiosOptimizer(hub, agents, agents.state_dir)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -403,6 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             return True
 
         try:
+            if path == "bios" or path.startswith("bios/"):  # BIOS optimize mode (bios_optimize.py)
+                return self.send_json(*service.bios.route(method, path, self.read_json, name, user["role"]))
             if path == "connect" and method == "GET":
                 return self.send_json(200, service.connect_info())
             if path == "network" and method == "GET":

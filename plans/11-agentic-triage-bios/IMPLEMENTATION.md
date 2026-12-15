@@ -99,3 +99,24 @@ Agent only uses listed sequences — no brute force.
 - Fault=unplugged power LED path: first test is chassis/power not memtest
 - Fault=SEL memory: next test SEL/memory not CMOS
 - Optimize mode disabled by default; enable leaves audit trail
+
+## Built (2026-12-15): BIOS optimize mode (S7)
+
+A first, useful cut of the optimization mode, without the benchmark loop. Code:
+`services/kvm-mcp/bios.py`, `services/kvm-hub/bios_optimize.py`, `web/bios.html`; doc:
+`group_07_project-main/docs/BIOS-OPTIMIZE.md`; tests: `make test-bios-optimize`,
+`tests/bios_ui.test.cjs`.
+
+| Planned | Built |
+|---|---|
+| `POST /api/agent/mode {mode:"optimize"}`, admin | `PUT /hub/api/bios/mode {enabled}`, admin, off by default, audited |
+| Snapshot: Redfish `Bios.Attributes` | Read live with the attribute registry and pending values; each plan keeps the changed attributes' earlier values, used by rollback |
+| Snapshot without Redfish: screenshot + OCR menu hash | A structured *record* of the values seen in setup, by a person (reviewed) or the agent (`record_bios_settings`, unreviewed); OCR is not used |
+| Change batch with approval | A plan per profile (virtualization, low power, netboot-ready) proposed through `AgentHost.open_proposal`; `apply_bios_plan` needs access=full, so an admin approves |
+| Apply, reboot | Redfish: PATCH to `@Redfish.Settings` with ApplyTime OnReset; the reset is a separate approved power action. X9: a keystroke checklist for a person; nothing is sent by the hub |
+| Compare, keep or revert | Verify (Redfish read-back, or a new record after a full power cycle); rollback is a new plan, approved the same way |
+| Fan policy interaction | Warnings: low power with fans at full, Turbo with a quiet BMC fan mode |
+| Benchmarks, auto-revert on POST failure, service keys | Not built |
+
+On the X9 the CMOS battery warning matters: a change saved on 2026-12-15 did not survive a reboot, so
+every X9 checklist ends with a check after a full power cycle.

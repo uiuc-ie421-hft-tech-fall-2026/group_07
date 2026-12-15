@@ -22,6 +22,7 @@ Everything enters through Caddy on port 443:
 | `/`, `/api/*`, `/whep/*` | the web console | console sign-in |
 | `/hub.html`, `/hub/api/*` | the Hub page: connect PCs, tokens, hub agent, network | console sign-in (kvm-hub asks kvm-web) |
 | `/servers.html`, `/hub/api/fleet*` | every server's health and the hub agent's summary | console sign-in |
+| `/bios.html`, `/hub/api/bios*` | BIOS optimize mode: settings, profiles, change plans (`docs/BIOS-OPTIMIZE.md`) | console sign-in |
 | `/mcp` | AI agents on other machines (MCP, streamable HTTP) | hub-issued bearer token |
 | `/ca.crt` | any PC setting itself up | public (it is a certificate, not a secret) |
 
@@ -187,6 +188,7 @@ needs no Tailscale settings and leaves everything else of Tailscale's alone.
 | `web/console_frames.js` | shares the browser BMC console's frames for `console_screenshot` |
 | `scripts/deploy_to_hub.sh`, `scripts/activate_release.sh` | deploying a commit to the hub, rollback |
 | `web/servers.html`, `web/servers.js` | the Servers page and the console's All servers block |
+| `services/kvm-mcp/bios.py`, `services/kvm-hub/bios_optimize.py`, `web/bios.html`, `web/bios_optimize.js` | BIOS optimize mode |
 | `system/kvm-hub.service`, `system/kvm-hub-net.service`, `system/kvm-hub-lan.service` | the services |
 | `system/avahi/kvm-hub.service` | mDNS advertisement |
 | `/etc/kvm/agent.conf` | the hub agent's settings (0600) |

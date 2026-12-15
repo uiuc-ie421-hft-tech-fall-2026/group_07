@@ -76,5 +76,12 @@ sudo hub.py token rm laptop
 sudo hub.py connect                             # addresses and setup without a token
 ```
 
-Tests: `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
+`bios_optimize.py` is BIOS optimize mode (`docs/BIOS-OPTIMIZE.md`, the BIOS page `web/bios.html`,
+`/hub/api/bios`). It compares a server's BIOS settings (Redfish `Bios` attributes, or a recorded walk through
+BIOS setup on boards without them, like the X9) with a profile and proposes the difference as a plan through
+`AgentHost.open_proposal`; only an admin can approve it. An approved Redfish plan is written to the BMC's pending
+settings (the reset stays a separate approved action); an X9 plan is a checklist a person follows. Plans and
+records are kept in `/var/lib/kvm/agent/bios.json`.
+
+Tests: `make test-bios-optimize` (fake Redfish BIOS, plans, approval, the API), `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
 OpenAI-compatible server) and `tests/hub_ui.test.cjs`, `tests/servers_ui.test.cjs` in `make test-frontend`.
