@@ -405,13 +405,15 @@ Run on the Orange Pi hub (release e194dbc, plus the fixes noted) and the X9 test
 | Release 97f5a00 | **Pass** | All seven merged features deployed to the hub. All units active, `caddy validate` passes with the new `/api/audit/internal` block, the tmpfiles folders exist, and kvm-web writes `/run/kvm/audit.token`. |
 | `kvm-hub-lan` | **Pass** | Enabled once with `systemctl enable --now kvm-hub-lan`. It put `-s 100.69.0.0/23 -i end0` and `-s 100.69.0.120/32 -i lo` ACCEPT rules ahead of `ts-input`. The temporary MAC rules were then removed. The hub reached its own LAN address (HTTPS 302), and the X9 loaded the boot menu over HTTP through the guard alone. |
 | `ADDR=auto` | **Pass** | `ADDR=auto` and `NETBOOT_HTTP_HOST=auto:8001` in `/etc/pikvm/netboot.conf`. kvm-netboot published `100.69.0.120:8001`, `GET /api/netboot` reported `hostStatus: ok`, and the X9 netbooted the rescue bundle again from that address. |
+| iSCSI (release 7b988c9) | **Pass** | Turned on for the test with `tgt` 1.0.85 and `ADDR=auto`. A 64 MiB LUN was exported as `iscsi:100.69.0.120:::1:iqn.2026-12.lan.kvm-hub:live-test`, with an ACL for the X9 only. The portal was bound to `100.69.0.120:3260` alone, and `kvm-iscsi` exported the LUN again after a tgt restart. Then turned off again and the LUN deleted. No target has booted from a LUN yet. |
+| Video token, internal audit | Partial | Without a cookie, `/api/video/token` and a WHEP POST with no token, a made-up token, or an encoded `..` path all got 401. `/api/audit/internal` got Caddy's 404 from outside. A real token from a signed-in session has not been tried. |
 | T8e | Not run | Needs the USB Ethernet adapter. |
 | T10 | **Pass** | `kvm-monitor` posted to a webhook listener on the hub. Stopping kvm-web raised "Hub status unavailable"; starting it sent "cleared". It also raised a real alert: `fleet:x9-lab:vbat`. |
 | T1–T6, T9, T11, T12 | Not run | Need parts, a person's password or a team decision; see [USER-TODO.md](USER-TODO.md). |
 
 Fixed on the way, all on `main`:
 
-- **iSCSI refused to work with `ADDR=auto`.** The two features were built apart. The helper now reads the address kvm-netboot publishes. This was found after the deploy and is not yet on the hub.
+- **iSCSI refused to work with `ADDR=auto`.** The two features were built apart. The helper now reads the address kvm-netboot publishes. This was found after the deploy; release 7b988c9 has it.
 
 - **iPXE hung on the X9.** The full `ipxe.efi` hung at "Configuring (net0 …)" on two of four boots. UEFI clients now get `snponly.efi`, which uses the firmware's network driver and worked every time after (0b72cbf).
 - **kvm-monitor never started on the hub.** Its `ReadWritePaths=/var/lib/kvm/alerts` did not exist on a hub installed before install.sh made it. tmpfiles.d now declares every such folder, and release activation applies it (b8853c6).
