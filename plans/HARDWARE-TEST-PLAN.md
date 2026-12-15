@@ -1,6 +1,6 @@
 # Hardware test plan and gap list (2026-12-14)
 
-This compares the semester targets in [SEMESTER-MVP.md](SEMESTER-MVP.md) with what has actually been tested. It then lists what is still missing for each target, and gives a step-by-step test for every path that has never run on hardware.
+This compares the semester targets in [SEMESTER-MVP.md](SEMESTER-MVP.md) with what has actually been tested. It lists every software component with its tests and what it still lacks (section 3), gives a step-by-step test for every path that has never run on hardware, and ends with everything still missing.
 
 It draws on the dated records in [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) and [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md), and on the hub checks of 2026-12-14. It doesn't replace them.
 
@@ -53,7 +53,38 @@ Decisions to record in [BOM-AND-PORTS.md](BOM-AND-PORTS.md):
 4. A dedicated boot adapter.
 5. Capture-node power, from a measured power budget.
 
-## 3. Software still to write before some tests can pass
+## 3. Software: every component
+
+All paths below are under `group_07_project-main/`. "Tests" names the `make` target that covers each component. All of them run in the commit hook: 546 Python tests and the Node UI tests. "Live" means the component has run on the hub against real hardware.
+
+| Component | Code | What works now | Tests | Live | Missing in software |
+|---|---|---|---|---|---|
+| Sign-in, sessions, roles, audit, HTTPS proxy | `src/auth.cpp`, `src/audit.cpp`, `config/Caddyfile` | Argon2 passwords, admin/operator/viewer roles, lockout, confirm tokens, append-only audit, Caddy `forward_auth` for WHEP and `/control` | `test-integration`, `test-audit`, `test-kvm-api`, auth adapter | Yes | `GET /api/video/token` and `POST /api/audit/internal`, planned in API-CATALOG.md but not needed so far. `docs/AUTH.md` "Deferred" is out of date: lockout and drive-client TLS are done. |
+| Motherboard pins | `src/gpio.cpp`, `config/gpio_pinout.conf` | Power, reset, CMOS pulses; LED sense; CMOS interlock; one action at a time; release on error | Hardware shim in `test-kvm-api`, `test-system` | No | **Orange Pi backend** (it calls the Raspberry Pi `pinctrl` tool). Release-on-silence if the pins move off the hub. |
+| Keyboard and mouse | `src/main.cpp` (`/control`), `config/hid_mappings.csv` | Gadget transport (`/dev/hidg0/1`) or Pico UART transport (`KVM_HID_UART`); release when the last socket closes | `test-system`, `test-pico-hid` | Gadget bound on the hub; never seen by a target | Pico status channel (enumerated, lock LEDs). Absolute mouse mode. |
+| Pico firmware | `firmware/pico-hid/` | CircuitPython boot keyboard and mouse, frame parser, release after 1 s of silence | `test-pico-hid` (host only) | No | Nothing known until it runs on a Pico. |
+| USB gadget and profiles | `scripts/usb_gadget.sh`, `usb_gadget_apply.py`, `usb_gadget_boot_profile.py`, `probe_usb_ncm.py` | `kvm`/`netboot`/`full` profiles with rollback; profile API (admin, off by default) | `test-usb-ncm`, `test-scripts` | `kvm` profile bound; NCM never switched on | `usb0` address and DHCP for cable-free PXE (S1). |
+| Uploads and virtual media | `src/kvm_server.cpp`, `src/main.cpp` | Streaming uploads with crash recovery; mount/eject an image as a USB drive | `test-upload`, `test-integration` | Uploads yes; target never saw the drive | Nothing known. One unreproduced flake in `test_simultaneous_uploads`. |
+| Network drive (NBD) | `client/clientside_usb.cpp`, `web/usb_client(.exe)`, `src/kvm_server.cpp`, hub `/hub/nbd-auth` | PC shares a drive over WSS with a hub token; hub attaches `/dev/nbd0` to the USB gadget | `test-usb-client`, `test-hub-gateway` | Client connects and checks TLS with fake drives | Client IP header for IPv6 clients. |
+| Video capture | `scripts/stream_loop.sh`, `init_csi.sh`, `start_stream.sh`, `config/mediamtx.yml`, `config/edid.txt` | FFmpeg from CSI to MediaMTX on the same board; frame heartbeat and JPEG snapshot; health and snapshot APIs | `test-video-health`, `test-video-snapshot` | No (no capture device) | **Capture node:** configurable publish target, a 3B+ install and service, hub-side heartbeat and snapshot from the incoming stream, hub supervision of the node. |
+| Netboot | `src/netboot.cpp`, `scripts/netboot_setup.sh`, `netboot_control.py`, `boot_asset_server.py` | Boot catalog (local, URL, iSCSI, iPXE entries), iPXE menu, isolated DHCP/TFTP, boot HTTP listener, toggle API | `test-netboot`, `test-netboot-control`, `test-netboot-toggle` | APIs answer; services off | iSCSI target management (`/api/iscsi/luns`); `iscsi` capability is hard-coded false. |
+| Rescue image and collectors | `images/alpine-rescue/`, `scripts/import_rescue_*.py`, `system/kvm-rescue-*` | Pinned Alpine bundle builder; inventory, EDAC and PTP collectors; NFS work storage; hub import timers and APIs | `test-rescue`, `test-inventory`, `test-memory-findings` | Importers ran; no snapshot yet | `POST /api/inventory/report` (rescue posting over the boot network instead of NFS). |
+| BMC sidecar | `services/kvm-bmc/` | Redfish probe and cache, sensors/events proxy, Redfish power actions (off by default), fan controller (advise by default) | `test-bmc`, `test-bmc-sidecar`, `test-bmc-proxy`, `test-bmc-fans` | Runs; reports `bmc:false` on the X9 | **IPMI support:** the X9 has no Redfish, so the sidecar and fan controller can't use it. `/api/bmc/dump` and `/api/bmc/thermal-policy`, planned in API-CATALOG.md. |
+| BMC drivers and MCP server | `services/kvm-mcp/` | Detection; drivers for Supermicro X9 and X10+, Dell iDRAC 7/8, generic IPMI and Redfish; power, boot device, identify LED, fans, PCIe, SOL | `test-bmc-mcp` | X9 reads yes; power, SOL, boot device never run | Dell and Redfish PCIe checked only against fakes. |
+| BMC console bridge | `services/kvm-bmc-video/`, `web/bmc-console.html` | ATEN iKVM relay to the browser with certificate pinning, stall detection, display wake | `test-bmc-video` | Yes (X9 video and input) | Other vendors' consoles. Long-run reliability unmeasured. The X9 screenshot CGI is unverified. |
+| Hub gateway | `services/kvm-hub/hub.py`, `tokens.py`, `fleet.py` | Single web entry, `/mcp` with hub tokens, `/ca.crt` (Tailscale root for `*.ts.net`), fleet view and summary, alerts list | `test-hub-gateway` | Yes | Nothing known. |
+| Hub agent and playbook | `services/kvm-hub/agent.py`, `playbook.py`, `diagnostic_run.py`, `agent_memory.py` | Hosted agent (Claude or OpenAI-compatible), approvals, read-only two-step playbook, takeover, manual-work notes, outcome recheck, bounded screen read, diagnostic snapshot | `test-hub-gateway`, `test-playbook`, `test-diagnostic-run` | Read-only steps yes | **Any fix action** in the playbook (D3). Its routes live under `/hub/api/agent/*`, while API-CATALOG.md still lists `/api/agent/*`, so that list needs updating. BIOS optimize mode (`/api/agent/mode`, S7). |
+| Triage rules and observation | `web/triage_rules.js`, `src/main.cpp` `/api/agent/observation` | Deterministic first-test suggestion from power, video, BMC and findings | `test-triage`, `test-agent-observation` | Yes | Nothing known. |
+| Monitor and alerts | `services/kvm-monitor/` | Rules, escalation, webhook (JSON, Slack, Discord, ntfy) and email | `test-monitor` | Service runs; nothing delivered yet | Nothing known. |
+| Web console | `web/*.html`, `web/*.js` | Rack, servers, hub, console with Overview, Control, Boot, Media, Inventory, Diagnose, Monitoring, BMC and Activity tabs; FRU map SVG | `test-frontend` | Yes | Thermal preview (S4). `docs/CONSOLE.md` line 59 is out of date: the BMC console now works. Vite/TypeScript migration is optional. |
+| Evaluation scorer | `evaluation/score.py` | Time to recovery and first-test correctness from run records | `test-evaluation` | Not applicable | Nothing; it needs run data (T12). |
+| Install and release | `install.sh`, `scripts/deploy_to_hub.sh`, `activate_release.sh`, `system/*.service` | Release build, switch, changed-unit restarts, rollback | `test-install-scripts`, `test-release-deploy` | Yes | Capture-node install (as above). |
+| Hub networking | `system/kvm-hub-net.service`, `services/kvm-mcp/hub_network.py` | One- or two-port layouts, BMC VLAN, forwarding off | `test-hub-gateway` | BMC VLAN yes | Boot and capture adapter config, once bought. |
+| Virtual lab | `lab/` | Compose stack with a fake BMC for development | `lab/check.py` | Not applicable | Nothing known. |
+| JTAG probe | `scripts/jtag_probe.py` | Allowlisted USB adapter detection | `test-jtag-probe` | No adapter chosen | Any JTAG operation (R2). |
+| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). 5G/WireGuard uplink (`/api/uplink`, S5). Storage and SMART status (`/api/device/storage`). Site API (`/api/site`, S8: the rack view works without it). Android IR (R3). |
+
+### Blockers for the hardware tests
 
 1. **Orange Pi pin backend (blocks M2, T5).** `src/gpio.cpp` shells out to `pinctrl`, a Raspberry Pi tool. The hub needs a libgpiod backend (`gpioset`/`gpioget`, or the library) addressed by chip and line, with `config/gpio_pinout.conf` keys to match. Keep idle-released, release-on-error and the 15 s shutdown wait. If the pins end up on the 3B+ or the Pico instead, that board needs a pin service that releases every output when the hub goes quiet (ARCHITECTURE.md, "Hub → pins").
 2. **Capture node publishing to the hub (blocks P2, M5 video, T6).**
