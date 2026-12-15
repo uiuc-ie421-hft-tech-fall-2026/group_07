@@ -81,6 +81,42 @@ class BootAssetServerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             assets.load_config(config)
 
+    def test_auto_http_host_binds_the_address_kvm_netboot_published(self):
+        config = self.root / "netboot.conf"
+        run = self.root / "run"
+        run.mkdir()
+        published = run / "http-host"
+        paths = (f"NETBOOT_IMAGE_ROOT={self.images}\nNETBOOT_MENU_PATH={self.menu}\n"
+                 f"NETBOOT_RESCUE_ROOT={self.rescue}\n")
+        config.write_text("ENABLE=1\nNETBOOT_MODE=proxy\nADDR=auto\nNETBOOT_HTTP_HOST=auto:8001\n" + paths)
+        published.write_text("100.69.0.120:8001\n")
+        self.assertEqual(assets.load_config(config, run, 0)[:2], ("100.69.0.120", 8001))
+        # A fixed ADDR must still match what was published.
+        config.write_text("ENABLE=1\nNETBOOT_MODE=proxy\nADDR=100.69.0.120/23\nNETBOOT_HTTP_HOST=auto\n" + paths)
+        self.assertEqual(assets.load_config(config, run, 0)[:2], ("100.69.0.120", 8001))
+        published.write_text("100.69.0.121:8001\n")
+        with self.assertRaisesRegex(ValueError, "must use ADDR"):
+            assets.load_config(config, run, 0)
+        for text in ("", "100.69.0.120", "100.69.0.120:0", "100.69.0.120:http", "host.lan:8001",
+                     "100.69.0.120:8001\nlog-queries"):
+            with self.subTest(text=text):
+                published.write_text(text)
+                with self.assertRaisesRegex(ValueError, "does not hold"):
+                    assets.load_config(config, run, 0)
+
+        # It waits for kvm-netboot to publish the address, then gives up.
+        published.unlink()
+        with self.assertRaisesRegex(ValueError, "has not published"):
+            assets.load_config(config, run, 0)
+        timer = threading.Timer(0.3, published.write_text, ("100.69.0.120:8001\n",))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        self.assertEqual(assets.load_config(config, run, 5)[:2], ("100.69.0.120", 8001))
+
+        config.write_text("ENABLE=1\nADDR=100.69.0.120/23\nNETBOOT_HTTP_HOST=auto\n" + paths)
+        with self.assertRaisesRegex(ValueError, "only with NETBOOT_MODE=proxy"):
+            assets.load_config(config, run, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

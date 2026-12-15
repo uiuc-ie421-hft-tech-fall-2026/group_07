@@ -53,6 +53,13 @@ struct BootImage {
 
 static std::string g_image_root;
 static std::string g_http_host = "192.168.66.1:8000";
+// NETBOOT_HTTP_HOST=auto (proxy mode): netboot_setup.sh resolves the hub's LAN address and
+// publishes the boot listener's host:port in this file each time kvm-netboot starts.
+static bool g_http_host_auto = false;
+static std::string g_http_host_file;
+// The boot server the menu on disk names, so a newly published address rewrites the menu.
+static std::string g_menu_host;
+static std::string g_menu_failed_host;
 static std::string g_menu_path;
 static std::string g_catalog_path;
 static std::string g_selected_id;
@@ -362,10 +369,51 @@ static std::string url_encode_path(const std::string &name) {
     return out;
 }
 
-static std::string build_menu() {
+static bool valid_config_host(const std::string &host) {
+    if (host.empty() || host.size() > 255 || host.find_first_of("/\\ \t\r\n") != std::string::npos) return false;
+    for (unsigned char ch : host) if (!(std::isalnum(ch) || ch == '.' || ch == ':' || ch == '-' || ch == '[' || ch == ']')) return false;
+    return true;
+}
+
+static bool valid_host_port(const std::string &value) {
+    size_t colon = value.rfind(':');
+    if (!valid_config_host(value) || colon == std::string::npos || colon == 0 || colon + 1 == value.size() ||
+        value.size() - colon > 6) return false;
+    unsigned long port = 0;
+    for (size_t i = colon + 1; i < value.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(value[i]))) return false;
+        port = port * 10 + static_cast<unsigned long>(value[i] - '0');
+    }
+    return port >= 1 && port <= 65535;
+}
+
+// The boot listener's host:port. With NETBOOT_HTTP_HOST=auto it is re-read from the file
+// kvm-netboot publishes, so restarting kvm-netboot after a new lease is enough. Returns "" and
+// says why in *error when there is no usable published address.
+static std::string effective_http_host(std::string *error) {
+    if (!g_http_host_auto) return g_http_host;
+    int fd = open(g_http_host_file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (error) *error = "NETBOOT_HTTP_HOST is auto, and kvm-netboot has not published its address in " +
+                            g_http_host_file + ". Start or restart kvm-netboot.";
+        return "";
+    }
+    char buffer[128];
+    ssize_t count = read(fd, buffer, sizeof(buffer));
+    close(fd);
+    std::string host = count > 0 ? std::string(buffer, static_cast<size_t>(count)) : "";
+    while (!host.empty() && (host.back() == '\n' || host.back() == '\r')) host.pop_back();
+    if (count >= static_cast<ssize_t>(sizeof(buffer)) || !valid_host_port(host)) {
+        if (error) *error = g_http_host_file + " does not hold a valid host:port. Restart kvm-netboot.";
+        return "";
+    }
+    return host;
+}
+
+static std::string build_menu(const std::string &host) {
     std::ostringstream out;
     out << "#!ipxe\n";
-    out << "set boot-server " << g_http_host << "\n";
+    out << "set boot-server " << host << "\n";
     // A target whose boot order puts the network first must still reach its own disk when nobody
     // picked an image, so local boot is the default. Image ids never contain '_', so these labels
     // cannot collide with one.
@@ -411,11 +459,34 @@ static std::string build_menu() {
 static bool write_menu() {
     // Without a loaded catalog the menu would list no images, so keep the one already there.
     if (!g_catalog_error.empty()) return false;
+    std::string host = effective_http_host(nullptr);
+    if (host.empty()) {
+        // The menu cannot name its server yet. Leave the file alone: refresh_menu_host() writes it
+        // once kvm-netboot publishes the address, and GET /api/netboot reports why until then.
+        // Without that address dnsmasq is not running, so no target is sent to this menu.
+        g_menu_host.clear();
+        return true;
+    }
     fs::path parent = fs::path(g_menu_path).parent_path();
     std::error_code ec;
     fs::create_directories(parent, ec);
-    if (ec) return false;
-    return write_atomic_file(g_menu_path, build_menu(), 0644);
+    if (ec || !write_atomic_file(g_menu_path, build_menu(host), 0644)) return false;
+    g_menu_host = host;
+    return true;
+}
+
+// NETBOOT_HTTP_HOST=auto: rewrite the menu when kvm-netboot published a different address.
+static void refresh_menu_host() {
+    if (!g_initialized || !g_http_host_auto || !g_catalog_error.empty()) return;
+    std::string host = effective_http_host(nullptr);
+    if (host.empty() || host == g_menu_host) return;
+    if (write_menu()) {
+        g_menu_failed_host.clear();
+        std::fprintf(stderr, "Netboot: boot server is now %s; iPXE menu rewritten\n", host.c_str());
+    } else if (g_menu_failed_host != host) {
+        g_menu_failed_host = host;
+        std::fprintf(stderr, "Netboot: warning: could not rewrite the iPXE menu for boot server %s\n", host.c_str());
+    }
 }
 
 static bool valid_http_url(const std::string &url) {
@@ -1162,8 +1233,16 @@ static bool route_netboot(struct mg_connection *c) {
         add_string(body, "controlStatus", g_control_status);
         if (!g_control_error.empty()) add_string(body, "controlError", g_control_error);
     }
-    add_string(body, "host", g_http_host);
-    add_string(body, "menuUrl", "http://" + g_http_host + "/boot/menu.ipxe");
+    refresh_menu_host();
+    std::string host_error;
+    std::string host = effective_http_host(&host_error);
+    add_string(body, "hostStatus", host.empty() ? "unresolved" : "ok");
+    if (host.empty()) {
+        add_string(body, "hostError", host_error);
+    } else {
+        add_string(body, "host", host);
+        add_string(body, "menuUrl", "http://" + host + "/boot/menu.ipxe");
+    }
     add_string(body, "imageRoot", g_image_root);
     cJSON_AddNumberToObject(body, "imageCount", static_cast<double>(g_images.size()));
     add_catalog_status(body);
@@ -1279,22 +1358,19 @@ static bool serve_image(struct mg_connection *c, struct mg_http_message *hm, con
     return true;
 }
 
-static bool valid_config_host(const std::string &host) {
-    if (host.empty() || host.size() > 255 || host.find_first_of("/\\ \t\r\n") != std::string::npos) return false;
-    for (unsigned char ch : host) if (!(std::isalnum(ch) || ch == '.' || ch == ':' || ch == '-' || ch == '[' || ch == ']')) return false;
-    return true;
-}
-
 }  // namespace
 
 bool netboot_init() {
     g_image_root = env_or("NETBOOT_IMAGE_ROOT", "netboot/images");
     g_http_host = env_or("NETBOOT_HTTP_HOST", "192.168.66.1:8000");
+    g_http_host_auto = g_http_host == "auto" || g_http_host.rfind("auto:", 0) == 0;
+    g_http_host_file = env_or("NETBOOT_RUN_DIR", "/run/kvm-netboot") + "/http-host";
+    g_menu_host.clear();
     g_menu_path = env_or("NETBOOT_MENU_PATH", "netboot/http/boot/menu.ipxe");
     g_max_image_bytes = 8ULL * 1024 * 1024 * 1024;
     parse_unsigned_env("NETBOOT_MAX_IMAGE_BYTES", &g_max_image_bytes);
     g_enabled = parse_bool_env("NETBOOT_ENABLED", parse_bool_env("ENABLE", false));
-    if (!valid_config_host(g_http_host)) {
+    if (!g_http_host_auto && !valid_config_host(g_http_host)) {
         std::fprintf(stderr, "Netboot: invalid NETBOOT_HTTP_HOST; using 192.168.66.1:8000\n");
         g_http_host = "192.168.66.1:8000";
     }
@@ -1346,6 +1422,7 @@ bool netboot_init() {
 bool netboot_enabled() { return g_enabled; }
 
 void netboot_poll() {
+    refresh_menu_host();
     std::vector<std::string> ready;
     {
         std::lock_guard<std::mutex> lock(g_download_mutex);

@@ -1,7 +1,9 @@
 """Host-side netboot API integration tests; run after `make` on Linux."""
 
 import json
+from pathlib import Path
 import socket
+import tempfile
 import time
 import unittest
 
@@ -684,6 +686,66 @@ class NetbootApiTest(unittest.TestCase):
                 self.assertEqual(self.request("/api/boot-images/import", "POST", {
                     "source": "ipxe", "name": "Unsafe", "url": bad,
                 })[0], 400)
+
+    def test_auto_http_host_follows_the_address_kvm_netboot_published(self):
+        run = tempfile.TemporaryDirectory(prefix="kvm-netboot-run-")
+        self.addCleanup(run.cleanup)
+        published = Path(run.name) / "http-host"
+        server = ServerFixture(extra_env={"NETBOOT_HTTP_HOST": "auto:8001", "NETBOOT_RUN_DIR": run.name})
+        self.addCleanup(server.stop)
+        server.start()
+        menu = server.root / "http" / "boot" / "menu.ipxe"
+
+        def netboot():
+            status, _, body = server.request("/api/netboot")
+            self.assertEqual(status, 200)
+            return json.loads(body)
+
+        def wait_for_menu(line):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if menu.exists() and line in menu.read_text().splitlines():
+                    return
+                time.sleep(0.05)
+            self.fail(f"The menu never had {line!r}")
+
+        # kvm-web starts before kvm-netboot: no menu that names a wrong server, and the status says why.
+        state = netboot()
+        self.assertEqual(state["hostStatus"], "unresolved")
+        self.assertIn("has not published", state["hostError"])
+        self.assertNotIn("host", state)
+        self.assertNotIn("menuUrl", state)
+        (server.images / "local.img").write_bytes(b"disk")
+        status, _, body = server.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "local.img", "name": "Local disk"})
+        self.assertEqual(status, 201, body)
+        self.assertFalse(menu.exists())
+
+        # Each start of kvm-netboot publishes the current address; the menu follows within a poll.
+        for address in ("100.69.0.120:8001", "100.69.0.122:8001"):
+            with self.subTest(address=address):
+                published.write_text(address + "\n")
+                wait_for_menu(f"set boot-server {address}")
+                self.assertIn("local.img", menu.read_text())
+                state = netboot()
+                self.assertEqual((state["hostStatus"], state["host"], state["menuUrl"]),
+                                 ("ok", address, f"http://{address}/boot/menu.ipxe"))
+
+        # Something that is not a host:port is reported and never reaches the menu.
+        for text in ("100.69.0.122:8001;reboot\n", "100.69.0.122\n", "x" * 200):
+            with self.subTest(text=text):
+                published.write_text(text)
+                state = netboot()
+                self.assertEqual(state["hostStatus"], "unresolved")
+                self.assertIn("does not hold a valid host:port", state["hostError"])
+                self.assertIn("set boot-server 100.69.0.122:8001", menu.read_text().splitlines())
+        published.unlink()
+        self.assertEqual(netboot()["hostStatus"], "unresolved")
+
+    def test_fixed_http_host_reports_ok(self):
+        state = json.loads(self.request("/api/netboot")[2])
+        self.assertEqual((state["hostStatus"], state["host"]), ("ok", NETBOOT_HOST))
+        self.assertNotIn("hostError", state)
 
 
 if __name__ == "__main__":

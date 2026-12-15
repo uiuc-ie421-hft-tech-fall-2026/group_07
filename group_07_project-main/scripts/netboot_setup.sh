@@ -9,6 +9,10 @@ if [[ ! -r "$config" ]]; then
 fi
 # The configuration is installed root-owned by install.sh.
 source "$config"
+# The boot listener's host:port, for kvm-boot-http and kvm-web. It is published once dnsmasq's
+# configuration is ready, so drop the last one first: nobody should use an old address meanwhile.
+http_host_file="$run_dir/http-host"
+rm -f "$http_host_file"
 
 if [[ "${ENABLE:-0}" != 1 ]]; then
   echo "Netboot disabled in $config"
@@ -27,6 +31,31 @@ mode=${NETBOOT_MODE:-isolated}
 
 [[ "${IFACE:-}" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo "Invalid IFACE" >&2; exit 1; }
 ip link show dev "$IFACE" >/dev/null || { echo "Boot interface $IFACE does not exist" >&2; exit 1; }
+# In proxy mode ADDR=auto takes the hub's LAN address from IFACE, for a router lease that cannot be
+# reserved. A new lease needs a restart of kvm-netboot.
+if [[ "${ADDR:-}" == auto ]]; then
+  [[ "$mode" == proxy ]] || { echo "Invalid ADDR (auto works only with NETBOOT_MODE=proxy)" >&2; exit 1; }
+  if ! lan_addrs=$(ip -o -4 addr show dev "$IFACE" scope global); then
+    echo "Failed to query the addresses of $IFACE" >&2
+    exit 1
+  fi
+  if [[ ! "$lan_addrs" =~ inet\ ([0-9./]+) ]]; then
+    echo "ADDR=auto, but $IFACE has no IPv4 address. Wait for its DHCP lease, then restart kvm-netboot." >&2
+    exit 1
+  fi
+  ADDR=${BASH_REMATCH[1]}
+  echo "ADDR=auto: using $ADDR from $IFACE"
+fi
+# NETBOOT_HTTP_HOST=auto or auto:<port> (proxy mode only) is that address, on port 8001 or <port>.
+case "${NETBOOT_HTTP_HOST:-}" in
+  auto|auto:*)
+    [[ "$mode" == proxy ]] || { echo "Invalid NETBOOT_HTTP_HOST (auto works only with NETBOOT_MODE=proxy)" >&2; exit 1; }
+    http_port=8001
+    [[ "$NETBOOT_HTTP_HOST" == auto:* ]] && http_port=${NETBOOT_HTTP_HOST#auto:}
+    http_host="${ADDR:-}"
+    http_host="${http_host%%/*}:$http_port" ;;
+  *) http_host=${NETBOOT_HTTP_HOST:-} ;;
+esac
 if [[ "$mode" == isolated ]]; then
   # Do not bind a DHCP server to the Pi's management/uplink interface.
   if ! default_routes=$(ip -4 route show default dev "$IFACE"); then
@@ -52,7 +81,7 @@ fi
 # dnsmasq lines that depend on the mode: in isolated mode one dhcp-host line per
 # NETBOOT_RESERVATIONS entry ("mac=ip ...", e.g. the rescue target's NFS address); in proxy mode
 # the proxy range and the MAC allow-list.
-mode_lines=$(python3 - "$mode" "${ADDR:-}" "${NETMASK:-}" "${DHCP_RANGE:-}" "${NETBOOT_HTTP_HOST:-}" \
+mode_lines=$(python3 - "$mode" "${ADDR:-}" "${NETMASK:-}" "${DHCP_RANGE:-}" "$http_host" \
     "${NETBOOT_RESERVATIONS:-}" "${NETBOOT_PROXY_MACS:-}" <<'PY'
 import ipaddress
 import re
@@ -133,7 +162,7 @@ if [[ "$mode" == proxy ]]; then
   # The LAN address comes from the router or the system's network setup; never change it here.
   if ! ip -o -4 addr show dev "$IFACE" | grep -Fq " $ADDR "; then
     echo "$IFACE does not have the address $ADDR. In proxy mode ADDR must be the hub's current LAN" \
-      "address on $IFACE (reserve it on the router so it does not change)." >&2
+      "address on $IFACE. Reserve it on the router so it does not change, or set ADDR=auto." >&2
     exit 1
   fi
 else
@@ -178,7 +207,7 @@ EOC
 pxe-service=tag:!ipxe,x86PC,"KVM hub network boot",undionly.kpxe
 pxe-service=tag:!ipxe,X86-64_EFI,"KVM hub network boot",snponly.efi
 pxe-service=tag:!ipxe,BC_EFI,"KVM hub network boot",snponly.efi
-dhcp-boot=tag:ipxe,http://$NETBOOT_HTTP_HOST/boot/menu.ipxe
+dhcp-boot=tag:ipxe,http://$http_host/boot/menu.ipxe
 EOC
   else
     cat <<EOC
@@ -186,11 +215,13 @@ dhcp-match=set:efi64,option:client-arch,7
 dhcp-match=set:efi64,option:client-arch,9
 dhcp-boot=tag:!ipxe,tag:efi64,snponly.efi
 dhcp-boot=tag:!ipxe,tag:!efi64,undionly.kpxe
-dhcp-boot=tag:ipxe,http://$NETBOOT_HTTP_HOST/boot/menu.ipxe
+dhcp-boot=tag:ipxe,http://$http_host/boot/menu.ipxe
 EOC
   fi
   echo log-dhcp
 } > "$run_dir/dnsmasq.conf"
 
 dnsmasq --test --conf-file="$run_dir/dnsmasq.conf"
+printf '%s\n' "$http_host" > "$http_host_file.tmp"
+mv -f "$http_host_file.tmp" "$http_host_file"
 exec dnsmasq --no-daemon --conf-file="$run_dir/dnsmasq.conf"

@@ -11,11 +11,22 @@ Run this helper as root on the Pi only after the isolated boot interface and ser
 | Mode | Wiring | What the hub's dnsmasq does |
 | --- | --- | --- |
 | `isolated` (default) | A port wired to the targets alone, such as a USB Ethernet adapter cabled straight to the target's NIC | Is the only DHCP server there: adds `ADDR` to `IFACE`, leases from `DHCP_RANGE` with no router or DNS, and fixed addresses from `NETBOOT_RESERVATIONS`. It refuses a port with a default route, and one where kvm-hub-net already serves DHCP. |
-| `proxy` | The hub's LAN port, on the same network (VLAN) as the target, with a router handing out addresses | Proxy DHCP: offers no lease and answers only the boot requests of the MAC addresses in `NETBOOT_PROXY_MACS`. Every other machine on the LAN is ignored (dnsmasq logs `proxy-ignored`). It never changes the port's address; `ADDR` must be the address the port already has, so reserve the hub's address on the router. |
+| `proxy` | The hub's LAN port, on the same network (VLAN) as the target, with a router handing out addresses | Proxy DHCP: offers no lease and answers only the boot requests of the MAC addresses in `NETBOOT_PROXY_MACS`. Every other machine on the LAN is ignored (dnsmasq logs `proxy-ignored`). It never changes the port's address; `ADDR` must be the address the port already has, so reserve the hub's address on the router, or use `ADDR=auto` (below). |
 
 In proxy mode the router still gives the target its address, gateway and DNS, so the target can reach the internet while netbooting and keeps its normal network afterwards. Fixed addresses (for example the Alpine rescue target's NFS address) are reserved on the router; `NETBOOT_RESERVATIONS` is refused. The boot listener (`NETBOOT_HTTP_HOST`, port 8001) is on the LAN address, so anyone on the LAN can download the menu and the registered images without a login.
 
 Both modes hand BIOS clients `undionly.kpxe` and UEFI clients `snponly.efi` over TFTP, then point iPXE at `http://NETBOOT_HTTP_HOST/boot/menu.ipxe`. Both loaders drive the NIC through the firmware's own network driver. The full `ipxe.efi` brings its own drivers, and on the X9's Intel 82574 it hung while configuring the port on about half the boots.
+
+### A LAN address that can change (`ADDR=auto`)
+
+If the router's lease for the hub cannot be reserved, set `ADDR=auto` and `NETBOOT_HTTP_HOST=auto:8001` (plain `auto` also means port 8001) in proxy mode. Isolated mode refuses `auto`.
+
+- Each time `kvm-netboot` starts, `netboot_setup.sh` takes the first global IPv4 address on `IFACE` (`ip -o -4 addr show dev IFACE scope global`) and uses it for the proxy range and the menu URL. With no address on `IFACE` it stops with an error; start it again once the port has its lease.
+- It writes the boot listener's `host:port` to `/run/kvm-netboot/http-host` just before dnsmasq starts, and removes the file when it starts or stops.
+- `kvm-boot-http` waits up to 30 seconds for that file and binds to its address.
+- kvm-web reads the file every second and rewrites the boot menu's `set boot-server` line when it changes. `GET /api/netboot` reports `hostStatus: "ok"` with `host` and `menuUrl`, or `hostStatus: "unresolved"` with the reason in `hostError` when the file is missing or not a `host:port`. Until then it leaves the menu file as it is.
+
+A new lease is not picked up by itself. After the hub's address changes, run `systemctl restart kvm-netboot`; it restarts `kvm-boot-http` with it, and kvm-web follows within a second. A fixed `ADDR` and `NETBOOT_HTTP_HOST` work as before; `auto` can also be used for just one of them.
 
 ## The boot menu
 

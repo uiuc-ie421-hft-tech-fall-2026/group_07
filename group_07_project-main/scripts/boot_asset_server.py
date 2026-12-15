@@ -8,9 +8,43 @@ from pathlib import Path
 import re
 import stat
 import sys
+import time
 
 
-def load_config(path):
+def published_host(run_dir, wait_seconds):
+    """Return the host:port netboot_setup.sh published for NETBOOT_HTTP_HOST=auto.
+
+    kvm-boot-http starts right after kvm-netboot, whose setup script writes the file only once
+    dnsmasq's configuration is ready, so wait a little for it.
+    """
+    path = Path(run_dir) / "http-host"
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            text = path.read_text()
+            break
+        except FileNotFoundError:
+            if time.monotonic() >= deadline:
+                raise ValueError(f"NETBOOT_HTTP_HOST is auto, but kvm-netboot has not published its address in {path}") from None
+            time.sleep(0.5)
+    http_host = text.strip()
+    try:
+        valid_host_port(http_host)
+    except ValueError:
+        raise ValueError(f"{path} does not hold an IPv4 host:port") from None
+    return http_host
+
+
+def valid_host_port(http_host):
+    """Split an IPv4 host:port, or raise ValueError."""
+    host, port = http_host.rsplit(":", 1)
+    ipaddress.IPv4Address(host)
+    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError("invalid port")
+    return host, int(port)
+
+
+def load_config(path, run_dir="/run/kvm-netboot", wait_seconds=30):
     values = {}
     for line in Path(path).read_text().splitlines():
         line = line.strip()
@@ -24,17 +58,26 @@ def load_config(path):
         values[key] = value.strip().strip('"\'')
     if values.get("ENABLE") != "1":
         return None
-    host, port = values["NETBOOT_HTTP_HOST"].rsplit(":", 1)
-    address = ipaddress.IPv4Interface(values["ADDR"])
-    if ipaddress.IPv4Address(host) != address.ip or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
-        raise ValueError("NETBOOT_HTTP_HOST must use ADDR and a valid port")
+    http_host = values["NETBOOT_HTTP_HOST"]
+    if http_host == "auto" or http_host.startswith("auto:"):
+        # The setup script resolves auto to the address on IFACE, the same one dnsmasq hands out.
+        if values.get("NETBOOT_MODE", "isolated") != "proxy":
+            raise ValueError("NETBOOT_HTTP_HOST=auto works only with NETBOOT_MODE=proxy")
+        http_host = published_host(run_dir, wait_seconds)
+    try:
+        host, port = valid_host_port(http_host)
+        # ADDR=auto (proxy mode) is whatever address IFACE has; binding fails if host is not one.
+        if values["ADDR"] != "auto" and ipaddress.IPv4Address(host) != ipaddress.IPv4Interface(values["ADDR"]).ip:
+            raise ValueError
+    except ValueError:
+        raise ValueError("NETBOOT_HTTP_HOST must use ADDR and a valid port") from None
     root = Path(values["NETBOOT_IMAGE_ROOT"])
     menu = Path(values["NETBOOT_MENU_PATH"])
     rescue = Path(values.get("NETBOOT_RESCUE_ROOT", "/var/lib/kvm/rescue/alpine"))
     if (not root.is_absolute() or not menu.is_absolute() or not rescue.is_absolute() or
             root.is_symlink() or menu.is_symlink() or rescue.is_symlink()):
         raise ValueError("boot asset paths must be absolute and must not be symlinks")
-    return host, int(port), root, menu, rescue
+    return host, port, root, menu, rescue
 
 
 def open_rescue_file(root, segments):
@@ -143,7 +186,8 @@ def make_handler(image_root, menu_path, rescue_root=None):
 
 
 def main():
-    config = load_config(os.environ.get("NETBOOT_CONFIG_FILE", "/etc/pikvm/netboot.conf"))
+    config = load_config(os.environ.get("NETBOOT_CONFIG_FILE", "/etc/pikvm/netboot.conf"),
+                         os.environ.get("NETBOOT_RUN_DIR", "/run/kvm-netboot"))
     if config is None:
         print("Boot asset server disabled")
         return 0
