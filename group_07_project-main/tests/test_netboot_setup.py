@@ -55,8 +55,13 @@ case "$*" in
   '-4 route show default dev boot0')
     if [ "$KVM_FAKE_ROUTE_FAILURE" = 1 ]; then exit 2; fi
     if [ "$KVM_FAKE_DEFAULT_ROUTE" = 1 ]; then echo 'default via 192.168.66.254 dev boot0'; fi ;;
-  '-o -4 addr show dev boot0')
-    if [ "$KVM_FAKE_HAS_ADDR" = 1 ]; then echo '2: boot0 inet 192.168.66.1/24 scope global boot0'; fi ;;
+  '-o -4 addr show dev boot0'|'-o -4 addr show dev boot0 scope global')
+    if [ "$KVM_FAKE_HAS_ADDR" = 1 ]; then echo '2: boot0 inet 192.168.66.1/24 scope global boot0'; fi
+    # A router lease as ip prints it, then a second address that ADDR=auto must not take.
+    if [ -n "${KVM_FAKE_LAN_ADDR:-}" ]; then
+      echo "2: boot0    inet $KVM_FAKE_LAN_ADDR brd 100.69.1.255 scope global dynamic noprefixroute boot0\\       valid_lft 85754sec preferred_lft 85754sec"
+      echo '2: boot0    inet 10.9.9.9/24 scope global secondary boot0\\       valid_lft forever preferred_lft forever'
+    fi ;;
   'link set dev boot0 up'|'-4 addr add 192.168.66.1/24 dev boot0') : ;;
   *) echo "Unexpected ip command: $*" >&2; exit 99 ;;
 esac
@@ -192,6 +197,19 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
         result = self.run_setup()
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertFalse(any("--no-daemon" in command for command in self.commands()))
+        self.assertFalse((self.root / "run/http-host").exists())
+
+    def test_publishes_the_boot_listener_and_drops_a_stale_one(self):
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        published = self.root / "run/http-host"
+        self.assertEqual(published.read_text(), "192.168.66.1:8000\n")
+        # A run that stops early, or a disabled one, leaves no address for the listeners to use.
+        for updates in ({"ADDR": "garbage"}, {"ENABLE": "0"}):
+            with self.subTest(updates=updates):
+                published.write_text("192.168.66.9:8000\n")
+                self.run_setup(**updates)
+                self.assertFalse(published.exists())
 
     def test_port_already_serving_hub_net_dhcp_is_refused(self):
         hub_net = self.root / "hub-net"
@@ -262,6 +280,56 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"Invalid {field}", result.stderr)
                 self.assertFalse(any("dnsmasq" in c for c in self.commands()))
+
+    def test_proxy_auto_addr_takes_the_lan_lease(self):
+        self.env["KVM_FAKE_DEFAULT_ROUTE"] = "1"
+        self.env["KVM_FAKE_LAN_ADDR"] = "100.69.0.120/23"
+        for http_host, published in (("auto", "100.69.0.120:8001"), ("auto:9000", "100.69.0.120:9000"),
+                                     ("100.69.0.120:8002", "100.69.0.120:8002")):
+            with self.subTest(http_host=http_host):
+                self.log.unlink(missing_ok=True)
+                result = self.run_setup(**self.PROXY, ADDR="auto", NETBOOT_HTTP_HOST=http_host)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("using 100.69.0.120/23 from boot0", result.stdout)
+                lines = (self.root / "run/dnsmasq.conf").read_text().splitlines()
+                self.assertIn("dhcp-range=100.69.0.0,proxy,255.255.254.0", lines)
+                self.assertIn(f"dhcp-boot=tag:ipxe,http://{published}/boot/menu.ipxe", lines)
+                self.assertEqual((self.root / "run/http-host").read_text(), published + "\n")
+                commands = self.commands()
+                self.assertIn("ip -o -4 addr show dev boot0 scope global", commands)
+                self.assertFalse(any("link set" in c or "addr add" in c for c in commands), commands)
+
+    def test_proxy_auto_http_host_uses_a_fixed_addr(self):
+        self.env["KVM_FAKE_HAS_ADDR"] = "1"
+        result = self.run_setup(**self.PROXY, NETBOOT_HTTP_HOST="auto")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dhcp-boot=tag:ipxe,http://192.168.66.1:8001/boot/menu.ipxe",
+                      (self.root / "run/dnsmasq.conf").read_text().splitlines())
+        self.assertFalse(any("scope global" in c for c in self.commands()))
+
+    def test_proxy_auto_addr_needs_an_address_on_the_port(self):
+        result = self.run_setup(**self.PROXY, ADDR="auto", NETBOOT_HTTP_HOST="auto")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("boot0 has no IPv4 address", result.stderr)
+        self.assertFalse(any("dnsmasq" in c for c in self.commands()))
+        self.assertFalse((self.root / "run/http-host").exists())
+
+    def test_auto_is_checked_and_needs_proxy_mode(self):
+        self.env["KVM_FAKE_LAN_ADDR"] = "100.69.0.120/23"
+        for updates, field in (({"ADDR": "auto"}, "ADDR"),
+                               ({"NETBOOT_HTTP_HOST": "auto"}, "NETBOOT_HTTP_HOST"),
+                               ({"NETBOOT_HTTP_HOST": "auto:8001"}, "NETBOOT_HTTP_HOST"),
+                               ({**self.PROXY, "ADDR": "auto", "NETBOOT_HTTP_HOST": "auto:0"}, "NETBOOT_HTTP_HOST"),
+                               ({**self.PROXY, "ADDR": "auto", "NETBOOT_HTTP_HOST": "auto:x"}, "NETBOOT_HTTP_HOST"),
+                               ({**self.PROXY, "ADDR": "auto", "NETBOOT_HTTP_HOST": "autox"}, "NETBOOT_HTTP_HOST"),
+                               ({**self.PROXY, "ADDR": "auto", "NETBOOT_HTTP_HOST": "100.69.0.121:8001"},
+                                "NETBOOT_HTTP_HOST")):
+            with self.subTest(updates=updates):
+                self.log.unlink(missing_ok=True)
+                result = self.run_setup(**updates)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid {field}", result.stderr)
+                self.assertFalse(any("link set" in c or "addr add" in c or "dnsmasq" in c for c in self.commands()))
 
 
 if __name__ == "__main__":

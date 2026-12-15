@@ -7,6 +7,9 @@ ConditionPathExists=/etc/pikvm/netboot.conf
 [Service]
 Type=simple
 ExecStart=/opt/pikvm/scripts/netboot_setup.sh
+# The setup script publishes the boot listener's address here. A stopped service has none, so a
+# restart's kvm-boot-http waits for the new one instead of binding the old.
+ExecStopPost=/bin/rm -f /run/kvm-netboot/http-host
 Restart=on-failure
 RestartSec=5
 
