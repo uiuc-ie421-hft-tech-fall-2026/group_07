@@ -15,7 +15,7 @@ Run this helper as root on the Pi only after the isolated boot interface and ser
 
 In proxy mode the router still gives the target its address, gateway and DNS, so the target can reach the internet while netbooting and keeps its normal network afterwards. Fixed addresses (for example the Alpine rescue target's NFS address) are reserved on the router; `NETBOOT_RESERVATIONS` is refused. The boot listener (`NETBOOT_HTTP_HOST`, port 8001) is on the LAN address, so anyone on the LAN can download the menu and the registered images without a login.
 
-Both modes hand BIOS clients `undionly.kpxe` and UEFI clients `ipxe.efi` over TFTP, then point iPXE at `http://NETBOOT_HTTP_HOST/boot/menu.ipxe`.
+Both modes hand BIOS clients `undionly.kpxe` and UEFI clients `snponly.efi` over TFTP, then point iPXE at `http://NETBOOT_HTTP_HOST/boot/menu.ipxe`. Both loaders drive the NIC through the firmware's own network driver. The full `ipxe.efi` brings its own drivers, and on the X9's Intel 82574 it hung while configuring the port on about half the boots.
 
 ## The boot menu
 

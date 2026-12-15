@@ -155,8 +155,11 @@ copy_ipxe() {
   echo "Missing $filename; install the ipxe package or copy it into $TFTP_ROOT" >&2
   [[ -r "$TFTP_ROOT/$filename" ]]
 }
+# Both loaders drive the NIC through the firmware's own network driver (UNDI on BIOS, SNP on
+# UEFI). The full ipxe.efi brings its own NIC drivers, and on the X9's Intel 82574 it hung while
+# configuring the port on about half the boots.
 copy_ipxe undionly.kpxe
-copy_ipxe ipxe.efi
+copy_ipxe snponly.efi
 
 {
   cat <<EOC
@@ -173,15 +176,15 @@ EOC
     # so dnsmasq sends them as they are. 7 and 9 are both x86-64 UEFI.
     cat <<EOC
 pxe-service=tag:!ipxe,x86PC,"KVM hub network boot",undionly.kpxe
-pxe-service=tag:!ipxe,X86-64_EFI,"KVM hub network boot",ipxe.efi
-pxe-service=tag:!ipxe,BC_EFI,"KVM hub network boot",ipxe.efi
+pxe-service=tag:!ipxe,X86-64_EFI,"KVM hub network boot",snponly.efi
+pxe-service=tag:!ipxe,BC_EFI,"KVM hub network boot",snponly.efi
 dhcp-boot=tag:ipxe,http://$NETBOOT_HTTP_HOST/boot/menu.ipxe
 EOC
   else
     cat <<EOC
 dhcp-match=set:efi64,option:client-arch,7
 dhcp-match=set:efi64,option:client-arch,9
-dhcp-boot=tag:!ipxe,tag:efi64,ipxe.efi
+dhcp-boot=tag:!ipxe,tag:efi64,snponly.efi
 dhcp-boot=tag:!ipxe,tag:!efi64,undionly.kpxe
 dhcp-boot=tag:ipxe,http://$NETBOOT_HTTP_HOST/boot/menu.ipxe
 EOC

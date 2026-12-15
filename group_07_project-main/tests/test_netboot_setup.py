@@ -32,7 +32,7 @@ class NetbootSetupTest(unittest.TestCase):
         self.bin.mkdir()
         self.tftp = self.root / "tftp"
         self.tftp.mkdir()
-        for image in ("undionly.kpxe", "ipxe.efi"):
+        for image in ("undionly.kpxe", "snponly.efi"):
             (self.tftp / image).write_text("test bootloader")
         self.config = self.root / "netboot.conf"
         self.log = self.root / "commands.log"
@@ -148,7 +148,7 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
                     "enable-tftp", f"tftp-root={self.tftp}", "dhcp-match=set:ipxe,175",
                     "dhcp-match=set:efi64,option:client-arch,7",
                     "dhcp-match=set:efi64,option:client-arch,9",
-                    "dhcp-boot=tag:!ipxe,tag:efi64,ipxe.efi",
+                    "dhcp-boot=tag:!ipxe,tag:efi64,snponly.efi",
                     "dhcp-boot=tag:!ipxe,tag:!efi64,undionly.kpxe",
                     "dhcp-boot=tag:ipxe,http://192.168.66.1:8000/boot/menu.ipxe"]
         for line in required:
@@ -231,8 +231,8 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
                      "dhcp-host=52:54:00:ab:cd:01,set:kvmtarget", "dhcp-host=52:54:00:ab:cd:02,set:kvmtarget",
                      "dhcp-ignore=tag:!kvmtarget",
                      'pxe-service=tag:!ipxe,x86PC,"KVM hub network boot",undionly.kpxe',
-                     'pxe-service=tag:!ipxe,X86-64_EFI,"KVM hub network boot",ipxe.efi',
-                     'pxe-service=tag:!ipxe,BC_EFI,"KVM hub network boot",ipxe.efi',
+                     'pxe-service=tag:!ipxe,X86-64_EFI,"KVM hub network boot",snponly.efi',
+                     'pxe-service=tag:!ipxe,BC_EFI,"KVM hub network boot",snponly.efi',
                      "dhcp-boot=tag:ipxe,http://192.168.66.1:8000/boot/menu.ipxe"):
             self.assertIn(line, lines)
         for line in lines:
