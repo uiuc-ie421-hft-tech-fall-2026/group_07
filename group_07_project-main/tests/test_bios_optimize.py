@@ -173,6 +173,68 @@ class OptimizerCase(unittest.TestCase):
         return self.optimizer.get(plan_id)
 
 
+class SupermicroIfMatchBios(FakeRedfishBios):
+    """Like Supermicro X11/X12 firmware: a PATCH of the BIOS settings without If-Match gets HTTP 428,
+    a stale ETag gets 412, and the settings object's GET carries an ETag header."""
+
+    def __init__(self, *args, header=True, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.version = 1
+        self.header = header
+        self.if_match = []
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        tag = f'"settings-{self.version}"'
+        if method == "PATCH" and path == SETTINGS:
+            sent = (headers or {}).get("If-Match")
+            self.if_match.append(sent)
+            if sent is None:
+                return 428, {}, b'{"error": {"message": "If-Match required"}}'
+            if sent not in (tag, "*"):
+                return 412, {}, b'{"error": {"message": "ETag mismatch"}}'
+            self.version += 1
+        status, reply_headers, body = super().request(path, data, headers, timeout, method)
+        if path == SETTINGS and method is None and data is None:
+            if self.header:
+                reply_headers = {**reply_headers, "ETag": tag}
+            else:
+                body = json.dumps({**json.loads(body), "@odata.etag": tag}).encode()
+        return status, reply_headers, body
+
+
+class RedfishIfMatchTest(unittest.TestCase):
+    def client(self, bmc):
+        return redfish.RedfishClient({"host": "10.0.0.9", "user": "u", "password": "p"}, session=bmc,
+                                     base="https://10.0.0.9")
+
+    def test_a_patch_the_bmc_refuses_without_if_match_is_sent_again_with_its_etag(self):
+        for header in (True, False):   # the ETag header, or @odata.etag in the body
+            bmc = SupermicroIfMatchBios(DELL_ATTRIBUTES, header=header)
+            pending = bios.apply_redfish(self.client(bmc), SETTINGS, {"ProcVirtualization": "Enabled"}, ["OnReset"])
+            self.assertEqual(bmc.if_match, [None, '"settings-1"'])
+            self.assertEqual(bmc.tree[SETTINGS]["Attributes"], {"ProcVirtualization": "Enabled"})
+            self.assertEqual(pending["pending"], {"ProcVirtualization": "Enabled"})
+
+    def test_bmcs_that_need_no_if_match_get_none(self):
+        bmc = FakeRedfishBios(DELL_ATTRIBUTES)
+        client = self.client(bmc)
+        sent = []
+        original = bmc.request
+        bmc.request = lambda path, data=None, headers=None, timeout=None, method=None: (
+            sent.append((method, (headers or {}).get("If-Match"))), original(path, data, headers, timeout, method))[1]
+        bios.apply_redfish(client, SETTINGS, {"ProcVirtualization": "Enabled"}, ["OnReset"])
+        self.assertEqual([entry for entry in sent if entry[0] == "PATCH"], [("PATCH", None)])
+
+    def test_a_stale_etag_is_reported_not_retried(self):
+        bmc = SupermicroIfMatchBios(DELL_ATTRIBUTES)
+        client = self.client(bmc)
+        client.etag = lambda path: '"settings-0"'
+        with self.assertRaises(IpmiError) as caught:
+            client.patch(SETTINGS, {"Attributes": {"ProcVirtualization": "Enabled"}})
+        self.assertEqual(caught.exception.kind, "conflict")
+        self.assertEqual(bmc.if_match, [None, '"settings-0"'])
+
+
 class CatalogTest(unittest.TestCase):
     def test_profiles_name_known_settings_and_valid_targets(self):
         catalog = bios.catalog()

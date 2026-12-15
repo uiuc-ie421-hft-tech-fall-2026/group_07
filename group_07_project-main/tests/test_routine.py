@@ -511,10 +511,19 @@ class RoutineIntegrationTest(GatewayCase):
         self.assertEqual(clear[0]["actor"], "routine:hosted-agent (approved by alice)")
         for tool in ("routine_sweep", "routine_plan", "routine_proposal", "agent_approval"):
             self.assertIn(tool, [entry["tool"] for entry in audit])
-        self.wait_for(lambda: len(self.console_records) == 3)   # posted just after the outcome is saved
-        self.assertEqual([r["action"] for r in self.console_records], ["routine_sweep", "routine_sweep",
-                                                                       "routine_action"])
-        self.assertEqual(self.console_records[-1]["meta"]["outcome"], "done")
+        routine_records = lambda: [r for r in self.console_records if r["source"] == "kvm-hub"]
+        self.wait_for(lambda: len(routine_records()) == 3)   # posted just after the outcome is saved
+        self.assertEqual([r["action"] for r in routine_records()], ["routine_sweep", "routine_sweep",
+                                                                    "routine_action"])
+        self.assertEqual(routine_records()[-1]["meta"]["outcome"], "done")
+        # The hub's own audit records reach the console too (console_audit.forward), once each.
+        self.wait_for(lambda: any(r["action"] == "clear_event_log" for r in self.console_records))
+        tools = [r for r in self.console_records if r["source"] == "kvm-mcp"]
+        cleared = [r for r in tools if r["action"] == "clear_event_log"]
+        self.assertEqual(len(cleared), 1)
+        self.assertEqual((cleared[0]["user"], cleared[0]["target"], cleared[0]["result"]),
+                         ("routine:hosted-agent (approved by alice)", "x9-lab", "ok"))
+        self.assertNotIn("routine_sweep", [r["action"] for r in tools])   # routine.py sends its own
         runs_file = self.temp / "runs.json"
         output = io.StringIO()
         with contextlib.redirect_stdout(output):

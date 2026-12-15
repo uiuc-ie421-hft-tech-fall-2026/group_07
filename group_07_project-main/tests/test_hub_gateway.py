@@ -695,6 +695,60 @@ class HubApiTest(GatewayCase):
         self.assertEqual(status, 404)
         self.assertEqual(self.work.read_state()["power"], "on")
 
+    def test_virtual_media_from_the_servers_page(self):
+        class FakeMedia:
+            family = "fake"
+            def __init__(self):
+                self.calls = []
+            def capabilities(self):
+                return {"virtual_media": True}
+            def virtual_media_status(self):
+                return {"method": "fake", "devices": [{"id": "cd", "media_types": ["CD"], "inserted": False}]}
+            def mount_virtual_media(self, image):
+                self.calls.append(("mount", image["url"]))
+                return {"method": "fake", "image": image["url"], "inserted": True}
+            def unmount_virtual_media(self):
+                self.calls.append(("unmount",))
+                return {"method": "fake", "inserted": False}
+        media = FakeMedia()
+        hub = self.service.hub
+        original_driver = hub.driver
+        hub.driver = lambda server: media
+        self.addCleanup(setattr, hub, "driver", original_driver)
+        target = hub.targets["x9-lab"]
+        self.addCleanup(target.__setitem__, "vmedia_sources", list(target.get("vmedia_sources") or []))
+        target["vmedia_sources"] = []
+
+        self.assertEqual(self.json_request("GET", "/hub/api/vmedia")[0], 401)
+        status, listing = self.json_request("GET", "/hub/api/vmedia", headers={"Cookie": "session=view"})
+        self.assertEqual((status, listing["can_mount"]), (200, False))
+        self.assertEqual(listing["servers"], [{"server": "x9-lab", "sources": []}])
+        status, drive = self.json_request("GET", "/hub/api/vmedia/x9-lab", headers={"Cookie": "session=view"})
+        self.assertEqual((status, drive["devices"][0]["inserted"]), (200, False))
+        self.assertEqual(self.json_request("GET", "/hub/api/vmedia/missing", headers=self.OPERATOR)[0], 404)
+
+        image = {"action": "mount", "image": "smb://10.0.0.1/vmedia/rescue.iso"}
+        self.assertEqual(self.json_request("POST", "/hub/api/vmedia/x9-lab", image,
+                                           headers={"Cookie": "session=view"}),
+                         (403, {"error": "operator role required"}))
+        status, reply = self.json_request("POST", "/hub/api/vmedia/x9-lab", image, headers=self.OPERATOR)
+        self.assertEqual(status, 403)
+        self.assertIn("mounting virtual media is off", reply["error"])
+        target["vmedia_sources"] = ["smb://10.0.0.1/vmedia/"]
+        status, reply = self.json_request("POST", "/hub/api/vmedia/x9-lab",
+                                          {"action": "mount", "image": "smb://10.0.0.1/other/x.iso"}, headers=self.OPERATOR)
+        self.assertEqual(status, 403)
+        self.assertEqual(media.calls, [])
+        status, reply = self.json_request("POST", "/hub/api/vmedia/x9-lab", image, headers=self.OPERATOR)
+        self.assertEqual((status, reply["inserted"]), (200, True))
+        status, _ = self.json_request("POST", "/hub/api/vmedia/x9-lab", {"action": "unmount"}, headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.json_request("POST", "/hub/api/vmedia/x9-lab", {"action": "eject"},
+                                           headers=self.OPERATOR)[0], 400)
+        self.assertEqual(media.calls, [("mount", "smb://10.0.0.1/vmedia/rescue.iso"), ("unmount",)])
+        audited = [entry["tool"] for entry in map(json.loads, hub.audit_path.read_text().splitlines())]
+        self.assertIn("mount_virtual_media", audited)
+
     def test_ca_download_and_connect_details(self):
         status, headers, raw = self.request("GET", "/ca.crt")
         self.assertEqual(status, 200)

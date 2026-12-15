@@ -88,18 +88,26 @@ class RedfishClient:
         self.headers = {"Accept": "application/json", "Authorization": "Basic " + token, "OData-Version": "4.0"}
         self.cache = {}
 
-    def _send(self, path, body=None, method=None):
+    def _send(self, path, body=None, method=None, extra_headers=None, reply_headers=None):
         headers = dict(self.headers)
+        headers.update(extra_headers or {})
         data = None
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
         try:
-            status, _, payload = self.session.request(path, data, headers=headers, method=method)
+            status, response_headers, payload = self.session.request(path, data, headers=headers, method=method)
         except web.WebError as error:
             raise IpmiError(f"Redfish: {error}", "unreachable") from error
+        if reply_headers is not None:
+            reply_headers.update({str(key).lower(): value for key, value in (response_headers or {}).items()})
         if status in (401, 403):
             raise IpmiError("Redfish rejected the user name or password", "auth")
+        if status == 428:
+            raise IpmiError(f"Redfish {method or 'GET'} {path} needs an If-Match header (HTTP 428)", "precondition")
+        if status == 412:
+            raise IpmiError(f"Redfish {method or 'GET'} {path} was refused: the resource changed since it was "
+                            "read (HTTP 412); read it again and retry", "conflict")
         if status == 404:
             raise IpmiError(f"Redfish has no {path}", "unsupported")
         if status >= 400:
@@ -128,8 +136,24 @@ class RedfishClient:
     def post(self, path, body):
         return self._send(path, body)
 
+    def etag(self, path):
+        """The resource's current ETag: the ETag header of a fresh GET, else its @odata.etag."""
+        headers = {}
+        value = self._send(path, reply_headers=headers)
+        tag = headers.get("etag") or (value.get("@odata.etag") if isinstance(value, dict) else None)
+        return tag if isinstance(tag, str) and tag else None
+
     def patch(self, path, body):
-        return self._send(path, body, method="PATCH")
+        """PATCH, adding If-Match only when the BMC asks for it (HTTP 428): Supermicro X11 and later
+        refuse a PATCH of Bios settings, and some account and boot resources, without one. The
+        ETag comes from a fresh GET; with none, If-Match: * (any version), which those BMCs accept."""
+        try:
+            return self._send(path, body, method="PATCH")
+        except IpmiError as error:
+            if error.kind != "precondition":
+                raise
+        self.cache.pop(path, None)
+        return self._send(path, body, method="PATCH", extra_headers={"If-Match": self.etag(path) or "*"})
 
     def members(self, path, max_age=0):
         """The member resources of a collection (at most MAX_MEMBERS). A missing collection is empty."""

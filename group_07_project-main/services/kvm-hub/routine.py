@@ -38,14 +38,13 @@ import re
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 
 try:
     import fcntl
 except ImportError:  # not on Windows; the hub is Linux
     fcntl = None
 
+import console_audit as console_audit_module
 import targets as target_config
 from playbook import triage
 from recovery import iso, parse_iso, slug
@@ -229,31 +228,7 @@ class AlertLog:
 def console_audit(action, result, target, meta, user="routine (hub agent)"):
     """One record in kvm-web's audit log (POST /api/audit/internal, docs/AUTH.md), so the console's
     Activity view shows the agent's routine work. Best effort: "ok", or why it was not written."""
-    token_path = os.environ.get("KVM_AUDIT_TOKEN_PATH") or "/run/kvm/audit.token"
-    if token_path == "off":
-        return "off"
-    try:
-        token = Path(token_path).read_text().strip()
-    except OSError:
-        return "no token (kvm-web not running?)"
-    if not token:
-        return "no token (kvm-web not running?)"
-    base = (os.environ.get("KVM_WEB_URL") or "http://127.0.0.1:8000").rstrip("/")
-    body = json.dumps({"source": "kvm-hub", "action": action, "result": result, "user": user,
-                       "target": str(target)[:256], "meta": meta}, default=str).encode()
-    if len(body) > 8000:
-        body = json.dumps({"source": "kvm-hub", "action": action, "result": result, "user": user,
-                           "target": str(target)[:256], "meta": {"truncated": True}}).encode()
-    request = urllib.request.Request(base + "/api/audit/internal", data=body, method="POST",
-                                     headers={"Content-Type": "application/json", "X-KVM-Internal-Token": token})
-    try:
-        with urllib.request.urlopen(request, timeout=5) as response:
-            response.read(4096)
-        return "ok"
-    except urllib.error.HTTPError as error:
-        return f"refused ({error.code})"
-    except (OSError, ValueError) as error:
-        return f"unavailable ({short(error, 80)})"
+    return console_audit_module.send("kvm-hub", action, result, target, meta, user)
 
 
 # The sweep --------------------------------------------------------------------------------------

@@ -40,6 +40,7 @@ from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
 import sol  # noqa: E402
 import targets as target_config  # noqa: E402
 import vmedia  # noqa: E402
+import console_audit  # noqa: E402
 
 SERVER_NAME = "kvm-hub-bmc"
 SERVER_VERSION = "0.1.0"
@@ -286,6 +287,8 @@ class Hub(bios.BiosTools):
         hub = config.get("hub", {})
         self.audit_path = Path(hub.get("audit_log") or os.environ.get("KVM_BMC_AUDIT")
                                or "/var/log/kvm/bmc-mcp.jsonl")
+        # A copy of each record goes to the console's audit log (console_audit.py); None turns it off.
+        self.console_audit = console_audit.forward
 
     # Targets, detection and drivers
 
@@ -342,6 +345,8 @@ class Hub(bios.BiosTools):
                 handle.write(json.dumps(entry, sort_keys=True) + "\n")
         except OSError as error:
             print(f"warning: cannot write audit log {self.audit_path}: {error}", file=sys.stderr)
+        if self.console_audit:
+            self.console_audit(entry)
 
     # Dispatch
 

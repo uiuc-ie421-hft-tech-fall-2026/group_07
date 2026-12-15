@@ -32,7 +32,7 @@ MediaMTX receives the `token` query parameter with the request; it ignores param
 
 ### Internal audit records
 
-Local services append records to the audit log with `POST /api/audit/internal`. kvm-web writes a fresh random token to `/run/kvm/audit.token` (mode 0600; `KVM_AUDIT_TOKEN_PATH`, or `off` to disable the route) every time it starts, beside the monitor token. A request must carry it in `X-KVM-Internal-Token`, come from a loopback address, and carry no `X-Forwarded-For`, `X-Forwarded-Host` or `Forwarded` header, so nothing Caddy forwards is accepted; Caddy also answers this path with 404. A session cookie never counts, whatever its role.
+Local services append records to the audit log with `POST /api/audit/internal`. kvm-web writes a fresh random token to `/run/kvm/audit.token` (mode 0600; `KVM_AUDIT_TOKEN_PATH`, or `off` to disable the route) every time it starts, beside the monitor token. A request must carry it in `X-KVM-Internal-Token`, come from a loopback address, and carry no `X-Forwarded-For`, `X-Forwarded-Host` or `Forwarded` header, so nothing Caddy forwards is accepted; Caddy also answers this path with 404. A session cookie never counts, whatever its role. kvm-hub and kvm-mcp use it for every action they audit (`services/kvm-mcp/console_audit.py`): each record in their own JSONL log is also sent here in the background, with `source` `kvm-mcp`, the tool as the action, the server as the target and the caller as the user, so the console's Activity view shows the hub agent's, `/mcp` clients' and the Servers page's BMC actions. The routine check sends its own `kvm-hub` records (docs/ROUTINE-CHECKS.md).
 
 ```json
 {"source": "kvm-hub", "action": "playbook_takeover", "result": "ok",

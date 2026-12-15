@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="styles.css" />
     <script src="servers.js?v=attention1" defer></script>
     <script src="routine.js?v=routine1" defer></script>
+    <script src="vmedia.js?v=vmedia1" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -134,6 +135,25 @@
           <label id="routine-enabled-field" class="routine-toggle" hidden><input id="routine-enabled" type="checkbox" /> Run every day</label>
           <label id="routine-clear-grant-field" class="routine-toggle" hidden><input id="routine-clear-grant" type="checkbox" /> Allow approved routine event-log clears without full chat access</label>
         </div>
+      </section>
+
+      <section id="vmedia-card" class="summary-card" aria-labelledby="vmedia-title" hidden>
+        <div class="summary-top">
+          <h2 id="vmedia-title">Virtual media</h2>
+        </div>
+        <p class="summary-other">An ISO the BMC presents to the server as a USB CD-ROM (docs/BMC-VIRTUAL-MEDIA.md).</p>
+        <div class="summary-actions">
+          <label>Server <select id="vmedia-server"></select></label>
+          <button id="vmedia-read" class="btn" type="button">Read the drive</button>
+        </div>
+        <p id="vmedia-status" class="summary-headline" aria-live="polite"></p>
+        <div id="vmedia-form" class="summary-actions" hidden>
+          <label>Image <input id="vmedia-image" type="text" size="48" spellcheck="false" placeholder="smb://hub/vmedia/file.iso" /></label>
+          <button id="vmedia-mount" class="btn btn-primary" type="button">Insert</button>
+          <button id="vmedia-eject" class="btn" type="button">Eject</button>
+        </div>
+        <p id="vmedia-hint" class="summary-meta"></p>
+        <p id="vmedia-error" class="fleet-error" hidden></p>
       </section>
 
       <p id="fleet-empty" class="fleet-note-faint" hidden>No servers are configured. Add them to /etc/kvm/bmc-targets.ini on the hub (see config/bmc-targets.ini.example), then restart kvm-hub.</p>

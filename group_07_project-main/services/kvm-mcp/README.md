@@ -119,7 +119,7 @@ media is also off until the target's `vmedia_sources` lists the URL prefixes ima
 (for an X9, the hub's SMB1 share from `scripts/bmc_vmedia_share.sh`); see
 [docs/BMC-VIRTUAL-MEDIA.md](../../docs/BMC-VIRTUAL-MEDIA.md) for what the X9 needs and the live test. Tools are also
 annotated (`readOnlyHint`, `destructiveHint`) so MCP clients can ask before destructive calls.
-Everything above read access is appended to the audit log as JSON lines.
+Everything above read access is appended to the audit log as JSON lines, and a copy goes to the console's audit log through kvm-web's `POST /api/audit/internal` when kvm-web runs on the same machine (`console_audit.py`, docs/AUTH.md).
 
 ## Setup
 

@@ -1,12 +1,17 @@
 """Audit log reads from the tail and rotates at a size limit."""
 
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import time
 import unittest
 
 from server_fixture import ServerFixture
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services/kvm-mcp"))
+import console_audit  # noqa: E402
 
 
 SPARSE_PREFIX = 64 << 30
@@ -76,6 +81,38 @@ class AuditLogTest(unittest.TestCase):
             self.assertEqual(current[0]["action"], "netboot_request")
             newest = json.loads(server.request("/api/audit?limit=1")[2])
             self.assertEqual(newest[0]["action"], "netboot_request")
+
+
+
+    def test_hub_and_bmc_tool_records_reach_the_console_log(self):
+        """console_audit.py posts kvm-hub's and kvm-mcp's audit entries to POST /api/audit/internal."""
+        with tempfile.TemporaryDirectory() as directory:
+            server, log = self.start(directory)
+            token = server.root / "run" / "audit.token"
+            saved = {key: os.environ.get(key) for key in ("KVM_AUDIT_TOKEN_PATH", "KVM_WEB_URL")}
+            self.addCleanup(lambda: [os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
+                                     for key, value in saved.items()])
+            os.environ.update(KVM_AUDIT_TOKEN_PATH=str(token), KVM_WEB_URL=server.base)
+
+            entry = {"tool": "mount_virtual_media", "actor": "console:bob\n", "ok": True,
+                     "arguments": {"server": "x9-lab", "image": "smb://10.0.0.1/vmedia/a.iso"},
+                     "result": {"inserted": True}}
+            console_audit.forward(entry).join(10)
+            console_audit.forward({"tool": "hub_token_add", "actor": "alice", "ok": False,
+                                   "arguments": {"name": "laptop"}, "error": "x" * 5000}).join(10)
+            self.assertIsNone(console_audit.forward({"tool": "routine_sweep", "actor": "routine", "ok": True}))
+            records = [json.loads(line) for line in log.read_text().splitlines()]
+            mount = next(r for r in records if r["action"] == "mount_virtual_media")
+            self.assertEqual((mount["user"], mount["target"], mount["result"]), ("console:bob ", "x9-lab", "ok"))
+            self.assertEqual(mount["meta"]["source"], "kvm-mcp")
+            self.assertEqual(mount["meta"]["arguments"]["image"], "smb://10.0.0.1/vmedia/a.iso")
+            token_add = next(r for r in records if r["action"] == "hub_token_add")
+            self.assertEqual((token_add["target"], token_add["result"]), ("hub", "error"))
+            self.assertEqual(token_add["meta"], {"truncated": True, "source": "kvm-mcp"})
+            self.assertNotIn("routine_sweep", [r["action"] for r in records])
+
+            os.environ["KVM_AUDIT_TOKEN_PATH"] = str(server.root / "missing.token")
+            self.assertEqual(console_audit.send("kvm-hub", "x", "ok", "hub", {}), "no token (kvm-web not running?)")
 
 
 if __name__ == "__main__":

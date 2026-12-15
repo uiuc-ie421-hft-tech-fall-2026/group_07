@@ -401,6 +401,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(404, {"error": "not found"})
         return self.send_json(*answer)
 
+    def vmedia_api(self, method, server, name, need):
+        """BMC virtual media from the Servers page: GET reads the drive, POST mounts or ejects
+        (operators; the image must lie under the server's vmedia_sources, as for the agent)."""
+        hub = self.service.hub
+        if server not in hub.targets:
+            return self.send_json(404, {"error": "server not found"})
+        if method == "GET":
+            tool, args, access = "virtual_media_status", {"server": server}, "read"
+        else:
+            if not need("operator"):
+                return
+            body = self.read_json()
+            action = body.get("action")
+            if action == "mount":
+                tool, args = "mount_virtual_media", {"server": server, "image": str(body.get("image") or "")}
+            elif action == "unmount":
+                tool, args = "unmount_virtual_media", {"server": server}
+            else:
+                return self.send_json(400, {"error": "action must be mount or unmount"})
+            access = "control"
+        try:
+            result, _ = hub.call(tool, args, caller={"name": "console:" + name, "access": access})
+        except mcp.ToolError as error:
+            status = {"denied": 403, "unsupported": 409}.get(error.kind, 400)
+            return self.send_json(status, {"error": str(error)})
+        except IpmiError as error:
+            status = {"busy": 409, "invalid": 400}.get(getattr(error, "kind", ""), 503)
+            return self.send_json(status, {"error": str(error)})
+        return self.send_json(200, result)
+
     # /hub/api
 
     def console_api(self, method, path):
@@ -507,6 +537,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"server": server,
                                             "linked_inventory_id": target.get("inventory_id") or None,
                                             "candidates": inventory_candidates(server, machines, bmc)})
+            if path == "vmedia" and method == "GET":
+                return self.send_json(200, {"servers": [
+                    {"server": server, "sources": list(target.get("vmedia_sources") or [])}
+                    for server, target in sorted(service.hub.targets.items())],
+                    "can_mount": rank >= ROLE_RANK["operator"]})
+            match = re.fullmatch(r"vmedia/([A-Za-z0-9_.-]{1,64})", path)
+            if match and method in ("GET", "POST"):
+                return self.vmedia_api(method, match.group(1), name, need)
             match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(sensors|events)", path)
             if match and method == "GET":
                 server, kind = match.groups()
