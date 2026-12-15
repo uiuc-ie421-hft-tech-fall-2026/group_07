@@ -16,6 +16,7 @@
     <script src="power_controls.js" defer></script>
     <script src="audit.js" defer></script>
     <script src="video_health.js" defer></script>
+    <script src="video_link.js" defer></script>
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js" defer></script>
     <script src="memory_sel_ui.js" defer></script>
@@ -160,6 +161,8 @@
             </div>
 
             <div class="bottom-bar-right">
+              <button id="video-link-copy" class="btn" type="button" title="Copy a short-lived capture URL for a WHEP-capable player">Copy capture link</button>
+              <span id="video-link-status" class="stage-note" role="status" aria-live="polite"></span>
               <label class="video-source-label" for="video-source">Video
                 <select id="video-source" aria-label="Video source">
                   <option value="auto">Auto</option>

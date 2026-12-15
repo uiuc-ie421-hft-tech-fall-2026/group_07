@@ -9,7 +9,7 @@ The video stage has a source selector: Auto runs capture while the BMC console c
 | Area | Contents |
 |---|---|
 | Top bar | Target identity from the latest reviewed inventory, status pills (attention count, power, video, netboot, and BMC when verified), signed-in user, sign out, console toggle. |
-| Stage | WHEP video, HID capture overlay, connection state, frame heartbeat, KVM address. |
+| Stage | WHEP video, HID capture overlay, connection state, frame heartbeat, KVM address, and a short-lived capture link for another WHEP-capable player. The link is copied on request, requires a signed-in session to issue, and must be used within its stated lifetime. |
 | Overview | "Needs attention" lists only observed problems (unreachable or stale BMC, flagged BMC sensors, missing video on a target that is not off, a failed netboot change, a boot catalog kvm-web did not load, unavailable keyboard and mouse output, a confident memory finding) and is otherwise a single all-clear line. "Managed via" states whether the BMC or the IP-KVM fallback is in use. Then one row per subsystem with what was observed and its source, plus the suggested first test. Rows open the matching section. |
 | Control | Power on, shut down, power cycle, reset, state-independent button press, CMOS clear, input settings. When the BMC offers power control these go through it, follow its power state, and add Force off. |
 | Boot | Netboot state and toggle, boot catalog, the five ways to add a boot source, rescue work-storage preparation checks. |
