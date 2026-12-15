@@ -266,6 +266,23 @@ class ActivateReleaseTest(unittest.TestCase):
         for name in names + ["kvm-hub.service"]:
             self.assertTrue((self.tmp / "units" / name).exists(), name)
 
+    def test_rollback_retires_new_units_but_keeps_locally_modified_units(self):
+        path = self.make_tree(self.tmp / "in-routine")
+        for name in ("kvm-routine.service", "kvm-routine.timer", "kvm-local.timer"):
+            (path / "system" / name).write_text("[Unit]\n")
+        self.run_script(str(path), "routine")
+        units = self.tmp / "units"
+        (units / "kvm-local.timer").write_text("[Unit]\nDescription=local override\n")
+
+        self.run_script("--rollback")
+        self.assertFalse((units / "kvm-routine.service").exists())
+        self.assertFalse((units / "kvm-routine.timer").exists())
+        self.assertTrue((units / "kvm-local.timer").exists())
+        calls = self.log.read_text().splitlines()
+        self.assertIn("disable --now kvm-routine.timer", calls)
+        self.assertIn("disable --now kvm-routine.service", calls)
+        self.assertNotIn("disable --now kvm-local.timer", calls)
+
     def test_run_folders_are_declared_and_made_before_any_restart(self):
         path = self.make_tree(self.tmp / "in-tmpfiles")
         (path / "system" / "tmpfiles.d").mkdir()

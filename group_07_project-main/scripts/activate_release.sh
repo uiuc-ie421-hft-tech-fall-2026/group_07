@@ -208,6 +208,24 @@ install_units() {
     done
 }
 
+# A rollback may return to a release that predates a timer or service. Retire only
+# kvm units whose installed file still matches the outgoing release; local units
+# with the same name but different contents belong to the administrator.
+retire_units_missing_from() {
+    local outgoing=$1 target=$2 file name removed=0
+    for file in "$outgoing"/system/kvm-*.timer "$outgoing"/system/kvm-*.service; do
+        [[ -f $file && ! -L $file ]] || continue
+        name=${file##*/}
+        [[ -e "$target/system/$name" || -L "$target/system/$name" ]] && continue
+        cmp -s -- "$file" "$UNIT_DIR/$name" || continue
+        echo "Retiring $name (absent from rollback target)"
+        "$SYSTEMCTL" disable --now "$name"
+        rm -f -- "$UNIT_DIR/$name"
+        removed=1
+    done
+    if (( removed )); then "$SYSTEMCTL" daemon-reload; fi
+}
+
 # kvm-bmc-video gets the password files in $CONFIG/secrets as systemd credentials, and a unit
 # whose LoadCredential= folder is missing fails to start. Make it, root only, before any unit can
 # start; one already there is left as it is.
@@ -346,6 +364,7 @@ case "${1:-}" in
         switch_to "$target"
         printf '%s\n' "$old" > "$RELEASES/previous"
         install_units "$target"
+        retire_units_missing_from "$old" "$target"
         failed=0
         restart_changed "$old" "$target" --keep-going || failed=1
         verify_running || failed=1
