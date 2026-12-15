@@ -5,8 +5,13 @@ VIDEO_DEVICE="${KVM_VIDEO_DEVICE:-/dev/video0}"
 FRAME_HEARTBEAT="${KVM_FRAME_HEARTBEAT:-/run/kvm/last_frame}"
 FRAME_SNAPSHOT="${KVM_FRAME_SNAPSHOT:-/run/kvm/last_frame.jpg}"
 LOG_FILE="${KVM_STREAM_LOG:-/dev/shm/ffmpeg_stream.log}"
-RTSP_URL="rtsp://127.0.0.1:${RTSP_PORT:-8554}/${MTX_PATH:-hdmi}"
+RTSP_URL="${KVM_RTSP_PUBLISH_URL:-rtsp://127.0.0.1:${RTSP_PORT:-8554}/${MTX_PATH:-hdmi}}"
 VIDEO_ENCODER="${KVM_VIDEO_ENCODER:-libx264}"
+
+case "$RTSP_URL" in
+    rtsp://*/*) ;;
+    *) echo "KVM_RTSP_PUBLISH_URL must be an rtsp:// URL with a path" >&2; exit 1 ;;
+esac
 
 case "$VIDEO_ENCODER" in
     libx264) encoder_args=(-c:v libx264 -preset ultrafast -tune zerolatency) ;;

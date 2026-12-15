@@ -1,0 +1,18 @@
+[Unit]
+Description=PiKVM remote HDMI capture publisher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile=/etc/kvm/capture-node.env
+ExecStart=/opt/pikvm-capture/scripts/capture_node_start.sh
+WorkingDirectory=/opt/pikvm-capture
+Restart=always
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target
