@@ -35,6 +35,7 @@ class FakeHub(setup.Host):
         super().__init__(root, out=self.lines.append)
         self.commands = []
         self.units = {}  # name -> [enabled, active]
+        self.masked = set()
         self.installed = True
         self.addresses = ["100.69.0.120/23"]
         self.owners = {}
@@ -53,7 +54,14 @@ class FakeHub(setup.Host):
             verb, unit = command[1], command[-1]
             state = self.unit(unit)
             if verb == "is-enabled":
+                if unit in self.masked:
+                    return self.reply("masked", 1)
                 return self.reply("enabled" if state[0] else "disabled", 0 if state[0] else 1)
+            if verb == "mask":
+                self.masked.add(unit)
+                state[1] = state[1] and "--now" not in command
+            elif verb == "unmask":
+                self.masked.discard(unit)
             if verb == "is-active":
                 return self.reply("active" if state[1] else "inactive", 0 if state[1] else 3)
             if verb == "enable":
@@ -210,6 +218,11 @@ class RescueNfsTestScript(unittest.TestCase):
         self.assertTrue(any("check ok: nfsd listens on 100.69.0.120:2049" in l for l in self.hub.lines))
         self.assertFalse(list(self.bundle.parent.glob("alpine.new")) + list(self.bundle.parent.glob("alpine.old")))
 
+        # nfsd starts after the network and kvm-netboot; the portmapper is masked (NFSv4 only).
+        self.assertIn("After=network-online.target kvm-netboot.service\n",
+                      (self.root / "etc/systemd/system/nfs-server.service.d/kvm-rescue.conf").read_text())
+        self.assertEqual(self.hub.masked, set(setup.RPC_UNITS))
+
         self.main("apply")
         self.assertEqual(self.changes(), [])
         self.assertNotIn(["systemctl", "restart", "nfs-server"], self.hub.commands)
@@ -226,6 +239,18 @@ class RescueNfsTestScript(unittest.TestCase):
         self.main("apply")
         self.assertEqual(self.changes(), [], "the new address is remembered")
 
+    def test_serial_console_option_rebuilds_the_overlay_and_is_remembered(self):
+        self.main("apply", "--serial-console", "ttyS1,115200")
+        self.assertIn("console=ttyS1,115200", (self.bundle / "boot.ipxe").read_text())
+        with tarfile.open(self.bundle / "rescue.apkovl.tar.gz") as archive:
+            self.assertIn("etc/inittab", archive.getnames())
+        self.main("apply")
+        self.assertEqual(self.changes(), [], "the serial console is remembered")
+        self.main("apply", "--serial-console", "off")
+        self.assertNotIn("console=", (self.bundle / "boot.ipxe").read_text())
+        error = self.main("apply", "--serial-console", "ttyS1", ok=False)
+        self.assertIn("serial_console", error)
+
     def test_a_new_hub_address_rebuilds_the_bundle_and_says_to_register_it(self):
         self.main("apply")
         self.hub.addresses = ["100.69.0.121/23"]
@@ -241,7 +266,10 @@ class RescueNfsTestScript(unittest.TestCase):
         conf = self.root / "etc/kvm/rescue-inventory.conf"
         conf.write_text("RESCUE_INVENTORY_EXPORT=/srv/elsewhere\n")
         self.hub.units["kvm-rescue-clock.timer"] = [True, True]
+        self.hub.units["rpcbind.socket"] = [True, True]
+        self.hub.masked.add("rpc-statd.service")   # masked before apply: undo leaves it masked
         self.main("apply")
+        self.assertEqual(self.hub.units["rpcbind.socket"][1], False)
         marker = self.root / EXPORT / "x9-lab" / "marker"
         marker.parent.mkdir()
         marker.write_text("kept\n")
@@ -254,6 +282,9 @@ class RescueNfsTestScript(unittest.TestCase):
         self.assertEqual(self.hub.units["kvm-rescue-inventory.timer"], [False, False])
         self.assertEqual(self.hub.units["kvm-rescue-clock.timer"], [True, True], "enabled before apply")
         self.assertEqual(self.hub.units["nfs-server"], [False, False])
+        self.assertFalse((self.root / "etc/systemd/system/nfs-server.service.d/kvm-rescue.conf").exists())
+        self.assertEqual(self.hub.masked, {"rpc-statd.service"})
+        self.assertEqual(self.hub.units["rpcbind.socket"], [True, True], "running before apply")
         self.assertEqual(marker.read_text(), "kept\n")
         self.assertFalse((self.root / setup.STATE).exists())
         self.main("undo")

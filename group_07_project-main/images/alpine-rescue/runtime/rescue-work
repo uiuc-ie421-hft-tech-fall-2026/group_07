@@ -53,6 +53,7 @@ check_no_symlinks() {
 # The overrides exist only for host tests. Never set TEST_MODE in an image.
 CONFIG=/etc/kvm-rescue.conf
 MOUNTS=/proc/mounts
+CMDLINE=/proc/cmdline
 # nfs-utils' helper, not busybox mount: busybox passes only the filesystem options to the
 # mount.nfs4 helper it falls back to, so nodev, nosuid and noexec would be dropped.
 MOUNT_COMMAND=/sbin/mount.nfs4
@@ -65,6 +66,7 @@ WORK_DIR=/work
 if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
     CONFIG=${RESCUE_WORK_TEST_CONFIG:?Missing test config}
     MOUNTS=${RESCUE_WORK_TEST_MOUNTS:?Missing test mounts fixture}
+    CMDLINE=${RESCUE_WORK_TEST_CMDLINE:-/dev/null}
     MOUNT_COMMAND=${RESCUE_WORK_TEST_MOUNT:?Missing fake mount command}
     SYNC_COMMAND=${RESCUE_WORK_TEST_SYNC:?Missing fake sync command}
     INVENTORY_COMMAND=${RESCUE_WORK_TEST_INVENTORY:-$INVENTORY_COMMAND}
@@ -111,6 +113,16 @@ canonical_ipv4() {
 '
 }
 
+# The hub's address as the boot menu saw it (kvm_rescue_server=${boot-host} in boot.ipxe) wins over
+# the one the bundle was built with, so the rescue still finds its work disk after the hub's lease
+# changes (netboot ADDR=auto). Only a canonical IPv4 address is taken; anything else is ignored.
+for cmdline_word in $(cat "$CMDLINE" 2>/dev/null); do
+    case "$cmdline_word" in
+        kvm_rescue_server=*)
+            cmdline_server=${cmdline_word#kvm_rescue_server=}
+            if canonical_ipv4 "$cmdline_server"; then NFS_SERVER=$cmdline_server; fi ;;
+    esac
+done
 canonical_ipv4 "$NFS_SERVER" || fail "NFS_SERVER must be one canonical IPv4 address"
 # Optional: the one address the hub's export admits. Checked before mounting only to explain
 # a refusal; the server's export list is what enforces it.

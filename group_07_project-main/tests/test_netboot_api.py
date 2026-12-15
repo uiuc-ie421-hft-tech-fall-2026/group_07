@@ -719,6 +719,10 @@ class NetbootApiTest(unittest.TestCase):
         status, _, body = server.request("/api/boot-images/import", "POST", {
             "source": "local", "filename": "local.img", "name": "Local disk"})
         self.assertEqual(status, 201, body)
+        # An iSCSI entry made with ADDR=auto names the hub, not an address (scripts/iscsi_luns.py).
+        status, _, body = server.request("/api/boot-images/import", "POST", {
+            "source": "iscsi", "name": "Hub LUN", "target": "iscsi:hub:::1:iqn.2026-12.hub:disk"})
+        self.assertEqual(status, 201, body)
         self.assertFalse(menu.exists())
 
         # Each start of kvm-netboot publishes the current address; the menu follows within a poll.
@@ -727,6 +731,9 @@ class NetbootApiTest(unittest.TestCase):
                 published.write_text(address + "\n")
                 wait_for_menu(f"set boot-server {address}")
                 self.assertIn("local.img", menu.read_text())
+                lines = menu.read_text().splitlines()
+                self.assertIn("set boot-host " + address.split(":")[0], lines)
+                self.assertIn("sanboot iscsi:${boot-host}:::1:iqn.2026-12.hub:disk || goto failed", lines)
                 state = netboot()
                 self.assertEqual((state["hostStatus"], state["host"], state["menuUrl"]),
                                  ("ok", address, f"http://{address}/boot/menu.ipxe"))

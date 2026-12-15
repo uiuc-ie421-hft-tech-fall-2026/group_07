@@ -139,7 +139,12 @@ class BuilderTests(unittest.TestCase):
         self.build()
         script = (self.output / "boot.ipxe").read_text()
         self.assertTrue(script.startswith("#!ipxe"))
-        self.assertIn("http://192.168.66.1/rescue/alpine", script)
+        # Chained from kvm-web's menu, the menu's boot-server and boot-host win (they follow the
+        # hub's current address); booted on its own, the address it was built with.
+        self.assertIn("isset ${boot-server} || set boot-server 192.168.66.1\n", script)
+        self.assertIn("isset ${boot-host} || set boot-host 192.168.66.1\n", script)
+        self.assertIn("set base http://${boot-server}/rescue/alpine\n", script)
+        self.assertIn(" kvm_rescue_server=${boot-host} ", script)
         expanded = script.replace("${base}", "http://192.168.66.1/rescue/alpine")
         self.assertIn("alpine_repo=http://192.168.66.1/rescue/alpine/repository", expanded)
         self.assertIn("modloop=http://192.168.66.1/rescue/alpine/modloop-lts", expanded)
@@ -156,10 +161,34 @@ class BuilderTests(unittest.TestCase):
         self.save_inputs()
         self.build()
         script = (self.output / "boot.ipxe").read_text()
-        self.assertIn("set base http://192.168.66.1:8001/rescue/alpine", script)
+        self.assertIn("set boot-server 192.168.66.1:8001\n", script)
+        self.assertIn("set boot-host 192.168.66.1\n", script)
         meta = json.loads((self.output / "meta.json").read_text())
         self.assertEqual(meta["boot"]["url"], "http://192.168.66.1:8001/rescue/alpine/boot.ipxe")
         self.assertFalse((self.output / "Caddyfile.boot.example").exists())
+
+    def test_serial_console_puts_the_kernel_and_a_login_on_that_port(self):
+        self.build()
+        with tarfile.open(self.output / "rescue.apkovl.tar.gz") as archive:
+            self.assertNotIn("etc/inittab", archive.getnames(), "without serial_console Alpine's own stays")
+        self.assertNotIn("console=", (self.output / "boot.ipxe").read_text())
+
+        self.config["serial_console"] = "ttyS1,115200"
+        self.save_inputs()
+        self.output = self.output.with_name(self.output.name + "-serial")
+        self.build()
+        self.assertIn(" console=tty0 console=ttyS1,115200 ", (self.output / "boot.ipxe").read_text())
+        with tarfile.open(self.output / "rescue.apkovl.tar.gz") as archive:
+            inittab = archive.extractfile("etc/inittab").read().decode()
+            securetty = archive.extractfile("etc/securetty").read().decode().splitlines()
+        self.assertIn("ttyS1::respawn:/sbin/getty -L 115200 ttyS1 vt100\n", inittab)
+        self.assertIn("tty1::respawn:/sbin/getty 38400 tty1\n", inittab)
+        self.assertTrue(inittab.startswith("::sysinit:/sbin/openrc sysinit\n"))
+        self.assertEqual(securetty[0], "console")
+        self.assertEqual(securetty[-1], "ttyS1")
+        for bad in ("ttyS1", "ttyS9,115200", "ttyS1,115201", "ttyS1,115200 init=/bin/sh", "/dev/ttyS1,9600"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "serial_console"):
+                builder_module().configuration({**self.config, "serial_console": bad})
 
     def test_a_lan_in_shared_address_space_is_accepted(self):
         # Proxy-mode netboot boots targets on a LAN numbered from 100.64.0.0/10.
@@ -168,7 +197,7 @@ class BuilderTests(unittest.TestCase):
         self.save_inputs()
         self.build()
         script = (self.output / "boot.ipxe").read_text()
-        self.assertIn("set base http://100.69.0.120:8001/rescue/alpine", script)
+        self.assertIn("set boot-server 100.69.0.120:8001\n", script)
         exports = (self.output / "nfs" / "kvm-rescue.exports").read_text()
         self.assertIn(" 100.69.0.117/32(", exports)
 
@@ -251,7 +280,7 @@ class BuilderTests(unittest.TestCase):
             self.assertTrue((second / name).samefile(self.output / name), name)
         for relative in self.packages_manifest["files"]:
             self.assertEqual(sha256(second / "repository" / relative), self.packages_manifest["files"][relative])
-        self.assertIn("set base http://192.168.66.2:8001/rescue/alpine", (second / "boot.ipxe").read_text())
+        self.assertIn("set boot-server 192.168.66.2:8001\n", (second / "boot.ipxe").read_text())
         self.assertEqual((second / "nfs" / "kvm-rescue.exports").read_text().split(" ")[:2],
                          ["/srv/kvm-rescue-test", "192.168.66.11/32(rw,sync,no_subtree_check,all_squash,"
                           "anonuid=65534,anongid=65534,sec=sys)\n"])

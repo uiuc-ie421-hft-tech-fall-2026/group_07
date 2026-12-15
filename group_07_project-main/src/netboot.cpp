@@ -416,6 +416,9 @@ static std::string build_menu(const std::string &host) {
     std::ostringstream out;
     out << "#!ipxe\n";
     out << "set boot-server " << host << "\n";
+    // The address alone, for iSCSI entries made with ADDR=auto (iscsi:hub:...) and the rescue's
+    // NFS server: they follow the hub when its lease changes instead of keeping the old address.
+    out << "set boot-host " << host.substr(0, host.rfind(':')) << "\n";
     // A target whose boot order puts the network first must still reach its own disk when nobody
     // picked an image, so local boot is the default. Image ids never contain '_', so these labels
     // cannot collide with one.
@@ -439,7 +442,11 @@ static std::string build_menu(const std::string &host) {
             if (!image_available(image)) continue;
             out << ':' << image.id << "\n";
             if (image.source == "iscsi") {
-                out << "sanboot " << image.iscsi_target << " || goto failed\n";
+                if (image.iscsi_target.compare(0, 10, "iscsi:hub:") == 0) {
+                    out << "sanboot iscsi:${boot-host}:" << image.iscsi_target.substr(10) << " || goto failed\n";
+                } else {
+                    out << "sanboot " << image.iscsi_target << " || goto failed\n";
+                }
             } else if (image.source == "ipxe") {
                 out << "chain " << image.source_url << " || goto failed\n";
             } else {

@@ -33,7 +33,9 @@ mode=${NETBOOT_MODE:-isolated}
 ip link show dev "$IFACE" >/dev/null || { echo "Boot interface $IFACE does not exist" >&2; exit 1; }
 # In proxy mode ADDR=auto takes the hub's LAN address from IFACE, for a router lease that cannot be
 # reserved. A new lease needs a restart of kvm-netboot.
+addr_auto=0
 if [[ "${ADDR:-}" == auto ]]; then
+  addr_auto=1
   [[ "$mode" == proxy ]] || { echo "Invalid ADDR (auto works only with NETBOOT_MODE=proxy)" >&2; exit 1; }
   if ! lan_addrs=$(ip -o -4 addr show dev "$IFACE" scope global); then
     echo "Failed to query the addresses of $IFACE" >&2
@@ -224,4 +226,19 @@ EOC
 dnsmasq --test --conf-file="$run_dir/dnsmasq.conf"
 printf '%s\n' "$http_host" > "$http_host_file.tmp"
 mv -f "$http_host_file.tmp" "$http_host_file"
+
+# The rescue's NFS work export listens on the hub's LAN address alone (host= in the nfsd config that
+# scripts/rescue_nfs_test.py writes). With ADDR=auto a new lease moves that address: follow it, or
+# nfsd would keep listening on (or fail to start on) the old one. Only that file is touched.
+nfs_conf=${NETBOOT_NFS_CONF:-/etc/nfs.conf.d/kvm-rescue.conf}
+if [[ "$addr_auto" == 1 && -f "$nfs_conf" && ! -L "$nfs_conf" ]] &&
+   grep -q '^# Written by scripts/rescue_nfs_test.py' "$nfs_conf"; then
+  boot_ip=${http_host%:*}
+  if ! grep -qx "host=$boot_ip" "$nfs_conf"; then
+    sed "s/^host=.*/host=$boot_ip/" "$nfs_conf" > "$nfs_conf.tmp"
+    mv -f "$nfs_conf.tmp" "$nfs_conf"
+    echo "Moved the rescue NFS export to $boot_ip"
+    systemctl --no-block try-restart nfs-server.service || echo "Could not restart nfs-server" >&2
+  fi
+fi
 exec dnsmasq --no-daemon --conf-file="$run_dir/dnsmasq.conf"

@@ -158,8 +158,10 @@ def check_manifest(root, meta, filename, packages=False):
 def configuration(source):
     config = dict(source) if isinstance(source, dict) else json.loads(Path(source).read_text())
     required = {"boot_server", "target_ip", "boot_cidr", "target_id"}
-    if not isinstance(config, dict) or not required.issubset(config) or set(config) - required - {"nfs_export", "boot_port"}:
-        raise ValueError("config needs boot_server, target_ip, boot_cidr, target_id, optional nfs_export and boot_port")
+    optional = {"nfs_export", "boot_port", "serial_console"}
+    if not isinstance(config, dict) or not required.issubset(config) or set(config) - required - optional:
+        raise ValueError("config needs boot_server, target_ip, boot_cidr, target_id, optional nfs_export, boot_port "
+                         "and serial_console")
     if not all(isinstance(v, str) for v in config.values()):
         raise ValueError("configuration values must be strings")
     net = ipaddress.IPv4Network(config["boot_cidr"], strict=True)
@@ -177,7 +179,34 @@ def configuration(source):
         raise ValueError("boot_port must be a TCP port between 1 and 65535")
     if not re.fullmatch(r"/(srv|mnt)/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", export):
         raise ValueError("nfs_export must be a safe directory under /srv or /mnt")
+    # Optional: also put the kernel console and a login on this serial port, e.g. ttyS1,115200 for
+    # a BMC's serial over LAN (Supermicro X9: COM2), so the agent and IPMI can reach the shell.
+    serial = config.get("serial_console")
+    if serial is not None and not re.fullmatch(r"ttyS[0-3],(9600|19200|38400|57600|115200)", serial):
+        raise ValueError("serial_console must look like ttyS1,115200 (ttyS0 to ttyS3, a standard speed)")
     return config
+
+
+# Alpine's own /etc/inittab, plus one serial login when serial_console is set (the overlay replaces
+# the whole file, so the rest must stay as Alpine ships it).
+INITTAB = """::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+tty1::respawn:/sbin/getty 38400 tty1
+tty2::respawn:/sbin/getty 38400 tty2
+tty3::respawn:/sbin/getty 38400 tty3
+tty4::respawn:/sbin/getty 38400 tty4
+tty5::respawn:/sbin/getty 38400 tty5
+tty6::respawn:/sbin/getty 38400 tty6
+{serial}::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown
+"""
+
+
+def serial_parts(config):
+    """(device, speed) for serial_console, or None."""
+    serial = config.get("serial_console")
+    return tuple(serial.split(",")) if serial else None
 
 
 def overlay(path, config):
@@ -193,6 +222,13 @@ def overlay(path, config):
         "usr/local/sbin/rescue-inventory": ((HERE / "runtime/rescue-inventory").read_bytes(), 0o755),
         "usr/local/sbin/rescue-inventory-report": ((HERE / "runtime/rescue-inventory-report").read_bytes(), 0o755),
         "usr/local/sbin/rescue-clock": ((HERE / "runtime/rescue-clock").read_bytes(), 0o755),
+        **({"etc/inittab": (INITTAB.format(serial=f"{serial_parts(config)[0]}::respawn:/sbin/getty -L "
+                                                    f"{serial_parts(config)[1]} {serial_parts(config)[0]} vt100\n").encode(),
+                            0o644),
+            # busybox login lets root in only on the terminals listed here: Alpine's, plus the port.
+            "etc/securetty": (("console\n" + "".join(f"tty{n}\n" for n in range(1, 12)) +
+                               f"{serial_parts(config)[0]}\n").encode(), 0o644)}
+           if serial_parts(config) else {}),
         "etc/motd": (b"KVM Alpine rescue (RAM root). No target disks are mounted automatically.\n"
                      b"Run rescue-work mount, then rescue-work status before saving to /work.\n"
                      b"Only the NFS work directory persists; changes elsewhere disappear at reboot.\n", 0o644),
@@ -278,8 +314,13 @@ def build(assets, packages, config_path, output, from_bundle=None):
         overlay(stage / "rescue.apkovl.tar.gz", config)
         boot_host = config["boot_server"] + (":" + config["boot_port"] if config["boot_port"] != "80" else "")
         (stage / "boot.ipxe").write_text(
-            f"#!ipxe\nset base http://{boot_host}/rescue/alpine\n"
-            "kernel ${base}/vmlinuz-lts initrd=initramfs-lts ip=dhcp "
+            # Chained from kvm-web's menu, boot-server and boot-host hold the hub's current address
+            # (they follow a new lease with netboot ADDR=auto); booted on its own, the built one.
+            f"#!ipxe\nisset ${{boot-server}} || set boot-server {boot_host}\n"
+            f"isset ${{boot-host}} || set boot-host {config['boot_server']}\n"
+            "set base http://${boot-server}/rescue/alpine\n"
+            "kernel ${base}/vmlinuz-lts initrd=initramfs-lts ip=dhcp kvm_rescue_server=${boot-host} "
+            + (f"console=tty0 console={config['serial_console']} " if config.get("serial_console") else "") +
             "modules=loop,squashfs,sd-mod,usb-storage "
             "alpine_repo=${base}/repository modloop=${base}/modloop-lts "
             "apkovl=${base}/rescue.apkovl.tar.gz\n"

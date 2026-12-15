@@ -22,6 +22,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 
 EXIT_FAILED = 1
 EXIT_INVALID = 2
@@ -87,6 +88,19 @@ def published_boot_address():
         return ""
 
 
+def wait_for_published_address(values, seconds=None, sleep=time.sleep):
+    """kvm-iscsi runs again when kvm-netboot restarts (a new lease), and kvm-netboot publishes its
+    address a moment after it starts: with ADDR=auto, wait for it so tgt listens on the new one."""
+    enabled = values.get("ISCSI_ENABLE", "").strip().lower() in ("1", "yes", "true", "on")
+    if values.get("ADDR", "").split("/", 1)[0].strip() != "auto" or not enabled:
+        return
+    if seconds is None:
+        seconds = float(os.environ.get("ISCSI_LUNS_ADDRESS_WAIT", "30"))
+    deadline = time.monotonic() + seconds
+    while not published_boot_address() and time.monotonic() < deadline:
+        sleep(0.5)
+
+
 def read_config(path):
     try:
         metadata = path.lstat()
@@ -118,6 +132,7 @@ class Settings:
         self.iqn_base = values["ISCSI_IQN_BASE"].strip()
         self.problem = ""
         self.boot_address = ""
+        self.follows_hub = False
         self.initiators = []
         try:
             self.max_bytes = int(values["ISCSI_MAX_LUN_BYTES"])
@@ -127,6 +142,7 @@ class Settings:
         problems = []
         if address == "auto":
             # Proxy netboot with ADDR=auto: kvm-netboot publishes the address it found on IFACE.
+            self.follows_hub = True
             address = published_boot_address()
             if not address:
                 problems.append(f"ADDR is auto and kvm-netboot has not published the hub's address in {netboot_run_dir() / 'http-host'}; start netboot first")
@@ -161,8 +177,11 @@ class Settings:
         return f"{self.iqn_base}:{name}"
 
     def uri(self, name):
-        # iscsi:<server>:<protocol>:<port>:<lun>:<target>; empty fields take iPXE's defaults.
-        return f"iscsi:{self.boot_address}:::{DISK_LUN}:{self.iqn(name)}"
+        # iscsi:<server>:<protocol>:<port>:<lun>:<target>; empty fields take iPXE's defaults. With
+        # ADDR=auto the server is "hub": kvm-web's menu puts in the address kvm-netboot last
+        # published (${boot-host}), so the entry still works after the hub's lease changes.
+        server = "hub" if self.follows_hub else self.boot_address
+        return f"iscsi:{server}:::{DISK_LUN}:{self.iqn(name)}"
 
 
 def check_name(name):
@@ -500,7 +519,10 @@ def main(argv=None):
     commands.add_parser("restore")
     args = parser.parse_args(argv)
     try:
-        settings = Settings(read_config(config_path()))
+        values = read_config(config_path())
+        if args.command == "restore":
+            wait_for_published_address(values)
+        settings = Settings(values)
         if args.command == "list":
             result = cmd_list(settings)
         elif args.command == "create":

@@ -19,7 +19,7 @@ The two console lines `df: /tmp/rescue.apkovl.tar.gz: can't find mount point` an
 ## What you need
 
 - A shell on the hub with sudo (a person types the password).
-- The X9's BMC console (the dashboard's BMC console, or the BMC web UI's iKVM). The rescue system writes to the VGA console only. SOL shows BIOS setup but not the rescue shell.
+- The X9's BMC console (the dashboard's BMC console, or the BMC web UI's iKVM). By default the rescue system writes to the VGA console only, and SOL shows BIOS setup but not the rescue shell. `rescue_nfs_test.py apply --serial-console ttyS1,115200` adds a login on the X9's COM2, which SOL carries; then boot timing and the shell can also be read over IPMI (`sol.py`). Check that COM2 is the port SOL redirects in BIOS setup (Serial Port Console Redirection).
 - `ipmitool` on the hub with the X9 BMC's address and credentials. Below, `ipmi` stands for
   `ipmitool -I lanplus -C 3 -H <X9 BMC address> -U <BMC user> -f <file holding the BMC password>`.
   For example, in the hub shell: `ipmi() { sudo ipmitool -I lanplus -C 3 -H <addr> -U <user> -f <file> "$@"; }`.
@@ -50,7 +50,7 @@ The two console lines `df: /tmp/rescue.apkovl.tar.gz: can't find mount point` an
    sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py apply
    ```
    With no options it uses the bundle's target (`x9-lab`, 100.69.0.117) and `/srv/kvm-rescue-test`. If the X9 has another address now, add `--target-ip <address>` (its Debian shows it with `ip -4 addr`, or check the router's lease list).
-   Expected: `changed:` lines for the export directory (owner 65534:65534, mode 0750), `/etc/exports.d/kvm-rescue.exports`, `/etc/nfs.conf.d/kvm-rescue.conf`, nfs-server, the rebuilt bundle (the original kept as `/var/lib/kvm/rescue/alpine.before-nfs-test`), `/etc/kvm/rescue-inventory.conf` and the three timers; then `check ok: exportfs lists …` and `check ok: nfsd listens on 100.69.0.120:2049`. It may install `nfs-kernel-server` with apt first.
+   Expected: `changed:` lines for the export directory (owner 65534:65534, mode 0750), `/etc/exports.d/kvm-rescue.exports`, `/etc/nfs.conf.d/kvm-rescue.conf`, the nfs-server drop-in that starts it after the network and kvm-netboot, `masked rpcbind.socket`, `rpcbind.service` and `rpc-statd.service` (NFSv4 needs no portmapper; check with `ss -tln | grep :111`, which should print nothing), nfs-server, the rebuilt bundle (the original kept as `/var/lib/kvm/rescue/alpine.before-nfs-test`), `/etc/kvm/rescue-inventory.conf` and the three timers; then `check ok: exportfs lists …` and `check ok: nfsd listens on 100.69.0.120:2049`. It may install `nfs-kernel-server` with apt first.
    Read every `warning:` line. The ones that matter:
    - `nfsconf reads nfsd host=unset`: this nfs-utils ignores `/etc/nfs.conf.d`; nfsd listens on every address. The export still admits only the X9. Note it; the test can go on.
    - `kvm-hub-lan is not active`: start it (`sudo systemctl start kvm-hub-lan`), or Tailscale drops the X9's NFS packets.
@@ -128,7 +128,7 @@ The two console lines `df: /tmp/rescue.apkovl.tar.gz: can't find mount point` an
 
 ## F. Afterwards
 
-- Keep the setup for later runs, or undo it: `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py undo`. It turns the timers off, removes the export and NFS settings, stops nfs-server if it was not running before, and puts the original bundle back. It keeps `/srv/kvm-rescue-test` and its data; `undo --remove-data` deletes that directory too. It prints the command to remove `nfs-kernel-server` if `apply` installed it.
+- Keep the setup for later runs, or undo it: `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py undo`. It turns the timers off, removes the export and NFS settings, stops nfs-server if it was not running before, unmasks the RPC units it masked (starting those that ran before), removes the nfs-server drop-in, and puts the original bundle back. It keeps `/srv/kvm-rescue-test` and its data; `undo --remove-data` deletes that directory too. It prints the command to remove `nfs-kernel-server` if `apply` installed it.
 - Turn netboot off again in the Boot tab when the X9 should boot its disk.
 - Record in HARDWARE-TEST-PLAN § 6: the X9's address, the token, each pass, the times from E, and any warnings `apply` printed.
 

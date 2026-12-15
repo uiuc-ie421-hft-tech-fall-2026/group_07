@@ -169,6 +169,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(self.calls.exists(), "Already mounted storage must not be remounted")
         self.run_cli("status")
 
+    def test_the_boot_menus_hub_address_wins_over_the_built_one(self):
+        # boot.ipxe passes kvm_rescue_server=${boot-host}: the hub's address when the menu was
+        # served, which follows a new lease (netboot ADDR=auto). A bad value is ignored.
+        cmdline = self.root / "cmdline"
+        self.env["RESCUE_WORK_TEST_CMDLINE"] = str(cmdline)
+        cmdline.write_text("BOOT_IMAGE=vmlinuz-lts ip=dhcp kvm_rescue_server=192.168.66.5 quiet\n")
+        self.env["TEST_MOUNT_LINE"] = self.mount_line(source="192.168.66.5:/srv/kvm-rescue")
+        self.run_cli("mount")
+        self.assertIn("192.168.66.5:/srv/kvm-rescue", self.calls.read_text().splitlines())
+
+        self.mounts.write_text("")
+        cmdline.write_text("ip=dhcp kvm_rescue_server=192.168.66.5;reboot kvm_rescue_server=01.2.3.4\n")
+        self.env["TEST_MOUNT_LINE"] = self.mount_line()
+        self.run_cli("mount")
+        self.assertIn("192.168.66.1:/srv/kvm-rescue", self.calls.read_text().splitlines())
+
     def test_production_mount_uses_the_nfs_utils_helper(self):
         script = SCRIPT.read_text()
         self.assertIn("MOUNT_COMMAND=/sbin/mount.nfs4\n", script)

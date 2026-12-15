@@ -42,6 +42,10 @@ DEFAULT_EXPORT = "/srv/kvm-rescue-test"
 STATE = "var/lib/kvm/rescue/nfs-test.json"
 EXPORTS = "etc/exports.d/kvm-rescue.exports"
 NFS_CONF = "etc/nfs.conf.d/kvm-rescue.conf"
+NFS_DROPIN = "etc/systemd/system/nfs-server.service.d/kvm-rescue.conf"
+# NFSv4 needs no portmapper or lock daemon: masked while the test export is up, so nothing
+# answers on port 111. undo unmasks what apply masked.
+RPC_UNITS = ("rpcbind.socket", "rpcbind.service", "rpc-statd.service")
 IMPORT_CONF = "etc/kvm/rescue-inventory.conf"
 NETBOOT_CONF = "etc/pikvm/netboot.conf"
 HTTP_HOST = "run/kvm-netboot/http-host"
@@ -212,6 +216,11 @@ class Setup:
         config = {"boot_server": str(hub.ip), "boot_port": built.get("boot_port", "8001"),
                   "target_ip": target, "boot_cidr": str(hub.network), "target_id": target_id,
                   "nfs_export": export}
+        # --serial-console ttyS1,115200 puts the rescue shell on the BMC's serial over LAN too;
+        # "off" drops it again. Otherwise keep what the last apply (or the bundle) had.
+        serial = args.serial_console or previous.get("serial_console") or built.get("serial_console")
+        if serial and serial != "off":
+            config["serial_console"] = serial
         builder = load_builder()
         config = builder.configuration(config)  # same checks the bundle build makes
         self.require_nfsd()
@@ -222,7 +231,8 @@ class Setup:
                           "nfs_server_active_before": self.unit("is-active", "nfs-server") == "active",
                           "timers_enabled_before": [t for t in TIMERS if self.unit("is-enabled", t) == "enabled"],
                           "package_installed": False, "export_created": False}
-        self.state.update(target_ip=target, target_id=target_id, export=export, hub_ip=str(hub.ip), iface=iface)
+        self.state.update(target_ip=target, target_id=target_id, export=export, hub_ip=str(hub.ip), iface=iface,
+                          serial_console=config.get("serial_console") or "off")
         self.save()
         self.say(f"hub {hub.ip} on {iface} ({hub.network}); target {target_id} at {target}; export {export}")
 
@@ -237,6 +247,22 @@ class Setup:
             "/" + NFS_CONF,
             "# Written by scripts/rescue_nfs_test.py for the T9 rescue test; undo removes it.\n"
             f"[nfsd]\nhost={hub.ip}\nport=2049\nvers3=n\nvers4=y\nudp=n\ntcp=y\n")
+        # Start nfsd after kvm-netboot and the network, so host= (the LAN address) is already up at
+        # boot. kvm-netboot rewrites host= when ADDR=auto finds a new lease (scripts/netboot_setup.sh).
+        if self.write_managed(
+                "/" + NFS_DROPIN,
+                "# Written by scripts/rescue_nfs_test.py for the T9 rescue test; undo removes it.\n"
+                "[Unit]\nAfter=network-online.target kvm-netboot.service\nWants=network-online.target\n"):
+            self.host.run(["systemctl", "daemon-reload"])
+        masked = self.state.setdefault("masked_units", {})
+        for name in RPC_UNITS:
+            if self.unit("is-enabled", name) == "masked":
+                continue
+            masked.setdefault(name, self.unit("is-active", name) == "active")
+            self.save()
+            self.host.run(["systemctl", "mask", "--now", name], check=False)
+            self.say(f"changed: masked {name} (NFSv4 needs no portmapper)")
+            conf_changed = True
         if conf_changed or self.unit("is-active", "nfs-server") != "active":
             if self.unit("is-enabled", "nfs-server") != "enabled":
                 self.host.run(["systemctl", "enable", "nfs-server"])
@@ -433,6 +459,14 @@ class Setup:
                 self.say(f"changed: restored the original rescue bundle at {bundle}")
         self.restore_managed("/" + EXPORTS)
         self.restore_managed("/" + NFS_CONF)
+        if "/" + NFS_DROPIN in self.state.get("files", {}):
+            self.restore_managed("/" + NFS_DROPIN)
+            self.host.run(["systemctl", "daemon-reload"], check=False)
+        for name, was_active in (self.state.get("masked_units") or {}).items():
+            self.host.run(["systemctl", "unmask", name], check=False)
+            if was_active:
+                self.host.run(["systemctl", "start", name], check=False)
+            self.say(f"changed: unmasked {name}")
         if not self.state.get("nfs_server_enabled_before"):
             self.host.run(["systemctl", "disable", "--now", "nfs-server"], check=False)
             self.say("changed: stopped and disabled nfs-server")
@@ -461,6 +495,9 @@ def main(argv=None, host=None):
     apply.add_argument("--export", help=f"export directory (default {DEFAULT_EXPORT})")
     apply.add_argument("--iface", help="the hub's LAN interface (default: IFACE in netboot.conf, else end0)")
     apply.add_argument("--hub-ip", help="the hub's LAN address (default: the one kvm-netboot publishes)")
+    apply.add_argument("--serial-console", metavar="ttySN,SPEED",
+                       help="also put the rescue's console and a login on this serial port, e.g. ttyS1,115200 for "
+                            "the X9's serial over LAN; off to remove it (default: as before)")
     apply.add_argument("--no-install", action="store_true", help="fail instead of installing nfs-kernel-server")
     commands.add_parser("status", help="show what apply set up and check it; changes nothing")
     undo = commands.add_parser("undo", help="put back what apply changed")

@@ -299,6 +299,29 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
                 self.assertIn("ip -o -4 addr show dev boot0 scope global", commands)
                 self.assertFalse(any("link set" in c or "addr add" in c for c in commands), commands)
 
+    def test_a_new_lease_moves_the_rescue_nfs_export(self):
+        self.env["KVM_FAKE_DEFAULT_ROUTE"] = "1"
+        self.env["KVM_FAKE_LAN_ADDR"] = "100.69.0.122/23"
+        nfs_conf = self.root / "kvm-rescue.conf"
+        self.env["NETBOOT_NFS_CONF"] = str(nfs_conf)
+        self.fake("systemctl", 'printf \'systemctl %s\\n\' "$*" >> "$KVM_SHELL_LOG"\n')
+        written = ("# Written by scripts/rescue_nfs_test.py for the T9 rescue test; undo removes it.\n"
+                   "[nfsd]\nhost=100.69.0.120\nport=2049\nvers3=n\nvers4=y\nudp=n\ntcp=y\n")
+        nfs_conf.write_text(written)
+        result = self.run_setup(**self.PROXY, ADDR="auto", NETBOOT_HTTP_HOST="auto")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(nfs_conf.read_text(), written.replace("host=100.69.0.120", "host=100.69.0.122"))
+        self.assertIn("systemctl --no-block try-restart nfs-server.service", self.commands())
+
+        # Same address again: nothing to do.
+        self.log.unlink()
+        self.run_setup(**self.PROXY, ADDR="auto", NETBOOT_HTTP_HOST="auto")
+        self.assertFalse(any(c.startswith("systemctl") for c in self.commands()))
+        # A file the rescue test did not write, or a fixed ADDR, is left alone.
+        nfs_conf.write_text("[nfsd]\nhost=100.69.0.120\n")
+        self.run_setup(**self.PROXY, ADDR="auto", NETBOOT_HTTP_HOST="auto")
+        self.assertEqual(nfs_conf.read_text(), "[nfsd]\nhost=100.69.0.120\n")
+
     def test_proxy_auto_http_host_uses_a_fixed_addr(self):
         self.env["KVM_FAKE_HAS_ADDR"] = "1"
         result = self.run_setup(**self.PROXY, NETBOOT_HTTP_HOST="auto")

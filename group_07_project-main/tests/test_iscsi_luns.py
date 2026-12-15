@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 
@@ -210,8 +211,20 @@ class IscsiLunsTest(unittest.TestCase):
         (run / "http-host").write_text("192.168.66.7:8001\n")
         code, reply = self.run_helper("create", "auto-disk", "64")
         self.assertEqual(code, 0, reply)
-        self.assertTrue(reply["target"].startswith("iscsi:192.168.66.7:::"), reply["target"])
+        # The boot entry names the hub; kvm-web's menu fills in the address (${boot-host}).
+        self.assertTrue(reply["target"].startswith("iscsi:hub:::1:"), reply["target"])
         self.assertIn("192.168.66.7:3260", self.tgt()["portals"])
+
+        # A new lease: kvm-netboot restarts, and kvm-iscsi (PartOf it) runs restore, which waits
+        # for the new address and moves tgt's portal there.
+        (run / "http-host").unlink()
+        threading.Timer(0.6, lambda: (run / "http-host").write_text("192.168.66.9:8001\n")).start()
+        os.environ["ISCSI_LUNS_ADDRESS_WAIT"] = "10"
+        self.addCleanup(os.environ.pop, "ISCSI_LUNS_ADDRESS_WAIT", None)
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(reply["portal"], "192.168.66.9:3260")
+        self.assertEqual(self.tgt()["portals"], ["192.168.66.9:3260"])
 
     def test_rejects_a_config_others_can_change_and_ignores_linked_files(self):
         self.config.write_text("ISCSI_ENABLE=1\n")

@@ -5,7 +5,8 @@ Documentation=file:///opt/pikvm/docs/ISCSI.md
 # tgt). After kvm-netboot, which puts the boot address on the boot interface in isolated mode.
 Requires=tgt.service
 After=tgt.service kvm-netboot.service
-PartOf=tgt.service
+# kvm-netboot restarts after a new lease (ADDR=auto): run again, so tgt listens on the new address.
+PartOf=tgt.service kvm-netboot.service
 
 [Service]
 Type=oneshot

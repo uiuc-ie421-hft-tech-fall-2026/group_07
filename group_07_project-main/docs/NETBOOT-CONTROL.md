@@ -28,6 +28,8 @@ If the router's lease for the hub cannot be reserved, set `ADDR=auto` and `NETBO
 
 A new lease is not picked up by itself. After the hub's address changes, run `systemctl restart kvm-netboot`; it restarts `kvm-boot-http` with it, and kvm-web follows within a second. A fixed `ADDR` and `NETBOOT_HTTP_HOST` work as before; `auto` can also be used for just one of them.
 
+What follows the new address after that restart: the boot menu (`set boot-server`, and `set boot-host` for the address alone); iSCSI entries made with `ADDR=auto` (`docs/ISCSI.md`); the Alpine rescue, whose `boot.ipxe` takes the menu's `boot-server` and passes `kvm_rescue_server=${boot-host}` to `rescue-work`, which then mounts its NFS work disk from there rather than the address it was built with; and the rescue test's nfsd, whose `host=` kvm-netboot rewrites (only in the file `scripts/rescue_nfs_test.py` wrote) before restarting nfs-server. A rescue bundle built before this change still needs `rescue_nfs_test.py apply` to rebuild it.
+
 ## The boot menu
 
 The menu lists the registered images, an iPXE shell, and "Boot from the local disk". The image selected in the Boot tab is the default; with none selected, local disk is the default, after 5 seconds. With no images registered, the menu goes straight to the local disk. That way a target whose boot order puts the network first still starts its own OS when nobody picked an image. On legacy BIOS, local boot starts the first hard disk; on UEFI, iPXE exits and the firmware moves on to the next boot device.

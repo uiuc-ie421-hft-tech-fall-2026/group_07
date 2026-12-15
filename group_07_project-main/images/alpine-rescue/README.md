@@ -58,6 +58,10 @@ The target needs only the Pi's boot-network HTTP and NFS services. It does not d
 
 `example.json` describes a private IPv4 boot subnet (RFC 1918, or RFC 6598 shared space such as a 100.64.0.0/10 LAN in proxy mode), its Pi address, boot HTTP port 8001, one target address, a stable target ID, and an export directory under `/srv` or `/mnt`. Addresses must be distinct usable hosts in the same subnet. The generator cannot infer whether that subnet is physically isolated; the operator must verify the wiring/VLAN. Reserve the configured target IP in DHCP, because the export permits exactly that address. Port 80 remains the default for standalone use when `boot_port` is omitted.
 
+Optional `serial_console` (for example `ttyS1,115200`, the X9's COM2 behind its serial over LAN) adds `console=tty0 console=ttyS1,115200` to the kernel line and a login on that port: the overlay then carries Alpine's own `/etc/inittab` with one more `getty` line, and an `/etc/securetty` that also lists the port, so root can log in there as on `tty1`. Without it the overlay leaves both files as Alpine ships them. `scripts/rescue_nfs_test.py apply --serial-console ttyS1,115200` sets it (`off` removes it).
+
+`boot.ipxe` takes the hub's address from kvm-web's menu (`boot-server`, `boot-host`) when chained from it, and passes `kvm_rescue_server=${boot-host}` to the kernel; `rescue-work` mounts from that address instead of `NFS_SERVER`, so a new hub lease (netboot `ADDR=auto`) needs no rebuild.
+
 | Output | Purpose |
 | --- | --- |
 | `boot.ipxe` | Kernel/initramfs recipe; all assets use `http://BOOT_SERVER/rescue/alpine/`. |
