@@ -375,7 +375,7 @@ if [[ ! -f "$DEST/.release" ]]; then
     echo "Building $NAME..."
     (cd "$work" && "$MAKE" >/dev/null)
     ln -sfn ../config/hid_mappings.csv "$work/web/hid_mappings.csv"
-    chmod 0755 "$work"/scripts/*.sh "$work/scripts/netboot_control.py" 2>/dev/null || true
+    chmod 0755 "$work"/scripts/*.sh "$work/scripts/netboot_control.py" "$work/scripts/iscsi_luns.py" 2>/dev/null || true
     link_state "$work"
     printf 'name=%s\ninstalled=%s\nsource=%s\n' "$NAME" "$(date -Is)" "$SRC" > "$work/.release"
     rm -rf -- "$DEST"

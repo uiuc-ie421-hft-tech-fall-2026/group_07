@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""Manage the hub's file-backed iSCSI LUNs with tgt (tgtadm).
+
+    iscsi_luns.py list               the LUNs, their sessions and the tgt portal, as JSON
+    iscsi_luns.py create NAME MIB    a sparse NAME.img of MIB MiB, exported as BASE:NAME
+    iscsi_luns.py delete NAME        remove the target and its file; refused while a session is open
+    iscsi_luns.py restore            export every LUN file again, bind tgt to the boot address only
+
+tgt keeps targets in memory only. The LUN files under ISCSI_ROOT are the record of what exists,
+and kvm-iscsi.service runs `restore` each time tgt starts. Settings come from
+/etc/pikvm/netboot.conf. Every command prints one JSON object; on failure it is {"error": ...}
+and the exit status says what kind (see the EXIT_* values).
+"""
+
+import argparse
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+EXIT_FAILED = 1
+EXIT_INVALID = 2
+EXIT_CONFLICT = 3
+EXIT_NOT_FOUND = 4
+EXIT_UNAVAILABLE = 5
+EXIT_NO_SPACE = 6
+
+MIB = 1024 * 1024
+MIN_LUN_MIB = 16
+ISCSI_PORT = 3260
+# tgt's LUN 0 is its controller; the disk is LUN 1, so the iPXE URI names LUN 1.
+DISK_LUN = 1
+NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
+IQN_BASE_RE = re.compile(r"^iqn\.\d{4}-\d{2}\.[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[a-z0-9][a-z0-9.-]*)?$")
+DEFAULTS = {
+    "ISCSI_ENABLE": "0",
+    "ISCSI_ROOT": "/var/lib/kvm/iscsi",
+    "ISCSI_IQN_BASE": "iqn.2026-12.lan.kvm-hub",
+    "ISCSI_MAX_LUN_BYTES": str(32 * 1024 * MIB),
+    "ISCSI_ALLOWED_INITIATORS": "",
+    "ADDR": "",
+}
+
+
+class LunError(Exception):
+    def __init__(self, message, code=EXIT_FAILED):
+        super().__init__(message)
+        self.code = code
+
+
+def test_mode():
+    return os.environ.get("ISCSI_LUNS_TEST_MODE") == "1"
+
+
+def config_path():
+    if test_mode():
+        return Path(os.environ["ISCSI_LUNS_TEST_CONFIG"])
+    return Path("/etc/pikvm/netboot.conf")
+
+
+def tgtadm_path():
+    if test_mode():
+        return os.environ["ISCSI_LUNS_TEST_TGTADM"]
+    return "/usr/sbin/tgtadm"
+
+
+def read_config(path):
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError as error:
+        raise LunError(f"{path} is missing", EXIT_UNAVAILABLE) from error
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o022:
+        raise LunError("netboot config must be a regular file that only root can change", EXIT_UNAVAILABLE)
+    if not test_mode() and metadata.st_uid != 0:
+        raise LunError("netboot config must be root owned", EXIT_UNAVAILABLE)
+    values = dict(DEFAULTS)
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+class Settings:
+    """The iSCSI settings, checked. `problem` says why LUNs cannot be changed, or is empty."""
+
+    def __init__(self, values):
+        self.enabled = values["ISCSI_ENABLE"].strip().lower() in ("1", "yes", "true", "on")
+        self.root = Path(values["ISCSI_ROOT"])
+        self.iqn_base = values["ISCSI_IQN_BASE"].strip()
+        self.problem = ""
+        self.boot_address = ""
+        self.initiators = []
+        try:
+            self.max_bytes = int(values["ISCSI_MAX_LUN_BYTES"])
+        except ValueError:
+            self.max_bytes = 0
+        address = values["ADDR"].split("/", 1)[0].strip()
+        try:
+            self.boot_address = str(ipaddress.IPv4Address(address))
+        except ValueError:
+            self.boot_address = ""
+        problems = []
+        for raw in values["ISCSI_ALLOWED_INITIATORS"].replace(",", " ").split():
+            try:
+                self.initiators.append(str(ipaddress.ip_address(raw)))
+            except ValueError:
+                problems.append(f"ISCSI_ALLOWED_INITIATORS has {raw!r}, which is not an IP address")
+        if not self.enabled:
+            problems.insert(0, "ISCSI_ENABLE is not 1")
+        if not self.root.is_absolute():
+            problems.append("ISCSI_ROOT must be an absolute path")
+        if not IQN_BASE_RE.match(self.iqn_base) or len(self.iqn_base) > 180:
+            problems.append("ISCSI_IQN_BASE must look like iqn.2026-12.lan.example")
+        if self.max_bytes < MIN_LUN_MIB * MIB:
+            problems.append(f"ISCSI_MAX_LUN_BYTES must be at least {MIN_LUN_MIB} MiB")
+        if not self.boot_address:
+            problems.append("ADDR must hold the hub's IPv4 address on the boot network")
+        if not self.initiators:
+            problems.append("ISCSI_ALLOWED_INITIATORS lists no target address")
+        self.problem = "; ".join(problems)
+
+    @property
+    def portal(self):
+        return f"{self.boot_address}:{ISCSI_PORT}"
+
+    def iqn(self, name):
+        return f"{self.iqn_base}:{name}"
+
+    def uri(self, name):
+        # iscsi:<server>:<protocol>:<port>:<lun>:<target>; empty fields take iPXE's defaults.
+        return f"iscsi:{self.boot_address}:::{DISK_LUN}:{self.iqn(name)}"
+
+
+def check_name(name):
+    if not NAME_RE.match(name or ""):
+        raise LunError("name must be 1 to 32 lowercase letters, digits or inner hyphens", EXIT_INVALID)
+    return name
+
+
+# --- tgtadm ---------------------------------------------------------------------------------
+
+def tgtadm(*args, check=True):
+    try:
+        result = subprocess.run([tgtadm_path(), "--lld", "iscsi", *args], text=True,
+                                capture_output=True, timeout=20)
+    except FileNotFoundError as error:
+        raise LunError("tgtadm is not installed (apt install tgt)", EXIT_UNAVAILABLE) from error
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise LunError(f"tgtadm did not run: {error}") from error
+    if check and result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        message = detail[-1] if detail else f"exit status {result.returncode}"
+        if "not connected" in message or "can't connect" in message.lower():
+            raise LunError("tgt is not running (systemctl start tgt)", EXIT_UNAVAILABLE)
+        raise LunError(f"tgtadm {' '.join(args[:4])} failed: {message}")
+    return result
+
+
+def parse_targets(text):
+    """{iqn: {tid, sessions, acl, backing}} from `tgtadm --mode target --op show`."""
+    targets = {}
+    current = None
+    section = ""
+    for line in text.splitlines():
+        header = re.match(r"^Target (\d+): (\S+)\s*$", line)
+        if header:
+            current = {"tid": int(header.group(1)), "sessions": 0, "acl": [], "backing": []}
+            targets[header.group(2)] = current
+            section = ""
+            continue
+        if current is None or not line.strip():
+            continue
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if indent <= 4 and stripped.endswith("information:"):
+            section = stripped
+            continue
+        if section == "I_T nexus information:" and re.match(r"^I_T nexus: \d+", stripped):
+            current["sessions"] += 1
+        elif section == "ACL information:":
+            current["acl"].append(stripped)
+        elif section == "LUN information:" and stripped.startswith("Backing store path:"):
+            path = stripped.split(":", 1)[1].strip()
+            if path and path != "None":
+                current["backing"].append(path)
+    return targets
+
+
+def live_targets():
+    return parse_targets(tgtadm("--mode", "target", "--op", "show").stdout)
+
+
+def free_tid(targets):
+    used = {target["tid"] for target in targets.values()}
+    tid = 1
+    while tid in used:
+        tid += 1
+    return tid
+
+
+def export(settings, name, path, targets):
+    """Create the target for one LUN file. Removes what it made if a step fails."""
+    tid = free_tid(targets)
+    iqn = settings.iqn(name)
+    tgtadm("--mode", "target", "--op", "new", "--tid", str(tid), "--targetname", iqn)
+    try:
+        tgtadm("--mode", "logicalunit", "--op", "new", "--tid", str(tid), "--lun", str(DISK_LUN),
+               "--backing-store", str(path))
+        for address in settings.initiators:
+            tgtadm("--mode", "target", "--op", "bind", "--tid", str(tid), "--initiator-address", address)
+    except LunError:
+        tgtadm("--mode", "target", "--op", "delete", "--tid", str(tid), check=False)
+        raise
+    targets[iqn] = {"tid": tid, "sessions": 0, "acl": list(settings.initiators), "backing": [str(path)]}
+
+
+def match_acl(settings, target):
+    """Bind the configured initiator addresses and unbind any other."""
+    tid = str(target["tid"])
+    for address in settings.initiators:
+        if address not in target["acl"]:
+            tgtadm("--mode", "target", "--op", "bind", "--tid", tid, "--initiator-address", address)
+    for address in target["acl"]:
+        if address not in settings.initiators:
+            tgtadm("--mode", "target", "--op", "unbind", "--tid", tid, "--initiator-address", address)
+    target["acl"] = list(settings.initiators)
+
+
+def bind_portal(settings):
+    """Listen on the boot address alone. tgtd starts on every address, so remove those first:
+    Linux refuses the specific address while the wildcard holds the port. Returns whether the
+    boot address is the only portal."""
+    shown = tgtadm("--mode", "portal", "--op", "show").stdout
+    portals = [m.group(1) for m in re.finditer(r"^\s*Portal:\s*(\S+?)(?:,\d+)?\s*$", shown, re.M)]
+    ok = True
+    for portal in portals:
+        if portal != settings.portal:
+            if tgtadm("--mode", "portal", "--op", "delete", "--param", f"portal={portal}",
+                      check=False).returncode != 0:
+                ok = False
+    if settings.portal not in portals:
+        if tgtadm("--mode", "portal", "--op", "new", "--param", f"portal={settings.portal}",
+                  check=False).returncode != 0:
+            ok = False
+    return ok
+
+
+# --- LUN files ------------------------------------------------------------------------------
+
+def prepare_root(settings):
+    try:
+        settings.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        metadata = settings.root.lstat()
+    except OSError as error:
+        raise LunError(f"could not prepare {settings.root}: {error}") from error
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise LunError(f"{settings.root} is not a directory")
+
+
+def lun_files(settings):
+    """{name: (path, stat)} for every regular NAME.img in the root. Links are ignored."""
+    found = {}
+    try:
+        entries = list(os.scandir(settings.root))
+    except FileNotFoundError:
+        return found
+    for entry in entries:
+        if not entry.name.endswith(".img") or not NAME_RE.match(entry.name[:-4]):
+            continue
+        metadata = entry.stat(follow_symlinks=False)
+        if stat.S_ISREG(metadata.st_mode):
+            found[entry.name[:-4]] = (Path(entry.path), metadata)
+    return found
+
+
+def allocated(metadata):
+    return metadata.st_blocks * 512
+
+
+def describe(settings, name, metadata, target):
+    return {
+        "name": name,
+        "iqn": settings.iqn(name),
+        "target": settings.uri(name),
+        "size": metadata.st_size,
+        "allocated": allocated(metadata),
+        "exported": target is not None,
+        "sessions": target["sessions"] if target else 0,
+        "initiators": target["acl"] if target else [],
+    }
+
+
+def locked(settings):
+    prepare_root(settings)
+    lock = open(settings.root / ".iscsi-luns.lock", "a+b")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
+def require_usable(settings):
+    if settings.problem:
+        raise LunError(f"iSCSI is not configured: {settings.problem}", EXIT_UNAVAILABLE)
+
+
+# --- commands -------------------------------------------------------------------------------
+
+def cmd_list(settings):
+    files = lun_files(settings)
+    targets, daemon = {}, False
+    if settings.enabled:
+        try:
+            targets, daemon = live_targets(), True
+        except LunError:
+            targets, daemon = {}, False
+    try:
+        usage = os.statvfs(settings.root)
+        free = usage.f_bavail * usage.f_frsize
+    except OSError:
+        free = None
+    return {
+        "enabled": settings.enabled,
+        "problem": settings.problem,
+        "daemonRunning": daemon,
+        "portal": settings.portal if settings.boot_address else "",
+        "iqnBase": settings.iqn_base,
+        "allowedInitiators": settings.initiators,
+        "maxLunBytes": settings.max_bytes,
+        "freeBytes": free,
+        "luns": [describe(settings, name, files[name][1], targets.get(settings.iqn(name)))
+                 for name in sorted(files)],
+    }
+
+
+def cmd_create(settings, name, size_mib):
+    check_name(name)
+    require_usable(settings)
+    if size_mib < MIN_LUN_MIB:
+        raise LunError(f"size must be at least {MIN_LUN_MIB} MiB", EXIT_INVALID)
+    size = size_mib * MIB
+    if size > settings.max_bytes:
+        raise LunError(f"size is over ISCSI_MAX_LUN_BYTES ({settings.max_bytes // MIB} MiB)", EXIT_INVALID)
+    with locked(settings):
+        files = lun_files(settings)
+        path = settings.root / f"{name}.img"
+        if name in files or os.path.lexists(path):
+            raise LunError(f"a LUN named {name} already exists", EXIT_CONFLICT)
+        targets = live_targets()
+        if settings.iqn(name) in targets:
+            raise LunError(f"tgt already has a target {settings.iqn(name)}", EXIT_CONFLICT)
+        # Each sparse file may still grow to its full size, so what is free must hold this one
+        # and the rest of every other.
+        promised = sum(max(0, meta.st_size - allocated(meta)) for _, meta in files.values())
+        usage = os.statvfs(settings.root)
+        free = usage.f_bavail * usage.f_frsize
+        if size + promised > free:
+            raise LunError(f"not enough free space: {size // MIB} MiB asked, {max(0, free - promised) // MIB} MiB "
+                           "left once the other LUNs are full", EXIT_NO_SPACE)
+        temporary = settings.root / f".{name}.img.part"
+        try:
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            os.unlink(temporary)
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            os.ftruncate(descriptor, size)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        try:
+            # link refuses an existing name, so nothing is ever overwritten.
+            os.link(temporary, path)
+        finally:
+            os.unlink(temporary)
+        try:
+            export(settings, name, path, targets)
+        except LunError:
+            path.unlink()
+            raise
+        try:
+            portal = bind_portal(settings)
+        except LunError:
+            portal = False
+        result = describe(settings, name, path.stat(), targets[settings.iqn(name)])
+        result["portalBound"] = portal
+        return result
+
+
+def cmd_delete(settings, name):
+    check_name(name)
+    require_usable(settings)
+    with locked(settings):
+        files = lun_files(settings)
+        targets = live_targets()
+        iqn = settings.iqn(name)
+        target = targets.get(iqn)
+        if name not in files and target is None:
+            raise LunError(f"no LUN named {name}", EXIT_NOT_FOUND)
+        if target and target["sessions"]:
+            raise LunError(f"{name} has {target['sessions']} open session(s); shut the target down "
+                           "or log it out first", EXIT_CONFLICT)
+        if target:
+            # Without --force tgtd also refuses a target that gained a session meanwhile.
+            result = tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]), check=False)
+            if result.returncode != 0:
+                raise LunError(f"tgt did not remove {iqn}; it may have just gained a session", EXIT_CONFLICT)
+        if name in files:
+            files[name][0].unlink()
+        return {"deleted": name, "iqn": iqn, "target": settings.uri(name)}
+
+
+def cmd_restore(settings):
+    if not settings.enabled:
+        return {"enabled": False, "exported": [], "updated": [], "removed": []}
+    require_usable(settings)
+    with locked(settings):
+        files = lun_files(settings)
+        targets = live_targets()
+        portal = bind_portal(settings)
+        exported, updated, removed, failed = [], [], [], []
+        for name in sorted(files):
+            target = targets.get(settings.iqn(name))
+            try:
+                if target is None:
+                    export(settings, name, files[name][0], targets)
+                    exported.append(name)
+                elif sorted(target["acl"]) != sorted(settings.initiators):
+                    match_acl(settings, target)
+                    updated.append(name)
+            except LunError as error:
+                failed.append(f"{name}: {error}")
+        # A target of ours whose file is gone was removed by hand; drop it unless in use.
+        prefix = settings.iqn_base + ":"
+        for iqn, target in sorted(targets.items()):
+            name = iqn[len(prefix):] if iqn.startswith(prefix) else None
+            if name is None or name in files or target["sessions"]:
+                continue
+            if tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]),
+                      check=False).returncode == 0:
+                removed.append(name)
+        if failed:
+            raise LunError("could not export " + "; ".join(failed))
+        if not portal:
+            raise LunError(f"tgt could not listen on {settings.portal} alone; is {settings.boot_address} "
+                           "on the boot interface yet?", EXIT_UNAVAILABLE)
+        return {"enabled": True, "portal": settings.portal, "exported": exported,
+                "updated": updated, "removed": removed}
+
+
+class Parser(argparse.ArgumentParser):
+    """Usage errors are JSON too, so kvm-web can pass them on."""
+
+    def error(self, message):
+        print(json.dumps({"error": message}))
+        self.exit(EXIT_INVALID, f"iscsi_luns: {message}\n")
+
+
+def main(argv=None):
+    parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list")
+    create = commands.add_parser("create")
+    create.add_argument("name")
+    create.add_argument("size_mib", type=int)
+    delete = commands.add_parser("delete")
+    delete.add_argument("name")
+    commands.add_parser("restore")
+    args = parser.parse_args(argv)
+    try:
+        settings = Settings(read_config(config_path()))
+        if args.command == "list":
+            result = cmd_list(settings)
+        elif args.command == "create":
+            result = cmd_create(settings, args.name, args.size_mib)
+        elif args.command == "delete":
+            result = cmd_delete(settings, args.name)
+        else:
+            result = cmd_restore(settings)
+    except LunError as error:
+        print(json.dumps({"error": str(error)}))
+        print(f"iscsi_luns: {error}", file=sys.stderr)
+        return error.code
+    except (OSError, KeyError) as error:
+        print(json.dumps({"error": f"iSCSI helper failed: {error}"}))
+        print(f"iscsi_luns: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

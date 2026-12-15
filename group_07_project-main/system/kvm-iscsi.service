@@ -1,0 +1,17 @@
+[Unit]
+Description=KVM iSCSI LUNs: export the hub's LUN files through tgt on the boot address
+Documentation=file:///opt/pikvm/docs/ISCSI.md
+# tgt keeps targets in memory only, so this runs each time tgt starts (PartOf restarts it with
+# tgt). After kvm-netboot, which puts the boot address on the boot interface in isolated mode.
+Requires=tgt.service
+After=tgt.service kvm-netboot.service
+PartOf=tgt.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/pikvm/netboot.conf
+ExecStart=/opt/pikvm/scripts/iscsi_luns.py restore
+
+[Install]
+WantedBy=multi-user.target tgt.service

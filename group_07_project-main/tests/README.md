@@ -21,6 +21,7 @@ or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
 | `make test-bmc-fans` | Fan control: sensor classes and thresholds, PI decisions, full-speed overrides, hand-back on stale telemetry, failure and restart, unstable-fan warnings, Supermicro IPMI commands and the sidecar API. |
 | `make test-pico-hid` | Input emulator firmware logic on the host: frame parsing, resynchronisation, release on silence, status frames and lock LEDs, the absolute pointer and its `boot.py` descriptor. |
 | `make test-netboot` | Netboot catalog, iPXE script entries, DHCP setup, and the isolated boot asset listener. |
+| `make test-iscsi` | iSCSI LUN helper against a fake tgtadm (create, refusals, delete while in use, restore after a tgt restart, portal binding), and the `/api/iscsi/luns` routes: roles, confirmation, boot entries. |
 | `make test-rescue` | Alpine bundle builder and NFS work-storage helper with synthetic assets and mounts. |
 | `make test-bmc` | Read-only Redfish capability discovery with synthetic BMC resources and link validation. |
 | `make test-bmc-mcp` | BMC MCP server: RMCP/IPMI detection packets, X9 driver (cipher suite 3, fan duty, ATEN console preview), SOL screen rendering, access levels and the stdio MCP protocol against a fake X9 BMC. |

@@ -13,7 +13,7 @@ fi
 
 echo "Installing build, password hashing, HTTPS and video capture dependencies..."
 sudo apt-get update
-sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils smartmontools
+sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils smartmontools tgt
 
 # Build beside the running copy first. If this fails, nothing has been stopped,
 # rotated or replaced, and the KVM keeps running.
@@ -115,7 +115,8 @@ fi
 sudo chown root:root /etc/pikvm/netboot.conf
 sudo chmod 0600 /etc/pikvm/netboot.conf
 sudo install -d -m 0755 /var/lib/kvm/images /var/lib/kvm/http/boot /var/lib/kvm/tftp
-sudo chmod 0755 scripts/netboot_setup.sh scripts/netboot_control.py
+sudo install -d -m 0700 /var/lib/kvm/iscsi
+sudo chmod 0755 scripts/netboot_setup.sh scripts/netboot_control.py scripts/iscsi_luns.py
 
 echo "Preparing the hub gateway (Python environment with the Anthropic SDK)..."
 if [[ ! -x /var/lib/kvm/hub-venv/bin/python3 ]]; then
@@ -146,6 +147,16 @@ if sudo grep -Eq '^ENABLE=1$' /etc/pikvm/netboot.conf; then
     sudo systemctl restart kvm-netboot kvm-boot-http
 else
     sudo systemctl disable --now kvm-netboot kvm-boot-http 2>/dev/null || true
+fi
+# tgt listens on every address once installed, so it runs only while iSCSI is enabled. kvm-iscsi
+# exports the LUNs on the boot address each time tgt starts (docs/ISCSI.md). A running tgt is not
+# restarted: a target may be running its OS from one of the LUNs.
+if sudo grep -Eq '^ISCSI_ENABLE=1$' /etc/pikvm/netboot.conf; then
+    sudo systemctl enable tgt kvm-iscsi
+    sudo systemctl start tgt
+    sudo systemctl restart kvm-iscsi || echo "Warning: kvm-iscsi did not export the LUNs; see journalctl -u kvm-iscsi" >&2
+else
+    sudo systemctl disable --now kvm-iscsi tgt 2>/dev/null || true
 fi
 if sudo grep -Eq '^ENABLED=1$' /etc/kvm/bmc.conf; then
     sudo systemctl enable kvm-bmc

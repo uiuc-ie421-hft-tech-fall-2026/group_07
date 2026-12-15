@@ -156,7 +156,8 @@ std::mutex g_confirm_mu;
 std::map<std::string, ConfirmToken> g_confirm_tokens;
 
 bool action_allowed_for_confirm(const std::string &action) {
-  return action == "cmos_clear" || action == "sanitize_drive" || action == "reinstall_os";
+  return action == "cmos_clear" || action == "sanitize_drive" || action == "reinstall_os" ||
+         action == "iscsi_lun_delete";
 }
 
 // Unused tokens one user may hold at once; they expire within 300 s.

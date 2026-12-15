@@ -121,6 +121,17 @@ class InstallScriptTest(unittest.TestCase):
         for package in ("ffmpeg", "v4l-utils"):
             self.assertIn(package, installs[0])
 
+    def test_tgt_is_installed_but_kept_stopped_until_iscsi_is_enabled(self):
+        # tgt starts listening on every address when installed; ISCSI_ENABLE=0 is the shipped default.
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        installs = [c.split() for c in commands if c.startswith("apt-get install")]
+        self.assertIn("tgt", installs[0])
+        self.assertIn("systemctl disable --now kvm-iscsi tgt", commands)
+        self.assertNotIn("systemctl start tgt", commands)
+        self.assertIn("install -d -m 0700 /var/lib/kvm/iscsi", commands)
+
 
 class UninstallScriptTest(unittest.TestCase):
     def setUp(self):
