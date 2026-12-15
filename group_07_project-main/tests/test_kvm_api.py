@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import shutil
 import socket
 import struct
 import tempfile
@@ -220,7 +221,7 @@ class KvmApiTest(unittest.TestCase):
     def test_power_uses_configured_gpio_pulse_order(self):
         config = self.server.work / "config"
         config.mkdir()
-        (config / "gpio_pinout.conf").write_text("# fixture pin\n POWER_PIN = 23\n")
+        (config / "gpio_pinout.conf").write_text("# fixture pin\nGPIO_BACKEND=pinctrl\n POWER_PIN = 23\n")
         self.server.restart()
         # Startup drives the configured pin to its released level before anything else.
         self.assertEqual(self.server.command_log.read_text().splitlines()[-1], "pinctrl set 23 op dh")
@@ -232,7 +233,7 @@ class KvmApiTest(unittest.TestCase):
     def test_hardware_actions_require_post(self):
         config = self.server.work / "config"
         config.mkdir()
-        (config / "gpio_pinout.conf").write_text("POWER_PIN = 23\n")
+        (config / "gpio_pinout.conf").write_text("GPIO_BACKEND=pinctrl\nPOWER_PIN = 23\n")
         self.server.restart()
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
         audit = Path(self.server.env["KVM_AUDIT_PATH"])
@@ -427,6 +428,103 @@ class KvmApiTest(unittest.TestCase):
         # Without an emulator link or gadget endpoints, input is reported as not ready.
         status, observation = self.json_request("/api/agent/observation")
         self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
+
+
+class GpioChardevTest(unittest.TestCase):
+    """The Linux GPIO character-device backend, against the shim's stand-in chips."""
+
+    CHIP = ["PA0", "PA1", "PA2", "PA3", "PA4", "PA5"]
+
+    def start(self, config, chips=None, level="1", fail=None):
+        temp = Path(tempfile.mkdtemp(prefix="kvm-gpio-"))
+        self.addCleanup(shutil.rmtree, temp, True)
+        gpio = temp / "gpio"
+        gpio.mkdir()
+        for number, names in (chips or {0: self.CHIP}).items():
+            (gpio / f"gpiochip{number}").write_text("\n".join(names) + "\n")
+        (gpio / "level").write_text(level)
+        self.gpio_log = temp / "gpio.log"
+        env = {"KVM_TEST_GPIO_DIR": str(gpio), "KVM_TEST_GPIO_LOG": str(self.gpio_log)}
+        if fail:
+            env["KVM_TEST_GPIO_FAIL"] = fail
+        self.server = ServerFixture(extra_env=env).start()
+        self.addCleanup(self.server.stop)
+        (self.server.work / "config").mkdir()
+        (self.server.work / "config" / "gpio_pinout.conf").write_text(config)
+        self.server.restart()
+
+    def events(self, clear=False):
+        lines = self.gpio_log.read_text().splitlines() if self.gpio_log.exists() else []
+        if clear and self.gpio_log.exists():
+            self.gpio_log.unlink()
+        return lines
+
+    def post(self, path):
+        status, _, body = self.server.request(path, "POST")
+        return status, json.loads(body)
+
+    def test_outputs_are_held_released_and_pulsed_by_chip_and_line(self):
+        self.start("GPIO_BACKEND=chardev\nGPIO_CHIP=gpiochip1\nPOWER_PIN=4\nRESET_PIN=gpiochip0:2\n",
+                   chips={0: self.CHIP, 1: self.CHIP})
+        # Each output is requested once, already at the released level.
+        self.assertEqual(self.events(clear=True), ["request gpiochip1:4 out=1", "request gpiochip0:2 out=1"])
+        self.assertEqual(self.post("/api/power"), (200, {"status": "triggered"}))
+        self.assertEqual(self.post("/api/reset"), (200, {"status": "ok", "action": "reset"}))
+        self.assertEqual(self.events(), ["set gpiochip1:4 0", "set gpiochip1:4 1",
+                                         "set gpiochip0:2 0", "set gpiochip0:2 1"])
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertNotIn("pinctrl", commands)
+
+    def test_a_named_pin_is_found_on_whichever_chip_has_it(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=PH9\n", chips={0: ["PA0", "PA1"], 1: ["PL0", "PL1", "PH9"]})
+        self.assertEqual(self.events(clear=True), ["request gpiochip1:2 out=1"])
+        self.assertEqual(self.post("/api/power"), (200, {"status": "triggered"}))
+        self.assertEqual(self.events(), ["set gpiochip1:2 0", "set gpiochip1:2 1"])
+
+    def test_a_missing_or_repeated_name_drives_nothing_and_reports_an_error(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=PH9\nRESET_PIN=PZ1\n",
+                   chips={0: ["PH9", "PA1"], 1: ["PH9"]})
+        # Configured, so not "not wired" (503), but unusable.
+        self.assertEqual(self.post("/api/power")[0], 500)
+        self.assertEqual(self.post("/api/reset"), (500, {"error": "gpio_error", "message": "reset pulse failed"}))
+        self.assertEqual(self.events(), [])
+
+    def test_a_failed_release_requests_the_line_again_and_reports_an_error(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:3\n", fail="set gpiochip0:3 1")
+        self.events(clear=True)
+        self.assertEqual(self.post("/api/power")[0], 500)
+        self.assertEqual(self.events(), ["set gpiochip0:3 0", "set gpiochip0:3 1", "request gpiochip0:3 out=1"])
+
+    def test_a_failed_press_still_releases(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:3\n", fail="set gpiochip0:3 0")
+        self.events(clear=True)
+        self.assertEqual(self.post("/api/power")[0], 500)
+        self.assertEqual(self.events(), ["set gpiochip0:3 0", "set gpiochip0:3 1"])
+
+    def test_power_led_is_read_from_a_held_input(self):
+        for level, active_high, state in (("1", 1, "on"), ("0", 1, "off"), ("1", 0, "off")):
+            with self.subTest(level=level, active_high=active_high):
+                self.start(f"GPIO_BACKEND=chardev\nPOWER_LED_PIN=gpiochip0:5\nPOWER_LED_ACTIVE_HIGH={active_high}\n",
+                           level=level)
+                status, _, body = self.server.request("/api/power/state")
+                self.assertEqual((status, json.loads(body)), (200, {"state": state, "source": "gpio_led"}))
+                events = self.events()
+                self.assertEqual(events[0], "request gpiochip0:5 in")
+                self.assertEqual(events.count("request gpiochip0:5 in"), 1)
+                self.assertIn("get gpiochip0:5", events)
+                self.assertFalse([event for event in events if event.startswith("set ")])
+
+    def test_pinctrl_backend_refuses_chip_pins(self):
+        self.start("GPIO_BACKEND=pinctrl\nPOWER_PIN=gpiochip0:3\n")
+        self.assertEqual(self.post("/api/power")[0], 500)
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertNotIn("pinctrl", commands)
+        self.assertEqual(self.events(), [])
+
+    @unittest.skipIf(shutil.which("pinctrl"), "pinctrl is installed, so auto picks it")
+    def test_auto_uses_the_character_device_without_pinctrl(self):
+        self.start("POWER_PIN=gpiochip0:1\n")
+        self.assertEqual(self.events(), ["request gpiochip0:1 out=1"])
 
 
 class GadgetMediaSwitchTest(unittest.TestCase):

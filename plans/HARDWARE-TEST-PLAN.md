@@ -15,7 +15,7 @@ Status words used below:
 | Target | Live | Software only or not built |
 |---|---|---|
 | **M1** HTTPS, sign-in, audit, `/control` gate | HTTPS (including the Tailscale certificate), sign-in, lockout and the audit log. A wrong password and a request without a session both get 401. | No live check that every changing route, WHEP and `/control` refuse an unsigned or viewer session. |
-| **M2** Reset, power state, CMOS clear through motherboard pins | Nothing. `/api/power/state` reads `unknown`. | Pin code (it calls the Raspberry Pi `pinctrl` tool, which the Orange Pi doesn't have: see 3.1), wiring, polarity, CMOS interlock. |
+| **M2** Reset, power state, CMOS clear through motherboard pins | Nothing. `/api/power/state` reads `unknown`. | Wiring, polarity, CMOS interlock. The Orange Pi pin code now exists (3.1) but has run only against stand-in chips. |
 | **M3** PXE/iPXE and boot catalog | Catalog and netboot APIs answer (disabled, 0 images). | Boot network port, DHCP isolation, any target boot. `IFACE=eth1` doesn't exist on the hub. |
 | **M4** Rescue image and persistent network disk | Nothing. | Rescue bundle, NFS export, storage, target boot, persistence. |
 | **M5** Console with video and keyboard working together | Console, tabs, rack view, Media/Boot/Control panels. The USB gadget is bound on the hub (`/dev/hidg0` present, profile `kvm`). | VGA capture (capture node not built), Pico keyboard, a target ever seeing the hub's USB keyboard or drive. |
@@ -60,7 +60,7 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 | Component | Code | What works now | Tests | Live | Missing in software |
 |---|---|---|---|---|---|
 | Sign-in, sessions, roles, audit, HTTPS proxy | `src/auth.cpp`, `src/audit.cpp`, `config/Caddyfile` | Argon2 passwords, admin/operator/viewer roles, lockout, confirm tokens, append-only audit, Caddy `forward_auth` for WHEP and `/control` | `test-integration`, `test-audit`, `test-kvm-api`, auth adapter | Yes | `GET /api/video/token` and `POST /api/audit/internal`, planned in API-CATALOG.md but not needed so far. `docs/AUTH.md` "Deferred" is out of date: lockout and drive-client TLS are done. |
-| Motherboard pins | `src/gpio.cpp`, `config/gpio_pinout.conf` | Power, reset, CMOS pulses; LED sense; CMOS interlock; one action at a time; release on error | Hardware shim in `test-kvm-api`, `test-system` | No | **Orange Pi backend** (it calls the Raspberry Pi `pinctrl` tool). Release-on-silence if the pins move off the hub. |
+| Motherboard pins | `src/gpio.cpp`, `config/gpio_pinout.conf` | Power, reset, CMOS pulses; LED sense; CMOS interlock; one action at a time; release on error | Hardware shim with stand-in GPIO chips in `test-kvm-api`; `test-system` (pinctrl) | No | Release-on-silence if the pins move off the hub. The Orange Pi backend (`GPIO_BACKEND=chardev`) is written but not yet run on the hub. |
 | Keyboard and mouse | `src/main.cpp` (`/control`), `config/hid_mappings.csv` | Gadget transport (`/dev/hidg0/1`) or Pico UART transport (`KVM_HID_UART`); release when the last socket closes | `test-system`, `test-pico-hid` | Gadget bound on the hub; never seen by a target | Pico status channel (enumerated, lock LEDs). Absolute mouse mode. |
 | Pico firmware | `firmware/pico-hid/` | CircuitPython boot keyboard and mouse, frame parser, release after 1 s of silence | `test-pico-hid` (host only) | No | Nothing known until it runs on a Pico. |
 | USB gadget and profiles | `scripts/usb_gadget.sh`, `usb_gadget_apply.py`, `usb_gadget_boot_profile.py`, `probe_usb_ncm.py` | `kvm`/`netboot`/`full` profiles with rollback; profile API (admin, off by default) | `test-usb-ncm`, `test-scripts` | `kvm` profile bound; NCM never switched on | `usb0` address and DHCP for cable-free PXE (S1). |
@@ -86,7 +86,7 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 
 ### Blockers for the hardware tests
 
-1. **Orange Pi pin backend (blocks M2, T5).** `src/gpio.cpp` shells out to `pinctrl`, a Raspberry Pi tool. The hub needs a libgpiod backend (`gpioset`/`gpioget`, or the library) addressed by chip and line, with `config/gpio_pinout.conf` keys to match. Keep idle-released, release-on-error and the 15 s shutdown wait. If the pins end up on the 3B+ or the Pico instead, that board needs a pin service that releases every output when the hub goes quiet (ARCHITECTURE.md, "Hub → pins").
+1. **Orange Pi pin backend (blocks M2, T5). Written.** `src/gpio.cpp` now drives the Linux GPIO character device directly (`GPIO_BACKEND=chardev`, chosen automatically when `pinctrl` is absent). Pins are given by chip and line or by kernel line name, and outputs are held released while kvm-web runs (`docs/GPIO.md`). It is tested against stand-in chips only. If the pins end up on the 3B+ or the Pico instead, that board still needs a pin service that releases every output when the hub goes quiet (ARCHITECTURE.md, "Hub → pins").
 2. **Capture node publishing to the hub (blocks P2, M5 video, T6).**
    - `scripts/stream_loop.sh` hard-codes `rtsp://127.0.0.1`; make the target configurable.
    - Add a capture-node install and service.
@@ -159,8 +159,9 @@ Needs: a hub token with `nbd` scope, the `/ca.crt` file, and a **spare** USB sti
 
 **Pass:** all four checks.
 
-### T5. Motherboard pins (needs 3.1 written; the operator must be present)
+### T5. Motherboard pins (the operator must be present)
 
+0. **Set the pins.** On the hub, `apt install gpiod` and run `gpioinfo`. Pick header lines from the board pinout and write them in `config/gpio_pinout.conf` by line name (for example `POWER_PIN=PH9`) or as `gpiochipN:line` (`docs/GPIO.md`). Restart kvm-web. Its log shows each pin as held, and `gpioinfo` lists those lines as used by `"kvm-web"`.
 1. **Bench first, target unplugged.** Put an LED or a multimeter on each opto output.
    - At idle all outputs are released.
    - `POST /api/reset` gives one pulse of `RESET_PULSE_MS`.
@@ -256,7 +257,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | ID | Missing |
 |---|---|
 | M1 | The live denial sweep (T0). |
-| M2 | Orange Pi pin backend (3.1), opto board, wiring, polarity, interlock and pulse tests (T5). |
+| M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
 | M3 | Boot adapter, isolated cable, config, DHCP isolation check, target PXE boot (T8). |
 | M4 | Storage, NFS export, built rescue bundle, target boot, persistence marker (T9). |
 | M5 | VGA capture (3.2, T6). Hub keyboard or Pico keyboard on a target (T1/T4). |

@@ -111,7 +111,7 @@ static void reply_json_error(struct mg_connection *c, int status, const char *er
 }
 
 static bool gpio_power_pulse(const char *audit_user) {
-    bool ok = gpio_pulse_low(g_gpio.power_pin, g_gpio.power_press_ms);
+    bool ok = gpio_pulse_low(g_gpio, g_gpio.power_pin, g_gpio.power_press_ms);
     audit_log(audit_user, "power", "pulse", "gpio", ok ? "ok" : "error");
     return ok;
 }
@@ -179,7 +179,7 @@ static void power_led_sampler() {
 }
 
 static void power_led_start() {
-    if (g_gpio.power_led_pin < 0) return;  // Readings are immediate "unknown".
+    if (!g_gpio.power_led_pin.configured()) return;  // Readings are immediate "unknown".
     s_led_thread = std::thread(power_led_sampler);
 }
 
@@ -229,7 +229,7 @@ static void run_hardware_action(struct mg_connection *c, const std::string &labe
 }
 
 static ActionReply power_pulse_reply(const std::string &user, const char *ok_json) {
-    if (g_gpio.power_pin < 0) return action_error(503, "not_configured", "POWER_PIN not set");
+    if (!g_gpio.power_pin.configured()) return action_error(503, "not_configured", "POWER_PIN not set");
     if (!gpio_power_pulse(user.c_str())) return action_error(500, "gpio_error", "power pulse failed");
     power_led_changed();
     return action_ok(ok_json);
@@ -800,7 +800,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                           "{\"gpio\":%s,\"bmc\":%s,\"netboot\":%s,"
                           "\"iscsi\":false,\"nfs\":false,\"usb_ncm\":false,"
                           "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n",
-                          g_gpio.power_pin >= 0 ? "true" : "false",
+                          g_gpio.power_pin.configured() ? "true" : "false",
                           bmc_verified && std::strcmp(bmc_verified, "1") == 0 ? "true" : "false",
                           netboot_enabled() ? "true" : "false");
             return;
@@ -1053,13 +1053,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 reply_json_error(c, 405, "method_not_allowed", "POST required");
                 return;
             }
-            if (g_gpio.reset_pin < 0) {
+            if (!g_gpio.reset_pin.configured()) {
                 reply_json_error(c, 503, "not_configured", "RESET_PIN not set");
                 return;
             }
             const std::string user = audit_user;
             run_hardware_action(c, "reset", [user] {
-                bool ok = gpio_pulse_low(g_gpio.reset_pin, g_gpio.reset_pulse_ms);
+                bool ok = gpio_pulse_low(g_gpio, g_gpio.reset_pin, g_gpio.reset_pulse_ms);
                 audit_log(user, "reset", "", "gpio", ok ? "ok" : "error");
                 if (!ok) return action_error(500, "gpio_error", "reset pulse failed");
                 power_led_changed();
@@ -1075,7 +1075,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 reply_json_error(c, 403, "forbidden", "admin role required");
                 return;
             }
-            if (g_gpio.cmos_pin < 0) {
+            if (!g_gpio.cmos_pin.configured()) {
                 reply_json_error(c, 503, "not_configured", "CMOS_CLEAR_PIN not set");
                 return;
             }
@@ -1104,7 +1104,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                     return action_error(409, "power_state_unknown",
                                         "CMOS clear refused while power state unknown");
                 }
-                bool ok = gpio_pulse_low(g_gpio.cmos_pin, g_gpio.cmos_pulse_ms);
+                bool ok = gpio_pulse_low(g_gpio, g_gpio.cmos_pin, g_gpio.cmos_pulse_ms);
                 audit_log(user, "cmos_clear", "", "gpio", ok ? "ok" : "error");
                 if (!ok) return action_error(500, "gpio_error", "CMOS pulse failed");
                 return action_ok("{\"status\":\"ok\",\"action\":\"cmos_clear\"}");
@@ -1351,10 +1351,10 @@ int main(int argc, char *argv[]) {
         std::cout << "Note: listening on " << listen
                   << " with auth enabled. Prefer LISTEN_ADDR=127.0.0.1 behind Caddy.\n";
     }
-    std::cout << "Power Pin: " << g_gpio.power_pin
-              << " Reset: " << g_gpio.reset_pin
-              << " CMOS: " << g_gpio.cmos_pin
-              << " LED: " << g_gpio.power_led_pin << std::endl;
+    std::cout << "GPIO (" << gpio_backend_name(g_gpio.backend) << ") Power: " << g_gpio.power_pin.describe()
+              << " Reset: " << g_gpio.reset_pin.describe()
+              << " CMOS: " << g_gpio.cmos_pin.describe()
+              << " LED: " << g_gpio.power_led_pin.describe() << std::endl;
 
     while (s_running) mg_mgr_poll(&mgr, upload_poll_timeout_ms());
 
