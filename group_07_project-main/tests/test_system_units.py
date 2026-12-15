@@ -43,7 +43,9 @@ class ProtectHomeTest(unittest.TestCase):
 
 class RunFolderTest(unittest.TestCase):
     def test_every_run_folder_a_unit_writes_is_made_at_boot(self):
-        # /run is emptied at boot; a ReadWritePaths= folder that is missing fails the unit (226/NAMESPACE).
+        # /run is emptied at boot, and a hub installed before a unit gained a /var/lib folder never ran
+        # the install.sh line that makes it. A ReadWritePaths= folder that is missing fails the unit
+        # (226/NAMESPACE), so tmpfiles.d, which every release activation applies, must declare it.
         declared = set()
         for conf in SYSTEM.glob("tmpfiles.d/*.conf"):
             for line in conf.read_text().splitlines():
@@ -55,7 +57,7 @@ class RunFolderTest(unittest.TestCase):
             runtime = {"/run/" + name for value in settings.get("RuntimeDirectory", []) for name in value.split()}
             for value in settings.get("ReadWritePaths", []):
                 for folder in value.split():
-                    if not folder.startswith("/run/"):
+                    if not folder.startswith(("/run/", "/var/lib/")):
                         continue   # a "-" prefix already lets the unit start without it
                     with self.subTest(unit=path.name, folder=folder):
                         self.assertIn(folder.rstrip("/"), declared | runtime)
