@@ -144,6 +144,7 @@ void check_reply(const FakeConnection &fake, size_t offset,
 void reset_nbd_state() {
   close_drive();
   g_nbd_listener = nullptr;
+  g_nbd_listener6 = nullptr;
   g_nbd_client_count = 0;
   std::fill(std::begin(g_nbd_clients), std::end(g_nbd_clients), nullptr);
   g_drive_is_open = false;
@@ -419,19 +420,31 @@ void test_mock_drive_write_past_the_end_fails() {
   reset_nbd_state();
 }
 
-// A port nothing listens on, for the client's NBD listener under test.
-std::string free_listen_url() {
-  const int probe = socket(AF_INET, SOCK_STREAM, 0);
-  sockaddr_in address{};
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  socklen_t length = sizeof(address);
-  if (probe < 0 || bind(probe, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 ||
+// A loopback port nothing listens on, for a listener under test: IPv4
+// (tcp://127.0.0.1:port) or IPv6 (tcp://[::1]:port).
+std::string free_listen_url(bool ipv6 = false) {
+  const int probe = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+  sockaddr_storage address{};
+  socklen_t length = 0;
+  if (ipv6) {
+    auto *v6 = reinterpret_cast<sockaddr_in6 *>(&address);
+    v6->sin6_family = AF_INET6;
+    v6->sin6_addr = in6addr_loopback;
+    length = sizeof(*v6);
+  } else {
+    auto *v4 = reinterpret_cast<sockaddr_in *>(&address);
+    v4->sin_family = AF_INET;
+    v4->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    length = sizeof(*v4);
+  }
+  if (probe < 0 || bind(probe, reinterpret_cast<sockaddr *>(&address), length) != 0 ||
       getsockname(probe, reinterpret_cast<sockaddr *>(&address), &length) != 0) {
     throw std::runtime_error("no free port");
   }
   close(probe);
-  return "tcp://127.0.0.1:" + std::to_string(ntohs(address.sin_port));
+  const uint16_t port = ipv6 ? reinterpret_cast<sockaddr_in6 *>(&address)->sin6_port
+                             : reinterpret_cast<sockaddr_in *>(&address)->sin_port;
+  return std::string(ipv6 ? "tcp://[::1]:" : "tcp://127.0.0.1:") + std::to_string(ntohs(port));
 }
 
 // The client's hub WebSocket, with a real event manager behind it.
@@ -439,6 +452,7 @@ struct HubSession {
   mg_mgr manager{};
   FakeConnection hub;
   std::string listen_url = free_listen_url();
+  std::string listen6_url = free_listen_url(true);
 
   HubSession() {
     reset_nbd_state();
@@ -446,12 +460,14 @@ struct HubSession {
     hub.connection.mgr = &manager;
     hub.connection.rem = ipv4("127.0.0.1");
     g_nbd_listen_url = listen_url.c_str();
+    g_nbd_listen6_url = listen6_url.c_str();
   }
 
   ~HubSession() {
     mg_mgr_free(&manager);
     reset_nbd_state();
     g_nbd_listen_url = "tcp://0.0.0.0:10809";
+    g_nbd_listen6_url = "tcp://[::]:10809";
   }
 
   void command(const std::string &json) {
@@ -471,17 +487,29 @@ struct HubSession {
     return count;
   }
 
-  // Connect to the client's NBD port as the hub does; the bytes of the
-  // handshake that arrive (152 when served), or 0 when refused.
-  size_t nbd_handshake_bytes() {
-    const int port = std::stoi(listen_url.substr(listen_url.rfind(':') + 1));
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(static_cast<uint16_t>(port));
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  // Connect to the client's NBD port as the hub does, over IPv4 or IPv6; the
+  // bytes of the handshake that arrive (152 when served), or 0 when refused.
+  size_t nbd_handshake_bytes(bool ipv6 = false) {
+    const std::string &url = ipv6 ? listen6_url : listen_url;
+    const uint16_t port = htons(static_cast<uint16_t>(std::stoi(url.substr(url.rfind(':') + 1))));
+    const int fd = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+    sockaddr_storage address{};
+    socklen_t length = 0;
+    if (ipv6) {
+      auto *v6 = reinterpret_cast<sockaddr_in6 *>(&address);
+      v6->sin6_family = AF_INET6;
+      v6->sin6_port = port;
+      v6->sin6_addr = in6addr_loopback;
+      length = sizeof(*v6);
+    } else {
+      auto *v4 = reinterpret_cast<sockaddr_in *>(&address);
+      v4->sin_family = AF_INET;
+      v4->sin_port = port;
+      v4->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      length = sizeof(*v4);
+    }
     size_t received = 0;
-    if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0) {
+    if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr *>(&address), length) == 0) {
       fcntl(fd, F_SETFL, O_NONBLOCK);
       char buffer[256];
       for (int i = 0; i < 400 && received < 152; ++i) {
@@ -735,6 +763,158 @@ void test_disks_in_use_are_recognised() {
   CHECK(mount_table_uses_disk(swaps, "sdd"));
 }
 
+// An address as an accepted connection has it. Mongoose's mg_aton cannot
+// read a zone (fe80::1%3), so one is parsed here.
+mg_addr address(const char *text) {
+  mg_addr result{};
+  const std::string host = text;
+  const size_t percent = host.find('%');
+  if (percent == std::string::npos) {
+    CHECK(mg_aton(mg_str(text), &result));
+    return result;
+  }
+  CHECK(inet_pton(AF_INET6, host.substr(0, percent).c_str(), result.ip) == 1);
+  result.is_ip6 = true;
+  result.scope_id = static_cast<uint8_t>(std::stoi(host.substr(percent + 1)));
+  return result;
+}
+
+// Whether an NBD connection from `from` gets the drive of a hub at `hub`.
+bool hub_gets_the_drive(const char *hub, const char *from) {
+  TemporaryImage image;
+  HubSession session;
+  session.hub.connection.rem = address(hub);
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  CHECK(session.count_sent("\"type\":\"ready\"") == 1);
+  FakeConnection nbd;
+  nbd.connection.rem = address(from);
+  nbd_handler(&nbd.connection, MG_EV_ACCEPT, nullptr);
+  const bool served = !nbd.connection.is_closing && nbd.connection.send.len == 152;
+  nbd_handler(&nbd.connection, MG_EV_CLOSE, nullptr);
+  return served;
+}
+
+void test_only_the_hub_gets_the_drive_over_ipv6() {
+  CHECK(hub_gets_the_drive("2001:db8::5", "2001:db8::5"));
+  CHECK(hub_gets_the_drive("[2001:db8::5]", "2001:db8:0:0:0:0:0:5"));
+  CHECK(!hub_gets_the_drive("2001:db8::5", "2001:db8::9"));
+  CHECK(!hub_gets_the_drive("2001:db8::5", "10.0.0.5"));
+  // A link-local hub: the zone is this PC's interface, not part of the address.
+  CHECK(hub_gets_the_drive("fe80::5%3", "fe80::5%3"));
+  CHECK(hub_gets_the_drive("fe80::5%3", "fe80::5"));
+  CHECK(!hub_gets_the_drive("fe80::5%3", "fe80::9%3"));
+  // An IPv4-mapped address is the IPv4 address, whichever side has it.
+  CHECK(hub_gets_the_drive("10.0.0.5", "::ffff:10.0.0.5"));
+  CHECK(hub_gets_the_drive("::ffff:10.0.0.5", "10.0.0.5"));
+  CHECK(!hub_gets_the_drive("::ffff:10.0.0.5", "10.0.0.9"));
+  // A hub on this PC may connect from any local address, in either family.
+  CHECK(hub_gets_the_drive("::1", "10.0.0.9"));
+  CHECK(hub_gets_the_drive("::ffff:127.0.0.1", "2001:db8::9"));
+}
+
+void test_the_drive_is_served_over_ipv4_and_ipv6() {
+  TemporaryImage image;
+  HubSession session;
+  const std::string serve = "{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}";
+  session.command(serve);
+  CHECK(g_nbd_listener != nullptr);
+  CHECK(g_nbd_listener6 != nullptr);
+  CHECK(session.nbd_handshake_bytes(true) == 152);
+  session.command(serve);
+  CHECK(session.nbd_handshake_bytes(false) == 152);
+
+  // A hub reached over IPv6 needs the IPv6 listener; one over IPv4 does not.
+  session.command("{\"cmd\":\"stop\"}");
+  mg_mgr_free(&session.manager);
+  mg_mgr_init(&session.manager);
+  g_nbd_listener = g_nbd_listener6 = nullptr;
+  // Something else holds the IPv6 port.
+  const int holder = socket(AF_INET6, SOCK_STREAM, 0);
+  sockaddr_in6 held{};
+  held.sin6_family = AF_INET6;
+  held.sin6_addr = in6addr_loopback;
+  socklen_t held_length = sizeof(held);
+  CHECK(bind(holder, reinterpret_cast<sockaddr *>(&held), sizeof(held)) == 0);
+  CHECK(getsockname(holder, reinterpret_cast<sockaddr *>(&held), &held_length) == 0);
+  CHECK(listen(holder, 1) == 0);
+  const std::string held_url = "tcp://[::1]:" + std::to_string(ntohs(held.sin6_port));
+  g_nbd_listen6_url = held_url.c_str();
+  session.hub.connection.rem = address("::1");
+  session.hub.clear_sent();
+  session.command(serve);
+  CHECK(g_nbd_listener6 == nullptr);
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(!g_drive_is_open);
+  session.hub.connection.rem = address("127.0.0.1");
+  session.hub.clear_sent();
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 1);
+  CHECK(session.nbd_handshake_bytes(false) == 152);
+  close(holder);
+}
+
+void test_hub_urls_with_ipv6_addresses() {
+  CHECK(is_ip_literal("192.168.1.50"));
+  CHECK(is_ip_literal("[::1]"));
+  CHECK(is_ip_literal("[2001:db8::abcd]"));
+  CHECK(is_ip_literal("[fe80::1%25eth0]"));
+  CHECK(!is_ip_literal("kvm.lab"));
+  CHECK(!is_ip_literal("abcd"));
+  CHECK(!is_ip_literal("[kvm.lab]"));
+
+
+  CHECK(hub_connect_url("wss://[2001:db8::1]/ws/client") == "wss://[2001:db8::1]/ws/client");
+  CHECK(hub_connect_url("wss://[2001:db8::1]:8443/ws/client") == "wss://[2001:db8::1]:8443/ws/client");
+  // Mongoose drops a zone, so a link-local hub is refused rather than dialled
+  // at the wrong address.
+  CHECK(hub_connect_url("wss://[fe80::1%25eth0]/ws/client").empty());
+  const std::string saved_url = g_server_url;
+  g_server_url = "wss://[fe80::1%25eth0]/ws/client";
+  mg_mgr manager{};
+  mg_mgr_init(&manager);
+  CHECK(connect_hub(&manager) == nullptr);
+  mg_mgr_free(&manager);
+  g_server_url = saved_url;
+}
+
+// The client reaches a hub at an IPv6 address, naming it in the Host header.
+void test_client_connects_to_an_ipv6_hub() {
+  const int listener = socket(AF_INET6, SOCK_STREAM, 0);
+  sockaddr_in6 address{};
+  address.sin6_family = AF_INET6;
+  address.sin6_addr = in6addr_loopback;
+  socklen_t length = sizeof(address);
+  CHECK(bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
+  CHECK(getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length) == 0);
+  CHECK(listen(listener, 1) == 0);
+  fcntl(listener, F_SETFL, O_NONBLOCK);
+  const std::string saved_url = g_server_url;
+  g_server_url = "ws://[::1]:" + std::to_string(ntohs(address.sin6_port)) + "/ws/client";
+  mg_mgr manager{};
+  mg_mgr_init(&manager);
+  CHECK(connect_hub(&manager) != nullptr);
+  std::string request;
+  int accepted = -1;
+  for (int i = 0; i < 400 && request.find("\r\n\r\n") == std::string::npos; ++i) {
+    mg_mgr_poll(&manager, 5);
+    if (accepted < 0) {
+      accepted = accept(listener, nullptr, nullptr);
+      if (accepted >= 0) fcntl(accepted, F_SETFL, O_NONBLOCK);
+      continue;
+    }
+    char buffer[1024];
+    const ssize_t count = recv(accepted, buffer, sizeof(buffer), 0);
+    if (count > 0) request.append(buffer, static_cast<size_t>(count));
+  }
+  CHECK(request.rfind("GET /ws/client HTTP/1.1\r\n", 0) == 0);
+  CHECK(request.find("\r\nHost: [::1]\r\n") != std::string::npos);
+  if (accepted >= 0) close(accepted);
+  close(listener);
+  mg_mgr_free(&manager);
+  g_server_url = saved_url;
+  g_client_done = false;
+}
+
 void run_test(const char *name, void (*test)()) {
   ++test_cases;
   const int before = failures;
@@ -763,6 +943,10 @@ int main() {
   run_test("stop waits for the hub's NBD disconnect", test_stop_lets_the_hub_finish_with_the_drive);
   run_test("hub names resolve with the system resolver", test_hub_names_resolve_with_the_system_resolver);
   run_test("only the hub gets one NBD connection", test_only_the_hub_gets_the_drive);
+  run_test("only the hub gets the drive over IPv6 and mapped IPv4", test_only_the_hub_gets_the_drive_over_ipv6);
+  run_test("the drive is served over IPv4 and IPv6", test_the_drive_is_served_over_ipv4_and_ipv6);
+  run_test("hub URLs with IPv6 addresses and zones", test_hub_urls_with_ipv6_addresses);
+  run_test("the client connects to an IPv6 hub", test_client_connects_to_an_ipv6_hub);
   run_test("the client reconnects after losing the hub", test_client_reconnects_after_losing_the_hub);
   run_test("--drive offers only the configured drive", test_configured_drive_is_the_only_one_offered);
   std::cout << test_cases << " test cases, " << checks << " checks, " << failures

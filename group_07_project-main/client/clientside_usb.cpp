@@ -192,8 +192,12 @@ static std::string g_active_drive;
 // --drive: offer only this drive, instead of the ones the scan finds.
 static std::string g_configured_drive;
 static struct mg_connection *g_nbd_listener = nullptr;
-// Listen on 0.0.0.0 so WSL can connect. Tests use a free port of their own.
+static struct mg_connection *g_nbd_listener6 = nullptr;
+// Listen on 0.0.0.0 so WSL can connect, and on [::] (IPv6 only: mongoose is
+// built with MG_IPV6_V6ONLY) for a hub that reaches this PC over IPv6. Tests
+// use free ports of their own.
 static const char *g_nbd_listen_url = "tcp://0.0.0.0:10809";
+static const char *g_nbd_listen6_url = "tcp://[::]:10809";
 static bool g_mock_drives = false;
 static constexpr uint64_t kMockDriveBytes = 16ULL * 1024 * 1024;
 static std::vector<unsigned char> g_mock_data;
@@ -430,16 +434,14 @@ static char *scan_drives_json() {
             cJSON *item = cJSON_CreateObject();
             
             // Label is hard to get without root/libblkid, using name
-            char label[64];
-            snprintf(label, sizeof(label), "Linux Drive (%s)", ent->d_name);
-            cJSON_AddStringToObject(item, "label", label);
+            const std::string label = std::string("Linux Drive (") + ent->d_name + ")";
+            cJSON_AddStringToObject(item, "label", label.c_str());
 
-            char path[64];
-            snprintf(path, sizeof(path), "/dev/%s", ent->d_name);
-            cJSON_AddStringToObject(item, "path", path);
+            const std::string path = std::string("/dev/") + ent->d_name;
+            cJSON_AddStringToObject(item, "path", path.c_str());
 
             cJSON_AddItemToArray(arr, item);
-            printf("[DEBUG] Found Linux Drive: %s\n", path);
+            printf("[DEBUG] Found Linux Drive: %s\n", path.c_str());
             found_count++;
         }
       }
@@ -485,12 +487,30 @@ static void end_nbd_session() {
 // The hub's address as this client reached it; set when it asks to serve.
 static struct mg_addr g_hub_addr{};
 
-static bool same_ip(const struct mg_addr &a, const struct mg_addr &b) {
+// An IPv4-mapped IPv6 address (::ffff:a.b.c.d) as the IPv4 address it maps,
+// so that a hub reached one way and connecting back the other is the same.
+static struct mg_addr unmapped(struct mg_addr a) {
+  static const uint8_t v4_mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+  if (a.is_ip6 && std::memcmp(a.ip, v4_mapped, sizeof(v4_mapped)) == 0) {
+    uint32_t v4;
+    std::memcpy(&v4, a.ip + 12, sizeof(v4));
+    std::memset(a.ip, 0, sizeof(a.ip));
+    a.ip4 = v4;
+    a.is_ip6 = false;
+    a.scope_id = 0;
+  }
+  return a;
+}
+
+// The zone is not compared: it is this PC's interface either way.
+static bool same_ip(const struct mg_addr &first, const struct mg_addr &second) {
+  const struct mg_addr a = unmapped(first), b = unmapped(second);
   if (a.is_ip6 != b.is_ip6) return false;
   return a.is_ip6 ? std::memcmp(a.ip, b.ip, sizeof(a.ip)) == 0 : a.ip4 == b.ip4;
 }
 
-static bool is_loopback(const struct mg_addr &a) {
+static bool is_loopback(const struct mg_addr &address) {
+  const struct mg_addr a = unmapped(address);
   if (!a.is_ip6) return (ntohl(a.ip4) >> 24) == 127;
   static const uint8_t v6_loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
   return std::memcmp(a.ip, v6_loopback, sizeof(v6_loopback)) == 0;
@@ -595,9 +615,10 @@ static void nbd_handler(struct mg_connection *c, int ev, void *ev_data) {
       }
     }
   } else if (ev == MG_EV_CLOSE) {
-    if (c == g_nbd_listener) {
+    if (c == g_nbd_listener || c == g_nbd_listener6) {
       printf("[ERROR] NBD listener closed; the next serve request listens again\n");
-      g_nbd_listener = nullptr;
+      if (c == g_nbd_listener) g_nbd_listener = nullptr;
+      if (c == g_nbd_listener6) g_nbd_listener6 = nullptr;
       return;
     }
     // Remove this client from tracking.
@@ -701,10 +722,14 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
         return;
       }
 
-      // One listener serves every session; it is opened by the first request.
+      // One listener per address family serves every session; each is
+      // opened by the first request. The hub connects back over the family
+      // it reached this PC with, so only that one must be listening.
       if (!g_nbd_listener) g_nbd_listener = mg_listen(c->mgr, g_nbd_listen_url, nbd_handler, NULL);
+      if (!g_nbd_listener6) g_nbd_listener6 = mg_listen(c->mgr, g_nbd_listen6_url, nbd_handler, NULL);
+      const bool hub_on_ipv6 = unmapped(g_hub_addr).is_ip6;
 
-      if (g_nbd_listener) {
+      if (hub_on_ipv6 ? g_nbd_listener6 != nullptr : g_nbd_listener != nullptr) {
         printf("[DEBUG] NBD Server listening on port 10809. Sending ready signal.\n");
         mg_ws_send(c, "{\"type\":\"ready\"}", 16, WEBSOCKET_OP_TEXT);
       } else {
@@ -743,22 +768,44 @@ static std::string resolve_host(const std::string &host) {
     if (ai->ai_family == AF_INET && v4.empty() &&
         inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in *>(ai->ai_addr)->sin_addr, text, sizeof(text)))
       v4 = text;
-    else if (ai->ai_family == AF_INET6 && v6.empty() &&
-             inet_ntop(AF_INET6, &reinterpret_cast<struct sockaddr_in6 *>(ai->ai_addr)->sin6_addr, text, sizeof(text)))
-      v6 = std::string("[") + text + "]";
+    else if (ai->ai_family == AF_INET6 && v6.empty()) {
+      const auto *sin6 = reinterpret_cast<struct sockaddr_in6 *>(ai->ai_addr);
+      // Mongoose cannot connect to a link-local address: it drops the zone.
+      if (sin6->sin6_scope_id == 0 && inet_ntop(AF_INET6, &sin6->sin6_addr, text, sizeof(text)))
+        v6 = std::string("[") + text + "]";
+    }
   }
   freeaddrinfo(found);
   return v4.empty() ? v6 : v4;
 }
 
+// Whether a URL's host is an IPv4 or IPv6 address ([v6], with or without a
+// zone) rather than a name.
+static bool is_ip_literal(std::string host) {
+  if (host.size() > 2 && host.front() == '[' && host.back() == ']') {
+    host = host.substr(1, host.size() - 2);
+    host = host.substr(0, host.find('%'));
+    struct in6_addr v6{};
+    return inet_pton(AF_INET6, host.c_str(), &v6) == 1;
+  }
+  struct in_addr v4{};
+  return inet_pton(AF_INET, host.c_str(), &v4) == 1;
+}
+
 // The hub URL with its host name replaced by the address it resolves to; the
-// URL itself when it already names an address or the name does not resolve.
+// URL itself when it already names an address or the name does not resolve;
+// "" for an IPv6 address with a zone (fe80::1%25eth0), which mongoose cannot
+// connect to.
 static std::string hub_connect_url(const std::string &url) {
   const struct mg_str host = mg_url_host(url.c_str());
   if (host.len == 0) return url;
   const std::string name(host.buf, host.len);
-  struct in_addr v4{};
-  if (name[0] == '[' || inet_pton(AF_INET, name.c_str(), &v4) == 1) return url;
+  if (name[0] == '[' && name.find('%') != std::string::npos) {
+    std::fprintf(stderr, "Cannot connect to a link-local hub address (%s): use the hub's name or "
+                         "another of its addresses.\n", name.c_str());
+    return {};
+  }
+  if (is_ip_literal(name)) return url;
   const std::string address = resolve_host(name);
   if (address.empty()) {
     std::fprintf(stderr, "Cannot resolve %s; trying the built-in resolver.\n", name.c_str());
@@ -782,6 +829,7 @@ static std::string with_host_header(const std::string &request, const std::strin
 // name kept for the Host header and (g_tls_name) TLS verification.
 static struct mg_connection *connect_hub(struct mg_mgr *mgr) {
   const std::string url = hub_connect_url(g_server_url);
+  if (url.empty()) return nullptr;
   struct mg_connection *c = mg_ws_connect(mgr, url.c_str(), ws_handler, NULL,
       g_hub_token.empty() ? NULL : "Authorization: Bearer %s\r\n", g_hub_token.c_str());
   if (c && url != g_server_url) {
@@ -871,11 +919,7 @@ int main(int argc, char **argv) {
     g_tls_name.assign(host.buf, host.len);
     // Mongoose's built-in verifier cannot parse Caddy's IP SAN. For an IP URL,
     // verify against the hub's explicitly supplied private CA instead.
-    const bool ip_host = !g_tls_name.empty() &&
-        std::all_of(g_tls_name.begin(), g_tls_name.end(), [](unsigned char ch) {
-          return (ch >= '0' && ch <= '9') || ch == '.' || ch == ':' || ch == '[' || ch == ']';
-        });
-    if (ip_host) g_tls_name.clear();
+    if (is_ip_literal(g_tls_name)) g_tls_name.clear();
   }
 
 #ifdef _WIN32

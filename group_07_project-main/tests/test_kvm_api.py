@@ -55,13 +55,15 @@ def hid_frames(data):
 class WebSocket:
     """Minimal RFC6455 client; uses only stdlib and verifies the upgrade."""
 
-    def __init__(self, port, path):
+    def __init__(self, port, path, headers=()):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
         self.buffer = b""
         key = base64.b64encode(os.urandom(16)).decode()
+        extra = "".join(f"{header}\r\n" for header in headers)
         self.sock.sendall((f"GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\n"
                            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+                           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                           f"{extra}\r\n").encode())
         while b"\r\n\r\n" not in self.buffer:
             self.buffer += self.sock.recv(4096)
         headers, self.buffer = self.buffer.split(b"\r\n\r\n", 1)
@@ -706,13 +708,21 @@ class FakeNbdServer:
     stand-in returns.
     """
 
-    def __init__(self):
-        self.listener = socket.socket()
-        self.listener.bind(("127.0.0.1", 0))
+    def __init__(self, dual_stack=False):
+        if dual_stack:
+            # IPv6, and IPv4 as ::ffff:a.b.c.d, on one port.
+            self.listener = socket.socket(socket.AF_INET6)
+            self.listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            self.listener.bind(("::", 0))
+        else:
+            self.listener = socket.socket()
+            self.listener.bind(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         self.listener.listen(4)
         self.listener.settimeout(0.1)
         self.connections = []
+        # The local address each connection was dialled at.
+        self.dialled = []
         # Called when the server cuts a connection (NBD_DISCONNECT shuts its socket).
         self.on_disconnect = None
         self.running = True
@@ -728,6 +738,7 @@ class FakeNbdServer:
             except (socket.timeout, OSError):
                 continue
             connection.sendall(handshake)
+            self.dialled.append(connection.getsockname())
             self.connections.append(connection)
             threading.Thread(target=self.watch, args=(connection,), daemon=True).start()
 
@@ -940,6 +951,94 @@ class UnansweredMountTest(NetworkDriveFixture):
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdc"}),
                          (200, {"status": "init"}))
         self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdc"})
+
+
+def link_local_address():
+    """An interface's link-local IPv6 address and the interface, or None."""
+    try:
+        lines = Path("/proc/net/if_inet6").read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        address, _index, _prefix, scope, flags, name = line.split()
+        # Link scope, and not tentative or failed duplicate detection.
+        if name != "lo" and int(scope, 16) == 0x20 and not int(flags, 16) & 0x48:
+            return str(ipaddress.IPv6Address(bytes.fromhex(address))), name
+    return None
+
+
+class NetworkDriveAddressTest(unittest.TestCase):
+    """The server dials the disk client at the address Caddy names, in any IPv4 or IPv6 form."""
+
+    def dial(self, client_ip):
+        """Mount a drive for a client Caddy names as client_ip (None: no header).
+
+        Returns the local address the stand-in NBD server was dialled at, and
+        the server's log."""
+        directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-")
+        self.addCleanup(directory.cleanup)
+        device = Path(directory.name) / "nbd0"
+        device.write_bytes(bytes(512))
+        nbd = FakeNbdServer(dual_stack=True)
+        self.addCleanup(nbd.close)
+        server = ServerFixture(extra_env={"KVM_TEST_NBD_DEVICE": str(device),
+                                          "KVM_TEST_NBD_PORT": str(nbd.port)}).start()
+        self.addCleanup(server.stop)
+        headers = [] if client_ip is None else [f"X-KVM-Client-IP: {client_ip}"]
+        client = WebSocket(server.port, "/ws/client", headers=headers)
+        self.addCleanup(client.close)
+        self.assertEqual(client.receive(), {"cmd": "list"})
+        status, _, _ = server.request("/api/mount", "POST", {"path": "/dev/sdb"})
+        self.assertEqual(status, 200)
+        while (message := client.receive()) == {"cmd": "list"}:
+            pass
+        self.assertEqual(message, {"cmd": "serve", "path": "/dev/sdb"})
+        client.send({"type": "ready"})
+        deadline = time.monotonic() + 10
+        while not nbd.dialled:
+            if time.monotonic() > deadline:
+                self.fail("the server never dialled the stand-in NBD server")
+            time.sleep(0.02)
+        log = (server.root / "kvm-web.log").read_text(encoding="utf-8", errors="replace")
+        return nbd.dialled[0], log
+
+    def test_ipv4_and_ipv6_literals(self):
+        for client_ip, dialled in (("127.0.0.1", "::ffff:127.0.0.1"), ("::1", "::1"),
+                                   ("[::1]", "::1"), ("0:0:0:0:0:0:0:1", "::1")):
+            with self.subTest(client_ip=client_ip):
+                self.assertEqual(self.dial(client_ip)[0][0], dialled)
+
+    def test_ipv4_mapped_address_is_dialled_over_ipv4(self):
+        for client_ip in ("::ffff:127.0.0.1", "[::FFFF:127.0.0.1]", "::ffff:7f00:1"):
+            with self.subTest(client_ip=client_ip):
+                dialled, log = self.dial(client_ip)
+                self.assertEqual(dialled[0], "::ffff:127.0.0.1")
+                self.assertIn("NBD Thread: Connecting to 127.0.0.1 port 10809", log)
+
+    def test_link_local_address_with_its_zone(self):
+        found = link_local_address()
+        if found is None:
+            self.skipTest("no interface with a usable link-local IPv6 address")
+        address, interface = found
+        index = socket.if_nametoindex(interface)
+        for client_ip in (f"{address}%{interface}", f"[{address}%{index}]"):
+            with self.subTest(client_ip=client_ip):
+                dialled, log = self.dial(client_ip)
+                self.assertEqual(ipaddress.IPv6Address(dialled[0].split("%")[0]),
+                                 ipaddress.IPv6Address(address))
+                self.assertEqual(dialled[3], index)
+                self.assertIn(f"NBD Thread: Connecting to {address}%{index} port 10809", log)
+
+    def test_unusable_header_falls_back_to_the_peer(self):
+        for client_ip in ("not-an-address", "127.0.0.1%eth0", "::1%no-such-interface",
+                          "::ffff:127.0.0.1%1", "[127.0.0.1]:5", "1.2.3"):
+            with self.subTest(client_ip=client_ip):
+                dialled, log = self.dial(client_ip)
+                self.assertEqual(dialled[0], "::ffff:127.0.0.1")
+                self.assertIn("Ignoring X-KVM-Client-IP", log)
+        dialled, log = self.dial(None)
+        self.assertEqual(dialled[0], "::ffff:127.0.0.1")
+        self.assertNotIn("Ignoring X-KVM-Client-IP", log)
 
 
 class StalledTargetTest(unittest.TestCase):

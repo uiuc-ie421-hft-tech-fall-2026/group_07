@@ -28,6 +28,8 @@ struct Upload {
     uint64_t received = 0;
     uint64_t last_activity = 0;
     bool paused = false;
+    // The idle limit had passed at the previous service.
+    bool overdue = false;
     int failure_status = 0;
     std::string failure_message;
     UploadHooks hooks;
@@ -142,8 +144,14 @@ void service(mg_connection *c, Upload &upload) {
     // After the last body byte, keep detecting EOF while the disk finishes so
     // disconnect can cancel an upload that has not committed publication yet.
     c->is_full = !input_complete && queue_full;
-    if (!paused && now - upload.last_activity >= UPLOAD_IDLE_TIMEOUT_MS)
-        fail(c, 408, "Upload timed out waiting for file data.");
+    // Mongoose sends the poll event before it reads, and an event loop that
+    // was itself held up (a loaded host) has not looked at the socket since:
+    // the client's bytes may be waiting there. So the limit has only passed
+    // once a later poll, after another look, still finds nothing to read.
+    const bool overdue = !paused && now - upload.last_activity >= UPLOAD_IDLE_TIMEOUT_MS;
+    const bool idle = overdue && upload.overdue && !c->is_readable;
+    upload.overdue = overdue;
+    if (idle) fail(c, 408, "Upload timed out waiting for file data.");
 }
 
 int header_count(const mg_http_message *hm, const char *name) {
