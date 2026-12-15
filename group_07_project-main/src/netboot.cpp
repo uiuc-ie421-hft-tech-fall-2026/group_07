@@ -4,6 +4,8 @@
 
 #include "netboot.hpp"
 
+#include "iscsi.hpp"
+
 #include "vendor/cJSON.h"
 
 #include <algorithm>
@@ -1241,7 +1243,8 @@ static bool route_netdisk_status(struct mg_connection *c) {
     cJSON_AddBoolToObject(nfs, "persistenceVerified", false);
     add_string(nfs, "status", bundle && export_config ? "ready_for_validation" :
                              bundle || export_config ? "incomplete" : "not_configured");
-    add_string(iscsi, "status", "not_configured");
+    // Configured means the settings and tools are in place; a target booting from a LUN is not checked.
+    add_string(iscsi, "status", iscsi_configured() ? "ready_for_validation" : "not_configured");
     cJSON_AddItemToObject(body, "nfs", nfs);
     cJSON_AddItemToObject(body, "iscsi", iscsi);
     reply_json(c, 200, print_json(body));
@@ -1344,6 +1347,53 @@ bool netboot_init() {
 }
 
 bool netboot_enabled() { return g_enabled; }
+
+int netboot_check_iscsi_entry(const std::string &name, std::string *error) {
+    if (!g_catalog_error.empty()) {
+        *error = "The boot catalog could not be loaded (" + g_catalog_error + "), so no boot entry can be added";
+        return 503;
+    }
+    if (name.empty() || !valid_display_name(name)) { *error = "Boot entry name is invalid or too long"; return 400; }
+    return 0;
+}
+
+cJSON *netboot_add_iscsi_entry(const std::string &name, const std::string &target, std::string *error) {
+    if (netboot_check_iscsi_entry(name, error) != 0) return nullptr;
+    if (!valid_iscsi_target(target)) { *error = "The LUN's iSCSI URI is not one the boot catalog accepts"; return nullptr; }
+    BootImage image;
+    image.name = name;
+    image.source = "iscsi";
+    image.iscsi_target = target;
+    BootImage registered;
+    if (!register_image(image, &registered, error)) return nullptr;
+    return image_to_json(registered);
+}
+
+bool netboot_remove_iscsi_entries(const std::string &iqn, std::vector<std::string> *removed, std::string *error) {
+    if (!g_catalog_error.empty()) { *error = "The boot catalog is not loaded, so its entries were left alone"; return false; }
+    // The URI ends with the target name, whatever address it was made with.
+    const std::string suffix = ":" + iqn;
+    auto names_lun = [&](const BootImage &image) {
+        return image.source == "iscsi" && image.iscsi_target.size() > suffix.size() &&
+               image.iscsi_target.compare(image.iscsi_target.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    std::vector<BootImage> before = g_images;
+    std::string previous = g_selected_id;
+    std::vector<std::string> ids;
+    for (const auto &image : g_images) if (names_lun(image)) ids.push_back(image.id);
+    if (ids.empty()) return true;
+    g_images.erase(std::remove_if(g_images.begin(), g_images.end(), names_lun), g_images.end());
+    if (std::find(ids.begin(), ids.end(), g_selected_id) != ids.end()) g_selected_id.clear();
+    if (!persist_catalog() || !write_menu()) {
+        g_images = before;
+        g_selected_id = previous;
+        persist_catalog(); write_menu();
+        *error = "Could not update the image catalog";
+        return false;
+    }
+    *removed = ids;
+    return true;
+}
 
 void netboot_poll() {
     std::vector<std::string> ready;

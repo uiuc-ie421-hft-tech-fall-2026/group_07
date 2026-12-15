@@ -131,8 +131,10 @@ Agent tool `mount_media` → `/api/mount_file` / upload flows.
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |
-| GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"}}`. File presence is a preparation check, not proof of a live NFS export or target persistence. |
-| GET/POST | `/api/iscsi/luns` | |
+| GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"|"ready_for_validation"}}`. File presence is a preparation check, not proof of a live NFS export or target persistence. iSCSI is `ready_for_validation` when `/api/capabilities` reports `iscsi`. |
+| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, allowedInitiators, maxLunBytes, freeBytes, luns:[{name,iqn,target,size,allocated,exported,sessions,initiators}]}`. Any signed-in user. See `docs/ISCSI.md`. |
+| POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. A sparse file served by tgt as `ISCSI_IQN_BASE:name`, LUN 1. `bootEntry` adds a catalog entry that sanboots it. |
+| DELETE | `/api/iscsi/luns/:name` | `{confirm_token}` for action `iscsi_lun_delete`. Admin. 409 while a session is open. Removes the LUN's boot entries. |
 
 While `catalogStatus` is `degraded`, `images` is empty and `current` is null. The catalog file is left as it was, and `menu.ipxe` keeps the menu from before the restart (or one with no images, if it was missing or empty). Every catalog change returns **503** with the reason: POST `/api/boot-images/import`, POST `/api/boot-images/upload/*`, POST `/api/boot/select` and DELETE `/api/boot-images/:id`. This check comes before each route's own checks, so every DELETE under `/api/boot-images/` and every POST under `/api/boot-images/upload/` gets 503. Repairing the file and restarting kvm-web clears it; see `docs/NETBOOT-CONTROL.md`.
 

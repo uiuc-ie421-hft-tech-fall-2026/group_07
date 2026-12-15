@@ -1,0 +1,60 @@
+# iSCSI LUNs on the hub
+
+The hub can keep disks as files and serve them to the targets over iSCSI. A target boots one with iPXE `sanboot` from the network boot menu. This only makes sense for an OS that was installed onto the LUN: a LUN is a blank disk until something writes an OS to it.
+
+## How it works
+
+- `tgt` serves the LUNs. It runs in user space, so it needs no kernel target modules (vendor Orange Pi kernels often lack the LIO modules `targetcli` needs), and Debian and Ubuntu ship it for arm64. `install.sh` installs the `tgt` package.
+- Each LUN is a sparse file, `ISCSI_ROOT/<name>.img`. The files are the record of which LUNs exist. tgt keeps its targets in memory only, so `kvm-iscsi.service` runs `scripts/iscsi_luns.py restore` each time tgt starts. That exports every file again, applies the current address list, and removes targets of ours whose file is gone.
+- Each LUN is its own target, `ISCSI_IQN_BASE:<name>`, with the disk at LUN 1 (tgt's LUN 0 is its controller). Its iPXE URI is `iscsi:<ADDR>:::1:<iqn>`.
+- tgt starts listening on every address. `restore` (and each create) removes those portals and listens on `ADDR` port 3260 only. If `ADDR` is not on the boot interface yet, tgt is left with no portal at all, and `kvm-iscsi` fails until netboot is up and tgt restarts.
+- Only the addresses in `ISCSI_ALLOWED_INITIATORS` may log in. There is no CHAP: iPXE would need the secret in the boot menu, which any host on the boot network can download. Keep iSCSI on the isolated boot network.
+- kvm-web runs the helper as root (kvm-web runs as root) on a worker thread. Creating and deleting a LUN need an admin; deleting also needs a confirm token, and is refused while a target has a session open.
+
+## Settings
+
+In `/etc/pikvm/netboot.conf`, beside the netboot settings it uses (`ADDR`):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `ISCSI_ENABLE` | `0` | `1` lets kvm-web manage LUNs, and `install.sh` runs tgt. With `0`, `install.sh` stops tgt. |
+| `ISCSI_ALLOWED_INITIATORS` | empty | Space-separated target addresses allowed to connect. Required. Use fixed addresses (`NETBOOT_RESERVATIONS`, or the router in proxy mode). |
+| `ISCSI_ROOT` | `/var/lib/kvm/iscsi` | Where the LUN files live. Point it at a USB SSD for real installs. |
+| `ISCSI_IQN_BASE` | `iqn.2026-12.lan.kvm-hub` | Target names are `BASE:<name>`. |
+| `ISCSI_MAX_LUN_BYTES` | 32 GiB | Largest LUN. A LUN is also refused unless the disk could hold it and every other LUN full. |
+
+kvm-web reads the file when it starts, so restart it after a change (`install.sh` does).
+
+## API
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, allowedInitiators, maxLunBytes, freeBytes, luns:[{name, iqn, target, size, allocated, exported, sessions, initiators}]}`. Any signed-in user. |
+| POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. `bootEntry: true` adds a boot catalog entry for the LUN. |
+| DELETE | `/api/iscsi/luns/<name>` | `{confirm_token}` from `POST /api/auth/confirm {"action":"iscsi_lun_delete"}` → `{deleted, iqn, target, removedImages}`. Admin. 409 while a session is open. The LUN's boot entries are removed with it. |
+
+Errors are `{error, message}`: 400 bad request, 403 role or confirmation, 404 no such LUN, 409 exists or in use, 503 not configured or tgt not running, 507 not enough space. `GET /api/capabilities` reports `iscsi: true` when iSCSI is enabled, an address is listed, and tgtadm and the helper are installed. It does not check that tgt is running.
+
+The same operations as root on the hub: `sudo /opt/pikvm/scripts/iscsi_luns.py list|create NAME MIB|delete NAME|restore`.
+
+## Test on the hub with a small LUN on the SD card
+
+Every write to the LUN goes to the SD card. Keep the test LUN to a few hundred MB, delete it afterwards, and use a USB SSD (`ISCSI_ROOT`) for real installs.
+
+1. Get netboot working first (docs/NETBOOT-CONTROL.md): the target PXE-boots the hub's menu, and has a fixed address, for example `NETBOOT_RESERVATIONS="<target-mac>=192.168.66.20"`.
+2. In `/etc/pikvm/netboot.conf` set `ISCSI_ENABLE=1` and `ISCSI_ALLOWED_INITIATORS="192.168.66.20"`. Rerun `install.sh`, or run `sudo systemctl enable --now tgt kvm-iscsi && sudo systemctl restart kvm-web`.
+3. Check tgt: `sudo tgtadm --lld iscsi --mode portal --op show` lists only `ADDR:3260`, and `systemctl status kvm-iscsi` succeeded. The Boot tab's "Network disks (iSCSI)" section shows "0 LUNs".
+4. In the Boot tab, create LUN `sdtest`, 512 MiB, with "Add it to the boot menu" ticked. `ls -ls /var/lib/kvm/iscsi` shows `sdtest.img` with almost no blocks used.
+5. Put something bootable on it. A quick check without an installer: with no target connected, write a hybrid ISO into the file, for example `sudo dd if=alpine-virt-3.21.0-x86_64.iso of=/var/lib/kvm/iscsi/sdtest.img bs=4M conv=notrunc,fsync`.
+6. Select the `sdtest` entry in the boot catalog and PXE-boot the target. iPXE runs `sanboot` and the Alpine loader and kernel start from the LUN. Alpine then stops looking for its boot media, because its initramfs has no iSCSI initiator. That shows the SAN boot works; a full boot needs an OS installed onto the LUN.
+7. While the target is on, the LUN shows one open session (`sudo tgtadm --lld iscsi --mode target --op show` lists an I_T nexus), and deleting it is refused.
+8. To install an OS onto a LUN, use an installer that understands iBFT, such as the Debian installer. From the boot menu's iPXE shell: `dhcp`, `sanhook iscsi:<ADDR>:::1:<iqn>`, then `sanboot` the installer ISO (for example `http://<NETBOOT_HTTP_HOST>/boot-images/<file>`). The installer finds the hooked disk through iBFT and installs onto it, with open-iscsi in the installed system. Afterwards the LUN's own boot entry starts it.
+9. Turn the target off and delete the LUN in the Boot tab (type its name to confirm). Its boot entry goes with it.
+
+To turn iSCSI off again, set `ISCSI_ENABLE=0` and rerun `install.sh`: tgt stops. The LUN files stay in `ISCSI_ROOT`.
+
+## Still to verify on hardware
+
+- tgtd's portal removal and rebinding on the hub's tgt version.
+- iPXE `sanboot` from tgt LUN 1 on the X9 target, on both BIOS and UEFI.
+- Throughput and SD card wear during an install, and an install onto a USB SSD.

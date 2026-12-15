@@ -21,6 +21,7 @@
     <script src="memory_sel_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
     <script src="fan_control.js" defer></script>
+    <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js" defer></script>
     <script src="rack.js?v=room2" defer></script>
@@ -433,6 +434,31 @@
               </div>
               <dl id="rescue-checks" class="status-table"></dl>
               <p class="note">These are preparation checks on the Pi. A target mount and persistence across a reboot still have to be confirmed on real hardware.</p>
+            </section>
+
+            <section class="panel-section" data-panel-tab="boot" hidden>
+              <div class="section-title">
+                <h3>Network disks (iSCSI)</h3>
+                <span id="iscsi-status" class="status-badge" data-tone="unknown">Checking…</span>
+              </div>
+              <p class="note">Disks kept as files on the hub, which a target boots with iPXE <code>sanboot</code>. A LUN boots only once an OS has been installed onto it.</p>
+              <p id="iscsi-details" class="boot-service-details">Checking iSCSI LUNs…</p>
+              <div id="iscsi-message" class="status-message" role="status" aria-live="polite"></div>
+              <ul id="iscsi-lun-list" class="media-list" aria-live="polite"></ul>
+              <form id="iscsi-create-form" class="boot-source-form">
+                <label class="boot-field" for="iscsi-name">
+                  <span>LUN name</span>
+                  <input id="iscsi-name" name="name" class="text-input" type="text" maxlength="32" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="proxmox-disk" required disabled />
+                </label>
+                <label class="boot-field" for="iscsi-size">
+                  <span>Size (MiB)</span>
+                  <input id="iscsi-size" name="sizeMiB" class="text-input" type="number" min="16" step="1" value="512" required disabled />
+                </label>
+                <label class="boot-field" for="iscsi-boot-entry">
+                  <span><input id="iscsi-boot-entry" name="bootEntry" type="checkbox" checked disabled /> Add it to the boot menu</span>
+                </label>
+                <button class="btn" type="submit" disabled>Create LUN</button>
+              </form>
             </section>
 
             <!-- ================= Media ================= -->

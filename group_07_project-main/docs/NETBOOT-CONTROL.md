@@ -38,3 +38,7 @@ To recover, as root on the hub:
 4. Check that the Boot section lists the images again, or that `GET /api/netboot` reports `catalogStatus: "ok"` and the expected `imageCount`.
 
 Copy the file aside before rolling back to a release without this check as well: older kvm-web rewrites the catalog when it starts, so it replaces a damaged one with an empty catalog and drops records it cannot use.
+
+## iSCSI LUNs
+
+The hub can also serve disks over iSCSI from files on its own storage, for targets to `sanboot` from the menu. They are off until `ISCSI_ENABLE=1` in the same file. See `docs/ISCSI.md`.

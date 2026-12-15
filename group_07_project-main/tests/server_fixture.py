@@ -129,6 +129,8 @@ class ServerFixture:
                     with urllib.request.urlopen(self.base + "/api/netboot", timeout=0.5) as response:
                         if response.status == 200:
                             return
+                except urllib.error.HTTPError:
+                    return  # it answered: with authentication on, without a session
                 except (urllib.error.URLError, TimeoutError):
                     time.sleep(0.05)
             raise RuntimeError(self._startup_error("kvm-web did not become ready"))
