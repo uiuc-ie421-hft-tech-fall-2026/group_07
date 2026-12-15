@@ -44,8 +44,12 @@ def read_config(path):
         values[key] = value.strip()
     if values.get("ENABLED", "0") == "0":
         return {"enabled": False}
-    if values.get("ENABLED") != "1" or values.get("PREFER", "redfish") != "redfish":
-        raise ProbeError("only enabled Redfish probing is supported")
+    prefer = values.get("PREFER", "redfish")
+    if values.get("ENABLED") != "1" or prefer not in ("redfish", "ipmi"):
+        raise ProbeError("PREFER must be redfish or ipmi")
+    ipmi_driver = values.get("IPMI_DRIVER", "ipmi")
+    if ipmi_driver not in ("ipmi", "supermicro-x9", "supermicro", "dell"):
+        raise ProbeError("unsupported IPMI_DRIVER")
     host = values.get("HOST", "")
     try:
         ipaddress.IPv4Address(host)
@@ -70,6 +74,7 @@ def read_config(path):
     except FanError as error:
         raise ProbeError(str(error)) from error
     return {"enabled": True, "host": host, "user": user, "password": password,
+            "prefer": prefer, "ipmi_driver": ipmi_driver,
             "verify_tls": verify == "1", "poll_interval_s": int(interval),
             "power_actions": power_actions == "1", **fans}
 
@@ -336,7 +341,11 @@ def main(argv=None):
                 "power": False, "sensors": False, "events": False}}
         else:
             try:
-                client = RedfishClient(config)
+                if config["prefer"] == "ipmi":
+                    from ipmi_client import IpmiClient
+                    client = IpmiClient(config)
+                else:
+                    client = RedfishClient(config)
                 result = client.snapshot() if args.snapshot else client.probe()
                 result["configured"] = True
             except (ProbeError, urllib.error.URLError, TimeoutError, OSError, ValueError) as error:

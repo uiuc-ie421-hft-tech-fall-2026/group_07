@@ -4,6 +4,8 @@ HOST=192.168.67.10
 USER=
 PASSWORD=
 PREFER=redfish
+# For an IPMI-only BMC such as the X9, set PREFER=ipmi. Optional driver:
+# IPMI_DRIVER=supermicro-x9
 VERIFY_TLS=1
 POLL_INTERVAL_S=3
 # Set to 1 only after the probe shows this BMC's power control works on the

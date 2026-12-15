@@ -1,6 +1,15 @@
-# Read-only BMC discovery
+# BMC telemetry sidecar
 
 This probe is the first hardware-dependent step of the BMC plan. It reads the Redfish service root, the first System, Chassis, and Manager, then prints a small JSON capability summary. It never invokes reset actions or changes BMC settings. It does not expose an HTTP endpoint to the browser.
+
+For an IPMI-only BMC such as the Supermicro X9, set `PREFER=ipmi` in
+`/etc/kvm/bmc.conf`. The sidecar then uses the shared MCP IPMI driver for power
+state, sensors, SEL events and firmware information. `IPMI_DRIVER=supermicro-x9`
+selects the X9 driver explicitly; the default is generic IPMI. `POWER_ACTIONS`
+remains off unless separately enabled. IPMI `off` requests a graceful ACPI
+shutdown; `force_off` is the hard power-off action. The adapter deliberately
+leaves SEL event times unknown because IPMI SEL timestamps do not carry a
+timezone.
 
 Copy `config/bmc.conf.example` to `/etc/kvm/bmc.conf`, edit the target IPv4 address and credentials, and set mode 0600. Keep `VERIFY_TLS=1` with a trusted BMC certificate. For a lab BMC with a self-signed certificate, `VERIFY_TLS=0` is an explicit local configuration choice.
 
@@ -19,6 +28,6 @@ The optional `kvm-bmc.service` runs `main.py` only when `ENABLED=1` is configure
 
 `/history` (proxied as `GET /api/bmc/history`) returns numeric sensor readings sampled every 30 seconds for the last hour, as one shared `times` list and a `values` list per sensor; the console draws them as trend lines. History is kept in memory and starts empty after a restart.
 
-`POWER_ACTIONS=1` in `bmc.conf` lets the sidecar accept `POST /power` with `{"action": "on"|"off"|"force_off"|"cycle"|"reset"}`. It sends one Redfish `ComputerSystem.Reset` using a reset type the BMC lists as allowed, and refuses actions the BMC does not offer. This is the only write the sidecar makes and it is off by default; `/health` reports it as `powerControl`. kvm-web forwards `POST /api/power` with `"via":"bmc"` to it once `KVM_BMC_VERIFIED=1`, audits the result, and leaves the hub's own pins untouched. Enable it only after the probe reports power capability on the real target and one action has been tried by hand.
+`POWER_ACTIONS=1` in `bmc.conf` lets the sidecar accept `POST /power` with `{"action": "on"|"off"|"force_off"|"cycle"|"reset"}`. Redfish uses an advertised `ComputerSystem.Reset` type; IPMI uses the corresponding chassis command. This is the only write the sidecar makes and it is off by default; `/health` reports it as `powerControl`. kvm-web forwards `POST /api/power` with `"via":"bmc"` to it once `KVM_BMC_VERIFIED=1`, audits the result, and leaves the hub's own pins untouched. Enable it only after the probe reports power capability on the real target and one action has been tried by hand.
 
 After verifying the target and enabling the sidecar, set `KVM_BMC_VERIFIED=1` in a `kvm-web.service` systemd drop-in and restart kvm-web. The default is 0. This opt-in exposes the BMC tab in the console, which labels cached readings as current or stale. It does not by itself enable BMC power actions; those also need `POWER_ACTIONS=1` as described above. If the sidecar fails, the tab reports it as unavailable.

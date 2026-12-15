@@ -16,14 +16,15 @@ from urllib.parse import parse_qs, urlsplit
 
 from fans import FanController, FanError
 from probe import ProbeError, RESET_TYPES, RedfishClient, read_config
+from ipmi_client import IpmiClient
 
 
 class SnapshotCache:
     HISTORY_POINTS = 120  # an hour at the default 30 s spacing
 
-    def __init__(self, config, client_factory=RedfishClient, clock=time.monotonic, wall=time.time):
+    def __init__(self, config, client_factory=None, clock=time.monotonic, wall=time.time):
         self.config = config
-        self.client_factory = client_factory
+        self.client_factory = client_factory or (IpmiClient if config.get("prefer") == "ipmi" else RedfishClient)
         self.clock = clock
         self.wall = wall
         # Numeric sensor readings over time, sampled together so they share one time axis.
@@ -116,7 +117,7 @@ class SnapshotCache:
         stale = updated_at is None or self.clock() - updated_at > max(2 * interval, 5) or error is not None
         return {"configured": self.config["enabled"], "reachable": bool(data) and not stale,
                 "stale": stale, "observed_at": observed_at, "error": error,
-                "protocol": "redfish" if self.config["enabled"] else None,
+                "protocol": self.config.get("prefer", "redfish") if self.config["enabled"] else None,
                 "power": data.get("power") if data else None,
                 "firmwareVersion": data.get("firmwareVersion") if data else None,
                 "sensors": data.get("sensors", []) if data else [],

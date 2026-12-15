@@ -139,7 +139,7 @@ test-bmc:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_probe
 
 test-bmc-sidecar:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar test_bmc_ipmi_sidecar
 
 # Fan control: decisions, hand-back failsafes, IPMI commands and the sidecar API.
 test-bmc-fans:
