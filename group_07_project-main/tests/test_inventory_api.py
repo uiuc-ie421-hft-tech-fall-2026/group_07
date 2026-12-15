@@ -11,6 +11,43 @@ from server_fixture import ServerFixture
 
 
 class InventoryApiTest(unittest.TestCase):
+    def test_boot_report_requires_bearer_and_boot_subnet(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            token = root / "boot_token"
+            token.write_text("a" * 64 + "\n")
+            token.chmod(0o600)
+            netboot = root / "netboot.conf"
+            netboot.write_text("ADDR=192.168.66.1/24\n")
+            store = root / "inventory.jsonl"
+            server = ServerFixture(extra_env={"KVM_BOOT_TOKEN_PATH": str(token),
+                                              "KVM_BOOT_NETBOOT_CONFIG": str(netboot),
+                                              "KVM_INVENTORY_PATH": str(store)}).start()
+            self.addCleanup(server.stop)
+            payload = {"machine_id": "target-01", "source": "linux_dmi",
+                       "observed_at": "2026-12-09T12:00:00Z", "status": "observed",
+                       "system": {"vendor": "Example", "product": "Server", "serial": None, "uuid": None},
+                       "board": {"vendor": "Example", "name": "Board", "serial": None},
+                       "bios": {"version": "1.0"}}
+            headers = {"X-KVM-Boot-IP": "192.168.66.50", "Authorization": "Bearer " + "a" * 64}
+            self.assertEqual(server.request("/api/inventory/report", "GET", headers=headers)[0], 405)
+            self.assertEqual(server.request("/api/inventory/report", "POST", payload,
+                                            {"X-KVM-Boot-IP": "192.168.66.50"})[0], 401)
+            self.assertEqual(server.request("/api/inventory/report", "POST", payload,
+                                            {**headers, "X-KVM-Boot-IP": "203.0.113.5"})[0], 401)
+            self.assertEqual(server.request("/api/inventory/report", "POST", payload,
+                                            {**headers, "Authorization": "Bearer " + "b" * 64})[0], 401)
+            status, _, body = server.request("/api/inventory/report", "POST", payload, headers)
+            self.assertEqual(status, 201)
+            self.assertEqual(json.loads(body)["recorded_by"], "rescue_boot")
+            self.assertEqual(json.loads(server.request("/api/inventory/target-01")[2])["recorded_by"],
+                             "rescue_boot")
+            for _ in range(9):
+                self.assertEqual(server.request("/api/inventory/report", "POST", payload, headers)[0], 201)
+            self.assertEqual(server.request("/api/inventory/report", "POST", payload, headers)[0], 429)
+            token.chmod(0o644)
+            self.assertEqual(server.request("/api/inventory/report", "POST", payload, headers)[0], 401)
+
     def test_rescue_snapshot_appears_in_inventory_api(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

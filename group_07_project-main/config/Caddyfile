@@ -33,6 +33,14 @@ kvm.lab {
 		}
 	}
 
+	# Rescue images report DMI inventory with a separate boot-network bearer.
+	# kvm-web checks both that bearer and this client address; cookies never grant access.
+	handle /api/inventory/report {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up X-KVM-Boot-IP {remote_host}
+		}
+	}
+
 	# Only the login document, its stylesheet, and login API are public.
 	@public path /login.html /styles.css /api/auth/login
 	handle @public {

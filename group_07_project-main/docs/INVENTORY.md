@@ -4,6 +4,23 @@
 
 The default store is `/var/lib/kvm/inventory/snapshots.jsonl`; `KVM_INVENTORY_PATH` overrides it for tests. DMI fields are firmware supplied and may be missing or wrong. The records do not prove a machine's identity or health.
 
+## Boot-network report ingress
+
+`POST /api/inventory/report` accepts the same bounded `rescue-inventory` JSON
+as the manual import, but uses `Authorization: Bearer <boot_token>` instead of
+a browser session. Caddy forwards the real client address in a header it
+overwrites; kvm-web accepts only addresses in the subnet configured by
+`ADDR` in `/etc/pikvm/netboot.conf`. The token is stored root-only in
+`/etc/kvm/boot_token` and is created during installation or release activation.
+There is a limit of ten reports per source address per minute. Accepted records
+have `recorded_by: rescue_boot` and are audited.
+
+The rescue image does not yet include an HTTPS posting client or a trusted
+copy of the hub's certificate. To submit directly from a rescue console, make
+the hub CA and token available there through a reviewed, protected procedure;
+send the collector's JSON over HTTPS with certificate verification. Do not
+put the token in a kernel command line on a shared boot network.
+
 ## Rescue NFS import
 
 After mounting verified work storage on the rescue target, run `rescue-work inventory`. It writes `/work/<TARGET_ID>/inventory.json` through a temporary file and publishes the complete snapshot with a rename. The rescue image does not mount NFS at boot.

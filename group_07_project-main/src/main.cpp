@@ -605,6 +605,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
     if (ev == MG_EV_HTTP_MSG) {
         struct mg_http_message *hm = (struct mg_http_message *) ev_data;
 
+        if (inventory_handle_boot_report(c, hm)) return;
+
         // Auth routes (login/logout/me/verify) — login & verify are public
         if (auth_handle_http(c, hm)) {
             if (mg_match(hm->uri, mg_str("/api/auth/logout"), NULL)) close_ended_control_sockets();

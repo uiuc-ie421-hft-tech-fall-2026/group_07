@@ -209,6 +209,17 @@ install_units() {
 # start; one already there is left as it is.
 make_secrets_dir() {
     [[ -d "$CONFIG/secrets" ]] || (umask 077 && mkdir -p "$CONFIG/secrets")
+    if [[ ! -e "$CONFIG/boot_token" ]]; then
+        local temporary
+        temporary=$(mktemp "$CONFIG/.boot-token.XXXXXXXX")
+        chmod 0600 "$temporary"
+        if ! openssl rand -hex 32 > "$temporary"; then
+            rm -f -- "$temporary"
+            return 1
+        fi
+        mv -n -- "$temporary" "$CONFIG/boot_token"
+        rm -f -- "$temporary"
+    fi
 }
 
 # Caddy routes the release's pages and APIs; a release whose Caddy config does not apply has failed.
