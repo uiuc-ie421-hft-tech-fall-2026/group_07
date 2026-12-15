@@ -25,6 +25,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   const scrollSensitivitySlider = document.getElementById("scroll-sensitivity-slider");
   const scrollSensitivityValue = document.getElementById("scroll-sensitivity-value");
   const invertScrollCheckbox = document.getElementById("invert-scroll");
+  const absolutePointerCheckbox = document.getElementById("absolute-pointer");
+  const absolutePointerNote = document.getElementById("absolute-pointer-note");
+  const keyboardLeds = document.getElementById("keyboard-leds");
    
   // --- Panel Controls ---
   const togglePanelBtn = document.getElementById("toggle-panel");
@@ -104,6 +107,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   let captureEnabled = false;
   let pointerInCaptureArea = false;
   let mouseButtons = 0;
+  // Absolute pointer: the target's cursor goes where the browser's is over the
+  // video, without pointer lock. Only the input emulator has such a device.
+  let absolutePointer = false;
+  let absolutePosition = null;
   let scrollSensitivity = 0.01;
   let serverIp = location.hostname;
 
@@ -1298,7 +1305,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     discardMouseMotion();
     if (mouseButtons !== 0) {
       mouseButtons = 0;
-      sendHidEvent({ type: "mouse", buttons: 0, eventType: "mouseup" });
+      // The absolute pointer's buttons are its own; a relative release would not lift them.
+      sendHidEvent(absolutePointer && absolutePosition
+        ? { type: "mouse_abs", buttons: 0, ...absolutePosition }
+        : { type: "mouse", buttons: 0, eventType: "mouseup" });
     }
     if (hidModifiers !== 0 || pressedKeys.size) {
       hidModifiers = 0;
@@ -1342,6 +1352,40 @@ document.addEventListener("DOMContentLoaded", async () => {
     mouseFlushTimer = null;
     pendingMoveX = 0;
     pendingMoveY = 0;
+  }
+
+  // Where a mouse event falls on the target's screen, 0..32767 on each axis.
+  // The video is letterboxed (object-fit: contain); on the bars it is null.
+  const ABSOLUTE_MAX = 32767;
+  function absolutePointerPosition(e) {
+    const rect = videoEl.getBoundingClientRect();
+    const width = videoEl.videoWidth || rect.width;
+    const height = videoEl.videoHeight || rect.height;
+    if (!rect.width || !rect.height || !width || !height) return null;
+    const scale = Math.min(rect.width / width, rect.height / height);
+    const shownWidth = width * scale;
+    const shownHeight = height * scale;
+    const fx = (e.clientX - rect.left - (rect.width - shownWidth) / 2) / shownWidth;
+    const fy = (e.clientY - rect.top - (rect.height - shownHeight) / 2) / shownHeight;
+    if (!(fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1)) return null;
+    return { x: Math.round(fx * ABSOLUTE_MAX), y: Math.round(fy * ABSOLUTE_MAX) };
+  }
+
+  function flushAbsoluteMotion() {
+    if (mouseFlushTimer) clearTimeout(mouseFlushTimer);
+    mouseFlushTimer = null;
+    if (absolutePosition) sendHidEvent({ type: "mouse_abs", buttons: mouseButtons, ...absolutePosition });
+  }
+
+  function setAbsolutePointer(on) {
+    if (on === absolutePointer) return;
+    // Leave capture first, so nothing stays held on the pointer being switched away from.
+    if (document.pointerLockElement === captureArea) document.exitPointerLock();
+    if (captureEnabled) disableCapture();
+    absolutePointer = on;
+    absolutePosition = null;
+    if (absolutePointerCheckbox) absolutePointerCheckbox.checked = on;
+    captureArea.classList.toggle("absolute", on);
   }
 
   function isExitCombo(e) {
@@ -1454,6 +1498,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   function handleMouse(e) {
     // OLD Logic: strictly check captureEnabled here
     if (!captureEnabled) return;
+    if (absolutePointer) {
+      handleAbsoluteMouse(e);
+      return;
+    }
 
     e.preventDefault();
 
@@ -1465,7 +1513,46 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     // Buttons and wheel go at once, after any motion that came before them.
     flushMouseMotion();
+    updateMouseButtons(e);
 
+    const payload = { type: "mouse", buttons: mouseButtons, eventType: e.type };
+
+    if (e.type === "wheel") {
+      const wheel = scaledWheel(e);
+      payload.deltaX = wheel.deltaX;
+      payload.deltaY = wheel.deltaY;
+      payload.deltaZ = wheel.deltaZ;
+    }
+
+    sendHidEvent(payload);
+  }
+
+  // Without pointer lock the browser's own cursor is the pointer: only events
+  // over the video count, and motion is sent at most every 8 ms as a position.
+  function handleAbsoluteMouse(e) {
+    if (!pointerInCaptureArea) return;
+    e.preventDefault();
+    absolutePosition = absolutePointerPosition(e) || absolutePosition;
+    if (!absolutePosition) return;
+    if (e.type === "mousemove") {
+      if (!mouseFlushTimer) mouseFlushTimer = setTimeout(flushAbsoluteMotion, MOUSE_FLUSH_MS);
+      return;
+    }
+    if (mouseFlushTimer) clearTimeout(mouseFlushTimer);
+    mouseFlushTimer = null;
+    updateMouseButtons(e);
+    const payload = { type: "mouse_abs", buttons: mouseButtons, ...absolutePosition };
+    if (e.type === "wheel") payload.deltaY = scaledWheel(e).deltaY;
+    sendHidEvent(payload);
+  }
+
+  function scaledWheel(e) {
+    const sign = invertScroll ? -1 : 1;
+    return { deltaX: sign * e.deltaX * scrollSensitivity, deltaY: sign * e.deltaY * scrollSensitivity,
+             deltaZ: sign * e.deltaZ * scrollSensitivity };
+  }
+
+  function updateMouseButtons(e) {
     if (e.type === "mousedown") {
       if (e.button === 0) mouseButtons |= 0x01;
       else if (e.button === 1) mouseButtons |= 0x04;
@@ -1475,24 +1562,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       else if (e.button === 1) mouseButtons &= ~0x04;
       else if (e.button === 2) mouseButtons &= ~0x02;
     }
-
-    const payload = { type: "mouse", buttons: mouseButtons, eventType: e.type };
-
-    if (e.type === "wheel") {
-      let dx = e.deltaX * scrollSensitivity;
-      let dy = e.deltaY * scrollSensitivity;
-      let dz = e.deltaZ * scrollSensitivity;
-      if (invertScroll) {
-        dx = -dx;
-        dy = -dy;
-        dz = -dz;
-      }
-      payload.deltaX = dx;
-      payload.deltaY = dy;
-      payload.deltaZ = dz;
-    }
-
-    sendHidEvent(payload);
   }
 
   document.addEventListener("mousedown", handleMouse);
@@ -1502,6 +1571,15 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // === RESTORED OLD LOCKING MECHANISM (Mousedown instead of Click) ===
   captureArea.addEventListener("mousedown", (e) => {
+    if (absolutePointer) {
+      // No pointer lock: this click starts capture and is not passed to the target.
+      if (!captureEnabled) {
+        e.preventDefault();
+        e.stopPropagation();
+        enableCapture();
+      }
+      return;
+    }
     if (document.pointerLockElement !== captureArea) {
       e.preventDefault();
       captureArea.requestPointerLock({ unadjustedMovement: true }).catch(console.error);
@@ -1517,7 +1595,43 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   captureArea.addEventListener("mouseenter", () => (pointerInCaptureArea = true));
-  captureArea.addEventListener("mouseleave", () => (pointerInCaptureArea = false));
+  captureArea.addEventListener("mouseleave", () => {
+    pointerInCaptureArea = false;
+    // An absolute drag that leaves the video would otherwise keep its button down.
+    if (absolutePointer && mouseButtons !== 0) {
+      mouseButtons = 0;
+      flushAbsoluteMotion();
+    }
+  });
+
+  if (absolutePointerCheckbox) {
+    absolutePointerCheckbox.addEventListener("change", (e) => setAbsolutePointer(e.target.checked));
+  }
+
+  // The emulator's status rides on the observation console_status.js polls:
+  // whether it has an absolute pointer, and the target's lock-key LEDs.
+  const LOCK_KEYS = [["num_lock", "Num"], ["caps_lock", "Caps"], ["scroll_lock", "Scroll"]];
+  document.addEventListener("console:status", (event) => {
+    const input = event.detail?.observation?.input;
+    const emulator = input?.transport === "uart" ? input.emulator : null;
+    const available = emulator?.absolute_pointer === true;
+    if (absolutePointerCheckbox) absolutePointerCheckbox.disabled = !available;
+    if (absolutePointerNote) {
+      absolutePointerNote.textContent = available
+        ? "Cursor follows yours over the video, without locking it"
+        : "Needs the input emulator with an absolute pointer";
+    }
+    if (!available && absolutePointer) setAbsolutePointer(false);
+    if (keyboardLeds) {
+      const leds = input?.state === "ready" ? emulator?.leds : null;
+      keyboardLeds.hidden = !leds;
+      if (leds) {
+        const on = LOCK_KEYS.filter(([key]) => leds[key] === true).map(([, name]) => name);
+        const text = `Lock keys: ${on.length ? on.join(" · ") : "off"}`;
+        if (keyboardLeds.textContent !== text) keyboardLeds.textContent = text;
+      }
+    }
+  });
 
   if (invertScrollCheckbox) {
     invertScrollCheckbox.addEventListener("change", (e) => {

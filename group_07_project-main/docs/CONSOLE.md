@@ -40,7 +40,7 @@ The console is meant to run all day on a modest laptop or next to the video stre
 - The BMC and Activity tabs poll only while they are on screen and refresh the moment they are opened. BMC trends are refetched at most every 30 s, the rate the sidecar records them. Nothing polls while the browser tab is hidden.
 - Lists and Overview rows are rebuilt only when their data changed, so an idle console mostly updates a timestamp.
 - Video reconnects back off from 1 s to 30 s and wait while the browser tab is hidden; the hub address is looked up once.
-- Mouse motion is batched to one message per 8 ms (see `docs/HID-LINK.md`).
+- Mouse motion is batched to one message per 8 ms (see `docs/HID-LINK.md`), in absolute pointer mode too. The lock-key note in the video bar and the absolute pointer option come from the observation the poller already reads.
 - On the hub, the polled endpoints stay cheap as data grows: `/api/audit` reads backwards from the end of the log and stops once it has enough entries, and the log rotates at 16 MiB (`KVM_AUDIT_MAX_BYTES`). `/api/inventory` reuses its parsed snapshot until the file changes.
 
 With the console idle on Overview this is about 44 requests a minute, down from about 116 (the BMC view used to poll its four endpoints every 5 s from any tab, and video health had its own 3 s poll).

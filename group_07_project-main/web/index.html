@@ -9,8 +9,8 @@
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
-    <script src="console_status.js?v=netboot1" defer></script>
-    <script src="overview.js?v=bmc3" defer></script>
+    <script src="console_status.js?v=picostatus1" defer></script>
+    <script src="overview.js?v=picostatus1" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -26,7 +26,7 @@
     <script src="rack.js?v=room2" defer></script>
     <script type="module" src="rack_3d.js"></script>
     <script src="console_frames.js" defer></script>
-    <script src="app.js?v=usbprofile1" defer></script>
+    <script src="app.js?v=picostatus1" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -149,6 +149,7 @@
               </div>
               <span id="video-health-status" class="stage-note" role="status" aria-live="polite">Video frame health: checking…</span>
               <span id="bmc-video-note" class="stage-note" role="status" aria-live="polite" hidden></span>
+              <span id="keyboard-leds" class="stage-note" title="Lock keys on the target, as its keyboard LEDs show them" hidden></span>
             </div>
 
             <div class="bottom-bar-center">
@@ -292,6 +293,17 @@
                 <div class="setting-label">
                   <span>Invert scroll direction</span>
                   <small>Reverse scroll wheel behavior</small>
+                </div>
+              </div>
+
+              <div class="setting-item">
+                <label class="toggle-switch">
+                  <input type="checkbox" id="absolute-pointer" disabled />
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-label">
+                  <span>Absolute pointer</span>
+                  <small id="absolute-pointer-note">Needs the input emulator with an absolute pointer</small>
                 </div>
               </div>
 

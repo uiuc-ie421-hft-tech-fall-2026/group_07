@@ -2,6 +2,29 @@
 // Every row states what was observed and where it came from; nothing here
 // infers hardware health beyond what the endpoints report.
 
+// The lock keys the target has switched on, from the emulator's keyboard LEDs.
+function overviewLockKeys(leds) {
+  const on = [["num_lock", "Num"], ["caps_lock", "Caps"], ["scroll_lock", "Scroll"]]
+    .filter(([key]) => leds?.[key] === true).map(([, name]) => name);
+  return on.length ? `${on.join(", ")} Lock on` : "no lock keys on";
+}
+
+// The input emulator as its last status frame describes it (docs/HID-LINK.md).
+function overviewInputEmulator(input) {
+  const emulator = input.emulator;
+  const name = emulator?.firmware ? `Input emulator ${emulator.firmware}` : "Input emulator";
+  const age = typeof emulator?.status_age_s === "number" ? emulator.status_age_s : null;
+  switch (input.state) {
+    case "ready": return `${name} enumerated by the target · ${overviewLockKeys(emulator?.leds)}`;
+    case "no_status": return "Serial link open, but the emulator sends no status (firmware 1.0, unpowered or its TX not wired)";
+    case "stale": return `${name} stopped reporting${age === null ? "" : ` ${Math.round(age)} s ago`}`;
+    case "not_enumerated": return `${name} is running; the target has not enumerated its keyboard and mouse`;
+    case "not_receiving": return `${name} does not receive the hub's frames (hub TX to GP1)`;
+    default:  // a hub from before the status channel reports only whether its port opened
+      return `Input emulator over serial${input.ready ? "; its USB side is not reported" : " could not be opened"}`;
+  }
+}
+
 function overviewRows(state) {
   const rows = [];
   const path = consoleControlPath(state);
@@ -45,8 +68,7 @@ function overviewRows(state) {
     value: state.bmcVideoSource ? "BMC iKVM" : !input ? "Unknown" : input.ready ? "Ready" : "Unavailable",
     detail: state.bmcVideoSource ? "Keyboard and mouse are sent through the BMC session."
       : !input ? "Input status unavailable"
-      : input.transport === "uart"
-        ? `Input emulator over serial${input.ready ? "; its USB side is not reported yet" : " could not be opened"}`
+      : input.transport === "uart" ? overviewInputEmulator(input)
         : input.ready ? "USB gadget on the hub is open"
         : hardware?.usb_udc_state === "not attached" ? "USB device link is not attached to a target"
         : `USB gadget on the hub is not open (controller: ${hardware?.usb_udc_state || "unknown"})`,

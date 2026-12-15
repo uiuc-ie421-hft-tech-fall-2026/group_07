@@ -201,6 +201,17 @@ test("overview rows describe each subsystem and feed BMC and memory into triage"
   assert.equal(view.input.value, "Ready");
   assert.match(view.input.detail, /Input emulator over serial/);
   assert.equal(rows({ observation: { input: { transport: "gadget", ready: false } } }).input.value, "Unavailable");
+  // With the emulator's status channel the row says what it reported.
+  const emulator = (input) => rows({ observation: { input: { transport: "uart", ...input } } }).input;
+  const ready = emulator({ ready: true, state: "ready", emulator: { firmware: "1.1",
+                           leds: { num_lock: true, caps_lock: true, scroll_lock: false } } });
+  assert.deepEqual([ready.value, ready.detail], ["Ready", "Input emulator 1.1 enumerated by the target · Num, Caps Lock on"]);
+  assert.match(emulator({ ready: false, state: "no_status", emulator: null }).detail, /no status \(firmware 1\.0/);
+  assert.equal(emulator({ ready: false, state: "stale", emulator: { firmware: "1.1", status_age_s: 61.6 } }).detail,
+               "Input emulator 1.1 stopped reporting 62 s ago");
+  assert.match(emulator({ ready: false, state: "not_enumerated", emulator: { firmware: "1.1" } }).detail,
+               /target has not enumerated/);
+  assert.equal(emulator({ ready: false, state: "not_enumerated" }).value, "Unavailable");
   const busy = rows({ observation: { ...healthy.observation, action_in_progress: "power cycle" } });
   assert.equal(busy.power.detail, "Power cycle in progress");
   assert.equal(view.path.value, "BMC + IP-KVM");

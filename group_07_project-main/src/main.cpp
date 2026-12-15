@@ -579,7 +579,11 @@ static ActionReply usb_switch_failure_reply(UsbSwitch result, const std::string 
                             json_string(message) + "}\n"};
 }
 
-static void hid_keepalive_timer(void *) { hid_uart_keepalive(); }
+// Keeps held keys alive on the emulator and drains its status frames from the line.
+static void hid_keepalive_timer(void *) {
+    hid_uart_keepalive();
+    hid_uart_poll();
+}
 
 static void reply_unauthorized(struct mg_connection *c) {
     mg_http_reply(c, 401, "Content-Type: application/json\r\n",
@@ -840,9 +844,12 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 std::snprintf(video, sizeof(video),
                               "\"video_health\":{\"ok\":false,\"last_frame_age_s\":null},");
             }
+            // Over UART, ready needs a recent status from the emulator, not just an open port.
+            const std::string input = hid_uart_enabled()
+                ? hid_uart_observation_json()
+                : std::string("{\"transport\":\"gadget\",\"ready\":") + (hid_output_ready() ? "true" : "false") + "}";
             std::string body = std::string(head) + video +
-                               "\"input\":{\"transport\":\"" + (hid_uart_enabled() ? "uart" : "gadget") +
-                               "\",\"ready\":" + (hid_output_ready() ? "true" : "false") + "}," +
+                               "\"input\":" + input + "," +
                                "\"hardware\":" + []() {
                                    bool capture = false;
                                    if (DIR *devices = opendir("/dev")) {
@@ -1279,6 +1286,19 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 if (mg_json_get_num(json, "$.deltaY", &v))    wheel = (int8_t)control_number(v, -127, 127);
 
                 send_mouse_report(buttons, dx, dy, wheel);
+            }
+            else if (strcmp(type, "mouse_abs") == 0 && hid_uart_enabled()) {
+                // Only the input emulator has an absolute pointer; the gadget's mouse is relative.
+                // x and y are 0..32767 across the target's screen.
+                uint8_t buttons = 0;
+                uint16_t x = 0, y = 0;
+                int8_t wheel = 0;
+                double v = 0;
+                if (mg_json_get_num(json, "$.buttons", &v)) buttons = (uint8_t)control_number(v, 0, 255);
+                if (mg_json_get_num(json, "$.x", &v)) x = (uint16_t)control_number(v, 0, 32767);
+                if (mg_json_get_num(json, "$.y", &v)) y = (uint16_t)control_number(v, 0, 32767);
+                if (mg_json_get_num(json, "$.deltaY", &v)) wheel = (int8_t)control_number(v, -127, 127);
+                hid_uart_mouse_absolute(buttons, x, y, wheel);
             }
             mg_free(type);
         }
