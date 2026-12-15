@@ -56,6 +56,13 @@ redfish = auto
 #
 # set_fan_duty refuses lower duties unless the agent passes force_low.
 min_fan_duty = 25
+#
+# Health check of the server's own OS (its address, not the BMC's), for the hung-host
+# recovery playbook (docs/HUNG-HOST-RECOVERY.md). Without it the hub never proposes a reset.
+# ssh:HOST[:PORT] reads the SSH banner; tcp:HOST:PORT only connects; ping:HOST sends one echo.
+; os_check = ssh:192.168.1.20
+# How long the hub waits for that check to pass again after an approved reset (60-3600 s).
+; recovery_timeout = 600
 
 ; [second-server]
 ; host = 192.168.67.11

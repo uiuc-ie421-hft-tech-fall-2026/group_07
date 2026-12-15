@@ -67,6 +67,43 @@ def _flag(value, name, default):
     raise ConfigError(f"{name} must be 0 or 1")
 
 
+OS_CHECK_KINDS = {"ssh": 22, "tcp": None, "ping": None}
+
+
+def parse_os_check(value):
+    """`ssh:HOST[:PORT]`, `tcp:HOST:PORT` or `ping:HOST` -> {kind, host, port}; None when empty.
+
+    The health check of the server's own operating system (not its BMC), used by the hub's
+    hung-host recovery playbook. ssh reads the server's SSH banner, tcp only connects, ping sends
+    one ICMP echo. An IPv6 address goes in brackets: tcp:[fd00::5]:443."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    kind, _, rest = value.partition(":")
+    kind = kind.lower()
+    if kind not in OS_CHECK_KINDS or not rest:
+        raise ConfigError("os_check must be ssh:HOST[:PORT], tcp:HOST:PORT or ping:HOST")
+    port = None
+    if rest.startswith("["):
+        host, bracket, tail = rest[1:].partition("]")
+        if not bracket or tail and not tail.startswith(":"):
+            raise ConfigError("os_check: put an IPv6 address in brackets, e.g. tcp:[fd00::5]:22")
+        port = tail[1:] or None
+    elif rest.count(":") == 1:
+        host, port = rest.split(":")
+    else:
+        host = rest
+    if not valid_host(host):
+        raise ConfigError("os_check host must be an IP address or host name")
+    if kind == "ping":
+        if port:
+            raise ConfigError("os_check ping takes no port")
+        return {"kind": kind, "host": host, "port": None}
+    if port is None and OS_CHECK_KINDS[kind] is None:
+        raise ConfigError(f"os_check {kind} needs a port, e.g. {kind}:{host}:443")
+    return {"kind": kind, "host": host, "port": _port(port, "os_check port", OS_CHECK_KINDS[kind])}
+
+
 def make_target(name, values, base_dir=None, read_file=None):
     """Validate one target's settings. `values` is a plain dict of strings.
 
@@ -125,6 +162,13 @@ def make_target(name, values, base_dir=None, read_file=None):
     inventory_id = values.get("inventory_id", "").strip()
     if inventory_id and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", inventory_id):
         raise ConfigError(f"[{name}] inventory_id must be a rescue inventory machine ID")
+    try:
+        os_check = parse_os_check(values.get("os_check"))
+    except ConfigError as error:
+        raise ConfigError(f"[{name}] {error}") from error
+    recovery_timeout = values.get("recovery_timeout", "600").strip()
+    if not recovery_timeout.isdecimal() or not 60 <= int(recovery_timeout) <= 3600:
+        raise ConfigError(f"[{name}] recovery_timeout must be 60 to 3600 seconds")
     return {
         "name": name,
         "host": host,
@@ -142,6 +186,8 @@ def make_target(name, values, base_dir=None, read_file=None):
         "redfish": redfish.rstrip("/"),
         "verify_tls": _flag(values.get("verify_tls"), "verify_tls", False),
         "min_fan_duty": int(floor),
+        "os_check": os_check,
+        "recovery_timeout": int(recovery_timeout),
     }
 
 

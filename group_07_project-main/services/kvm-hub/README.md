@@ -61,6 +61,14 @@ few tool calls, and is saved to `/var/lib/kvm/agent/fleet-summary.json`. A perso
 when a server's state or attention list changes, at most once every 5 minutes. A failed rewrite keeps
 the last good summary on screen with the error beside it.
 
+`recovery.py` is the agent's first fix playbook, hung host recovery (`docs/HUNG-HOST-RECOVERY.md`). For each
+server with an `os_check` in `bmc-targets.ini` it runs that OS health check every `os_check_seconds` (default 15).
+When the check keeps failing while the BMC reports power on, it proposes a BMC power reset. The reset waits on the
+Hub page as a `[recovery]` conversation and goes through the same approval as the agent's own actions
+(`AgentHost.open_proposal`), whatever `CONFIRM` says. After an approved reset the playbook rechecks the server
+until it recovers or `recovery_timeout` runs out. Sessions are kept in `/var/lib/kvm/agent/recovery.json`;
+`GET /hub/api/agent/recovery/runs` and `hub.py recovery-runs` return them as `evaluation/score.py` records.
+
 ```sh
 sudo hub.py token add laptop --access control   # prints the token once, plus per-OS setup
 sudo hub.py token list
@@ -68,5 +76,5 @@ sudo hub.py token rm laptop
 sudo hub.py connect                             # addresses and setup without a token
 ```
 
-Tests: `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
+Tests: `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
 OpenAI-compatible server) and `tests/hub_ui.test.cjs`, `tests/servers_ui.test.cjs` in `make test-frontend`.

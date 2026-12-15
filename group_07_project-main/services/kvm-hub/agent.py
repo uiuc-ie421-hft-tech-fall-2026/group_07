@@ -863,6 +863,8 @@ class AgentHost:
         self.lock = threading.Lock()
         self._save_lock = threading.Lock()  # one writer of conversations.json at a time
         self.conversations = self._load_conversations()
+        # Conversation id -> what runs once a person decides a playbook's proposal (open_proposal).
+        self.proposals = {}
         self.watch_state = {"last_run": None, "last_result": None, "next_run": None}
         self._stop = threading.Event()
         self._watch_running = threading.Lock()  # one health check at a time
@@ -930,7 +932,8 @@ class AgentHost:
             conversation.messages = []
             return (f"This conversation began before the hub restarted. Its record so far:\n\n{record}\n\n"
                     "The person continues:\n")
-        label = {"watch": "a health check", "summary": "the Servers summary"}.get(conversation.kind, "a run")
+        label = {"watch": "a health check", "summary": "the Servers summary",
+                 "recovery": "its hung-host recovery playbook"}.get(conversation.kind, "a run")
         conversation.kind = "chat"
         conversation.provider = provider
         conversation.provider_name = provider.name
@@ -961,7 +964,89 @@ class AgentHost:
             conversation.awaiting = None
             conversation.busy = True
         self._save_conversations()
+        handler = self.proposals.pop(conversation.id, None)
+        if handler is not None:
+            return self._decide_proposal(conversation, handler, bool(approve), user, wait)
         return self._start(conversation, values, wait)
+
+    # Playbook proposals ---------------------------------------------------------------
+    # A deterministic playbook (recovery.py) asks a person through the same approval as the agent's
+    # own tool calls: the Hub page shows it, decide() checks the approver's role and audits the
+    # decision. No model is involved. As with the agent's approvals, one still waiting when the hub
+    # restarts is dropped, not resumed.
+
+    def open_proposal(self, title, text, call, handler):
+        """Show `call` ({"name", "arguments"}) waiting for approval in a new conversation; after the
+        decision, `handler(approved, user, conversation)` runs once (in a thread unless decide waits)."""
+        values = self.config.load()
+        conversation = Conversation("recovery", "hub", "playbook", values["ACCESS"])
+        conversation.event("user", text=title, user="playbook")
+        conversation.event("assistant", text=text)
+        conversation.log += [f"Hub (playbook): {title}", f"Agent: {text}"]
+        conversation.pending = {"calls": [], "results": [], "decisions": {}}
+        conversation.awaiting = {"id": "proposal_" + uuid.uuid4().hex[:8], "name": call["name"],
+                                 "arguments": call["arguments"], "level": call_level(call["name"], call["arguments"]),
+                                 "title": title}
+        conversation.event("approval", **conversation.awaiting)
+        self.proposals[conversation.id] = handler
+        self._remember(conversation)
+        self._save_conversations()
+        return conversation
+
+    def note(self, conversation_id, text, kind="assistant", save=True):
+        """Add a line to a playbook's conversation; quietly nothing if it is gone."""
+        conversation = self.conversations.get(conversation_id)
+        if conversation is None:
+            return
+        with conversation.lock:
+            conversation.event(kind, text=text)
+            conversation.log.append(("Agent: " if kind == "assistant" else "Hub: ") + text)
+        if save:
+            self._save_conversations()
+
+    def close_proposal(self, conversation_id, text):
+        """Withdraw a proposal nobody decided (it expired): nothing runs."""
+        self.proposals.pop(conversation_id, None)
+        conversation = self.conversations.get(conversation_id)
+        if conversation is None:
+            return
+        with conversation.lock:
+            if conversation.awaiting:
+                conversation.awaiting = None
+                conversation.pending = None
+                conversation.event("error", text=text)
+        self._save_conversations()
+
+    def _decide_proposal(self, conversation, handler, approved, user, wait):
+        def finish():
+            try:
+                handler(approved, user, conversation)
+            except Exception as error:  # the person must see it; the thread must not die silently
+                with conversation.lock:
+                    conversation.event("error", text=str(error) or type(error).__name__)
+            finally:
+                with conversation.lock:
+                    conversation.busy = False
+                    conversation.pending = None
+                self._save_conversations()
+
+        if wait:
+            finish()
+        else:
+            threading.Thread(target=finish, daemon=True).start()
+        return conversation.public()
+
+    def record_alert(self, text, conversation_id=None, status="alert"):
+        """Add an alert to alerts.jsonl, which the Hub page lists."""
+        record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "status": status, "text": text,
+                  "conversation": conversation_id}
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            with (self.state_dir / "alerts.jsonl").open("a") as handle:
+                handle.write(json.dumps(record) + "\n")
+        except OSError:
+            pass
+        return record
 
     def test(self):
         """Check that the chat and health check models' providers answer with their keys."""
