@@ -27,6 +27,16 @@ It also reads `/var/lib/kvm/agent/fleet-servers.json`, which the hub's fleet pol
 
 An attention line keeps one alert id as its count or status changes, so "GPU 0 is warning" becoming "GPU 0 is critical" escalates the same alert, and more bus errors do not raise a new one. A missing file means no servers are watched, and their alerts clear. A damaged or oversized file (over 2 MB) keeps the last good alerts; if it stays that way, "Server checks have stopped" follows. Set `FLEET_PATH=` (empty) to ignore the fleet.
 
+It also reads `/var/lib/kvm/agent/routine.json`, which the hub agent's daily routine check (`services/kvm-hub/routine.py`, [ROUTINE-CHECKS.md](ROUTINE-CHECKS.md)) writes, and adds what the fleet alerts above do not cover. All are warnings: the sweep runs once a day, so its findings last until the next one and must not repeat every hour.
+
+| Routine alert | Severity |
+|---|---|
+| New critical BMC events since the sweep before (`routine:<server>:sel_critical`) | warn |
+| A server's BMC event log nearly full or overflowed (`routine:<server>:sel_full`) | warn |
+| No sweep finished for 2 days and 6 hours while the check is enabled (`routine:stale`) | warn |
+
+Set `ROUTINE_PATH=` (empty) to ignore the routine check.
+
 The Python rules and `consoleAlerts()` in `web/console_status.js` are both tested against `services/kvm-monitor/alert-cases.json`; change them together.
 
 ## When it notifies

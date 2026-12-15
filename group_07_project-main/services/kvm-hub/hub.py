@@ -17,6 +17,8 @@ Runs behind Caddy on 127.0.0.1:8003 and serves:
     hub.py token list | token rm NAME
     hub.py connect [--host HOST]           print how to connect a PC
     hub.py recovery-runs [--state FILE]    the hung-host playbook's runs for evaluation/score.py
+    hub.py routine-sweep [--trigger WHO]   the daily read-only health sweep (kvm-routine.timer)
+    hub.py routine-runs [--state FILE]     the routine event-log clears as runs for evaluation/score.py
 """
 
 import argparse
@@ -54,6 +56,7 @@ from bios_optimize import BiosOptimizer  # noqa: E402
 from playbook import Playbook  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
+import routine  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
@@ -149,6 +152,7 @@ class HubService:
         self.diagnostic_run = DiagnosticRun(hub, self.auth_url, agents.state_dir)
         self.recovery = HungHostRecovery(hub, agents, agents.state_dir)
         self.bios = BiosOptimizer(hub, agents, agents.state_dir)
+        self.routine = routine.RoutineActions(hub, agents, agents.state_dir)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -384,6 +388,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_empty(202)
         self.send_json(200, responses if isinstance(message, list) else responses[0])
 
+    # /hub/api/routine...: the daily sweep and its approved actions (routine.py)
+
+    def routine_api(self, method, path, user, rank):
+        service = self.service
+        try:
+            answer = routine.handle_api(service.routine, method, path, self.read_json, user,
+                                        lambda role: rank >= ROLE_RANK[role], service.hub.audit)
+        except routine.RoutineError as error:
+            return self.send_json(400, {"error": str(error)})
+        if answer is None:
+            return self.send_json(404, {"error": "not found"})
+        return self.send_json(*answer)
+
     # /hub/api
 
     def console_api(self, method, path):
@@ -407,6 +424,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "bios" or path.startswith("bios/"):  # BIOS optimize mode (bios_optimize.py)
                 return self.send_json(*service.bios.route(method, path, self.read_json, name, user["role"]))
+            if path == "routine" or path.startswith("routine/"):
+                return self.routine_api(method, path, user, rank)
             if path == "connect" and method == "GET":
                 return self.send_json(200, service.connect_info())
             if path == "network" and method == "GET":
@@ -748,7 +767,15 @@ def main(argv=None):
     runs = sub.add_parser("recovery-runs")
     runs.add_argument("--state", default=str(Path(os.environ.get("KVM_AGENT_STATE") or hosted.STATE_DIR)
                                              / "recovery.json"))
+    sweep = sub.add_parser("routine-sweep")
+    sweep.add_argument("--trigger", default="timer", help="who started it: timer (skipped with ENABLED=0) or a name")
+    routine_runs = sub.add_parser("routine-runs")
+    routine_runs.add_argument("--state", default=str(Path(os.environ.get("KVM_AGENT_STATE") or hosted.STATE_DIR)
+                                                     / routine.ACTIONS_FILE))
     options = parser.parse_args(argv)
+
+    if options.command in ("routine-sweep", "routine-runs"):
+        return routine.cli(options, os.environ.get("KVM_AGENT_STATE") or hosted.STATE_DIR)
 
     if options.command == "recovery-runs":
         try:
@@ -790,6 +817,7 @@ def main(argv=None):
     threading.Thread(target=service.agents.watch_forever, daemon=True).start()
     threading.Thread(target=service.fleet.poll_forever, daemon=True).start()
     threading.Thread(target=service.recovery.poll_forever, daemon=True).start()
+    threading.Thread(target=service.routine.poll_forever, daemon=True).start()
     print(f"kvm-hub listening on {host}:{port}", file=sys.stderr, flush=True)
     try:
         httpd.serve_forever()

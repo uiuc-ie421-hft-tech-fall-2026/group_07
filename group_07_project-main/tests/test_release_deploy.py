@@ -266,6 +266,24 @@ class ActivateReleaseTest(unittest.TestCase):
         for name in names + ["kvm-hub.service"]:
             self.assertTrue((self.tmp / "units" / name).exists(), name)
 
+    def test_the_routine_timer_is_enabled_once_when_it_first_arrives(self):
+        # On by default as install.sh has it, but a later release must not turn it back on after a
+        # person disabled it; other new timers (the rescue importers) stay off until enabled.
+        def tree(name, text):
+            path = self.make_tree(self.tmp / f"in-{name}")
+            for unit in ("kvm-routine.timer", "kvm-rescue-clock.timer"):
+                (path / "system" / unit).write_text(text)
+            return str(path)
+
+        self.run_script(tree("a", "[Timer]\n"), "aaa")
+        log = self.log.read_text().splitlines()
+        self.assertIn("enable --now kvm-routine.timer", log)
+        self.assertLess(log.index("daemon-reload"), log.index("enable --now kvm-routine.timer"))
+        self.assertFalse([line for line in log if "kvm-rescue-clock" in line])
+        self.run_script(tree("b", "[Timer]\nOnCalendar=daily\n"), "bbb")
+        self.assertNotIn("enable --now kvm-routine.timer", self.log.read_text().splitlines())
+        self.assertIn("OnCalendar=daily", (self.tmp / "units" / "kvm-routine.timer").read_text())
+
     def test_run_folders_are_declared_and_made_before_any_restart(self):
         path = self.make_tree(self.tmp / "in-tmpfiles")
         (path / "system" / "tmpfiles.d").mkdir()

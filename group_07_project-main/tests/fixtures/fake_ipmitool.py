@@ -160,6 +160,24 @@ def main():
         out = SENSOR
     elif words == "sdr elist full":
         out = SDR
+    elif words == "sel info" and "sel" in state:
+        # A log the test fills: state["sel"] holds [date, time, sensor, event, direction] rows, and
+        # sel_capacity (default 512) how many fit, as on an X9.
+        capacity = state.get("sel_capacity", 512)
+        count = len(state["sel"])
+        out = SEL_INFO.replace("Entries          : 2", f"Entries          : {count}").replace(
+            "Percent Used     : 0%", f"Percent Used     : {min(100, count * 100 // capacity)}%").replace(
+            "Overflow         : false", f"Overflow         : {'true' if count >= capacity else 'false'}")
+    elif words.startswith("sel elist") and "sel" in state:
+        rows = [f"{index + 1:4x} | " + " | ".join(row) for index, row in enumerate(state["sel"])]
+        if command[2:3] == ["last"]:
+            rows = rows[-int(command[3]):]
+        out = "".join(row + "\n" for row in rows)
+    elif words == "sel clear" and "sel" in state:
+        state["sel"] = [[time.strftime("%m/%d/%Y"), time.strftime("%H:%M:%S"), "Event Logging Disabled #0x07",
+                         "Log area reset/cleared", "Asserted"]]
+        state["sel_clears"] = state.get("sel_clears", 0) + 1
+        out = "Clearing SEL.  Please allow a few seconds to erase.\n"
     elif words == "sel info":
         out = SEL_INFO
     elif words.startswith("sel elist"):

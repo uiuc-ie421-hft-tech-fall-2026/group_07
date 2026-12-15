@@ -46,7 +46,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-jtag-probe test-pico-hid test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-routine test-jtag-probe test-pico-hid test-frontend test-scripts
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -267,7 +267,11 @@ test: test-bios-optimize
 test-bios-optimize:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bios_optimize
 
-test: test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts
+# The daily routine sweep and its approved event-log clear, unit and end to end on the fake X9.
+test-routine:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_routine
+
+test: test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-routine test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts
 
 # Rebuild when the shared receive-buffer limits change, and when a header an object
 # includes changes (the .d files DEPFLAGS writes; none exist before the first build).

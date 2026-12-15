@@ -101,6 +101,16 @@ class InstallScriptTest(unittest.TestCase):
         self.assertIn("kvm-rescue-clock.timer", UNIT_FILES)
         self.assertEqual(sorted(installed), UNIT_FILES)
 
+    def test_the_routine_timer_is_on_and_the_rescue_timers_stay_off(self):
+        # The routine check only reads the BMCs (docs/ROUTINE-CHECKS.md); the importers wait for a person.
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        self.assertIn("kvm-routine.timer", UNIT_FILES)
+        self.assertLess(commands.index("systemctl daemon-reload"),
+                        commands.index("systemctl enable --now kvm-routine.timer"))
+        self.assertFalse([c for c in commands if c.startswith("systemctl enable") and "kvm-rescue" in c])
+
     def test_run_folders_are_declared_for_every_boot_before_services_start(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

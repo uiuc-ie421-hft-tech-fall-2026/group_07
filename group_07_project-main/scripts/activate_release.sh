@@ -52,6 +52,10 @@ declare -A WATCH=(
 # nothing to run: kvm-hub-net in single-port mode (hub_network.py apply), kvm-hub-lan without
 # iptables, kvm-monitor with ENABLED=0.
 MAY_EXIT=(kvm-hub-net kvm-hub-lan kvm-monitor)
+# Timers that are on by default, as install.sh has them: enabled the first time a release installs the
+# unit file, and never again, so one a person disabled stays off. kvm-routine only reads the BMCs
+# (docs/ROUTINE-CHECKS.md); its own setting, ENABLED in /etc/kvm/routine.conf, turns it off.
+ENABLE_ON_FIRST_INSTALL=(kvm-routine.timer)
 UNITS_CHANGED=()   # filled by install_units: a running service with a new unit file restarts too
 WAS_ACTIVE=()      # filled by note_active before the switch
 WEB_ANSWERED=0     # set by note_active: kvm-web answered on loopback before the switch
@@ -182,12 +186,13 @@ exited_cleanly() {
 # Every unit in the tree's system/, as install.sh and uninstall.sh have it. UNITS_CHANGED names a
 # service without .service, as SERVICES does.
 install_units() {
-    local dir=$1 file name
+    local dir=$1 file name first=()
     UNITS_CHANGED=()
     for file in "$dir"/system/*.service "$dir"/system/*.timer; do
         [[ -f $file ]] || continue
         name=${file##*/}
         if ! cmp -s "$file" "$UNIT_DIR/$name"; then
+            [[ -e "$UNIT_DIR/$name" ]] || first+=("$name")
             install -m 644 "$file" "$UNIT_DIR/$name"
             echo "Updated $name"
             UNITS_CHANGED+=("${name%.service}")
@@ -196,6 +201,12 @@ install_units() {
     if (( ${#UNITS_CHANGED[@]} )); then
         "$SYSTEMCTL" daemon-reload
     fi
+    for name in "${first[@]}"; do
+        if [[ " ${ENABLE_ON_FIRST_INSTALL[*]} " == *" $name "* ]]; then
+            echo "Enabling $name (new, on by default)"
+            "$SYSTEMCTL" enable --now "$name" || echo "Warning: could not enable $name" >&2
+        fi
+    done
     # Folders under /run that services need (/run/kvm), made now and at every boot.
     for file in "$dir"/system/tmpfiles.d/*.conf; do
         [[ -f $file ]] || continue

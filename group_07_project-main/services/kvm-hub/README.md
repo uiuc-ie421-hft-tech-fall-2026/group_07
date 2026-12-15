@@ -69,6 +69,15 @@ Hub page as a `[recovery]` conversation and goes through the same approval as th
 until it recovers or `recovery_timeout` runs out. Sessions are kept in `/var/lib/kvm/agent/recovery.json`;
 `GET /hub/api/agent/recovery/runs` and `hub.py recovery-runs` return them as `evaluation/score.py` records.
 
+`routine.py` is the agent's unattended routine work (`docs/ROUTINE-CHECKS.md`). `kvm-routine.timer` runs
+`hub.py routine-sweep` once a day: a read-only sweep of every server (power, sensors, chassis faults, the event
+log) that writes a dated report to `/var/lib/kvm/agent/routine/reports/`, files findings in `routine.json`
+marked new, ongoing or cleared, and alerts only on new ones. A nearly full event log is archived, and kvm-hub
+proposes clearing it through the same approval as the agent's own actions; a clear needs access `full`, so only
+an admin can approve it. The Servers page shows the last check and has the switch (`/etc/kvm/routine.conf`,
+`ENABLED`); `GET /hub/api/routine/runs` and `hub.py routine-runs` return the clears as `evaluation/score.py`
+records.
+
 ```sh
 sudo hub.py token add laptop --access control   # prints the token once, plus per-OS setup
 sudo hub.py token list
@@ -83,5 +92,5 @@ BIOS setup on boards without them, like the X9) with a profile and proposes the 
 settings (the reset stays a separate approved action); an X9 plan is a checklist a person follows. Plans and
 records are kept in `/var/lib/kvm/agent/bios.json`.
 
-Tests: `make test-bios-optimize` (fake Redfish BIOS, plans, approval, the API), `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
+Tests: `make test-bios-optimize` (fake Redfish BIOS, plans, approval, the API), `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-routine` (the sweep and the clear, then end to end: the timer's command, the Hub API, an admin's approval and the fake X9), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
 OpenAI-compatible server) and `tests/hub_ui.test.cjs`, `tests/servers_ui.test.cjs` in `make test-frontend`.
