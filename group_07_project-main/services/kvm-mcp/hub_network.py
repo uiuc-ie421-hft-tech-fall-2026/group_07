@@ -15,6 +15,8 @@ dual    Two ports. The uplink (often the PoE port) faces people and the web;
     hub_network.py sites --host H  the HTTPS names/addresses Caddy should answer to
     hub_network.py apply           (root, dual mode) address the management port and
                                    run DHCP for the BMCs in the foreground
+    hub_network.py lan-guard       (root) keep a LAN inside 100.64.0.0/10 reachable while
+                                   Tailscale runs; --once, --remove
 """
 
 import argparse
@@ -23,10 +25,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import socket
 import subprocess
 import sys
+import time
 
 CONFIG_PATH = "/etc/kvm/hub-network.conf"
 NETBOOT_CONFIG_PATH = "/etc/pikvm/netboot.conf"
@@ -403,6 +407,131 @@ def apply(config, runner=default_runner, execute=True):
     return 0
 
 
+# --- a LAN inside Tailscale's range ---------------------------------------------------
+#
+# Tailscale's netfilter rules drop every packet from 100.64.0.0/10 that does not arrive on
+# tailscale0: a jump to ts-input at the top of INPUT, then `-s 100.64.0.0/10 ! -i tailscale0 -j DROP`
+# there. A router that hands the LAN addresses from that range cuts the hub off from its own LAN:
+# the web UI, SSH, netboot. lan-guard accepts exactly the LAN subnet on its own interface (and the
+# hub's own LAN addresses on lo) ahead of that jump, so tailnet addresses from the LAN stay dropped.
+
+CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
+LAN_RULE_COMMENT = "kvm-hub-lan"
+LAN_GUARD_SECONDS = 10
+
+
+def cgnat_lans(config, found):
+    """[(interface, network)] to accept: each of the hub's networks inside 100.64.0.0/10 on the
+    interface that has it, and each of the hub's own addresses there on lo."""
+    named = {config.get(key) for key in ("UPLINK_IF", "MGMT_IF")} - {"", "auto", None}
+    wanted, own = [], []
+    for entry in found:
+        name = entry["name"]
+        # Physical ports, VLANs (end0.10) and bridges; not tailscale0, Docker or other tunnels.
+        if (name.startswith(VIRTUAL_PREFIXES) and name not in named) or not IFNAME_RE.fullmatch(name):
+            continue
+        for address in entry["ipv4"]:
+            iface = ipaddress.IPv4Interface(address)
+            if not iface.network.overlaps(CGNAT):
+                continue
+            if (name, str(iface.network)) not in wanted:
+                wanted.append((name, str(iface.network)))
+            if ("lo", f"{iface.ip}/32") not in own:
+                own.append(("lo", f"{iface.ip}/32"))
+    return wanted + own
+
+
+def iptables(*args):
+    try:
+        result = subprocess.run(["iptables", "-w", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise NetworkError(f"iptables {' '.join(args)}: {error}") from error
+    if result.returncode != 0:
+        raise NetworkError(f"iptables {' '.join(args)}: {result.stderr.strip() or 'exit ' + str(result.returncode)}")
+    return result.stdout
+
+
+def _option(tokens, name):
+    return tokens[tokens.index(name) + 1] if name in tokens[:-1] else None
+
+
+def lan_rule_key(tokens):
+    """(interface, network) of one of lan-guard's INPUT rules, or None for any other rule."""
+    if _option(tokens, "--comment") != LAN_RULE_COMMENT:
+        return None
+    try:
+        return (_option(tokens, "-i"), str(ipaddress.ip_network(_option(tokens, "-s") or "", strict=False)))
+    except ValueError:
+        return (_option(tokens, "-i"), _option(tokens, "-s"))
+
+
+def lan_rule_spec(key):
+    return ["-i", key[0], "-s", key[1], "-m", "comment", "--comment", LAN_RULE_COMMENT, "-j", "ACCEPT"]
+
+
+def guard_lan(desired, run=iptables):
+    """Make INPUT accept each (interface, network) in `desired` ahead of Tailscale's jump to ts-input,
+    and drop lan-guard's other rules. Nothing is accepted while there is no such jump. Returns what
+    changed."""
+    rules = [tokens[2:] for tokens in map(shlex.split, run("-S", "INPUT").splitlines())
+             if tokens[:2] == ["-A", "INPUT"]]
+    jumps = [i for i, tokens in enumerate(rules) if _option(tokens, "-j") == "ts-input"]
+    want = desired if jumps else []
+    ours = {}
+    for i, tokens in enumerate(rules):
+        key = lan_rule_key(tokens)
+        if key:
+            ours.setdefault(key, []).append((i, tokens))
+    changes = []
+    # New rules go in before stale ones come out, so a DHCP change never leaves a gap.
+    for key in reversed(want):
+        found = ours.get(key, [])
+        if len(found) == 1 and found[0][0] < jumps[0]:
+            continue
+        # Missing, duplicated or behind the jump (tailscaled restarted and put its jump on top).
+        for _, tokens in found:
+            run("-D", "INPUT", *tokens)
+        run("-I", "INPUT", "1", *lan_rule_spec(key))
+        changes.append(f"accepting {key[1]} on {key[0]} ahead of Tailscale's 100.64.0.0/10 drop")
+    for key, found in ours.items():
+        if key in want:
+            continue
+        for _, tokens in found:
+            run("-D", "INPUT", *tokens)
+        changes.append(f"removed the rule for {key[1]} on {key[0]}")
+    return changes
+
+
+def lan_guard(config, once=False, remove=False, interval=LAN_GUARD_SECONDS, runner=default_runner, run=iptables):
+    """Check every `interval` seconds, so a new DHCP subnet or a restarted tailscaled is caught."""
+    if not shutil.which("iptables"):
+        print("iptables is not installed; nothing to guard")
+        return 0
+    if remove:
+        for change in guard_lan([], run):
+            print(change)
+        return 0
+    last, last_error = None, None
+    while True:
+        found = interfaces(runner)
+        desired = cgnat_lans(config, found) if found else last
+        # While no LAN is in the range and lan-guard left no rule, iptables is not even read.
+        if desired is not None and (desired or last != []):
+            try:
+                for change in guard_lan(desired, run):
+                    print(change, flush=True)
+                last_error = None
+            except NetworkError as error:
+                if str(error) != last_error:
+                    print(f"warning: {error}", file=sys.stderr, flush=True)
+                last_error = str(error)
+                desired = None   # try again next time
+        last = desired
+        if once:
+            return 0 if last_error is None else 1
+        time.sleep(interval)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--config", help=f"default {CONFIG_PATH}")
@@ -412,6 +541,10 @@ def main(argv=None):
     sites_parser.add_argument("--host", default="kvm.lab")
     sites_parser.add_argument("--separator", default=", ")
     sub.add_parser("apply")
+    guard_parser = sub.add_parser("lan-guard")
+    guard_parser.add_argument("--once", action="store_true", help="check once and exit")
+    guard_parser.add_argument("--remove", action="store_true", help="remove lan-guard's rules and exit")
+    guard_parser.add_argument("--interval", type=float, default=LAN_GUARD_SECONDS)
     options = parser.parse_args(argv)
     config = load(options.config)
     try:
@@ -419,6 +552,8 @@ def main(argv=None):
             print(json.dumps(status(config), indent=1))
         elif options.command == "sites":
             print(options.separator.join(sites(options.host, config, status(config))))
+        elif options.command == "lan-guard":
+            return lan_guard(config, once=options.once, remove=options.remove, interval=options.interval)
         else:
             return apply(config)
     except NetworkError as error:

@@ -159,7 +159,7 @@ if sudo grep -Eq '^[[:space:]]*driver[[:space:]]*=[[:space:]]*(supermicro-x9|aut
 else
     sudo systemctl disable --now kvm-bmc-video 2>/dev/null || true
 fi
-for service in kvm-hub-net kvm-hub avahi-daemon; do
+for service in kvm-hub-net kvm-hub-lan kvm-hub avahi-daemon; do
     sudo systemctl enable "$service"
     sudo systemctl restart "$service" || echo "Warning: $service did not start; see journalctl -u $service" >&2
 done
