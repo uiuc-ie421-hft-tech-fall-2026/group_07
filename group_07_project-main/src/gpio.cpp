@@ -6,9 +6,66 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <map>
+#include <mutex>
 #include <unistd.h>
+#ifdef __linux__
+#include <fcntl.h>
+#include <linux/gpio.h>
+#include <sys/ioctl.h>
+#endif
 
 namespace {
+
+GpioConfig active_config;
+std::mutex line_mutex;
+std::map<int, int> output_lines;
+#ifdef __linux__
+int chip_fd = -1;
+int led_fd = -1;
+
+bool open_chip() {
+  if (chip_fd >= 0) return true;
+  chip_fd = open(active_config.chip.c_str(), O_RDONLY | O_CLOEXEC);
+  if (chip_fd < 0) std::perror("gpio: open gpiochip");
+  return chip_fd >= 0;
+}
+
+int request_line(int pin, bool output) {
+  if (!open_chip()) return -1;
+  gpiohandle_request req{};
+  req.lines = 1;
+  req.lineoffsets[0] = static_cast<unsigned int>(pin);
+  req.flags = output ? GPIOHANDLE_REQUEST_OUTPUT : GPIOHANDLE_REQUEST_INPUT;
+  req.default_values[0] = 1;  // output starts released
+  std::snprintf(req.consumer_label, sizeof(req.consumer_label), "kvm-web");
+  if (ioctl(chip_fd, GPIO_GET_LINEHANDLE_IOCTL, &req) < 0) {
+    std::perror("gpio: request line");
+    return -1;
+  }
+  return req.fd;
+}
+
+bool set_line(int pin, int value) {
+  std::lock_guard<std::mutex> lock(line_mutex);
+  auto it = output_lines.find(pin);
+  if (it == output_lines.end()) return false;
+  gpiohandle_data data{};
+  data.values[0] = value;
+  if (ioctl(it->second, GPIOHANDLE_SET_LINE_VALUES_IOCTL, &data) < 0) {
+    std::perror("gpio: set line");
+    return false;
+  }
+  return true;
+}
+
+int get_led_line() {
+  if (led_fd < 0) return -1;
+  gpiohandle_data data{};
+  if (ioctl(led_fd, GPIOHANDLE_GET_LINE_VALUES_IOCTL, &data) < 0) return -1;
+  return data.values[0] ? 1 : 0;
+}
+#endif
 
 std::string trim(std::string s) {
   auto a = s.find_first_not_of(" \t\r\n");
@@ -71,7 +128,9 @@ bool gpio_load_config(const char *path, GpioConfig *out) {
     std::string key = trim(line.substr(0, eq));
     std::string value = trim(line.substr(eq + 1));
     try {
-      if (key == "POWER_PIN") out->power_pin = std::stoi(value);
+      if (key == "GPIO_BACKEND") out->backend = value;
+      else if (key == "GPIO_CHIP") out->chip = value;
+      else if (key == "POWER_PIN") out->power_pin = std::stoi(value);
       else if (key == "RESET_PIN") out->reset_pin = std::stoi(value);
       else if (key == "CMOS_CLEAR_PIN") out->cmos_pin = std::stoi(value);
       else if (key == "POWER_LED_PIN") out->power_led_pin = std::stoi(value);
@@ -95,6 +154,30 @@ bool gpio_load_config(const char *path, GpioConfig *out) {
 }
 
 void gpio_init_pins(const GpioConfig &cfg) {
+  active_config = cfg;
+  if (cfg.backend == "chardev") {
+#ifdef __linux__
+    std::lock_guard<std::mutex> lock(line_mutex);
+    for (auto &entry : output_lines) close(entry.second);
+    output_lines.clear();
+    if (led_fd >= 0) { close(led_fd); led_fd = -1; }
+    if (chip_fd >= 0) { close(chip_fd); chip_fd = -1; }
+    for (int pin : {cfg.power_pin, cfg.reset_pin, cfg.cmos_pin}) {
+      if (pin >= 0 && !output_lines.count(pin)) {
+        int fd = request_line(pin, true);
+        if (fd >= 0) output_lines[pin] = fd;
+      }
+    }
+    if (cfg.power_led_pin >= 0) led_fd = request_line(cfg.power_led_pin, false);
+#else
+    std::cerr << "gpio: chardev backend requires Linux" << std::endl;
+#endif
+    return;
+  }
+  if (cfg.backend != "pinctrl") {
+    std::cerr << "gpio: unknown backend " << cfg.backend << std::endl;
+    return;
+  }
   // Outputs: driven high = button released (fail-safe idle)
   auto init_out = [](int pin, const char *name) {
     if (pin < 0) return;
@@ -115,6 +198,25 @@ bool gpio_pulse_low(int pin, int ms) {
   if (pin < 0) return false;
   if (ms < 1) ms = 1;
   if (ms > 5000) ms = 5000;  // hard cap — never hold reset/CMOS for minutes
+  if (active_config.backend == "chardev") {
+#ifdef __linux__
+    bool ok = set_line(pin, 1);
+    if (ok) {
+      ok = set_line(pin, 0);
+      if (ok && usleep((useconds_t)ms * 1000) != 0) ok = false;
+    }
+    bool released = set_line(pin, 1);
+    if (!released) {
+      bool recovered = set_line(pin, 1);
+      if (!recovered) std::cerr << "gpio: RELEASE FAILED on line " << pin << std::endl;
+      ok = false;
+    }
+    return ok && released;
+#else
+    return false;
+#endif
+  }
+  if (active_config.backend != "pinctrl") return false;
   // Prepare commands before touching hardware. A failed command can have
   // changed the pin before it exited, so every attempted pulse needs cleanup.
   const std::string prefix = "pinctrl set " + std::to_string(pin);
@@ -155,7 +257,14 @@ PowerStateResult gpio_read_power_state(const GpioConfig &cfg) {
   // 5 samples over ~100ms
   int hi = 0, lo = 0, bad = 0;
   for (int i = 0; i < 5; ++i) {
-    int lvl = pinctrl_get_level(cfg.power_led_pin);
+    int lvl = -1;
+    if (cfg.backend == "chardev") {
+#ifdef __linux__
+      lvl = get_led_line();
+#endif
+    } else if (cfg.backend == "pinctrl") {
+      lvl = pinctrl_get_level(cfg.power_led_pin);
+    }
     if (lvl < 0) bad++;
     else if (lvl == 1) hi++;
     else lo++;

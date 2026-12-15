@@ -184,23 +184,37 @@ static void *nbd_thread_func(void *arg) {
 
   MG_INFO(("NBD Thread: Connecting to %s:%d...", ip, NBD_PORT));
 
-  sock = ::socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_storage addr{};
+  socklen_t addr_len = 0;
+  int family = AF_INET;
+  struct in6_addr parsed6{};
+  if (inet_pton(AF_INET6, ip, &parsed6) == 1) family = AF_INET6;
+  sock = ::socket(family, SOCK_STREAM, 0);
   if (sock < 0) { 
       MG_ERROR(("NBD Thread: Failed to create socket: %s", strerror(errno))); 
       free(ip); return nullptr; 
   }
 
-  struct sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(NBD_PORT);
-  if (inet_pton(AF_INET, ip, &addr.sin_addr) <= 0) {
-      MG_ERROR(("NBD Thread: Invalid IP address format: %s", ip));
-      close(sock); free(ip); return nullptr;
+  if (family == AF_INET6) {
+    auto *v6 = reinterpret_cast<struct sockaddr_in6 *>(&addr);
+    v6->sin6_family = AF_INET6;
+    v6->sin6_port = htons(NBD_PORT);
+    v6->sin6_addr = parsed6;
+    addr_len = sizeof(*v6);
+  } else {
+    auto *v4 = reinterpret_cast<struct sockaddr_in *>(&addr);
+    v4->sin_family = AF_INET;
+    v4->sin_port = htons(NBD_PORT);
+    if (inet_pton(AF_INET, ip, &v4->sin_addr) != 1) {
+        MG_ERROR(("NBD Thread: Invalid IP address format: %s", ip));
+        close(sock); free(ip); return nullptr;
+    }
+    addr_len = sizeof(*v4);
   }
 
   bool connected = false;
   for (int i = 0; i < 50; i++) {
-    if (::connect(sock, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0) {
+    if (::connect(sock, reinterpret_cast<struct sockaddr *>(&addr), addr_len) == 0) {
         connected = true;
         break;
     }
@@ -384,10 +398,12 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
     if (!c->is_websocket) return true;
     g_client_ip.clear();
     const struct mg_str *client_ip = mg_http_get_header(hm, "X-KVM-Client-IP");
-    if (client_ip && client_ip->len < INET_ADDRSTRLEN) {
+    if (client_ip && client_ip->len < INET6_ADDRSTRLEN) {
       std::string candidate(client_ip->buf, client_ip->len);
       struct in_addr parsed{};
-      if (inet_pton(AF_INET, candidate.c_str(), &parsed) == 1) g_client_ip = candidate;
+      struct in6_addr parsed6{};
+      if (inet_pton(AF_INET, candidate.c_str(), &parsed) == 1 ||
+          inet_pton(AF_INET6, candidate.c_str(), &parsed6) == 1) g_client_ip = candidate;
     }
     if (g_client_ip.empty()) {
       char peer[64];

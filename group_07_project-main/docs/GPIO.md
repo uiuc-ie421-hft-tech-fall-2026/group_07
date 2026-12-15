@@ -6,6 +6,8 @@ Contracts: `plans/API-CATALOG.md`, `plans/03-bios-level-control/`.
 
 | Key | Meaning |
 |-----|---------|
+| `GPIO_BACKEND` | `pinctrl` (Raspberry Pi default) or `chardev` (Linux GPIO character device) |
+| `GPIO_CHIP` | Character device path, for example `/dev/gpiochip0`; used with `chardev` |
 | `POWER_PIN` | ATX power-button opto (required; default 17) |
 | `RESET_PIN` | Reset button opto (−1 = disabled) |
 | `CMOS_CLEAR_PIN` | CMOS clear opto (−1 = disabled) |
@@ -14,6 +16,12 @@ Contracts: `plans/API-CATALOG.md`, `plans/03-bios-level-control/`.
 | `POWER_PRESS_MS` / `RESET_PULSE_MS` / `CMOS_PULSE_MS` | Pulse widths |
 
 Idle outputs are driven **high** (button released). Pulses drive **low** then release.
+With `chardev`, each configured output is requested at startup with an initial
+high value and held by the process. `POWER_PIN`, `RESET_PIN`, `CMOS_CLEAR_PIN`
+and `POWER_LED_PIN` are **line offsets on the selected chip**. Verify the
+Orange Pi's chip, offsets, voltage and optocoupler polarity against the actual
+wiring before enabling a pin. The service needs permission to open the chip.
+Do not reuse Raspberry Pi BCM numbers as Orange Pi line offsets.
 Every attempted pulse also attempts release after setup, drive-low, or wait errors.
 A failed release is retried once with output-high; the pulse still reports failure
 and the journal records whether idle-high could be restored. Software cannot

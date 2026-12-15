@@ -3,6 +3,8 @@
 #include <string>
 
 struct GpioConfig {
+  std::string backend = "pinctrl";  // pinctrl or chardev
+  std::string chip = "/dev/gpiochip0";
   int power_pin = 17;
   int reset_pin = -1;       // unset
   int cmos_pin = -1;        // unset

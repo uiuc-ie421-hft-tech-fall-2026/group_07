@@ -211,6 +211,8 @@ All browser calls go to kvm-web (auth), which proxies to `kvm-bmc` on localhost 
 
 ## Agent (Features 5, 11)
 
+The live read-only playbook is served by the hub at `/hub/api/agent/playbook` (`GET` current session, `POST` start), with `/preview` (`GET`) and `/continue`, `/verify`, `/inspect-image`, `/takeover`, `/action` (`POST`). The web service separately serves `GET /api/agent/observation` and `GET /api/agent/snapshot`. The routes in the table below are proposed future API routes, not the live playbook API.
+
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/agent/session` | triage + state machine |

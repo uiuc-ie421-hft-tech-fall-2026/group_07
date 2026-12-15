@@ -56,7 +56,7 @@ CMOS clear is offered to administrators only. The operator types `CLEAR CMOS`, t
 ## What the console does not claim
 
 - An empty attention list means no fault was observed, not that the machine is healthy. The list is computed in the browser from the latest poll. Notifications to people who do not have the console open come from the hub monitor (`docs/MONITOR.md`); the Overview's Monitor row says whether it is running and whether its last delivery worked, and a confident memory finding stays listed until it is resolved on the Diagnose tab.
-- With a live BMC the console still drives video and input through the hub; a remote console over the BMC is not implemented. Power goes through the BMC only when its sidecar has power actions enabled.
+- The X9 BMC console relays video and input through the hub. Other vendors' remote consoles are not implemented. Power goes through the BMC only when its sidecar has power actions enabled.
 - Status rows report what an endpoint returned. Unknown stays unknown; a missing power LED line is not shown as "off".
 - The suggested first test is a deterministic rule result. Nothing is run automatically.
 - Rescue storage rows are preparation checks on the Pi. Target mount and persistence are never shown as verified by the console.

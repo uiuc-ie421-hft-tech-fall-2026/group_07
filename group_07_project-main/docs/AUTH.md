@@ -49,7 +49,7 @@ Open `http://127.0.0.1:8000/login.html` locally, or use an SSH tunnel. Browser v
 
 Five failed sign-ins from one client address within a minute lock that address out for `KVM_LOGIN_LOCKOUT_S` seconds (default 60); further attempts get `429` with `Retry-After` and are refused before the password is checked. Behind Caddy the client address is taken from `X-Forwarded-For`; requests that do not arrive over loopback are identified by their peer address. Every sign-in is written to the audit log as `login` with result `ok`, `denied` or `throttled` and the client address; the attempted username and password are never logged for failures.
 
-The existing native `usb_client` needs TLS and session-cookie support before it can connect through the authenticated HTTPS entry point. Its generated `ws://...:8000` command is not usable with the default installed service. Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS.
+The native `usb_client` connects through the hub over `wss://` with a hub token and a trusted CA certificate (`--token-file` and `--ca-file`). Browser HID uses same-origin WebSockets and selects `wss://` under HTTPS.
 
 ## Endpoints
 
@@ -92,5 +92,4 @@ Trust the Caddy root certificate first. Hardware pulse checks are documented sep
 ## Deferred
 
 - GUI overhaul, audit dock, and richer roles
-- Native USB client TLS/session support
-- Login rate limiting, WireGuard/5G, and full deployment hardening
+- WireGuard/5G and full deployment hardening
