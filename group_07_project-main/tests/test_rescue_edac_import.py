@@ -48,6 +48,17 @@ class RescueEdacImportTest(unittest.TestCase):
         self.assertEqual(module.import_snapshots(self.export, self.store), 1)
         self.assertEqual(len(self.records()), 2)
 
+    def test_keeps_intel_edac_default_labels_and_rejects_others(self):
+        self.data["controllers"][0]["dimms"][0]["label"] = "CPU_SrcID#0_Ha#0_Chan#0_DIMM#0"
+        self.write()
+        self.assertEqual(module.import_snapshots(self.export, self.store), 1)
+        self.assertEqual(self.records()[0]["controllers"][0]["dimms"][0]["label"], "CPU_SrcID#0_Ha#0_Chan#0_DIMM#0")
+        self.data.update(observed_at="2026-12-11T12:02:00Z")
+        self.data["controllers"][0]["dimms"][0]["label"] = 'bad"label'
+        self.write()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(module.import_snapshots(self.export, self.store), 0)
+
     def test_rejects_symlink_wrong_identity_and_bad_counter(self):
         self.file.unlink()
         self.file.symlink_to(self.root / "outside")

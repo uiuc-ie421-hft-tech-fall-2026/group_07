@@ -61,6 +61,14 @@ class EdacTest(unittest.TestCase):
         report = json.loads(self.run_collector().stdout)
         self.assertIsNone(report["controllers"][0]["dimms"][0]["label"])
 
+    def test_keeps_the_label_intel_edac_drivers_give_by_default(self):
+        dimm = self.sysfs / "mc0" / "dimm0"
+        dimm.mkdir(parents=True)
+        # sb_edac (the X9's Xeon E5) and its successors name slots this way.
+        (dimm / "dimm_label").write_text("CPU_SrcID#0_Ha#0_Chan#0_DIMM#0\n")
+        report = json.loads(self.run_collector().stdout)
+        self.assertEqual(report["controllers"][0]["dimms"][0]["label"], "CPU_SrcID#0_Ha#0_Chan#0_DIMM#0")
+
 
 if __name__ == "__main__":
     unittest.main()

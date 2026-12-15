@@ -12,7 +12,13 @@ NFS_SERVER=192.168.66.1
 NFS_EXPORT=/srv/kvm-rescue
 WORK_DIR=/work
 TARGET_ID=target-01
+TARGET_IP=192.168.66.50
 ```
+
+`TARGET_IP` is optional: the one address the hub's export admits. Before
+mounting, `rescue-work mount` warns when this machine does not have it, since
+the server then refuses the mount. On a LAN whose router hands out addresses,
+that is the likely failure; export to the new address on the hub and retry.
 
 Values are literal and unquoted, one `KEY=value` per line. Blank lines and
 comments starting with `#` are accepted. The helper does not source shell code.
@@ -42,7 +48,11 @@ are never overwritten; choose a new token to repeat the experiment. A successful
 check after an actual reboot establishes readback, while host tests only model
 that sequence with temporary files.
 
-The mount uses `rw,hard,vers=4,sec=sys,nodev,nosuid,noexec`. Symlink paths,
+The mount runs nfs-utils' `/sbin/mount.nfs4` with
+`rw,hard,vers=4,sec=sys,nodev,nosuid,noexec`. Busybox `mount` is not used:
+when its own mount call fails it retries through that helper with only the
+NFS options, so `nodev`, `nosuid` and `noexec` would be lost and the check
+below would refuse the mount. Symlink paths,
 stacked mounts and mounts nested below `/work` are rejected. Mount options are
 verified from the kernel mount table after mounting and before marker access.
 `sec=sys` relies on the isolated network and server-side Unix permissions; it
@@ -54,7 +64,8 @@ privileged actor replacing filesystem entries.
 
 Host tests use explicit `RESCUE_WORK_TEST_MODE=1` with
 `RESCUE_WORK_TEST_CONFIG`, `RESCUE_WORK_TEST_MOUNTS`, `RESCUE_WORK_TEST_MOUNT`,
-`RESCUE_WORK_TEST_SYNC` and `RESCUE_WORK_TEST_WORK_DIR`. These replace only test
+`RESCUE_WORK_TEST_SYNC` and `RESCUE_WORK_TEST_WORK_DIR` (and optionally
+`RESCUE_WORK_TEST_ADDRESSES`, a fake `ip`). These replace only test
 fixtures/commands and must not be set in the rescue image. The tests do not mount
 filesystems or contact an NFS server:
 

@@ -37,6 +37,15 @@ python3 rescue.py build --assets work/assets --packages work/packages \
   --config work/target.json --output work/bundle
 ```
 
+To change only the configuration (a new hub or target address, another export), rebuild from an existing bundle instead. No Docker, Alpine mirror or internet access is needed, so this runs on the hub itself:
+
+```sh
+python3 rescue.py build --from-bundle /var/lib/kvm/rescue/alpine \
+  --config work/target.json --output work/bundle-2
+```
+
+It checks every kernel, modloop and package file of the old bundle against the checksums its `meta.json` recorded, hard-links them when both bundles are on one filesystem (copies otherwise), and writes a new overlay, `boot.ipxe`, `nfs/` files and `meta.json`. `scripts/rescue_nfs_test.py` does this for the T9 test.
+
 All output directories must be new. A failed build removes its temporary staging files; an existing bundle is never intentionally replaced. Keep separate versioned bundles rather than rebuilding into a live HTTP directory.
 
 `fetch` pins the release archive's size and SHA-256 from [Alpine's release metadata](https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/latest-releases.yaml), recorded in `release.json`. It streams the download and copies only three regular files. If the local Python installation lacks trusted TLS certificates, fix its CA configuration or download the archive using a correctly configured TLS client and use `--archive PATH`; checksum verification still applies. TLS verification is never disabled.
@@ -54,7 +63,7 @@ The target needs only the Pi's boot-network HTTP and NFS services. It does not d
 | `boot.ipxe` | Kernel/initramfs recipe; all assets use `http://BOOT_SERVER/rescue/alpine/`. |
 | `vmlinuz-lts`, `initramfs-lts`, `modloop-lts` | Verified upstream boot files. |
 | `repository/x86_64/` | Original signed index and cached dependency packages. |
-| `rescue.apkovl.tar.gz` | Configuration and helper; no host credentials. |
+| `rescue.apkovl.tar.gz` | Configuration (`/etc/kvm-rescue.conf`: hub address, export, target ID and address) and helpers; no host credentials. |
 | `nfs/kvm-rescue.exports` | One target's NFS export with `all_squash`, UID/GID 65534. |
 | `nfs/kvm-rescue.conf` | NFSv4/TCP bound to the Pi boot address. |
 | `nfs/prepare-storage.sh` | Creates a new export directory; refuses existing directories and symlink paths. |
@@ -63,9 +72,22 @@ The target needs only the Pi's boot-network HTTP and NFS services. It does not d
 
 The overlay includes `/etc/.default_boot_services`. Alpine otherwise suppresses its default OpenRC service setup when an overlay is supplied. Boot modules therefore continue to be initialized normally. The upstream initramfs carries its modloop signature; the staged package set includes the verifier dependencies.
 
+### Two harmless console messages
+
+Every boot prints these two lines just before OpenRC starts:
+
+```text
+df: /tmp/rescue.apkovl.tar.gz: can't find mount point
+stat: can't stat 'Filesystem'
+```
+
+They come from Alpine's own initramfs `init` (mkinitfs 3.14.1, in the pinned `initramfs-lts`), not from this overlay. After installing packages, `init` calls `remount_fstab_entry` for the new root's `/etc/fstab`. That function runs `df -P` on each boot repository and on the overlay file, to move their mounts to the places `fstab` names. An overlay fetched over HTTP lies in the initramfs's own `/tmp`, on the `rootfs` that busybox `df` does not list, so `df` fails and prints only its header; `init` then passes the header's first word to `stat`. No mount is moved, which is the correct result for files that came over the network. The messages appear with any `apkovl=http://…`. Shipping an `etc/fstab` in the overlay would skip that step, but would replace Alpine's default `fstab`, so the overlay leaves it alone.
+
 ## Manual deployment on the Pi
 
 These steps need a Pi/Linux server and isolated target network. They are not executed by the builder or tests. Review existing Caddy/NFS configuration before applying them; NFS daemon settings affect the server as a whole.
+
+For the T9 test on the LAN, `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py apply` on the hub does steps 3 and 4 for an SD-card export, rebuilds the served bundle to match, and enables the import timers; `undo` reverses it. [The T9 checklist](../../../plans/07-diskless-netboot/04-t9-live-test.md) gives the whole test in order.
 
 1. Configure the Pi boot NIC with the chosen static address, keep forwarding to the management uplink off, and restrict TCP 80/2049 to the target network. Use the teammate's DHCP/TFTP setup or an existing isolated PXE service. Add a DHCP reservation matching `target_ip`: with the built-in netboot DHCP, set `NETBOOT_RESERVATIONS="<target MAC>=<target_ip>"` in `/etc/pikvm/netboot.conf` (space-separated pairs, each address inside the boot subnet) and restart `kvm-netboot`. Do not attach the DHCP service to a general LAN.
 2. Copy the generated bundle to the Pi at `/var/lib/kvm/rescue/alpine` (the destination must not already contain an older deployment). For the integrated port 8001 setup, set `NETBOOT_RESCUE_ROOT=/var/lib/kvm/rescue/alpine` in `/etc/pikvm/netboot.conf` and restart `kvm-boot-http`; its file allowlist serves this bundle and no management API. For standalone port 80 use, install the generated `Caddyfile.boot.example` site after review, validate it with `caddy validate`, and reload Caddy. Preserve the authenticated management site and loopback backend.
@@ -96,7 +118,7 @@ rescue-work mount
 rescue-work probe-check demo-001
 ```
 
-The first command mounts the exact configured server/export at `/work` using NFSv4, `hard`, `sec=sys`, `nodev`, `nosuid`, and `noexec`. Mounting is manual so a missing NFS server does not prevent reaching the rescue console. Hard NFS I/O, including a probe flush, can wait for an unavailable server; restore connectivity rather than claiming a successful save. The helper checks the actual mount table, expected source, protocol and options before writing.
+The first command mounts the exact configured server/export at `/work` with nfs-utils' `mount.nfs4`, using NFSv4, `hard`, `sec=sys`, `nodev`, `nosuid`, and `noexec`. (Busybox `mount`, when its own mount call fails, retries through that helper with only the NFS options, which would drop the last three.) Mounting is manual so a missing NFS server does not prevent reaching the rescue console. Hard NFS I/O, including a probe flush, can wait for an unavailable server; restore connectivity rather than claiming a successful save. The helper checks the actual mount table, expected source, protocol and options before writing.
 
 The marker is under `/work/TARGET_ID/.rescue-probe-TOKEN/marker`; it records the target, source and token. Existing probes are never overwritten. Choose a fresh token for each acceptance run. `probe-check` is also usable without reboot for troubleshooting, but only the full reboot sequence demonstrates persistence across reboot. Save selected diagnostics and reports under `/work/TARGET_ID/` after checking storage. `/etc`, `/root`, `/tmp` and other RAM-root changes do not persist.
 

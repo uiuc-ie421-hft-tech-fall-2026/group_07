@@ -49,6 +49,12 @@ class RuntimeTests(unittest.TestCase):
         self.fake_clock = self.root / "fake-clock"
         self.fake_clock.write_text('#!/bin/sh\nprintf "%s\\n" "${TEST_CLOCK_DATA:-clock-one}"\n')
         self.fake_clock.chmod(0o700)
+        self.fake_addresses = self.root / "fake-ip"
+        self.fake_addresses.write_text(
+            '#!/bin/sh\n[ "$*" = "-4 -o addr show" ] || exit 9\n'
+            'printf "%s\\n" "1: lo    inet 127.0.0.1/8 scope host lo" '
+            '"2: eth0    inet ${TEST_TARGET_ADDRESS:-192.168.66.10}/24 brd 192.168.66.255 scope global eth0"\n')
+        self.fake_addresses.chmod(0o700)
         self.env = os.environ.copy()
         self.env.update({
             "RESCUE_WORK_TEST_MODE": "1",
@@ -59,6 +65,7 @@ class RuntimeTests(unittest.TestCase):
             "RESCUE_WORK_TEST_INVENTORY": str(self.fake_inventory),
             "RESCUE_WORK_TEST_EDAC": str(self.fake_edac),
             "RESCUE_WORK_TEST_CLOCK": str(self.fake_clock),
+            "RESCUE_WORK_TEST_ADDRESSES": str(self.fake_addresses),
             "RESCUE_WORK_TEST_WORK_DIR": str(self.work),
             "TEST_MOUNT_CALLS": str(self.calls),
             "TEST_MOUNT_LINE": self.mount_line(),
@@ -151,14 +158,44 @@ class RuntimeTests(unittest.TestCase):
 
     def test_mount_uses_required_options_and_verifies_result(self):
         self.run_cli("mount")
+        # mount.nfs4 itself: busybox mount would drop nodev, nosuid and noexec when it
+        # falls back to that helper.
         self.assertEqual(self.calls.read_text().splitlines(), [
-            "-t", "nfs4", "-o", "rw,hard,vers=4,sec=sys,nodev,nosuid,noexec",
             "192.168.66.1:/srv/kvm-rescue", str(self.work),
+            "-o", "rw,hard,vers=4,sec=sys,nodev,nosuid,noexec",
         ])
         self.calls.unlink()
         self.run_cli("mount")
         self.assertFalse(self.calls.exists(), "Already mounted storage must not be remounted")
         self.run_cli("status")
+
+    def test_production_mount_uses_the_nfs_utils_helper(self):
+        script = SCRIPT.read_text()
+        self.assertIn("MOUNT_COMMAND=/sbin/mount.nfs4\n", script)
+        self.assertNotIn("MOUNT_COMMAND=/bin/mount\n", script)
+
+    def test_mount_warns_when_this_machine_lacks_the_exported_address(self):
+        self.write_config(TARGET_IP="192.168.66.10")
+        result = self.run_cli("mount")
+        self.assertEqual(result.stderr, "")
+        self.mounts.write_text("")
+        self.env["TEST_TARGET_ADDRESS"] = "192.168.66.103"
+        result = self.run_cli("mount")
+        self.assertIn("does not have 192.168.66.10", result.stderr)
+        self.assertIn("192.168.66.103/24", result.stderr)
+        self.assertIn("--target-ip", result.stderr)
+        # A prefix of another address is not a match.
+        self.mounts.write_text("")
+        self.write_config(TARGET_IP="192.168.66.10")
+        self.env["TEST_TARGET_ADDRESS"] = "192.168.66.100"
+        self.assertIn("does not have", self.run_cli("mount").stderr)
+
+    def test_target_ip_must_be_canonical_ipv4(self):
+        for value in ("192.168.66.010", "192.168.66", "host.example", "192.168.66.10 x"):
+            with self.subTest(value=value):
+                self.write_config(TARGET_IP=value)
+                self.run_cli("mount", ok=False)
+                self.assertFalse(self.calls.exists())
 
     def test_mount_command_success_without_real_mount_is_rejected(self):
         self.env["TEST_MOUNT_UPDATE"] = "0"

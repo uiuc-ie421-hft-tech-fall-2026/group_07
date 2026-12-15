@@ -133,8 +133,10 @@ test-monitor: $(BUILD_DIR)/kvm-web-test
 test-storage-status:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_storage_status
 
+# The bundle builder and rescue helpers, then the hub-side T9 setup script and the rescue-to-hub data path.
 test-rescue:
 	$(PYTHON) -m unittest discover -s images/alpine-rescue/tests -v
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_rescue_nfs_test test_rescue_t9_pipeline
 
 test-bmc:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_probe

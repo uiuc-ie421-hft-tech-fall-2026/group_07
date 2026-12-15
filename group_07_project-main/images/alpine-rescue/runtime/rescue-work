@@ -53,7 +53,10 @@ check_no_symlinks() {
 # The overrides exist only for host tests. Never set TEST_MODE in an image.
 CONFIG=/etc/kvm-rescue.conf
 MOUNTS=/proc/mounts
-MOUNT_COMMAND=/bin/mount
+# nfs-utils' helper, not busybox mount: busybox passes only the filesystem options to the
+# mount.nfs4 helper it falls back to, so nodev, nosuid and noexec would be dropped.
+MOUNT_COMMAND=/sbin/mount.nfs4
+ADDRESS_COMMAND=/sbin/ip
 SYNC_COMMAND=/bin/sync
 INVENTORY_COMMAND=/usr/local/sbin/rescue-inventory
 EDAC_COMMAND=/usr/local/sbin/rescue-edac
@@ -67,12 +70,14 @@ if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
     INVENTORY_COMMAND=${RESCUE_WORK_TEST_INVENTORY:-$INVENTORY_COMMAND}
     EDAC_COMMAND=${RESCUE_WORK_TEST_EDAC:-$EDAC_COMMAND}
     CLOCK_COMMAND=${RESCUE_WORK_TEST_CLOCK:-$CLOCK_COMMAND}
+    ADDRESS_COMMAND=${RESCUE_WORK_TEST_ADDRESSES:-$ADDRESS_COMMAND}
 fi
 
 [ -r "$CONFIG" ] || fail "Cannot read $CONFIG"
 NFS_SERVER=
 NFS_EXPORT=/srv/kvm-rescue
 TARGET_ID=
+TARGET_IP=
 seen='|'
 while IFS= read -r config_line || [ -n "$config_line" ]; do
     case "$config_line" in '' | \#*) continue ;; esac
@@ -86,11 +91,13 @@ while IFS= read -r config_line || [ -n "$config_line" ]; do
         NFS_EXPORT) NFS_EXPORT=$config_value ;;
         WORK_DIR) WORK_DIR=$config_value ;;
         TARGET_ID) TARGET_ID=$config_value ;;
+        TARGET_IP) TARGET_IP=$config_value ;;
         *) fail "Unknown configuration key: $config_key" ;;
     esac
 done < "$CONFIG"
 
-printf '%s\n' "$NFS_SERVER" | awk '
+canonical_ipv4() {
+    printf '%s\n' "$1" | awk '
     BEGIN { valid = 0 }
     NF == 1 {
         if (split($0, octets, ".") != 4) exit 1
@@ -101,7 +108,13 @@ printf '%s\n' "$NFS_SERVER" | awk '
         valid = 1
     }
     END { if (!valid) exit 1 }
-' || fail "NFS_SERVER must be one canonical IPv4 address"
+'
+}
+
+canonical_ipv4 "$NFS_SERVER" || fail "NFS_SERVER must be one canonical IPv4 address"
+# Optional: the one address the hub's export admits. Checked before mounting only to explain
+# a refusal; the server's export list is what enforces it.
+[ -z "$TARGET_IP" ] || canonical_ipv4 "$TARGET_IP" || fail "TARGET_IP must be one canonical IPv4 address"
 case "$NFS_EXPORT" in *[!A-Za-z0-9/_.-]*) fail "Invalid NFS_EXPORT characters" ;; esac
 canonical_path "$NFS_EXPORT" || fail "NFS_EXPORT must be an absolute path without dot segments"
 safe_slug "$TARGET_ID" || fail "TARGET_ID must be a safe slug of 1 to 64 characters"
@@ -189,8 +202,20 @@ if [ "$command" = mount ]; then
     if [ ! -d "$WORK_DIR" ]; then
         mkdir -m 0755 "$WORK_DIR" || fail "Cannot create mount directory"
     fi
-    "$MOUNT_COMMAND" -t nfs4 -o rw,hard,vers=4,sec=sys,nodev,nosuid,noexec \
-        "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR" || fail "NFS mount failed"
+    # The router, not the hub, may hand out this machine's address. Say so before the
+    # server refuses the mount with a bare "access denied".
+    if [ -n "$TARGET_IP" ] && addresses=$("$ADDRESS_COMMAND" -4 -o addr show 2>/dev/null); then
+        case " $(printf '%s ' $addresses)" in
+            *" inet $TARGET_IP/"*) ;;
+            *) printf 'rescue-work: warning: this machine does not have %s, the only address the hub exports %s to.\n' \
+                   "$TARGET_IP" "$NFS_EXPORT" >&2
+               printf 'rescue-work: its IPv4 addresses: %s\n' \
+                   "$(printf '%s\n' "$addresses" | awk '{for (i = 1; i < NF; i++) if ($i == "inet") printf "%s ", $(i + 1)}')" >&2
+               printf 'rescue-work: if the mount is refused, export to this address on the hub (--target-ip) and retry.\n' >&2 ;;
+        esac
+    fi
+    "$MOUNT_COMMAND" "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR" \
+        -o rw,hard,vers=4,sec=sys,nodev,nosuid,noexec || fail "NFS mount failed"
     require_mount
     printf 'Mounted: %s -> %s\n' "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR"
     exit 0
