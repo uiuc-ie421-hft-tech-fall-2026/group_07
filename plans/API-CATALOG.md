@@ -116,6 +116,8 @@ If `via=auto`: prefer BMC when `capabilities.bmc` and health OK; else GPIO rules
 
 Agent tool `mount_media` → `/api/mount_file` / upload flows.
 
+BMC virtual media is separate from these routes: the BMC itself presents an ISO to the target as a CD-ROM. It has no kvm-web route yet; it is the MCP tools `virtual_media_status` (read), `mount_virtual_media` and `unmount_virtual_media` (control, audited, approval-gated in the hub agent) in `services/kvm-mcp`, reached through `/mcp` and the hub agent. A mount is refused unless the image URL lies under the target's `vmedia_sources`. See `group_07_project-main/docs/BMC-VIRTUAL-MEDIA.md`.
+
 ---
 
 ## Netboot catalog (Feature 1, 7) — separate namespace

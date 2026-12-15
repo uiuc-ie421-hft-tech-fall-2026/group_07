@@ -2,8 +2,8 @@
 
 `server.py` is a [Model Context Protocol](https://modelcontextprotocol.io) server that gives an
 agent control of every BMC on the hub's management switch: health checks, sensors, event logs,
-power, boot device, fans, the serial console and (on Supermicro X9) a screenshot of the host's
-VGA output. It runs on the hub, speaks MCP over stdio, and needs only Python 3.10 and `ipmitool`
+power, boot device, fans, the serial console, virtual media (an ISO as the host's USB CD-ROM) and
+(on Supermicro X9) a screenshot of the host's VGA output. It runs on the hub, speaks MCP over stdio, and needs only Python 3.10 and `ipmitool`
 (`install.sh` installs it).
 
 It sits next to the kvm-bmc sidecar rather than replacing it: the sidecar feeds the web console
@@ -29,11 +29,11 @@ firmware with no Redfish is taken to be an X9 at medium confidence. The result n
 
 | Driver | For | Adds to generic IPMI |
 | --- | --- | --- |
-| `supermicro-x9` | X9 boards (Nuvoton WPCM450, ATEN firmware) | cipher suite 3; fan mode; fan duty via `0x30 0x91 0x5A 0x03`; console screenshot via the ATEN web CGI; dedicated/shared LAN mode |
+| `supermicro-x9` | X9 boards (Nuvoton WPCM450, ATEN firmware) | cipher suite 3; fan mode; fan duty via `0x30 0x91 0x5A 0x03`; console screenshot and virtual media (CD-ROM image from an SMB1 share) via the ATEN web CGI; dedicated/shared LAN mode |
 | `supermicro` | X10, X11, H11, H12 | fan mode; fan duty via `0x30 0x70 0x66`; LAN mode |
 | `dell` | Dell iDRAC 7/8 (12th and 13th generation PowerEdge) | fan mode and duty via `0x30 0x30`; iDRAC 9 firmware 3.30+ refuses it and the tools say so |
 | `ipmi` | anything else that speaks IPMI | power, boot device, sensors, SEL, FRU, identify, SOL, BMC reset, users, LAN settings, raw |
-| `redfish` | a BMC with Redfish and no IPMI answer (IPMI over LAN off, or blocked) | power, boot device, sensors, event log, inventory, identify, PCIe; no SOL, fans, users or raw |
+| `redfish` | a BMC with Redfish and no IPMI answer (IPMI over LAN off, or blocked) | power, boot device, sensors, event log, inventory, identify, PCIe, virtual media; no SOL, fans, users or raw |
 
 ### Fallbacks
 
@@ -93,12 +93,15 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `get_boot_device` | read | pending boot override |
 | `get_fan_status` | read | fan mode, zone duties, fan speeds |
 | `console_screenshot` | read | the host's VGA screen as an image (X9) |
+| `virtual_media_status` | read | whether the BMC's virtual CD holds an image, and which (X9 web CGI, or Redfish VirtualMedia) |
 | `serial_console` | read without input, control with input | open SOL briefly, send keys, return the rendered 80x25 screen |
 | `power` | control | on, soft (ACPI), off, cycle, reset, diag (NMI) |
 | `set_boot_device` | control | pxe, disk, cdrom, bios, ... once or persistent, legacy or UEFI |
 | `identify_led` | control | blink, force on, or off |
 | `set_fan_mode` | control | standard, full, optimal, heavy_io (pue on X10+) |
 | `set_fan_duty` | control | zone 0 (FAN1..) or 1 (FANA..) duty in percent, in full mode, above `min_fan_duty` |
+| `mount_virtual_media` | control | insert an ISO (`smb://`, or `http(s)://`/`nfs://` on Redfish BMCs) as the host's USB CD-ROM; only from the target's `vmedia_sources` |
+| `unmount_virtual_media` | control | eject the virtual CD image |
 | `reset_bmc` | full | cold/warm BMC restart (host keeps running) |
 | `clear_event_log` | full | erase the SEL |
 | `ipmi_raw` | full | any raw IPMI request |
@@ -111,7 +114,10 @@ configured. Without a network it uses the hub's management network from `docs/HU
 The BIOS tools (`bios.py`) keep their plans and records in kvm-hub; over stdio only `bios_profiles` and the
 Redfish read work. See `docs/BIOS-OPTIMIZE.md`.
 
-Each target's `access` (read, control, full) caps what the agent can do there. Tools are also
+Each target's `access` (read, control, full) caps what the agent can do there. Mounting virtual
+media is also off until the target's `vmedia_sources` lists the URL prefixes images may come from
+(for an X9, the hub's SMB1 share from `scripts/bmc_vmedia_share.sh`); see
+[docs/BMC-VIRTUAL-MEDIA.md](../../docs/BMC-VIRTUAL-MEDIA.md) for what the X9 needs and the live test. Tools are also
 annotated (`readOnlyHint`, `destructiveHint`) so MCP clients can ask before destructive calls.
 Everything above read access is appended to the audit log as JSON lines.
 
@@ -169,6 +175,9 @@ Things to confirm on the real board, in this order (each is a guess until seen w
    Redirection is enabled on COM2/SOL. Send `["ami-del"]` or `["delete"]` during POST to enter
    setup.
 6. `power` with `soft`, then `on`, while watching the host.
+7. Virtual media: the steps in [docs/BMC-VIRTUAL-MEDIA.md](../../docs/BMC-VIRTUAL-MEDIA.md#live-test-on-the-x9-not-run-yet)
+   (an SMB1 share on the hub, `vmedia_sources`, then `mount_virtual_media`, the CD seen on the host,
+   `unmount_virtual_media`).
 
 ## Tests
 
@@ -176,4 +185,7 @@ Things to confirm on the real board, in this order (each is a guess until seen w
 probes, a fake `ipmitool` that answers like an X9DRi-LN4+ and refuses cipher suite 17, and an
 HTTP server imitating the ATEN CGI. `test_bmc_fallbacks.py` adds a fake Redfish service (GPU,
 NIC, sensors, SEL) for the Redfish driver, the IPMI-to-Redfish fallbacks, PCIe metrics from both
-protocols, and the Dell fan commands. No hardware or network access is needed.
+protocols, and the Dell fan commands. `test_bmc_vmedia.py` covers virtual media: image URLs and
+`vmedia_sources`, a fake X9 virtual media CGI, a fake Redfish VirtualMedia service, the tools' access,
+approval hints and audit, and `scripts/bmc_vmedia_share.sh` with fake system commands. No hardware or
+network access is needed.

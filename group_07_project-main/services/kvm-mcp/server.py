@@ -23,6 +23,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -38,6 +39,7 @@ import hub_network  # noqa: E402
 from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
 import sol  # noqa: E402
 import targets as target_config  # noqa: E402
+import vmedia  # noqa: E402
 
 SERVER_NAME = "kvm-hub-bmc"
 SERVER_VERSION = "0.1.0"
@@ -51,8 +53,10 @@ Reading sensors with thresholds is slow on old BMCs (X9: 20-60 s); pass
 thresholds=false for a quick read. Prefer power action "soft" (ACPI shutdown)
 before "off". serial_console shows the host's serial output and BIOS screens
 when serial redirection is enabled; console_screenshot (Supermicro X9) shows
-the VGA screen. Tell the user before power-cycling, resetting the BMC, or
-running fans below the configured floor."""
+the VGA screen. mount_virtual_media gives the host an ISO as a USB CD-ROM
+from an allowed share (it does not reboot; boot it with set_boot_device cdrom
+or the BIOS boot menu). Tell the user before power-cycling, resetting the BMC,
+changing virtual media, or running fans below the configured floor."""
 
 
 class ToolError(Exception):
@@ -177,6 +181,23 @@ TOOLS = [
     tool("console_screenshot", "Screenshot of the host's screen",
          "Capture the host's VGA screen through the BMC's console preview (Supermicro X9 web interface).",
          capability="screenshot"),
+    tool("virtual_media_status", "Read virtual media",
+         "Whether the BMC's virtual CD/DVD drive holds an image, and which. Supermicro X9: the ATEN web "
+         "interface's CD-ROM image (from an SMB share); BMCs with Redfish: their VirtualMedia devices.",
+         capability="virtual_media"),
+    tool("mount_virtual_media", "Insert a virtual CD image",
+         "Make the BMC present an ISO image to the host as a USB CD-ROM. image is smb://HOST/SHARE/FILE.iso "
+         "(Supermicro X9: SMB only, HOST an IPv4 address, names of letters, digits, spaces and _ $ . -), or "
+         "http(s)://... or nfs://... for a Redfish BMC that accepts them. No user or password in the URL: the "
+         "share must let the BMC in as a guest. The image must lie under one of the server's vmedia_sources "
+         "in the hub's bmc-targets.ini; with none listed, mounting is off for that server. Refused while "
+         "another image is inserted. Does not reboot or change the boot order.",
+         {"image": {"type": "string", "maxLength": vmedia.MAX_URL}},
+         required=("server", "image"), level="control", capability="virtual_media", destructive=True),
+    tool("unmount_virtual_media", "Eject the virtual CD image",
+         "Eject whatever image the BMC's virtual CD/DVD drive holds. A host still reading it (an installer, "
+         "a live system) loses its disk.",
+         level="control", capability="virtual_media", destructive=True),
     tool("reset_bmc", "Restart the BMC",
          "Cold or warm reset of the BMC itself (not the host). Fixes hung web/iKVM; BMC is gone 1-3 minutes.",
          {"kind": {"type": "string", "enum": ["cold", "warm"], "default": "cold"}},
@@ -355,15 +376,16 @@ class Hub(bios.BiosTools):
             result = handler(driver, **args) if spec["per_target"] else handler(**args)
         except Exception as error:  # a control action that broke half-way is still audited
             if audited:
-                self.audit({"tool": name, "actor": caller["name"], "arguments": args, "ok": False,
+                self.audit({"tool": name, "actor": caller["name"], "arguments": audit_arguments(args), "ok": False,
                             "error": str(error) if isinstance(error, (IpmiError, ToolError))
                             else f"{type(error).__name__}: {error}"})
             raise
         if audited:
             summary = result[0] if isinstance(result, tuple) else result
-            self.audit({"tool": name, "actor": caller["name"], "arguments": args, "ok": True,
+            self.audit({"tool": name, "actor": caller["name"], "arguments": audit_arguments(args), "ok": True,
                         "result": {k: v for k, v in summary.items() if k in ("action", "power_before", "mode",
-                                   "mode_before", "percent", "device", "kind", "response", "bmc_reply")}})
+                                   "mode_before", "percent", "device", "kind", "response", "bmc_reply",
+                                   "image", "inserted", "ejected", "note")}})
         return result if isinstance(result, tuple) else (result, [])
 
     # Tools
@@ -542,6 +564,31 @@ class Hub(bios.BiosTools):
         result.update(getattr(driver, "screenshot_source", None) or {})
         return result, content
 
+    def tool_virtual_media_status(self, driver, server):
+        return {"server": server, **driver.virtual_media_status()}
+
+    def allowed_image(self, server, image):
+        """Parse an image URL and check it against the server's vmedia_sources."""
+        try:
+            parsed = vmedia.parse_image(image)
+            sources = vmedia.parse_sources(" ".join(self.target(server).get("vmedia_sources") or []))
+        except vmedia.ImageError as error:
+            raise ToolError(str(error)) from error
+        if not sources:
+            raise ToolError(f"mounting virtual media is off for {server!r}: list the allowed image locations, "
+                            "e.g. vmedia_sources = smb://<hub address>/vmedia/, in its section of the hub's "
+                            "bmc-targets.ini", "denied")
+        if not vmedia.allowed(parsed, sources):
+            raise ToolError(f"{parsed['url']} is not under {server!r}'s vmedia_sources "
+                            f"({', '.join(source['url'] for source in sources)})", "denied")
+        return parsed
+
+    def tool_mount_virtual_media(self, driver, server, image):
+        return {"server": server, **driver.mount_virtual_media(self.allowed_image(server, image))}
+
+    def tool_unmount_virtual_media(self, driver, server):
+        return {"server": server, **driver.unmount_virtual_media()}
+
     def tool_reset_bmc(self, driver, server, kind):
         result = {"server": server, **driver.bmc_reset(kind)}
         self.forget(server)
@@ -565,6 +612,14 @@ class Hub(bios.BiosTools):
             except ValueError:
                 continue
         return {"actions": actions}
+
+
+def audit_arguments(args):
+    """A call's arguments for the audit log: an image URL loses any user name and password."""
+    if isinstance(args.get("image"), str):
+        args = {**args, "image": re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://|\\\\)[^/\\@]*@", r"\1(removed)@",
+                                        args["image"])}
+    return args
 
 
 # --- MCP protocol --------------------------------------------------------------
