@@ -212,6 +212,57 @@ if [ "$1" = --test ] && [ "$KVM_FAKE_DNSMASQ_FAILURE" = 1 ]; then exit 42; fi
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"dnsmasq --no-daemon --conf-file={self.root}/run/dnsmasq.conf", self.commands())
 
+    PROXY = {"NETBOOT_MODE": "proxy", "NETBOOT_PROXY_MACS": "52:54:00:AB:cd:01 52:54:00:ab:cd:02",
+             "DHCP_RANGE": "", "NETMASK": ""}
+
+    def test_proxy_mode_answers_only_listed_macs_and_leaves_the_lan_alone(self):
+        # The LAN port carries the default route and kvm-hub-net may serve DHCP on it: proxy mode
+        # hands out no leases, so neither blocks it.
+        self.env["KVM_FAKE_DEFAULT_ROUTE"] = "1"
+        self.env["KVM_FAKE_HAS_ADDR"] = "1"
+        hub_net = self.root / "hub-net"
+        hub_net.mkdir()
+        (hub_net / "dnsmasq.conf").write_text("interface=boot0\n")
+        (hub_net / "pid").write_text(f"{os.getpid()}\n")
+        result = self.run_setup(**self.PROXY)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (self.root / "run/dnsmasq.conf").read_text().splitlines()
+        for line in ("dhcp-range=192.168.66.0,proxy,255.255.255.0",
+                     "dhcp-host=52:54:00:ab:cd:01,set:kvmtarget", "dhcp-host=52:54:00:ab:cd:02,set:kvmtarget",
+                     "dhcp-ignore=tag:!kvmtarget",
+                     'pxe-service=tag:!ipxe,x86PC,"KVM hub network boot",undionly.kpxe',
+                     'pxe-service=tag:!ipxe,X86-64_EFI,"KVM hub network boot",ipxe.efi',
+                     'pxe-service=tag:!ipxe,BC_EFI,"KVM hub network boot",ipxe.efi',
+                     "dhcp-boot=tag:ipxe,http://192.168.66.1:8000/boot/menu.ipxe"):
+            self.assertIn(line, lines)
+        for line in lines:
+            self.assertFalse(line.startswith(("dhcp-authoritative", "dhcp-option")), line)
+            self.assertNotRegex(line, r"^dhcp-range=(?!.*,proxy,)")
+        commands = self.commands()
+        self.assertFalse(any("route" in c or "link set" in c or "addr add" in c for c in commands), commands)
+        self.assertEqual(commands[-1], f"dnsmasq --no-daemon --conf-file={self.root}/run/dnsmasq.conf")
+
+    def test_proxy_mode_needs_the_hubs_current_lan_address(self):
+        result = self.run_setup(**self.PROXY)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not have the address 192.168.66.1/24", result.stderr)
+        self.assertFalse(any("dnsmasq" in c or "addr add" in c for c in self.commands()))
+
+    def test_proxy_mode_configuration_is_checked(self):
+        self.env["KVM_FAKE_HAS_ADDR"] = "1"
+        for updates, field in (({"NETBOOT_PROXY_MACS": ""}, "NETBOOT_PROXY_MACS"),
+                               ({"NETBOOT_PROXY_MACS": "52:54:00:ab:cd"}, "NETBOOT_PROXY_MACS"),
+                               ({"NETBOOT_PROXY_MACS": "52:54:00:ab:cd:01 52:54:00:AB:CD:01"}, "NETBOOT_PROXY_MACS"),
+                               ({"NETBOOT_PROXY_MACS": "52:54:00:ab:cd:01;x"}, "NETBOOT_PROXY_MACS"),
+                               ({"NETBOOT_RESERVATIONS": "52:54:00:ab:cd:01=192.168.66.20"}, "NETBOOT_RESERVATIONS"),
+                               ({"NETBOOT_MODE": "bridge"}, "NETBOOT_MODE")):
+            with self.subTest(updates=updates):
+                self.log.unlink(missing_ok=True)
+                result = self.run_setup(**{**self.PROXY, **updates})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid {field}", result.stderr)
+                self.assertFalse(any("dnsmasq" in c for c in self.commands()))
+
 
 if __name__ == "__main__":
     unittest.main()

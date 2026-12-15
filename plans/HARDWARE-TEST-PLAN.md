@@ -16,7 +16,7 @@ Status words used below:
 |---|---|---|
 | **M1** HTTPS, sign-in, audit, `/control` gate | HTTPS (including the Tailscale certificate), sign-in, lockout and the audit log. A wrong password and a request without a session both get 401. | No live check that every changing route, WHEP and `/control` refuse an unsigned or viewer session. |
 | **M2** Reset, power state, CMOS clear through motherboard pins | Nothing. `/api/power/state` reads `unknown`. | Wiring, polarity, CMOS interlock. The Orange Pi pin code now exists (3.1) but has run only against stand-in chips. |
-| **M3** PXE/iPXE and boot catalog | Catalog and netboot APIs answer (disabled, 0 images). | Boot network port, DHCP isolation, any target boot. `IFACE=eth1` doesn't exist on the hub. |
+| **M3** PXE/iPXE and boot catalog | Catalog and netboot APIs answer (disabled, 0 images). Proxy mode for the shared LAN is written and was checked against dnsmasq in a pretend LAN (BIOS, UEFI and iPXE requests answered for the listed MAC, others ignored). | Any target boot (T8). The config is still the shipped `IFACE=eth1`, which doesn't exist on the hub; T8a sets proxy mode on `end0`. |
 | **M4** Rescue image and persistent network disk | Nothing. | Rescue bundle, NFS export, storage, target boot, persistence. |
 | **M5** Console with video and keyboard working together | Console, tabs, rack view, Media/Boot/Control panels. The USB gadget is bound on the hub (`/dev/hidg0` present, profile `kvm`). | VGA capture node is not installed or verified; Pico keyboard and target USB enumeration remain unverified. |
 | **M6** BMC power, sensors, event log | X9: power state, sensors, event log, inventory. Console video and keyboard/mouse through the BMC, with two sessions at once. | BMC power on/off/reset, serial console (SOL), virtual media, fan duty (X9 firmware 3.19 refuses it), any other BMC vendor, the X10DRU BMC. |
@@ -39,7 +39,7 @@ Also live, outside the MVP table:
 | Pico (RP2040) and 3 jumper wires | Pico keyboard (T4), only if T1 shows the hub can't do it itself | |
 | Optocoupler board for the front-panel header, plus header jumper leads | Pins (T5) | |
 | VGA→HDMI converter, HDMI→CSI bridge (TC358743 type), Raspberry Pi 3B+ with a power supply | VGA video (T6) | |
-| USB Ethernet adapter for the boot network, and a cable straight to the target NIC (no shared switch) | Netboot (T8, T9) | |
+| USB Ethernet adapter for the boot network, and a cable straight to the target NIC (no shared switch) | Isolated-mode netboot (T8e) only. Proxy mode (T8a–T8d) uses the X9's existing VLAN 1 port. | |
 | USB Ethernet adapter for the capture node link (or a decision to share one, BOM option B) | VGA video (T6) | |
 | NVMe in a USB 3 enclosure, or a USB SSD | Persistent network disk (T9) | |
 | A spare USB stick with nothing on it you need | Net drive (T3) | |
@@ -193,21 +193,97 @@ Needs: a hub token with `nbd` scope, the `/ca.crt` file, and a **spare** USB sti
 
 **Pass:** each action works, and its time is recorded. This closes the **M6** power row. It is also the fastest route to M8 (T12).
 
-### T8. Netboot (needs the boot adapter)
+### T8. Netboot
 
-1. Plug the adapter into the hub, and cable it directly to the target's NIC. Set `IFACE` to the adapter name, check `ADDR`, and add the target's MAC to `NETBOOT_RESERVATIONS`.
-2. `netboot_setup.sh` refuses an interface with a default route. Point it at `end0` once to check, then back.
-3. Build the rescue bundle: `images/alpine-rescue/rescue.py fetch --output …`, then `build`. Register it in the Boot tab.
-4. Enable netboot from the Boot tab. `GET /api/netboot` shows enabled with no `controlError`.
-5. **Isolation:** on the LAN side, `tcpdump -i end0 port 67 or port 68` shows no offers from the hub. A LAN laptop does not get a `192.168.66.x` lease.
-6. Boot the target from PXE (one-time boot via T7 step 3, or the BIOS menu). The iPXE menu appears and Alpine rescue starts in RAM. Try legacy BIOS and UEFI if the X9 offers both.
-7. Disable netboot. Both boot services stop.
+There are two ways to wire it; see [netboot modes](../group_07_project-main/docs/NETBOOT-CONTROL.md#network-modes). The X9's NIC is already on VLAN 1 with the hub, so start with **proxy mode** (T8a–T8d), which needs no extra parts. Isolated mode (T8e) needs the USB Ethernet adapter.
 
-**Pass:** steps 4–7. This closes **M3** and the boot part of **P5**.
+None of these steps installs anything on the X9's disks. Close the Debian installer and the Ubuntu installer at their first screen.
+
+#### T8a. Proxy mode setup
+
+1. Find the MAC of the X9 NIC that is plugged into the switch: the router's lease list, the X9's OS (`ip link`), or the BIOS setup screen. In the BIOS, turn on the PXE option ROM for that NIC, and note whether the X9 boots legacy, UEFI, or both.
+2. Reserve the hub's LAN address on the router, so `ADDR` stays right.
+3. On the hub: `sudo apt install ipxe dnsmasq-base` (the installer already lists both). In `/etc/pikvm/netboot.conf` set:
+   - `NETBOOT_MODE=proxy`
+   - `IFACE=end0`
+   - `ADDR=<hub LAN address>/<prefix>`, exactly as `ip -4 addr show end0` prints it
+   - `NETBOOT_HTTP_HOST=<hub LAN address>:8001`
+   - `NETBOOT_PROXY_MACS="<X9 MAC>"`
+4. Restart kvm-web: `sudo systemctl restart kvm-web`. kvm-web reads `NETBOOT_HTTP_HOST` only at startup.
+5. Enable netboot from the Boot tab. `GET /api/netboot` shows enabled with no `controlError`. `journalctl -u kvm-netboot` shows `DHCP, proxy on subnet …`.
+6. **Nothing else on the LAN changes:**
+   - A laptop renewing its lease still gets the router's address, and no boot offer from the hub. Check with `sudo tcpdump -ni end0 port 67 or port 68` on the hub, or the kvm-netboot log, which shows `proxy-ignored` for any other machine that PXE-boots.
+   - The hub and the X9 keep their internet and their Tailscale or Cloudflare tunnels.
+7. With no images registered, PXE-boot the X9 (one-time boot via T7 step 3, or F12 at POST). Expected sequence:
+   1. The firmware PXE loads `undionly.kpxe` (or `ipxe.efi`).
+   2. iPXE prints "No netboot images are registered. Booting from the local disk."
+   3. The X9 boots its normal OS.
+
+   This proves the whole chain without any image.
+
+#### T8b. An official image straight from the internet (Debian installer)
+
+In proxy mode the router gives the X9 DNS and a gateway, so iPXE can fetch official files itself.
+
+1. On the hub, create `/var/lib/kvm/images/debian-netinst.ipxe`:
+   ```
+   #!ipxe
+   set mirror http://deb.debian.org/debian/dists/stable/main/installer-amd64/current/images/netboot/debian-installer/amd64
+   kernel ${mirror}/linux
+   initrd ${mirror}/initrd.gz
+   boot
+   ```
+2. In the Boot tab, add an "iPXE script" entry with URL `http://<hub LAN address>:8001/boot-images/debian-netinst.ipxe`, and select it.
+3. PXE-boot the X9. Expected sequence:
+   1. The menu shows the entry as the default.
+   2. iPXE downloads the kernel and initrd from deb.debian.org.
+   3. The Debian installer's language screen appears.
+
+   **Pass:** the language screen shows on the X9 console. Watch it through BMC video or the capture node. Power off or reboot there; do not run the installer.
+
+#### T8c. An official image stored on the Pi (Ubuntu live server, loaded into RAM)
+
+This needs about 3 GB free on the hub's SD card (`df -h /var/lib/kvm`), and at least 8 GB of RAM on the X9.
+
+1. On the hub, download the current Ubuntu live-server ISO (amd64) from releases.ubuntu.com into `/var/lib/kvm/images/ubuntu-live.iso`, and check it against the release's `SHA256SUMS`.
+2. Copy its kernel and initrd out:
+   ```
+   sudo mount -o loop,ro /var/lib/kvm/images/ubuntu-live.iso /mnt
+   sudo cp /mnt/casper/vmlinuz /var/lib/kvm/images/ubuntu-vmlinuz
+   sudo cp /mnt/casper/initrd /var/lib/kvm/images/ubuntu-initrd
+   sudo umount /mnt
+   ```
+3. Create `/var/lib/kvm/images/ubuntu-live.ipxe`. `cloud-config-url=/dev/null` stops the installer from downloading the ISO a second time.
+   ```
+   #!ipxe
+   kernel http://<hub LAN address>:8001/boot-images/ubuntu-vmlinuz ip=dhcp url=http://<hub LAN address>:8001/boot-images/ubuntu-live.iso cloud-config-url=/dev/null
+   initrd http://<hub LAN address>:8001/boot-images/ubuntu-initrd
+   boot
+   ```
+4. Add it as an "iPXE script" entry (`…/boot-images/ubuntu-live.ipxe`), select it, and PXE-boot the X9.
+   - **Pass:** the X9 downloads the whole ISO from the hub, and the Ubuntu installer's first screen appears. Record how long the download takes; the SD card and the hub's network port set the speed.
+5. Optional, legacy BIOS only: register a small ISO that runs entirely from RAM, such as Tiny Core Linux's `Core-current.iso`, as a "Pi storage" entry (`local`), and boot it. That entry boots the ISO as a disk with iPXE `sanboot`. Large distro ISOs (Ubuntu, Alpine) reach their kernel that way and then fail to find their install media, so use T8c steps 1–4 for those.
+
+#### T8d. Alpine rescue
+
+1. Build the rescue bundle: `images/alpine-rescue/rescue.py fetch --output …`, then `build`. In its `target.json`, set the boot subnet to the LAN, `boot_ip` to the hub's LAN address, and `target_ip` to an address reserved for the X9 on the router.
+2. Register `http://<hub LAN address>:8001/rescue/alpine/boot.ipxe` in the Boot tab, and select it.
+3. PXE-boot the X9. Alpine rescue starts in RAM.
+4. Disable netboot. Both boot services stop, and the X9's next PXE attempt finds nothing and falls through to its disk.
+
+**Pass (proxy mode):** T8a, then T8b or T8c, then T8d. This closes **M3** and the boot part of **P5**.
+
+#### T8e. Isolated mode (needs the boot adapter)
+
+1. Plug the adapter into the hub, and cable it directly to the target's NIC. Set `NETBOOT_MODE=isolated` and `IFACE` to the adapter name. Check `ADDR`, and add the target's MAC to `NETBOOT_RESERVATIONS`.
+2. `netboot_setup.sh` refuses an interface with a default route in this mode. Point it at `end0` once to check, then back.
+3. **Isolation:** on the LAN side, `tcpdump -i end0 port 67 or port 68` shows no offers from the hub. A LAN laptop does not get a `192.168.66.x` lease.
+4. Repeat T8c (with the boot address) and T8d. Try legacy BIOS and UEFI if the X9 offers both.
 
 ### T9. Rescue with a persistent network disk (needs T8 and storage)
 
 1. Attach the NVMe or SSD to the hub. Create the NFS export for the target's reserved address only.
+   - To try it before the drive arrives, export a small directory on the SD card instead, for example `/srv/kvm-rescue-test`. Keep it to a few hundred MB of test files. The SD card works but is slow, and steady writes wear it out, so move to the NVMe or SSD for real use. The export, `rescue-work` and the marker check are the same either way.
 2. Boot rescue. Run `rescue-work` to mount the work storage. Write a marker file.
 3. Reboot into rescue again. The marker is still there.
 4. Run the `rescue-inventory`, `rescue-edac` and `rescue-clock` collectors. Enable their hub timers. Inventory and Diagnose show the imported snapshots, and the BMC/SMBIOS comparison has real data.
@@ -255,7 +331,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 |---|---|
 | M1 | The live denial sweep (T0). |
 | M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
-| M3 | Boot adapter, isolated cable, config, DHCP isolation check, target PXE boot (T8). |
+| M3 | A target PXE boot: proxy mode on VLAN 1 (T8a–T8d), or the boot adapter and isolated cable (T8e). |
 | M4 | Storage, NFS export, built rescue bundle, target boot, persistence marker (T9). |
 | M5 | VGA capture (3.2, T6). Hub keyboard or Pico keyboard on a target (T1/T4). |
 | M6 | BMC power actions, SOL, virtual media (T7). Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
@@ -304,4 +380,4 @@ The next step for each is ordering or cutting the first article and following it
 
 - `test_simultaneous_uploads` failed once and has not been reproduced.
 - The drive client's client-IP header has no IPv6 support.
-- The checked-in `config/netboot.conf` names `eth1`, which doesn't exist on the Orange Pi.
+- The checked-in `config/netboot.conf` names `eth1`, which doesn't exist on the Orange Pi. For the X9 on VLAN 1, use proxy mode on `end0` (T8a).

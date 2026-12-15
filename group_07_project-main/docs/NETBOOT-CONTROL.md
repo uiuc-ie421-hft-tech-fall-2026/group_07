@@ -4,6 +4,23 @@
 
 Run this helper as root on the Pi only after the isolated boot interface and service configuration have been reviewed. `PATCH /api/netboot` queues the helper on a worker thread and returns 202; poll `GET /api/netboot` for `controlStatus` and `controlError`. Only one change runs at once. The `enabled` field reflects the last successful helper result, or the startup configuration until the first change; it does not independently probe live systemd health.
 
+## Network modes
+
+`NETBOOT_MODE` in `/etc/pikvm/netboot.conf` says how the hub reaches the targets:
+
+| Mode | Wiring | What the hub's dnsmasq does |
+| --- | --- | --- |
+| `isolated` (default) | A port wired to the targets alone, such as a USB Ethernet adapter cabled straight to the target's NIC | Is the only DHCP server there: adds `ADDR` to `IFACE`, leases from `DHCP_RANGE` with no router or DNS, and fixed addresses from `NETBOOT_RESERVATIONS`. It refuses a port with a default route, and one where kvm-hub-net already serves DHCP. |
+| `proxy` | The hub's LAN port, on the same network (VLAN) as the target, with a router handing out addresses | Proxy DHCP: offers no lease and answers only the boot requests of the MAC addresses in `NETBOOT_PROXY_MACS`. Every other machine on the LAN is ignored (dnsmasq logs `proxy-ignored`). It never changes the port's address; `ADDR` must be the address the port already has, so reserve the hub's address on the router. |
+
+In proxy mode the router still gives the target its address, gateway and DNS, so the target can reach the internet while netbooting and keeps its normal network afterwards. Fixed addresses (for example the Alpine rescue target's NFS address) are reserved on the router; `NETBOOT_RESERVATIONS` is refused. The boot listener (`NETBOOT_HTTP_HOST`, port 8001) is on the LAN address, so anyone on the LAN can download the menu and the registered images without a login.
+
+Both modes hand BIOS clients `undionly.kpxe` and UEFI clients `ipxe.efi` over TFTP, then point iPXE at `http://NETBOOT_HTTP_HOST/boot/menu.ipxe`.
+
+## The boot menu
+
+The menu lists the registered images, an iPXE shell, and "Boot from the local disk". The image selected in the Boot tab is the default; with none selected, local disk is the default, after 5 seconds. With no images registered, the menu goes straight to the local disk. That way a target whose boot order puts the network first still starts its own OS when nobody picked an image. On legacy BIOS, local boot starts the first hard disk; on UEFI, iPXE exits and the firmware moves on to the next boot device.
+
 ## A boot catalog that kvm-web did not load
 
 kvm-web keeps the boot catalog in `.boot-catalog.json` in `NETBOOT_IMAGE_ROOT` (`/var/lib/kvm/images` with the shipped `/etc/pikvm/netboot.conf`) and reads it only when it starts. If the file is empty, is not a valid catalog, cannot be read, or has a record that fails the catalog's checks or repeats an id, kvm-web starts without it and leaves the file as it is:
