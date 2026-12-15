@@ -9,6 +9,21 @@ from server_fixture import PROJECT
 
 
 class NetbootSetupTest(unittest.TestCase):
+    def test_usb_ncm_interface_uses_isolated_address_and_dhcp(self):
+        self.values.update(IFACE="usb0", ADDR="192.168.68.1/24",
+                           DHCP_RANGE="192.168.68.50,192.168.68.100",
+                           NETBOOT_HTTP_HOST="192.168.68.1:8001")
+        fake_ip = self.bin / "ip"
+        fake_ip.write_text(fake_ip.read_text().replace("boot0", "usb0")
+                           .replace("192.168.66.1", "192.168.68.1"))
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ip -4 addr add 192.168.68.1/24 dev usb0", self.commands())
+        config = (self.root / "run/dnsmasq.conf").read_text()
+        self.assertIn("interface=usb0\n", config)
+        self.assertIn("dhcp-range=192.168.68.50,192.168.68.100,255.255.255.0,12h", config)
+        self.assertIn("http://192.168.68.1:8001/boot/menu.ipxe", config)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="kvm-shell-test-")
         self.addCleanup(self.temp.cleanup)

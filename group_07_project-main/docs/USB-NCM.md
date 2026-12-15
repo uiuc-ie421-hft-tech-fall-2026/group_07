@@ -22,9 +22,18 @@ For a persistent profile, place exactly one line, `PROFILE=netboot` or
 window. `kvm-usb` creates the default gadget first and applies the configured
 profile; without that file it remains `kvm`.
 
-This helper does not configure `usb0`, DHCP, NFS, or the boot network. Do not
-assign `192.168.66.1/24` to `usb0` while the same subnet is active on another
-boot interface. `GET /api/usb/profile` reports the current function links
+For USB netboot, copy `config/netboot-usb.conf.example` to
+`/etc/pikvm/netboot.conf` after selecting the `netboot` or `full` gadget
+profile. The existing `kvm-netboot` service now waits for `kvm-usb`; its
+`netboot_setup.sh` assigns `192.168.68.1/24` to `usb0` and starts an isolated
+dnsmasq DHCP/TFTP instance there. `kvm-boot-http` serves the matching boot
+assets at `192.168.68.1:8001`. Use this as an alternative to a dedicated
+wired netboot port, not alongside a second DHCP service on the same wire.
+The configured interface is refused if it carries the default route.
+NCM enumeration and target firmware PXE support still need live testing.
+
+This helper does not configure NFS. Do not assign the same subnet to `usb0`
+and another boot interface. `GET /api/usb/profile` reports the current function links
 and whether actions are enabled. `POST /api/usb/profile` accepts a `profile`
 of `kvm`, `netboot`, or `full` from an authenticated admin only when
 `KVM_USB_PROFILE_ACTIONS=1` is set for `kvm-web`. The route serializes hardware
