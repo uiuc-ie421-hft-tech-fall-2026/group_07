@@ -47,7 +47,7 @@ The target needs only the Pi's boot-network HTTP and NFS services. It does not d
 
 ## Configuration and generated files
 
-`example.json` describes a private IPv4 boot subnet, its Pi address, boot HTTP port 8001, one target address, a stable target ID, and an export directory under `/srv` or `/mnt`. Addresses must be distinct usable hosts in the same subnet. The generator cannot infer whether that subnet is physically isolated; the operator must verify the wiring/VLAN. Reserve the configured target IP in DHCP, because the export permits exactly that address. Port 80 remains the default for standalone use when `boot_port` is omitted.
+`example.json` describes a private IPv4 boot subnet (RFC 1918, or RFC 6598 shared space such as a 100.64.0.0/10 LAN in proxy mode), its Pi address, boot HTTP port 8001, one target address, a stable target ID, and an export directory under `/srv` or `/mnt`. Addresses must be distinct usable hosts in the same subnet. The generator cannot infer whether that subnet is physically isolated; the operator must verify the wiring/VLAN. Reserve the configured target IP in DHCP, because the export permits exactly that address. Port 80 remains the default for standalone use when `boot_port` is omitted.
 
 | Output | Purpose |
 | --- | --- |

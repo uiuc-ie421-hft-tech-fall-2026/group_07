@@ -161,6 +161,17 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(meta["boot"]["url"], "http://192.168.66.1:8001/rescue/alpine/boot.ipxe")
         self.assertFalse((self.output / "Caddyfile.boot.example").exists())
 
+    def test_a_lan_in_shared_address_space_is_accepted(self):
+        # Proxy-mode netboot boots targets on a LAN numbered from 100.64.0.0/10.
+        self.config.update(boot_server="100.69.0.120", target_ip="100.69.0.117",
+                           boot_cidr="100.69.0.0/23", boot_port="8001")
+        self.save_inputs()
+        self.build()
+        script = (self.output / "boot.ipxe").read_text()
+        self.assertIn("set base http://100.69.0.120:8001/rescue/alpine", script)
+        exports = (self.output / "nfs" / "kvm-rescue.exports").read_text()
+        self.assertIn(" 100.69.0.117/32(", exports)
+
     def test_overlay_installs_base_nfs_and_runtime_without_host_credentials(self):
         self.build()
         contents = self.overlay()
@@ -260,7 +271,7 @@ class BuilderTests(unittest.TestCase):
         invalid = {
             "boot_server": ["example.test", "192.168.66.1;id", "127.0.0.1", "::1", "192.168.67.1"],
             "target_ip": ["*", "192.168.66.1", "192.168.67.10", "192.168.66.0", "192.168.66.255"],
-            "boot_cidr": ["*", "192.168.66.1/24", "not-a-network", "::/64"],
+            "boot_cidr": ["*", "192.168.66.1/24", "not-a-network", "::/64", "8.8.8.0/24", "100.128.0.0/24"],
             "target_id": ["", "../escape", "target/child", "target;id", "target\nsecond", "*"],
             "nfs_export": ["/", "relative/path", "/etc/kvm", "/srv/../etc", "/srv/rescue;id", "/srv/one two", "/srv/rescue\n*"],
             "boot_port": ["0", "65536", "80;id", "eighty", ""],

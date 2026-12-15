@@ -19,8 +19,11 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 RELEASE = json.loads((HERE / "release.json").read_text())
 BOOT_FILES = ("vmlinuz-lts", "initramfs-lts", "modloop-lts")
+# RFC 1918 private ranges, plus RFC 6598 shared address space: some campus and
+# carrier LANs number their hosts from 100.64.0.0/10, and proxy-mode netboot
+# boots targets on that LAN.
 PRIVATE = tuple(ipaddress.ip_network(n) for n in
-                ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+                ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
 
 
 def series(release):
@@ -143,7 +146,7 @@ def configuration(path):
     server = ipaddress.IPv4Address(config["boot_server"])
     target = ipaddress.IPv4Address(config["target_ip"])
     if not any(net.subnet_of(n) for n in PRIVATE) or net.prefixlen > 30:
-        raise ValueError("boot_cidr must be an isolated RFC1918 IPv4 subnet with host addresses")
+        raise ValueError("boot_cidr must be a private (RFC 1918) or shared (RFC 6598) IPv4 subnet with host addresses")
     if server == target or any(a not in net or a in (net.network_address, net.broadcast_address) for a in (server, target)):
         raise ValueError("server and target need distinct usable addresses inside boot_cidr")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", config["target_id"]):
