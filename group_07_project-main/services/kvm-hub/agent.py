@@ -934,7 +934,8 @@ class AgentHost:
                     "The person continues:\n")
         label = {"watch": "a health check", "summary": "the Servers summary",
                  "recovery": "a hung-host recovery proposal", "bios": "a BIOS plan proposal",
-                 "routine": "a routine event-log proposal"}.get(conversation.kind, "a run")
+                 "routine": "a routine event-log proposal",
+                 "thermal": "a fan tuning proposal"}.get(conversation.kind, "a run")
         activity = "ran" if conversation.kind in ("watch", "summary") else "created"
         access_note = ", read-only" if conversation.kind in ("watch", "summary") else ""
         conversation.kind = "chat"
@@ -982,7 +983,7 @@ class AgentHost:
         """Show `call` ({"name", "arguments"}) waiting for approval in a new conversation; after the
         decision, `handler(approved, user, conversation)` runs once (in a thread unless decide waits)."""
         values = self.config.load()
-        if kind not in ("recovery", "bios", "routine"):
+        if kind not in ("recovery", "bios", "routine", "thermal"):
             raise ValueError("unknown proposal kind")
         conversation = Conversation(kind, "hub", "playbook", values["ACCESS"])
         conversation.event("user", text=title, user="playbook")

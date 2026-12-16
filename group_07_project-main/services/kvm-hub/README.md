@@ -92,5 +92,11 @@ BIOS setup on boards without them, like the X9) with a profile and proposes the 
 settings (the reset stays a separate approved action); an X9 plan is a checklist a person follows. Plans and
 records are kept in `/var/lib/kvm/agent/bios.json`.
 
-Tests: `make test-bios-optimize` (fake Redfish BIOS, plans, approval, the API), `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-routine` (the sweep and the clear, then end to end: the timer's command, the Hub API, an admin's approval and the fake X9), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
+`thermal_tuning.py` is fan tuning (`docs/FANS.md`, "Tuning", `/hub/api/thermal`). It reads the BMC sidecar's
+rule-based suggestion (`GET /thermal-tuning` on loopback, `KVM_BMC_SIDECAR_URL`), puts it up for an admin's
+approval through `AgentHost.open_proposal` (kind `thermal`), applies an approved plan through the sidecar's
+`/thermal-policy`, checks the temperatures after 30 min and reverts a slower-fan change that let a sensor reach
+its limit. Off by default; plans are kept in `/var/lib/kvm/agent/thermal-tuning.json`.
+
+Tests: `make test-bios-optimize` (fake Redfish BIOS, plans, approval, the API), `make test-thermal-tuning` (the suggestion rules, plans, approval, check and revert against a real sidecar on loopback, the API), `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-routine` (the sweep and the clear, then end to end: the timer's command, the Hub API, an admin's approval and the fake X9), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
 OpenAI-compatible server) and `tests/hub_ui.test.cjs`, `tests/servers_ui.test.cjs` in `make test-frontend`.

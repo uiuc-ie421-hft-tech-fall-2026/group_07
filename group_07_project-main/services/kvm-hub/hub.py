@@ -53,6 +53,7 @@ import targets as target_config  # noqa: E402
 from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
 from bios_optimize import BiosOptimizer  # noqa: E402
+from thermal_tuning import ThermalTuner  # noqa: E402
 from playbook import Playbook  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
@@ -177,6 +178,7 @@ class HubService:
         self.recovery = HungHostRecovery(hub, agents, agents.state_dir)
         self.bios = BiosOptimizer(hub, agents, agents.state_dir)
         self.routine = routine.RoutineActions(hub, agents, agents.state_dir)
+        self.thermal = ThermalTuner(hub, agents, agents.state_dir)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -480,6 +482,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(*service.bios.route(method, path, self.read_json, name, user["role"]))
             if path == "routine" or path.startswith("routine/"):
                 return self.routine_api(method, path, user, rank)
+            if path == "thermal" or path.startswith("thermal/"):  # fan tuning (thermal_tuning.py)
+                return self.send_json(*service.thermal.route(method, path, self.read_json, name, user["role"]))
             if path == "connect" and method == "GET":
                 return self.send_json(200, service.connect_info())
             if path == "network" and method == "GET":
@@ -882,6 +886,7 @@ def main(argv=None):
     threading.Thread(target=service.fleet.poll_forever, daemon=True).start()
     threading.Thread(target=service.recovery.poll_forever, daemon=True).start()
     threading.Thread(target=service.routine.poll_forever, daemon=True).start()
+    threading.Thread(target=service.thermal.poll_forever, daemon=True).start()
     print(f"kvm-hub listening on {host}:{port}", file=sys.stderr, flush=True)
     try:
         httpd.serve_forever()

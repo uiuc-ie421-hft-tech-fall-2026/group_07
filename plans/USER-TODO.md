@@ -101,3 +101,13 @@ These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy th
     - `systemctl enable --now kvm-uplink`.
 
     Then unplug the site LAN and time how long until the console works again (the plan says under 60 s). Plug it back in and confirm that traffic returns to the LAN.
+
+## Fan control on the X10DRU (D4, `claude/d4-fan-tuning`)
+
+36. **Auto mode on the X10DRU, by hand.** In `/etc/kvm/bmc.conf` on the hub, point the sidecar at the X10's BMC with `PREFER=redfish` and leave `FAN_CONTROL=0`. Then:
+    - `python3 /opt/pikvm/services/kvm-bmc/probe.py --snapshot` should list the CPU, PCH, DIMM, system and peripheral temperatures with `upper_critical`, and the FAN rows. If it lists none, note which Redfish paths the BMC has.
+    - Check the fan commands by hand (type the password yourself): `ipmitool -I lanplus -H <x10-bmc> -U ADMIN -E raw 0x30 0x45 0x00` prints the mode (`01` = full). Note it.
+    - Watch the BMC tab's Advise only recommendations for a while at idle and under load (for example `stress-ng --cpu 0` on the host).
+    - Set `FAN_CONTROL=1`, restart `kvm-bmc` and click Hub controls (admin). The BMC should switch to full mode, and the duties should follow the temperatures. Check the fans audibly and their RPM on the BMC tab.
+    - Then test each hand-back: click BMC decides; unplug the BMC's network cable for 30 s (stale telemetry); and `systemctl stop kvm-bmc`. Each time, `raw 0x30 0x45 0x00` should print the mode you noted.
+37. **Let tuning propose a change.** Leave the hub in control for at least an hour with some load. On the BMC tab, open Tuning suggestion, tick Allow tuning proposals, then click Propose for approval (or ask the hub agent "is there a fan tuning change worth making?"). Approve it on the Hub page. Thirty minutes later the plan on `GET /hub/api/thermal` should say `verified`. If it says `reverted`, note which sensor reached its limit.
