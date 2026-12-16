@@ -225,6 +225,105 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual([warning["name"] for warning in state["warnings"]], ["FANA"])
         self.assertGreaterEqual(state["warnings"][0]["swings"], 4)
 
+    def test_a_temperature_sensor_that_stops_reading_runs_its_zones_full(self):
+        # The CPU sensor goes blind while the CPU is the hottest part. The zone must not ease down
+        # to what the cooler sensors left in it (System Temp) ask for.
+        blind = sdr_row(X9_SDR, "CPU1 Temp", "ns", "No Reading")
+        h = Harness()
+        h.controller.configure(mode="auto")
+        state = h.tick(ipmi_snapshot(sdr_row(X9_SDR, "CPU1 Temp", reading="84 degrees C")))
+        self.assertGreater(state["zones"][0]["duty"], 80)
+        h.backend.writes.clear()
+        state = h.tick(ipmi_snapshot(blind))
+        self.assertEqual(state["zones"][0]["duty"], 100)
+        self.assertEqual(state["zones"][0]["reason"], "CPU1 Temp has stopped reading")
+        self.assertIn(("duty", 0, 100), h.backend.writes)
+        # The peripheral zone does not watch CPUs, and nothing is "critical": only zone 0 is forced.
+        self.assertLess(state["zones"][1]["duty"], 100)
+        self.assertIsNone(state["override"])
+        for _ in range(5):
+            state = h.tick(ipmi_snapshot(blind))
+        self.assertEqual(state["zones"][0]["duty"], 100)  # for as long as it stays blind
+        # It reads again: back to modulating, one step at a time.
+        state = h.tick(ipmi_snapshot(X9_SDR))
+        self.assertEqual(state["zones"][0]["duty"], 90)
+        self.assertRegex(state["zones"][0]["reason"], "CPU1 Temp 38 °C is 32 °C under its 70 °C target")
+
+        # A sensor two zones share (System Temp, by default) forces both; so does one that
+        # disappears from the list rather than reading nothing.
+        both = Harness()
+        both.tick(ipmi_snapshot(X9_SDR))
+        state = both.tick(ipmi_snapshot(sdr_row(X9_SDR, "System Temp", "ns", "No Reading")))
+        self.assertEqual([zone["duty"] for zone in state["zones"]], [100, 100])
+        gone = Harness()
+        gone.tick(cool_server())
+        state = gone.tick(snapshot(sensor("cpu1", 50, name="CPU1 Temp"), sensor("nvme0", 35, name="NVMe0 Temp"),
+                                   sensor("sys", 30, name="System Temp")))
+        self.assertEqual(state["zones"][0]["reason"], "CPU2 Temp has stopped reading")
+        self.assertLess(state["zones"][1]["duty"], 100)
+        two = Harness()
+        two.tick(cool_server())
+        state = two.tick(snapshot(sensor("cpu1", None, name="CPU1 Temp"), sensor("cpu2", None, name="CPU2 Temp"),
+                                  sensor("nvme0", 35, name="NVMe0 Temp"), sensor("sys", 30, name="System Temp")))
+        self.assertEqual(state["zones"][0]["reason"], "CPU1 Temp has stopped reading (and 1 more)")
+
+    def test_a_sensor_that_never_read_or_a_server_that_is_off_is_not_a_failure(self):
+        # A probe that is not fitted reads nothing from the start: that is no reason for full speed.
+        absent = X9_SDR + "P1-DIMMA2 Temp   | B1h | ns  | 32.2 | No Reading\n"
+        h = Harness()
+        for _ in range(3):
+            state = h.tick(ipmi_snapshot(absent))
+        self.assertEqual([zone["duty"] for zone in state["zones"]], [30, 30])
+
+        # Powered off, the CPU sensors rightly read nothing; System Temp (on standby power) goes on.
+        off = sdr_row(sdr_row(X9_SDR, "CPU1 Temp", "ns", "No Reading"), "CPU2 Temp", "ns", "No Reading")
+        state = h.tick(ipmi_snapshot(off, power="off"))
+        self.assertEqual([zone["duty"] for zone in state["zones"]], [30, 30])
+        self.assertRegex(state["zones"][0]["reason"], "System Temp 30 °C")
+        # Powered on again, they read nothing until the firmware has started them. They were not
+        # reading before this power-on, so this is not a failure either.
+        state = h.tick(ipmi_snapshot(off, power="on"))
+        self.assertEqual([zone["duty"] for zone in state["zones"]], [30, 30])
+        state = h.tick(ipmi_snapshot(X9_SDR, power="on"))
+        self.assertEqual([zone["duty"] for zone in state["zones"]], [30, 30])
+        # From here on one that stops has failed.
+        state = h.tick(ipmi_snapshot(sdr_row(X9_SDR, "CPU2 Temp", "ns", "No Reading"), power="on"))
+        self.assertEqual(state["zones"][0]["reason"], "CPU2 Temp has stopped reading")
+
+    def test_an_unknown_power_state_does_not_excuse_a_sensor_that_stops(self):
+        # The BMC did not say whether the server is on. Taking that for "off" would be guessing low.
+        for power in ("unknown", None):
+            with self.subTest(power=power):
+                h = Harness()
+                data = cool_server()
+                if power:
+                    data["power"] = {"state": power, "source": "bmc"}
+                h.tick(data)
+                data["sensors"][0] = sensor("cpu1", None, name="CPU1 Temp")
+                state = h.tick(data)
+                self.assertEqual(state["zones"][0]["duty"], 100)
+                self.assertEqual(state["zones"][0]["reason"], "CPU1 Temp has stopped reading")
+
+    def test_changing_the_mode_accepts_the_sensors_that_read_now(self):
+        # A drive that was pulled, say: its sensor is gone for good. Changing the fan mode starts
+        # over with the sensors that read from then on.
+        h = Harness()
+        h.controller.configure(mode="auto")
+        h.tick(cool_server())
+        pulled = snapshot(sensor("cpu1", 50, name="CPU1 Temp"), sensor("cpu2", 48, name="CPU2 Temp"),
+                          sensor("nvme0", None, name="NVMe0 Temp"), sensor("sys", 30, name="System Temp"))
+        state = h.tick(pulled)
+        self.assertEqual(state["zones"][1]["reason"], "NVMe0 Temp has stopped reading")
+        self.assertEqual(state["zones"][1]["duty"], 100)
+        h.controller.configure(profile="quiet")  # not a mode change: still held
+        self.assertEqual(h.tick(pulled)["zones"][1]["duty"], 100)
+        h.controller.configure(mode="bmc")
+        h.controller.configure(mode="auto")
+        state = h.tick(pulled)
+        self.assertTrue(state["engaged"])
+        self.assertRegex(state["zones"][1]["reason"], "System Temp 30 °C")
+        self.assertEqual(state["zones"][1]["duty"], 90)  # and eases down from there
+
     def test_zone_without_readable_sensors_runs_full(self):
         h = Harness()
         state = h.tick(snapshot(sensor("cpu1", 50, name="CPU1 Temp")))

@@ -14,7 +14,8 @@ fight the hub, and its previous mode is saved. Any of these hands control back
 to the saved BMC mode: leaving auto, stale telemetry, a failed write, the
 sidecar stopping, and (from the state file) the sidecar starting after a crash.
 A sensor at its limit, a critical sensor or a failed fan sends every zone to
-100 % before anything else is considered.
+100 % before anything else is considered. So does, for its own zones, a
+temperature sensor that stops reading while the server is on.
 
 `python3 fans.py --restore` hands control back from the state file; systemd
 runs it after kvm-bmc stops, however it stopped.
@@ -67,6 +68,7 @@ KI = 1.5
 MAX_STEP = 10       # most a zone's duty moves per tick, except overrides
 MIN_CHANGE = 3      # smaller moves are not written, to avoid hunting
 STALE_TICKS = 3     # consecutive stale polls before auto hands back to the BMC
+MAX_TRACKED = 256   # temperature sensors remembered as reading (the sidecar reports at most 64)
 
 TEMP_UNITS = {"cel", "c", "°c", "degrees c", "celsius"}
 
@@ -404,6 +406,10 @@ class FanController:
         self.written = {}           # board zone -> latest duty actually sent
         self.folded = set()         # configured zones the board does not have
         self.targets = {}           # thermal policy: sensor class -> base target °C
+        # Temperature sensors that have given a reading since the server was last seen off, or
+        # since the mode was last changed: (id, name) -> sensor class. One of these that stops
+        # reading while the server is on has failed; one that never read is simply not fitted.
+        self.reading = {}
         self._load()
 
     # Persistence keeps the chosen mode across restarts and lets a restart
@@ -483,6 +489,9 @@ class FanController:
                 previous = self.mode
                 self.mode = mode
                 self.fault = None
+                # A person chose this mode with the sensors as they are: one that has gone for
+                # good (a drive that was pulled) no longer holds its zone at full speed.
+                self.reading = {}
                 if previous == "auto":
                     self.release("fan control was switched away from the hub")
                 self._record("setting", {"bmc": "The BMC's own fan mode decides",
@@ -616,10 +625,11 @@ class FanController:
             sensors = [item for item in snapshot.get("sensors") or [] if isinstance(item, dict)]
             self._watch_fans(sensors, now)
             self.override = self._override(sensors)
+            stopped = self._stopped_reading(sensors, snapshot.get("power"))
             floor = max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"])
             offset = PROFILES[self.profile]["offset"]
             for zone in self.zones:
-                self._step_zone(zone, sensors, dt, floor, offset)
+                self._step_zone(zone, sensors, dt, floor, offset, stopped)
             if self.mode == "auto" and self.config.get("fan_control"):
                 self._apply()
             elif self.engaged:
@@ -635,7 +645,30 @@ class FanController:
                     return f"{name} reports a critical temperature"
         return None
 
-    def _step_zone(self, zone, sensors, dt, floor, offset):
+    def _stopped_reading(self, sensors, power):
+        """Temperature sensors that were reading and no longer are: [(name, sensor class)].
+
+        With the server off most of them rightly read nothing, so nothing counts as stopped then,
+        and what reads after the next power-on starts the list afresh. An unknown power state is
+        treated as on: guessing "off" would be guessing low.
+        """
+        if isinstance(power, dict) and power.get("state") == "off":
+            self.reading = {}
+            return []
+        now = {}
+        for sensor in sensors:
+            if is_temperature(sensor) and numeric(sensor.get("value")):
+                key = tuple(item if isinstance(item, str) else None for item in (sensor.get("id"), sensor.get("name")))
+                if key != (None, None):
+                    now[key] = classify(sensor)
+        stopped = [(name or sensor_id, sensor_class)
+                   for (sensor_id, name), sensor_class in self.reading.items() if (sensor_id, name) not in now]
+        for key, sensor_class in now.items():
+            if key in self.reading or len(self.reading) < MAX_TRACKED:
+                self.reading[key] = sensor_class
+        return stopped
+
+    def _step_zone(self, zone, sensors, dt, floor, offset, stopped=()):
         hottest = None
         pressure = -1.0
         at_limit = None
@@ -665,6 +698,14 @@ class FanController:
             reason = self.override or (f"{at_limit[0].get('name') or at_limit[0].get('id')} is at "
                                        f"{at_limit[1]:g} °C, at or over its {at_limit[2]:g} °C limit")
             zone.integral = max(zone.integral, 70.0)  # come down gradually afterwards
+        elif any(sensor_class in zone.classes for _, sensor_class in stopped):
+            # A sensor this zone was steered by has gone blind with the server on. What it
+            # watched may be the hottest part now: do not guess low from the sensors left.
+            names = [name for name, sensor_class in stopped if sensor_class in zone.classes]
+            duty = 100
+            reason = (f"{names[0]} has stopped reading"
+                      + (f" (and {len(names) - 1} more)" if len(names) > 1 else ""))
+            zone.integral = max(zone.integral, 70.0)
         else:
             zone.integral = min(100.0, max(float(floor), zone.integral + KI * pressure * dt))
             wanted = zone.integral + KP * max(pressure, -0.5)
