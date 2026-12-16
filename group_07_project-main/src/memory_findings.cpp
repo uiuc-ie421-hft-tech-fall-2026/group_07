@@ -10,6 +10,7 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -177,12 +178,39 @@ std::vector<std::string> read_records() {
 }  // namespace
 
 // The most recent finding that has not been resolved, or "null".
+//
+// GET /api/agent/observation asks for this on every console status poll (every 3 s per open
+// tab, plus the hub monitor), and reading it parses the whole store. The answer is kept until
+// the store file changes: findings and resolutions are only ever appended, which changes its
+// size and modification time.
 std::string memory_findings_latest_json() {
+    static std::mutex mutex;
+    static bool cached = false;
+    static std::string cached_path;
+    static struct stat cached_stat{};
+    static std::string cached_json;
+
+    const std::string path = store_path();
+    struct stat st{};
+    const bool have_stat = stat(path.c_str(), &st) == 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cached && have_stat && path == cached_path && st.st_dev == cached_stat.st_dev &&
+            st.st_ino == cached_stat.st_ino && st.st_size == cached_stat.st_size &&
+            st.st_mtim.tv_sec == cached_stat.st_mtim.tv_sec && st.st_mtim.tv_nsec == cached_stat.st_mtim.tv_nsec)
+            return cached_json;
+    }
+    std::string latest = "null";
     auto findings = read_findings();
     for (auto it = findings.rbegin(); it != findings.rend(); ++it) {
-        if (!it->resolved) return it->json;
+        if (!it->resolved) { latest = it->json; break; }
     }
-    return "null";
+    std::lock_guard<std::mutex> lock(mutex);
+    cached = have_stat;
+    cached_path = path;
+    cached_stat = st;
+    cached_json = latest;
+    return latest;
 }
 
 bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message *hm,

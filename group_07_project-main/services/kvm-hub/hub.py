@@ -247,6 +247,10 @@ class HubService:
 class Handler(BaseHTTPRequestHandler):
     server_version = "kvm-hub"
     protocol_version = "HTTP/1.1"
+    # Headers and body go out in separate writes. On a kept-alive connection (Caddy keeps its
+    # upstream connections open) Nagle's algorithm then holds the body until the client's delayed
+    # ACK, about 40 ms on Linux, on every response. TCP_NODELAY sends it at once.
+    disable_nagle_algorithm = True
 
     @property
     def service(self):

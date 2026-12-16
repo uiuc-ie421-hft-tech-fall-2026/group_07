@@ -886,7 +886,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                                    return std::string("{\"capture_device\":") + (capture ? "true" : "false") +
                                        ",\"usb_udc_state\":" + json_string(udc_state) +
                                        ",\"netboot_interface\":" + json_string(iface) +
-                                       ",\"netboot_interface_present\":" + (if_nametoindex(iface.c_str()) ? "true" : "false") + "}";
+                                       ",\"netboot_interface_present\":" +
+                                       // No name, no lookup: SIOCGIFINDEX on "" fails anyway, but as root
+                                       // the kernel first tries to load a netdev module for it (~2 ms).
+                                       (!iface.empty() && if_nametoindex(iface.c_str()) ? "true" : "false") + "}";
                                }() + "," +
                                "\"action_in_progress\":" +
                                (running_action.empty() ? std::string("null") : json_string(running_action)) + "," +

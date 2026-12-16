@@ -99,7 +99,10 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   // after the change and show the old mode again.
   let generation = 0;
 
+  // poll.js (absent in unit tests): shared load-time reads, hidden-tab pause, performance mode.
+  const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
   async function getJson(path) {
+    if (poll && (path === "/api/capabilities" || path === "/api/auth/me")) return poll.getJson(path);
     const response = await fetch(path, { credentials: "same-origin" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
@@ -353,5 +356,11 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   }
 
   refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  // The fan block sits in the BMC tab: poll only while that tab is on screen, and refresh at once
+  // when it is opened again.
+  if (poll) {
+    poll.every(5000, refresh, { when: () => poll.panelShown("monitoring"), wakeOn: ["console:tab", "rack:view"] });
+  } else {
+    setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  }
 });

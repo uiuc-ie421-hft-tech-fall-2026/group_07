@@ -98,6 +98,37 @@ class MemoryFindingsTest(unittest.TestCase):
             history = get("/api/diagnostics/memory/history")["findings"]
             self.assertEqual([("resolved" in item) for item in history], [True, True, False])
 
+    def test_observation_follows_the_store_when_it_changes_outside_the_api(self):
+        # kvm-web keeps the latest open finding until the store file changes (size, time or inode),
+        # so a store edited or replaced by another tool is read again.
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / "memory.jsonl"
+            server = ServerFixture(extra_env={"KVM_MEMORY_FINDINGS_PATH": str(store)}).start()
+            self.addCleanup(server.stop)
+
+            def latest():
+                status, _, body = server.request("/api/agent/observation")
+                self.assertEqual(status, 200)
+                return json.loads(body)["memory_finding"]
+
+            def record(slot):
+                return json.dumps({"machine_id": "target-01", "slot_label": slot, "evidence": ["x"],
+                                   "actionable": [], "confidence": 0.9, "recorded_at": "2026-12-01T00:00:00Z"})
+
+            self.assertIsNone(latest())
+            store.write_text(record("A1") + "\n")
+            self.assertEqual(latest()["slot_label"], "A1")
+            self.assertEqual(latest()["slot_label"], "A1")  # unchanged store: the kept answer
+            with store.open("a") as handle:
+                handle.write(record("B2") + "\n")
+            self.assertEqual(latest()["slot_label"], "B2")
+            replacement = Path(directory) / "memory.new"
+            replacement.write_text(record("C3") + "\n")
+            replacement.replace(store)  # same size, new inode
+            self.assertEqual(latest()["slot_label"], "C3")
+            store.unlink()
+            self.assertIsNone(latest())
+
 
 if __name__ == "__main__":
     unittest.main()
