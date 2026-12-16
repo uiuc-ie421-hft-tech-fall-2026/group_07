@@ -121,8 +121,8 @@ def aten_share(image):
 def aten_status(text):
     """vmstatus.cgi's XML -> {device id: status code}. Raises ImageError for anything else.
 
-    <VM><CODE NO="1"/><DEVICE ID="1" STATUS="255"/><DEVICE ID="2" STATUS="..."/></VM>: CODE 1 is
-    success, STATUS 255 means no disk. Device 1 is the floppy/USB image, device 2 the CD-ROM."""
+    CODE 1 is success; STATUS 255 means no disk. Firmware 3.17 numbers the floppy and CD
+    1 and 2; the live X9 firmware 3.19 numbers them 0 and 1."""
     code = re.search(r'<CODE\s+NO="(\d+)"', text or "")
     if not code:
         raise ImageError("the BMC's virtual media status is not the expected XML (session expired?)")
@@ -130,9 +130,14 @@ def aten_status(text):
         raise ImageError(f"the BMC reports virtual media error code {code.group(1)}")
     devices = {int(number): int(status)
                for number, status in re.findall(r'<DEVICE\s+ID="(\d+)"\s+STATUS="(\d+)"', text)}
-    if 2 not in devices:
+    if not ({1, 2} <= devices.keys() or {0, 1} <= devices.keys()):
         raise ImageError("the BMC's virtual media status lists no CD-ROM device")
     return devices
+
+
+def aten_device_ids(devices):
+    """Return the firmware's (floppy, CD) IDs after aten_status validates the pair."""
+    return (1, 2) if 2 in devices else (0, 1)
 
 
 def aten_config(text):

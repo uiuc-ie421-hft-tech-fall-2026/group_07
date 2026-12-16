@@ -21,6 +21,7 @@
     <script src="memory_findings_ui.js" defer></script>
     <script src="memory_sel_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
+    <script src="bmc_vmedia.js" defer></script>
     <script src="fan_control.js" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
@@ -598,6 +599,21 @@
                 <h3>BMC monitoring</h3>
               </div>
               <p id="bmc-health" class="status-message" role="status" aria-live="polite">Checking BMC…</p>
+              <div id="bmc-vmedia" class="fan-control">
+                <div class="section-header-row"><span class="section-subtitle">BMC virtual CD</span></div>
+                <p class="note">Insert an ISO from an allowed BMC image source. This does not reboot the server or change its boot order.</p>
+                <label for="bmc-vmedia-server">BMC target</label>
+                <select id="bmc-vmedia-server" class="text-input"></select>
+                <p id="bmc-vmedia-status" class="status-message" role="status" aria-live="polite">Checking virtual CD…</p>
+                <label for="bmc-vmedia-image">ISO URL</label>
+                <input id="bmc-vmedia-image" class="text-input" type="url" autocomplete="off" spellcheck="false" />
+                <p id="bmc-vmedia-hint" class="note"></p>
+                <div class="fan-settings">
+                  <button id="bmc-vmedia-insert" class="btn" type="button">Insert ISO</button>
+                  <button id="bmc-vmedia-eject" class="btn" type="button">Eject</button>
+                  <button id="bmc-vmedia-refresh" class="btn" type="button">Refresh CD status</button>
+                </div>
+              </div>
               <div id="fan-control" class="fan-control" hidden>
                 <div class="section-header-row">
                   <span class="section-subtitle">Fan control</span>

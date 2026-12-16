@@ -10,7 +10,7 @@ A BMC can present an ISO image to its server as a USB CD-ROM, so the server can 
 
 Both changing tools are audited like `power` (`/var/log/kvm/bmc-mcp.jsonl`), and the hub agent asks a person before it runs them (its `CONFIRM` policy, `control` or `destructive`). Neither reboots the server or changes its boot order: boot the CD with the BIOS boot override menu, or try `set_boot_device` with `cdrom`.
 
-People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`: any signed-in user reads the drive, operators and admins insert or eject; the same `vmedia_sources` check applies and every insert and eject is audited), through the hub agent (which asks for approval), `/mcp`, or `server.py --call` on the hub.
+People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`) or the BMC tab (`web/bmc_vmedia.js`, `/api/bmc/virtual-media`). The BMC tab's kvm-web route forwards to the same hub API with the user's session cookie. Any signed-in user reads the drive; operators and admins insert or eject. The same `vmedia_sources` check applies and every insert and eject is audited. The hub agent (which asks for approval), `/mcp`, and `server.py --call` also expose the tools.
 
 ## Which image a server may get: `vmedia_sources`
 
@@ -29,7 +29,7 @@ The image URL takes no user name or password: tool arguments go to the audit log
 
 | Finding | How sure | Source |
 | --- | --- | --- |
-| The web page Virtual Media > CD-ROM Image stores a share host and image path (`/cgi/virtual_media_share_img.cgi`, fields `host`, `path`, `user`, `pwd`), and its Mount and Unmount buttons call `/cgi/uisopin.cgi` and `/cgi/uisopout.cgi`. `/cgi/vmstatus.cgi` reports the drives as XML: `<CODE NO="1"/>` for success, then `<DEVICE ID="1" …/>` (floppy/USB image) and `<DEVICE ID="2" …/>` (CD-ROM), `STATUS="255"` meaning no disk. `/cgi/ipmi.cgi` with `VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)` returns the stored `HOST`, `PATH`, `USER` and `PWD`. | Confirmed for X9 firmware 3.17; inferred for the test board's 3.19 | The page (`vm_cdrom.www`) and the CGI binaries in Supermicro's GPL source release for X9 firmware 3.17 (`SDK_SMT_X9_317`, kernel `2.6.17.WB_WPCM450`). The same release has `CapturePreview.cgi`, which works on the 3.19 board. |
+| The web page Virtual Media > CD-ROM Image stores a share host and image path (`/cgi/virtual_media_share_img.cgi`, fields `host`, `path`, `user`, `pwd`), and its Mount and Unmount buttons call `/cgi/uisopin.cgi` and `/cgi/uisopout.cgi`. `/cgi/vmstatus.cgi` reports the drives as XML: `<CODE NO="1"/>` for success and `STATUS="255"` for no disk. Firmware 3.17 numbers the floppy/USB image and CD-ROM `1` and `2`; the live X9 firmware 3.19 reports `0` and `1`. `/cgi/ipmi.cgi` with `VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)` returns the stored `HOST`, `PATH`, `USER` and `PWD`. | The `0`/`1` reply is confirmed on the live X9; the `1`/`2` reply is from the X9 firmware 3.17 source. | The live `vmstatus.cgi` response, plus the page (`vm_cdrom.www`) and CGI binaries in Supermicro's GPL source release for X9 firmware 3.17 (`SDK_SMT_X9_317`, kernel `2.6.17.WB_WPCM450`). |
 | The BMC mounts the share itself: `mount -t cifs '//HOST PATH' /tmp/vm -o username=USER,password=PWD,nolock`, with `username=administrator` when no user is set, and opens the image under `/tmp/vm`. | Confirmed for 3.17 | Strings in that release's `uiso` daemon (`USB_VD/OS/Linux/uiso.o`) |
 | Its CIFS client is the Linux 2.6.17 kernel's: SMB1 (NT1) only, NTLMv1 authentication. There is no HTTP, HTTPS or NFS client for images, so a URL cannot be used. | Confirmed for 3.17 (kernel config `CONFIG_CIFS=y`, the mount command above); SMB1 and NTLMv1 also reported by Supermicro and VMware | Kernel config in the same release; Supermicro FAQ 32576 (Windows hosts need SMB1 turned on for X9 virtual media); VMware Edge Compute Stack docs (CIFS 1.0 and NTLMv1) |
 | The stored share password is kept in plain text in the BMC's flash (`/nv/vm_image.conf`). | Confirmed for 3.17 | Strings in `virtual_media_share_img.cgi` and `uiso.o` |
@@ -41,7 +41,7 @@ The image URL takes no user name or password: tool arguments go to the audit log
 | The Java iKVM's Virtual Storage streams an ISO from the PC running the console over the iKVM connection. The X9 has no HTML5 console. The hub does not implement that protocol. | Reported | Supermicro and hosting-provider guides |
 | The host sees a USB CD-ROM named like "ATEN Virtual CDROM". | Inferred from other Supermicro boards | |
 
-The community scripts that drive the same CGIs (login, `virtual_media_share_img.cgi`, `uisopin.cgi`) date from 2015 to 2017 and name X8 and X9 boards. Nothing above has been seen on the test X9 yet.
+The community scripts that drive the same CGIs (login, `virtual_media_share_img.cgi`, `uisopin.cgi`) date from 2015 to 2017 and name X8 and X9 boards. On the live X9, the status, share-image, insert, and eject CGIs completed a cycle with a small diagnostic ISO on 2026-12-15. The BMC reported `VMCOMCODE=001` and CD status `255 → 4 → 255`; the target OS has not yet verified the USB CD-ROM contents.
 
 ### How the hub does it
 
@@ -126,7 +126,7 @@ Needs: the release with this change on the hub, a person with sudo on the hub, S
    sudo mount -o ro /dev/srN /mnt && ls /mnt && sudo umount /mnt
    ```
 
-7. In the BMC's web interface, Virtual Media > CD-ROM Image shows the hub's address and `\vmedia\<small>.iso`, and Device 2 with a disk. (Close that page afterwards: the X9 allows few web sessions.)
+7. In the BMC's web interface, Virtual Media > CD-ROM Image shows the hub's address and `\vmedia\<small>.iso`, and its CD device with a disk. The live X9 calls the CD Device 1, while firmware 3.17 calls it Device 2. (Close that page afterwards: the X9 allows few web sessions.)
 
 8. `sudo python3 server.py --call recent_actions '{"last": 5}'` shows the `mount_virtual_media` entry with the image and `"inserted": true`.
 
