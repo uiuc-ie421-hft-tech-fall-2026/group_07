@@ -120,6 +120,7 @@ Trust the Caddy root certificate first. Hardware pulse checks are documented sep
 
 - Sign-in lockout per client address, with audited `denied`/`throttled` attempts (above).
 - The native disk client reaches the hub over `wss://` with a hub token and a pinned CA (`--token-file`, `--ca-file`). It accepts the NBD connection back only from the hub address it reached. Caddy passes that address to kvm-web as `X-KVM-Hub-IP` (`{http.request.local.host}`), and kvm-web dials from it, so an IPv6 hub with several addresses (temporary privacy addresses) is still recognised. If the header is missing, unusable, or of the other address family, the kernel picks the source as before.
+- A network drive mount can name only a drive the disk client listed. The client opens the path it is asked for read-write, as root or Administrator, so any other path could be a file on that PC. kvm-web answers `409` (`unlisted`, audited with the path) for a path that is not in the connected client's list, and the client serves only paths from the list it last sent.
 - A third role, `viewer`, and sessions that end when an account is removed or its role changes.
 - Short-lived WHEP video tokens and the internal audit route (above).
 - The console's Activity history view reads `/api/audit`.

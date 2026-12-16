@@ -103,6 +103,25 @@ static std::string json_quote(const std::string &value) {
   return result;
 }
 
+// Whether the connected disk client's drive list (g_drive_cache, the JSON array it sent) offers
+// this path.
+static bool client_offers_drive(const std::string &path) {
+  cJSON *drives = cJSON_ParseWithLength(g_drive_cache.data(), g_drive_cache.size());
+  bool offered = false;
+  if (cJSON_IsArray(drives)) {
+    const cJSON *drive = nullptr;
+    cJSON_ArrayForEach(drive, drives) {
+      const cJSON *listed = cJSON_GetObjectItemCaseSensitive(drive, "path");
+      if (cJSON_IsString(listed) && listed->valuestring && path == listed->valuestring) {
+        offered = true;
+        break;
+      }
+    }
+  }
+  cJSON_Delete(drives);
+  return offered;
+}
+
 static uint64_t mg_ntohll(uint64_t n) {
 #if defined(__GNUC__) || defined(__clang__)
   return __builtin_bswap64(n);
@@ -586,6 +605,16 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
       MG_ERROR(("API Mount: No WS client connected to forward request to"));
       audit_log(auser, "mount", "", "nbd", "error");
       mg_http_reply(c, 503, "", "{\"error\": \"No Client Connected\"}");
+      return true;
+    }
+    // Only a drive in the client's own list is asked for. The client opens the path it is sent
+    // read-write with its own rights (root or Administrator), so any other path could be a file
+    // on that PC. Clients check this themselves; this covers one built before they did.
+    if (!client_offers_drive(target)) {
+      audit_log(auser, "mount", target, "nbd", "unlisted");
+      mg_http_reply(c, 409, "Content-Type: application/json\r\n",
+                    "{\"error\": \"unlisted\", \"message\": \"That drive is not in the disk client's "
+                    "list; refresh the drive list\"}");
       return true;
     }
     if (g_nbd_session.load() == kNbdRequested &&
