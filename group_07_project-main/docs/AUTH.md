@@ -18,7 +18,7 @@ Caddy uses `tls internal`, so install its root certificate in the trust store of
 
 The installed backend binds to `127.0.0.1:8000`, explicitly enables auth, and forces Secure cookies. Caddy is the browser entry point on HTTPS. `/login.html`, its required `/styles.css`, and `/api/auth/login` are public. The dashboard document checks auth in `kvm-web` and redirects signed-out users to login. All other static files, APIs, control sockets, and `/whep/*` require a session. The backend applies the same static allowlist for direct local requests.
 
-MediaMTX's WHEP HTTP listener binds to `127.0.0.1:8889`. Its RTSP publisher binds to loopback and uses TCP; unused RTMP, HLS, and SRT listeners are disabled so they cannot bypass browser auth. The browser sends offers to `/whep/hdmi/whep`; Caddy authenticates the request and removes `/whep` before proxying it. WebRTC media still uses its configured ICE transports; this does not move the media stream onto the HTTP proxy.
+MediaMTX's WHEP HTTP listener binds to `127.0.0.1:8889`. Its RTSP publisher binds to loopback and uses TCP; unused RTMP, HLS, and SRT listeners are disabled so they cannot bypass browser auth. In remote capture mode the RTSP port also listens for the capture node; MediaMTX then lets only the hub itself read the stream, and only the address in `KVM_CAPTURE_NODE_IP` publish it (see `docs/CAPTURE-NODE.md`). The browser sends offers to `/whep/hdmi/whep`; Caddy authenticates the request and removes `/whep` before proxying it. WebRTC media still uses its configured ICE transports; this does not move the media stream onto the HTTP proxy.
 
 ### Video tokens
 
