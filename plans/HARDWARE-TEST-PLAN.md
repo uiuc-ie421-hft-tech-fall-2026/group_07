@@ -431,7 +431,7 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
   - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The kvm-web BMC tab now forwards to this API through `GET`/`POST /api/bmc/virtual-media`.
   - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
   - **Item 16:** `docs/UPLINK-FAILOVER.md`.
-- **Blocked:** item 7. The Supermicro X10/X11 OEM virtual-media API (`VM1/CfgCD`, `IsoConfig`) could not be confirmed from public documentation. Read the X10's own Redfish tree first (`plans/USER-TODO.md` item 30).
+- **Blocked:** item 7. Supermicro [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432) and [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539) confirm that X10 Redfish 1.0 uses `VM1/CfgCD`, `IsoConfig.Mount` and `IsoConfig.UnMount`, rather than the standard `VirtualMedia` URIs. The exact CfgCD fields and action payloads still need the X10's own Redfish tree; the hub configures only the X9 (`plans/USER-TODO.md` item 30).
 - **Still needs hardware:** the X10 Redfish tree (no X10 target is configured), target-side CD checksum, rescue boot/SOL and fault injection. T9's hub setup is also blocked by its vendor kernel (`CONFIG_NFSD` is unset); `rescue_nfs_test.py apply` made no state change.
 
 ### Finish what the 2026-12-15 features left open
