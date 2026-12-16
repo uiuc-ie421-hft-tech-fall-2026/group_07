@@ -310,9 +310,10 @@ class VirtualMediaSession:
     """A Redfish service that acts on InsertMedia, EjectMedia and PATCH like a BMC would.
     `reject_options` answers 400 to an InsertMedia with more than Image."""
 
-    def __init__(self, resources, reject_options=False):
+    def __init__(self, resources, reject_options=False, ignore_actions=False):
         self.tree = resources
         self.reject_options = reject_options
+        self.ignore_actions = ignore_actions
         self.writes = []
 
     def request(self, path, data=None, headers=None, timeout=None, method=None):
@@ -325,10 +326,12 @@ class VirtualMediaSession:
         if path.endswith("/Actions/VirtualMedia.InsertMedia"):
             if self.reject_options and set(body) != {"Image"}:
                 return 400, {}, json.dumps({"error": {"message": "Unknown property TransferProtocolType"}}).encode()
-            member = self.tree[path.rsplit("/Actions/", 1)[0]]
-            member.update(Image=body["Image"], Inserted=True)
+            if not self.ignore_actions:
+                member = self.tree[path.rsplit("/Actions/", 1)[0]]
+                member.update(Image=body["Image"], Inserted=True)
         elif path.endswith("/Actions/VirtualMedia.EjectMedia"):
-            self.tree[path.rsplit("/Actions/", 1)[0]].update(Image=None, Inserted=False)
+            if not self.ignore_actions:
+                self.tree[path.rsplit("/Actions/", 1)[0]].update(Image=None, Inserted=False)
         elif method == "PATCH":
             self.tree[path].update(body)
         return 204, {}, b""
@@ -340,6 +343,19 @@ def rf_client(session):
 
 
 class RedfishVirtualMediaTest(unittest.TestCase):
+    def test_accepted_actions_must_reach_the_requested_state(self):
+        session = VirtualMediaSession(tree(), ignore_actions=True)
+        client = rf_client(session)
+        with self.assertRaises(IpmiError) as caught:
+            redfish.insert_media(client, vmedia.parse_image("https://10.0.0.5/a.iso"), wait=0)
+        self.assertEqual(caught.exception.kind, "failed")
+
+        member = session.tree["/redfish/v1/Managers/1/VirtualMedia/CD1"]
+        member.update(Image="https://10.0.0.5/a.iso", Inserted=True)
+        with self.assertRaises(IpmiError) as caught:
+            redfish.eject_media(client, wait=0)
+        self.assertEqual(caught.exception.kind, "failed")
+
     def test_status_lists_every_device(self):
         status = redfish.virtual_media_status(rf_client(VirtualMediaSession(tree())))
         self.assertEqual(status["method"], "redfish")

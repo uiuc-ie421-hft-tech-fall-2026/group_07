@@ -491,7 +491,18 @@ def _action_target(member, name):
     return target if target and target.startswith("/") else None
 
 
-def insert_media(client, image):
+def _media_wait(client, path, inserted, wait, poll):
+    deadline = time.monotonic() + wait
+    while True:
+        # GET is fresh by default; discard any status cached before the action.
+        client.cache.pop(path, None)
+        after = _media_entry(client.get(path))
+        if after["inserted"] == inserted or time.monotonic() >= deadline:
+            return after
+        time.sleep(poll)
+
+
+def insert_media(client, image, wait=30, poll=1.0):
     """Insert `image` (vmedia.parse_image) into the virtual CD drive: the standard InsertMedia
     action, or a PATCH of Image on services that predate it. Refused while another image is in."""
     member = _cd_member(virtual_media_members(client))
@@ -516,12 +527,14 @@ def insert_media(client, image):
     else:
         client.patch(path, {"Image": image["url"], "Inserted": True})
         reply = "Image accepted"
-    after = _media_entry(client.get(path))
+    after = _media_wait(client, path, True, wait, poll)
+    if not after["inserted"]:
+        raise IpmiError("the BMC accepted InsertMedia but still reports no mounted CD", "failed")
     return {"method": "redfish", "device": before["id"], "image": image["url"], "inserted": after["inserted"],
             "bmc_reply": reply}
 
 
-def eject_media(client):
+def eject_media(client, wait=30, poll=1.0):
     member = _cd_member(virtual_media_members(client))
     path, before = _id(member), _media_entry(member)
     if not before["inserted"]:
@@ -533,7 +546,9 @@ def eject_media(client):
     else:
         client.patch(path, {"Image": None, "Inserted": False})
         reply = "Image cleared"
-    after = _media_entry(client.get(path))
+    after = _media_wait(client, path, False, wait, poll)
+    if after["inserted"]:
+        raise IpmiError("the BMC accepted EjectMedia but still reports a mounted CD", "failed")
     return {"method": "redfish", "device": before["id"], "ejected": before["image"], "inserted": after["inserted"],
             "bmc_reply": reply}
 
