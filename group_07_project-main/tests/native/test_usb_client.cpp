@@ -456,6 +456,7 @@ struct HubSession {
 
   HubSession() {
     reset_nbd_state();
+    g_offered_drives.clear();
     mg_mgr_init(&manager);
     hub.connection.mgr = &manager;
     hub.connection.rem = ipv4("127.0.0.1");
@@ -468,6 +469,16 @@ struct HubSession {
     reset_nbd_state();
     g_nbd_listen_url = "tcp://0.0.0.0:10809";
     g_nbd_listen6_url = "tcp://[::]:10809";
+    g_configured_drive.clear();
+    g_offered_drives.clear();
+  }
+
+  // Run the client as `--drive <path>` does and let the hub list its drives:
+  // from then on the hub may ask for that path.
+  void offer(const std::string &path) {
+    g_configured_drive = path;
+    command("{\"cmd\":\"list\"}");
+    hub.clear_sent();
   }
 
   void command(const std::string &json) {
@@ -528,6 +539,7 @@ struct HubSession {
 void test_serve_holds_the_drive_for_the_session() {
   TemporaryImage image;
   HubSession session;
+  session.offer(image.path());
   session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
   // The drive is opened when the hub asks for it, before any NBD connection.
   CHECK(session.sent().find("\"type\":\"ready\"") != std::string::npos);
@@ -547,6 +559,7 @@ void test_serve_holds_the_drive_for_the_session() {
 void test_serve_of_an_unopenable_drive_is_refused() {
   TemporaryImage image;
   HubSession session;
+  session.offer(image.path() + ".missing");
   session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + ".missing\"}");
   const std::string sent = session.sent();
   CHECK(sent.find("\"type\":\"ready\"") == std::string::npos);
@@ -555,9 +568,117 @@ void test_serve_of_an_unopenable_drive_is_refused() {
   CHECK(g_nbd_listener == nullptr);
 }
 
+// The hub names the path to serve, and this program opens it read-write with
+// its own rights: a path it did not offer could be any file on this PC.
+void test_only_an_offered_drive_is_served() {
+  TemporaryImage image;
+  TemporaryImage other;  // stands for a file on this PC that is no drive
+  HubSession session;
+  const std::string serve_image = "{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}";
+  const std::string serve_other = "{\"cmd\":\"serve\",\"path\":\"" + other.path() + "\"}";
+
+  // Before the hub has been sent a drive list it may ask for nothing, not
+  // even the --drive path.
+  g_configured_drive = image.path();
+  session.command(serve_image);
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 0);
+  CHECK(!g_drive_is_open);
+  CHECK(g_fd == -1);
+  CHECK(g_nbd_listener == nullptr);
+
+  // A path that is not in the list is refused with an error, so that the hub
+  // does not wait for a "ready"; the file is neither opened nor changed.
+  session.offer(image.path());
+  session.command(serve_other);
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 0);
+  CHECK(!g_drive_is_open);
+  CHECK(g_fd == -1);
+  CHECK(g_nbd_listener == nullptr);
+  for (const char *path : {"/etc/passwd", "", "/", "../../etc/shadow"}) {
+    session.command(std::string("{\"cmd\":\"serve\",\"path\":\"") + path + "\"}");
+    CHECK(!g_drive_is_open);
+    CHECK(g_fd == -1);
+  }
+  // A longer or shorter path than the one offered is a different path.
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "/\"}");
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path().substr(0, image.path().size() - 1) + "\"}");
+  CHECK(session.count_sent("\"type\":\"ready\"") == 0);
+  CHECK(!g_drive_is_open);
+  session.hub.clear_sent();
+
+  // The offered drive is served, and a refused request leaves that session alone.
+  session.command(serve_image);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 1);
+  CHECK(g_drive_is_open);
+  const int served_fd = g_fd;
+  session.command(serve_other);
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(g_drive_is_open);
+  CHECK(g_fd == served_fd);
+  CHECK(g_active_drive == image.path());
+  CHECK(other.read_at(0, 8) == other.contents().substr(0, 8));
+  session.command("{\"cmd\":\"stop\"}");
+  CHECK(!g_drive_is_open);
+
+  // A new list replaces the old one: a drive no longer offered is refused.
+  session.offer(other.path());
+  session.command(serve_image);
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(!g_drive_is_open);
+  session.command(serve_other);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 1);
+  session.command("{\"cmd\":\"stop\"}");
+  session.hub.clear_sent();
+
+  // A new hub connection starts with nothing offered, until it asks for the list.
+  ws_handler(&session.hub.connection, MG_EV_WS_OPEN, nullptr);
+  session.command(serve_other);
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 0);
+  CHECK(!g_drive_is_open);
+  g_hub_opened = false;
+}
+
+// The mock drive is offered and served like any other.
+void test_the_mock_drive_is_served_once_listed() {
+  HubSession session;
+  g_mock_drives = true;
+  g_mock_data.clear();
+  const std::string serve = "{\"cmd\":\"serve\",\"path\":\"MOCK:\\\\\\\\USB0\"}";
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(!g_drive_is_open);
+  session.hub.clear_sent();
+  session.command("{\"cmd\":\"list\"}");
+  session.command(serve);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 1);
+  CHECK(g_drive_is_open);
+  CHECK(g_drive_size == kMockDriveBytes);
+  session.command("{\"cmd\":\"stop\"}");
+  g_mock_drives = false;
+  g_mock_data.clear();
+}
+
+// A drive the scan offers is a disk: anything else at that path is refused.
+// Only a --drive path, which this PC's own user chose, may be an image file.
+void test_a_scanned_drive_must_be_a_disk() {
+  TemporaryImage image;
+  HubSession session;
+  g_offered_drives.push_back(image.path());  // as if the scan had listed it
+  session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
+  CHECK(session.count_sent("\"type\":\"error\"") == 1);
+  CHECK(session.count_sent("\"type\":\"ready\"") == 0);
+  CHECK(!g_drive_is_open);
+  CHECK(g_fd == -1);
+  CHECK(image.read_at(0, 8) == image.contents().substr(0, 8));
+}
+
 void test_every_serve_request_is_served() {
   TemporaryImage image;
   HubSession session;
+  session.offer(image.path());
   const std::string serve = "{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}";
   session.command(serve);
   CHECK(session.count_sent("\"type\":\"ready\"") == 1);
@@ -581,6 +702,7 @@ void test_every_serve_request_is_served() {
 void test_stop_lets_the_hub_finish_with_the_drive() {
   TemporaryImage image;
   HubSession session;
+  session.offer(image.path());
   session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
   FakeConnection nbd;
   nbd_handler(&nbd.connection, MG_EV_ACCEPT, nullptr);
@@ -671,6 +793,7 @@ void test_only_the_hub_gets_the_drive() {
   TemporaryImage image;
   HubSession session;
   session.hub.connection.rem = ipv4("10.0.0.5");
+  session.offer(image.path());
   session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
   CHECK(g_drive_is_open);
 
@@ -784,6 +907,7 @@ bool hub_gets_the_drive(const char *hub, const char *from) {
   TemporaryImage image;
   HubSession session;
   session.hub.connection.rem = address(hub);
+  session.offer(image.path());
   session.command("{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}");
   CHECK(session.count_sent("\"type\":\"ready\"") == 1);
   FakeConnection nbd;
@@ -815,6 +939,7 @@ void test_only_the_hub_gets_the_drive_over_ipv6() {
 void test_the_drive_is_served_over_ipv4_and_ipv6() {
   TemporaryImage image;
   HubSession session;
+  session.offer(image.path());
   const std::string serve = "{\"cmd\":\"serve\",\"path\":\"" + image.path() + "\"}";
   session.command(serve);
   CHECK(g_nbd_listener != nullptr);
@@ -938,6 +1063,9 @@ int main() {
   run_test("mock drive write past the end is reported as EIO", test_mock_drive_write_past_the_end_fails);
   run_test("serve opens the drive and holds it for the session", test_serve_holds_the_drive_for_the_session);
   run_test("serve of a drive that cannot be opened reports an error", test_serve_of_an_unopenable_drive_is_refused);
+  run_test("only a drive the client offered is served", test_only_an_offered_drive_is_served);
+  run_test("the mock drive is served once it has been listed", test_the_mock_drive_is_served_once_listed);
+  run_test("a scanned drive that is not a disk is refused", test_a_scanned_drive_must_be_a_disk);
   run_test("disks with mounted or swap partitions are in use", test_disks_in_use_are_recognised);
   run_test("every serve request is answered and served", test_every_serve_request_is_served);
   run_test("stop waits for the hub's NBD disconnect", test_stop_lets_the_hub_finish_with_the_drive);
