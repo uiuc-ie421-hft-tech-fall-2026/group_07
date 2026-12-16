@@ -450,15 +450,6 @@ class RoutineIntegrationTest(GatewayCase):
                           "Asserted"] for n in range(count)]
         self.work.state.write_text(json.dumps(state))
 
-    def wait_for(self, predicate):
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            value = predicate()
-            if value:
-                return value
-            time.sleep(0.05)
-        self.fail("timed out")
-
     def test_the_sweep_finds_a_full_log_and_an_approved_clear_runs_and_is_scored(self):
         admin, op, viewer = {"Cookie": "session=admin"}, {"Cookie": "session=op"}, {"Cookie": "session=view"}
         self.assertEqual(self.json_request("GET", "/hub/api/routine")[0], 401)
@@ -471,7 +462,10 @@ class RoutineIntegrationTest(GatewayCase):
         self.assertTrue(page["enabled"])
 
         # The evaluation plan, then the "fault": the log fills up.
-        plan = {"server": "x9-lab", "expected_first_tests": ["read_bmc_events"], "fault_injected_at": "now"}
+        # A time a little before, not "now" (unit-tested above): the sweep that detects the fault runs in
+        # another process, and the wall clock may step back between the two (WSL steps it every 30 s).
+        plan = {"server": "x9-lab", "expected_first_tests": ["read_bmc_events"],
+                "fault_injected_at": routine.iso(time.time() - 10)}
         self.assertEqual(self.json_request("POST", "/hub/api/routine/plan", plan, viewer)[0], 403)
         self.assertEqual(self.json_request("POST", "/hub/api/routine/plan", plan, op)[0], 200)
         self.fill_sel(85)
@@ -533,7 +527,7 @@ class RoutineIntegrationTest(GatewayCase):
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(scored.returncode, 0, scored.stderr)
         result = json.loads(scored.stdout)
-        self.assertEqual(result["summary"]["run_count"], 1)
+        self.assertEqual(result["summary"]["run_count"], 1, output.getvalue())
         self.assertTrue(result["runs"][0]["first_test_correct"])
         self.assertEqual(result["runs"][0]["outcome"], "done")
 

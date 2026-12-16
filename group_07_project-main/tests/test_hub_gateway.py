@@ -328,6 +328,18 @@ class GatewayCase(unittest.TestCase):
         status, _, raw = self.request(method, path, body, headers)
         return status, (json.loads(raw) if raw else None)
 
+    def wait_for(self, predicate, timeout=30):
+        """predicate()'s first truthy value. The deadline is generous and monotonic: the suite runs under
+        load, and the wall clock may step."""
+        deadline = time.monotonic() + timeout
+        while True:
+            value = predicate()
+            if value:
+                return value
+            if time.monotonic() > deadline:
+                self.fail(f"not reached within {timeout} s")
+            time.sleep(0.05)
+
     def mcp(self, token, message, **headers):
         return self.json_request("POST", "/mcp", message, {"Authorization": f"Bearer {token}", **headers})
 
@@ -541,12 +553,9 @@ class RecoveryApiTest(GatewayCase):
         decide = {"conversation": session["conversation"], "approve": True}
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, viewer)[0], 403)
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 200)
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            session = self.json_request("GET", "/hub/api/agent/recovery", headers=viewer)[1]["sessions"][0]
-            if session["state"] not in ("awaiting_approval", "recovering"):
-                break
-            time.sleep(0.05)
+        session = self.wait_for(lambda: next(
+            (s for s in self.json_request("GET", "/hub/api/agent/recovery", headers=viewer)[1]["sessions"][:1]
+             if s["state"] not in ("awaiting_approval", "recovering")), None))
         self.assertEqual(session["outcome"], "recovered")
         audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
         reset = [entry for entry in audit if entry["tool"] == "power"]
@@ -1262,10 +1271,7 @@ class HostedAgentTest(GatewayCase):
         started = self.service.agents.watch_once(background=True)
         self.assertEqual((started["kind"], started["started_as"]), ("watch", "watch"))
         self.assertEqual(started["title"], "Health check: is anything wrong with any server?")
-        for _ in range(100):
-            if self.service.agents.watch_state.get("last_result"):
-                break
-            time.sleep(0.05)
+        self.wait_for(lambda: self.service.agents.watch_state.get("last_result"))
         self.assertEqual(self.service.agents.watch_state["last_result"]["conversation"], started["id"])
         self.anthropic.replies = [message(block("text", text="Replace the CMOS battery."))]
         reply = self.chat("What should I do about it?", started["id"])
@@ -1487,11 +1493,8 @@ class FleetTest(GatewayCase):
         self.service.hub.targets.pop("x9-spare")
         status, reply = self.json_request("POST", "/hub/api/fleet/refresh", {}, self.OPERATOR)
         self.assertEqual((status, reply["checking"]), (202, ["x9-lab"]))
-        for _ in range(100):
-            _, fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)
-            if fleet["servers"][0]["checked"] and not fleet["servers"][0]["checking"]:
-                break
-            threading.Event().wait(0.1)
+        fleet = self.wait_for(lambda: (lambda f: f if f["servers"][0]["checked"] and not f["servers"][0]["checking"]
+                                       else None)(self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]))
         self.assertEqual(fleet["servers"][0]["state"], "attention")
         status, reply = self.json_request("POST", "/hub/api/fleet/summary", {}, self.OPERATOR)
         self.assertEqual(status, 400)  # the agent is off

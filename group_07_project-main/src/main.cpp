@@ -1315,6 +1315,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
+    // Mongoose logs a character at a time to stdout, which is fully buffered into the journal or a file:
+    // a line from the NBD thread could wait there until some later std::endl. Each line goes out whole.
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::signal(SIGINT, stop_server);
     std::signal(SIGTERM, stop_server);
     mkdir(s_upload_dir, 0755);

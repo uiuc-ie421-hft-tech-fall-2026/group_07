@@ -489,21 +489,16 @@ class ThermalApiTest(GatewayCase if GatewayCase else unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("only an admin", body["error"])
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, admin)[0], 200)
-        for _ in range(200):
-            plan = self.json_request("GET", f"/hub/api/thermal/plans/{plan['id']}", headers=viewer)[1]["plan"]
-            if plan["state"] not in ("awaiting_approval", "approved", "applying"):
-                break
-            threading.Event().wait(0.02)
+        path = f"/hub/api/thermal/plans/{plan['id']}"
+        plan = self.wait_for(lambda: (lambda p: p if p["state"] not in ("awaiting_approval", "approved", "applying")
+                                      else None)(self.json_request("GET", path, headers=viewer)[1]["plan"]))
         self.assertEqual(plan["state"], "settling")
         self.assertEqual(feed.controller.policy()["targets"], {"cpu": 65})
         self.assertEqual(self.json_request("POST", f"/hub/api/thermal/plans/{plan['id']}/cancel", {}, op)[0], 409)
         self.assertEqual(self.json_request("GET", "/hub/api/thermal/plans/tdeadbeef00", headers=viewer)[0], 404)
         # The hub writes a tool's audit record after the tool returns, which is after the plan's state moved.
-        for _ in range(200):
-            audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
-            if any(entry["tool"] == "apply_thermal_plan" for entry in audit):
-                break
-            threading.Event().wait(0.02)
+        audit = self.wait_for(lambda: (lambda a: a if any(entry["tool"] == "apply_thermal_plan" for entry in a)
+                                       else None)([json.loads(line) for line in self.work.audit.read_text().splitlines()]))
         self.assertTrue(any(entry["tool"] == "thermal_tuning_mode" and entry["actor"] == "alice" for entry in audit))
         self.assertTrue(any(entry["tool"] == "apply_thermal_plan" and entry["ok"] for entry in audit))
 

@@ -32,7 +32,11 @@ BOUNDARY = "KvmSystemIntegrationBoundary"
 class ServerTests(unittest.TestCase):
     # Extra server environment for particular tests.
     SERVER_ENV = {
+        # A lockout long enough that a slow request under load still lands inside it.
         "test_a_full_throttle_table_does_not_lift_a_lockout": {"KVM_LOGIN_LOCKOUT_S": "120"},
+        "test_tunnel_sign_ins_are_throttled_per_real_client": {"KVM_LOGIN_LOCKOUT_S": "120"},
+        "test_ipv6_sign_ins_are_throttled_per_64": {"KVM_LOGIN_LOCKOUT_S": "120"},
+        "test_failed_sign_ins_are_throttled_per_client_and_audited": {"KVM_LOGIN_LOCKOUT_S": "3"},
         "test_thermal_policy_and_dump_follow_the_roles": {"KVM_BMC_VERIFIED": "1"},
     }
 
@@ -620,8 +624,11 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn(PASSWORD, raw)
         self.assertNotIn("not-the-password", raw)
 
-        time.sleep(1.5)
-        self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
+        # Once the lockout ends, the right password signs in again.
+        deadline = time.monotonic() + 15
+        while (status := self.request("POST", "/api/auth/login", right)[0]) == 429 and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertEqual(status, 200)
 
     def test_tunnel_sign_ins_are_throttled_per_real_client(self):
         # Through the tunnel Caddy keeps Cloudflare's list and appends the tunnel's

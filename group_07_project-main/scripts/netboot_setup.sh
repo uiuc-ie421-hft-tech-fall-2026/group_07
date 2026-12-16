@@ -162,14 +162,15 @@ PY
 
 if [[ "$mode" == proxy ]]; then
   # The LAN address comes from the router or the system's network setup; never change it here.
-  if ! ip -o -4 addr show dev "$IFACE" | grep -Fq " $ADDR "; then
+  # (Not `ip ... | grep -q`: with pipefail, grep leaving at the first match can kill ip with SIGPIPE.)
+  if [[ "$(ip -o -4 addr show dev "$IFACE")" != *" $ADDR "* ]]; then
     echo "$IFACE does not have the address $ADDR. In proxy mode ADDR must be the hub's current LAN" \
       "address on $IFACE. Reserve it on the router so it does not change, or set ADDR=auto." >&2
     exit 1
   fi
 else
   ip link set dev "$IFACE" up
-  if ! ip -o -4 addr show dev "$IFACE" | grep -Fq " $ADDR "; then
+  if [[ "$(ip -o -4 addr show dev "$IFACE")" != *" $ADDR "* ]]; then
     ip -4 addr add "$ADDR" dev "$IFACE"
   fi
 fi
