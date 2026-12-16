@@ -15,8 +15,8 @@ if [[ $# -gt 2 ]]; then
 fi
 USER_NAME="${1:-admin}"
 ROLE="${2:-admin}"
-if [[ ! "$USER_NAME" =~ ^[a-zA-Z0-9_.-]+$ ]] || [[ "$ROLE" != admin && "$ROLE" != operator ]]; then
-  echo "Use a username containing letters, digits, _, ., or - and role admin or operator." >&2
+if [[ ! "$USER_NAME" =~ ^[a-zA-Z0-9_.-]+$ ]] || [[ "$ROLE" != admin && "$ROLE" != operator && "$ROLE" != viewer ]]; then
+  echo "Use a username containing letters, digits, _, ., or - and role admin, operator, or viewer." >&2
   exit 1
 fi
 if ! command -v argon2 >/dev/null || ! command -v openssl >/dev/null; then
