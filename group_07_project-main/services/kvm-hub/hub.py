@@ -9,8 +9,9 @@ Runs behind Caddy on 127.0.0.1:8003 and serves:
 /hub/api/...    the console's Hub page: connection details and setup commands,
                 tokens, network status, and the hosted agent (settings, chat,
                 approvals, alerts); the fleet view (every server's latest
-                health and the agent's summary, fleet.py); and screen readings
-                (screen_read.py). Uses the console's own sign-in.
+                health and the agent's summary, fleet.py); screen readings
+                (screen_read.py); and the rack layout (racks.py). Uses the
+                console's own sign-in.
 
     hub.py serve [--listen 127.0.0.1:8003]
     hub.py token add NAME [--access read|control|full] [--host HOST]
@@ -58,6 +59,7 @@ from playbook import Playbook  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
 import routine  # noqa: E402
+import racks as rack_layout  # noqa: E402
 from screen_read import ScreenReader  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
@@ -183,6 +185,7 @@ class HubService:
         self.screen = ScreenReader(hub, agents, agents.state_dir)
         hub.screen_reader = self.screen
         self.thermal = ThermalTuner(hub, agents, agents.state_dir)
+        self.racks = rack_layout.RackStore(agents.state_dir)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -494,6 +497,40 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(status, {"error": str(error)})
         return self.send_json(200, {"server": server, "reading": result})
 
+    def racks_api(self, method, name, rank, need):
+        """The rack layout (racks.py, docs/RACK.md): any signed-in role reads it, an admin saves it.
+        A save names the version it was edited from (If-Match or "version"); an older one is a 409."""
+        service = self.service
+        known = sorted(service.hub.targets) + [rack_layout.CONSOLE_ID]
+        can_edit = rank >= ROLE_RANK["admin"]
+        if method == "GET":
+            view = service.racks.view(known, can_edit)
+            return self.send_json(200, view, {"ETag": rack_layout.etag(view["version"])})
+        if method != "PUT":
+            return self.send_json(405, {"error": "use GET or PUT"}, {"Allow": "GET, PUT"})
+        if not need("admin"):
+            return
+        body = self.read_json()
+        version = rack_layout.parse_version(self.headers.get("If-Match"))
+        if version is None:
+            version = rack_layout.parse_version(body.get("version"))
+        if version is None:
+            return self.send_json(428, {"error": "send the version you edited (If-Match or version)"})
+        try:
+            record, notes = service.racks.save(body, version, known, name)
+        except rack_layout.RackError as error:
+            return self.send_json(400, {"error": str(error), "problems": error.problems})
+        except rack_layout.RackConflict as error:
+            return self.send_json(409, {"error": str(error), "current": service.racks.view(known, can_edit)})
+        service.hub.audit({"tool": "rack_layout_save", "actor": name, "ok": True,
+                           "arguments": {"version": record["version"], "racks": len(record["racks"]),
+                                         "items": sum(len(rack["items"]) for rack in record["racks"]),
+                                         "servers": sorted(item["server"] for rack in record["racks"]
+                                                           for item in rack["items"] if "server" in item)}})
+        view = service.racks.view(known, can_edit)
+        view["notes"] = notes
+        return self.send_json(200, view, {"ETag": rack_layout.etag(view["version"])})
+
     # /hub/api
 
     def console_api(self, method, path):
@@ -531,6 +568,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
                 return self.send_json(200, service.fleet.status())
+            if path == "racks":
+                return self.racks_api(method, name, rank, need)
             if path == "diagnostic-run" and method == "GET":
                 return self.send_json(200, {"run": service.diagnostic_run.current()})
             if path == "diagnostic-run" and method == "POST":

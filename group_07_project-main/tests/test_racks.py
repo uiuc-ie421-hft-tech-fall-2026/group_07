@@ -1,0 +1,197 @@
+"""The rack layout (services/kvm-hub/racks.py, docs/RACK.md): validation, storage and the hub's routes."""
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
+sys.path.insert(0, str(ROOT / "services/kvm-hub"))
+
+import racks  # noqa: E402
+from test_hub_gateway import GatewayCase  # noqa: E402
+
+KNOWN = ["x9-lab", "x10-db", racks.CONSOLE_ID]
+
+
+def layout(*rack_list):
+    return {"racks": list(rack_list)}
+
+
+def rack(name="Rack A", height=42, items=(), **extra):
+    return {"name": name, "height": height, "items": list(items), **extra}
+
+
+class ValidateTest(unittest.TestCase):
+    def problems(self, data, known=KNOWN):
+        with self.assertRaises(racks.RackError) as caught:
+            racks.validate(data, known)
+        return caught.exception.problems
+
+    def test_a_valid_layout_is_cleaned_sorted_and_given_ids(self):
+        clean, notes = racks.validate(layout(
+            rack("  Rack   A ", 42, [{"server": "x9-lab", "bottom": 10, "height": 2, "extra": 1},
+                                    {"kind": "switch", "label": "Core", "bottom": 42, "height": 1},
+                                    {"server": "@console", "bottom": 1, "height": 3.0}]),
+            rack("Lab", 12, id="rack-1")), KNOWN)
+        self.assertEqual(notes, [])
+        first, second = clean["racks"]
+        self.assertEqual((first["id"], first["name"], second["id"]), ("rack-2", "Rack A", "rack-1"))
+        self.assertEqual(first["items"], [{"server": "@console", "bottom": 1, "height": 3},
+                                          {"server": "x9-lab", "bottom": 10, "height": 2},
+                                          {"kind": "switch", "label": "Core", "bottom": 42, "height": 1}])
+
+    def test_bounds(self):
+        self.assertIn("does not fit a 12U rack",
+                      self.problems(layout(rack(height=12, items=[{"server": "x9-lab", "bottom": 12, "height": 2}])))[0])
+        self.assertIn("bottom U must be 1 or more",
+                      self.problems(layout(rack(items=[{"server": "x9-lab", "bottom": 0, "height": 1}])))[0])
+        self.assertIn("bottom U", self.problems(layout(rack(items=[{"server": "x9-lab", "bottom": True,
+                                                                      "height": 1}])))[0])
+        # The top U is usable.
+        racks.validate(layout(rack(height=12, items=[{"server": "x9-lab", "bottom": 12, "height": 1}])), KNOWN)
+
+    def test_heights(self):
+        for height in (0, 61, "42", 1.5, None):
+            self.assertIn("height must be 1 to 60 U", self.problems(layout(rack(height=height)))[0], height)
+        for height in (0, 61, 2.5):
+            self.assertIn("height must be 1 to 60 U", self.problems(layout(rack(
+                items=[{"server": "x9-lab", "bottom": 1, "height": height}])))[0])
+        racks.validate(layout(rack(height=1), rack(height=60)), KNOWN)
+
+    def test_overlaps_are_refused_with_both_names(self):
+        problems = self.problems(layout(rack(items=[
+            {"server": "x9-lab", "bottom": 10, "height": 2},
+            {"kind": "pdu", "label": "PDU 1", "bottom": 11, "height": 1}])))
+        self.assertEqual(problems, ["rack 'Rack A': PDU 1 overlaps x9-lab at U11"])
+        # Touching ranges are fine.
+        racks.validate(layout(rack(items=[{"server": "x9-lab", "bottom": 10, "height": 2},
+                                          {"kind": "blank", "bottom": 12, "height": 1}])), KNOWN)
+
+    def test_every_problem_is_reported(self):
+        problems = self.problems(layout(rack(name="", height=70), rack(items=[
+            {"kind": "toaster", "bottom": 1, "height": 1}, {"server": "../etc", "bottom": 2, "height": 1}])))
+        self.assertEqual(len(problems), 4, problems)
+
+    def test_a_server_is_placed_once_and_one_console(self):
+        self.assertIn("already placed", self.problems(layout(
+            rack(items=[{"server": "x9-lab", "bottom": 1, "height": 1}]),
+            rack("B", items=[{"server": "x9-lab", "bottom": 1, "height": 1}])))[0])
+        self.assertIn("only one server", self.problems(layout(rack(items=[
+            {"server": "x9-lab", "bottom": 1, "height": 1, "console": True},
+            {"server": "@console", "bottom": 2, "height": 1}])))[0])
+        clean, _ = racks.validate(layout(rack(items=[{"server": "x9-lab", "bottom": 1, "height": 1,
+                                                      "console": True}])), KNOWN)
+        self.assertIs(clean["racks"][0]["items"][0]["console"], True)
+
+    def test_unknown_servers_are_kept_and_noted(self):
+        clean, notes = racks.validate(layout(rack(items=[{"server": "old-name", "bottom": 5, "height": 1}])), KNOWN)
+        self.assertEqual(clean["racks"][0]["items"][0]["server"], "old-name")
+        self.assertEqual(notes, ["old-name is not in bmc-targets.ini (renamed or removed?)"])
+
+    def test_limits(self):
+        self.assertIn("at most 16 racks", self.problems(layout(*[rack(str(n)) for n in range(17)]))[0])
+        many = [{"kind": "blank", "bottom": n, "height": 1} for n in range(1, 61)]
+        self.assertIn("at most 240 items",
+                      self.problems(layout(*[rack(str(n), 60, many) for n in range(5)]))[0])
+        self.assertIn("racks list", self.problems({"racks": "no"})[0])
+        self.assertIn("id must be", self.problems(layout(rack(id="Rack A")))[0])
+        self.assertIn("used twice", self.problems(layout(rack(id="a"), rack("B", id="a")))[0])
+
+    def test_versions_parse_from_headers_and_json(self):
+        for value, expected in (('"racks-3"', 3), ('W/"racks-3"', 3), ("7", 7), (4, 4), (None, None),
+                                ("abc", None), (True, None)):
+            self.assertEqual(racks.parse_version(value), expected, value)
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.store = racks.RackStore(self.dir, clock=lambda: 1_800_000_000)
+
+    def test_save_bumps_the_version_and_refuses_a_stale_one(self):
+        self.assertEqual(self.store.view(KNOWN, False)["version"], 0)
+        record, _ = self.store.save(layout(rack(items=[{"server": "x9-lab", "bottom": 1, "height": 1}])),
+                                    0, KNOWN, "alice")
+        self.assertEqual((record["version"], record["updated_by"]), (1, "alice"))
+        with self.assertRaises(racks.RackConflict):
+            self.store.save(layout(), 0, KNOWN, "bob")
+        self.assertEqual(json.loads((self.dir / "racks.json").read_text())["version"], 1)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["racks.json"])  # no temp file left
+        view = self.store.view(KNOWN, True)
+        self.assertEqual(view["unplaced"], ["x10-db", "@console"])
+        self.assertEqual(view["missing"], [])
+        # A target removed from bmc-targets.ini shows as missing, not dropped.
+        view = self.store.view(["x10-db", "@console"], True)
+        self.assertEqual(view["missing"], ["x9-lab"])
+        self.assertEqual(view["racks"][0]["items"][0]["server"], "x9-lab")
+
+    def test_an_unreadable_file_is_reported_and_replaced_by_the_next_save(self):
+        (self.dir / "racks.json").write_text("{not json")
+        view = self.store.view(KNOWN, True)
+        self.assertEqual((view["version"], view["racks"]), (0, []))
+        self.assertIn("unreadable", view["load_error"])
+        self.store.save(layout(rack()), 0, KNOWN, "alice")
+        self.assertNotIn("load_error", self.store.view(KNOWN, True))
+
+
+class RackApiTest(GatewayCase):
+    ADMIN = {"Cookie": "session=admin"}
+    OPERATOR = {"Cookie": "session=op"}
+    VIEWER = {"Cookie": "session=view"}
+    LAYOUT = layout(rack(items=[{"server": "x9-lab", "bottom": 3, "height": 2, "console": True},
+                                {"kind": "switch", "label": "ToR", "bottom": 42, "height": 1}]))
+
+    def test_every_role_reads_and_only_an_admin_writes(self):
+        self.assertEqual(self.json_request("GET", "/hub/api/racks")[0], 401)
+        for headers, can_edit in ((self.VIEWER, False), (self.OPERATOR, False), (self.ADMIN, True)):
+            status, view = self.json_request("GET", "/hub/api/racks", headers=headers)
+            self.assertEqual((status, view["can_edit"], view["version"]), (200, can_edit, 0))
+            self.assertEqual(view["unplaced"], ["x9-lab", "@console"])
+        for headers in (self.VIEWER, self.OPERATOR):
+            status, reply = self.json_request("PUT", "/hub/api/racks", dict(self.LAYOUT, version=0), headers)
+            self.assertEqual((status, reply), (403, {"error": "admin role required"}))
+        self.assertFalse((self.temp / "agent" / "racks.json").exists())
+        self.assertEqual(self.json_request("POST", "/hub/api/racks", {}, self.ADMIN)[0], 405)
+
+    def test_save_with_a_version_audits_and_returns_the_new_etag(self):
+        status, headers, _ = self.request("GET", "/hub/api/racks", headers=self.ADMIN)
+        self.assertEqual(headers["ETag"], '"racks-0"')
+        self.assertEqual(self.json_request("PUT", "/hub/api/racks", self.LAYOUT, self.ADMIN)[0], 428)
+        status, headers, raw = self.request("PUT", "/hub/api/racks", self.LAYOUT,
+                                            {**self.ADMIN, "If-Match": '"racks-0"'})
+        view = json.loads(raw)
+        self.assertEqual((status, view["version"], headers["ETag"]), (200, 1, '"racks-1"'))
+        self.assertEqual(view["unplaced"], ["@console"])
+        self.assertEqual(view["racks"][0]["id"], "rack-1")
+        audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+        self.assertEqual((audit[-1]["tool"], audit[-1]["actor"], audit[-1]["arguments"]),
+                         ("rack_layout_save", "alice", {"version": 1, "racks": 1, "items": 2,
+                                                        "servers": ["x9-lab"]}))
+        # A second editor still on version 0 is refused and sees the current layout.
+        status, reply = self.json_request("PUT", "/hub/api/racks", dict(layout(), version=0), self.ADMIN)
+        self.assertEqual(status, 409)
+        self.assertIn("changed", reply["error"])
+        self.assertEqual(reply["current"]["version"], 1)
+        status, view = self.json_request("GET", "/hub/api/racks", headers=self.VIEWER)
+        self.assertEqual((view["version"], view["updated_by"], len(view["racks"][0]["items"])), (1, "alice", 2))
+
+    def test_invalid_layouts_list_their_problems(self):
+        bad = layout(rack(height=12, items=[{"server": "x9-lab", "bottom": 1, "height": 2},
+                                            {"kind": "pdu", "bottom": 2, "height": 1},
+                                            {"kind": "blank", "bottom": 12, "height": 2}]))
+        status, reply = self.json_request("PUT", "/hub/api/racks", dict(bad, version=0), self.ADMIN)
+        self.assertEqual(status, 400)
+        self.assertEqual(len(reply["problems"]), 2, reply)
+        status, reply = self.json_request("PUT", "/hub/api/racks", dict(layout(rack(items=[
+            {"server": "gone", "bottom": 1, "height": 1}])), version=0), self.ADMIN)
+        self.assertEqual((status, reply["missing"], reply["notes"]),
+                         (200, ["gone"], ["gone is not in bmc-targets.ini (renamed or removed?)"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

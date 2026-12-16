@@ -69,6 +69,11 @@ Hub page as a `[recovery]` conversation and goes through the same approval as th
 until it recovers or `recovery_timeout` runs out. Sessions are kept in `/var/lib/kvm/agent/recovery.json`;
 `GET /hub/api/agent/recovery/runs` and `hub.py recovery-runs` return them as `evaluation/score.py` records.
 
+`racks.py` is the rack layout (`docs/RACK.md`): racks with a height in U and each server (a `bmc-targets.ini`
+name, or `@console`) or other equipment at a U range. `GET /hub/api/racks` (any role) feeds the console's 2D and
+3D rack views; `PUT` (admin) validates bounds and overlaps, refuses a stale version (409) and is audited
+`rack_layout_save`. Stored in `/var/lib/kvm/agent/racks.json`.
+
 `screen_read.py` reads a server's screen (`docs/SCREEN-READING.md`): kvm-mcp's `read_screen` tool, which the
 hosted agent, `/mcp` clients, the recovery and diagnostic playbooks and the Servers page's **Screen** card
 (`web/screen_read.js`, `/hub/api/screen`) use. A vision model turns one BMC screenshot (or capture frame) into a

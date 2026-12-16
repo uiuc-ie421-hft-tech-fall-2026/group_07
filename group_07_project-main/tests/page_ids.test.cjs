@@ -16,6 +16,14 @@ for (const page of pages) {
   pageIds[page] = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
   for (const match of html.matchAll(/<script[^>]*\bsrc="\/?([^"?]+)/g)) (loadedBy[match[1]] ||= []).push(page);
 }
+// A script fetched later with import("./x.js") (rack_3d.js) belongs to the pages of the script that imports it.
+for (const [script, where] of Object.entries({ ...loadedBy })) {
+  if (!fs.existsSync(path.join(WEB, script))) continue;
+  const source = fs.readFileSync(path.join(WEB, script), "utf8");
+  for (const match of source.matchAll(/\bimport\(\s*["'`]\.\/([A-Za-z0-9_.-]+\.js)/g)) {
+    loadedBy[match[1]] = [...new Set([...(loadedBy[match[1]] || []), ...where])];
+  }
+}
 
 // Ids a script builds from a prefix, e.g. $(prefix + "-select") in hub.js.
 const BUILT = {

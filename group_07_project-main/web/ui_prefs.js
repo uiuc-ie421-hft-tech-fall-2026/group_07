@@ -1,0 +1,236 @@
+// Per-browser UI preferences and the Settings panel behind the gear button.
+//
+// Every page loads this first (a plain, non-deferred script in <head>), so the
+// preferences are known before anything paints or starts polling.
+//
+// Stable API (other scripts and the performance work depend on these names):
+//
+//   window.uiPrefs.get(name)          one preference's current value
+//   window.uiPrefs.all()              a copy of every preference
+//   window.uiPrefs.set(name, value)   change one (invalid values are ignored)
+//   window.uiPrefs.update({...})      change several at once
+//   window.uiPrefs.reset()            back to the defaults
+//   window.uiPrefs.reducedMotion()    perfMode, or the system's prefers-reduced-motion
+//
+//   document event "kvm-ui-prefs"     CustomEvent (bubbles to window), detail {prefs, changed: [names]};
+//                                     fired after every change, including one made in
+//                                     another tab of the same browser.
+//
+// Preferences (defaults in DEFAULTS):
+//   rackView      "2d" | "3d"   the rack page's view (2D elevation or 3D aisle)
+//   perfMode      boolean       performance mode: 2D only, no animations or
+//                               transitions, and slower polling (polling code reads
+//                               uiPrefs.get("perfMode"))
+//   landing       "rack" | "console" | "servers"   what "/" opens without a #view
+//   showUnplaced  boolean       list servers that have no rack position beside the rack
+//
+// Stored in localStorage under "kvm-ui-prefs" as {"v": 1, "prefs": {...}}. An older
+// "rack-view-mode" value is moved in once. Unreadable JSON falls back to the defaults.
+// These are conveniences only: nothing here changes what the server allows.
+(function (root) {
+  "use strict";
+  const STORAGE_KEY = "kvm-ui-prefs";
+  const VERSION = 1;
+  const LEGACY_RACK_KEY = "rack-view-mode";
+  const EVENT = "kvm-ui-prefs";
+  const DEFAULTS = Object.freeze({ rackView: "2d", perfMode: false, landing: "rack", showUnplaced: true });
+  const CHOICES = { rackView: ["2d", "3d"], landing: ["rack", "console", "servers"] };
+
+  function valid(name, value) {
+    if (!(name in DEFAULTS)) return false;
+    if (CHOICES[name]) return CHOICES[name].includes(value);
+    return typeof value === typeof DEFAULTS[name];
+  }
+
+  function clean(raw) {
+    const prefs = { ...DEFAULTS };
+    if (raw && typeof raw === "object") {
+      for (const name of Object.keys(DEFAULTS)) if (valid(name, raw[name])) prefs[name] = raw[name];
+    }
+    return prefs;
+  }
+
+  // storage: a localStorage-like object (or null); target: where the change event goes;
+  // media: matchMedia, for prefers-reduced-motion.
+  function createUiPrefs(storage, target, media) {
+    function read() {
+      let text = null;
+      try { text = storage ? storage.getItem(STORAGE_KEY) : null; } catch (error) { text = null; }
+      if (text != null) {
+        try {
+          const parsed = JSON.parse(text);
+          return clean(parsed && parsed.v === VERSION ? parsed.prefs : null);
+        } catch (error) {
+          return { ...DEFAULTS };
+        }
+      }
+      // First run with this module: take over the rack page's older setting.
+      const prefs = { ...DEFAULTS };
+      let legacy = null;
+      try { legacy = storage ? storage.getItem(LEGACY_RACK_KEY) : null; } catch (error) { legacy = null; }
+      if (legacy === "2d" || legacy === "3d") {
+        prefs.rackView = legacy;
+        write(prefs);
+        try { storage.removeItem(LEGACY_RACK_KEY); } catch (error) { /* keep going */ }
+      }
+      return prefs;
+    }
+    function write(prefs) {
+      try { if (storage) storage.setItem(STORAGE_KEY, JSON.stringify({ v: VERSION, prefs })); } catch (error) {
+        /* private mode or full storage: the change still applies to this page */
+      }
+    }
+    let prefs = read();
+
+    function emit(changed) {
+      if (!changed.length || !target || typeof target.dispatchEvent !== "function") return;
+      const Event = root.CustomEvent || (typeof CustomEvent === "function" ? CustomEvent : null);
+      if (!Event) return;
+      // bubbles: listeners on window (web/poll.js, servers.js) hear it as well as those on document
+      target.dispatchEvent(new Event(EVENT, { bubbles: true, detail: { prefs: { ...prefs }, changed } }));
+    }
+    function apply(next) {
+      const changed = Object.keys(DEFAULTS).filter((name) => next[name] !== prefs[name]);
+      prefs = next;
+      if (changed.length) write(prefs);
+      emit(changed);
+      return changed;
+    }
+    const api = {
+      STORAGE_KEY, EVENT, DEFAULTS,
+      get: (name) => prefs[name],
+      all: () => ({ ...prefs }),
+      set(name, value) {
+        if (!valid(name, value)) return false;
+        return apply({ ...prefs, [name]: value }).length > 0;
+      },
+      update(values) {
+        const next = { ...prefs };
+        for (const [name, value] of Object.entries(values || {})) if (valid(name, value)) next[name] = value;
+        return apply(next);
+      },
+      reset() { return apply({ ...DEFAULTS }); },
+      reducedMotion() {
+        if (prefs.perfMode) return true;
+        try { return !!(media && media("(prefers-reduced-motion: reduce)").matches); } catch (error) { return false; }
+      },
+      // Another tab wrote the key: take its values without writing them back.
+      reload() {
+        const next = read();
+        const changed = Object.keys(DEFAULTS).filter((name) => next[name] !== prefs[name]);
+        prefs = next;
+        emit(changed);
+        return changed;
+      },
+    };
+    return api;
+  }
+
+  // --- the Settings panel ------------------------------------------------------------
+
+  const PANEL_HTML = `
+    <div class="ui-settings-head"><h2 id="ui-settings-title">Settings</h2>
+      <button type="button" class="icon-btn ui-settings-close" data-close aria-label="Close settings">×</button></div>
+    <p class="ui-settings-note">Saved in this browser only.</p>
+    <fieldset class="ui-settings-field"><legend>Rack view <small>applies now</small></legend>
+      <label><input type="radio" name="ui-rackView" value="2d"> 2D elevation</label>
+      <label><input type="radio" name="ui-rackView" value="3d"> 3D aisle</label>
+      <small class="ui-settings-hint" data-perf-hint hidden>Performance mode keeps the rack in 2D.</small>
+    </fieldset>
+    <label class="ui-settings-check"><input type="checkbox" name="ui-perfMode">
+      <span>Performance mode <small>2D only and no motion now; slower status polling from the next load</small></span></label>
+    <label class="ui-settings-check"><input type="checkbox" name="ui-showUnplaced">
+      <span>Show unplaced servers beside the rack <small>applies now</small></span></label>
+    <label class="ui-settings-field ui-settings-select"><span>Home page <small>next time you open the console</small></span>
+      <select name="ui-landing">
+        <option value="rack">Rack view</option><option value="console">Console</option><option value="servers">Servers</option>
+      </select></label>
+    <div class="ui-settings-actions"><button type="button" class="btn-text" data-reset>Reset to defaults</button></div>`;
+
+  function applyDocument(prefs, doc) {
+    const html = doc.documentElement;
+    if (html && html.classList) html.classList.toggle("perf-mode", !!prefs.get("perfMode"));
+  }
+
+  function setupPanel(prefs, doc) {
+    const button = doc.getElementById("ui-settings-btn");
+    if (!button) return;
+    const panel = doc.createElement("div");
+    panel.id = "ui-settings";
+    panel.className = "ui-settings";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-labelledby", "ui-settings-title");
+    panel.hidden = true;
+    panel.innerHTML = PANEL_HTML;
+    doc.body.append(panel);
+    button.setAttribute("aria-controls", "ui-settings");
+    button.setAttribute("aria-expanded", "false");
+
+    const field = (name) => panel.querySelector(`[name="ui-${name}"]`);
+    function sync() {
+      const values = prefs.all();
+      for (const radio of panel.querySelectorAll('[name="ui-rackView"]')) {
+        radio.checked = radio.value === (values.perfMode ? "2d" : values.rackView);
+        radio.disabled = values.perfMode && radio.value === "3d";
+      }
+      panel.querySelector("[data-perf-hint]").hidden = !values.perfMode;
+      field("perfMode").checked = values.perfMode;
+      field("showUnplaced").checked = values.showUnplaced;
+      field("landing").value = values.landing;
+    }
+    panel.addEventListener("change", (event) => {
+      const name = (event.target.name || "").replace(/^ui-/, "");
+      if (!(name in DEFAULTS)) return;
+      prefs.set(name, event.target.type === "checkbox" ? event.target.checked : event.target.value);
+    });
+    panel.querySelector("[data-reset]").addEventListener("click", () => prefs.reset());
+    doc.addEventListener(EVENT, sync);
+
+    const focusable = () => [...panel.querySelectorAll("button, input, select")].filter((node) => !node.disabled);
+    function open() {
+      sync();
+      panel.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      (focusable()[1] || focusable()[0])?.focus();
+    }
+    function close(restore = true) {
+      if (panel.hidden) return;
+      panel.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+      if (restore) button.focus();
+    }
+    button.addEventListener("click", () => (panel.hidden ? open() : close()));
+    panel.querySelector("[data-close]").addEventListener("click", () => close());
+    panel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); close(); return; }
+      if (event.key !== "Tab") return;
+      const nodes = focusable();
+      if (!nodes.length) return;
+      const first = nodes[0], last = nodes[nodes.length - 1];
+      if (event.shiftKey && doc.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first.focus(); }
+    });
+    doc.addEventListener("pointerdown", (event) => {
+      if (!panel.hidden && !panel.contains(event.target) && !button.contains(event.target)) close(false);
+    });
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { createUiPrefs, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT };
+  }
+  if (typeof document !== "undefined" && root && !root.uiPrefs) {
+    let storage = null;
+    try { storage = root.localStorage; } catch (error) { storage = null; }
+    const prefs = createUiPrefs(storage, document, root.matchMedia ? root.matchMedia.bind(root) : null);
+    root.uiPrefs = prefs;
+    applyDocument(prefs, document);
+    document.addEventListener(EVENT, () => applyDocument(prefs, document));
+    root.addEventListener("storage", (event) => { if (event.key === STORAGE_KEY) prefs.reload(); });
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => setupPanel(prefs, document));
+    } else {
+      setupPanel(prefs, document);
+    }
+  }
+})(typeof window !== "undefined" ? window : globalThis);
