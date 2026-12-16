@@ -21,9 +21,10 @@ Detection is deliberately conservative. A proposal needs all of:
 5. When several servers have checks, not all of them failing at once, which
    points at the hub's own network instead.
 
-The console's video (a frozen or black frame) and new BMC events are recorded
-as evidence only, never as a trigger: a host whose display has gone to sleep
-looks the same as a hung one on the screen. One proposal is made per outage: a
+The console's video (a frozen or black frame), a reading of the screen
+(read_screen: its state and summary, docs/SCREEN-READING.md) and new BMC events
+are recorded as evidence only, never as a trigger: a host whose display has gone
+to sleep looks the same as a hung one on the screen. One proposal is made per outage: a
 declined or unsuccessful one is not repeated until the check has passed again
 (or an operator asks for a new check).
 
@@ -112,6 +113,20 @@ def probe(check, timeout=3.0):
         return {"ok": False, "detail": "ping timed out"}
     except (OSError, ValueError) as error:
         return {"ok": False, "detail": (str(error) or type(error).__name__)[:120]}
+
+
+def screen_note(screen):
+    """One sentence on what the screen showed, for the proposal's text; empty without a reading."""
+    if not screen:
+        return ""
+    if screen.get("state") == "unavailable":
+        return f" The screen could not be read ({screen.get('detail', 'no frame')})."
+    note = f" The screen reads {screen.get('state')}: {screen.get('summary', '')}".rstrip()
+    if screen.get("state") == "blank_or_asleep":
+        note += " A sleeping display alone is not a sign of a hang."
+    if screen.get("stale"):
+        note += " (an earlier reading: the screen model is rate limited)"
+    return note
 
 
 def slug(text):
@@ -330,7 +345,22 @@ class HungHostRecovery:
                        "bmc_health": {"reachable": True, "stale": False}, "bmc_sensors": sensors}
         return "propose", {"power": power, "attention": overview.get("attention") or [],
                            "sensor_problems": sensors[:20], "observation": observation,
-                           "console_frame_age_s": self._frame_age(name)}
+                           "console_frame_age_s": self._frame_age(name), "screen": self._screen(name)}
+
+    def _screen(self, name):
+        """What the screen shows before a reset is proposed (read_screen), as evidence; None when the hub
+        has no screen reader. Never raises: a failed read is recorded as unavailable."""
+        if getattr(self.hub, "screen_reader", None) is None:
+            return None
+        try:
+            reading, _ = self.hub.call("read_screen", {"server": name}, caller=self.CALLER)
+        except Exception as error:
+            return {"state": "unavailable", "detail": (str(error) or type(error).__name__)[:200]}
+        keys = ("state", "summary", "confidence", "method", "source", "read_at", "cached", "rate_limited", "stale")
+        shown = {key: reading[key] for key in keys if key in reading}
+        if (reading.get("fields") or {}).get("panic_reason"):
+            shown["panic_reason"] = reading["fields"]["panic_reason"]
+        return shown
 
     def _propose(self, name, entry, evidence, now):
         target = self.hub.targets[name]
@@ -349,6 +379,7 @@ class HungHostRecovery:
             "evidence": {"power": evidence["power"], "attention": evidence["attention"],
                          "sensor_problems": evidence["sensor_problems"],
                          "console_frame_age_s": evidence["console_frame_age_s"],
+                         "screen": evidence.get("screen"),
                          "last_check": entry.get("last"), "events_before": events},
             "proposal": {"tool": "power", "arguments": {"server": name, "action": "reset"}, "title": title,
                          "level": "control"},
@@ -372,7 +403,7 @@ class HungHostRecovery:
         text = (f"{name} looks hung: its power is on (BMC), but {check} failed {entry['failed']} times in a row "
                 f"over {span} s. First test: {decision['next_test']['id']}. I propose a hard reset through the "
                 f"BMC. A reset loses anything unsaved on {name}. After it I will watch {check} for up to "
-                f"{session['recovery_timeout_s']} s.")
+                f"{session['recovery_timeout_s']} s." + screen_note(evidence.get("screen")))
         if blocked:
             self.agents.record_alert(f"ALERT: {name} looks hung (power on, {check} failing); no reset proposed: "
                                      f"{blocked}")

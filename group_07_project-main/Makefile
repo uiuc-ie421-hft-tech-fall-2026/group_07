@@ -261,6 +261,12 @@ test-diagnostic-run:
 test-recovery:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_recovery
 
+# Screen reading (S6): blank-frame checks, reply validation, cache, rate limit, providers, read_screen, routes.
+.PHONY: test-screen-read
+test: test-screen-read
+test-screen-read:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read
+
 # BIOS optimize mode: catalog, fake Redfish BIOS, plans, approval, apply, verify, the /hub/api/bios routes.
 .PHONY: test-bios-optimize
 test: test-bios-optimize

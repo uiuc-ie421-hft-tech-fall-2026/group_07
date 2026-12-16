@@ -8,9 +8,9 @@ Runs behind Caddy on 127.0.0.1:8003 and serves:
 /ca.crt         the hub's HTTPS root certificate, so a new PC can trust the hub.
 /hub/api/...    the console's Hub page: connection details and setup commands,
                 tokens, network status, and the hosted agent (settings, chat,
-                approvals, alerts); and the fleet view (every server's latest
-                health and the agent's summary, fleet.py). Uses the console's
-                own sign-in.
+                approvals, alerts); the fleet view (every server's latest
+                health and the agent's summary, fleet.py); and screen readings
+                (screen_read.py). Uses the console's own sign-in.
 
     hub.py serve [--listen 127.0.0.1:8003]
     hub.py token add NAME [--access read|control|full] [--host HOST]
@@ -57,6 +57,7 @@ from playbook import Playbook  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
 import routine  # noqa: E402
+from screen_read import ScreenReader  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
@@ -177,6 +178,9 @@ class HubService:
         self.recovery = HungHostRecovery(hub, agents, agents.state_dir)
         self.bios = BiosOptimizer(hub, agents, agents.state_dir)
         self.routine = routine.RoutineActions(hub, agents, agents.state_dir)
+        # read_screen (kvm-mcp) for the hosted agent, /mcp clients, the playbooks and the Servers page.
+        self.screen = ScreenReader(hub, agents, agents.state_dir)
+        hub.screen_reader = self.screen
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -262,6 +266,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def send_bytes(self, status, data, content_type):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def send_empty(self, status, headers=None):
         self.send_response(status)
@@ -455,6 +468,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(status, {"error": str(error)})
         return self.send_json(200, result)
 
+    def screen_api(self, method, server, name, need):
+        """Screen readings on the Servers page: POST reads the screen now (operators: it may call the
+        model), through the same read_screen tool and audit record as the agent's."""
+        hub = self.service.hub
+        if server not in hub.targets:
+            return self.send_json(404, {"error": "server not found"})
+        if not need("operator"):
+            return
+        source = self.read_json().get("source") or "auto"
+        try:
+            result, _ = hub.call("read_screen", {"server": server, "source": source},
+                                 caller={"name": "console:" + name, "access": "read"})
+        except mcp.ToolError as error:
+            status = {"denied": 403, "unsupported": 409, "unavailable": 503}.get(error.kind, 400)
+            return self.send_json(status, {"error": str(error)})
+        except IpmiError as error:
+            status = {"busy": 409, "invalid": 400}.get(getattr(error, "kind", ""), 503)
+            return self.send_json(status, {"error": str(error)})
+        return self.send_json(200, {"server": server, "reading": result})
+
     # /hub/api
 
     def console_api(self, method, path):
@@ -568,6 +601,18 @@ class Handler(BaseHTTPRequestHandler):
                     {"server": server, "sources": list(target.get("vmedia_sources") or [])}
                     for server, target in sorted(service.hub.targets.items())],
                     "can_mount": rank >= ROLE_RANK["operator"]})
+            if path == "screen" and method == "GET":
+                return self.send_json(200, dict(service.screen.overview(),
+                                                can_read=rank >= ROLE_RANK["operator"]))
+            match = re.fullmatch(r"screen/([A-Za-z0-9_.-]{1,64})", path)
+            if match and method == "POST":
+                return self.screen_api(method, match.group(1), name, need)
+            match = re.fullmatch(r"screen/([A-Za-z0-9_.-]{1,64})/frame", path)
+            if match and method == "GET":
+                frame = service.screen.frame(match.group(1)) if match.group(1) in service.hub.targets else None
+                if frame is None:
+                    return self.send_json(404, {"error": "no screen frame kept for this server"})
+                return self.send_bytes(200, *frame)
             match = re.fullmatch(r"vmedia/([A-Za-z0-9_.-]{1,64})", path)
             if match and method in ("GET", "POST"):
                 return self.vmedia_api(method, match.group(1), name, need)

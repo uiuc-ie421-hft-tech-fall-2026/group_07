@@ -197,6 +197,9 @@ def make_target(name, values, base_dir=None, read_file=None):
         "os_check": os_check,
         "recovery_timeout": int(recovery_timeout),
         "vmedia_sources": vmedia_sources,
+        # This server's VGA is wired to the hub's own video capture (kvm-web), so read_screen may use
+        # that frame when the BMC has no screenshot (docs/SCREEN-READING.md).
+        "capture": _flag(values.get("capture"), "capture", False),
     }
 
 

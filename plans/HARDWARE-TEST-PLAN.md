@@ -362,7 +362,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | S3 | A reviewed X9 board map: the map API and SVG view exist, with no X9 map installed. |
 | S4 | Thermal camera preview: not built. |
 | S5 | 5G and WireGuard failover. The software half is built (`kvm-uplink`, `GET /hub/api/uplink`, `docs/UPLINK-FAILOVER.md`) and tested in network namespaces. Not yet tested with a real modem, VPS or WireGuard handshake. |
-| S6 | Remote VLM: only the bounded screen read exists, and it needs T6. |
+| S6 | Remote VLM, built 2026-12-15 (`docs/SCREEN-READING.md`): `read_screen` turns a BMC screenshot (or, for a server marked `capture = 1`, the capture frame) into a state, the visible text, key fields and a summary. Blank frames are recognised without a model; a cache and a rate limit bound the cost. It is evidence in hung-host recovery and the diagnostic run, and the Servers page has a Screen card. Tested on fakes only: not yet run on the X9's screenshot, and the capture path needs T6. |
 | S7 | BIOS optimize mode, built 2026-12-15 (`docs/BIOS-OPTIMIZE.md`). It compares settings with a profile and plans the changes; only an admin can approve. The X9 gets a checklist and Redfish boards get pending settings. Off by default and untested on hardware. |
 | S8 | Rack map: live, done. |
 | R1 / R2 / R3 | Chip sparing, JTAG and Android IR: notes or a probe only, with no hardware operation. |

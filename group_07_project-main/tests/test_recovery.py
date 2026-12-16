@@ -329,6 +329,47 @@ class ApprovalTest(RecoveryCase):
             self.recovery.plan("x9", fault_injected_at="yesterday")
 
 
+class ScreenEvidenceTest(RecoveryCase):
+    """With the hub's screen reader, the proposal records what the screen showed; it never decides."""
+
+    def screen(self, reading):
+        self.hub.screen_reader = object()
+        answer = self.hub.call
+
+        def call(name, args, caller):
+            if name != "read_screen":
+                return answer(name, args, caller)
+            self.hub.calls.append((name, dict(args), dict(caller)))
+            if isinstance(reading, Exception):
+                raise reading
+            return dict(reading), []
+        self.hub.call = call
+
+    def test_the_screen_state_is_recorded_before_the_reset_is_proposed(self):
+        self.screen({"state": "kernel_panic", "summary": "Kernel panic - not syncing.", "confidence": 0.9,
+                     "method": "model", "source": "bmc preview", "text_lines": ["secret-ish text"],
+                     "fields": {"panic_reason": "VFS: Unable to mount root fs"}})
+        session, conversation = self.hang()
+        screen = session["evidence"]["screen"]
+        self.assertEqual((screen["state"], screen["panic_reason"]), ("kernel_panic", "VFS: Unable to mount root fs"))
+        self.assertNotIn("text_lines", screen)
+        self.assertIn("The screen reads kernel_panic", conversation.events[1]["text"])
+        reads = [call for call in self.hub.calls if call[0] == "read_screen"]
+        self.assertEqual(reads, [("read_screen", {"server": "x9"}, {"name": "recovery", "access": "read"})])
+        self.assertNotIn("power", self.hub.tools())   # the reading is evidence, not an action
+
+    def test_a_sleeping_display_is_noted_but_still_proposed(self):
+        self.screen({"state": "blank_or_asleep", "summary": "The screen is uniformly dark.", "method": "local"})
+        session, conversation = self.hang()
+        self.assertIn("A sleeping display alone is not a sign of a hang", conversation.events[1]["text"])
+
+    def test_an_unreadable_screen_is_recorded_as_unavailable(self):
+        self.screen(OSError("no preview"))
+        session, conversation = self.hang()
+        self.assertEqual(session["evidence"]["screen"], {"state": "unavailable", "detail": "no preview"})
+        self.assertIn("could not be read (no preview)", conversation.events[1]["text"])
+
+
 class ProbeTest(unittest.TestCase):
     def test_ssh_check_needs_a_banner_and_tcp_only_a_connection(self):
         import socket

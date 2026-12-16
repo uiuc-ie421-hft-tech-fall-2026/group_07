@@ -52,10 +52,18 @@ The hub proposes a reset only when all of the following are true:
 Off, unreachable and recently power-cycled servers are read again every 60 s
 while their check keeps failing.
 
-A frozen or black console picture and new BMC events are recorded as evidence
-only. They are never a reason to propose. On the X9, the BMC video that looked
-broken turned out to be the host's display asleep, and a sleeping display
-looks the same as a hung host.
+A frozen or black console picture, a reading of the screen and new BMC events
+are recorded as evidence only. They are never a reason to propose. On the X9,
+the BMC video that looked broken turned out to be the host's display asleep,
+and a sleeping display looks the same as a hung host.
+
+Before it proposes, the hub reads the screen once with `read_screen`
+([SCREEN-READING.md](SCREEN-READING.md)) and keeps its state, summary and any
+panic reason in the session's `evidence.screen`. The proposal's text says what
+the screen showed, for example "The screen reads kernel_panic: …", and notes
+that a sleeping display alone is not a sign of a hang. A screen that cannot be
+read is recorded as `unavailable`. The cache and rate limit bound the cost; the
+screen text itself is not kept in the session.
 
 The hub makes **one proposal per outage**. If the reset is declined, expires
 or does not bring the server back, the hub does not propose again until the

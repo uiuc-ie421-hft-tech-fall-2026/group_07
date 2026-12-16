@@ -43,6 +43,14 @@ class DiagnosticRun:
                     sources[label] = {"status": "observed", "data": data}
                 except Exception as error:
                     sources[label] = {"status": "unavailable", "detail": str(error)[:300]}
+            if getattr(self.hub, "screen_reader", None) is not None:
+                # What the screen shows (read_screen: cache and rate limit bound the model's cost).
+                try:
+                    data, _ = self.hub.call("read_screen", {"server": server},
+                                            caller={"name": "diagnostic:" + actor, "access": "read"})
+                    sources["screen"] = {"status": "observed", "data": data}
+                except Exception as error:
+                    sources["screen"] = {"status": "unavailable", "detail": str(error)[:300]}
             try:
                 request = urllib.request.Request(self.auth_url + "/api/agent/observation",
                                                  headers={"Cookie": cookie})

@@ -69,6 +69,12 @@ Hub page as a `[recovery]` conversation and goes through the same approval as th
 until it recovers or `recovery_timeout` runs out. Sessions are kept in `/var/lib/kvm/agent/recovery.json`;
 `GET /hub/api/agent/recovery/runs` and `hub.py recovery-runs` return them as `evaluation/score.py` records.
 
+`screen_read.py` reads a server's screen (`docs/SCREEN-READING.md`): kvm-mcp's `read_screen` tool, which the
+hosted agent, `/mcp` clients, the recovery and diagnostic playbooks and the Servers page's **Screen** card
+(`web/screen_read.js`, `/hub/api/screen`) use. A vision model turns one BMC screenshot (or capture frame) into a
+state, the visible text and a summary. A blank frame is recognised on the hub without a model, a frame read
+before comes from a cache, and `SCREEN_MAX_PER_HOUR` / `SCREEN_MIN_INTERVAL_S` cap the model calls.
+
 `routine.py` is the agent's unattended routine work (`docs/ROUTINE-CHECKS.md`). `kvm-routine.timer` runs
 `hub.py routine-sweep` once a day: a read-only sweep of every server (power, sensors, chassis faults, the event
 log) that writes a dated report to `/var/lib/kvm/agent/routine/reports/`, files findings in `routine.json`

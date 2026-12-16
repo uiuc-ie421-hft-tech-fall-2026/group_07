@@ -101,3 +101,17 @@ These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy th
     - `systemctl enable --now kvm-uplink`.
 
     Then unplug the site LAN and time how long until the console works again (the plan says under 60 s). Plug it back in and confirm that traffic returns to the LAN.
+
+## Screen reading (S6, 2026-12-15)
+
+From `claude/s6-vlm` (`docs/SCREEN-READING.md`). Deploy it first. The hub agent's provider must be set, and for a local endpoint `SCREEN_MODEL` must name a vision model. Each read costs one model call unless the screen is blank or unchanged.
+
+36. **Read the X9's screen in BIOS setup.** Reboot the X9 into setup (Del during POST, through the BMC console). Then, on the Servers page's **Screen** card, pick `x9-lab` and press **Read screen**. Check that:
+    - the state is `bios_setup`;
+    - the text lines match the screen;
+    - `selected_item` names the highlighted entry.
+
+    Also try it with the browser BMC console open: the reading should say it came from the `hub browser console`.
+37. **Read it at GRUB and at a login prompt.** Read the screen again at the GRUB menu (expect `bootloader`, with the highlighted entry) and at the text login prompt (expect `login_prompt`, and `hostname` if the prompt shows one). Then leave the server idle until its display sleeps and read once more. Expect `blank_or_asleep` with `method` `local` or the "no preview" note, and no model call. Note any misreadings and the confidence of each, and press **Read screen** twice on an unchanged screen to confirm that the second answer is `cached`.
+38. **Ask the hub agent.** In a Hub page chat, ask "what is on x9-lab's screen?". It should call `read_screen`, and the audit log (Activity) should show a `read_screen` record with the state but no screen text. If you use a local endpoint, try it once without `SCREEN_MODEL` too: the reading should say that the model cannot read images.
+39. **Later, on VGA capture (after T6).** Set `capture = 1` in the X9's section of `/etc/kvm/bmc-targets.ini` and restart kvm-hub. Repeat 36 and 37 with `source` `capture` (through the agent: "read x9-lab's screen from the capture"). Note whether a black capture frame is caught locally: JPEG frames are checked on the hub only when `python3-pil` is installed.
