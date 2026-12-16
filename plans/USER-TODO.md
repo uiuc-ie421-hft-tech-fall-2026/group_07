@@ -50,12 +50,9 @@ Written 2026-12-15, after the hardware test pass on the X9 and the Orange Pi hub
 Deploy `main` to the hub first (it has all four). Each item needs the hub with sudo, and the X9.
 
 23. **T9, rescue with a network disk (M4).** Run `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py apply`, adding `--target-ip` if the X9's address changed, and read its warnings. Then follow `plans/07-diskless-netboot/04-t9-live-test.md`: boot rescue, `rescue-work mount`, write a probe, reboot into rescue again, check the probe, run the collectors, look at Inventory and Diagnose, and time power-on to the shell. Netboot is already on. Undo: `… rescue_nfs_test.py undo`.
-24. **BMC virtual media (M6).** Put a small ISO (under 2 GiB) in `/var/lib/kvm/images`. Then:
-    - Run `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh setup --bmc 192.168.50.11 --iface end0.10`.
-    - Add `vmedia_sources = smb://<hub address on end0.10>/vmedia/` under `[x9-lab]` in `/etc/kvm/bmc-targets.ini`, then restart kvm-hub.
-    - Call `mount_virtual_media` (see `docs/BMC-VIRTUAL-MEDIA.md` § Live test).
-    - On the X9, check that a new `srN` appears and its sha256 matches the ISO.
-    - Undo with `… bmc_vmedia_share.sh undo`.
+24. **BMC virtual media (M6).** The hub now has a dedicated share at `/var/lib/kvm/vmedia-test`, served to the X9 alone on `192.168.50.2:445`, and `[x9-lab]` has `vmedia_sources = smb://192.168.50.2/vmedia/`. A small `probe.iso` was inserted and ejected through the BMC tab route on 2026-12-15; the X9 BMC returned `VMCOMCODE=001` and CD status `255 → 4 → 255`. The target is back to `access=read`, so another insert needs a deliberate temporary `access=control` grant. Remaining:
+    - While an image is inserted, on the X9 OS check that a new `srN` appears and its sha256 matches the hub's ISO (`probe.iso` SHA-256: `8d9179bca9278e1beac4ec20298cafe0bc4db39c1dee056cd087f31039a04c24`).
+    - If retaining the share is unnecessary, undo with `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh undo` and remove `vmedia_sources` from `[x9-lab]`.
 
     The share is SMB1, the only protocol the X9's BMC speaks. It is limited to the BMC's address on the BMC VLAN and is read-only.
 25. **The daily routine check (D3).** After deploying, `systemctl list-timers kvm-routine.timer` should list it. Run one now with `sudo systemctl start kvm-routine.service`, then look at the "Daily routine check" card on the Servers page. For the clear proposal to appear, the target and the hosted agent both need full access (decision 28).
@@ -65,7 +62,7 @@ Deploy `main` to the hub first (it has all four). Each item needs the hub with s
     - Do a full power cycle, record the settings again, and press Verify.
 27. **Decide the PXE OpROM value in the `netboot` profile.** It recommends `uefi`, which matches how the X9 netboots today. On 2026-12-15 it was set to Legacy only, which did not stick.
 28. **Decide how much access the routine task gets.** Proposing an event-log clear needs the agent's Access set to full, which also widens what its chat may do; an admin still approves each clear. Alternatively, leave clears off (`SEL_CLEAR=off` in `/etc/kvm/routine.conf`).
-29. **Decide whether the virtual-media share exposes all of `/var/lib/kvm/images`** (the default, read-only) or only a dedicated folder (`--dir`).
+29. **Virtual-media share scope decided:** use the dedicated `/var/lib/kvm/vmedia-test` folder (`--dir`), not the full boot-image collection. It holds only `probe.iso` for the live test; add an installer there only when needed.
 
 ## The no-hardware follow-ups (2026-12-15, late)
 

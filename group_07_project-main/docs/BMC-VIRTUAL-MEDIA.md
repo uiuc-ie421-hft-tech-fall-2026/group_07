@@ -41,7 +41,7 @@ The image URL takes no user name or password: tool arguments go to the audit log
 | The Java iKVM's Virtual Storage streams an ISO from the PC running the console over the iKVM connection. The X9 has no HTML5 console. The hub does not implement that protocol. | Reported | Supermicro and hosting-provider guides |
 | The host sees a USB CD-ROM named like "ATEN Virtual CDROM". | Inferred from other Supermicro boards | |
 
-The community scripts that drive the same CGIs (login, `virtual_media_share_img.cgi`, `uisopin.cgi`) date from 2015 to 2017 and name X8 and X9 boards. Only the status CGI has been read on the test X9; insertion and ejection remain to be tested.
+The community scripts that drive the same CGIs (login, `virtual_media_share_img.cgi`, `uisopin.cgi`) date from 2015 to 2017 and name X8 and X9 boards. On the live X9, the status, share-image, insert, and eject CGIs completed a cycle with a small diagnostic ISO on 2026-12-15. The BMC reported `VMCOMCODE=001` and CD status `255 → 4 → 255`; the target OS has not yet verified the USB CD-ROM contents.
 
 ### How the hub does it
 
@@ -126,7 +126,7 @@ Needs: the release with this change on the hub, a person with sudo on the hub, S
    sudo mount -o ro /dev/srN /mnt && ls /mnt && sudo umount /mnt
    ```
 
-7. In the BMC's web interface, Virtual Media > CD-ROM Image shows the hub's address and `\vmedia\<small>.iso`, and Device 2 with a disk. (Close that page afterwards: the X9 allows few web sessions.)
+7. In the BMC's web interface, Virtual Media > CD-ROM Image shows the hub's address and `\vmedia\<small>.iso`, and its CD device with a disk. The live X9 calls the CD Device 1, while firmware 3.17 calls it Device 2. (Close that page afterwards: the X9 allows few web sessions.)
 
 8. `sudo python3 server.py --call recent_actions '{"last": 5}'` shows the `mount_virtual_media` entry with the image and `"inserted": true`.
 
