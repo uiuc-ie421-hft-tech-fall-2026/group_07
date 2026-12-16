@@ -426,7 +426,7 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
 
 **Status (2026-12-15, late).**
 
-- **Done on `codex/mvp-followups` (Aarav):** items 1, 3, 5, 8, 10, 12 and 17; also item 2's kvm-web proxy and BMC-tab control (`cf80c49`, `684e3fd`). The proxy and UI were tested locally; the control has not been exercised against the live hub.
+- **Done on `codex/mvp-followups` (Aarav):** items 1, 3, 5, 8, 10, 12 and 17; also item 2's kvm-web proxy and BMC-tab control (`cf80c49`, `684e3fd`). Deployed as `96afe2dac04a` on the hub. A signed-in read through the new route reached the hub and returned the same `503` as the direct hub route: the X9 currently reports no virtual CD-ROM device. The live insert/eject path remains untested; `vmedia_sources` and the SMB share are not configured.
 - **Done on `claude/mvp-followups-rest`:** items 2, 4, 6, 9, 11, 13, 14, 15 and 16. Each was tested on fakes; item 16 was also tested with a real route switch between network namespaces. Notes:
   - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The kvm-web BMC tab now forwards to this API through `GET`/`POST /api/bmc/virtual-media`.
   - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
