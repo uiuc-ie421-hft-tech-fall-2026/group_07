@@ -334,9 +334,9 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | M1 | ~~The live denial sweep (T0).~~ Step 4 passed 2026-12-15. Steps 2–3 need a password typed by a person ([USER-TODO](USER-TODO.md) item 4). |
 | M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
 | M3 | ~~A target PXE boot.~~ Proxy mode on VLAN 1 passed T8a–T8d on the X9, 2026-12-15. Isolated mode (T8e) still needs the boot adapter. |
-| M4 | Storage, NFS export, target boot, persistence marker (T9). Ready to run since 2026-12-15: `scripts/rescue_nfs_test.py apply` sets up an SD-card test export for the X9 only, and the checklist is `plans/07-diskless-netboot/04-t9-live-test.md`. It has not run on the hub. |
+| M4 | Storage, NFS export, target boot, persistence marker (T9). `scripts/rescue_nfs_test.py apply` stopped on the hub before changing state: the vendor kernel has neither NFSD nor file handles. A Ganesha VFS trial failed for the same kernel reason. A compatible kernel is needed before the checklist in `plans/07-diskless-netboot/04-t9-live-test.md` can run. |
 | M5 | VGA capture (3.2, T6). Hub keyboard or Pico keyboard on a target (T1/T4). |
-| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup; virtual media is built (2026-12-15, `docs/BMC-VIRTUAL-MEDIA.md`: the X9 needs an SMB1 share on the BMC VLAN, `scripts/bmc_vmedia_share.sh`) and has not run on the X9. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
+| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup. X9 virtual-media insert/status/eject passed live through the console route with a dedicated SMB1 share; target OS recognition and checksum remain. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
 | M7 | Screen interpretation on a live frame, CMOS approval gate on real pins (T11). A fix-action playbook exists since 2026-12-15 (hung host: propose a BMC reset, act on approval; `docs/HUNG-HOST-RECOVERY.md`) and has not yet run on the X9 (T12). |
 | M8 | Both fault runs (T12). |
 
@@ -350,7 +350,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | P5 | Boot and capture network adapters. |
 | D1 | BMC power and virtual media as the preferred path (T7). |
 | D2 | ~~Alert delivery~~ to a webhook passed 2026-12-15 (T10). Pointing it at a phone (ntfy or Discord) is a person's choice. |
-| D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves. An integration test runs the approval flow end to end on fakes. Not yet run on the hub. |
+| D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. A manual sweep completed on the hub and reported the X9 VBAT finding. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves; that approval flow has only run on fakes. |
 | D4 | Fan control on a BMC that accepts it (X10DRU), by hand and then with tuning (USER-TODO 40, 41). Built and tested on fakes 2026-12-15 (`docs/FANS.md`): auto mode end to end on a simulated X10DRU (Redfish `Chassis/Thermal` plus the X10 IPMI fan commands), advice from IPMI SDR temperatures on IPMI-only boards like the X9 (auto mode refused where the duty write is unknown or refused), and agent-proposed thermal-policy changes that an admin approves, checked after 30 min and reverted if a slower-fan change lets a sensor reach its limit. Not yet run on the X10. |
 
 ### Stretch and research
@@ -406,7 +406,7 @@ Run on the Orange Pi hub (release e194dbc, plus the fixes noted) and the X9 test
 | `kvm-hub-lan` | **Pass** | Enabled once with `systemctl enable --now kvm-hub-lan`. It put `-s 100.69.0.0/23 -i end0` and `-s 100.69.0.120/32 -i lo` ACCEPT rules ahead of `ts-input`. The temporary MAC rules were then removed. The hub reached its own LAN address (HTTPS 302), and the X9 loaded the boot menu over HTTP through the guard alone. |
 | `ADDR=auto` | **Pass** | `ADDR=auto` and `NETBOOT_HTTP_HOST=auto:8001` in `/etc/pikvm/netboot.conf`. kvm-netboot published `100.69.0.120:8001`, `GET /api/netboot` reported `hostStatus: ok`, and the X9 netbooted the rescue bundle again from that address. |
 | iSCSI (release 7b988c9) | **Pass** | Turned on for the test with `tgt` 1.0.85 and `ADDR=auto`. A 64 MiB LUN was exported as `iscsi:100.69.0.120:::1:iqn.2026-12.lan.kvm-hub:live-test`, with an ACL for the X9 only. The portal was bound to `100.69.0.120:3260` alone, and `kvm-iscsi` exported the LUN again after a tgt restart. Then turned off again and the LUN deleted. No target has booted from a LUN yet. |
-| Video token, internal audit | Partial | Without a cookie, `/api/video/token` and a WHEP POST with no token, a made-up token, or an encoded `..` path all got 401. `/api/audit/internal` got Caddy's 404 from outside. A real token from a signed-in session has not been tried. |
+| Video token, internal audit | Partial | Without a cookie, `/api/video/token` and a WHEP POST with no token, a made-up token, or an encoded `..` path all got 401. `/api/audit/internal` got Caddy's 404 from outside. A signed-in session obtained a real WHEP token after release `5a11e4903b64`; logout ended the session. The token has not been used to negotiate a stream. The Activity API contains the live `kvm-mcp` mount/eject and `kvm-hub` routine records. |
 | T8e | Not run | Needs the USB Ethernet adapter. |
 | T10 | **Pass** | `kvm-monitor` posted to a webhook listener on the hub. Stopping kvm-web raised "Hub status unavailable"; starting it sent "cleared". It also raised a real alert: `fleet:x9-lab:vbat`. |
 | T1–T6, T9, T11, T12 | Not run | Need parts, a person's password or a team decision; see [USER-TODO.md](USER-TODO.md). |
@@ -431,8 +431,8 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
   - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The kvm-web BMC tab now forwards to this API through `GET`/`POST /api/bmc/virtual-media`.
   - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
   - **Item 16:** `docs/UPLINK-FAILOVER.md`.
-- **Blocked:** item 7. The Supermicro X10/X11 OEM virtual-media API (`VM1/CfgCD`, `IsoConfig`) could not be confirmed from public documentation. Read the X10's own Redfish tree first (`plans/USER-TODO.md` item 30).
-- **Still needs hardware:** everything listed in `plans/USER-TODO.md` items 30–35.
+- **Blocked:** item 7. Supermicro [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432) and [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539) confirm that X10 Redfish 1.0 uses `VM1/CfgCD`, `IsoConfig.Mount` and `IsoConfig.UnMount`, rather than the standard `VirtualMedia` URIs. The exact CfgCD fields and action payloads still need the X10's own Redfish tree; the hub configures only the X9 (`plans/USER-TODO.md` item 30).
+- **Still needs hardware:** the X10 Redfish tree (no X10 target is configured), target-side CD checksum, rescue boot/SOL and fault injection. T9's hub setup is also blocked by its vendor kernel (`CONFIG_NFSD` is unset); `rescue_nfs_test.py apply` made no state change.
 
 ### Finish what the 2026-12-15 features left open
 

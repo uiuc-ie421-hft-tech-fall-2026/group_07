@@ -49,26 +49,26 @@ Written 2026-12-15, after the hardware test pass on the X9 and the Orange Pi hub
 
 Deploy `main` to the hub first (it has all four). Each item needs the hub with sudo, and the X9.
 
-23. **T9, rescue with a network disk (M4).** Run `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py apply`, adding `--target-ip` if the X9's address changed, and read its warnings. Then follow `plans/07-diskless-netboot/04-t9-live-test.md`: boot rescue, `rescue-work mount`, write a probe, reboot into rescue again, check the probe, run the collectors, look at Inventory and Diagnose, and time power-on to the shell. Netboot is already on. Undo: `… rescue_nfs_test.py undo`.
+23. **T9, rescue with a network disk (M4).** On 2026-12-15, `rescue_nfs_test.py apply` stopped before changing state: the Pi's `6.6.98-vendor-sun60iw2` kernel has `# CONFIG_NFSD is not set`. A Ganesha 6.5 VFS trial also failed to export the ext4 directory (`Function not implemented`) because this kernel has `# CONFIG_FHANDLE is not set`. The trial packages and files were removed. A kernel with NFSD or file handles is needed before the export can run. Then follow `plans/07-diskless-netboot/04-t9-live-test.md`: boot rescue, `rescue-work mount`, write a probe, reboot into rescue again, check the probe, run the collectors, look at Inventory and Diagnose, and time power-on to the shell. Netboot is already on. Undo: `… rescue_nfs_test.py undo`.
 24. **BMC virtual media (M6).** The hub now has a dedicated share at `/var/lib/kvm/vmedia-test`, served to the X9 alone on `192.168.50.2:445`, and `[x9-lab]` has `vmedia_sources = smb://192.168.50.2/vmedia/`. A small `probe.iso` was inserted and ejected through the BMC tab route on 2026-12-15; the X9 BMC returned `VMCOMCODE=001` and CD status `255 → 4 → 255`. The target is back to `access=read`, so another insert needs a deliberate temporary `access=control` grant. Remaining:
     - While an image is inserted, on the X9 OS check that a new `srN` appears and its sha256 matches the hub's ISO (`probe.iso` SHA-256: `8d9179bca9278e1beac4ec20298cafe0bc4db39c1dee056cd087f31039a04c24`).
     - If retaining the share is unnecessary, undo with `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh undo` and remove `vmedia_sources` from `[x9-lab]`.
 
     The share is SMB1, the only protocol the X9's BMC speaks. It is limited to the BMC's address on the BMC VLAN and is read-only.
-25. **The daily routine check (D3).** After deploying, `systemctl list-timers kvm-routine.timer` should list it. Run one now with `sudo systemctl start kvm-routine.service`, then look at the "Daily routine check" card on the Servers page. For the clear proposal to appear, the target and the hosted agent both need full access (decision 28).
+25. **The daily routine check (D3).** The timer was enabled and active after deployment. A manual `systemctl start kvm-routine.service` completed with `Result=success` on 2026-12-15 and wrote `/var/lib/kvm/agent/routine.json`. The Activity API shows the sweep with one new `x9-lab:attention:vbat` finding; it also shows the successful `mount_virtual_media` and `unmount_virtual_media` records from `kvm-mcp`. The Servers page card still needs a person to inspect it. Event-log clear proposals require the separate `ROUTINE_CLEAR_GRANT=1` plus target `access=full`; admin approval remains required.
 26. **BIOS optimize mode (S7).** Do this after item 3 (the battery), since a saved BIOS change was already lost once.
     - Open `/bios.html`, turn the mode on (admin), and record the X9's settings from BIOS setup.
     - Compare with the `netboot` profile and propose. Approve on the Hub page, then follow the checklist in the BMC console.
     - Do a full power cycle, record the settings again, and press Verify.
 27. **Decide the PXE OpROM value in the `netboot` profile.** It recommends `uefi`, which matches how the X9 netboots today. On 2026-12-15 it was set to Legacy only, which did not stick.
-28. **Decide how much access the routine task gets.** Proposing an event-log clear needs the agent's Access set to full, which also widens what its chat may do; an admin still approves each clear. Alternatively, leave clears off (`SEL_CLEAR=off` in `/etc/kvm/routine.conf`).
+28. **Decide how much access the routine task gets.** The software now has `ROUTINE_CLEAR_GRANT=1` for approved routine clears without widening chat access. It is off by default; the X9 target also needs `access=full` before a clear can be proposed, and an admin must approve each clear. Leave the grant off until that policy is chosen.
 29. **Virtual-media share scope decided:** use the dedicated `/var/lib/kvm/vmedia-test` folder (`--dir`), not the full boot-image collection. It holds only `probe.iso` for the live test; add an installer there only when needed.
 
 ## The no-hardware follow-ups (2026-12-15, late)
 
 These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy them first, then run `scripts/hub_refresh.sh` so that Caddy picks up the new `X-KVM-Hub-IP` header.
 
-30. **Read the X10's Redfish tree, so virtual media can be built for it** (plan § 7, item 7). The command asks for the BMC password; type it yourself:
+30. **Read the X10's Redfish tree, so virtual media can be built for it** (plan § 7, item 7). The hub currently configures only `[x9-lab]`; it has no X10 address or credentials. The command asks for the X10 BMC password; type it yourself:
 
     ```
     curl -sk -u ADMIN https://<x10-bmc>/redfish/v1/Managers/1 | python3 -m json.tool
