@@ -431,8 +431,8 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
   - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The kvm-web BMC tab now forwards to this API through `GET`/`POST /api/bmc/virtual-media`.
   - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
   - **Item 16:** `docs/UPLINK-FAILOVER.md`.
-- **Blocked:** item 7. Supermicro [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432) and [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539) confirm that X10 Redfish 1.0 uses `VM1/CfgCD`, `IsoConfig.Mount` and `IsoConfig.UnMount`, rather than the standard `VirtualMedia` URIs. The exact CfgCD fields and action payloads still need the X10's own Redfish tree; the hub configures only the X9 (`plans/USER-TODO.md` item 30).
-- **Still needs hardware:** the X10 Redfish tree (no X10 target is configured), target-side CD checksum, rescue boot/SOL and fault injection. T9's hub setup is also blocked by its vendor kernel (`CONFIG_NFSD` is unset); `rescue_nfs_test.py apply` made no state change.
+- **Built, unverified on hardware:** item 7, on `claude/x10-oem-vmedia`. Supermicro [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432) and [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539) confirm that X10 (Redfish 1.0) uses `VM1/CfgCD`, `IsoConfig.Mount` and `IsoConfig.UnMount`, not the standard `VirtualMedia` URIs. They give no methods, field names or status reads, so the CfgCD fields (`Host`, `Path`, `Username`, `Password`), the `\SHARE\FILE.iso` path form and the `VM1/CD<n>` status are assumptions; `docs/BMC-VIRTUAL-MEDIA.md` lists them. The `supermicro` driver uses the OEM interface on an X10 or Redfish 1.0, and when the standard collection is missing or empty; otherwise it prefers the standard one. Tested against a fake X10 in `test_bmc_vmedia.py`. The X10DRU check is `plans/USER-TODO.md` item 42.
+- **Still needs hardware:** the X10 Redfish tree and OEM virtual media (no X10 target is configured), target-side CD checksum, rescue boot/SOL and fault injection. T9's hub setup is also blocked by its vendor kernel (`CONFIG_NFSD` is unset); `rescue_nfs_test.py apply` made no state change.
 
 ### Finish what the 2026-12-15 features left open
 
@@ -442,7 +442,7 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
 4. **Move kvm-hub and kvm-mcp audit records to `POST /api/audit/internal`**, so the console's Activity view shows them; today each keeps its own JSONL file. [catalog routes]
 5. **A narrower grant for the routine task.** Proposing an event-log clear needs the agent's `ACCESS=full`, which widens what its chat may do too. A routine-only permission would avoid that. [D3]
 6. **Redfish BIOS `If-Match`/ETag** for Supermicro BMCs that need it on PATCH. [S7]
-7. **Supermicro X10/X11 OEM virtual media** (`/redfish/v1/Managers/1/VM1/CfgCD`), for the X10DRU if its standard VirtualMedia is missing. [M6]
+7. **Supermicro X10/X11 OEM virtual media** (`/redfish/v1/Managers/1/VM1/CfgCD`), for the X10DRU if its standard VirtualMedia is missing. [M6] *Built on fakes; unverified on hardware (`plans/USER-TODO.md` item 42).*
 
 ### Robustness
 

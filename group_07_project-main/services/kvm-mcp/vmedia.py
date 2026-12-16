@@ -118,6 +118,31 @@ def aten_share(image):
     return image["host"], path
 
 
+def x10_share(image):
+    """(Host, Path) for the Supermicro X10 Redfish 1.0 OEM image settings (VM1/CfgCD), from a parsed
+    smb:// image: Host is the share's IPv4 address, Path is \\SHARE\\[FOLDER\\]FILE.iso.
+
+    Supermicro FAQ 32432 says only that CfgCD holds the image's "host, path, username and password".
+    That Path takes the same \\SHARE\\FILE.iso form as the X9 web form (and the X10 web page's
+    "Path to Image"), and not //host/share/file.iso or a URL, is an ASSUMPTION carried over from
+    the ATEN firmware both generations share; so are SMB-only images and the X9's path character
+    rules. Check them on the X10DRU (plans/USER-TODO.md)."""
+    if image["scheme"] != "smb":
+        raise ImageError("the Supermicro X10 OEM virtual media (Redfish 1.0 VM1/CfgCD) reads images from an "
+                         "SMB share only: use smb://HOST/SHARE/FILE.iso")
+    if image["port"] not in (None, 445):
+        raise ImageError("the X10 BMC's image settings take no SMB port; the share must answer on 445")
+    try:
+        ipaddress.IPv4Address(image["host"])
+    except ValueError:
+        raise ImageError("give the SMB host as an IPv4 address: the X10 BMC may not resolve names") from None
+    path = image["path"].replace("/", "\\")
+    if not ATEN_PATH_RE.fullmatch(path):
+        raise ImageError("the X10 BMC image path must be \\SHARE\\[FOLDER\\]FILE.iso, with letters, digits, "
+                         "spaces and _ $ . - in the names")
+    return image["host"], path
+
+
 def aten_status(text):
     """vmstatus.cgi's XML -> {device id: status code}. Raises ImageError for anything else.
 

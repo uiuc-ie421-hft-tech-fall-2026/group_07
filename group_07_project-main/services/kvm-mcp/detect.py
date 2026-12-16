@@ -358,4 +358,9 @@ def make_driver(target, detection=None, runner=None):
     kwargs = {"ipmitool": tool, "redfish": client}
     if driver_class is SupermicroX9Driver and (detection or {}).get("web"):
         kwargs["web_base"] = detection["web"]["base"]
-    return driver_class(target, **kwargs)
+    driver = driver_class(target, **kwargs)
+    if isinstance(driver, SupermicroDriver):
+        # Picks the X10's OEM virtual media (VM1/CfgCD) over the standard VirtualMedia.
+        driver.board = identity.get("board")
+        driver.redfish_version = ((detection or {}).get("redfish") or {}).get("version")
+    return driver
