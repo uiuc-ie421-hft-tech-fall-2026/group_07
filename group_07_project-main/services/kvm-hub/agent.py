@@ -1196,7 +1196,8 @@ class AgentHost:
     def remove_key(self, key_id):
         self.config.keys.remove(key_id)
         values = self.config.load()
-        cleared = {setting: "" for setting in ("KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY")
+        cleared = {setting: "" for setting in ("KEY_ANTHROPIC", "KEY_OPENAI", "KEY_LOCAL", "CHAT_KEY", "WATCH_KEY",
+                                               "SCREEN_KEY")
                    if values[setting] == key_id}
         if cleared:
             self.config.update(cleared)
@@ -1457,7 +1458,9 @@ class AgentHost:
             return {"settings": shown, "allowed": {"PROVIDER": PROVIDERS, "ACCESS": ACCESS_LEVELS,
                                                    "CONFIRM": CONFIRM_POLICIES, "EFFORT": EFFORTS,
                                                    "MAX_STEPS": "1-64", "WATCH_INTERVAL_MIN": "0-1440",
-                                                   "SUMMARY_AUTO": ("0", "1")},
+                                                   "SUMMARY_AUTO": ("0", "1"),
+                                                   "SCREEN_PROVIDER": ("",) + PROVIDERS,
+                                                   "SCREEN_MAX_PER_HOUR": "0-600", "SCREEN_MIN_INTERVAL_S": "0-3600"},
                     "last_health_check": self.watch_state.get("last_result")}
         changes = {str(key).upper(): ("1" if value is True else "0" if value is False else str(value))
                    for key, value in (args.get("changes") or {}).items()}

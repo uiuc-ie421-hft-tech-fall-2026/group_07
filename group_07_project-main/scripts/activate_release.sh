@@ -271,19 +271,39 @@ list() {
     [[ -f "$RELEASES/previous" ]] && echo "previous: $(cat "$RELEASES/previous")"
     [[ -d "$RELEASES" ]] || return 0
     local d
-    for d in $(ls -1t "$RELEASES"); do
-        [[ -f "$RELEASES/$d/.release" ]] || continue
+    for d in $(newest_first); do
         printf '%s %s  %s\n' "$([[ "$RELEASES/$d" == "$cur" ]] && echo '*' || echo ' ')" "$d" \
             "$(sed -n 's/^installed=//p' "$RELEASES/$d/.release")"
     done
+}
+
+# Release names, newest install first: by the seq= each install records, not the folder's time, which
+# moves when the clock is stepped (NTP on a hub without a battery-backed clock). Releases installed
+# before seq= was recorded count as older, by folder time.
+newest_first() {
+    local d seq
+    for d in "$RELEASES"/*; do
+        [[ -f "$d/.release" ]] || continue
+        seq=$(sed -n 's/^seq=\([0-9][0-9]*\)$/\1/p' "$d/.release")
+        printf '%s %s %s\n' "${seq:-0}" "$(stat -c %Y "$d")" "${d##*/}"
+    done | sort -k1,1nr -k2,2nr | cut -d' ' -f3
+}
+
+next_seq() {
+    local d seq top=0
+    for d in "$RELEASES"/*; do
+        [[ -f "$d/.release" ]] || continue
+        seq=$(sed -n 's/^seq=\([0-9][0-9]*\)$/\1/p' "$d/.release")
+        (( ${seq:-0} > top )) && top=$seq
+    done
+    echo $((top + 1))
 }
 
 prune() {
     local cur prev d n=0
     cur=$(current)
     prev=$(cat "$RELEASES/previous" 2>/dev/null || true)
-    for d in $(ls -1t "$RELEASES"); do
-        [[ -f "$RELEASES/$d/.release" ]] || continue
+    for d in $(newest_first); do
         n=$((n + 1))
         (( n > KEEP )) || continue
         [[ "$RELEASES/$d" == "$cur" || "$RELEASES/$d" == "$prev" ]] && continue
@@ -407,7 +427,7 @@ if [[ ! -f "$DEST/.release" ]]; then
     ln -sfn ../config/hid_mappings.csv "$work/web/hid_mappings.csv"
     chmod 0755 "$work"/scripts/*.sh "$work/scripts/netboot_control.py" "$work/scripts/iscsi_luns.py" 2>/dev/null || true
     link_state "$work"
-    printf 'name=%s\ninstalled=%s\nsource=%s\n' "$NAME" "$(date -Is)" "$SRC" > "$work/.release"
+    printf 'name=%s\nseq=%s\ninstalled=%s\nsource=%s\n' "$NAME" "$(next_seq)" "$(date -Is)" "$SRC" > "$work/.release"
     rm -rf -- "$DEST"
     mv -T "$work" "$DEST"
 else

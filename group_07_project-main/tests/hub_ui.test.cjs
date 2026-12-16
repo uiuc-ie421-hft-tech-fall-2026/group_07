@@ -94,24 +94,28 @@ function hubNode() {
 }
 
 // Runs hub.js with manual timers and conversation replies the test releases one at a time.
-async function hubPage() {
+async function hubPage(options = {}) {
   const nodes = new Proxy({}, { get: (all, id) => (all[id] ||= hubNode()) });
   const document = documentDouble(nodes, { createTextNode: (value) => Object.assign(element(), { textContent: value }) });
   const timers = new Map();
   let nextTimer = 1;
   const waiting = [];  // conversation fetches still in flight
   const agent = { config: { PROVIDER: "off", keys: [] }, efforts: [], role: "operator", alerts: [], memory: [],
-    conversations: [{ id: "aaaaaaaaaaaa", title: "A" }, { id: "bbbbbbbbbbbb", title: "B" }], watch: {} };
+    conversations: [{ id: "aaaaaaaaaaaa", title: "A" }, { id: "bbbbbbbbbbbb", title: "B" }], watch: {},
+    ...(options.agent || {}) };
+  const sent = [];  // [url, method, parsed body] of every request but the conversation polls
   const reply = (body) => ({ ok: true, status: 200, json: async () => body });
   vm.runInNewContext(hubScript, {
     document, URLSearchParams, location: { search: "", href: "" },
     localStorage: { getItem: () => null, setItem() {} },
     setTimeout(fn) { timers.set(nextTimer, fn); return nextTimer++; },
     clearTimeout(id) { timers.delete(id); },
-    fetch: async (url) => {
+    fetch: async (url, init) => {
       const match = /\/hub\/api\/agent\/conversations\/(\w+)$/.exec(url);
       if (match) return new Promise((resolve) => waiting.push({ id: match[1], resolve }));
+      sent.push([url, (init && init.method) || "GET", init && init.body ? JSON.parse(init.body) : undefined]);
       if (url === "/hub/api/agent") return reply(agent);
+      if (url === "/hub/api/screen") return reply({ servers: [], settings: options.screen || null });
       return reply({ hosts: [], snippets: {}, tokens: [], uplink: {}, management: {} });
     },
   });
@@ -119,7 +123,7 @@ async function hubPage() {
   await settle();
   nodes["hub-error"].hidden = true;
   return {
-    nodes, waiting,
+    nodes, waiting, sent,
     // Answers a conversation fetch (the oldest, or the one for `id`) with that conversation.
     async answer(busy, id) {
       const at = id ? waiting.findIndex((call) => call.id === id) : 0;
@@ -172,4 +176,84 @@ test("a poll answer for the old conversation is dropped after switching", async 
   assert.doesNotMatch(text(page.nodes["chat-log"]), /about aaaaaaaaaaaa/);
   assert.equal(page.timerCount(), 0);  // B is idle, and nothing keeps polling A
   assert.equal(page.nodes["hub-error"].hidden, true);
+});
+
+test("screen reading settings: provider, model hint, warnings and the calls used", () => {
+  const { screenProvider, screenModelPlaceholder, screenWarning, screenUsageLine, screenBody } = require("../web/hub.js");
+  assert.equal(screenProvider("", "anthropic"), "anthropic");      // empty follows the chat model
+  assert.equal(screenProvider("", ""), "off");                      // ... and nothing while the agent is off
+  assert.equal(screenProvider("openai", ""), "openai");             // its own provider works without the chat agent
+  assert.equal(screenModelPlaceholder("anthropic", "anthropic"), "automatic (the chat model)");
+  assert.equal(screenModelPlaceholder("anthropic", "openai"), "automatic (claude-opus-5-5)");
+  assert.equal(screenModelPlaceholder("openai", ""), "automatic (newest Luna)");
+  assert.match(screenModelPlaceholder("local", ""), /vision model/);
+  assert.match(screenWarning("local", " "), /only when you name its vision model/);
+  assert.equal(screenWarning("local", "qwen2.5vl:7b"), "");
+  assert.equal(screenWarning("anthropic", ""), "");
+  assert.equal(screenUsageLine(null), "");
+  assert.equal(screenUsageLine({ provider: "anthropic", model: "claude-opus-5-5", vision: true, max_per_hour: 30,
+    model_calls_last_hour: 4 }), "Screens are read by claude-opus-5-5 (Claude). 4 of 30 model reads used in the last hour.");
+  assert.match(screenUsageLine({ provider: "off", max_per_hour: 30 }), /^No screen model.*0 of 30/);
+  assert.match(screenUsageLine({ provider: "local", vision: false, max_per_hour: 5, model_calls_last_hour: 0 }),
+    /OpenAI-compatible API model cannot read images/);
+  assert.deepEqual(screenBody({ provider: "local", model: " qwen2.5vl:7b ", key: "k1", maxPerHour: "12", minInterval: "" }),
+    { SCREEN_PROVIDER: "local", SCREEN_MODEL: "qwen2.5vl:7b", SCREEN_KEY: "k1", SCREEN_MAX_PER_HOUR: "12",
+      SCREEN_MIN_INTERVAL_S: "20" });
+  assert.equal(screenBody({ provider: "off", model: "", key: "k1", maxPerHour: "", minInterval: "0" }).SCREEN_KEY, "");
+  assert.equal(screenBody({ provider: "off", model: "", key: "", maxPerHour: "", minInterval: "0" }).SCREEN_MAX_PER_HOUR, "30");
+});
+
+test("approval buttons follow what the hub lets each role decide", () => {
+  const { approvalView } = require("../web/hub.js");
+  const fans = { name: "apply_thermal_plan", level: "full" };
+  assert.deepEqual(approvalView(fans, "admin"), { approve: true, decline: true, note: "" });
+  assert.deepEqual(approvalView(fans, "operator"),
+    { approve: false, decline: true, note: "Only an admin can approve this; you can decline it." });
+  assert.deepEqual(approvalView(fans, "viewer"), { approve: false, decline: false, note: "An operator or admin decides this." });
+  assert.equal(approvalView({ name: "power_control", level: "control" }, "operator").approve, true);
+  assert.equal(approvalView({ name: "change_hub_settings", level: "control" }, "operator").approve, false);
+});
+
+test("an admin sees the saved screen settings and saves them with the agent's", async () => {
+  const keys = [{ id: "k1", provider: "anthropic", label: "main", hint: "…aaaa" },
+    { id: "k2", provider: "anthropic", label: "screens", hint: "…bbbb" }];
+  const page = await hubPage({
+    agent: { role: "admin", config: { PROVIDER: "off", keys, SCREEN_PROVIDER: "anthropic", SCREEN_MODEL: "claude-haiku-5",
+      SCREEN_KEY: "k2", SCREEN_MAX_PER_HOUR: "12", SCREEN_MIN_INTERVAL_S: "5" } },
+    screen: { provider: "anthropic", model: "claude-haiku-5", vision: true, max_per_hour: 12, model_calls_last_hour: 3 },
+  });
+  const { nodes } = page;
+  assert.equal(nodes["screen-provider"].value, "anthropic");
+  assert.equal(nodes["screen-model"].value, "claude-haiku-5");
+  assert.equal(nodes["screen-model"].placeholder, "automatic (claude-opus-5-5)");  // the chat agent is off
+  assert.deepEqual(nodes["screen-key"].children.map((option) => option.attributes.value), ["", "k1", "k2"]);
+  assert.equal(nodes["screen-key"].value, "k2");
+  assert.equal(nodes["screen-key"].hidden, false);
+  assert.equal(nodes["screen-usage"].textContent,
+    "Screens are read by claude-haiku-5 (Claude). 3 of 12 model reads used in the last hour.");
+
+  nodes["screen-provider"].value = "local";
+  nodes["screen-provider"].listeners.change();
+  assert.equal(nodes["screen-key"].hidden, true);   // no local keys: the provider's active key
+  assert.equal(nodes["screen-key"].value, "");
+  nodes["screen-model"].value = "";
+  nodes["screen-model"].listeners.input();
+  assert.match(nodes["screen-usage"].textContent, /^A local endpoint reads screens only when/);
+  nodes["screen-model"].value = "qwen2.5vl:7b";
+  nodes["screen-max-per-hour"].value = "6";
+  await nodes["agent-form"].listeners.submit({ preventDefault() {} });
+  await settle();
+  const [, method, body] = page.sent.find(([url, verb]) => url === "/hub/api/agent" && verb === "PUT");
+  assert.equal(method, "PUT");
+  assert.equal(body.PROVIDER, "off");
+  assert.deepEqual([body.SCREEN_PROVIDER, body.SCREEN_MODEL, body.SCREEN_KEY, body.SCREEN_MAX_PER_HOUR,
+    body.SCREEN_MIN_INTERVAL_S], ["local", "qwen2.5vl:7b", "", "6", "5"]);
+});
+
+test("viewers get no chat, memory or check controls, and operators keep them", async () => {
+  const viewer = await hubPage({ agent: { role: "viewer" } });
+  assert.deepEqual(["chat-form", "memory-form", "agent-watch-now"].map((id) => viewer.nodes[id].hidden), [true, true, true]);
+  const operator = await hubPage({ agent: { role: "operator" } });
+  assert.deepEqual(["chat-form", "memory-form", "agent-watch-now"].map((id) => operator.nodes[id].hidden),
+    [false, false, false]);
 });

@@ -222,5 +222,8 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     if (next !== role) { role = next; render(); }
   });
   refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 15000);
+  // The LUN list sits in the Boot tab: poll only while that tab is on screen (poll.js).
+  const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
+  if (poll) poll.every(15000, refresh, { when: () => poll.panelShown("boot"), wakeOn: ["console:tab", "rack:view"] });
+  else setInterval(() => { if (!document.hidden) refresh(); }, 15000);
 });

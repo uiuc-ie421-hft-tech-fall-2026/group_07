@@ -336,7 +336,7 @@
     if (typeof setTimeout !== "function") return;
     if (state.timer && typeof clearTimeout === "function") clearTimeout(state.timer);
     const busy = (state.data && state.data.plans || []).some((p) => ["awaiting_approval", "applying"].includes(p.state));
-    state.timer = setTimeout(() => { if (!document.hidden) load(); else schedule(); }, busy ? 10000 : 60000);
+    state.timer = setTimeout(() => { if (!document.hidden) load(); else schedule(); }, busy ? 10000 : (typeof window !== "undefined" && window.kvmPoll ? window.kvmPoll.delay(60000) : 60000));
   }
 
   async function readSettings() {

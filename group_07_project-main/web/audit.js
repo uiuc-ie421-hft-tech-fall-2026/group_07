@@ -8,7 +8,9 @@ document.addEventListener("DOMContentLoaded", () => {
   let rendered = null;
 
   // Background refreshes run only while the Activity tab is on screen.
+  const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
   function shown() {
+    if (poll) return poll.panelShown("activity");
     const panel = typeof document.querySelector === "function"
       ? document.querySelector('[data-panel-tab="activity"]') : null;
     return !document.hidden && (!panel || !panel.hidden);
@@ -93,5 +95,7 @@ document.addEventListener("DOMContentLoaded", () => {
   refresh.addEventListener("click", () => loadAll(true));
   document.addEventListener("console:tab", (event) => { if (event.detail === "activity") loadAll(); });
   if (shown()) loadAll();
-  setInterval(() => { if (shown()) loadAll(); }, 15000);
+  // Paused (no timer) while the Activity tab is off screen; console:tab reloads it when opened.
+  if (poll) poll.every(15000, () => loadAll(), { when: shown, wakeOn: ["console:tab", "rack:view"] });
+  else setInterval(() => { if (shown()) loadAll(); }, 15000);
 });

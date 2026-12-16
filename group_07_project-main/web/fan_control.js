@@ -44,7 +44,12 @@ function fanZoneRows(state) {
 function fanModeAvailability(state, role) {
   const result = {};
   for (const mode of Object.keys(FAN_MODES)) result[mode] = { enabled: true, reason: "" };
-  if (!state?.control_enabled) {
+  if (role === "viewer") {
+    // kvm-web refuses a viewer's POST /api/bmc/fans; say so instead of offering the buttons.
+    for (const mode of Object.keys(FAN_MODES)) {
+      result[mode] = { enabled: false, reason: "Only an operator or admin can change the fan settings." };
+    }
+  } else if (!state?.control_enabled) {
     result.auto = { enabled: false, reason: "Set FAN_CONTROL=1 in /etc/kvm/bmc.conf on the hub to allow this." };
   } else if (role !== "admin") {
     result.auto = { enabled: false, reason: "Only an admin can hand the fans to the hub." };
@@ -99,7 +104,10 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   // after the change and show the old mode again.
   let generation = 0;
 
+  // poll.js (absent in unit tests): shared load-time reads, hidden-tab pause, performance mode.
+  const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
   async function getJson(path) {
+    if (poll && (path === "/api/capabilities" || path === "/api/auth/me")) return poll.getJson(path);
     const response = await fetch(path, { credentials: "same-origin" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
@@ -186,7 +194,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     }
     if (profile) {
       profile.value = state.profile || "balanced";
-      profile.disabled = busy;
+      profile.disabled = busy || role === "viewer";
     }
     if (note) {
       const reason = state.mode !== "auto" && available.auto.reason ? ` ${available.auto.reason}` : "";
@@ -353,5 +361,11 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   }
 
   refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  // The fan block sits in the BMC tab: poll only while that tab is on screen, and refresh at once
+  // when it is opened again.
+  if (poll) {
+    poll.every(5000, refresh, { when: () => poll.panelShown("monitoring"), wakeOn: ["console:tab", "rack:view"] });
+  } else {
+    setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  }
 });

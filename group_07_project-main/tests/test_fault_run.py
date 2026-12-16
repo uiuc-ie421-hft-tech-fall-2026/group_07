@@ -57,9 +57,13 @@ class HungOsRunTest(GatewayCase):
         """Each wait of the script: the hub checks again, and a person approves what it proposes once the
         script has told them to (so the run does not depend on when the hub's proposal lands)."""
         self.service.recovery.poll_once()
-        self.now[0] += 15
+        sessions = self.service.recovery.status()["sessions"]
+        # While the hub resets and rechecks, its own sleep moves the clock: time added here as well would
+        # run out its recovery timeout before the reset (a slow fake ipmitool under load) has returned.
+        if not any(session["state"] == "recovering" for session in sessions):
+            self.now[0] += 15
         prompted = any("approve or decline it on the Hub page" in line for line in self.lines)
-        for session in self.service.recovery.status()["sessions"]:
+        for session in sessions:
             if prompted and session["state"] == "awaiting_approval" and session["id"] not in self.approvals:
                 self.approvals.append(session["id"])
                 status, _ = self.json_request("POST", "/hub/api/agent/decide",

@@ -1,15 +1,38 @@
+// Lazy 3D rack: three.js (703 KiB, 178 KiB gzipped) is only needed once the 3D walk is on screen.
+// rack.js calls window.kvmLoadRack3d() when it shows the 3D view (not in 2D or performance mode);
+// the first call imports rack_3d.js, later calls return the same promise. rack_3d.js must then
+// start from an exported init() (or check document.readyState), not wait for DOMContentLoaded,
+// and index.html drops its <script type="module" src="rack_3d.js">.
+window.kvmLoadRack3d = (() => {
+  let loading = null;
+  return () => (loading ||= import("./rack_3d.js"));
+})();
+
 document.addEventListener("DOMContentLoaded", async () => {
   let sessionUser = null;
   // ==========================================
   // 0. AUTH GATE (Feature 4) — redirect before KVM init
   // ==========================================
   try {
-    const meRes = await fetch("/api/auth/me", { credentials: "same-origin" });
-    if (meRes.status === 401) {
-      location.replace("/login.html?next=" + encodeURIComponent(location.pathname || "/"));
-      return;
+    // poll.js shares this read with the status and fan modules, which ask for it at the same time.
+    if (window.kvmPoll) {
+      try {
+        sessionUser = await window.kvmPoll.getJson("/api/auth/me");
+      } catch (error) {
+        if (error.status === 401) {
+          location.replace("/login.html?next=" + encodeURIComponent(location.pathname || "/"));
+          return;
+        }
+        if (!error.status) throw error;
+      }
+    } else {
+      const meRes = await fetch("/api/auth/me", { credentials: "same-origin" });
+      if (meRes.status === 401) {
+        location.replace("/login.html?next=" + encodeURIComponent(location.pathname || "/"));
+        return;
+      }
+      if (meRes.ok) sessionUser = await meRes.json();
     }
-    if (meRes.ok) sessionUser = await meRes.json();
   } catch (e) {
     console.warn("Auth check failed, continuing (server may be down):", e);
   }

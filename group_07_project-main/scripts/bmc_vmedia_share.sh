@@ -315,7 +315,7 @@ cmd_status() {
     enabled=$(systemctl is-enabled "$UNIT" 2>/dev/null || true)
     echo "$UNIT: ${active:-unknown}, ${enabled:-unknown}"
     if command -v ss >/dev/null; then
-        if ss -Htln "sport = :445" 2>/dev/null | grep -qF "$ADDR:445"; then
+        if [[ "$(ss -Htln "sport = :445" 2>/dev/null || true)" == *"$ADDR:445"* ]]; then
             echo "listening on $ADDR:445"
         else
             echo "NOT listening on $ADDR:445"

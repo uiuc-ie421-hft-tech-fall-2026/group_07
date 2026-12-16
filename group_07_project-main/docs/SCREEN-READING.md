@@ -6,8 +6,9 @@ The hosted agent, MCP clients, the hung-host and diagnostic playbooks and the Se
 It is read-only: it never presses a key.
 
 Code: `services/kvm-hub/screen_read.py`, the `read_screen` tool in `services/kvm-mcp/server.py`, the hub routes
-in `services/kvm-hub/hub.py` and `web/screen_read.js`. Tests: `make test-screen-read`, plus the screen tests in
-`make test-recovery`, `make test-diagnostic-run` and `tests/screen_read_ui.test.cjs` (`make test-frontend`).
+in `services/kvm-hub/hub.py`, `web/screen_read.js` and the settings in `web/hub.js`. Tests: `make test-screen-read`,
+plus the screen tests in `make test-recovery`, `make test-diagnostic-run`, and `tests/screen_read_ui.test.cjs` and
+`tests/hub_ui.test.cjs` (`make test-frontend`).
 
 ## The reading
 
@@ -68,9 +69,19 @@ does not guess.
 
 ## Settings
 
-In `/etc/kvm/agent.conf`, beside the hosted agent's settings (`services/kvm-hub/agent.py`). An admin can also change
-them through the agent (`change_hub_settings`) or `PUT /hub/api/agent`. Changing the provider or key waits for a
-person's approval, as for the chat model's.
+On the Hub page, under **Hub agent > Screen reading**: the provider, the vision model, the key (when the provider
+has two or more saved keys), the model reads an hour and the seconds between reads of one server. They are saved
+with the agent's other settings, in `/etc/kvm/agent.conf` (`services/kvm-hub/agent.py`), and the same rules apply:
+everyone sees them, only an admin changes them, and a change an admin saves there applies at once. Under the
+fields the page says which model reads screens now and how many model reads were used in the last hour (from
+`GET /hub/api/screen`), and it warns when a local endpoint has no vision model named.
+
+Keys are entered once in the page's key list and are never shown again, only a hint (`…abcd`). `SCREEN_KEY` names
+one of those saved keys; deleting that key clears it, so the screen model falls back to the provider's active key.
+
+An admin can also change the settings through the agent (`change_hub_settings`) or `PUT /hub/api/agent`. When
+the agent changes `SCREEN_PROVIDER` or `SCREEN_KEY`, the change waits for a person's approval, as for the chat
+model's provider and key. Its model and limits do not.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -96,7 +107,8 @@ is at most 30 such calls an hour.
   events.
 - **Servers page, Screen card.** It shows the last reading per server (state, summary, when, from where, by which
   model) next to the frame it was read from, with the screen's text under a fold. Operators and admins have a
-  **Read screen** button. Viewers see the readings only.
+  **Read screen** button. Viewers see the readings only. After a read, the card asks again for the model reads
+  used in the last hour.
 
 Routes (console sign-in):
 

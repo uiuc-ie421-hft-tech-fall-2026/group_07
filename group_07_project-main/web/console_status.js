@@ -275,7 +275,20 @@ if (typeof document !== "undefined") {
                     bmc: undefined, bmcSensors: null, inventory: null, lastAudit: null, me: null, updatedAt: null };
     let previewLoadedAt = 0;
 
+    // poll.js: shared timing (hidden-tab pause, performance mode) and one shared answer for the
+    // documents several modules read at load. Absent (unit tests), plain timers and fetches.
+    const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
+    const SHARED = new Set(["/api/capabilities", "/api/auth/me", "/hub/api/fleet"]);
+
     async function getJson(path) {
+      if (poll && SHARED.has(path)) {
+        try {
+          return await poll.getJson(path);
+        } catch (error) {
+          if (error.status === 401) location.replace("/login.html?next=/");
+          throw error;
+        }
+      }
       const response = await fetch(path, { credentials: "same-origin" });
       if (response.status === 401) {
         location.replace("/login.html?next=/");
@@ -285,11 +298,18 @@ if (typeof document !== "undefined") {
       return response.json();
     }
 
+    // state.failed names the reads whose last attempt failed (their value is then null), so a view
+    // can tell "not loaded yet" from "the hub did not answer".
+    state.failed = {};
     async function load(key, path) {
       try {
         state[key] = await getJson(path);
+        delete state.failed[key];
+        return true;
       } catch (error) {
         state[key] = null;
+        state.failed[key] = true;
+        return false;
       }
     }
 
@@ -312,8 +332,9 @@ if (typeof document !== "undefined") {
     document.addEventListener("bmc:source", publish);
 
     async function refreshFast() {
-      await load("observation", "/api/agent/observation");
+      const ok = await load("observation", "/api/agent/observation");
       publish();
+      return ok;  // false: the poller backs off while the hub does not answer
     }
 
     async function refreshSlow() {
@@ -352,8 +373,14 @@ if (typeof document !== "undefined") {
     (async () => {
       await Promise.all([load("capabilities", "/api/capabilities"), load("me", "/api/auth/me")]);
       await Promise.all([refreshFast(), refreshSlow()]);
-      setInterval(() => { if (!document.hidden) refreshFast(); }, 3000);
-      setInterval(() => { if (!document.hidden) refreshSlow(); }, 15000);
+      if (poll) {
+        // Paused while the tab is hidden; 3x slower in performance mode.
+        poll.every(3000, refreshFast);
+        poll.every(15000, refreshSlow);
+      } else {
+        setInterval(() => { if (!document.hidden) refreshFast(); }, 3000);
+        setInterval(() => { if (!document.hidden) refreshSlow(); }, 15000);
+      }
     })();
   });
 }

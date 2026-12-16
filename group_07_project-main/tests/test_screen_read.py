@@ -544,6 +544,56 @@ class HubScreenTest(gateway.GatewayCase):
         audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
         self.assertEqual((audit[-1]["tool"], audit[-1]["actor"]), ("read_screen", "hosted-agent"))
 
+    def test_the_hub_page_sets_the_screen_settings(self):
+        """What the Hub page's Screen reading fields send: PUT /hub/api/agent, admins only, keys by id."""
+        admin = {"Cookie": "session=admin"}
+        keys = self.service.agents.config.keys
+        keys.add("anthropic", "sk-ant-fake-main-0000", "main")
+        screens = keys.add("anthropic", "sk-ant-fake-screens-1111", "screens")
+        settings = {"SCREEN_PROVIDER": "anthropic", "SCREEN_MODEL": "claude-haiku-5", "SCREEN_KEY": screens["id"],
+                    "SCREEN_MAX_PER_HOUR": "12", "SCREEN_MIN_INTERVAL_S": "5"}
+        self.assertEqual(self.json_request("PUT", "/hub/api/agent", settings, self.OPERATOR)[0], 403)
+        status, body = self.json_request("PUT", "/hub/api/agent", settings, admin)
+        self.assertEqual(status, 200)
+        status, body = self.json_request("GET", "/hub/api/agent", headers=self.VIEWER)
+        self.assertEqual({key: body["config"][key] for key in settings}, settings)
+        self.assertNotIn("sk-ant-fake", json.dumps(body))           # keys show as hints only
+        self.assertEqual({key["id"]: key["hint"] for key in body["config"]["keys"]}[screens["id"]], "…1111")
+        status, listing = self.json_request("GET", "/hub/api/screen", headers=self.VIEWER)
+        self.assertEqual({key: listing["settings"][key] for key in ("provider", "model", "max_per_hour",
+                                                                    "min_interval_s", "model_calls_last_hour")},
+                         {"provider": "anthropic", "model": "claude-haiku-5", "max_per_hour": 12,
+                          "min_interval_s": 5, "model_calls_last_hour": 0})
+        self.json_request("POST", "/hub/api/screen/x9-lab", {}, self.OPERATOR)
+        self.assertEqual(self.json_request("GET", "/hub/api/screen", headers=self.VIEWER)[1]["settings"]
+                         ["model_calls_last_hour"], 1)
+        status, body = self.json_request("PUT", "/hub/api/agent", {"SCREEN_MAX_PER_HOUR": "601"}, admin)
+        self.assertEqual(status, 400)
+        self.assertIn("SCREEN_MAX_PER_HOUR", body["error"])
+
+        # Deleting the screen model's key clears SCREEN_KEY, so later saves still validate.
+        self.assertEqual(self.json_request("DELETE", f"/hub/api/agent/keys/{screens['id']}", headers=admin)[0], 200)
+        self.assertEqual(self.service.agents.config.load()["SCREEN_KEY"], "")
+        self.assertEqual(self.json_request("PUT", "/hub/api/agent", {"SCREEN_MODEL": ""}, admin)[0], 200)
+
+    def test_the_agent_asks_before_changing_the_screen_provider_or_key(self):
+        agents = self.service.agents
+        values = dict(agents.config.load(), ACCESS="full", CONFIRM="never")
+        conversation = hosted.Conversation("chat", "anthropic", "claude-opus-5-5", "full")
+        conversation.role = "admin"
+
+        def gate(changes):
+            return agents._gate({"name": "change_hub_settings", "arguments": {"changes": changes}, "truncated": False},
+                               values, conversation)
+
+        self.assertEqual(gate({"SCREEN_MAX_PER_HOUR": "10", "SCREEN_MODEL": "claude-haiku-5"}), "run")
+        self.assertEqual(gate({"SCREEN_PROVIDER": "openai"}), "ask")
+        self.assertEqual(gate({"screen_key": "k00000000"}), "ask")
+        settings = agents._hub_tool("hub_settings", {}, "hosted-agent")
+        self.assertEqual(settings["allowed"]["SCREEN_MAX_PER_HOUR"], "0-600")
+        self.assertIn("off", settings["allowed"]["SCREEN_PROVIDER"])
+        self.assertNotIn("API_KEY_HINT", settings["settings"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -97,16 +97,80 @@
         .map((key) => ({ value: key.id, label: "Key: " + key.label + (key.hint ? " (" + key.hint + ")" : "") })));
   }
 
+  // Screen reading (screen_read.py, docs/SCREEN-READING.md): its own provider, vision model, saved key and
+  // cost bounds, saved with the agent's settings. The provider that reads screens is SCREEN_PROVIDER, else
+  // the chat model's, so nothing while the chat agent is off (agent.py role_values).
+  function screenProvider(setting, chatProvider) {
+    return setting || chatProvider || "off";
+  }
+
+  // What an empty model box means for that provider.
+  function screenModelPlaceholder(provider, chatProvider) {
+    if (provider === "off") return "no model";
+    if (provider === "openai") return "automatic (newest Luna)";
+    if (provider === "anthropic") {
+      return chatProvider === "anthropic" ? "automatic (the chat model)" : "automatic (claude-opus-5-5)";
+    }
+    return "a vision model it serves, e.g. qwen2.5vl:7b";
+  }
+
+  // Said before saving: what will not read screens as set.
+  function screenWarning(provider, model) {
+    if (provider === "local" && !String(model || "").trim()) {
+      return "A local endpoint reads screens only when you name its vision model; until then only blank screens are recognised.";
+    }
+    return "";
+  }
+
+  // From GET /hub/api/screen's settings: what reads screens now, and the model calls used.
+  function screenUsageLine(settings) {
+    if (!settings) return "";
+    const used = (settings.model_calls_last_hour || 0) + " of " + settings.max_per_hour +
+      " model reads used in the last hour";
+    if (settings.provider === "off") return "No screen model: only blank screens are recognised. " + used + ".";
+    const provider = PROVIDER_LABELS[settings.provider] || settings.provider;
+    if (!settings.vision) return "The " + provider + " model cannot read images: name a vision model. " + used + ".";
+    return "Screens are read by " + (settings.model || "?") + " (" + provider + "). " + used + ".";
+  }
+
+  // The PUT body's screen settings from the form's values (empty numbers go back to the defaults).
+  function screenBody(fields) {
+    const number = (value, fallback) => (String(value == null ? "" : value).trim() || fallback);
+    return {
+      SCREEN_PROVIDER: fields.provider || "",
+      SCREEN_MODEL: String(fields.model || "").trim(),
+      SCREEN_KEY: fields.provider === "off" ? "" : fields.key || "",
+      SCREEN_MAX_PER_HOUR: number(fields.maxPerHour, "30"),
+      SCREEN_MIN_INTERVAL_S: number(fields.minInterval, "20"),
+    };
+  }
+
+  // A conversation waiting for approval: who may approve it here. The hub decides (agent.py decide);
+  // this only keeps buttons a person cannot use out of their way.
+  const ROLE_LEVEL = { viewer: "read", operator: "control", admin: "full" };
+  const LEVELS = ["read", "control", "full"];
+  function approvalView(awaiting, role) {
+    if (role !== "operator" && role !== "admin") {
+      return { approve: false, decline: false, note: "An operator or admin decides this." };
+    }
+    const needed = awaiting.name === "change_hub_settings" ? "full" : awaiting.level || "full";
+    if (LEVELS.indexOf(needed) > LEVELS.indexOf(ROLE_LEVEL[role])) {
+      return { approve: false, decline: true, note: "Only an admin can approve this; you can decline it." };
+    }
+    return { approve: true, decline: true, note: "" };
+  }
+
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, modelGroups, parseChoice,
-      keyOptions, autoLabel, OTHER_MODEL };
+      keyOptions, autoLabel, OTHER_MODEL, screenProvider, screenModelPlaceholder, screenWarning, screenUsageLine,
+      screenBody, approvalView };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
   // ---- page -----------------------------------------------------------------------------
 
   const state = { connect: null, os: "windows", token: null, agent: null, catalog: null, conversation: null, poll: null,
-    pollGen: 0 };
+    pollGen: 0, screen: null, screenKey: "" };
   const $ = (id) => document.getElementById(id);
 
   async function api(path, options) {
@@ -344,6 +408,7 @@
     if (other) $(prefix).focus();
     fillKeyField(prefix, $(prefix + "-key").value);
     applyEffort();
+    if (prefix === "agent-model") fillScreenChoices(state.screenKey);
   }
 
   function applyEffort() {
@@ -366,6 +431,66 @@
     fillModelField("agent-model", "chat", saved.chat);
     fillModelField("agent-watch-model", "watch", saved.watch);
     applyEffort();
+    fillScreenChoices(state.screenKey);
+  }
+
+  // Screen reading ---------------------------------------------------------------------------
+
+  function chatProviderNow() {
+    return $("agent-enabled").checked ? modelChoice("agent-model").provider : "";
+  }
+
+  function fillScreenFields() {
+    const config = state.agent.config;
+    $("screen-provider").value = config.SCREEN_PROVIDER || "";
+    $("screen-model").value = config.SCREEN_MODEL || "";
+    $("screen-max-per-hour").value = config.SCREEN_MAX_PER_HOUR;
+    $("screen-min-interval").value = config.SCREEN_MIN_INTERVAL_S;
+    state.screenKey = config.SCREEN_KEY || "";
+    fillScreenChoices(state.screenKey);
+  }
+
+  // The model suggestions and key list follow the provider that would read screens.
+  function fillScreenChoices(savedKey) {
+    const chat = chatProviderNow();
+    const provider = screenProvider($("screen-provider").value, chat);
+    $("screen-model").placeholder = screenModelPlaceholder(provider, chat);
+    const list = $("screen-model-list");
+    list.textContent = "";
+    const showOlder = $("agent-show-older").checked;
+    ((state.catalog && state.catalog.models) || []).forEach((model) => {
+      if (model.provider === provider && model.chat && (showOlder || model.latest)) {
+        list.appendChild(el("option", { value: model.id }));
+      }
+    });
+    const select = $("screen-key");
+    select.textContent = "";
+    const options = PROVIDERS.includes(provider) ? keyOptions(state.agent.config.keys, provider) : [];
+    options.forEach((option) => select.appendChild(el("option", { value: option.value }, option.label)));
+    select.value = options.some((option) => option.value === savedKey) ? savedKey : "";
+    select.hidden = options.length < 3;  // as for the other models: only with two or more keys
+    renderScreenNote();
+  }
+
+  function renderScreenNote() {
+    const provider = screenProvider($("screen-provider").value, chatProviderNow());
+    $("screen-usage").textContent = [screenWarning(provider, $("screen-model").value),
+      screenUsageLine(state.screen)].filter(Boolean).join(" ");
+  }
+
+  async function loadScreenUsage() {
+    try {
+      state.screen = (await api("screen")).settings || null;
+    } catch (error) {
+      state.screen = null;
+    }
+    renderScreenNote();
+  }
+
+  function screenFormBody() {
+    return screenBody({ provider: $("screen-provider").value, model: $("screen-model").value,
+      key: $("screen-key").value, maxPerHour: $("screen-max-per-hour").value,
+      minInterval: $("screen-min-interval").value });
   }
 
   async function loadCatalog() {
@@ -395,11 +520,18 @@
     $("agent-watch").value = config.WATCH_INTERVAL_MIN;
     $("agent-summary-auto").checked = config.SUMMARY_AUTO !== "0";
     const admin = state.agent.role === "admin";
+    const operator = admin || state.agent.role === "operator";
     $("agent-form").querySelectorAll("input, select, button").forEach((node) => {
       if (node.id !== "agent-watch-now") node.disabled = !admin;
     });
+    // Running a check, chatting and the memory need an operator (hub.py); viewers only read.
+    $("agent-watch-now").hidden = !operator;
+    $("chat-form").hidden = !operator;
+    $("memory-form").hidden = !operator;
     renderKeys();
+    fillScreenFields();
     fillModelFields();
+    loadScreenUsage();
     renderAlerts();
     renderMemory();
     renderConversationList();
@@ -436,6 +568,7 @@
     notes.forEach((note) => {
       const row = el("div", { class: "hub-row" }, memoryLine(note));
       const forget = el("button", { class: "btn btn-sm", type: "button" }, "Forget");
+      forget.hidden = state.agent.role !== "admin" && state.agent.role !== "operator";
       forget.addEventListener("click", async () => {
         try {
           await api("agent/memory/" + note.id, { method: "DELETE" });
@@ -501,10 +634,12 @@
       ACCESS: $("agent-access").value, CONFIRM: $("agent-confirm").value, EFFORT: $("agent-effort").value,
       WATCH_INTERVAL_MIN: $("agent-watch").value || "0",
       SUMMARY_AUTO: $("agent-summary-auto").checked ? "1" : "0",
-    }, activeKeyChoices());
+    }, activeKeyChoices(), screenFormBody());
     try {
       await api("agent", { method: "PUT", body: JSON.stringify(body) });
-      $("agent-status").textContent = "Saved.";
+      const warning = screenWarning(screenProvider(body.SCREEN_PROVIDER, body.PROVIDER === "off" ? "" : body.PROVIDER),
+        body.SCREEN_MODEL);
+      $("agent-status").textContent = "Saved." + (warning ? " " + warning : "");
       await loadAgent();
     } catch (error) {
       showError(error);
@@ -555,13 +690,19 @@
       const box = el("div", { class: "chat-approval" });
       box.appendChild(el("strong", {}, "The agent wants to: " + conversation.awaiting.title));
       box.appendChild(el("pre", { class: "hub-mono" }, JSON.stringify(conversation.awaiting.arguments, null, 1)));
+      const view = approvalView(conversation.awaiting, state.agent && state.agent.role);
       const row = el("div", { class: "hub-row" });
-      const yes = el("button", { class: "btn btn-primary", type: "button" }, "Approve");
-      const no = el("button", { class: "btn", type: "button" }, "Decline");
-      yes.addEventListener("click", () => decide(true));
-      no.addEventListener("click", () => decide(false));
-      row.appendChild(yes);
-      row.appendChild(no);
+      if (view.approve) {
+        const yes = el("button", { class: "btn btn-primary", type: "button" }, "Approve");
+        yes.addEventListener("click", () => decide(true));
+        row.appendChild(yes);
+      }
+      if (view.decline) {
+        const no = el("button", { class: "btn", type: "button" }, "Decline");
+        no.addEventListener("click", () => decide(false));
+        row.appendChild(no);
+      }
+      if (view.note) row.appendChild(el("span", { class: "hub-note" }, view.note));
       box.appendChild(row);
       log.appendChild(box);
     }
@@ -703,6 +844,10 @@
     $("agent-model-provider").addEventListener("change", () => onModelSelect("agent-model"));
     $("agent-watch-model-provider").addEventListener("change", () => onModelSelect("agent-watch-model"));
     $("agent-form").addEventListener("submit", saveAgent);
+    $("agent-enabled").addEventListener("change", () => fillScreenChoices(state.screenKey));
+    $("screen-provider").addEventListener("change", () => fillScreenChoices(state.screenKey));
+    $("screen-key").addEventListener("change", () => { state.screenKey = $("screen-key").value; });
+    $("screen-model").addEventListener("input", renderScreenNote);
     $("agent-test").addEventListener("click", testAgent);
     $("agent-watch-now").addEventListener("click", async () => {
       showError(null);

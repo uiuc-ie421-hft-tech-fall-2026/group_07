@@ -57,7 +57,9 @@ def local_ikvm_sessions(host, port=5900, proc_net_tcp="/proc/net/tcp"):
                and line.split()[3] == "01")
 
 
-CONSOLE_FRAMES = "/var/lib/kvm/console-frames"  # KVM_CONSOLE_FRAMES overrides
+# The browser console shares a frame every 4 s while it is open, and one older than
+# CONSOLE_FRAME_MAX_AGE is never used: keep them in RAM (tmpfs) rather than write the SD card.
+CONSOLE_FRAMES = "/run/kvm/console-frames"  # KVM_CONSOLE_FRAMES overrides
 CONSOLE_FRAME_MAX_AGE = 30.0
 
 
