@@ -18,6 +18,8 @@ import urllib.request
 SERVICE = Path(__file__).resolve().parents[1] / "services/kvm-bmc"
 sys.path.insert(0, str(SERVICE))
 import fans  # noqa: E402
+import ipmi_client  # noqa: E402  (puts services/kvm-mcp on the path, for ipmi)
+import ipmi  # noqa: E402
 import probe  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("bmc_sidecar_for_fans", SERVICE / "main.py")
@@ -38,6 +40,55 @@ def cool_server(cpu=50.0, disk=35.0):
     return snapshot(sensor("cpu1", cpu, name="CPU1 Temp"), sensor("cpu2", cpu - 2, name="CPU2 Temp"),
                     sensor("nvme0", disk, name="NVMe0 Temp"), sensor("sys", 30, name="System Temp"),
                     sensor("fan1", 900, unit="RPM", name="FAN1"))
+
+
+# `ipmitool sdr elist` rows as a Supermicro X9 prints them (tests/fixtures/fake_ipmitool.py).
+X9_SDR = """CPU1 Temp        | 01h | ok  |  3.1 | 38 degrees C
+CPU2 Temp        | 02h | ok  |  3.2 | 41 degrees C
+System Temp      | 11h | ok  |  7.1 | 30 degrees C
+Peripheral Temp  | 12h | ok  |  7.2 | 36 degrees C
+FAN1             | 41h | ok  | 29.1 | 3375 RPM
+FAN2             | 42h | ns  | 29.2 | No Reading
+FANA             | 45h | ok  | 29.5 | 700 RPM
+"""
+
+
+def sdr_row(text, name, status=None, reading=None):
+    """The sdr elist text with one sensor's status or reading replaced."""
+    rows = []
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.split("|")]
+        if cells[0] == name:
+            cells[2] = status or cells[2]
+            cells[4] = reading or cells[4]
+        rows.append(" | ".join(cells))
+    return "\n".join(rows) + "\n"
+
+
+class SdrDriver:
+    """Stands in for the MCP IPMI driver; its sensors are sdr elist text, parsed as that driver parses it."""
+
+    def __init__(self, sdr, power):
+        self.sdr = sdr
+        self.power = power
+
+    def power_state(self):
+        return self.power
+
+    def sensors(self, thresholds=False, max_age=0):
+        return ipmi.parse_sdr_elist(self.sdr)
+
+    def event_log(self, last=100):
+        return {"events": []}
+
+    def bmc_info(self):
+        return {"firmware": "3.48"}
+
+
+def ipmi_snapshot(sdr, power="on"):
+    """What the sidecar hands the controller for a BMC read over IPMI (PREFER=ipmi, as for the X9)."""
+    data = ipmi_client.IpmiClient({"host": "192.0.2.1"}, driver=SdrDriver(sdr, power)).snapshot()
+    return {"stale": False, "observed_at": "2026-11-17T12:00:00+00:00", **data}
 
 
 class Clock:
@@ -138,6 +189,41 @@ class ControllerTest(unittest.TestCase):
         self.assertRegex(state["override"], "FAN4 reports a critical state")
         state = h.tick(cool_server())
         self.assertEqual(state["zones"][0]["duty"], 90)  # comes down one step at a time
+
+    def test_a_failed_fan_or_critical_temperature_read_over_ipmi_forces_full_speed(self):
+        # Over IPMI the statuses are "critical" and "non-recoverable", where Redfish telemetry says "crit".
+        h = Harness()
+        h.controller.configure(mode="auto")
+        state = h.tick(ipmi_snapshot(X9_SDR))
+        self.assertIsNone(state["override"])
+        self.assertEqual([zone["duty"] for zone in state["zones"]], [30, 30])
+        for status in ("cr", "lcr", "nr", "lnr"):
+            with self.subTest(status=status):
+                h.backend.writes.clear()
+                state = h.tick(ipmi_snapshot(sdr_row(X9_SDR, "FANA", status, "0 RPM")))
+                self.assertRegex(state["override"] or "", "FANA reports a critical state")
+                self.assertEqual([zone["duty"] for zone in state["zones"]], [100, 100])
+                self.assertEqual(h.backend.writes, [("duty", 0, 100), ("duty", 1, 100)])
+                self.assertIsNone(h.tick(ipmi_snapshot(X9_SDR))["override"])
+        for status in ("ucr", "unr"):
+            with self.subTest(status=status):
+                state = h.tick(ipmi_snapshot(sdr_row(X9_SDR, "Peripheral Temp", status)))
+                self.assertRegex(state["override"] or "", "Peripheral Temp reports a critical temperature")
+                self.assertEqual([zone["duty"] for zone in state["zones"]], [100, 100])
+        # A warning, or a fan header with nothing on it, is not a failure.
+        for name, status in (("FANA", "nc"), ("FANA", "lnc"), ("CPU1 Temp", "unc"), ("FAN2", "ns")):
+            with self.subTest(name=name, status=status):
+                self.assertIsNone(h.tick(ipmi_snapshot(sdr_row(X9_SDR, name, status)))["override"])
+
+    def test_a_fan_the_bmc_keeps_failing_over_ipmi_is_reported(self):
+        # 375 and 700 RPM are too close for the speed rule: only the status says the BMC failed the fan.
+        h = Harness(control=False)
+        for index in range(10):
+            low = index % 2 == 0
+            state = h.tick(ipmi_snapshot(sdr_row(X9_SDR, "FANA", "cr" if low else "ok",
+                                                 "375 RPM" if low else "700 RPM")), 10)
+        self.assertEqual([warning["name"] for warning in state["warnings"]], ["FANA"])
+        self.assertGreaterEqual(state["warnings"][0]["swings"], 4)
 
     def test_zone_without_readable_sensors_runs_full(self):
         h = Harness()

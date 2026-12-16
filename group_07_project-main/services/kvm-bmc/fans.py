@@ -70,6 +70,10 @@ STALE_TICKS = 3     # consecutive stale polls before auto hands back to the BMC
 
 TEMP_UNITS = {"cel", "c", "°c", "degrees c", "celsius"}
 
+# Sensor statuses that mean critical. Redfish telemetry says "crit" (probe.py); the IPMI driver's
+# rows say "critical" and "non-recoverable" (kvm-mcp/ipmi.py), and reach the controller unchanged.
+CRITICAL_STATUSES = {"crit", "critical", "non-recoverable"}
+
 
 class FanError(Exception):
     pass
@@ -306,6 +310,10 @@ def is_temperature(sensor):
         return True
     name = sensor.get("name") or sensor.get("id") or ""
     return unit in (None, "") and "temp" in name.lower()
+
+
+def is_critical(status):
+    return isinstance(status, str) and status.strip().lower() in CRITICAL_STATUSES
 
 
 def is_fan(sensor):
@@ -620,7 +628,7 @@ class FanController:
     def _override(self, sensors):
         for sensor in sensors:
             name = sensor.get("name") or sensor.get("id") or "a sensor"
-            if sensor.get("status") == "crit":
+            if is_critical(sensor.get("status")):
                 if is_fan(sensor):
                     return f"{name} reports a critical state (failed or stalled fan)"
                 if is_temperature(sensor):
@@ -741,7 +749,7 @@ class FanController:
             values = [(value, status) for _, value, status, _ in samples]
             swings = 0
             for (before, before_status), (after, after_status) in zip(values, values[1:]):
-                if before_status != after_status and "crit" in (before_status, after_status):
+                if is_critical(before_status) != is_critical(after_status):
                     swings += 1
                 elif before is not None and after is not None:
                     low, high = sorted((before, after))
