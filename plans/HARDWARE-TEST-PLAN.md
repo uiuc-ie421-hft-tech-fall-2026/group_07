@@ -331,7 +331,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 
 | ID | Missing |
 |---|---|
-| M1 | ~~The live denial sweep (T0).~~ Step 4 passed 2026-12-15. Steps 2–3 need a password typed by a person ([USER-TODO](USER-TODO.md) item 4). |
+| M1 | The no-cookie sweep passed. A temporary viewer account signed in on the live hub: read routes returned 200; power, virtual-media change, USB profile change, and keyboard socket returned 403. The account was removed. Browser visibility still needs a manual check ([USER-TODO](USER-TODO.md) item 4). |
 | M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
 | M3 | ~~A target PXE boot.~~ Proxy mode on VLAN 1 passed T8a–T8d on the X9, 2026-12-15. Isolated mode (T8e) still needs the boot adapter. |
 | M4 | Storage, NFS export, target boot, persistence marker (T9). `scripts/rescue_nfs_test.py apply` stopped on the hub before changing state: the vendor kernel has neither NFSD nor file handles. A Ganesha VFS trial failed for the same kernel reason. A compatible kernel is needed before the checklist in `plans/07-diskless-netboot/04-t9-live-test.md` can run. |
@@ -392,7 +392,7 @@ Run on the Orange Pi hub (release e194dbc, plus the fixes noted) and the X9 test
 |---|---|---|
 | T0 step 1 | Pass | No failed units; kvm-web, kvm-hub, kvm-usb, kvm-bmc-video, kvm-stream and caddy active. |
 | T0 step 4 | **Pass** | Without a cookie, all 31 changing routes in API-CATALOG.md answered 401, and so did `/control`, `/ws/client` and WHEP (as WebSocket upgrades and as a POST). |
-| T0 steps 2–3 | Not run | Need a password typed by a person. |
+| T0 steps 2–3 | Partial | Admin sign-in and read APIs passed. A temporary viewer account could read files, capabilities and virtual-media status (200); power, virtual-media change, USB profile change and the keyboard WebSocket were refused (403). The account was removed. The browser's hidden controls and the exact `verify_auth.sh` script remain unchecked. |
 | T7 power | **Pass** | Through `ipmitool` from the hub. ACPI soft-off 12 s to "off". Power on: 3 s to "on", 56 s until Debian answers ping. Reset: ping lost after 5 s, back after 48 s. |
 | T7 SOL | Pass | Shows BIOS setup and GRUB at 115.2 kbps. |
 | X9 screenshot | **Pass** | kvm-mcp `console_screenshot` (ATEN `CapturePreview.cgi`) returned a 1024×768 PNG of the X9's Debian login screen in a few seconds. This closes the "screenshot CGI unverified" note. |

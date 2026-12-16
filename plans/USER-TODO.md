@@ -10,7 +10,7 @@ Written 2026-12-15, after the hardware test pass on the X9 and the Orange Pi hub
 
 ## Tests that need a password typed by you
 
-4. **T0 steps 2 and 3.** `bash scripts/verify_auth.sh https://orangepi4pro.taild8fc1b.ts.net admin` prompts for the admin password. Then make a `viewer` account, sign in with it, and check that keyboard, mouse, uploads, power and the BMC console are refused or hidden. Step 4, the no-cookie sweep, passed.
+4. **T0 browser check.** A temporary `viewer` account passed live API checks on 2026-12-15: reads returned 200; power, virtual-media change, USB profile change and the keyboard socket returned 403. It was removed. In a browser, still check that keyboard, mouse, uploads, power and the BMC console controls are hidden or refused. The exact `verify_auth.sh` script remains to be run if desired; admin sign-in and its read APIs were exercised separately.
 5. **T11 step 1: an agent client on a second PC.** A hub token is an access key, so create it yourself on the Hub page, then follow the page's setup for that PC (`/ca.crt`, MCP config). Check that the agent lists servers and reads X9 sensors. Revoke the token afterwards if it was only for the test.
 
 ## X9 settings
