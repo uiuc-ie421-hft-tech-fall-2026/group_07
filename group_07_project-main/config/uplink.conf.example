@@ -1,0 +1,18 @@
+# kvm-uplink (scripts/uplink_failover.py): which uplink carries the WireGuard tunnel.
+# Copy to /etc/kvm/uplink.conf, then: systemctl enable --now kvm-uplink. See docs/UPLINK-FAILOVER.md.
+ENABLE=0
+# The site LAN, preferred whenever it answers, and the 5G modem (ModemManager's wwan0, or usb0/eth1).
+PRIMARY_IFACE=end0
+BACKUP_IFACE=wwan0
+# The WireGuard endpoint's IPv4 address (the VPS): the only route this moves.
+TARGET=
+# What to ping over each uplink; the endpoint itself by default. Use something that answers ICMP.
+PROBE=
+# The tunnel to report on (handshake age); empty to leave it out.
+WG_IFACE=wg0
+# Seconds between rounds; misses in a row before the modem takes over; answers in a row before the LAN
+# takes it back. 5 s x 3 misses moves the tunnel in about 15-20 s, inside the plan's 60 s.
+INTERVAL_S=5
+FAIL_AFTER=3
+RECOVER_AFTER=3
+PING_TIMEOUT_S=2

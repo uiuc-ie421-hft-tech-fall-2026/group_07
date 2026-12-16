@@ -3,7 +3,7 @@ CXX      := g++
 CC       := gcc
 
 # Receive buffers stay small; image uploads are drained to disk on each read.
-MG_FLAGS := -DMG_IO_SIZE=65536 -DMG_MAX_RECV_SIZE=262144 -D_FILE_OFFSET_BITS=64
+MG_FLAGS := -DMG_IO_SIZE=65536 -DMG_MAX_RECV_SIZE=262144 -D_FILE_OFFSET_BITS=64 -DMG_ENABLE_IPV6=1
 
 INCLUDES := -I./src -I./src/vendor
 
@@ -199,7 +199,7 @@ test-inventory: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import test_component_map_api
 
 test-evaluation:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run
 
 test-triage:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_triage
@@ -267,11 +267,16 @@ test: test-bios-optimize
 test-bios-optimize:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bios_optimize
 
+# Uplink failover (S5): the rule with fake commands; as root, a real switch-over between network namespaces.
+.PHONY: test-uplink
+test-uplink:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_uplink_failover
+
 # The daily routine sweep and its approved event-log clear, unit and end to end on the fake X9.
 test-routine:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_routine
 
-test: test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-routine test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts
+test: test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-routine test-jtag-probe test-pico-hid test-usb-ncm test-frontend test-scripts test-uplink
 
 # Rebuild when the shared receive-buffer limits change, and when a header an object
 # includes changes (the .d files DEPFLAGS writes; none exist before the first build).

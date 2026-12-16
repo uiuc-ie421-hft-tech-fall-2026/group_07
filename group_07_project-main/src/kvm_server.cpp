@@ -42,6 +42,10 @@
 static struct mg_connection *g_client_ws = nullptr;
 static std::string g_drive_cache;
 static std::string g_client_ip;
+// This server's own address as the disk client reached it: the NBD connection back leaves from
+// it, so a client that checks the hub's address sees the same one (an IPv6 hub can have several,
+// and the kernel may pick a temporary privacy address). Empty: let the kernel choose.
+static std::string g_hub_source_ip;
 // Numbers each adopted disk client, so that a mount can name the client
 // whose drive list it was picked from.
 static unsigned long g_client_number = 0;
@@ -256,13 +260,35 @@ static std::string peer_address(const struct mg_connection *c) {
   return normalized_client_address(client_address_text(addr));
 }
 
+// This end of a connection, in the same form.
+static std::string local_address(const struct mg_connection *c) {
+  struct sockaddr_storage addr{};
+  if (c->loc.is_ip6) {
+    auto *v6 = reinterpret_cast<struct sockaddr_in6 *>(&addr);
+    v6->sin6_family = AF_INET6;
+    std::memcpy(&v6->sin6_addr, c->loc.ip, sizeof(v6->sin6_addr));
+    v6->sin6_scope_id = c->loc.scope_id;
+  } else {
+    auto *v4 = reinterpret_cast<struct sockaddr_in *>(&addr);
+    v4->sin_family = AF_INET;
+    std::memcpy(&v4->sin_addr, &c->loc.ip4, sizeof(v4->sin_addr));
+  }
+  return normalized_client_address(client_address_text(addr));
+}
+
 // NBD thread
 static void *nbd_thread_func(void *arg) {
   // However it ends, the session is over once this thread is.
   struct SessionEnd {
     ~SessionEnd() { g_nbd_session = kNbdIdle; }
   } session_end;
+  // "target" or "target\nsource": the disk client's address, and this server's address to dial from.
   char *ip = static_cast<char *>(arg);
+  std::string source;
+  if (char *newline = std::strchr(ip, '\n')) {
+    source = newline + 1;
+    *newline = '\0';
+  }
   int sock = -1, nbd = -1;
 
   MG_INFO(("NBD Thread: Connecting to %s port %d...", ip, NBD_PORT));
@@ -281,6 +307,19 @@ static void *nbd_thread_func(void *arg) {
   if (sock < 0) {
       MG_ERROR(("NBD Thread: Failed to create socket: %s", strerror(errno)));
       free(ip); return nullptr;
+  }
+
+  if (!source.empty()) {
+    struct sockaddr_storage from{};
+    socklen_t from_len = 0;
+    if (parse_client_address(source, from, from_len) && from.ss_family == addr.ss_family) {
+      // Port 0: any local port, from this address only.
+      if (::bind(sock, reinterpret_cast<struct sockaddr *>(&from), from_len) == 0) {
+        MG_INFO(("NBD Thread: Dialling from %s, the address the disk client reached", source.c_str()));
+      } else {
+        MG_ERROR(("NBD Thread: Cannot dial from %s (%s); letting the kernel choose", source.c_str(), strerror(errno)));
+      }
+    }
   }
 
   bool connected = false;
@@ -479,6 +518,14 @@ bool kvm_try_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                 (int) std::min<size_t>(client_ip->len, 64), client_ip->buf));
     }
     if (g_client_ip.empty()) g_client_ip = peer_address(c);
+    // Through Caddy, X-KVM-Hub-IP is the address the client reached ({http.request.local.host});
+    // directly, it is this connection's own end. Behind a proxy that does not say, none.
+    g_hub_source_ip.clear();
+    const struct mg_str *hub_ip = mg_http_get_header(hm, "X-KVM-Hub-IP");
+    if (hub_ip && hub_ip->len <= INET6_ADDRSTRLEN + IF_NAMESIZE + 2) {
+      g_hub_source_ip = normalized_client_address(std::string(hub_ip->buf, hub_ip->len));
+    }
+    if (!client_ip && !hub_ip) g_hub_source_ip = local_address(c);
     g_client_ws = c;
     ++g_client_number;
     nbd_forget_request();  // the client that was asked to serve has been replaced
@@ -628,7 +675,8 @@ bool kvm_try_handle_ws(struct mg_connection *c, int ev, void *ev_data) {
       }
       g_nbd_session_unmounts = g_nbd_unmounts.load();
       pthread_t tid;
-      char *ip = strdup(target.c_str());
+      const std::string dial = g_hub_source_ip.empty() ? target : target + "\n" + g_hub_source_ip;
+      char *ip = strdup(dial.c_str());
       if (pthread_create(&tid, nullptr, nbd_thread_func, ip) != 0) {
           MG_ERROR(("WS: Failed to spawn NBD thread: %s", strerror(errno)));
           free(ip);
@@ -648,6 +696,7 @@ void kvm_on_close(struct mg_connection *c) {
       nbd_forget_request();
       g_drive_cache.clear();
       g_client_ip.clear();
+      g_hub_source_ip.clear();
       g_client_ws = nullptr;
   }
 }

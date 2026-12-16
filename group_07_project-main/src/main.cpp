@@ -1351,6 +1351,9 @@ int main(int argc, char *argv[]) {
     std::string port = env_port ? env_port : "8000";
     const char* env_listen = std::getenv("LISTEN_ADDR");
     std::string listen = env_listen && env_listen[0] ? env_listen : "127.0.0.1";
+    // An IPv6 address needs brackets in the URL (LISTEN_ADDR=:: or [::] both work). On [::] Linux
+    // also accepts IPv4 (as ::ffff:a.b.c.d, unless net.ipv6.bindv6only is set).
+    if (listen.find(':') != std::string::npos && listen.front() != '[') listen = "[" + listen + "]";
     std::string http_addr = "http://" + listen + ":" + port;
 
     // Initial Open

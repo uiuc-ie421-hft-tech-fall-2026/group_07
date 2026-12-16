@@ -75,7 +75,16 @@ std::string trim(std::string s) {
 }
 
 bool is_loopback_address(const std::string &address) {
-  return address.compare(0, 4, "127.") == 0 || address == "[::1]" || address == "::1";
+  // 127.0.0.0/8 or ::1, bracketed or not. With LISTEN_ADDR=[::] an IPv4 peer arrives IPv4-mapped,
+  // which mongoose may print in hex (::ffff:7f00:1), so parse rather than compare text.
+  std::string plain = address;
+  if (plain.size() >= 2 && plain.front() == '[' && plain.back() == ']') plain = plain.substr(1, plain.size() - 2);
+  struct in_addr v4{};
+  if (inet_pton(AF_INET, plain.c_str(), &v4) == 1) return (ntohl(v4.s_addr) >> 24) == 127;
+  struct in6_addr v6{};
+  if (inet_pton(AF_INET6, plain.c_str(), &v6) != 1) return false;
+  if (IN6_IS_ADDR_LOOPBACK(&v6)) return true;
+  return IN6_IS_ADDR_V4MAPPED(&v6) && v6.s6_addr[12] == 127;
 }
 
 // Caddy is the only remote entry point and reaches us over loopback. It replaces
@@ -547,6 +556,8 @@ std::string issue_video_token(const std::string &session, const std::string &use
 }
 
 }  // namespace
+
+bool auth_is_loopback_address(const std::string &address) { return is_loopback_address(address); }
 
 void auth_init() {
   g_auth_disabled = false;

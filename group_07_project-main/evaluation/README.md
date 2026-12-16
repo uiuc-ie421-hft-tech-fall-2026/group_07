@@ -6,4 +6,14 @@ Run `python3 evaluation/score.py runs.json --output report.json` from the projec
 
 Records may also carry the times of each stage (`detected_at`, `approved_at`, `action_at`) and an `outcome`. The scorer then reports detection, approval, action and verification intervals for that run. A top-level `incomplete` array lists runs that cannot be scored, each as `{"scenario_id", "reasons"}`; the summary counts and lists them (`incomplete_run_count`, `incomplete_runs`) rather than dropping them. The hub's hung-host recovery playbook writes this format (`GET /hub/api/agent/recovery/runs`; see `docs/HUNG-HOST-RECOVERY.md`).
 
-This tool does not inject faults, verify recovery, or judge whether the expected tests were appropriate. An operator must record and review those facts on the actual target.
+## Running T12 with `fault_run.py`
+
+`evaluation/fault_run.py` turns the T12 runs into a few commands. It needs the console's session cookie in `KVM_SESSION_COOKIE` (or `--cookie-file`), never on the command line, and it never approves anything.
+
+- Fault 1, hung OS, through the hub's recovery playbook: `python3 evaluation/fault_run.py hung-os --hub https://<hub> --server x9-lab --expect check_power_state,read_bmc_events --inject "ssh <target> 'echo c | sudo tee /proc/sysrq-trigger'" --out runs/hung-os-1`. Without `--yes` it only checks that the hub watches the target and its OS check passes, and prints what it would do. With `--yes` it records the expected first tests, runs the injection command, records the injection time, and prints each state until the run ends. When the hub proposes the reset, it prints the Hub page link where a person approves or declines it. It then saves the hub's run records (`runs.json`), the session and its own notes in the new `--out` folder.
+- Fault 2, won't boot, or any fault timed by hand: `python3 evaluation/fault_run.py record --runs runs/manual.json --scenario wont-boot-1 --injected <UTC> --recovered <UTC or now> --expect check_power_state --first-test <the agent's first test> --criterion "<fixed before the run>" --evidence <file> ...`. It applies the scorer's checks before writing anything.
+- Score them together: `python3 evaluation/fault_run.py score runs/hung-os-1/runs.json runs/manual.json --output runs/report.json`. It says whether the two hardware runs M8 needs are there.
+
+`make test-evaluation` runs fault 1 end to end against the real hub API and the fake X9, with a stand-in for the person who approves.
+
+`score.py` does not inject faults, verify recovery, or judge whether the expected tests were appropriate. An operator must record and review those facts on the actual target.

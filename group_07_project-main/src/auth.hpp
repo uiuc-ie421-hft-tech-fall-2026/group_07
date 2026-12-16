@@ -14,6 +14,9 @@ void auth_init();
 // True when KVM_AUTH_DISABLED=1 (lab bring-up only).
 bool auth_disabled();
 
+// 127.0.0.0/8 or ::1, bracketed or not, also IPv4-mapped (::ffff:127.0.0.1, as on a [::] listener).
+bool auth_is_loopback_address(const std::string &address);
+
 // Public login document/stylesheet and auth endpoints that check their own session.
 bool auth_is_public(const struct mg_http_message *hm);
 

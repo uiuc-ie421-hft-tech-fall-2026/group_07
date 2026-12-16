@@ -102,5 +102,17 @@ class RoutineSweepUnitTest(unittest.TestCase):
         self.assertEqual(len(timer["OnCalendar"]), 1)
 
 
+class UplinkUnitTest(unittest.TestCase):
+    # kvm-uplink moves one route as root: it is off until configured, and holds only the network capabilities.
+    def test_failover_is_opt_in_and_holds_only_network_capabilities(self):
+        service = unit_settings(SYSTEM / "kvm-uplink.service")
+        self.assertEqual(service["ConditionPathExists"], ["/etc/kvm/uplink.conf"])
+        self.assertTrue(service["ExecStart"][0].endswith("scripts/uplink_failover.py run"))
+        self.assertEqual(service["CapabilityBoundingSet"], ["CAP_NET_ADMIN CAP_NET_RAW"])
+        self.assertEqual(service["ProtectSystem"], ["strict"])
+        self.assertEqual(service["RuntimeDirectory"], ["kvm-uplink"])
+        self.assertTrue((ROOT / "config" / "uplink.conf.example").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

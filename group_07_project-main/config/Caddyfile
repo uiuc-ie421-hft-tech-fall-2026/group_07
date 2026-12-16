@@ -30,6 +30,8 @@ kvm.lab {
 		reverse_proxy 127.0.0.1:8000 {
 			header_up X-KVM-NBD-Authorized yes
 			header_up X-KVM-Client-IP {remote_host}
+			# The hub's own address the client reached: kvm-web dials NBD back from it.
+			header_up X-KVM-Hub-IP {http.request.local.host}
 		}
 	}
 

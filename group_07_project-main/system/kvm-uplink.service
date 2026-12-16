@@ -1,0 +1,31 @@
+[Unit]
+Description=Hub uplink failover: keep the WireGuard endpoint on the site LAN, on the 5G modem while the LAN is down
+Documentation=file:///opt/pikvm/docs/UPLINK-FAILOVER.md
+After=network-online.target wg-quick@wg0.service ModemManager.service
+Wants=network-online.target
+# Off until a person sets it up: ENABLE=1 in /etc/kvm/uplink.conf, then systemctl enable --now kvm-uplink.
+ConditionPathExists=/etc/kvm/uplink.conf
+
+[Service]
+Type=simple
+# root: it replaces one route (the endpoint's /32) and reads wg's handshake times; nothing else.
+User=root
+ExecStart=/usr/bin/python3 /opt/pikvm/scripts/uplink_failover.py run
+WorkingDirectory=/opt/pikvm
+Environment=PYTHONUNBUFFERED=1
+RuntimeDirectory=kvm-uplink
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=5
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ProtectKernelTunables=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

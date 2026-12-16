@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -113,6 +114,28 @@ class AuditLogTest(unittest.TestCase):
 
             os.environ["KVM_AUDIT_TOKEN_PATH"] = str(server.root / "missing.token")
             self.assertEqual(console_audit.send("kvm-hub", "x", "ok", "hub", {}), "no token (kvm-web not running?)")
+
+    def test_a_dual_stack_listener_still_takes_internal_records_from_loopback_only(self):
+        """kvm-web is built with IPv6 (MG_ENABLE_IPV6): LISTEN_ADDR=:: takes IPv4 clients as ::ffff:a.b.c.d,
+        and loopback stays loopback in either form."""
+        with tempfile.TemporaryDirectory() as directory:
+            server, log = self.start(directory, LISTEN_ADDR="::")
+            token = server.root / "run" / "audit.token"
+            saved = {key: os.environ.get(key) for key in ("KVM_AUDIT_TOKEN_PATH", "KVM_WEB_URL")}
+            self.addCleanup(lambda: [os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
+                                     for key, value in saved.items()])
+            os.environ["KVM_AUDIT_TOKEN_PATH"] = str(token)
+            bases = [server.base]   # IPv4, arriving IPv4-mapped
+            try:
+                socket.create_connection(("::1", server.port), timeout=2).close()
+                bases.append(f"http://[::1]:{server.port}")
+            except OSError:
+                pass   # no IPv6 loopback in this environment
+            for index, base in enumerate(bases):
+                os.environ["KVM_WEB_URL"] = base
+                self.assertEqual(console_audit.send("kvm-hub", f"dual_stack_{index}", "ok", "hub", {}), "ok", base)
+            actions = [json.loads(line)["action"] for line in log.read_text().splitlines()]
+            self.assertEqual(actions, [f"dual_stack_{index}" for index in range(len(bases))])
 
 
 if __name__ == "__main__":

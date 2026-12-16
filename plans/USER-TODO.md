@@ -66,3 +66,38 @@ Deploy `main` to the hub first (it has all four). Each item needs the hub with s
 27. **Decide the PXE OpROM value in the `netboot` profile.** It recommends `uefi`, which matches how the X9 netboots today. On 2026-12-15 it was set to Legacy only, which did not stick.
 28. **Decide how much access the routine task gets.** Proposing an event-log clear needs the agent's Access set to full, which also widens what its chat may do; an admin still approves each clear. Alternatively, leave clears off (`SEL_CLEAR=off` in `/etc/kvm/routine.conf`).
 29. **Decide whether the virtual-media share exposes all of `/var/lib/kvm/images`** (the default, read-only) or only a dedicated folder (`--dir`).
+
+## The no-hardware follow-ups (2026-12-15, late)
+
+These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy them first, then run `scripts/hub_refresh.sh` so that Caddy picks up the new `X-KVM-Hub-IP` header.
+
+30. **Read the X10's Redfish tree, so virtual media can be built for it** (plan § 7, item 7). The command asks for the BMC password; type it yourself:
+
+    ```
+    curl -sk -u ADMIN https://<x10-bmc>/redfish/v1/Managers/1 | python3 -m json.tool
+    ```
+
+    Save the output, and the `VirtualMedia` link or any `Oem` → `Supermicro` virtual-media links it lists, to a file for the next session.
+31. **The rescue shell on SOL.** In the X9's BIOS, turn on Serial Port Console Redirection on the port that SOL uses (usually COM2 = `ttyS1`) at 115200. Then:
+    - Run `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py apply --serial-console ttyS1,115200`.
+    - Boot rescue.
+    - `ipmitool … sol activate` should show the kernel log and a login prompt.
+    - `--serial-console off` removes it.
+32. **Re-run `rescue_nfs_test.py apply` once after deploying.** This orders `nfs-server` after the hub's address and masks `rpcbind`/`rpc-statd` while the test export is up. Afterwards:
+    - `systemctl is-enabled rpcbind.socket` should print `masked`.
+    - After `undo`, it should be back to what it was before.
+
+    To check that the address is followed, renew the hub's lease with a different address (or change its reservation), then confirm that the iPXE menu, the iSCSI portal (`tgtadm --mode target --op show`) and `/etc/nfs.conf.d/kvm-rescue.conf` all moved.
+33. **T12 with the harness.** Do this after T9 works. First a dry run:
+
+    ```
+    python3 evaluation/fault_run.py hung-os --hub https://<hub> --server x9-lab --expect <reviewed tests> --inject "<command>" --cookie-file <file> --out runs/t12-1
+    ```
+
+    Then run it again with `--yes`. It never approves anything itself: approve on the Hub page when it says so. Score with `fault_run.py score` (`evaluation/README.md`).
+34. **IPv6 on the hub, if wanted.** Set `LISTEN_ADDR=[::]` only behind a firewall: it exposes HTTP on every address. Mount a drive from a PC that reaches the hub over IPv6. The hub's log should say "Dialling from <the address the PC used>", and the mount should work even while the hub has privacy addresses.
+35. **S5, the hardware half.** Buy or choose the 5G modem and a VPS. Set up `wg-quick@wg0` with `PersistentKeepalive = 25`, then follow `docs/UPLINK-FAILOVER.md`:
+    - `/etc/kvm/uplink.conf` with `ENABLE=1` and `TARGET`;
+    - `systemctl enable --now kvm-uplink`.
+
+    Then unplug the site LAN and time how long until the console works again (the plan says under 60 s). Plug it back in and confirm that traffic returns to the LAN.

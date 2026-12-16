@@ -321,7 +321,7 @@ bool audit_handle_internal(struct mg_connection *c, struct mg_http_message *hm) 
   char peer[64];
   mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
   const std::string address = peer;
-  const bool loopback = address.compare(0, 4, "127.") == 0 || address == "::1" || address == "[::1]";
+  const bool loopback = auth_is_loopback_address(address);
   if (!loopback || mg_http_get_header(hm, "X-Forwarded-For") || mg_http_get_header(hm, "X-Forwarded-Host") ||
       mg_http_get_header(hm, "Forwarded")) {
     mg_http_reply(c, 403, json, "{\"error\":\"internal_only\",\"message\":\"local services only\"}\n");

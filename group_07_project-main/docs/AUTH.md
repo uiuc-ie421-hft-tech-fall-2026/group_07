@@ -103,7 +103,7 @@ Cookie: `kvm_session`; HttpOnly, SameSite=Strict, and Secure for the installed s
 | `KVM_AUDIT_TOKEN_PATH` | `audit.token` beside the monitor token | token for `POST /api/audit/internal`; `off` disables the route |
 | `KVM_AUTH_DISABLED` | unset; installed service sets `0` | `1` disables auth for lab bring-up |
 | `KVM_COOKIE_SECURE` | unset; installed service sets `1` | force Secure cookie |
-| `LISTEN_ADDR` | `127.0.0.1` | bind address |
+| `LISTEN_ADDR` | `127.0.0.1` | bind address; an IPv6 one works too (`::` or `[::]` takes IPv4 as well, as `::ffff:a.b.c.d`, which still counts as loopback for `127.0.0.1`) |
 | `PORT` | `8000` | bind port |
 
 ## Manual verification
@@ -119,7 +119,7 @@ Trust the Caddy root certificate first. Hardware pulse checks are documented sep
 ## Done since the MVP
 
 - Sign-in lockout per client address, with audited `denied`/`throttled` attempts (above).
-- The native disk client reaches the hub over `wss://` with a hub token and a pinned CA (`--token-file`, `--ca-file`).
+- The native disk client reaches the hub over `wss://` with a hub token and a pinned CA (`--token-file`, `--ca-file`). It accepts the NBD connection back only from the hub address it reached. Caddy passes that address to kvm-web as `X-KVM-Hub-IP` (`{http.request.local.host}`), and kvm-web dials from it, so an IPv6 hub with several addresses (temporary privacy addresses) is still recognised. If the header is missing, unusable, or of the other address family, the kernel picks the source as before.
 - A third role, `viewer`, and sessions that end when an account is removed or its role changes.
 - Short-lived WHEP video tokens and the internal audit route (above).
 - The console's Activity history view reads `/api/audit`.

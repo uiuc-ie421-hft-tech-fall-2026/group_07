@@ -138,6 +138,30 @@ class ConsoleUnavailable(Exception):
     """kvm-web could not say whose session a cookie is."""
 
 
+UPLINK_STATUS = "/run/kvm-uplink/status.json"
+
+
+def uplink_status():
+    """kvm-uplink's last round (scripts/uplink_failover.py), in the shape plans/API-CATALOG.md gives
+    /api/uplink: which uplink carries the WireGuard endpoint, its round trip, and whether the tunnel
+    has a fresh handshake. Not set up: configured false."""
+    path = Path(os.environ.get("KVM_UPLINK_STATUS") or UPLINK_STATUS)
+    try:
+        state = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {"configured": False, "active": None, "rtt_ms": None, "wg": None,
+                "hint": "set ENABLE=1 in /etc/kvm/uplink.conf and start kvm-uplink.service (docs/UPLINK-FAILOVER.md)"}
+    except (OSError, ValueError) as error:
+        return {"configured": True, "active": None, "rtt_ms": None, "wg": None, "error": str(error)}
+    names = {"primary": "eth", "backup": "wwan"}
+    tunnel = state.get("wg") or None
+    return {"configured": True, "active": names.get(state.get("active")), "iface": state.get("active_iface"),
+            "rtt_ms": state.get("rtt_ms"), "reachable": state.get("reachable"),
+            "wg": tunnel.get("up") if tunnel else None, "handshake_age_s": tunnel.get("handshake_age_s") if tunnel else None,
+            "checked": state.get("checked"), "since": state.get("since"),
+            "interfaces": state.get("interfaces", {}), "switches": state.get("switches", [])[:5]}
+
+
 class HubService:
     def __init__(self, hub, tokens, agents, auth_url=None, ca_path=None, network_conf=None, fleet=None):
         self.hub = hub
@@ -460,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, service.connect_info())
             if path == "network" and method == "GET":
                 return self.send_json(200, service.hub.network_status())
+            if path == "uplink" and method == "GET":
+                return self.send_json(200, uplink_status())
             if path == "servers" and method == "GET":
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":

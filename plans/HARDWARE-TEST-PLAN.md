@@ -85,7 +85,7 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 | Local storage status | `scripts/storage_status.py`, `system/kvm-storage.*`, `src/main.cpp` | Periodic local disk inventory and SMART health at `/api/device/storage` | `test-storage-status` | Collector and timer run on the hub; authenticated API returned 200 with 21 local devices | Verify SMART data for an attached SMART-capable drive. This does not inspect target disks. |
 | Virtual lab | `lab/` | Compose stack with a fake BMC for development | `lab/check.py` | Not applicable | Nothing known. |
 | JTAG probe | `scripts/jtag_probe.py` | Allowlisted USB adapter detection | `test-jtag-probe` | No adapter chosen | Any JTAG operation (R2). |
-| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). 5G/WireGuard uplink (`/api/uplink`, S5). Site API (`/api/site`, S8: the rack view works without it). Android IR (R3). |
+| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). Site API (`/api/site`, S8: the rack view works without it). Android IR (R3). |
 
 ### Blockers for the hardware tests
 
@@ -361,7 +361,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | S2 | The Redfish probe run on a real Redfish BMC (the X9 has none). |
 | S3 | A reviewed X9 board map: the map API and SVG view exist, with no X9 map installed. |
 | S4 | Thermal camera preview: not built. |
-| S5 | 5G and WireGuard failover: not built or tested. |
+| S5 | 5G and WireGuard failover. The software half is built (`kvm-uplink`, `GET /hub/api/uplink`, `docs/UPLINK-FAILOVER.md`) and tested in network namespaces. Not yet tested with a real modem, VPS or WireGuard handshake. |
 | S6 | Remote VLM: only the bounded screen read exists, and it needs T6. |
 | S7 | BIOS optimize mode, built 2026-12-15 (`docs/BIOS-OPTIMIZE.md`). It compares settings with a profile and plans the changes; only an admin can approve. The X9 gets a checklist and Redfish boards get pending settings. Off by default and untested on hardware. |
 | S8 | Rack map: live, done. |
@@ -423,6 +423,16 @@ Fixed on the way, all on `main`:
 ## 7. Work that needs no hardware access (2026-12-15)
 
 Software that can be built and tested on fakes now, without the hub, the X9 or new parts. Grouped by what it touches; the source of each is in brackets.
+
+**Status (2026-12-15, late).**
+
+- **Done on `codex/mvp-followups` (Aarav):** items 1, 3, 5, 8, 10, 12 and 17.
+- **Done on `claude/mvp-followups-rest`:** items 2, 4, 6, 9, 11, 13, 14, 15 and 16. Each was tested on fakes; item 16 was also tested with a real route switch between network namespaces. Notes:
+  - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The card is not on the kvm-web BMC tab.
+  - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
+  - **Item 16:** `docs/UPLINK-FAILOVER.md`.
+- **Blocked:** item 7. The Supermicro X10/X11 OEM virtual-media API (`VM1/CfgCD`, `IsoConfig`) could not be confirmed from public documentation. Read the X10's own Redfish tree first (`plans/USER-TODO.md` item 30).
+- **Still needs hardware:** everything listed in `plans/USER-TODO.md` items 30–35.
 
 ### Finish what the 2026-12-15 features left open
 

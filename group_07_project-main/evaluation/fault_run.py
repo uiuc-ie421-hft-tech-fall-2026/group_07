@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Run the T12 fault-injection evaluation (M8) as a few commands, and keep its evidence.
+
+  hung-os  Fault 1, through the hub's hung-host recovery playbook (docs/HUNG-HOST-RECOVERY.md):
+           record the reviewed first tests, inject the fault with the command you give, record the
+           injection time, wait while the hub detects the hang and a person approves the reset on
+           the Hub page, then save the hub's run records and score them.
+  record   A fault the hub has no playbook for (fault 2, won't boot): write one run record from the
+           times and tests you give, after reviewing them.
+  score    Merge run files and score them with evaluation/score.py.
+
+This script never approves anything: the reset waits for a person on the Hub page. It injects only
+with --yes, and only the command you pass. Run it from a machine that can reach the hub; the hub
+session cookie comes from KVM_SESSION_COOKIE or --cookie-file (never the command line).
+"""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shlex
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import score  # noqa: E402
+
+FINAL = {"recovered", "not_recovered", "declined", "expired", "blocked", "not_run", "action_failed",
+         "recovered_without_action", "interrupted"}
+
+
+class RunError(Exception):
+    pass
+
+
+def utc(seconds=None):
+    return datetime.fromtimestamp(time.time() if seconds is None else seconds, timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_new(path, document):
+    """Write JSON to a path that must not exist yet: evidence is never overwritten."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x") as stream:
+        stream.write(json.dumps(document, indent=2, sort_keys=True) + "\n")
+
+
+class Hub:
+    """The few /hub/api routes the run needs, with a console session cookie."""
+
+    def __init__(self, base, cookie, ca=None, timeout=20):
+        self.base = base.rstrip("/")
+        self.cookie = cookie
+        self.timeout = timeout
+        self.context = ssl.create_default_context(cafile=ca) if ca else None
+
+    def call(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.base + "/hub/api/" + path, data=data, method=method,
+                                         headers={"Cookie": self.cookie, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout, context=self.context) as response:
+                return json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            detail = error.read(2000).decode(errors="replace")
+            error.close()
+            try:
+                detail = json.loads(detail).get("error") or detail
+            except ValueError:
+                pass
+            if error.code == 401:
+                raise RunError("the hub refused the session cookie: sign in to the console again and copy a fresh "
+                               "one") from error
+            raise RunError(f"{method} /hub/api/{path}: HTTP {error.code}: {detail}") from error
+        except (OSError, ValueError) as error:
+            raise RunError(f"{method} /hub/api/{path}: {error}") from error
+
+
+def read_cookie(args):
+    if args.cookie_file:
+        text = Path(args.cookie_file).read_text().strip()
+    else:
+        text = os.environ.get("KVM_SESSION_COOKIE", "").strip()
+    if not text:
+        raise RunError("set KVM_SESSION_COOKIE to the console's session cookie (session=...), or pass --cookie-file")
+    return text if "=" in text else "session=" + text
+
+
+def tests(value):
+    items = [item.strip() for item in (value or "").split(",") if item.strip()]
+    if not items:
+        raise RunError("--expect needs at least one test ID, e.g. check_power_state,read_bmc_events")
+    for item in items:
+        score.slug(item, "--expect")
+    return items
+
+
+# Fault 1 ----------------------------------------------------------------------------------------
+
+def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subprocess.run):
+    out = Path(args.out)
+    if out.exists() and any(out.iterdir()):
+        raise RunError(f"{out} already holds a run; pick a new --out folder")
+    expected = tests(args.expect)
+    status = hub.call("GET", "agent/recovery")
+    watched = (status.get("monitor") or {}).get(args.server)
+    if watched is None:
+        raise RunError(f"the hub does not watch {args.server}: give it os_check and access = control in "
+                       "bmc-targets.ini (docs/HUNG-HOST-RECOVERY.md, Setup)")
+    last = watched.get("last_check") or {}
+    if not last.get("ok") and not args.force:
+        raise RunError(f"{args.server}'s OS check is not passing now ({last.get('detail') or 'not checked yet'}); "
+                       "the run would start from a host that already looks hung (--force to go on anyway)")
+    before = {session.get("id") for session in status.get("sessions") or []}
+    say(f"{args.server}: OS check {watched.get('os_check')} passing; expected first tests {', '.join(expected)}")
+    if not args.yes:
+        say("Dry run: pass --yes to record the plan and run the injection command:\n  " + (args.inject or "(none)"))
+        return None
+
+    hub.call("POST", "agent/recovery/plan", {"server": args.server, "expected_first_tests": expected})
+    if args.inject:
+        say(f"injecting: {args.inject}")
+        started = clock()
+        try:
+            # A crashing host often drops the SSH session that crashed it: the exit code means little.
+            result = run(shlex.split(args.inject), timeout=args.inject_timeout, capture_output=True, text=True)
+            say(f"injection command exited {result.returncode}")
+        except subprocess.TimeoutExpired:
+            say(f"injection command still running after {args.inject_timeout} s; carrying on")
+        injected = utc(started)
+    else:
+        say("No --inject: inject the fault by hand now. Recording the time when you press Enter.")
+        input()
+        injected = utc(clock())
+    hub.call("POST", "agent/recovery/plan", {"server": args.server, "fault_injected_at": injected})
+    say(f"fault injected at {injected}; waiting for the hub to detect it (up to {args.timeout} s)")
+
+    deadline = clock() + args.timeout
+    session, last_state = None, None
+    while clock() < deadline:
+        sessions = [s for s in hub.call("GET", "agent/recovery").get("sessions") or []
+                    if s.get("server") == args.server and s.get("id") not in before]
+        session = sessions[0] if sessions else None
+        state = session.get("state") if session else "watching"
+        if state != last_state:
+            note = ""
+            if state == "awaiting_approval":
+                note = (f" -- approve or decline it on the Hub page: {hub.base}/hub.html?conversation="
+                        f"{session.get('conversation')}")
+            say(f"{utc(clock())} {state}{note}")
+            last_state = state
+        if state in FINAL:
+            break
+        sleep(args.poll)
+    else:
+        say(f"stopped waiting after {args.timeout} s in state {last_state}")
+
+    runs = hub.call("GET", "agent/recovery/runs")
+    write_new(out / "runs.json", runs)
+    write_new(out / "session.json", session or {})
+    write_new(out / "meta.json", {"server": args.server, "fault": "hung_os", "expected_first_tests": expected,
+                                  "inject": args.inject, "fault_injected_at": injected,
+                                  "final_state": last_state, "saved_at": utc(clock())})
+    say(f"saved {out / 'runs.json'} ({len(runs.get('runs') or [])} complete, "
+        f"{len(runs.get('incomplete') or [])} incomplete). Review them, then: "
+        f"python3 evaluation/fault_run.py score {out / 'runs.json'} --output {out / 'report.json'}")
+    return last_state
+
+
+# Fault 2 and anything else timed by hand --------------------------------------------------------
+
+def record(args, say=print, clock=time.time):
+    injected = utc(clock()) if args.injected == "now" else args.injected
+    recovered = utc(clock()) if args.recovered == "now" else args.recovered
+    entry = {"scenario_id": args.scenario, "mode": "hardware", "fault": args.fault,
+             "fault_injected_at": injected, "recovered_at": recovered,
+             "expected_first_tests": tests(args.expect), "agent_first_test": args.first_test,
+             "recovery_criterion": args.criterion, "outcome": "recovered", "evidence": args.evidence}
+    score.score_run(entry)   # the scorer's own checks, before anything is written
+    path = Path(args.runs)
+    document = json.loads(path.read_text()) if path.exists() else {"runs": []}
+    if any(run.get("scenario_id") == args.scenario for run in document.get("runs", []) + document.get("incomplete", [])):
+        raise RunError(f"{path} already has a run named {args.scenario}")
+    document.setdefault("runs", []).append(entry)
+    temporary = path.with_name("." + path.name + ".tmp")
+    temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
+    os.replace(temporary, path)
+    say(f"recorded {args.scenario} in {path}: {int(score.score_run(entry)['time_to_recovery_s'])} s to recovery")
+
+
+def merge_and_score(paths, output, say=print):
+    merged = {"runs": [], "incomplete": []}
+    for path in paths:
+        document = json.loads(Path(path).read_text())
+        merged["runs"] += document.get("runs") or []
+        merged["incomplete"] += document.get("incomplete") or []
+    report = score.score(merged)
+    if output:
+        write_new(Path(output), report)
+    summary = report["summary"]
+    say(f"{summary['hardware_run_count']} hardware runs, median time to recovery "
+        f"{summary['hardware_median_time_to_recovery_s']} s, first test correct rate "
+        f"{summary['agent_first_test_correct_rate']}, {summary['incomplete_run_count']} incomplete; "
+        f"M8 needs two: {'yes' if summary['minimum_hardware_runs_recorded'] else 'not yet'}")
+    if summary.get("unrecognized_test_ids"):
+        say("unrecognized test IDs (typo?): " + ", ".join(summary["unrecognized_test_ids"]))
+    return report
+
+
+def main(argv=None, hub_factory=Hub, **hooks):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    one = commands.add_parser("hung-os", help="fault 1 through the hub's recovery playbook")
+    one.add_argument("--hub", required=True, help="the hub's console address, e.g. https://hub.example.ts.net")
+    one.add_argument("--server", required=True, help="the target's name in bmc-targets.ini, e.g. x9-lab")
+    one.add_argument("--expect", required=True, help="reviewed acceptable first tests, comma-separated")
+    one.add_argument("--inject", help="command that injects the fault, e.g. \"ssh x9 'echo c | sudo tee "
+                                      "/proc/sysrq-trigger'\" (without it, inject by hand and press Enter)")
+    one.add_argument("--out", required=True, help="new folder for runs.json, session.json and meta.json")
+    one.add_argument("--yes", action="store_true", help="really record the plan and inject (default: dry run)")
+    one.add_argument("--force", action="store_true", help="start even if the OS check is failing now")
+    one.add_argument("--timeout", type=float, default=1200, help="seconds to wait for a final state")
+    one.add_argument("--poll", type=float, default=5, help="seconds between status reads")
+    one.add_argument("--inject-timeout", type=float, default=30)
+    one.add_argument("--cookie-file", help="file holding the console session cookie")
+    one.add_argument("--ca", help="CA file for the hub's HTTPS (the hub serves its own at /ca.crt)")
+    two = commands.add_parser("record", help="write one run timed by hand (fault 2: won't boot)")
+    two.add_argument("--runs", required=True, help="runs file to add to (created if missing)")
+    two.add_argument("--scenario", required=True, help="unique ID, e.g. wont-boot-1")
+    two.add_argument("--fault", default="wont_boot")
+    two.add_argument("--injected", required=True, help="YYYY-MM-DDTHH:MM:SSZ, or now")
+    two.add_argument("--recovered", required=True, help="YYYY-MM-DDTHH:MM:SSZ, or now")
+    two.add_argument("--expect", required=True, help="reviewed acceptable first tests, comma-separated")
+    two.add_argument("--first-test", help="the agent's first suggested test, if the agent was used")
+    two.add_argument("--criterion", required=True, help="the recovery criterion fixed before the run")
+    two.add_argument("--evidence", action="append", required=True, help="a log, snapshot or note (repeat)")
+    three = commands.add_parser("score", help="merge run files and score them")
+    three.add_argument("runs", nargs="+")
+    three.add_argument("--output", help="new report file (never overwritten)")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "hung-os":
+            hub = hub_factory(args.hub, read_cookie(args), args.ca)
+            state = hung_os(args, hub, **hooks)
+            return 0 if state in (None, "recovered") else 3
+        if args.command == "record":
+            record(args)
+        else:
+            merge_and_score(args.runs, args.output)
+        return 0
+    except (RunError, score.EvaluationError, OSError, ValueError) as error:
+        print(f"fault_run: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

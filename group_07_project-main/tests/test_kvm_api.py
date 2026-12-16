@@ -721,8 +721,9 @@ class FakeNbdServer:
         self.listener.listen(4)
         self.listener.settimeout(0.1)
         self.connections = []
-        # The local address each connection was dialled at.
+        # The local address each connection was dialled at, and where it came from.
         self.dialled = []
+        self.callers = []
         # Called when the server cuts a connection (NBD_DISCONNECT shuts its socket).
         self.on_disconnect = None
         self.running = True
@@ -739,6 +740,7 @@ class FakeNbdServer:
                 continue
             connection.sendall(handshake)
             self.dialled.append(connection.getsockname())
+            self.callers.append(connection.getpeername())
             self.connections.append(connection)
             threading.Thread(target=self.watch, args=(connection,), daemon=True).start()
 
@@ -970,7 +972,7 @@ def link_local_address():
 class NetworkDriveAddressTest(unittest.TestCase):
     """The server dials the disk client at the address Caddy names, in any IPv4 or IPv6 form."""
 
-    def dial(self, client_ip):
+    def dial(self, client_ip, hub_ip=None, nbd_out=None):
         """Mount a drive for a client Caddy names as client_ip (None: no header).
 
         Returns the local address the stand-in NBD server was dialled at, and
@@ -985,6 +987,10 @@ class NetworkDriveAddressTest(unittest.TestCase):
                                           "KVM_TEST_NBD_PORT": str(nbd.port)}).start()
         self.addCleanup(server.stop)
         headers = [] if client_ip is None else [f"X-KVM-Client-IP: {client_ip}"]
+        if hub_ip is not None:
+            headers.append(f"X-KVM-Hub-IP: {hub_ip}")
+        if nbd_out is not None:
+            nbd_out.append(nbd)
         client = WebSocket(server.port, "/ws/client", headers=headers)
         self.addCleanup(client.close)
         self.assertEqual(client.receive(), {"cmd": "list"})
@@ -1028,6 +1034,25 @@ class NetworkDriveAddressTest(unittest.TestCase):
                                  ipaddress.IPv6Address(address))
                 self.assertEqual(dialled[3], index)
                 self.assertIn(f"NBD Thread: Connecting to {address}%{index} port 10809", log)
+
+    def test_the_connection_back_leaves_from_the_address_the_client_reached(self):
+        # The disk client accepts NBD only from the hub's address it reached; an IPv6 hub has several
+        # (privacy addresses), so kvm-web dials from the one Caddy names in X-KVM-Hub-IP.
+        cases = [("127.0.0.1", "127.0.0.2", "::ffff:127.0.0.2"), ("::1", "::1", "::1"),
+                 ("127.0.0.1", "{http.request.local.host}", None), ("127.0.0.1", "::1", None)]
+        for client_ip, hub_ip, caller in cases:
+            with self.subTest(hub_ip=hub_ip):
+                servers = []
+                _, log = self.dial(client_ip, hub_ip, servers)
+                if caller is None:   # unusable, or the other family: the kernel chooses, as before
+                    self.assertNotIn("Dialling from", log)
+                else:
+                    self.assertEqual(servers[0].callers[0][0], caller)
+                    self.assertIn(f"NBD Thread: Dialling from {hub_ip.removeprefix('::ffff:')}", log)
+        # A client that reached kvm-web directly: the connection's own end.
+        servers = []
+        _, log = self.dial(None, None, servers)
+        self.assertIn("NBD Thread: Dialling from 127.0.0.1", log)
 
     def test_unusable_header_falls_back_to_the_peer(self):
         for client_ip in ("not-an-address", "127.0.0.1%eth0", "::1%no-such-interface",

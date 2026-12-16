@@ -800,6 +800,21 @@ class HubApiTest(GatewayCase):
         self.assertEqual(status, 200)
         self.assertEqual(report.get("mode"), "single", report)
 
+    def test_uplink_status_from_the_failover_service(self):
+        status_file = self.temp / "uplink-status.json"
+        os.environ["KVM_UPLINK_STATUS"] = str(status_file)
+        status, report = self.json_request("GET", "/hub/api/uplink", headers=self.OPERATOR)
+        self.assertEqual((status, report["configured"], report["active"]), (200, False, None))
+        status_file.write_text(json.dumps({
+            "active": "backup", "active_iface": "wwan0", "rtt_ms": 61.5, "reachable": True,
+            "wg": {"iface": "wg0", "handshake_age_s": 20, "up": True}, "checked": "2026-12-15T10:00:00Z",
+            "switches": [{"to": "backup", "reason": "the LAN missed 3 probes in a row"}] * 8}))
+        status, report = self.json_request("GET", "/hub/api/uplink", headers=self.OPERATOR)
+        self.assertEqual((report["active"], report["iface"], report["rtt_ms"], report["wg"]), ("wwan", "wwan0", 61.5, True))
+        self.assertEqual(len(report["switches"]), 5)
+        status, _ = self.json_request("GET", "/hub/api/uplink")
+        self.assertEqual(status, 401)
+
     def test_agent_settings_keep_the_key_private(self):
         status, _ = self.json_request("PUT", "/hub/api/agent", {"PROVIDER": "anthropic"}, self.OPERATOR)
         self.assertEqual(status, 403)
