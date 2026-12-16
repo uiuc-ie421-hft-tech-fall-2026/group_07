@@ -1077,13 +1077,20 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         else if (mg_match(hm->uri, mg_str("/api/client_config"), NULL)) {
             // Need to retrieve HOST but handle dynamic port
             struct mg_str *host_header = mg_http_get_header(hm, "Host");
+             char peer[64];
+             mg_snprintf(peer, sizeof(peer), "%M", mg_print_ip, &c->rem);
+             struct mg_str *forwarded_proto = mg_http_get_header(hm, "X-Forwarded-Proto");
+             const char *scheme = (auth_is_loopback_address(peer) && forwarded_proto &&
+                                   mg_strcasecmp(*forwarded_proto, mg_str("https")) == 0) ? "wss" : "ws";
             if (host_header) {
-                std::string url = "ws://" + std::string(host_header->buf, host_header->len) + "/ws/client";
+                 std::string url = std::string(scheme) + "://" +
+                                   std::string(host_header->buf, host_header->len) + "/ws/client";
                 mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ws_url\":%s}\n", json_string(url).c_str());
             } else {
                  // Fallback if Host header is missing
                  std::string server_ip = get_server_ip();
-                 mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ws_url\":\"ws://%s/ws/client\"}\n", server_ip.c_str());
+                 mg_http_reply(c, 200, "Content-Type: application/json\r\n", "{\"ws_url\":\"%s://%s/ws/client\"}\n",
+                               scheme, server_ip.c_str());
             }
         }
         else if (mg_match(hm->uri, mg_str("/api/ip"), NULL)) {

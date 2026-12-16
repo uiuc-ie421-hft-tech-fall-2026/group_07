@@ -553,6 +553,17 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("PUT", "/api/bmc/virtual-media")[0], 405)
         self.assertEqual(len(self.hub_calls), count)
 
+    def test_client_config_uses_secure_websocket_behind_local_tls_proxy(self):
+        cookie = self.login()
+        status, _, body = self.request("GET", "/api/client_config", cookie=cookie,
+                                       headers={"Host": "hub.example", "X-Forwarded-Proto": "https"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["ws_url"], "wss://hub.example/ws/client")
+        status, _, body = self.request("GET", "/api/client_config", cookie=cookie,
+                                       headers={"Host": "hub.example"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["ws_url"], "ws://hub.example/ws/client")
+
     def test_thermal_policy_and_dump_follow_the_roles(self):
         import http.server
 
