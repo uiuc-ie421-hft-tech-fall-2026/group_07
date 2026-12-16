@@ -60,6 +60,8 @@ Configured in `/etc/kvm/monitor.conf` (from `config/monitor.conf.example`):
 | ntfy topic | `WEBHOOK_FORMAT=ntfy`: plain text with a title, and high priority for open faults |
 | Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_STARTTLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TO` |
 
+With `SMTP_STARTTLS=1` (the default) the mail server's certificate must be valid for `SMTP_HOST` and trusted by the hub's system certificates; otherwise nothing is sent, the login included, and the channel reports `failed: SSLCertVerificationError`. For a mail server with a private CA, add that CA to the system certificates.
+
 Check a channel with `sudo python3 /opt/pikvm/services/kvm-monitor/monitor.py --test-notify`, and print the current alerts once with `--once`. The service starts only with `ENABLED=1`; rerun the installer after enabling it.
 
 ## How it reaches kvm-web

@@ -29,7 +29,8 @@ ROUTINE_PATH=/var/lib/kvm/agent/routine.json
 WEBHOOK_URL=
 WEBHOOK_FORMAT=json
 
-# Email over SMTP. Leave SMTP_HOST empty to skip.
+# Email over SMTP. Leave SMTP_HOST empty to skip. With SMTP_STARTTLS=1 the server's certificate must
+# be valid for SMTP_HOST and trusted by this system (add a private CA to the system certificates).
 SMTP_HOST=
 SMTP_PORT=587
 SMTP_STARTTLS=1
