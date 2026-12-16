@@ -85,7 +85,7 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 | Local storage status | `scripts/storage_status.py`, `system/kvm-storage.*`, `src/main.cpp` | Periodic local disk inventory and SMART health at `/api/device/storage` | `test-storage-status` | Collector and timer run on the hub; authenticated API returned 200 with 21 local devices | Verify SMART data for an attached SMART-capable drive. This does not inspect target disks. |
 | Virtual lab | `lab/` | Compose stack with a fake BMC for development | `lab/check.py` | Not applicable | Nothing known. |
 | JTAG probe | `scripts/jtag_probe.py` | Allowlisted USB adapter detection | `test-jtag-probe` | No adapter chosen | Any JTAG operation (R2). |
-| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). Site API (`/api/site`, S8: the rack view works without it). Android IR (R3). |
+| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). Site API (`/api/site`, S8: replaced by `/hub/api/racks`, `docs/RACK.md`). Android IR (R3). |
 
 ### Blockers for the hardware tests
 
@@ -364,7 +364,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | S5 | 5G and WireGuard failover. The software half is built (`kvm-uplink`, `GET /hub/api/uplink`, `docs/UPLINK-FAILOVER.md`) and tested in network namespaces. Not yet tested with a real modem, VPS or WireGuard handshake. |
 | S6 | Remote VLM, built 2026-12-15 (`docs/SCREEN-READING.md`): `read_screen` turns a BMC screenshot (or, for a server marked `capture = 1`, the capture frame) into a state, the visible text, key fields and a summary. Blank frames are recognised without a model; a cache and a rate limit bound the cost. It is evidence in hung-host recovery and the diagnostic run, and the Servers page has a Screen card. Tested on fakes only: not yet run on the X9's screenshot, and the capture path needs T6. |
 | S7 | BIOS optimize mode, built 2026-12-15 (`docs/BIOS-OPTIMIZE.md`). It compares settings with a profile and plans the changes; only an admin can approve. The X9 gets a checklist and Redfish boards get pending settings. Off by default and untested on hardware. |
-| S8 | Rack map: live, done. |
+| S8 | Rack map with a physical layout, built 2026-12-15 (`docs/RACK.md`): admins set each rack's height and place every BMC server (and switches, PDUs, panels) at its U range; the 2D view draws the racks to scale with each server's state and power, and the 3D aisle uses the same layout. `GET`/`PUT /hub/api/racks`, versioned against overwrites, admin-only writes. Tested on fakes and in a browser against the test hub; not yet laid out for the real rack. |
 | R1 / R2 / R3 | Chip sparing, JTAG and Android IR: notes or a probe only, with no hardware operation. |
 | R4 | Science primer: written (docs/), done. |
 

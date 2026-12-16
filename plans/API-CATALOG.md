@@ -312,7 +312,16 @@ Stall signal for UI: if `last_frame_age_s > 2.5`, show stall banner (replaces gu
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/site` | Stretch only; omit from MVP capabilities |
+| GET | `/api/site` | Stretch only; omit from MVP capabilities. Superseded by the rack layout below. |
+
+### Rack layout (S8)
+
+Served by kvm-hub with the console's sign-in (**exists**; see `docs/RACK.md`). Deviation: the proposed `GET /api/site` is `GET /hub/api/racks`. Stored in the hub's state directory as `racks.json`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/hub/api/racks` | `{version, racks[{id, name, height, items[]}], updated, updated_by, servers[], unplaced[], missing[], can_edit, limits}`; header `ETag: "racks-<version>"`. Any signed-in role. Items: `{server, bottom, height, console?}` (server = a `bmc-targets.ini` section or `@console`) or `{kind: switch\|pdu\|patch-panel\|blank\|other, label, bottom, height}`. |
+| PUT | `/hub/api/racks` | `{version, racks[]}` or `If-Match: "racks-<version>"`; admin. 200 GET shape + `notes[]` (e.g. unknown servers kept); 400 `{error, problems[]}` (bounds, overlap, height 1–60 U, ≤ 16 racks, ≤ 240 items, a server placed twice, two console machines); 409 `{error, current}` on a stale version; 428 without a version. Atomic write; audited `rack_layout_save`. |
 
 ---
 

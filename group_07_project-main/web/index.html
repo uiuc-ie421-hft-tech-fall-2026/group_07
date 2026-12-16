@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <link rel="stylesheet" href="styles.css?v=room3" />
+    <script src="ui_prefs.js"></script>
+    <link rel="stylesheet" href="styles.css?v=physical3" />
     <script src="triage_rules.js" defer></script>
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
@@ -26,8 +27,7 @@
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js" defer></script>
-    <script src="rack.js?v=room2" defer></script>
-    <script type="module" src="rack_3d.js"></script>
+    <script src="rack.js?v=physical3" defer></script>
     <script src="console_frames.js" defer></script>
     <script src="app.js?v=picostatus1" defer></script>
   </head>
@@ -37,13 +37,14 @@
       <!-- Top bar: identity, live status, session -->
       <header class="topbar">
         <div class="brand">
+          <a id="brand-home" class="brand-home" href="/#rack" title="Home: the rack view">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <rect x="2" y="3" width="20" height="8" rx="1.5"/>
             <rect x="2" y="13" width="20" height="8" rx="1.5"/>
             <line x1="6" y1="7" x2="6.01" y2="7"/>
             <line x1="6" y1="17" x2="6.01" y2="17"/>
           </svg>
-          <span class="brand-name">Management Hub</span>
+          <span class="brand-name">Management Hub</span></a>
           <span id="machine-title" class="machine-title" title="Target machine">Target</span>
         </div>
 
@@ -67,19 +68,25 @@
               <line x1="14" y1="4" x2="14" y2="20"/>
             </svg>
           </button>
+          <button id="ui-settings-btn" class="icon-btn ui-settings-btn" type="button" title="Settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+            </svg>
+          </button>
         </div>
       </header>
 
       <main id="rack-view" class="rack-view" aria-label="Server rack">
         <div class="rack-intro">
-          <span class="rack-eyebrow">SYS://FLEET / RACK 01</span>
+          <span id="rack-eyebrow" class="rack-eyebrow">SYS://FLEET</span>
           <h1>THE<br>DATACENTER<span class="rack-cursor">_</span></h1>
-          <p>Navigate the aisle. Inspect the connected machine. Enter its live console.</p>
+          <p>Every server at its place in the rack. Pick one to open its console or details.</p>
           <div class="rack-mode-switch" role="group" aria-label="View mode">
-            <button id="rack-mode-3d" type="button" aria-pressed="true">[ 3D WALK ]</button>
-            <button id="rack-mode-2d" type="button" aria-pressed="false">[ 2D RACK ]</button>
+            <button id="rack-mode-2d" type="button" aria-pressed="true">[ 2D RACK ]</button>
+            <button id="rack-mode-3d" type="button" aria-pressed="false">[ 3D WALK ]</button>
           </div>
-          <div class="rack-legend"><span class="rack-legend-dot"></span> 1 connected server <span class="rack-legend-separator">/</span> 7 unassigned racks</div>
+          <div id="rack-legend" class="rack-legend" aria-live="polite">Loading the rack layout…</div>
           <section class="rack-alerts" aria-label="Servers needing attention">
             <div class="rack-alerts-head"><h2>Needs attention</h2><a href="/servers.html?filter=attention">Jump to alerts ↗</a></div>
             <p id="rack-alerts-empty">Checking fleet status…</p>
@@ -87,52 +94,67 @@
           </section>
         </div>
         <div class="rack-scene" aria-label="Interactive 3D data center">
-          <div class="rack-room-wall rack-room-wall-left"></div><div class="rack-room-wall rack-room-wall-right"></div>
-          <div class="rack-room-floor"></div>
-          <div class="rack-shadow"></div>
-          <div class="rack-model" aria-label="Six-slot server rack">
-            <div class="rack-top"></div><div class="rack-side"></div>
-            <div class="rack-face">
-              <div class="rack-rail rack-rail-left"></div><div class="rack-rail rack-rail-right"></div>
-              <div class="rack-bay rack-bay-empty"><span>U06</span><i></i><em>AVAILABLE</em></div>
-              <div class="rack-bay rack-bay-empty"><span>U05</span><i></i><em>AVAILABLE</em></div>
-              <div class="rack-bay rack-bay-empty"><span>U04</span><i></i><em>AVAILABLE</em></div>
-              <button id="rack-server" class="rack-bay rack-bay-server" type="button" aria-pressed="false" aria-label="Select connected server, slot U03">
-                <span>U03</span><span class="server-grille"></span><strong>SERVER 01</strong><span class="server-lights"><i></i><i></i></span>
-              </button>
-              <div class="rack-bay rack-bay-empty"><span>U02</span><i></i><em>AVAILABLE</em></div>
-              <div class="rack-bay rack-bay-empty"><span>U01</span><i></i><em>AVAILABLE</em></div>
-            </div>
-          </div>
-          <span class="rack-floor-label">RACK 01 <span>·</span> FRONT ELEVATION</span>
+          <span id="rack-floor-label" class="rack-floor-label">AISLE VIEW</span>
           <div class="rack-camera-help">W A S D move <span>·</span> Drag look <span>·</span> Scroll zoom</div>
           <button id="rack-reset" class="rack-reset" type="button" title="Reset camera angle">Reset view</button>
         </div>
-        <section class="rack-2d-menu" aria-label="Rack selection menu" hidden>
-          <div class="rack-2d-heading"><span>RACK DIRECTORY</span><strong>01 / 08</strong></div>
-          <div class="rack-2d-grid">
-            <button id="rack-2d-server" class="rack-2d-card connected" type="button" aria-pressed="false">
-              <span class="rack-2d-number">RACK 01 <small>CONNECTED</small></span>
-              <span class="rack-2d-slots"><i></i><i></i><i></i><i class="active"></i><i></i><i></i></span>
-              <strong id="rack-2d-name">Server 01</strong>
-              <span class="rack-2d-status">U03 · OPEN CONSOLE ↗</span>
-            </button>
-            <div class="rack-2d-card empty"><span>RACK 02</span><strong>Unassigned</strong></div>
-            <div class="rack-2d-card empty"><span>RACK 03</span><strong>Unassigned</strong></div>
-            <div class="rack-2d-card empty"><span>RACK 04</span><strong>Unassigned</strong></div>
-            <div class="rack-2d-card empty"><span>RACK 05</span><strong>Unassigned</strong></div>
-            <div class="rack-2d-card empty"><span>RACK 06</span><strong>Unassigned</strong></div>
-            <div class="rack-2d-card empty"><span>RACK 07</span><strong>Unassigned</strong></div>
-            <div class="rack-2d-card empty"><span>RACK 08</span><strong>Unassigned</strong></div>
+        <section id="rack-elevation" class="rack-physical" aria-label="Rack elevation" hidden>
+          <div class="rack-physical-head">
+            <span>RACK ELEVATION</span>
+            <strong id="rack-2d-count">…</strong>
+            <label class="rack-picker-label" hidden>Rack <select id="rack-picker"></select></label>
+            <button id="rack-add" class="rack-tool" type="button" hidden>+ Add rack</button>
+            <button id="rack-edit" class="rack-tool" type="button" hidden>Edit layout</button>
           </div>
+          <p id="rack-empty" class="rack-empty" hidden></p>
+          <div class="rack-physical-body">
+            <div id="rack-elevations" class="rack-elevations"></div>
+            <aside id="rack-side" class="rack-side" aria-label="Servers outside the racks">
+              <section id="rack-unplaced-box">
+                <h3>Unplaced <span id="rack-unplaced-count"></span></h3>
+                <p id="rack-unplaced-hint" class="rack-side-hint"></p>
+                <ul id="rack-unplaced" class="rack-chips"></ul>
+              </section>
+              <section id="rack-missing-box" hidden>
+                <h3>Missing</h3>
+                <p class="rack-side-hint">In the layout but not in bmc-targets.ini (renamed or removed). Edit the layout to move or remove them.</p>
+                <ul id="rack-missing" class="rack-missing"></ul>
+              </section>
+              <form id="rack-editor" class="rack-editor" hidden novalidate aria-label="Rack layout editor">
+                <h3>Place equipment</h3>
+                <label>Item <select id="rack-item-what"></select></label>
+                <label id="rack-item-label-row">Label <input id="rack-item-label" maxlength="48" autocomplete="off" /></label>
+                <label>Rack <select id="rack-item-rack"></select></label>
+                <div class="rack-editor-row">
+                  <label>Bottom U <input id="rack-item-bottom" type="number" min="1" max="60" step="1" /></label>
+                  <label>Height U <input id="rack-item-height" type="number" min="1" max="60" step="1" list="rack-u-sizes" /></label>
+                </div>
+                <label id="rack-item-console-row" class="rack-editor-check"><input id="rack-item-console" type="checkbox" /> The IP-KVM console shows this server</label>
+                <p id="rack-item-feedback" class="rack-feedback" aria-live="polite"></p>
+                <div class="rack-editor-buttons">
+                  <button id="rack-item-apply" class="rack-tool" type="submit">Place</button>
+                  <button id="rack-item-remove" class="rack-tool" type="button" hidden>Remove</button>
+                  <button id="rack-item-clear" class="rack-tool" type="button" hidden>New item</button>
+                </div>
+                <ul id="rack-problems" class="rack-problems" aria-live="polite"></ul>
+                <div class="rack-editor-buttons">
+                  <button id="rack-save" class="rack-tool rack-save" type="button">Save layout</button>
+                  <button id="rack-cancel" class="rack-tool" type="button">Cancel</button>
+                </div>
+                <p id="rack-save-status" class="rack-feedback" role="status"></p>
+              </form>
+            </aside>
+          </div>
+          <datalist id="rack-u-sizes"><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option></datalist>
+          <datalist id="rack-heights"><option value="42"></option><option value="48"></option><option value="24"></option><option value="12"></option></datalist>
         </section>
         <div id="rack-detail" class="rack-detail" aria-live="polite">
-          <span class="rack-detail-kicker">CONNECTED HARDWARE</span>
-          <h2>Server 01</h2>
-          <p id="rack-hint">Select the illuminated server in slot U03.</p>
-          <div class="rack-detail-meta"><span>U03</span><span id="rack-power">Power checking…</span><span id="rack-bmc">BMC checking…</span></div>
-          <button id="rack-select" class="rack-select" type="button">Select connected server</button>
-          <button id="rack-open" class="rack-open" type="button" disabled>Open console <span aria-hidden="true">↗</span></button>
+          <span id="rack-detail-kicker" class="rack-detail-kicker">CONNECTED HARDWARE</span>
+          <h2 id="rack-detail-name">Server</h2>
+          <p id="rack-hint">Loading the rack layout…</p>
+          <div class="rack-detail-meta"><span id="rack-detail-slot">—</span><span id="rack-power">Power checking…</span><span id="rack-bmc">State checking…</span></div>
+          <button id="rack-select" class="rack-select" type="button" hidden>Select connected server</button>
+          <button id="rack-open" class="rack-open" type="button" disabled><span id="rack-open-label">Open console</span> <span aria-hidden="true">↗</span></button>
         </div>
       </main>
 
