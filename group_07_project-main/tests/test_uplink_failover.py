@@ -110,6 +110,14 @@ class RuleTest(unittest.TestCase):
         self.host.handshake = 0
         self.assertEqual(self.round()["wg"], {"iface": "wg0", "handshake_age_s": None, "up": False})
 
+    def test_route_changed_to_other_uplink_is_reconciled(self):
+        self.round()
+        self.host.route = "wwan0"  # A manual change or lost host route now selects the backup.
+        state = self.round()
+        self.assertEqual((state["active"], state["active_iface"], self.host.route),
+                         ("primary", "end0", "end0"))
+        self.assertEqual(state["switches"][0]["reason"], "start: the LAN answers")
+
     def test_config_is_checked(self):
         for changes, message in (({"TARGET": "vpn.example"}, "IPv4"), ({"BACKUP_IFACE": "end0"}, "differ"),
                                  ({"PRIMARY_IFACE": "eth0; reboot"}, "interface"), ({"FAIL_AFTER": "0"}, "between")):

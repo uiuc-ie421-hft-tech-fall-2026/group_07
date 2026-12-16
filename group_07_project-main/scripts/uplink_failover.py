@@ -179,8 +179,9 @@ class Uplinks:
                          successes=entry.get("successes", 0) + 1 if ok else 0)
             self.state["interfaces"][role] = seen[role] = entry
         primary, backup, active = seen["primary"], seen["backup"], self.state["active"]
-        if active not in ("primary", "backup") or self.route_device() not in (primary["iface"], backup["iface"]):
-            # Starting, or someone changed the route: take the best one now.
+        selected_iface = config["PRIMARY_IFACE" if active == "primary" else "BACKUP_IFACE"] if active else None
+        if active not in ("primary", "backup") or self.route_device() != selected_iface:
+            # Starting, or the route no longer matches the saved state: take the best one now.
             if primary["ok"]:
                 self.use("primary", "start: the LAN answers")
             elif backup["ok"]:
