@@ -656,8 +656,9 @@ bool auth_is_public(const struct mg_http_message *hm) {
 }
 
 bool auth_check(const struct mg_http_message *hm, AuthUser *out) {
-  // The hub monitor may read status, and nothing else. GET /api/power presses
-  // the power button, so this is an allowlist rather than "any GET".
+  // The hub monitor may read status, and nothing else. This is an allowlist
+  // rather than "any GET": other GET routes hand out more than status, such as
+  // the audit log and video tokens.
   struct mg_str *monitor = mg_http_get_header((struct mg_http_message *)hm, "X-KVM-Monitor-Token");
   if (monitor) {
     static const char *const readable[] = {
