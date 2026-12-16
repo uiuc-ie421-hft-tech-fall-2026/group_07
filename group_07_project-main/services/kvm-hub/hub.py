@@ -780,7 +780,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not need("operator"):
                     return
                 body = self.read_json()
-                return self.send_json(200, service.agents.decide(body.get("conversation"), body.get("approve"),
+                approve = body.get("approve")
+                if not isinstance(approve, bool):
+                    # decide() takes any truthy value as approval: "false" or "no" would approve.
+                    raise ValueError("approve must be true or false")
+                return self.send_json(200, service.agents.decide(body.get("conversation"), approve,
                                                                  user=name, role=user["role"]))
             match = re.fullmatch(r"agent/conversations/([0-9a-f]{12})", path)
             if match and method == "GET":
