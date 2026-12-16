@@ -426,9 +426,9 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
 
 **Status (2026-12-15, late).**
 
-- **Done on `codex/mvp-followups` (Aarav):** items 1, 3, 5, 8, 10, 12 and 17.
+- **Done on `codex/mvp-followups` (Aarav):** items 1, 3, 5, 8, 10, 12 and 17; also item 2's kvm-web proxy and BMC-tab control (`cf80c49`, `684e3fd`). The proxy and UI were tested locally; the control has not been exercised against the live hub.
 - **Done on `claude/mvp-followups-rest`:** items 2, 4, 6, 9, 11, 13, 14, 15 and 16. Each was tested on fakes; item 16 was also tested with a real route switch between network namespaces. Notes:
-  - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The card is not on the kvm-web BMC tab.
+  - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The kvm-web BMC tab now forwards to this API through `GET`/`POST /api/bmc/virtual-media`.
   - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
   - **Item 16:** `docs/UPLINK-FAILOVER.md`.
 - **Blocked:** item 7. The Supermicro X10/X11 OEM virtual-media API (`VM1/CfgCD`, `IsoConfig`) could not be confirmed from public documentation. Read the X10's own Redfish tree first (`plans/USER-TODO.md` item 30).
@@ -437,7 +437,7 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
 ### Finish what the 2026-12-15 features left open
 
 1. **Hub page labels for the new proposal kinds.** BIOS plans and routine event-log clears show as plain "[recovery]" conversations. Add `bios` and `routine` kinds to `hub.js` (`conversationLabel`, `runReplyNote`) and `agent.py` (`_continue_as_chat`). [S7, D3]
-2. **A console route and button for virtual media.** Today it is reachable only through the hub agent, `/mcp` or the CLI. Needs a kvm-web proxy route, catalog entries and a BMC-tab control. [M6]
+2. **A console route and button for virtual media.** Implemented on both the Servers page and the kvm-web BMC tab; live mounting still needs the X9 test. [M6]
 3. **A button that uses the WHEP video token**, for opening the stream in another player. [catalog routes]
 4. **Move kvm-hub and kvm-mcp audit records to `POST /api/audit/internal`**, so the console's Activity view shows them; today each keeps its own JSONL file. [catalog routes]
 5. **A narrower grant for the routine task.** Proposing an event-log clear needs the agent's `ACCESS=full`, which widens what its chat may do too. A routine-only permission would avoid that. [D3]
