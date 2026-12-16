@@ -1,0 +1,512 @@
+"""Fan tuning (D4): the rule-based suggestion, the sidecar's /thermal-tuning, and the hub's plans.
+
+The controller is the real one (services/kvm-bmc/fans.py) with the dry-run backend, fed sensor
+snapshots on a fake clock; the sidecar is its real HTTP handler on a loopback port. The hub side
+goes through the real AgentHost approval and the real kvm-mcp Hub, and the /hub/api/thermal routes
+through a running kvm-hub (test_hub_gateway's GatewayCase).
+"""
+
+from http.server import ThreadingHTTPServer
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "services/kvm-bmc"))
+sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
+sys.path.insert(0, str(ROOT / "services/kvm-hub"))
+
+import fans  # noqa: E402
+import tuning  # noqa: E402
+import agent as hosted  # noqa: E402
+from ipmi import IpmiError  # noqa: E402
+import server as mcp  # noqa: E402
+import thermal_tuning  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("bmc_sidecar_for_tuning", ROOT / "services/kvm-bmc/main.py")
+sidecar_main = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sidecar_main)
+
+START = 1_800_000_000.0
+
+
+class Clock:
+    def __init__(self, now=START):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def sensor(sensor_id, value, unit="Cel", status="ok", name=None, **extra):
+    return {"id": sensor_id, "name": name or sensor_id, "value": value, "unit": unit, "status": status, **extra}
+
+
+class Feed:
+    """A controller fed one snapshot per 30 s on a shared fake clock."""
+
+    def __init__(self, clock=None, fan_min_duty=20, mode="auto", control=True):
+        self.clock = clock or Clock()
+        self.backend = fans.DryRunBackend()
+        config = {"enabled": True, "fan_control": control, "fan_min_duty": fan_min_duty,
+                  "fan_zones": fans.parse_zones(None)}
+        self.controller = fans.FanController(config, backend=self.backend, clock=self.clock, wall=self.clock,
+                                             state_path="")
+        if mode != "advise":
+            self.controller.set_policy(mode=mode, admin=True)
+
+    def run(self, count, cpu=45, disk=35, system=28, dimm=40, status="ok", fan=900):
+        for _ in range(count):
+            self.clock.now += 30
+            self.controller.tick({"reachable": True, "stale": False, "observed_at": "now", "sensors": [
+                sensor("cpu1", cpu, name="CPU1 Temp", status=status), sensor("cpu2", cpu - 2, name="CPU2 Temp"),
+                sensor("dimm", dimm, name="P1-DIMMA1 Temp"), sensor("nvme0", disk, name="NVMe0 Temp"),
+                sensor("sys", system, name="System Temp"), sensor("fan1", fan, unit="RPM", name="FAN1"),
+                sensor("fana", fan, unit="RPM", name="FANA")]})
+
+    def propose(self):
+        data = self.controller.tuning_data()
+        return tuning.propose(data["samples"], data["policy"])
+
+
+class ProposerTest(unittest.TestCase):
+    def test_too_little_history_suggests_nothing(self):
+        feed = Feed()
+        feed.run(5)
+        result = feed.propose()
+        self.assertEqual((result["status"], result["changes"]), ("not_enough_data", {}))
+        self.assertIn("Only 5 samples", result["reasons"][0])
+
+    def test_a_class_at_its_limit_gets_a_lower_target(self):
+        feed = Feed()
+        feed.run(10, cpu=60)
+        feed.run(15, cpu=86)        # CPU limit 85
+        result = feed.propose()
+        self.assertEqual(result["status"], "change")
+        self.assertEqual(result["changes"], {"targets": {"cpu": 65}})
+        self.assertFalse(result["loosens"])
+        self.assertIn("reached its 85 °C limit", result["reasons"][0])
+        cpu = result["summary"]["classes"]["cpu"]
+        self.assertEqual((cpu["max"], cpu["at_limit"], cpu["target"]), (86, 15, 70))
+
+    def test_a_class_that_keeps_running_hot_near_its_limit_gets_a_lower_target(self):
+        feed = Feed()
+        feed.run(10, cpu=72)
+        feed.run(15, cpu=81)        # over the 70 °C target, 4 °C under the limit
+        self.assertEqual(feed.propose()["changes"], {"targets": {"cpu": 65}})
+        feed = Feed()
+        feed.run(25, cpu=74)        # over target but far from the limit: the controller copes
+        self.assertEqual(feed.propose()["status"], "no_change")
+
+    def test_targets_never_go_under_the_lowest_allowed(self):
+        feed = Feed()
+        feed.controller.set_policy(targets={"disk": 30})      # the lowest a target may be
+        feed.run(25, disk=61)       # disk limit 60
+        result = feed.propose()
+        self.assertEqual(result["changes"], {})
+        self.assertIn("already at the lowest allowed (30 °C)", result["warnings"][0])
+
+    def test_a_raised_target_that_runs_hot_goes_back_to_the_default(self):
+        feed = Feed()
+        feed.controller.set_policy(targets={"cpu": 75}, admin=True)
+        feed.run(25, cpu=86)
+        self.assertEqual(feed.propose()["changes"], {"targets": {"cpu": 70}})
+
+    def test_everything_far_below_target_at_the_floor_suggests_the_quieter_profile(self):
+        feed = Feed()
+        feed.run(25, cpu=48)
+        result = feed.propose()
+        self.assertEqual((result["status"], result["changes"]), ("change", {"profile": "quiet"}))
+        self.assertTrue(result["loosens"])
+        self.assertIn("lowers the floor to 20 %", result["reasons"][0])
+        self.assertEqual(result["summary"]["zones"]["0"]["at_floor_pct"], 100)
+        # From cool, one step: balanced.
+        feed = Feed()
+        feed.controller.set_policy(profile="cool")
+        feed.run(25, cpu=40, disk=28, system=25, dimm=33)
+        self.assertEqual(feed.propose()["changes"], {"profile": "balanced"})
+
+    def test_a_quieter_profile_is_not_suggested_when_fan_min_duty_holds_the_floor_or_it_runs_warm(self):
+        feed = Feed(fan_min_duty=30)
+        feed.run(25, cpu=48)
+        result = feed.propose()
+        self.assertEqual(result["status"], "no_change")
+        self.assertIn("FAN_MIN_DUTY=30", result["warnings"][0])
+        feed = Feed()
+        feed.run(25, cpu=63)        # quiet's 75 °C target would leave 12 °C, more than the 10 needed
+        self.assertEqual(feed.propose()["changes"], {"profile": "quiet"})
+        feed = Feed()
+        feed.run(25, cpu=67)        # quiet would put it 8 °C under its target: not enough margin
+        self.assertEqual(feed.propose()["status"], "no_change")
+
+    def test_a_lowered_target_that_keeps_the_fans_up_for_nothing_is_raised_towards_the_default(self):
+        feed = Feed()
+        feed.controller.set_policy(targets={"cpu": 50})
+        feed.run(25, cpu=53)        # over its lowered target, so zone 0 works above the floor
+        result = feed.propose()
+        self.assertEqual(result["changes"], {"targets": {"cpu": 55}})
+        self.assertTrue(result["loosens"])
+        self.assertIn("under its built-in 70 °C target", result["reasons"][0])
+        self.assertGreater(result["summary"]["zones"]["0"]["working_pct"], 50)
+        feed = Feed()
+        feed.controller.set_policy(targets={"cpu": 50})
+        feed.run(25, cpu=62)        # within 10 °C of the built-in target: keep the lower one
+        self.assertEqual(feed.propose()["changes"], {})
+
+    def test_only_history_since_the_last_policy_change_counts(self):
+        feed = Feed()
+        feed.run(25, cpu=86)
+        feed.controller.set_policy(targets={"cpu": 65})
+        feed.run(5, cpu=60)
+        result = feed.propose()
+        self.assertEqual(result["status"], "not_enough_data")
+        self.assertEqual(result["summary"]["samples"], 5)
+
+    def test_a_critical_sensor_is_a_hardware_warning_not_a_tuning_reason(self):
+        feed = Feed()
+        feed.run(25, cpu=48, status="crit")
+        result = feed.propose()
+        self.assertEqual(result["changes"], {})
+        self.assertIn("hardware matter", result["warnings"][0])
+
+    def test_advise_mode_says_the_temperatures_are_the_bmcs(self):
+        feed = Feed(mode="advise")
+        feed.run(25, cpu=86)
+        result = feed.propose()
+        self.assertEqual(result["changes"], {"targets": {"cpu": 65}})
+        self.assertIn("advise mode", result["warnings"][0])
+
+    def test_check_reports_limits_and_incidents_since_a_time(self):
+        feed = Feed()
+        feed.run(10, cpu=60)
+        since = int(feed.clock.now)
+        feed.run(10, cpu=60)
+        data = feed.controller.tuning_data()
+        self.assertEqual(tuning.check(data["samples"], data["incidents"], since)["status"], "in_bounds")
+        self.assertEqual(tuning.check(data["samples"], data["incidents"], int(feed.clock.now))["status"],
+                         "not_enough_data")
+        feed.run(1, cpu=86)
+        feed.run(4, cpu=60)
+        data = feed.controller.tuning_data()
+        check = tuning.check(data["samples"], data["incidents"], since)
+        self.assertEqual(check["status"], "out_of_bounds")
+        self.assertTrue(any("CPU zone at 100 %" in problem for problem in check["problems"]))
+
+
+class SidecarRouteTest(unittest.TestCase):
+    def serve(self, feed):
+        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, feed.controller))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 1)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def get(self, url):
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            return error.code, None
+
+    def test_thermal_tuning_answers_the_suggestion_and_a_check(self):
+        feed = Feed()
+        feed.run(25, cpu=86)
+        base = self.serve(feed)
+        status, body = self.get(base + "/thermal-tuning")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["proposal"]["changes"], {"targets": {"cpu": 65}})
+        self.assertEqual(body["history"]["points"], 25)
+        self.assertNotIn("check", body)
+        status, body = self.get(base + f"/thermal-tuning?since={int(START)}")
+        self.assertEqual((status, body["check"]["status"]), (200, "out_of_bounds"))
+        for bad in ("?since=abc", "?since=-1", "?other=1", "?since=1&x=2"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.get(base + "/thermal-tuning" + bad)[0], 400)
+
+    def test_auto_refused_for_an_unknown_duty_write_answers_409_with_the_reason(self):
+        class Refusing(fans.DryRunBackend):
+            def check_control(self):
+                raise fans.FanError("the ipmi driver has no fan commands")
+        controller = fans.FanController({"enabled": True, "fan_control": True}, backend=Refusing(), state_path="")
+        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, controller))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/thermal-policy",
+                                         data=json.dumps({"mode": "auto", "admin": True}).encode(), method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=2)
+        self.assertEqual(caught.exception.code, 409)
+        self.assertEqual(json.load(caught.exception),
+                         {"error": "fan_duty_unsupported", "detail": "the ipmi driver has no fan commands"})
+
+
+class TunerCase(unittest.TestCase):
+    """The hub's tuner against a real sidecar on loopback, sharing the controller's clock."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.clock = Clock()
+        self.feed = Feed(self.clock)
+        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, self.feed.controller))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.sidecar = thermal_tuning.Sidecar(f"http://127.0.0.1:{server.server_port}")
+        self.hub = mcp.Hub({"hub": {"audit_log": str(self.dir / "audit.jsonl")}, "targets": {}})
+        self.hub.console_audit = None
+        self.config = hosted.AgentConfig(self.dir / "agent.conf", keys_path=self.dir / "keys.json")
+        self.agents = hosted.AgentHost(self.hub, self.config, state_dir=self.dir / "agent")
+        self.tuner = self.make()
+
+    def make(self):
+        return thermal_tuning.ThermalTuner(self.hub, self.agents, self.dir / "agent", sidecar=self.sidecar,
+                                           clock=self.clock, settle_s=600)
+
+    def audit(self):
+        try:
+            return [json.loads(line) for line in (self.dir / "audit.jsonl").read_text().splitlines()]
+        except OSError:
+            return []
+
+    def approve(self, plan, user="alice", role="admin", approve=True):
+        return self.agents.decide(plan["conversation"], approve, user=user, wait=True, role=role)
+
+    def policy(self):
+        return self.feed.controller.policy()
+
+
+class TunerTest(TunerCase):
+    def test_mode_off_refuses_proposals_but_suggestions_read(self):
+        self.feed.run(25, cpu=86)
+        suggestion = self.tuner.suggest("bob")
+        self.assertFalse(suggestion["mode_enabled"])
+        self.assertEqual(suggestion["suggestion"]["changes"], {"targets": {"cpu": 65}})
+        with self.assertRaises(thermal_tuning.TuningError) as caught:
+            self.tuner.propose("bob")
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(self.policy()["targets"], {})
+
+    def test_nothing_to_propose_is_refused(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(5)
+        with self.assertRaises(thermal_tuning.TuningError) as caught:
+            self.tuner.propose("bob")
+        self.assertIn("Only 5 samples", str(caught.exception))
+
+    def test_an_admin_approves_a_cooler_target_it_is_applied_and_verified(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("agent", note="CPU1 hit its limit under the nightly build.")
+        self.assertEqual((plan["state"], plan["changes"], plan["loosens"]),
+                         ("awaiting_approval", {"targets": {"cpu": 65}}, False))
+        self.assertEqual(plan["before"], {"profile": "balanced", "targets": {"cpu": None}})
+        conversation = self.agents.get(plan["conversation"])
+        self.assertEqual(conversation.kind, "thermal")
+        self.assertEqual((conversation.awaiting["name"], conversation.awaiting["level"]), ("apply_thermal_plan", "full"))
+        text = conversation.events[1]["text"]
+        self.assertIn("CPU target: built-in -> 65 °C", text)
+        self.assertIn("nightly build", text)
+        self.assertIn("tightens cooling", text)
+        # An operator cannot approve; nothing changes.
+        with self.assertRaises(hosted.AgentError):
+            self.approve(plan, "bob", "operator")
+        self.assertEqual(self.policy()["targets"], {})
+        # Nor can the tool apply an unapproved plan.
+        with self.assertRaises(IpmiError):
+            self.hub.call("apply_thermal_plan", {"plan": plan["id"]}, caller={"name": "x", "access": "full"})
+        self.approve(plan)
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual(plan["state"], "settling")
+        self.assertEqual(self.policy()["targets"], {"cpu": 65})
+        applied = [entry for entry in self.audit() if entry["tool"] == "apply_thermal_plan"]
+        self.assertEqual([(entry["actor"], entry["ok"]) for entry in applied],
+                         [("x", False), ("thermal-tuning (approved by alice)", True)])
+        # Not checked before the window ends; afterwards, in bounds.
+        self.feed.run(10, cpu=66)
+        self.assertEqual(self.tuner.poll_once(), [])
+        self.feed.run(15, cpu=66)
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual((plan["state"], plan["verification"]["status"]), ("verified", "in_bounds"))
+        tools = [entry["tool"] for entry in self.audit()]
+        self.assertEqual([t for t in tools if t.startswith("thermal")],
+                         ["thermal_tuning_mode", "thermal_proposal", "thermal_verify"])
+        # A rollback is a new plan back to the built-in target, approved the same way.
+        rollback = self.tuner.rollback(plan["id"], "bob")
+        self.assertEqual((rollback["kind"], rollback["changes"], rollback["loosens"]),
+                         ("rollback", {"targets": {"cpu": None}}, True))
+        self.approve(rollback)
+        self.assertEqual(self.policy()["targets"], {})
+
+    def test_a_quieter_profile_that_lets_a_sensor_reach_its_limit_is_reverted(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=48)
+        plan = self.tuner.propose("bob")
+        self.assertEqual((plan["changes"], plan["loosens"]), ({"profile": "quiet"}, True))
+        self.assertIn("puts the previous policy back by itself", self.agents.get(plan["conversation"]).events[1]["text"])
+        self.approve(plan)
+        self.assertEqual(self.policy()["profile"], "quiet")
+        self.feed.run(10, cpu=70)
+        self.feed.run(1, cpu=86)       # past the CPU limit: zone 0 at 100 %
+        self.feed.run(10, cpu=70)
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual(plan["state"], "reverted")
+        self.assertEqual(self.policy()["profile"], "balanced")
+        self.assertIn("previous policy is back", plan["detail"])
+        self.assertTrue(any(entry["tool"] == "thermal_revert" and entry["ok"] for entry in self.audit()))
+        self.assertTrue(any("let a sensor reach its limit" in alert["text"] for alert in self.agents.alerts()))
+        with self.assertRaises(thermal_tuning.TuningError):
+            self.tuner.verify(plan["id"], "bob")       # reverted is final
+
+    def test_a_tightening_plan_out_of_bounds_alerts_but_keeps_the_change(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        self.approve(plan)
+        self.feed.run(25, cpu=86)
+        self.tuner.poll_once()
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual(plan["state"], "out_of_bounds")
+        self.assertEqual(self.policy()["targets"], {"cpu": 65})
+        self.assertTrue(any(f"plan {plan['id']}" in alert["text"] for alert in self.agents.alerts()))
+
+    def test_declined_expired_superseded_and_drifted_plans_change_nothing(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        first = self.tuner.propose("bob")
+        second = self.tuner.propose("bob")
+        self.assertEqual(self.tuner.get(first["id"])["state"], "superseded")
+        self.approve(second, approve=False)
+        self.assertEqual(self.tuner.get(second["id"])["state"], "declined")
+        self.assertEqual(self.policy()["targets"], {})
+        third = self.tuner.propose("bob")
+        self.clock.now += 5 * 3600
+        self.tuner.status()
+        self.assertEqual(self.tuner.get(third["id"])["state"], "expired")
+        self.clock.now -= 5 * 3600
+        fourth = self.tuner.propose("bob")
+        self.feed.controller.set_policy(targets={"cpu": 60})  # someone changed it on the BMC tab meanwhile
+        self.approve(fourth)
+        fourth = self.tuner.get(fourth["id"])
+        self.assertEqual(fourth["state"], "apply_failed")
+        self.assertIn("changed since the plan was made", fourth["detail"])
+        self.assertEqual(self.policy()["targets"], {"cpu": 60})
+
+    def test_a_restart_drops_waiting_plans(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        plan = self.tuner.propose("bob")
+        restarted = self.make()
+        self.assertEqual(restarted.get(plan["id"])["state"], "expired")
+        self.assertTrue(restarted.status()["mode"]["enabled"])
+
+    def test_tool_levels_and_the_hosted_agent(self):
+        reader = mcp.McpServer(self.hub, output=None, caller={"name": "token:r", "access": "read"})
+        names = {tool["name"] for tool in reader.dispatch("tools/list", {})["tools"]}
+        self.assertTrue({"suggest_thermal_tuning", "propose_thermal_tuning"} <= names)
+        self.assertNotIn("apply_thermal_plan", names)
+        self.assertFalse(mcp.TOOLS_BY_NAME["propose_thermal_tuning"]["annotations"]["readOnlyHint"])
+        self.assertTrue(mcp.is_destructive("apply_thermal_plan", {}))
+        self.assertNotIn("apply_thermal_plan", {spec["name"] for spec in hosted.tool_specs("control")})
+        self.feed.run(25, cpu=86)
+        result, _ = self.hub.call("suggest_thermal_tuning", {}, caller={"name": "agent", "access": "read"})
+        self.assertEqual(result["suggestion"]["changes"], {"targets": {"cpu": 65}})
+        with self.assertRaises(IpmiError) as caught:   # tuning mode is off
+            self.hub.call("propose_thermal_tuning", {"note": "x"}, caller={"name": "agent", "access": "read"})
+        self.assertEqual(caught.exception.kind, "invalid")
+        self.tuner.set_mode(True, "alice")
+        plan, _ = self.hub.call("propose_thermal_tuning", {"note": "CPU at its limit"},
+                                caller={"name": "agent", "access": "read"})
+        self.assertEqual(plan["state"], "awaiting_approval")
+        # The hosted agent may suggest and propose without asking: neither changes anything.
+        values = dict(self.config.load(), ACCESS="read", CONFIRM="control")
+        call = {"name": "propose_thermal_tuning", "arguments": {}, "truncated": False}
+        self.assertEqual(self.agents._gate(call, values), "run")
+        # Over stdio, without kvm-hub, the tools say where the plans are.
+        self.hub.thermal = None
+        with self.assertRaises(IpmiError) as caught:
+            self.hub.call("suggest_thermal_tuning", {}, caller={"name": "a", "access": "read"})
+        self.assertEqual(caught.exception.kind, "unavailable")
+
+    def test_a_sidecar_that_is_down_is_reported(self):
+        self.tuner.sidecar = thermal_tuning.Sidecar("http://127.0.0.1:9")
+        with self.assertRaises(thermal_tuning.TuningError) as caught:
+            self.tuner.suggest()
+        self.assertEqual(caught.exception.status, 503)
+
+
+try:
+    from test_hub_gateway import GatewayCase  # noqa: E402
+except ImportError:  # pragma: no cover - only when the gateway's test helpers are missing
+    GatewayCase = None
+
+
+@unittest.skipIf(GatewayCase is None, "needs test_hub_gateway")
+class ThermalApiTest(GatewayCase if GatewayCase else unittest.TestCase):
+    """The /hub/api/thermal routes on a running kvm-hub, with a sidecar on loopback."""
+
+    def test_roles_suggestion_and_a_proposal_through_the_api(self):
+        clock = Clock()
+        feed = Feed(clock)
+        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, feed.controller))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.service.thermal.sidecar = thermal_tuning.Sidecar(f"http://127.0.0.1:{server.server_port}")
+        self.service.thermal.clock = clock
+        admin, op, viewer = {"Cookie": "session=admin"}, {"Cookie": "session=op"}, {"Cookie": "session=view"}
+        self.assertEqual(self.json_request("GET", "/hub/api/thermal")[0], 401)
+        status, state = self.json_request("GET", "/hub/api/thermal", headers=viewer)
+        self.assertEqual((status, state["mode"]["enabled"], state["plans"]), (200, False, []))
+        feed.run(25, cpu=86)
+        status, body = self.json_request("GET", "/hub/api/thermal/suggest", headers=viewer)
+        self.assertEqual((status, body["suggestion"]["changes"]), (200, {"targets": {"cpu": 65}}))
+        self.assertEqual(self.json_request("POST", "/hub/api/thermal/plans", {}, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", "/hub/api/thermal/plans", {}, op)[0], 409)
+        self.assertEqual(self.json_request("PUT", "/hub/api/thermal/mode", {"enabled": True}, op)[0], 403)
+        self.assertEqual(self.json_request("PUT", "/hub/api/thermal/mode", {"enabled": True}, admin)[0], 200)
+        status, body = self.json_request("POST", "/hub/api/thermal/plans", {"note": "hot CPU"}, op)
+        self.assertEqual((status, body["plan"]["state"]), (201, "awaiting_approval"))
+        plan = body["plan"]
+        decide = {"conversation": plan["conversation"], "approve": True}
+        status, body = self.json_request("POST", "/hub/api/agent/decide", decide, op)
+        self.assertEqual(status, 400)
+        self.assertIn("only an admin", body["error"])
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, admin)[0], 200)
+        for _ in range(200):
+            plan = self.json_request("GET", f"/hub/api/thermal/plans/{plan['id']}", headers=viewer)[1]["plan"]
+            if plan["state"] not in ("awaiting_approval", "approved", "applying"):
+                break
+            threading.Event().wait(0.02)
+        self.assertEqual(plan["state"], "settling")
+        self.assertEqual(feed.controller.policy()["targets"], {"cpu": 65})
+        self.assertEqual(self.json_request("POST", f"/hub/api/thermal/plans/{plan['id']}/cancel", {}, op)[0], 409)
+        self.assertEqual(self.json_request("GET", "/hub/api/thermal/plans/tdeadbeef00", headers=viewer)[0], 404)
+        # The hub writes a tool's audit record after the tool returns, which is after the plan's state moved.
+        for _ in range(200):
+            audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
+            if any(entry["tool"] == "apply_thermal_plan" for entry in audit):
+                break
+            threading.Event().wait(0.02)
+        self.assertTrue(any(entry["tool"] == "thermal_tuning_mode" and entry["actor"] == "alice" for entry in audit))
+        self.assertTrue(any(entry["tool"] == "apply_thermal_plan" and entry["ok"] for entry in audit))
+
+
+if __name__ == "__main__":
+    unittest.main()

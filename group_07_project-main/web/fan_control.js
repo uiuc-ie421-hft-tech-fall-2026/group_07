@@ -60,7 +60,24 @@ function describeFanError(status, payload) {
     bmc_unavailable: "The BMC sidecar did not answer.",
     fans_unavailable: "Fan control is not running on the hub.",
   };
+  if (code === "fan_duty_unsupported") {
+    return "This BMC does not take the hub's fan duty writes, so the hub can only advise"
+      + (payload.detail ? `: ${payload.detail}` : ".");
+  }
   return known[code] || (payload && payload.message) || `Request failed (HTTP ${status}).`;
+}
+
+// The tuning suggestion (kvm-hub's /hub/api/thermal/suggest): its reasons and notes, and whether
+// this person may put it up for an admin's approval.
+function tuningView(data, role) {
+  const suggestion = data && data.suggestion;
+  if (!suggestion) return { lines: ["No suggestion available."], propose: false, reason: "", toggle: false };
+  const lines = [...(suggestion.reasons || []), ...(suggestion.warnings || []).map((text) => `Note: ${text}`)];
+  let reason = "";
+  if (suggestion.status !== "change") reason = "Nothing to propose.";
+  else if (!data.mode_enabled) reason = role === "admin" ? "Allow tuning proposals first." : "Fan tuning is off; an admin can allow it.";
+  else if (role !== "admin" && role !== "operator") reason = "Only an operator or admin can propose a change.";
+  return { lines, propose: !reason, reason, toggle: role === "admin", enabled: Boolean(data.mode_enabled) };
 }
 
 if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", async () => {
@@ -274,6 +291,66 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     });
   }
   if (profile) profile.addEventListener("change", () => send({ profile: profile.value }));
+
+  // Tuning: read the hub's suggestion when the section is opened; propose it for an admin's approval.
+  const tuning = document.getElementById("fan-tuning");
+  const tuningText = document.getElementById("fan-tuning-text");
+  const tuningPropose = document.getElementById("fan-tuning-propose");
+  const tuningAllow = document.getElementById("fan-tuning-allow");
+  let tuningData = null;
+  async function hubApi(path, method, body) {
+    const response = await fetch(`/hub/api/${path}`, {
+      method: method || "GET", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+    });
+    let payload = null;
+    try { payload = await response.json(); } catch (error) { payload = null; }
+    if (!response.ok) throw new Error((payload && payload.error) || `HTTP ${response.status}`);
+    return payload;
+  }
+  function renderTuning(extra) {
+    const view = tuningView(tuningData, role);
+    tuningText.replaceChildren();
+    for (const line of extra ? [extra] : view.lines) item(tuningText, "record-title", line);
+    if (tuningPropose) {
+      tuningPropose.disabled = !view.propose;
+      tuningPropose.title = view.reason;
+    }
+    if (tuningAllow) {
+      tuningAllow.hidden = !view.toggle;
+      tuningAllow.checked = view.enabled;
+    }
+  }
+  async function loadTuning() {
+    try {
+      tuningData = await hubApi("thermal/suggest");
+      renderTuning();
+    } catch (error) {
+      tuningData = null;
+      renderTuning(`No suggestion: ${error.message}`);
+    }
+  }
+  if (tuning && tuningText) {
+    tuning.addEventListener("toggle", () => { if (tuning.open) loadTuning(); });
+    if (tuningPropose) tuningPropose.addEventListener("click", async () => {
+      tuningPropose.disabled = true;
+      try {
+        await hubApi("thermal/plans", "POST", {});
+        renderTuning("Proposed. An admin approves or declines it on the Hub page.");
+      } catch (error) {
+        renderTuning(`Not proposed: ${error.message}`);
+      }
+    });
+    if (tuningAllow) tuningAllow.addEventListener("change", async () => {
+      try {
+        await hubApi("thermal/mode", "PUT", { enabled: tuningAllow.checked });
+      } catch (error) {
+        renderTuning(`Not changed: ${error.message}`);
+        return;
+      }
+      loadTuning();
+    });
+  }
 
   refresh();
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);

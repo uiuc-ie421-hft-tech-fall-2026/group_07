@@ -11,6 +11,12 @@ import targets  # noqa: E402
 
 
 POWER = {"on": "on", "off": "soft", "force_off": "off", "cycle": "cycle", "reset": "reset"}
+# Each poll reads the SDR (`sdr elist`: quick, no thresholds). The slow `sensor` listing that carries
+# the upper critical thresholds (20-60 s on an X9) runs at the second poll (the first shows telemetry
+# quickly) and then this seldom, so the fan controller can keep its limits under the BMC's own; a
+# failed read is tried again sooner.
+THRESHOLDS_S = 3600
+THRESHOLDS_RETRY_S = 600
 
 
 class IpmiClient:
@@ -25,6 +31,32 @@ class IpmiClient:
         self.cached_events = None
         self.events_at = 0.0
         self.cached_info = None
+        self.critical = {}          # sensor name -> upper critical threshold, from the slow listing
+        self.thresholds_at = None
+        self.thresholds_ok = False
+        self.polls = 0
+
+    def thresholds(self):
+        """Refresh the upper critical thresholds when due. Never fails the poll."""
+        now = time.monotonic()
+        self.polls += 1
+        wait = THRESHOLDS_S if self.thresholds_ok else THRESHOLDS_RETRY_S
+        if self.polls < 2 or self.thresholds_at is not None and now - self.thresholds_at < wait:
+            return self.critical
+        self.thresholds_at = now
+        try:
+            listed = self.driver.sensors(thresholds=True)
+        except ipmi.IpmiError:
+            self.thresholds_ok = False
+            return self.critical
+        critical = {}
+        for item in listed:
+            limits = item.get("thresholds") if isinstance(item, dict) else None
+            value = limits.get("upper_critical") if isinstance(limits, dict) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and isinstance(item.get("name"), str):
+                critical[item["name"]] = value
+        self.critical, self.thresholds_ok = critical, True
+        return critical
 
     def snapshot(self):
         try:
@@ -41,6 +73,7 @@ class IpmiClient:
         except ipmi.IpmiError as error:
             from probe import ProbeError
             raise ProbeError("IPMI telemetry unavailable") from error
+        critical = self.thresholds()
         sensors = []
         for index, item in enumerate(raw_sensors[:64]):
             if not isinstance(item, dict):
@@ -52,6 +85,8 @@ class IpmiClient:
             threshold = item.get("thresholds")
             if isinstance(threshold, dict) and threshold.get("upper_critical") is not None:
                 result["upper_critical"] = threshold["upper_critical"]
+            elif name in critical:
+                result["upper_critical"] = critical[name]
             sensors.append(result)
         events = []
         for item in (event_log.get("events") or [])[:100]:

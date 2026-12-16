@@ -57,6 +57,9 @@ test("health checks keep their tag after a person replies, with a note on what r
   assert.equal(conversationLabel({ kind: "chat", started_as: "routine", title: "SEL full" }), "[routine] SEL full");
   assert.match(runReplyNote({ kind: "bios" }), /this BIOS plan's findings/);
   assert.match(runReplyNote({ kind: "routine" }), /this routine proposal's findings/);
+  assert.equal(conversationLabel({ kind: "thermal", title: "Fan tuning: CPU target 65 °C" }),
+    "[fans] Fan tuning: CPU target 65 °C");
+  assert.match(runReplyNote({ kind: "thermal" }), /this fan tuning plan's findings/);
 });
 
 test("memory notes show their server, who added them and when", () => {

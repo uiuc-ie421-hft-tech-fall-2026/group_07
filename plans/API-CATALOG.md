@@ -249,6 +249,23 @@ Served by kvm-hub under `/hub/api/bios` with the console's sign-in (**exists**; 
 
 Plan states: `awaiting_approval`, `declined`, `expired` (4 h, or a hub restart), `superseded`, `withdrawn`, `blocked`, `approved` (a checklist to follow), `applying`, `apply_failed`, `pending_reboot` (Redfish values pending; the hub never resets for them), `verified`, `mismatch`. Agent tools: `bios_profiles`, `get_bios_settings`, `preview_bios_plan`, `propose_bios_plan` (read), `record_bios_settings` (control, unreviewed), `apply_bios_plan` (full; approved Redfish plans only).
 
+### Fan tuning (D4)
+
+Served by kvm-hub under `/hub/api/thermal` with the console's sign-in (**exists**; see `docs/FANS.md`, "Tuning"). The suggestion comes from the BMC sidecar's loopback `GET /thermal-tuning`; an approved plan is applied through the sidecar's `/thermal-policy` (the route kvm-web proxies as `/api/bmc/thermal-policy`) with `admin:true`. Off by default (`PUT /hub/api/thermal/mode`, admin, audited `thermal_tuning_mode`). Approval is `POST /hub/api/agent/decide` on the plan's `[fans]` conversation, whose action `apply_thermal_plan` needs access=full, so only an admin can approve.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/hub/api/thermal` | `{mode, plans[], approval_ttl_s, settle_s, role}` |
+| GET | `/hub/api/thermal/suggest` | `{mode_enabled, suggestion{status,changes,loosens,reasons,warnings,summary}, policy, history}`; changes nothing |
+| PUT | `/hub/api/thermal/mode` | `{enabled: bool}`; admin |
+| POST | `/hub/api/thermal/plans` | `{note?}` → 201 `{plan}` waiting for approval; 409 when off or nothing to change; operator; audited `thermal_proposal` |
+| GET | `/hub/api/thermal/plans/:id` | `{plan}` |
+| POST | `/hub/api/thermal/plans/:id/verify` | check temperatures since the apply; a loosening plan out of bounds is reverted; operator; audited `thermal_verify` (`thermal_revert`) |
+| POST | `/hub/api/thermal/plans/:id/rollback` | → 201 a new plan back to the earlier values; operator |
+| POST | `/hub/api/thermal/plans/:id/cancel` | withdraws a waiting plan; operator; audited `thermal_withdraw` |
+
+Plan states: `awaiting_approval`, `declined`, `expired` (4 h, or a hub restart), `superseded`, `withdrawn`, `approved`, `applying`, `apply_failed`, `settling` (checked by the hub after 30 min), `verified`, `unverified` (too few samples), `out_of_bounds`, `reverted`. Agent tools: `suggest_thermal_tuning`, `propose_thermal_tuning` (read), `apply_thermal_plan` (full; approved plans only).
+
 ### Agent snapshot strategy (mandatory)
 
 `/dev/video0` is exclusively used by the WHEP ffmpeg pipeline. **Do not** open a second V4L2 capture for snapshots.

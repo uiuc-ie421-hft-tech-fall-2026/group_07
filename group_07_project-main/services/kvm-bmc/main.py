@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from fans import FanController, FanError
 from probe import ProbeError, RESET_TYPES, RedfishClient, read_config
 from ipmi_client import IpmiClient
+import tuning
 
 
 class SnapshotCache:
@@ -249,6 +250,18 @@ def handler_for(cache, fans=None, dumper=None):
                 else:
                     self.reply(200, fans.policy())
                 return
+            if parsed.path == "/thermal-tuning":
+                # The tuning history's summary and the rule-based suggestion (tuning.py); with
+                # ?since=<unix seconds>, also whether temperatures stayed in bounds since then.
+                since = parsed.query[len("since="):] if parsed.query.startswith("since=") else None
+                if parsed.query and (since is None or not since.isascii() or not since.isdecimal()
+                                     or len(since) > 12):
+                    self.send_error(400)
+                elif fans is None or not cache.config.get("enabled"):
+                    self.reply(503, {"error": "fans_unavailable"})
+                else:
+                    self.reply(200, tuning.report(fans, int(since) if since is not None else None))
+                return
             if parsed.path not in ("/health", "/sensors", "/events", "/history"):
                 self.send_error(404)
                 return
@@ -350,8 +363,13 @@ def handler_for(cache, fans=None, dumper=None):
             try:
                 self.reply(200, fans.configure(mode=body.get("mode"), profile=body.get("profile")))
             except FanError as error:
-                code = str(error)
-                self.reply(403 if code == "fan_control_disabled" else 400, {"error": code})
+                self.fan_error(error)
+
+        def fan_error(self, error):
+            code = str(error)
+            status = 403 if code in ("fan_control_disabled", "admin_required") else \
+                409 if code == "fan_duty_unsupported" else 400
+            self.reply(status, {"error": code, **({"detail": error.detail} if error.detail else {})})
 
         def post_thermal_policy(self):
             if fans is None or not cache.config.get("enabled"):
@@ -375,8 +393,7 @@ def handler_for(cache, fans=None, dumper=None):
                     targets=targets if isinstance(targets, dict) or targets is None else "invalid",
                     clear_targets="targets" in body and targets is None, admin=body.get("admin", False)))
             except FanError as error:
-                code = str(error)
-                self.reply(403 if code in ("fan_control_disabled", "admin_required") else 400, {"error": code})
+                self.fan_error(error)
 
         def post_dump(self):
             if not cache.config.get("enabled"):

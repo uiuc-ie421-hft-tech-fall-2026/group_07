@@ -50,6 +50,24 @@ test("summary, zone rows and mode availability describe the controller", () => {
   assert.equal(fanModeAvailability(advising, "operator").advise.enabled, true);
   assert.match(describeFanError(403, { error: "fan_control_disabled" }), /switched off/);
   assert.equal(describeFanError(500, null), "Request failed (HTTP 500).");
+  assert.match(describeFanError(409, { error: "fan_duty_unsupported", detail: "this X9 BMC does not accept manual fan duty" }),
+               /can only advise: this X9 BMC/);
+});
+
+test("the tuning view lists the reasons and says who may propose", () => {
+  const { tuningView } = pure();
+  const data = { mode_enabled: true, suggestion: { status: "change", reasons: ["CPU reached its 85 °C limit"],
+    warnings: ["In advise mode the temperatures follow the BMC"], changes: { targets: { cpu: 65 } } } };
+  const view = tuningView(data, "operator");
+  assert.deepEqual([...view.lines], ["CPU reached its 85 °C limit", "Note: In advise mode the temperatures follow the BMC"]);
+  assert.equal(view.propose, true);
+  assert.equal(view.toggle, false);
+  assert.equal(tuningView(data, "viewer").propose, false);
+  assert.match(tuningView({ ...data, mode_enabled: false }, "operator").reason, /an admin can allow it/);
+  assert.equal(tuningView({ ...data, mode_enabled: false }, "admin").toggle, true);
+  assert.equal(tuningView({ ...data, suggestion: { ...data.suggestion, status: "no_change" } }, "admin").reason,
+               "Nothing to propose.");
+  assert.deepEqual([...tuningView(null, "admin").lines], ["No suggestion available."]);
 });
 
 async function harness({ bmc = true, role = "admin", state = advising, postReply } = {}) {

@@ -144,9 +144,16 @@ test-bmc:
 test-bmc-sidecar:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar test_bmc_ipmi_sidecar
 
-# Fan control: decisions, hand-back failsafes, IPMI commands and the sidecar API.
+# Fan control: decisions, hand-back failsafes, IPMI commands and the sidecar API; auto mode end to end
+# on a fake X10DRU (Redfish Thermal + X10 IPMI fan commands) and advice from IPMI SDR on a fake X9.
 test-bmc-fans:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_fans
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_fans test_bmc_fans_e2e
+
+# Fan tuning (D4): the rule-based suggestion, /thermal-tuning, the hub's plans, approval, apply, check, revert.
+.PHONY: test-thermal-tuning
+test: test-thermal-tuning
+test-thermal-tuning:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning
 
 test-bmc-mcp:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia

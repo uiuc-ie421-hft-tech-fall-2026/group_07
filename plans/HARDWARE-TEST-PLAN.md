@@ -351,7 +351,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | D1 | BMC power and virtual media as the preferred path (T7). |
 | D2 | ~~Alert delivery~~ to a webhook passed 2026-12-15 (T10). Pointing it at a phone (ntfy or Discord) is a person's choice. |
 | D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves. An integration test runs the approval flow end to end on fakes. Not yet run on the hub. |
-| D4 | Fan control on a BMC that accepts it (X10DRU). The controller needs Redfish temperatures, which the X9 lacks. |
+| D4 | Fan control on a BMC that accepts it (X10DRU), by hand and then with tuning (USER-TODO 40, 41). Built and tested on fakes 2026-12-15 (`docs/FANS.md`): auto mode end to end on a simulated X10DRU (Redfish `Chassis/Thermal` plus the X10 IPMI fan commands), advice from IPMI SDR temperatures on IPMI-only boards like the X9 (auto mode refused where the duty write is unknown or refused), and agent-proposed thermal-policy changes that an admin approves, checked after 30 min and reverted if a slower-fan change lets a sensor reach its limit. Not yet run on the X10. |
 
 ### Stretch and research
 

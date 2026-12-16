@@ -2,7 +2,7 @@
 
 The hub can tune the managed server's fans through its BMC: it watches the BMC's temperature sensors and works out, for each fan zone, the lowest duty that keeps every sensor in that zone at or below its target. It is part of the BMC sidecar (`services/kvm-bmc/fans.py`) and appears on the console's BMC tab.
 
-Nothing here has run against a real BMC yet. Start in **Advise only**, compare what it recommends with what the BMC does, and only then hand it the fans.
+Nothing here has run against a real BMC yet. It has run end to end on fakes: auto mode on a simulated X10DRU (Redfish `Chassis/Thermal` temperatures and the X10 IPMI fan commands, `tests/test_bmc_fans_e2e.py`) and advice from IPMI sensors on a simulated X9. Start in **Advise only**, compare what it recommends with what the BMC does, and only then hand it the fans.
 
 ## Modes
 
@@ -50,12 +50,47 @@ Quiet, slow fans (Noctua and similar) can run below a Supermicro BMC's default l
 | `FAN_BACKEND` | Writes |
 |---|---|
 | `auto` (default) | The hub's shared BMC drivers in `services/kvm-mcp` detect the board once and use its own commands: Supermicro X9 `raw 0x30 0x91 0x5A 0x03 <zone> <0-255>`, Supermicro X10 to X12 `raw 0x30 0x70 0x66 0x01 <zone> <duty>`, Dell iDRAC 7/8 `raw 0x30 0x30` (one zone, 0). A `FAN_ZONES` zone the board does not have rides on its first zone, which takes the higher of the two duties, so a Dell still cools the disks that the default zone 1 watches. A failed detection is retried after 30 s, not on every poll. Fan mode is read and set with `0x30 0x45` on Supermicro; the iDRAC cannot report its mode, so the controller treats it as automatic. `FAN_DRIVER` (auto, supermicro-x9, supermicro, dell) skips detection. A BMC with no known fan commands (generic IPMI, Redfish only, iDRAC 9 firmware 3.30+) is refused, and the controller stays in advise mode. |
-| `supermicro-ipmi` | `ipmitool -I lanplus` over the BMC network: `raw 0x30 0x45 0x00/0x01` to read and set the fan mode, `raw 0x30 0x70 0x66 0x01 <zone> <duty>` to set a zone. Supermicro X10 to X12 only (including the X10DRU-i+); X9 boards take a different duty command, which `auto` has. The controller still cannot drive an X9: it reads temperatures only from the sidecar's Redfish snapshot, and X9 boards have no Redfish. The hub's X9 test board (firmware 3.19) also refuses the X9 duty write. |
+| `supermicro-ipmi` | `ipmitool -I lanplus` over the BMC network: `raw 0x30 0x45 0x00/0x01` to read and set the fan mode, `raw 0x30 0x70 0x66 0x01 <zone> <duty>` to set a zone. Supermicro X10 to X12 only (including the X10DRU-i+); X9 boards take a different duty command, which `auto` has. |
 | `dry-run` | Records what it would write; for trying the controller on a board whose commands are not confirmed. |
 
 Both IPMI backends pass the password to `ipmitool` in its environment (`-E`), never on the command line.
 
-The probe reads temperatures and fans from `Chassis/Sensors` or, on older BMCs such as Supermicro X10/X11 firmware, from `Chassis/Thermal`, including upper critical thresholds.
+**Auto mode is refused where the duty write is unknown or refused.** Switching to Hub controls first asks the `auto` backend whether this BMC takes fan mode and duty writes. A board whose driver has no fan commands, a BMC detection could not identify, or one that has already refused a duty write is refused with `409 fan_duty_unsupported` and the reason in `detail`; nothing is written. The X9's duty command is not known to fail until it is tried: the first try on a board that refuses it (the hub's X9 test board, firmware 3.19, answers `0x82`) hands the fans back and drops to advise mode, and later tries are refused up front until the sidecar restarts.
+
+## Where the temperatures come from
+
+The controller reads whatever the sidecar polls:
+
+- **Redfish** (`PREFER=redfish`, the default): `Chassis/Sensors` or, on older BMCs such as Supermicro X10/X11 firmware, `Chassis/Thermal`, including upper critical thresholds. Health `Critical` counts as critical.
+- **IPMI** (`PREFER=ipmi`, for boards without Redfish such as the X9): the SDR (`ipmitool sdr elist full`) on every poll, which is quick but has no thresholds. The slow `ipmitool sensor` listing, which has them, runs at the second poll and then hourly (every ten minutes after a failure), and its upper critical thresholds are added to the SDR readings by sensor name. IPMI's `critical` and `non-recoverable` statuses count as critical. Sensors reading `No Reading` are skipped; a zone with none left runs at 100 %.
+
+So an IPMI-only board gets full advice: duties, the 100 % rules and the tuning history. Whether the hub may also write depends on the duty command, above.
+
+## Tuning: suggestions an admin approves
+
+The controller keeps six hours of history, one sample every 30 s: for each sensor class the hottest reading against its target and limit, for each zone the duty, the duty written, which class drove it and the fans' average speed (FAN1–FANn count for zone 0, FANA–FAND for zone 1), and whether anything forced full speed. It also keeps a list of incidents: a sensor at its limit, a critical sensor, stale telemetry, a failed command or hand-back.
+
+`services/kvm-bmc/tuning.py` reads the samples since the policy last changed (at least 20, about ten minutes) and suggests one step. It is rule-based and deterministic:
+
+| Rule | When | Suggests | Cooling |
+|---|---|---|---|
+| Cooler | A class reached its limit, or sat over its target 20 % of the time within 5 °C of its limit | That class's target 5 °C lower (back to the built-in one first if it had been raised), never under 30 °C | Tighter |
+| Undo | A class whose target was lowered earlier keeps a zone 10 % over its floor at least half the time, while its hottest reading stays 10 °C under the built-in target | That target 5 °C back up, never past the built-in one | Looser |
+| Quieter | Every class stays 10 °C under its target as the next quieter profile would set it, and every zone sits at its floor 90 % of the time | The next quieter profile (cool → balanced → quiet), whose lower floor lowers the duty | Looser |
+
+A critical sensor or failed fan is reported as a hardware matter, not a tuning reason. `FAN_MIN_DUTY` holding the fans at the floor is reported too, because a quieter profile would not lower them. The policy has no hysteresis or step-size settings, so tuning does not touch them; limits, the 100 % rules and the hand-back rules never change.
+
+How a suggestion becomes a change (`services/kvm-hub/thermal_tuning.py`):
+
+1. **Off by default.** An admin allows tuning proposals on the BMC tab (Fan control → Tuning suggestion) or with `PUT /hub/api/thermal/mode`.
+2. **Suggest.** Anyone can read the suggestion. The hosted agent reads it with `suggest_thermal_tuning` and explains it in chat.
+3. **Propose.** An operator (Propose for approval) or the agent (`propose_thermal_tuning`, with its explanation as `note`) stores it as a plan. The plan appears on the Hub page as a `[fans]` conversation, waiting for approval. A newer plan replaces a waiting one; a plan nobody decides within four hours expires; a hub restart drops a waiting plan.
+4. **Approve.** The call is `apply_thermal_plan`, which needs access=full, so only an admin can approve, whether the plan tightens or loosens cooling.
+5. **Apply.** The hub checks that the policy has not changed since the plan was made, then posts the change to the sidecar's `/thermal-policy` with `admin: true`. The sidecar checks the targets against its bounds again.
+6. **Check.** After 30 minutes the hub asks the sidecar whether every sensor stayed under its limit, with nothing forced to full speed and no hand-back since the change. In bounds: **verified**. Too few samples (telemetry missing): **unverified**; press Verify again later. Out of bounds: if the plan loosened cooling, the hub puts the previous policy back at once (**reverted**, with an alert), because that only tightens cooling again; a plan that tightened cooling stays, with an alert (**out_of_bounds**).
+7. **Roll back.** A rollback of an applied plan is a new plan back to the earlier values, approved the same way.
+
+Every step is in the hub's audit log (`thermal_tuning_mode`, `thermal_proposal`, `agent_approval`, `apply_thermal_plan`, `thermal_verify`, `thermal_revert`, `thermal_withdraw`), and kvm-mcp copies each record to the console's audit log. The hub talks to the sidecar on loopback (`KVM_BMC_SIDECAR_URL`, default `http://127.0.0.1:8002`), not through kvm-web, so `KVM_BMC_VERIFIED` does not gate it; a tuning plan never changes the mode, and auto mode still needs `FAN_CONTROL=1`. In advise mode a change shows in the advice only.
 
 ## API
 
@@ -82,7 +117,21 @@ The class **limits never change**, nor do the protections: a sensor at its limit
 - Only an admin may switch to `auto` (kvm-web answers `403 forbidden` and audits `denied`) or raise a target above its built-in value, which runs that class hotter (the sidecar answers `403 admin_required`). kvm-web tells the sidecar whether the session is an admin; the sidecar holds the built-in targets, so it decides what loosens cooling.
 - `POST` needs `KVM_BMC_VERIFIED=1`, as for `/api/bmc/fans`; `auto` still needs `FAN_CONTROL=1`.
 
-The whole request is checked before anything changes, so a refused target leaves the mode and profile as they were. Overrides are kept in the state file with the mode and profile; an override outside today's bounds is dropped when the file is read.
+The whole request is checked before anything changes, so a refused target (or a refused `auto`, `409 fan_duty_unsupported`) leaves the mode and profile as they were. Overrides are kept in the state file with the mode and profile; an override outside today's bounds is dropped when the file is read.
+
+### Tuning
+
+| Call | Behaviour |
+|---|---|
+| sidecar `GET /thermal-tuning[?since=<unix s>]` | Loopback only. `policy` (as above, plus `targets` and `policy_at`), `history` (`interval_s`, `points`, `from`, `to`), `fault`, `engaged` and `proposal`: `status` (`change`, `no_change`, `not_enough_data`), `changes` (`profile` and/or `targets`), `loosens`, `reasons`, `warnings` and `summary` (per class `max`, `p95`, `target`, `limit`, `headroom`, `over_target_pct`, `at_limit`; per zone `duty_mean`, `at_floor_pct`, `at_full_pct`, `working_pct`, `rpm_mean`, `driver`). With `since`, also `check`: `status` (`in_bounds`, `out_of_bounds`, `not_enough_data`), `problems`, `incidents`. |
+| `GET /hub/api/thermal` | Tuning mode, plans (newest first), `approval_ttl_s`, `settle_s`. Any signed-in role. |
+| `GET /hub/api/thermal/suggest` | The sidecar's suggestion, policy and history. Any signed-in role. |
+| `PUT /hub/api/thermal/mode` `{enabled}` | Admin. |
+| `POST /hub/api/thermal/plans` `{note?}` | Operator. Stores the suggestion and puts it up for approval; `409` while tuning is off or when there is nothing to change. |
+| `GET /hub/api/thermal/plans/<id>` | A plan with its approval, apply and verification. |
+| `POST /hub/api/thermal/plans/<id>/verify`, `/rollback`, `/cancel` | Operator. Check now; propose a rollback; withdraw a waiting plan. |
+
+MCP tools (kvm-mcp, served by kvm-hub's `/mcp` and to the hosted agent): `suggest_thermal_tuning` (read), `propose_thermal_tuning` (read; it only opens an approval), `apply_thermal_plan` (full; refuses unapproved plans).
 
 ## Trying it on the server
 
@@ -90,3 +139,4 @@ The whole request is checked before anything changes, so a refused target leaves
 2. Leave `FAN_CONTROL=0`, open the BMC tab, and watch the Advise only recommendations under idle and load. Fix `FAN_ZONES` if a zone is driven by the wrong sensors.
 3. Confirm the IPMI commands by hand: `ipmitool -I lanplus -H <bmc> -U <user> -E raw 0x30 0x45 0x00` should print the current mode.
 4. Set `FAN_CONTROL=1`, restart `kvm-bmc`, and switch to Hub controls while watching temperatures. Switch back to BMC decides and check the BMC's own mode is restored.
+5. With the hub in control for an hour or more, open Tuning suggestion on the BMC tab. Allow tuning proposals (admin), propose the suggestion, approve it on the Hub page, and look at the plan's check 30 minutes later (`GET /hub/api/thermal`).
