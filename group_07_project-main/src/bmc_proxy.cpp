@@ -20,6 +20,7 @@ struct Request {
     uint64_t timeout_ms = 1500;
     bool relay = false;       // fan settings, thermal policy, dump: pass the sidecar's status and body through
     std::string audit_kind = "fan_control";  // the audit action for a relayed request
+    std::string cookie;  // forwarded only to the hub's own console-authenticated API
 };
 
 mg_connection *browser_for(mg_mgr *mgr, unsigned long id);
@@ -60,8 +61,9 @@ void relay_result(mg_connection *upstream, Request *request, int status, mg_str 
     if (request->answered) return;
     request->answered = true;
     const bool ok = status == 200;
-    audit_log(request->audit_user, request->audit_kind, request->audit_action, "bmc",
-              ok ? "ok" : status == 403 ? "denied" : status == 409 || status == 429 ? "busy" : "error");
+    if (!request->audit_kind.empty())
+        audit_log(request->audit_user, request->audit_kind, request->audit_action, "bmc",
+                  ok ? "ok" : status == 403 ? "denied" : status == 409 || status == 429 ? "busy" : "error");
     mg_connection *browser = browser_for(upstream->mgr, request->browser_id);
     if (!browser) return;
     if (status == 0 || body.len == 0 || body.len > 200000) {
@@ -94,11 +96,13 @@ void upstream_handler(mg_connection *upstream, int event, void *event_data) {
     auto *request = static_cast<Request *>(upstream->fn_data);
     if (event == MG_EV_CONNECT) {
         if (request->body.empty()) {
-            mg_printf(upstream, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", request->path.c_str());
+            mg_printf(upstream, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n%s\r\n",
+                      request->path.c_str(), request->cookie.c_str());
         } else {
             mg_printf(upstream, "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
-                                "Content-Type: application/json\r\nContent-Length: %lu\r\n\r\n%s",
-                      request->path.c_str(), static_cast<unsigned long>(request->body.size()), request->body.c_str());
+                                "%sContent-Type: application/json\r\nContent-Length: %lu\r\n\r\n%s",
+                      request->path.c_str(), request->cookie.c_str(),
+                      static_cast<unsigned long>(request->body.size()), request->body.c_str());
         }
     } else if (event == MG_EV_HTTP_MSG) {
         auto *message = static_cast<mg_http_message *>(event_data);
@@ -170,6 +174,52 @@ bool bmc_proxy_handle_http(mg_connection *c, mg_http_message *hm) {
         delete request;
         mg_http_reply(c, 503, "Content-Type: application/json\r\n", "{\"error\":\"bmc_unavailable\"}\n");
         return true;
+    }
+    return true;
+}
+
+bool bmc_proxy_handle_vmedia(mg_connection *c, mg_http_message *hm) {
+    if (!mg_match(hm->uri, mg_str("/api/bmc/virtual-media"), NULL)) return false;
+    const bool read = mg_strcasecmp(hm->method, mg_str("GET")) == 0;
+    const bool change = mg_strcasecmp(hm->method, mg_str("POST")) == 0;
+    if (!read && !change) {
+        mg_http_reply(c, 405, "Content-Type: application/json\r\n", "{\"error\":\"method_not_allowed\"}\n");
+        return true;
+    }
+    std::string server;
+    if (read) {
+        char value[65] = {};
+        if (mg_http_get_var(&hm->query, "server", value, sizeof(value)) > 0) server = value;
+    } else {
+        if (hm->body.len == 0 || hm->body.len > 2048) {
+            mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"error\":\"invalid_body\"}\n");
+            return true;
+        }
+        char *value = mg_json_get_str(hm->body, "$.server");
+        if (value) { server = value; mg_free(value); }
+    }
+    bool valid = !server.empty() && server.size() <= 64;
+    for (unsigned char ch : server)
+        if (!std::isalnum(ch) && ch != '_' && ch != '-' && ch != '.') valid = false;
+    if (!valid) {
+        mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"error\":\"invalid_server\"}\n");
+        return true;
+    }
+    mg_str *header = mg_http_get_header(hm, "Cookie");
+    std::string cookie = header ? std::string(header->buf, header->len) : "";
+    if (cookie.size() > 4096 || cookie.find_first_of("\r\n") != std::string::npos) {
+        mg_http_reply(c, 400, "Content-Type: application/json\r\n", "{\"error\":\"invalid_cookie\"}\n");
+        return true;
+    }
+    auto *request = new Request{c->id, mg_millis(), false, "/hub/api/vmedia/" + server};
+    request->body = change ? std::string(hm->body.buf, hm->body.len) : "";
+    request->cookie = cookie.empty() ? "" : "Cookie: " + cookie + "\r\n";
+    request->relay = true;
+    request->audit_kind.clear();  // Hub.call records and forwards the action audit.
+    request->timeout_ms = 45000;
+    if (!mg_http_connect(c->mgr, "http://127.0.0.1:8003", upstream_handler, request)) {
+        delete request;
+        mg_http_reply(c, 503, "Content-Type: application/json\r\n", "{\"error\":\"hub_unavailable\"}\n");
     }
     return true;
 }
