@@ -11,6 +11,7 @@ Real HID/gadget devices cause an explicit refusal before the server starts.
 import argparse
 import hashlib
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
@@ -97,6 +98,32 @@ class ServerTests(unittest.TestCase):
             "LOG_LEVEL": "error",
         })
         env.update(self.SERVER_ENV.get(self._testMethodName, {}))
+        if self._testMethodName == "test_bmc_virtual_media_proxy_uses_the_hub_gate":
+            self.hub_calls = []
+            calls = self.hub_calls
+
+            class HubHandler(http.server.BaseHTTPRequestHandler):
+                def handle_request(self):
+                    length = int(self.headers.get("Content-Length", "0"))
+                    calls.append((self.command, self.path, self.headers.get("Cookie"), self.rfile.read(length)))
+                    data = json.dumps({"server": "x9-lab", "devices": [{"inserted": False}]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                do_GET = handle_request
+                do_POST = handle_request
+
+                def log_message(self, *_args):
+                    pass
+
+            hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), HubHandler)
+            self.addCleanup(hub.server_close)
+            self.addCleanup(hub.shutdown)
+            threading.Thread(target=hub.serve_forever, daemon=True).start()
+            env.update(KVM_AUTH_DISABLED="1", KVM_HUB_TEST_PORT=str(hub.server_port))
         # The server takes a free port itself and says which, so none can be taken in between.
         port_file = self.root / "kvm-web.port"
         env.update(PORT="0", KVM_PORT_FILE=str(port_file))
@@ -503,6 +530,24 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.internal(b"not json")[0], 400)
         self.assertEqual(self.internal(json.dumps({**record, "meta": {"pad": "x" * 9000}}).encode())[0], 413)
         self.assertEqual(len(self.audit()), written_before)
+
+    def test_bmc_virtual_media_proxy_uses_the_hub_gate(self):
+        cookie = "session=proxy-test"
+        status, _, body = self.request("GET", "/api/bmc/virtual-media?server=x9-lab", headers={"Cookie": cookie})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["server"], "x9-lab")
+        self.assertEqual(self.hub_calls[-1][:3], ("GET", "/hub/api/vmedia/x9-lab", cookie))
+
+        payload = {"server": "x9-lab", "action": "mount", "image": "smb://hub/vmedia/rescue.iso"}
+        status, _, body = self.request("POST", "/api/bmc/virtual-media", payload, headers={"Cookie": cookie})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.hub_calls[-1][:3], ("POST", "/hub/api/vmedia/x9-lab", cookie))
+        self.assertEqual(json.loads(self.hub_calls[-1][3]), payload)
+
+        count = len(self.hub_calls)
+        self.assertEqual(self.request("GET", "/api/bmc/virtual-media?server=../other")[0], 400)
+        self.assertEqual(self.request("PUT", "/api/bmc/virtual-media")[0], 405)
+        self.assertEqual(len(self.hub_calls), count)
 
     def test_thermal_policy_and_dump_follow_the_roles(self):
         import http.server

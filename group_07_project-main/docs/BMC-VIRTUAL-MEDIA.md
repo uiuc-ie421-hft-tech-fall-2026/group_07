@@ -10,7 +10,7 @@ A BMC can present an ISO image to its server as a USB CD-ROM, so the server can 
 
 Both changing tools are audited like `power` (`/var/log/kvm/bmc-mcp.jsonl`), and the hub agent asks a person before it runs them (its `CONFIRM` policy, `control` or `destructive`). Neither reboots the server or changes its boot order: boot the CD with the BIOS boot override menu, or try `set_boot_device` with `cdrom`.
 
-People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`: any signed-in user reads the drive, operators and admins insert or eject; the same `vmedia_sources` check applies and every insert and eject is audited), through the hub agent (which asks for approval), `/mcp`, or `server.py --call` on the hub.
+People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`) or the BMC tab (`web/bmc_vmedia.js`, `/api/bmc/virtual-media`). The BMC tab's kvm-web route forwards to the same hub API with the user's session cookie. Any signed-in user reads the drive; operators and admins insert or eject. The same `vmedia_sources` check applies and every insert and eject is audited. The hub agent (which asks for approval), `/mcp`, and `server.py --call` also expose the tools.
 
 ## Which image a server may get: `vmedia_sources`
 

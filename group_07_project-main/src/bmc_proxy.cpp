@@ -37,6 +37,18 @@ unsigned sidecar_port() {
     return port;
 }
 
+unsigned hub_port() {
+    unsigned port = 8003;
+    const char *lab = std::getenv("KVM_AUTH_DISABLED");
+    const char *override = std::getenv("KVM_HUB_TEST_PORT");
+    if (lab && std::strcmp(lab, "1") == 0 && override && *override) {
+        char *end = nullptr;
+        unsigned long parsed = std::strtoul(override, &end, 10);
+        if (end && *end == 0 && parsed >= 1 && parsed <= 65535) port = static_cast<unsigned>(parsed);
+    }
+    return port;
+}
+
 void power_result(mg_connection *upstream, Request *request, int status) {
     if (request->answered) return;
     request->answered = true;
@@ -217,7 +229,9 @@ bool bmc_proxy_handle_vmedia(mg_connection *c, mg_http_message *hm) {
     request->relay = true;
     request->audit_kind.clear();  // Hub.call records and forwards the action audit.
     request->timeout_ms = 45000;
-    if (!mg_http_connect(c->mgr, "http://127.0.0.1:8003", upstream_handler, request)) {
+    char url[64];
+    std::snprintf(url, sizeof(url), "http://127.0.0.1:%u", hub_port());
+    if (!mg_http_connect(c->mgr, url, upstream_handler, request)) {
         delete request;
         mg_http_reply(c, 503, "Content-Type: application/json\r\n", "{\"error\":\"hub_unavailable\"}\n");
     }
