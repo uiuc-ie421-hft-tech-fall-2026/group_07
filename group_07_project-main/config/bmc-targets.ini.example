@@ -62,6 +62,10 @@ min_fan_duty = 25
 # an SMB1 share, by IPv4 address; scripts/bmc_vmedia_share.sh sets one up on the hub and prints
 # this line. No user names or passwords in these URLs. See docs/BMC-VIRTUAL-MEDIA.md.
 ; vmedia_sources = smb://192.168.67.1/vmedia/
+# A Supermicro X10 (Redfish 1.0 OEM VM1/CfgCD) stores a share login with the image. Leave these
+# out for a guest share; they never appear in tool results or the audit log.
+; vmedia_user =
+; vmedia_password =
 #
 # Health check of the server's own OS (its address, not the BMC's), for the hung-host
 # recovery playbook (docs/HUNG-HOST-RECOVERY.md). Without it the hub never proposes a reset.

@@ -79,7 +79,50 @@ Security: SMB1 and NTLMv1 are weak, which is why the share is read-only, has no 
 
 When a BMC serves Redfish (alone, or beside IPMI, as detection finds it), the same tools use the standard `VirtualMedia` resources: under the first manager that lists any, else under the first system. The CD device is the one whose `MediaTypes` has `CD` or `DVD`. `mount_virtual_media` posts `#VirtualMedia.InsertMedia` with `Image`, `Inserted`, `WriteProtected` and `TransferProtocolType` (from the URL: `smb://` → CIFS, `http(s)://` → HTTP(S), `nfs://` → NFS), retries with `Image` alone when the BMC rejects the optional fields, and falls back to a PATCH of `Image` on services without the action. Eject is `#VirtualMedia.EjectMedia`, or a PATCH clearing `Image`.
 
-This is checked only against a fake Redfish service. Vendors differ in which URL forms they take (some want `//host/share/file.iso` for CIFS), and some license virtual media (Supermicro X11 and later HTML5 firmware, for one). Supermicro [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432) and [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539) confirm that X10 Redfish 1.0 uses `/redfish/v1/Managers/1/VM1/CfgCD` for image settings and its `IsoConfig.Mount` and `IsoConfig.UnMount` actions. The hub does not yet use that OEM interface; the X10's own resource and action payloads must be read before implementing it. A BMC with IPMI and no Redfish other than the X9 has no virtual media in the hub.
+This is checked only against a fake Redfish service. Vendors differ in which URL forms they take (some want `//host/share/file.iso` for CIFS), and some license virtual media (Supermicro X11 and later HTML5 firmware, for one). A BMC with IPMI and no Redfish other than the X9 has no virtual media in the hub.
+
+### Supermicro X10: the OEM `VM1/CfgCD` interface (Redfish 1.0)
+
+Built and tested on a fake X10 Redfish service only. It has **not been tried on the X10DRU** (`plans/USER-TODO.md` item 36).
+
+What Supermicro confirms (read 2026-12-15):
+
+- [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539): the `/redfish/v1/Managers/1/VM1` URIs are for BMC firmware with Redfish 1.0, and the `/redfish/v1/Managers/1/VirtualMedia` URIs are for Redfish 1.8. X10 boards do not support the `VirtualMedia` URIs and must use `VM1`. The FAQ lists `VM1`, `VM1/CfgCD`, `VM1/CfgCD/Actions/IsoConfig.Mount`, `VM1/CfgCD/Actions/IsoConfig.UnMount`, and `VM1/CD[mounted_dev_num]`, `VM1/Floppy[…]`, `VM1/USB[…]`.
+- [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432): `VM1/CfgCD` configures the ISO image settings: host, path, username and password. `IsoConfig.Mount` mounts the image and `IsoConfig.UnMount` unmounts it.
+
+Neither FAQ gives HTTP methods, JSON bodies, field names or a way to read status. The code **assumes** the following; each point must be checked on the X10DRU:
+
+| Assumption | In the code |
+| --- | --- |
+| The settings are a `PATCH` of `VM1/CfgCD` with `Host`, `Path`, `Username` and `Password`. If the resource shows other spellings (`User`, `UserName`, …), the code uses those. A `428` is retried once with `If-Match`, as on the standard path. | `redfish._smc_names`, `smc_insert_media` |
+| `Host` is the share's IPv4 address. `Path` is `\SHARE\[FOLDER\]FILE.iso`, as in the X9's (and X10 web page's) CD-ROM image form, not `//host/share/…` or a URL. Images come only from SMB on port 445 and follow the X9's path character rules. | `vmedia.x10_share` |
+| The actions are `POST`ed with `{}`. They go to the targets named in the `Actions` object of `CfgCD`, or else to the FAQ paths. | `redfish._smc_action` |
+| A mounted CD shows up as a `VM1/CD<n>` member. It counts as inserted unless the member has a boolean `Inserted` set to false, or an empty `Image` or `ImageName`. The status reply lists each member's field names (`bmc_fields`) so the real schema can be read off. | `redfish._smc_device` |
+
+How the driver picks the interface (`SupermicroDriver`, `redfish.smc_interface`):
+
+- It tries the OEM interface first when detection found an X10 board, when the Redfish system or chassis `Model` names one, or when the service root reports `RedfishVersion` 1.0.x. Otherwise it tries the standard `VirtualMedia` first.
+- It moves to the other interface only when the first is missing (HTTP 404) or the standard collection is empty.
+- It picks before writing anything, so a mount never goes to both.
+
+The steps:
+
+1. Read `CfgCD` and the `VM1` members. If the CD holds another image, refuse (`busy`). If it holds this one, say so.
+2. `PATCH` the settings.
+3. `POST IsoConfig.Mount`.
+4. Poll for up to 30 seconds until a `CD<n>` member appears. If none does, fail with a hint to check the share.
+
+Unmount posts `IsoConfig.UnMount` and waits until the member is gone. The result's `method` is `redfish-smc-oem`. The error kinds are the same as on the standard path:
+
+- `invalid`: a URL the X10 cannot use, or HTTP 400;
+- `busy`;
+- `precondition`;
+- `conflict`: HTTP 412;
+- `unsupported`: HTTP 404, 405 or 501;
+- `auth`;
+- `failed`.
+
+Share login: the image URL still takes no user name or password. If the share needs a login, set `vmedia_user` and `vmedia_password` in the target's section of `bmc-targets.ini`. Without them the BMC logs in as a guest, with an empty user name and password; that is what `scripts/bmc_vmedia_share.sh` serves. The password goes to the BMC only. Results report only `user_set`, and if an error message echoes the password, it is replaced by `(removed)`. It is not known whether the X10's CIFS client still needs SMB1 like the X9's. The hub's share script allows SMB1 and newer.
 
 ## Live test on the X9 (not run yet)
 

@@ -30,7 +30,7 @@ firmware with no Redfish is taken to be an X9 at medium confidence. The result n
 | Driver | For | Adds to generic IPMI |
 | --- | --- | --- |
 | `supermicro-x9` | X9 boards (Nuvoton WPCM450, ATEN firmware) | cipher suite 3; fan mode; fan duty via `0x30 0x91 0x5A 0x03`; console screenshot and virtual media (CD-ROM image from an SMB1 share) via the ATEN web CGI; dedicated/shared LAN mode |
-| `supermicro` | X10, X11, H11, H12 | fan mode; fan duty via `0x30 0x70 0x66`; LAN mode |
+| `supermicro` | X10, X11, H11, H12 | fan mode; fan duty via `0x30 0x70 0x66`; LAN mode; virtual media over Redfish `VirtualMedia`, or the X10's OEM `VM1/CfgCD` (untested on hardware) |
 | `dell` | Dell iDRAC 7/8 (12th and 13th generation PowerEdge) | fan mode and duty via `0x30 0x30`; iDRAC 9 firmware 3.30+ refuses it and the tools say so |
 | `ipmi` | anything else that speaks IPMI | power, boot device, sensors, SEL, FRU, identify, SOL, BMC reset, users, LAN settings, raw |
 | `redfish` | a BMC with Redfish and no IPMI answer (IPMI over LAN off, or blocked) | power, boot device, sensors, event log, inventory, identify, PCIe, virtual media; no SOL, fans, users or raw |
@@ -186,6 +186,6 @@ probes, a fake `ipmitool` that answers like an X9DRi-LN4+ and refuses cipher sui
 HTTP server imitating the ATEN CGI. `test_bmc_fallbacks.py` adds a fake Redfish service (GPU,
 NIC, sensors, SEL) for the Redfish driver, the IPMI-to-Redfish fallbacks, PCIe metrics from both
 protocols, and the Dell fan commands. `test_bmc_vmedia.py` covers virtual media: image URLs and
-`vmedia_sources`, a fake X9 virtual media CGI, a fake Redfish VirtualMedia service, the tools' access,
+`vmedia_sources`, a fake X9 virtual media CGI, a fake Redfish VirtualMedia service, a fake X10 `VM1/CfgCD`, the tools' access,
 approval hints and audit, and `scripts/bmc_vmedia_share.sh` with fake system commands. No hardware or
 network access is needed.

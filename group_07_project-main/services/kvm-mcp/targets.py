@@ -174,6 +174,12 @@ def make_target(name, values, base_dir=None, read_file=None):
         vmedia_sources = [source["url"] for source in vmedia.parse_sources(values.get("vmedia_sources", ""))]
     except vmedia.ImageError as error:
         raise ConfigError(f"[{name}] {error}") from error
+    # The share login for BMCs that store one with the image (the X10's OEM VM1/CfgCD). Empty (the
+    # default) means a guest login. Never part of an image URL, a tool result or the audit log.
+    vmedia_user = values.get("vmedia_user", "")
+    vmedia_password = values.get("vmedia_password", "")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in vmedia_user + vmedia_password):
+        raise ConfigError(f"[{name}] vmedia_user or vmedia_password contains control characters")
     recovery_timeout = values.get("recovery_timeout", "600").strip()
     if not recovery_timeout.isdecimal() or not 60 <= int(recovery_timeout) <= 3600:
         raise ConfigError(f"[{name}] recovery_timeout must be 60 to 3600 seconds")
@@ -197,6 +203,8 @@ def make_target(name, values, base_dir=None, read_file=None):
         "os_check": os_check,
         "recovery_timeout": int(recovery_timeout),
         "vmedia_sources": vmedia_sources,
+        "vmedia_user": vmedia_user,
+        "vmedia_password": vmedia_password,
     }
 
 

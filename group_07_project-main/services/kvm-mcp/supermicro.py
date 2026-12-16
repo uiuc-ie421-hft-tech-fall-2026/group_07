@@ -161,6 +161,28 @@ class SupermicroDriver(IpmiDriver):
         code = data[-1] if data else None
         return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
 
+    # --- virtual media: standard Redfish VirtualMedia, else the OEM VM1/CfgCD (X10) ----
+
+    # Set by detect.make_driver from what detection found: the FRU board name and the Redfish
+    # service root's RedfishVersion. None means unknown; redfish.smc_prefers_oem then reads Redfish.
+    board = None
+    redfish_version = None
+
+    def _smc_vmedia(self, operation):
+        import redfish
+        client = self._virtual_media_client()
+        prefer_oem = redfish.smc_prefers_oem(client, self.board, self.redfish_version)
+        return redfish.smc_virtual_media(client, operation, prefer_oem)
+
+    def virtual_media_status(self):
+        return self._smc_vmedia("status")
+
+    def mount_virtual_media(self, image):
+        return self._smc_vmedia(("insert", image))
+
+    def unmount_virtual_media(self):
+        return self._smc_vmedia("eject")
+
 
 class SupermicroX9Driver(SupermicroDriver):
     """Supermicro X9 boards: WPCM450 BMC, ATEN firmware, IPMI + web CGI only."""

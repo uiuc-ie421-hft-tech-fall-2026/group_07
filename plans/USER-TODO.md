@@ -98,3 +98,30 @@ These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy th
     - `systemctl enable --now kvm-uplink`.
 
     Then unplug the site LAN and time how long until the console works again (the plan says under 60 s). Plug it back in and confirm that traffic returns to the LAN.
+36. **Try the X10 OEM virtual media on the X10DRU** (plan § 7, item 7; `docs/BMC-VIRTUAL-MEDIA.md`, "Supermicro X10"). It is built on `claude/x10-oem-vmedia` and tested only on a fake X10; the CfgCD field names, the `\SHARE\FILE.iso` path form and how a mounted CD shows up are guesses. Each `curl` asks for the X10 BMC password; type it yourself.
+    1. Read the tree and save both outputs for the next session (item 30 covers the first):
+
+       ```
+       curl -sk -u ADMIN https://<x10-bmc>/redfish/v1/Managers/1 | python3 -m json.tool
+       curl -sk -u ADMIN https://<x10-bmc>/redfish/v1/Managers/1/VM1/CfgCD | python3 -m json.tool
+       ```
+
+       Check that `CfgCD` has `Host`, `Path`, `Username` and `Password` (or other spellings), and which `Actions` it lists.
+    2. Set up the share for the X10's BMC address: `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh setup --bmc <x10-bmc> --iface <iface>`. Put a small ISO in it. Add an `[x10]` section to `/etc/kvm/bmc-targets.ini` with `vmedia_sources = smb://<hub addr>/vmedia/` and, for the test only, `access = control`.
+    3. Mount it, then read the status:
+
+       ```
+       cd /opt/pikvm/services/kvm-mcp
+       sudo python3 server.py --call mount_virtual_media '{"server": "x10", "image": "smb://<hub addr>/vmedia/<small>.iso"}'
+       sudo python3 server.py --call virtual_media_status '{"server": "x10"}'
+       ```
+
+       Expect `"method": "redfish-smc-oem"` and `"inserted": true`. Save the status's `bmc_fields`, and `curl … /redfish/v1/Managers/1/VM1` while it is mounted.
+    4. Boot it: reset the X10, press F11 at POST and pick the virtual CD-ROM. The ISO's boot menu should appear.
+    5. Unmount, then set `access` back:
+
+       ```
+       sudo python3 server.py --call unmount_virtual_media '{"server": "x10"}'   # "inserted": false
+       ```
+
+    If a step fails, save the error and the `curl` outputs; the fix is probably a field name or the path form.
