@@ -152,3 +152,12 @@ From `claude/s6-vlm` (`docs/SCREEN-READING.md`). Deploy it first. The hub agent'
        ```
 
     If a step fails, save the error and the `curl` outputs; the fix is probably a field name or the path form.
+
+## Power supplies and server info (`claude/psu-overview`)
+
+43. **Check the power supply summary and answer the server-info questions** (`docs/HARDWARE-PROFILES.md`). Built and tested against fake BMCs. Live, the X9's `PS1 Status` was read (`Presence detected`). These items may need renumbering when the branch merges.
+    1. **Count the X9's supply bays.** Look at the back of the X9 and note the chassis label (a part number with an R before the wattage, such as `-R700`, means redundant). On the Servers page, click the x9-lab card's **Info** triangle and answer the chassis and power supply questions, then confirm or skip the rest (fans, VGA capture). The card should then read, for example, "1 of 2 detected · 1 OK, 1 not detected" (attention) or "1 of 1 detected · 1 OK".
+    2. **Fault decode, on a redundant box only.** With the server running on its other supply, unplug one supply's power cord for a minute. The card should show that supply as a fault ("input lost") and the server in attention. Plug it back in; the fault should clear on the next check, with the event kept as detail. Do not do this on a single-supply server.
+    3. **X10 supplies.** Once the X10 is configured on the hub, check whether its card lists `PS1 Status`/`PS2 Status` (IPMI) or Redfish supplies, and whether an empty bay shows as "not detected".
+    4. **AI lookup with a real key.** With a key or local endpoint saved on the Hub page, open a server's info panel and press **Look up with AI** (or enter a board model, which starts one). Check that the guesses are marked "AI guess · unconfirmed", that nothing you entered was replaced, and that Activity shows a `lookup_hardware_profile` record with the model but no key. Without a key, sign in again: the "To turn on AI features" banner should show once and go away when dismissed.
+    5. **Rack view.** On the console's rack view, a server with open questions shows a ⚠ in its 2D label and its 3D faceplate; clicking it (or "Fill in server info" in the 3D detail) opens the panel on the Servers page.

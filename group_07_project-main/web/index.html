@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <script src="ui_prefs.js"></script>
     <link rel="stylesheet" href="styles.css?v=physical3" />
+    <link rel="stylesheet" href="hardware_ui.css?v=psu1" />
     <script src="poll.js?v=perf1" defer></script>
     <script src="triage_rules.js" defer></script>
     <script src="edac_finding.js" defer></script>
@@ -27,10 +28,11 @@
     <script src="fan_control.js" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
-    <script src="servers.js" defer></script>
-    <script src="rack.js?v=physical3" defer></script>
+    <script src="servers.js?v=psu1" defer></script>
+    <script src="rack.js?v=psu1" defer></script>
+    <script src="ai_banner.js?v=psu1" defer></script>
     <script src="console_frames.js" defer></script>
-    <script src="app.js?v=picostatus1" defer></script>
+    <script src="app.js?v=psu1" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -156,6 +158,7 @@
           <div class="rack-detail-meta"><span id="rack-detail-slot">—</span><span id="rack-power">Power checking…</span><span id="rack-bmc">State checking…</span></div>
           <button id="rack-select" class="rack-select" type="button" hidden>Select connected server</button>
           <button id="rack-open" class="rack-open" type="button" disabled><span id="rack-open-label">Open console</span> <span aria-hidden="true">↗</span></button>
+          <a id="rack-info" class="rack-info-link" href="/servers.html" hidden><span aria-hidden="true">⚠</span> Fill in server info</a>
         </div>
       </main>
 

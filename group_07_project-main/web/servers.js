@@ -303,12 +303,17 @@
     actions.appendChild(el("a", { class: "btn", href: hubLink({ ask: askQuestion(server) }) }, "Ask the agent"));
     foot.appendChild(actions);
     node.appendChild(foot);
+    // Power supplies and the "info needed" marker (hardware_ui.js).
+    if (root.hardwareUi) root.hardwareUi.decorateCard(node, server);
     return node;
   }
 
   function renderPage(data) {
     page.data = data;
     $("fleet-counts").textContent = countsLine(data.counts, data.total);
+    const hardware = root.hardwareUi ? root.hardwareUi.fleetLine(data) : "";
+    $("fleet-hardware").textContent = hardware;
+    $("fleet-hardware").hidden = !hardware;
     $("fleet-poll").textContent = data.total ? "Checked every " + Math.round(data.poll_seconds / 60 * 10) / 10 +
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
     renderSummary(data);
@@ -372,6 +377,7 @@
       });
       $("refresh-all").addEventListener("click", () => refresh(null));
       $("summary-rewrite").addEventListener("click", rewrite);
+      document.addEventListener("hardware:changed", () => load());
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
       if (typeof root.addEventListener === "function") {
         root.addEventListener("kvm-ui-prefs", () => { if (!document.hidden) load(); });

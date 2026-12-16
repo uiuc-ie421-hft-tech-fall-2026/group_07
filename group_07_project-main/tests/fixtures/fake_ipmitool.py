@@ -160,6 +160,9 @@ def main():
         out = SENSOR
     elif words == "sdr elist full":
         out = SDR
+    elif words == "sdr type Power Supply":
+        # Sensor type 0x08 only, compact records included. state["psu_sdr"] replaces the X9's one supply.
+        out = state.get("psu_sdr", "PS1 Status       | C8h | ok  | 10.1 | Presence detected\n")
     elif words == "sel info" and "sel" in state:
         # A log the test fills: state["sel"] holds [date, time, sensor, event, direction] rows, and
         # sel_capacity (default 512) how many fit, as on an X9.

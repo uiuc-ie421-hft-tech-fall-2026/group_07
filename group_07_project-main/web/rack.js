@@ -48,6 +48,12 @@ function rackItemName(item) {
   return item.label || RACK_KINDS[item.kind] || "Equipment";
 }
 
+// The "info needed" marker: the hub has open questions about a server's hardware (hardware_ui.js).
+// It is not a fault, so it never changes the item's state colour.
+function rackInfoLabel(open) {
+  return `info needed: ${open} question${open === 1 ? "" : "s"} (Servers page)`;
+}
+
 function rackWholeNumber(value) {
   return typeof value === "number" && Number.isInteger(value) ? value : null;
 }
@@ -276,7 +282,7 @@ function createRackDraft(view) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { rackAlertEntries, rackItemBox, rackUnitAt, rackUnitScale, rackRangeProblem, rackFreeBottom,
     rackProblems, rackUnplaced, rackMissing, rackCounts, rackLegendText, rackFallbackLayout, rackOpenTarget,
-    createRackDraft, rackItemName, RACK_CONSOLE_ID };
+    createRackDraft, rackItemName, rackInfoLabel, RACK_CONSOLE_ID };
 }
 
 // --- the page -------------------------------------------------------------------
@@ -355,7 +361,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   let loading3d = null;
   function load3d() {
     if (loading3d || prefs.get("perfMode")) return;
-    const load = typeof window.kvmLoadRack3d === "function" ? () => window.kvmLoadRack3d() : () => import("./rack_3d.js");
+    const load = typeof window.kvmLoadRack3d === "function" ? () => window.kvmLoadRack3d() : () => import("./rack_3d.js?v=psu1");
     loading3d = Promise.resolve().then(load).then((module) => module?.init?.()).catch((error) => {
       loading3d = null;
       console.warn("3D rack could not be loaded", error);
@@ -391,7 +397,8 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     const server = (status.fleet?.servers || []).find((entry) => entry.name === id);
     if (!server) return { name: id, state: "unknown", power: null, attention: [] };
     return { name: id, state: server.state || "unknown", power: server.power || null,
-      attention: Array.isArray(server.attention) ? server.attention : [], description: server.description || "" };
+      attention: Array.isArray(server.attention) ? server.attention : [], description: server.description || "",
+      infoNeeded: server.info_needed?.open || 0 };
   }
   function itemTitle(item, info) {
     const range = item.height > 1 ? `U${item.bottom}–U${item.bottom + item.height - 1}` : `U${item.bottom}`;
@@ -400,6 +407,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     if (info.power) bits.push(`power ${info.power}`);
     if (info.attention.length) bits.push(info.attention.slice(0, 3).join("; "));
     if (item.console && item.server !== RACK_CONSOLE_ID) bits.push("IP-KVM console");
+    if (info.infoNeeded) bits.push(rackInfoLabel(info.infoNeeded));
     return bits.join(" · ");
   }
 
@@ -465,6 +473,17 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       head, el("div", { class: "rack-elev-body" }, units, slots));
   }
 
+  // The "info needed" triangle: opens the Servers page's "Fill in server info" panel for the server.
+  // (The whole item stays the console button; keyboard users get the same panel on the Servers page.)
+  function infoMarker(server, open) {
+    const marker = el("span", { class: "rack-item-info", text: "⚠", title: `${rackInfoLabel(open)}: click to fill in`, "aria-hidden": "true" });
+    marker.addEventListener("click", (event) => {
+      event.stopPropagation();
+      location.assign(`/servers.html#info-${encodeURIComponent(server)}`);
+    });
+    return marker;
+  }
+
   function itemNode(rack, item, unitPx, bad) {
     const box = rackItemBox(rack.height, item, unitPx);
     const info = item.server ? serverInfo(item.server) : null;
@@ -481,6 +500,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       item.server ? el("i", { class: "rack-led", "aria-hidden": "true" }) : null,
       el("span", { class: "rack-item-name", text: item.server ? info.name : rackItemName(item) }),
       el("span", { class: "rack-item-meta", text: meta }),
+      info?.infoNeeded && !draft ? infoMarker(item.server, info.infoNeeded) : null,
       item.console || item.server === RACK_CONSOLE_ID ? el("span", { class: "rack-item-tag", text: "KVM" }) : null);
     if (draft) {
       node.draggable = true;
@@ -796,7 +816,8 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     for (const rack of layout.racks) {
       rack.items = rack.items.map((item) => {
         const info = item.server ? serverInfo(item.server) : null;
-        return { ...item, name: info ? info.name : rackItemName(item), state: info?.state || null, power: info?.power || null };
+        return { ...item, name: info ? info.name : rackItemName(item), state: info?.state || null, power: info?.power || null,
+          info: info?.infoNeeded || 0 };
       });
     }
     return layout;
@@ -835,7 +856,10 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     const target = rackOpenTarget(item);
     $("rack-open").disabled = !target;
     $("rack-open-label").textContent = target?.label || "Open console";
-    $("rack-hint").textContent = item ? (info.attention.length ? info.attention.slice(0, 2).join("; ") : `${info.name} selected.`) :
+    $("rack-info").hidden = !info?.infoNeeded;
+    if (info?.infoNeeded) $("rack-info").href = `/servers.html#info-${encodeURIComponent(item.server)}`;
+    $("rack-hint").textContent = item ? (info.attention.length ? info.attention.slice(0, 2).join("; ") : `${info.name} selected.`) +
+      (info.infoNeeded ? ` · ⚠ ${rackInfoLabel(info.infoNeeded)}` : "") :
       fallback ? (view?.can_edit ? "No rack layout yet: switch to 2D and choose Edit layout to map servers to racks. Until then, select the console's server here." :
         "No rack layout yet. Select the console's server to open it.") :
       "Click a server in the aisle, or use the 2D view.";
@@ -852,7 +876,8 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   document.addEventListener("console:status", (event) => {
     status = event.detail || {};
     // Redraw only when something the rack shows has changed.
-    const signature = JSON.stringify([(status.fleet?.servers || []).map((s) => [s.name, s.state, s.power, (s.attention || []).length]),
+    const signature = JSON.stringify([(status.fleet?.servers || []).map((s) => [s.name, s.state, s.power, (s.attention || []).length,
+      s.info_needed?.open || 0]),
       typeof consolePower === "function" ? consolePower(status)?.state : null]);
     if (signature !== fleetSignature) {
       fleetSignature = signature;

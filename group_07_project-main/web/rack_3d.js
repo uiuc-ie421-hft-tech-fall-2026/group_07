@@ -109,7 +109,8 @@ function createAisle(THREE) {
   let usedTextures = new Set();
   function faceTexture(item, aspect, selected) {
     const height = Math.max(24, Math.min(256, Math.round(512 / aspect)));
-    const key = [item.server ? "s" : item.kind, item.name, item.state, item.power, selected ? 1 : 0, height].join("|");
+    const key = [item.server ? "s" : item.kind, item.name, item.state, item.power, item.info ? 1 : 0, selected ? 1 : 0,
+      height].join("|");
     usedTextures.add(key);
     if (textures.has(key)) return textures.get(key);
     const canvas = document.createElement("canvas");
@@ -138,6 +139,13 @@ function createAisle(THREE) {
     ctx.fillStyle = selected ? "#ffffff" : item.server ? "#e8f2ec" : "#8fa1b0";
     const text = String(item.name || "").slice(0, 22).toUpperCase();
     ctx.fillText(text, item.server || item.kind === "switch" || item.kind === "patch-panel" ? 206 : 20, height / 2);
+    if (item.server && item.info) {
+      // "Info needed" (open hardware questions): the accent colour, never a state colour, since it is not a fault.
+      ctx.fillStyle = "#3db8de";
+      ctx.textAlign = "right";
+      ctx.fillText("⚠", 500, height / 2);
+      ctx.textAlign = "left";
+    }
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);

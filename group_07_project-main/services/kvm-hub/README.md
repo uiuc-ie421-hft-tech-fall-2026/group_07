@@ -74,6 +74,11 @@ name, or `@console`) or other equipment at a U range. `GET /hub/api/racks` (any 
 3D rack views; `PUT` (admin) validates bounds and overlaps, refuses a stale version (409) and is audited
 `rack_layout_save`. Stored in `/var/lib/kvm/agent/racks.json`.
 
+`hardware_profile.py` keeps each server's hardware facts (board, chassis, power supply bays, fans, VGA capture)
+with where each came from, the "info needed" questions, and the one-off model lookup that guesses missing facts
+(`docs/HARDWARE-PROFILES.md`, `/hub/api/hardware`, `/hub/api/ai-status`). `fleet.py` adds each server's power
+supply summary (kvm-mcp's `power_supply_status`) to the fleet. Stored in `/var/lib/kvm/agent/hardware-profiles.json`.
+
 `screen_read.py` reads a server's screen (`docs/SCREEN-READING.md`): kvm-mcp's `read_screen` tool, which the
 hosted agent, `/mcp` clients, the recovery and diagnostic playbooks and the Servers page's **Screen** card
 (`web/screen_read.js`, `/hub/api/screen`) use. A vision model turns one BMC screenshot (or capture frame) into a

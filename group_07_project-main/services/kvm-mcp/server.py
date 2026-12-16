@@ -36,6 +36,7 @@ if str(HERE) not in sys.path:
 import bios  # noqa: E402
 import detect  # noqa: E402
 import hub_network  # noqa: E402
+import psu  # noqa: E402
 from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
 import sol  # noqa: E402
 import targets as target_config  # noqa: E402
@@ -64,7 +65,11 @@ boot it with set_boot_device cdrom or the BIOS boot menu). Tell the user before 
 changing virtual media, or running fans below the configured floor.
 suggest_thermal_tuning reads the fan controller's history and a rule-based
 tuning suggestion; explain it, then propose_thermal_tuning puts it up for an
-admin's approval. Tune fans only that way, never with set_fan_duty."""
+admin's approval. Tune fans only that way, never with set_fan_duty.
+power_supply_status says how many power supplies are detected against how many
+the server should have, and which are in fault. On the hub, hardware_profile and
+hardware_questions show what is known about the hardware and what an admin
+should still fill in; mention open questions when they matter to the answer."""
 
 
 class ToolError(Exception):
@@ -201,6 +206,33 @@ TOOLS = [
          {"source": {"type": "string", "enum": ["auto", "bmc", "capture"], "default": "auto",
                      "description": "auto: the BMC screenshot, else the hub's capture"}},
          audit=True),
+    tool("power_supply_status", "Power supply status",
+         "Each power supply the BMC reports (IPMI power supply sensors or Redfish PowerSupplies) with its "
+         "status (ok, fault, warning, not_detected, unknown) and decoded state (presence, failure, predictive "
+         "failure, input lost, configuration error), against how many the server should have: "
+         "{expected, expected_source, detected, ok, fault, warning, not_detected, unknown, text, supplies}. "
+         "The expected count comes from the hub's hardware profile (an admin's answer, or an AI guess marked "
+         "unconfirmed) or a Redfish BMC that lists its empty bays; without one it is null, never guessed. "
+         "Recent power supply events from the event log add detail; the live state decides the status.",
+         {"events": {"type": "integer", "minimum": 0, "maximum": 200, "default": 50,
+                     "description": "How many event-log entries to search for power supply events (0: none)"}},
+         capability="sensors"),
+    tool("hardware_profile", "Read a server's hardware profile",
+         "What the hub knows about a server's hardware: board, chassis and system model, power supply bays, "
+         "CPU sockets, DIMM slots, maximum memory, PCIe slots, fan headers, BMC generation, fans (stock or "
+         "replaced, RPM range) and whether its VGA is cabled to the hub's capture. Each fact has its source "
+         "(fru, redfish, bmc, inventory, config, manual, ai, default) and state (known, guessed, unknown); "
+         "questions lists what an admin should fill in. AI values are unconfirmed guesses. Only on the hub."),
+    tool("hardware_questions", "Servers that need info from a person",
+         "The open questions about each server's hardware that the hub cannot read from the BMC (chassis "
+         "model, power supply bays, board model, replaced fans, VGA capture cabling), with the current guess. "
+         "An admin answers them on the Servers page. Only on the hub.",
+         {"server": {"type": "string", "description": "One server (default: all)"}}, required=(), per_target=False),
+    tool("lookup_hardware_profile", "Look up hardware facts with the model",
+         "Have the hub's model fill the missing facts of a server's hardware profile from its known board, "
+         "chassis or system model (one model call, cached per model string, rate limited). Values are saved "
+         "as unconfirmed AI guesses; a value an admin entered or confirmed, or one read from the BMC, is never "
+         "changed. Only on the hub.", audit=True, idempotent=False),
     tool("virtual_media_status", "Read virtual media",
          "Whether the BMC's virtual CD/DVD drive holds an image, and which. Supermicro X9: the ATEN web "
          "interface's CD-ROM image (from an SMB share); BMCs with Redfish: their VirtualMedia devices.",
@@ -390,7 +422,7 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
             if not target_config.allows(target, level):
                 raise ToolError(f"{name} needs access={level} but server {args['server']!r} is configured with "
                                 f"access={target['access']} (edit the hub's bmc-targets.ini)", "denied")
-            if name not in ("detect_bmc",):
+            if name not in NO_DRIVER:
                 driver = self.driver(args["server"])
                 if spec["capability"] and not driver.capabilities().get(spec["capability"]):
                     note = getattr(driver, "capability_notes", lambda: {})().get(spec["capability"])
@@ -604,6 +636,55 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
                 raise ToolError(str(error), getattr(error, "kind", "unavailable")) from error
             raise
 
+    # Set by kvm-hub (services/kvm-hub/hardware_profile.py): the hardware profiles. None in stdio kvm-mcp.
+    hardware_profiles = None
+
+    def _profiles(self):
+        if self.hardware_profiles is None:
+            raise ToolError("hardware profiles live in kvm-hub; connect to the hub's /mcp", "unsupported")
+        return self.hardware_profiles
+
+    def tool_power_supply_status(self, driver, server, events):
+        supplies, source, slots = psu.read(driver)
+        log = None
+        if events and driver.capabilities().get("event_log"):
+            try:
+                log = driver.event_log(events).get("events")
+            except IpmiError:
+                log = None
+        profile = self.hardware_profiles.expected_psus(server) if self.hardware_profiles else None
+        expected = expected_source = confirmed = None
+        # A person's answer (or confirmed guess) first, then the bays a Redfish BMC lists, then a guess.
+        if profile and profile["confirmed"] and profile["source"] != "redfish":
+            expected, expected_source, confirmed = profile["value"], profile["source"], True
+        elif slots:
+            expected, expected_source, confirmed = len(supplies), "redfish", True
+        elif profile:
+            expected, expected_source, confirmed = profile["value"], profile["source"], profile["confirmed"]
+        return {"server": server, **psu.summarize(supplies, expected, expected_source, log, source,
+                                                  expected_confirmed=confirmed)}
+
+    def tool_hardware_profile(self, driver, server):
+        view = self._profiles().view(server)
+        view.pop("can_edit", None)
+        return view
+
+    def tool_hardware_questions(self, server=None):
+        profiles = self._profiles()
+        names = [self.target(server) and server] if server else sorted(self.targets)
+        servers = []
+        for name in names:
+            view = profiles.view(name)
+            servers.append({"server": name, "open": view["info_needed"],
+                            "questions": [{key: question.get(key) for key in
+                                           ("id", "prompt", "guess", "guess_source", "state", "hint")
+                                           if question.get(key) is not None} for question in view["questions"]]})
+        return {"servers": servers, "total_open": sum(entry["open"] for entry in servers),
+                "note": "An admin answers these on the Servers page (the warning triangle by the server)."}
+
+    def tool_lookup_hardware_profile(self, driver, server):
+        return {"server": server, **self._profiles().lookup(server, trigger="tool")}
+
     def tool_virtual_media_status(self, driver, server):
         return {"server": server, **driver.virtual_media_status()}
 
@@ -657,7 +738,11 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
 # What of a result the audit log keeps: the outcome, never bulk data or text read from a screen.
 AUDIT_RESULT = ("action", "power_before", "mode", "mode_before", "percent", "device", "kind", "response", "bmc_reply",
                 "image", "inserted", "ejected", "note")
-AUDIT_RESULT_KEYS = {"read_screen": ("state", "confidence", "method", "cached", "rate_limited", "source", "model")}
+AUDIT_RESULT_KEYS = {"read_screen": ("state", "confidence", "method", "cached", "rate_limited", "source", "model"),
+                     "lookup_hardware_profile": ("status", "filled", "cached", "model", "provider", "identification",
+                                                 "error")}
+# Tools that work without reaching the BMC (they read the hub's own records).
+NO_DRIVER = ("detect_bmc", "hardware_profile", "lookup_hardware_profile")
 
 
 def audit_arguments(args):

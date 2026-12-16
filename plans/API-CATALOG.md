@@ -266,6 +266,23 @@ Served by kvm-hub under `/hub/api/thermal` with the console's sign-in (**exists*
 
 Plan states: `awaiting_approval`, `declined`, `expired` (4 h, or a hub restart), `superseded`, `withdrawn`, `approved`, `applying`, `apply_failed`, `settling` (checked by the hub after 30 min), `verified`, `unverified` (too few samples), `out_of_bounds`, `reverted`. Agent tools: `suggest_thermal_tuning`, `propose_thermal_tuning` (read), `apply_thermal_plan` (full; approved plans only).
 
+### Power supplies and hardware profiles
+
+Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PROFILES.md`). Stored in the hub's state directory as `hardware-profiles.json`. The power supply summary is in each `GET /hub/api/fleet` server as `power_supplies {expected, expected_source, expected_confirmed?, detected, ok, fault, warning, not_detected, unknown, text, source, supplies[{name, status, detail, state}]}`, with `info_needed {open, questions[]}`; the fleet adds `power_supplies {servers_with_fault, servers_short, faults, warnings, expected_unknown}` and `info_needed` (servers with open questions). A supply in fault, or fewer detected than expected, is added to the server's `attention` list.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/hub/api/ai-status` | `{usable, features{hub_agent, hardware_lookup, screen_reading, health_checks}, role, can_configure}`; any signed-in role; no key material. Drives the sign-in banner. |
+| GET | `/hub/api/hardware` | `{servers[{server, version, info_needed, questions[]}], ai, can_edit}`; any signed-in role. |
+| GET | `/hub/api/hardware/:server` | `{server, version, fields{name: {label, value, source, state, confirmed?, model?, at?, confidence?, reason?, by?, read_value?}}, questions[], skipped[], info_needed, notes[], lookup, can_edit}`; header `ETag: "hardware-<version>"`. Sources `fru`, `redfish`, `bmc`, `inventory`, `config`, `manual`, `ai`, `default`; states `known`, `guessed`, `unknown`. |
+| PUT | `/hub/api/hardware/:server` | `{fields{name: value\|null}, version}` or `If-Match`; admin; sets (null clears) admin values; 428 without a version, 409 `{error, current}` on a stale one. Audited `hardware_profile_edit`. |
+| POST | `/hub/api/hardware/:server/confirm` | `{fields[], version}`; admin; confirms AI or default guesses. Audited `hardware_profile_confirm`. |
+| POST | `/hub/api/hardware/:server/answer` | `{question, action: confirm\|set\|skip\|reopen, values?, version}`; admin. Audited `hardware_profile_answer`. |
+| POST | `/hub/api/hardware/:server/lookup` | admin; one model call through `lookup_hardware_profile`; 200 `{…profile, result{status: filled\|cached\|nothing_missing, filled[]}}`, 409 when no provider is usable or no model is known, 429 when rate limited, 502 when the reply is unusable. |
+| POST | `/hub/api/hardware/:server/observe` | any signed-in role; reads the BMC's FRU (and the rescue inventory for a target with `inventory_id`) into the profile. |
+
+Agent and MCP tools: `power_supply_status` (read; also in stdio kvm-mcp, without the profile's count), `hardware_profile`, `hardware_questions` (read), `lookup_hardware_profile` (read, audited with its status, filled fields and model, never a key). Settings in `agent.conf`: `HW_LOOKUP_AUTO` (default 1), `HW_MAX_PER_HOUR` (default 10).
+
 ### Agent snapshot strategy (mandatory)
 
 `/dev/video0` is exclusively used by the WHEP ffmpeg pipeline. **Do not** open a second V4L2 capture for snapshots.

@@ -61,6 +61,7 @@ from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
 import routine  # noqa: E402
 import racks as rack_layout  # noqa: E402
 from screen_read import ScreenReader  # noqa: E402
+import hardware_profile  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
 
@@ -186,6 +187,12 @@ class HubService:
         hub.screen_reader = self.screen
         self.thermal = ThermalTuner(hub, agents, agents.state_dir)
         self.racks = rack_layout.RackStore(agents.state_dir)
+        # Hardware profiles and their questions (hardware_profile.py): the power supply count, the
+        # Servers page's "info needed" marker, and the model's lookups after each fleet check.
+        self.hardware = hardware_profile.HardwareProfiles(hub, agents, agents.state_dir)
+        hub.hardware_profiles = self.hardware
+        self.fleet.info_needed = self.hardware.info_needed
+        self.fleet.after_check.append(self.hardware.after_check)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
@@ -558,6 +565,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.routine_api(method, path, user, rank)
             if path == "thermal" or path.startswith("thermal/"):  # fan tuning (thermal_tuning.py)
                 return self.send_json(*service.thermal.route(method, path, self.read_json, name, user["role"]))
+            if path == "ai-status" and method == "GET":
+                # The sign-in banner: whether any model provider is usable. Never key material.
+                return self.send_json(200, dict(hardware_profile.ai_status(service.agents), role=user["role"],
+                                                can_configure=rank >= ROLE_RANK["admin"]))
+            if path == "hardware" or path.startswith("hardware/"):  # hardware profiles (hardware_profile.py)
+                status, payload = service.hardware.route(method, path, self.read_json, self.headers.get("If-Match"),
+                                                         name, user["role"], self.headers.get("Cookie", ""),
+                                                         service.auth_url)
+                headers = {"ETag": hardware_profile.etag(payload["version"])} \
+                    if status == 200 and isinstance(payload.get("version"), int) else None
+                return self.send_json(status, payload, headers)
             if path == "connect" and method == "GET":
                 return self.send_json(200, service.connect_info())
             if path == "network" and method == "GET":

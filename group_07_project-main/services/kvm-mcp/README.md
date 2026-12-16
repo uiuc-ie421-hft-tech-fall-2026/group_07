@@ -86,6 +86,9 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `detect_bmc` | read | BMC type, evidence, active driver and capabilities |
 | `server_overview` | read | power, chassis faults, problem sensors, hottest sensor, recent events, PCIe summary, fan mode, and an `attention` list |
 | `get_sensors` | read | readings with status and, by default, thresholds |
+| `power_supply_status` | read | each power supply's state (IPMI sensor type 0x08 or Redfish), detected against expected, recent supply events; see `docs/HARDWARE-PROFILES.md` |
+| `hardware_profile`, `hardware_questions` | read | kvm-hub only: the server's hardware facts with their sources, and the open "info needed" questions |
+| `lookup_hardware_profile` | read (audited) | kvm-hub only: one model call to guess missing facts (unconfirmed until an admin confirms) |
 | `get_event_log` | read | newest SEL entries and fill level |
 | `get_pcie_devices` | read | PCIe devices, link state, card temperatures and power, logged bus errors |
 | `get_inventory` | read | BMC firmware, FRU (board, serials) |

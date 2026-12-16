@@ -73,7 +73,10 @@ DEFAULTS = {"PROVIDER": "off", "MODEL": "", "WATCH_MODEL": "", "API_KEY": "", "B
             # model), its vision model (empty = the chat model; a local endpoint reads screens only when this
             # names its vision model), its saved key, and the cost bounds on model calls.
             "SCREEN_PROVIDER": "", "SCREEN_MODEL": "", "SCREEN_KEY": "", "SCREEN_MAX_PER_HOUR": "30",
-            "SCREEN_MIN_INTERVAL_S": "20"}
+            "SCREEN_MIN_INTERVAL_S": "20",
+            # Hardware profiles (hardware_profile.py): fill missing facts with the chat model once per server
+            # (1) or only when an admin asks (0), and at most HW_MAX_PER_HOUR model calls an hour.
+            "HW_LOOKUP_AUTO": "1", "HW_MAX_PER_HOUR": "10"}
 
 SYSTEM_PROMPT = """\
 You are the management agent running on a server-management hub. The hub sits on the same switch as the
@@ -109,7 +112,8 @@ HUB_TOOLS = [
              "WATCH_INTERVAL_MIN (0 = no scheduled health checks), WATCH_PROMPT, SUMMARY_AUTO (1 = rewrite the "
              "Servers summary when a server changes), and for read_screen: SCREEN_PROVIDER (empty = PROVIDER, "
              "off = no model), SCREEN_MODEL (a vision model; a local endpoint needs one), SCREEN_MAX_PER_HOUR, "
-             "SCREEN_MIN_INTERVAL_S. The API key is never shown.",
+             "SCREEN_MIN_INTERVAL_S; for hardware profile lookups: HW_LOOKUP_AUTO (1 = fill missing facts once "
+             "per server), HW_MAX_PER_HOUR. The API key is never shown.",
              required=(), per_target=False),
     mcp.tool("change_hub_settings", "Change the hub agent's settings",
              "Change hub agent settings, e.g. {\"WATCH_INTERVAL_MIN\": \"15\", \"WATCH_MODEL\": \"gpt-6-luna\"}. "
@@ -373,11 +377,13 @@ class AgentConfig:
             if values[key] not in allowed:
                 raise AgentError(f"{key} must be one of {', '.join(allowed)}")
         for key, low, high in (("MAX_STEPS", 1, 64), ("WATCH_INTERVAL_MIN", 0, 1440),
-                               ("SCREEN_MAX_PER_HOUR", 0, 600), ("SCREEN_MIN_INTERVAL_S", 0, 3600)):
+                               ("SCREEN_MAX_PER_HOUR", 0, 600), ("SCREEN_MIN_INTERVAL_S", 0, 3600),
+                               ("HW_MAX_PER_HOUR", 0, 120)):
             if not values[key].isdigit() or not low <= int(values[key]) <= high:
                 raise AgentError(f"{key} must be a whole number from {low} to {high}")
-        if values["SUMMARY_AUTO"] not in ("0", "1"):
-            raise AgentError("SUMMARY_AUTO must be 0 or 1")
+        for key in ("SUMMARY_AUTO", "HW_LOOKUP_AUTO"):
+            if values[key] not in ("0", "1"):
+                raise AgentError(f"{key} must be 0 or 1")
         if values["PROVIDER"] in ("openai", "local"):
             normalize_base_url(values["BASE_URL"])
         if values["PROVIDER"] == "local" and not values["BASE_URL"] and not self.keys.for_provider("local"):
@@ -461,6 +467,14 @@ class AnthropicProvider:
                                               messages=[self.image_user(prompt, image, mime)])
         if getattr(message, "stop_reason", None) == "refusal":
             raise AgentError("the model declined to read this screen")
+        return "".join(block.text for block in message.content if getattr(block, "type", "") == "text")
+
+    def ask(self, system, prompt, max_tokens=1200):
+        """One text question, no tools, a small output budget: the reply's text (hardware_profile.py)."""
+        message = self.client.messages.create(model=self.model, max_tokens=max_tokens, system=system,
+                                              messages=[self.user(prompt)])
+        if getattr(message, "stop_reason", None) == "refusal":
+            raise AgentError("the model declined to answer")
         return "".join(block.text for block in message.content if getattr(block, "type", "") == "text")
 
     def tool_results(self, results):
@@ -655,6 +669,36 @@ class OpenAICompatProvider:
         except (KeyError, IndexError, TypeError, AttributeError) as error:
             raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}") from error
         if isinstance(content, list):  # some servers answer in parts
+            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        return content if isinstance(content, str) else ""
+
+    def ask(self, system, prompt, max_tokens=1200):
+        """One text question, no tools, a small output budget: the reply's text (hardware_profile.py)."""
+        if not self.model:
+            self._pick_model()
+        if self.responses:
+            body = {"model": self.model, "instructions": system, "input": [self.user(prompt)], "store": False,
+                    "max_output_tokens": max_tokens}
+            data = self._request("/responses", body, timeout=120)
+            output = data.get("output") if isinstance(data, dict) else None
+            if not isinstance(output, list):
+                raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}")
+            texts = []
+            for item in output:
+                for part in (item.get("content") or []) if isinstance(item, dict) else []:
+                    if isinstance(part, dict) and part.get("type") == "output_text":
+                        texts.append(part.get("text") or "")
+                    elif isinstance(part, dict) and part.get("type") == "refusal":
+                        raise AgentError("the model declined to answer")
+            return "".join(texts)
+        body = {"model": self.model, "messages": [{"role": "system", "content": system}, self.user(prompt)],
+                "max_tokens": max_tokens, "stream": False}
+        data = self._request("/chat/completions", body, timeout=120)
+        try:
+            content = data["choices"][0]["message"].get("content")
+        except (KeyError, IndexError, TypeError, AttributeError) as error:
+            raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}") from error
+        if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
         return content if isinstance(content, str) else ""
 
@@ -1460,7 +1504,8 @@ class AgentHost:
                                                    "MAX_STEPS": "1-64", "WATCH_INTERVAL_MIN": "0-1440",
                                                    "SUMMARY_AUTO": ("0", "1"),
                                                    "SCREEN_PROVIDER": ("",) + PROVIDERS,
-                                                   "SCREEN_MAX_PER_HOUR": "0-600", "SCREEN_MIN_INTERVAL_S": "0-3600"},
+                                                   "SCREEN_MAX_PER_HOUR": "0-600", "SCREEN_MIN_INTERVAL_S": "0-3600",
+                                                   "HW_LOOKUP_AUTO": ("0", "1"), "HW_MAX_PER_HOUR": "0-120"},
                     "last_health_check": self.watch_state.get("last_result")}
         changes = {str(key).upper(): ("1" if value is True else "0" if value is False else str(value))
                    for key, value in (args.get("changes") or {}).items()}

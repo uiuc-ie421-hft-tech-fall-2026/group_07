@@ -274,6 +274,13 @@ test: test-screen-read
 test-screen-read:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read
 
+# Power supplies and hardware profiles: IPMI and Redfish supply states, expected against detected, the
+# profile store, the "info needed" questions, the model's lookup, the /hub/api/hardware routes and ai-status.
+.PHONY: test-hardware-profile
+test: test-hardware-profile
+test-hardware-profile:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_power_supplies test_hardware_profile
+
 # BIOS optimize mode: catalog, fake Redfish BIOS, plans, approval, apply, verify, the /hub/api/bios routes.
 .PHONY: test-bios-optimize
 test: test-bios-optimize

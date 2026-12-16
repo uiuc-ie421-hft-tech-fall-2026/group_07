@@ -74,6 +74,8 @@
               err.textContent = data.message || "Login failed";
               return;
             }
+            // A new sign-in shows the "turn on AI features" banner again (ai_banner.js).
+            try { sessionStorage.removeItem("kvm-ai-banner"); } catch (_) { /* storage off */ }
             location.replace(safeNext());
           } catch (ex) {
             err.textContent = "Could not reach server";

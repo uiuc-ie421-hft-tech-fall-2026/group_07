@@ -112,6 +112,10 @@ class Fleet:
         self.last_poll = None
         self._stop = threading.Event()
         self._wake = threading.Event()
+        # Set by kvm-hub (hardware_profile.py): name -> {open, questions} for the "info needed" marker,
+        # and hooks run in the background after each check (name, snapshot).
+        self.info_needed = None
+        self.after_check = []
 
     # Snapshots ------------------------------------------------------------------------
 
@@ -155,6 +159,7 @@ class Fleet:
                 snapshot["events"] = [{key: event.get(key) for key in ("date", "time", "sensor", "event")}
                                       for event in (events.get("events") or [])[-3:]]
                 snapshot["sel_percent_used"] = events.get("percent_used")
+            self.check_power_supplies(name, snapshot)
         snapshot["state"] = classify(snapshot)
         snapshot["checked"] = now_iso()
         snapshot["checked_epoch"] = self.clock()
@@ -163,7 +168,29 @@ class Fleet:
             self.snapshots[name] = snapshot
             self.checking.discard(name)
         self.publish()
+        for hook in self.after_check:
+            threading.Thread(target=hook, args=(name, dict(snapshot)), daemon=True).start()
         return snapshot
+
+    def check_power_supplies(self, name, snapshot):
+        """Add the power supply summary (power_supply_status) and its attention items to a snapshot.
+        A fault, or fewer supplies detected than expected, puts the server in attention."""
+        try:
+            summary, _ = self.hub.call("power_supply_status", {"server": name, "events": 0}, caller=CALLER)
+        except (IpmiError, mcp.ToolError) as error:
+            snapshot["power_supplies"] = {"error": str(error)}
+            return
+        except Exception as error:  # a broken driver must not stop the poller
+            snapshot["power_supplies"] = {"error": f"{type(error).__name__}: {error}"}
+            return
+        snapshot["power_supplies"] = {key: summary.get(key) for key in (
+            "expected", "expected_source", "expected_confirmed", "detected", "ok", "fault", "warning",
+            "not_detected", "unknown", "text", "source")}
+        snapshot["power_supplies"]["supplies"] = [{key: row.get(key) for key in ("name", "status", "detail", "state")}
+                                                  for row in summary.get("supplies") or []]
+        for item in summary.get("attention") or []:
+            if item not in snapshot["attention"]:
+                snapshot["attention"].append(item)
 
     def publish(self):
         """Write each server's state and attention list to fleet-servers.json for the hub monitor
@@ -209,6 +236,8 @@ class Fleet:
             snapshot = dict(snapshots.get(name) or {**self.describe(name), "state": "unknown", "attention": [],
                                                     "checked": None})
             snapshot["checking"] = name in checking
+            if self.info_needed is not None:
+                snapshot["info_needed"] = self.info_needed(name)
             out.append(snapshot)
         out.sort(key=lambda s: (STATES.index(s["state"]) if s["state"] in STATES else len(STATES), s["name"]))
         return out
@@ -223,7 +252,17 @@ class Fleet:
         if summary:
             summary["stale"] = summary.get("fingerprint") != fingerprint(servers)
             summary.pop("fingerprint", None)
+        supplies = [server.get("power_supplies") or {} for server in servers]
+        power = {"servers_with_fault": sum(1 for entry in supplies if entry.get("fault")),
+                 "servers_short": sum(1 for entry in supplies if entry.get("expected") is not None
+                                      and (entry.get("detected") or 0) < entry["expected"]),
+                 "faults": sum(entry.get("fault") or 0 for entry in supplies),
+                 "warnings": sum(entry.get("warning") or 0 for entry in supplies),
+                 "expected_unknown": sum(1 for entry in supplies if entry and not entry.get("error")
+                                         and entry.get("expected") is None)}
+        info = sum(1 for server in servers if (server.get("info_needed") or {}).get("open"))
         return {"servers": servers, "counts": counts, "total": len(servers), "poll_seconds": self.poll_seconds,
+                "power_supplies": power, "info_needed": info,
                 "last_poll": self.last_poll,
                 "summary": summary or None, "summary_running": self.summary_running,
                 "agent": {"provider": values.get("PROVIDER", "off"), "auto": values.get("SUMMARY_AUTO", "1") == "1"}}
