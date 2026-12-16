@@ -432,7 +432,7 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
   - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
   - **Item 16:** `docs/UPLINK-FAILOVER.md`.
 - **Blocked:** item 7. The Supermicro X10/X11 OEM virtual-media API (`VM1/CfgCD`, `IsoConfig`) could not be confirmed from public documentation. Read the X10's own Redfish tree first (`plans/USER-TODO.md` item 30).
-- **Still needs hardware:** everything listed in `plans/USER-TODO.md` items 30–35.
+- **Still needs hardware:** the X10 Redfish tree (no X10 target is configured), target-side CD checksum, rescue boot/SOL and fault injection. T9's hub setup is also blocked by its vendor kernel (`CONFIG_NFSD` is unset); `rescue_nfs_test.py apply` made no state change.
 
 ### Finish what the 2026-12-15 features left open
 
