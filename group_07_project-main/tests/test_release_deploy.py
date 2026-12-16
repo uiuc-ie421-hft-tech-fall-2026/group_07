@@ -23,8 +23,10 @@ if [[ "$1" == is-active ]]; then
     # CLEAN_EXIT="SERVICE RELEASE": restarted into RELEASE, it exits 0 at once.
     [[ "$CLEAN_EXIT" == "${@: -1} ${release##*/}" ]] && exit 3
     # DIES="SERVICE RELEASE": restarted into RELEASE, it runs for half a second, then dies.
+    # Timed on /proc/uptime (centiseconds), not the wall clock, which may step back meanwhile.
     died="$SYSTEMCTL_LOG.dies-${@: -1}"
-    [[ -f "$died" ]] && (( $(date +%s%N) - $(cat "$died") > 500000000 )) && exit 3
+    read -r up _ < /proc/uptime
+    [[ -f "$died" ]] && (( ${up/./} - $(cat "$died") > 50 )) && exit 3
     for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
     exit 3
 fi
@@ -39,7 +41,8 @@ if [[ "$1" == show && "$2" == -p ]]; then
 fi
 if [[ "$1" == restart ]]; then
     rm -f "$SYSTEMCTL_LOG.dies-$2"
-    [[ "$DIES" == "$2 ${release##*/}" ]] && date +%s%N > "$SYSTEMCTL_LOG.dies-$2"
+    read -r up _ < /proc/uptime
+    [[ "$DIES" == "$2 ${release##*/}" ]] && echo "${up/./}" > "$SYSTEMCTL_LOG.dies-$2"
     echo "$2 ${release##*/}" >> "$SYSTEMCTL_LOG.where"
     # FAIL_RESTART="SERVICE RELEASE": that service does not restart while the link points at RELEASE.
     [[ "$FAIL_RESTART" == "$2 ${release##*/}" ]] && exit 1
@@ -486,6 +489,17 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertEqual(self.running(), self.tmp / "releases" / "r3")
         self.assertEqual(self.releases(), ["r2", "r3", "r4"])
         self.assertEqual((self.tmp / "releases" / "previous").read_text().strip(), str(self.tmp / "releases" / "r2"))
+
+    def test_prune_follows_install_order_not_folder_times(self):
+        # A clock stepped back between two installs leaves the newer release's folder looking older.
+        for name in ("r1", "r2"):
+            self.run_script(str(self.make_tree(self.tmp / f"in-{name}", web=name)), name)
+        older = (self.tmp / "releases" / "r1").stat().st_mtime - 60
+        os.utime(self.tmp / "releases" / "r2", (older, older))
+        self.run_script(str(self.make_tree(self.tmp / "in-r3", web="r3")), "r3")
+        self.assertEqual(self.releases(), ["r2", "r3"])
+        listed = self.run_script("--list").stdout.splitlines()
+        self.assertEqual([line.split()[-2] for line in listed if line.startswith(("*", " "))], ["r3", "r2"])
 
     def test_error_after_the_switch_switches_back(self):
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")

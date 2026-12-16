@@ -36,6 +36,12 @@ The optional `kvm-bmc.service` runs `main.py` only when `ENABLED=1` is configure
 
 `GET`/`POST /thermal-policy` (proxied as `/api/bmc/thermal-policy`) reads and sets the fan controller's policy: mode, profile and per-class target overrides within the controller's limits. kvm-web adds `"admin": true|false` from the session's role; a target raised above its built-in value needs it. See `docs/FANS.md`.
 
+`GET /thermal-tuning[?since=<unix seconds>]` (loopback only; kvm-hub reads it) returns the fan controller's
+six-hour tuning history summary and a rule-based policy suggestion (`tuning.py`); with `since`, also whether every
+sensor stayed under its limit since then. It changes nothing. With `PREFER=ipmi` the sidecar adds the upper
+critical thresholds from the slow `ipmitool sensor` listing (at the second poll, then hourly) to the SDR readings,
+so the fan controller can advise on IPMI-only boards such as the X9.
+
 `POST /dump` (proxied as `POST /api/bmc/dump`, operators and admins) returns a bounded diagnostic dump as JSON (`format: "kvm-bmc-dump/1"`): the cached health, then fresh reads in sections. In IPMI mode these are `power`, `chassis` (chassis status and fault flags), `inventory` (BMC `mc info` and FRU board/product fields), `sensors` (up to 128, with thresholds) and `sel` (SEL summary and the last 256 entries); in Redfish mode, `inventory` (selected service root, System, Chassis and Manager fields), `power`, `sensors` and `sel` (up to 100 log entries). User lists, LAN settings and credentials are never read. A failed section is named in `errors` with a short kind (`timeout`, `session`, ...) and the rest still run; sections still waiting after 45 seconds are listed in `skipped`. The reply is kept under 180 000 bytes by cutting the SEL, then the sensor list (`truncated: true`). One dump runs at a time (`409 dump_in_progress`) and not within 30 seconds of the last (`429 dump_too_soon`, with `retry_after_s`). A dump holds the BMC session the poller uses, so telemetry pauses while it runs. kvm-web audits each dump as `bmc_dump`.
 
 The sidecar has no virtual media route. BMC virtual media (an ISO as the host's CD-ROM) is in the MCP server's tools, which the hub agent and `/mcp` use; see `docs/BMC-VIRTUAL-MEDIA.md`.

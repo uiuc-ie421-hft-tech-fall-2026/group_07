@@ -440,6 +440,8 @@ class BiosOptimizer:
             self._note(plan, "This plan had expired, so nothing was done. Make a new one.", kind="error")
             return
         if plan["method"] == "checklist":
+            # Verify wants a record made after this; which one was latest says so even if the clock steps.
+            approval["after_record"] = (self.latest_record(plan["server"]) or {}).get("id")
             self._update(plan_id, state="approved", approval=approval,
                          detail=f"Approved by {user}: follow the checklist on the BIOS page, then record the "
                                 "settings again and press Verify.")
@@ -559,8 +561,12 @@ class BiosOptimizer:
             source = {"kind": "redfish", "bios_version": info.get("bios_version")}
         else:
             record = self.latest_record(plan["server"])
-            since = (plan.get("approval") or {}).get("at") or plan["created_at"]
-            if record is None or record["recorded_at"] <= since:
+            approval = plan.get("approval") or {}
+            if "after_record" in approval:   # the record list is in the order they were made
+                stale = record is None or record["id"] == approval["after_record"]
+            else:   # approved before after_record was kept
+                stale = record is None or record["recorded_at"] <= (approval.get("at") or plan["created_at"])
+            if stale:
                 raise BiosError("record the settings as they are now (after following the checklist and a full power "
                                 "cycle) before verifying", 409)
             for change in plan["changes"]:

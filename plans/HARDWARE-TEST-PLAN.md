@@ -85,7 +85,7 @@ All paths below are under `group_07_project-main/`. "Tests" names the `make` tar
 | Local storage status | `scripts/storage_status.py`, `system/kvm-storage.*`, `src/main.cpp` | Periodic local disk inventory and SMART health at `/api/device/storage` | `test-storage-status` | Collector and timer run on the hub; authenticated API returned 200 with 21 local devices | Verify SMART data for an attached SMART-capable drive. This does not inspect target disks. |
 | Virtual lab | `lab/` | Compose stack with a fake BMC for development | `lab/check.py` | Not applicable | Nothing known. |
 | JTAG probe | `scripts/jtag_probe.py` | Allowlisted USB adapter detection | `test-jtag-probe` | No adapter chosen | Any JTAG operation (R2). |
-| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). Site API (`/api/site`, S8: the rack view works without it). Android IR (R3). |
+| Not started | (none) | | | | Thermal camera (`/api/thermal/*`, S4). Site API (`/api/site`, S8: replaced by `/hub/api/racks`, `docs/RACK.md`). Android IR (R3). |
 
 ### Blockers for the hardware tests
 
@@ -331,12 +331,12 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 
 | ID | Missing |
 |---|---|
-| M1 | ~~The live denial sweep (T0).~~ Step 4 passed 2026-12-15. Steps 2–3 need a password typed by a person ([USER-TODO](USER-TODO.md) item 4). |
+| M1 | The no-cookie sweep passed. A temporary viewer account signed in on the live hub: read routes returned 200; power, virtual-media change, USB profile change, and keyboard socket returned 403. The account was removed. Browser visibility still needs a manual check ([USER-TODO](USER-TODO.md) item 4). |
 | M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
 | M3 | ~~A target PXE boot.~~ Proxy mode on VLAN 1 passed T8a–T8d on the X9, 2026-12-15. Isolated mode (T8e) still needs the boot adapter. |
-| M4 | Storage, NFS export, target boot, persistence marker (T9). Ready to run since 2026-12-15: `scripts/rescue_nfs_test.py apply` sets up an SD-card test export for the X9 only, and the checklist is `plans/07-diskless-netboot/04-t9-live-test.md`. It has not run on the hub. |
+| M4 | Storage, NFS export, target boot, persistence marker (T9). `scripts/rescue_nfs_test.py apply` stopped on the hub before changing state: the vendor kernel has neither NFSD nor file handles. A Ganesha VFS trial failed for the same kernel reason. A compatible kernel is needed before the checklist in `plans/07-diskless-netboot/04-t9-live-test.md` can run. |
 | M5 | VGA capture (3.2, T6). Hub keyboard or Pico keyboard on a target (T1/T4). |
-| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup; virtual media is built (2026-12-15, `docs/BMC-VIRTUAL-MEDIA.md`: the X9 needs an SMB1 share on the BMC VLAN, `scripts/bmc_vmedia_share.sh`) and has not run on the X9. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
+| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup. X9 virtual-media insert/status/eject passed live through the console route with a dedicated SMB1 share; target OS recognition and checksum remain. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
 | M7 | Screen interpretation on a live frame, CMOS approval gate on real pins (T11). A fix-action playbook exists since 2026-12-15 (hung host: propose a BMC reset, act on approval; `docs/HUNG-HOST-RECOVERY.md`) and has not yet run on the X9 (T12). |
 | M8 | Both fault runs (T12). |
 
@@ -350,8 +350,8 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | P5 | Boot and capture network adapters. |
 | D1 | BMC power and virtual media as the preferred path (T7). |
 | D2 | ~~Alert delivery~~ to a webhook passed 2026-12-15 (T10). Pointing it at a phone (ntfy or Discord) is a person's choice. |
-| D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves. An integration test runs the approval flow end to end on fakes. Not yet run on the hub. |
-| D4 | Fan control on a BMC that accepts it (X10DRU). The controller needs Redfish temperatures, which the X9 lacks. |
+| D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. A manual sweep completed on the hub and reported the X9 VBAT finding. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves; that approval flow has only run on fakes. |
+| D4 | Fan control on a BMC that accepts it (X10DRU), by hand and then with tuning (USER-TODO 40, 41). Built and tested on fakes 2026-12-15 (`docs/FANS.md`): auto mode end to end on a simulated X10DRU (Redfish `Chassis/Thermal` plus the X10 IPMI fan commands), advice from IPMI SDR temperatures on IPMI-only boards like the X9 (auto mode refused where the duty write is unknown or refused), and agent-proposed thermal-policy changes that an admin approves, checked after 30 min and reverted if a slower-fan change lets a sensor reach its limit. Not yet run on the X10. |
 
 ### Stretch and research
 
@@ -362,9 +362,9 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | S3 | A reviewed X9 board map: the map API and SVG view exist, with no X9 map installed. |
 | S4 | Thermal camera preview: not built. |
 | S5 | 5G and WireGuard failover. The software half is built (`kvm-uplink`, `GET /hub/api/uplink`, `docs/UPLINK-FAILOVER.md`) and tested in network namespaces. Not yet tested with a real modem, VPS or WireGuard handshake. |
-| S6 | Remote VLM: only the bounded screen read exists, and it needs T6. |
+| S6 | Remote VLM, built 2026-12-15 (`docs/SCREEN-READING.md`): `read_screen` turns a BMC screenshot (or, for a server marked `capture = 1`, the capture frame) into a state, the visible text, key fields and a summary. Blank frames are recognised without a model; a cache and a rate limit bound the cost. It is evidence in hung-host recovery and the diagnostic run, and the Servers page has a Screen card. Tested on fakes only: not yet run on the X9's screenshot, and the capture path needs T6. |
 | S7 | BIOS optimize mode, built 2026-12-15 (`docs/BIOS-OPTIMIZE.md`). It compares settings with a profile and plans the changes; only an admin can approve. The X9 gets a checklist and Redfish boards get pending settings. Off by default and untested on hardware. |
-| S8 | Rack map: live, done. |
+| S8 | Rack map with a physical layout, built 2026-12-15 (`docs/RACK.md`): admins set each rack's height and place every BMC server (and switches, PDUs, panels) at its U range; the 2D view draws the racks to scale with each server's state and power, and the 3D aisle uses the same layout. `GET`/`PUT /hub/api/racks`, versioned against overwrites, admin-only writes. Tested on fakes and in a browser against the test hub; not yet laid out for the real rack. |
 | R1 / R2 / R3 | Chip sparing, JTAG and Android IR: notes or a probe only, with no hardware operation. |
 | R4 | Science primer: written (docs/), done. |
 
@@ -392,7 +392,7 @@ Run on the Orange Pi hub (release e194dbc, plus the fixes noted) and the X9 test
 |---|---|---|
 | T0 step 1 | Pass | No failed units; kvm-web, kvm-hub, kvm-usb, kvm-bmc-video, kvm-stream and caddy active. |
 | T0 step 4 | **Pass** | Without a cookie, all 31 changing routes in API-CATALOG.md answered 401, and so did `/control`, `/ws/client` and WHEP (as WebSocket upgrades and as a POST). |
-| T0 steps 2–3 | Not run | Need a password typed by a person. |
+| T0 steps 2–3 | Partial | Admin sign-in and read APIs passed. A temporary viewer account could read files, capabilities and virtual-media status (200); power, virtual-media change, USB profile change and the keyboard WebSocket were refused (403). The account was removed. The browser's hidden controls and the exact `verify_auth.sh` script remain unchecked. |
 | T7 power | **Pass** | Through `ipmitool` from the hub. ACPI soft-off 12 s to "off". Power on: 3 s to "on", 56 s until Debian answers ping. Reset: ping lost after 5 s, back after 48 s. |
 | T7 SOL | Pass | Shows BIOS setup and GRUB at 115.2 kbps. |
 | X9 screenshot | **Pass** | kvm-mcp `console_screenshot` (ATEN `CapturePreview.cgi`) returned a 1024×768 PNG of the X9's Debian login screen in a few seconds. This closes the "screenshot CGI unverified" note. |
@@ -406,7 +406,7 @@ Run on the Orange Pi hub (release e194dbc, plus the fixes noted) and the X9 test
 | `kvm-hub-lan` | **Pass** | Enabled once with `systemctl enable --now kvm-hub-lan`. It put `-s 100.69.0.0/23 -i end0` and `-s 100.69.0.120/32 -i lo` ACCEPT rules ahead of `ts-input`. The temporary MAC rules were then removed. The hub reached its own LAN address (HTTPS 302), and the X9 loaded the boot menu over HTTP through the guard alone. |
 | `ADDR=auto` | **Pass** | `ADDR=auto` and `NETBOOT_HTTP_HOST=auto:8001` in `/etc/pikvm/netboot.conf`. kvm-netboot published `100.69.0.120:8001`, `GET /api/netboot` reported `hostStatus: ok`, and the X9 netbooted the rescue bundle again from that address. |
 | iSCSI (release 7b988c9) | **Pass** | Turned on for the test with `tgt` 1.0.85 and `ADDR=auto`. A 64 MiB LUN was exported as `iscsi:100.69.0.120:::1:iqn.2026-12.lan.kvm-hub:live-test`, with an ACL for the X9 only. The portal was bound to `100.69.0.120:3260` alone, and `kvm-iscsi` exported the LUN again after a tgt restart. Then turned off again and the LUN deleted. No target has booted from a LUN yet. |
-| Video token, internal audit | Partial | Without a cookie, `/api/video/token` and a WHEP POST with no token, a made-up token, or an encoded `..` path all got 401. `/api/audit/internal` got Caddy's 404 from outside. A real token from a signed-in session has not been tried. |
+| Video token, internal audit | Partial | Without a cookie, `/api/video/token` and a WHEP POST with no token, a made-up token, or an encoded `..` path all got 401. `/api/audit/internal` got Caddy's 404 from outside. A signed-in session obtained a real WHEP token after release `5a11e4903b64`; logout ended the session. The token has not been used to negotiate a stream. The Activity API contains the live `kvm-mcp` mount/eject and `kvm-hub` routine records. |
 | T8e | Not run | Needs the USB Ethernet adapter. |
 | T10 | **Pass** | `kvm-monitor` posted to a webhook listener on the hub. Stopping kvm-web raised "Hub status unavailable"; starting it sent "cleared". It also raised a real alert: `fleet:x9-lab:vbat`. |
 | T1–T6, T9, T11, T12 | Not run | Need parts, a person's password or a team decision; see [USER-TODO.md](USER-TODO.md). |
@@ -426,23 +426,23 @@ Software that can be built and tested on fakes now, without the hub, the X9 or n
 
 **Status (2026-12-15, late).**
 
-- **Done on `codex/mvp-followups` (Aarav):** items 1, 3, 5, 8, 10, 12 and 17.
+- **Done on `codex/mvp-followups` (Aarav):** items 1, 3, 5, 8, 10, 12 and 17; also item 2's kvm-web proxy and BMC-tab control (`cf80c49`, `684e3fd`). The X9's firmware reports virtual-media IDs `0` and `1`; `5a11e49` supports both that and the older `1`/`2` layout. Deployed as `5a11e4903b64`. A signed-in insert/status/eject cycle through the new route passed with `smb://192.168.50.2/vmedia/probe.iso`: `VMCOMCODE=001`, CD status `255 → 4 → 255`. The dedicated read-only SMB share remains on `end0.10`, and `[x9-lab]` is back to `access=read`. The X9 OS still needs to verify `srN` and the image checksum.
 - **Done on `claude/mvp-followups-rest`:** items 2, 4, 6, 9, 11, 13, 14, 15 and 16. Each was tested on fakes; item 16 was also tested with a real route switch between network namespaces. Notes:
-  - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The card is not on the kvm-web BMC tab.
+  - **Item 2:** a "BMC virtual media" card on the hub's Servers page, using `GET`/`POST /hub/api/vmedia/<server>`. The kvm-web BMC tab now forwards to this API through `GET`/`POST /api/bmc/virtual-media`.
   - **Item 4:** kvm-hub and kvm-mcp still write their JSONL files, and also post each record to the console log.
   - **Item 16:** `docs/UPLINK-FAILOVER.md`.
-- **Blocked:** item 7. The Supermicro X10/X11 OEM virtual-media API (`VM1/CfgCD`, `IsoConfig`) could not be confirmed from public documentation. Read the X10's own Redfish tree first (`plans/USER-TODO.md` item 30).
-- **Still needs hardware:** everything listed in `plans/USER-TODO.md` items 30–35.
+- **Built, unverified on hardware:** item 7, on `claude/x10-oem-vmedia`. Supermicro [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432) and [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539) confirm that X10 (Redfish 1.0) uses `VM1/CfgCD`, `IsoConfig.Mount` and `IsoConfig.UnMount`, not the standard `VirtualMedia` URIs. They give no methods, field names or status reads, so the CfgCD fields (`Host`, `Path`, `Username`, `Password`), the `\SHARE\FILE.iso` path form and the `VM1/CD<n>` status are assumptions; `docs/BMC-VIRTUAL-MEDIA.md` lists them. The `supermicro` driver uses the OEM interface on an X10 or Redfish 1.0, and when the standard collection is missing or empty; otherwise it prefers the standard one. Tested against a fake X10 in `test_bmc_vmedia.py`. The X10DRU check is `plans/USER-TODO.md` item 42.
+- **Still needs hardware:** the X10 Redfish tree and OEM virtual media (no X10 target is configured), target-side CD checksum, rescue boot/SOL and fault injection. T9's hub setup is also blocked by its vendor kernel (`CONFIG_NFSD` is unset); `rescue_nfs_test.py apply` made no state change.
 
 ### Finish what the 2026-12-15 features left open
 
 1. **Hub page labels for the new proposal kinds.** BIOS plans and routine event-log clears show as plain "[recovery]" conversations. Add `bios` and `routine` kinds to `hub.js` (`conversationLabel`, `runReplyNote`) and `agent.py` (`_continue_as_chat`). [S7, D3]
-2. **A console route and button for virtual media.** Today it is reachable only through the hub agent, `/mcp` or the CLI. Needs a kvm-web proxy route, catalog entries and a BMC-tab control. [M6]
+2. **A console route and button for virtual media.** Implemented on both the Servers page and the kvm-web BMC tab; live mounting still needs the X9 test. [M6]
 3. **A button that uses the WHEP video token**, for opening the stream in another player. [catalog routes]
 4. **Move kvm-hub and kvm-mcp audit records to `POST /api/audit/internal`**, so the console's Activity view shows them; today each keeps its own JSONL file. [catalog routes]
 5. **A narrower grant for the routine task.** Proposing an event-log clear needs the agent's `ACCESS=full`, which widens what its chat may do too. A routine-only permission would avoid that. [D3]
 6. **Redfish BIOS `If-Match`/ETag** for Supermicro BMCs that need it on PATCH. [S7]
-7. **Supermicro X10/X11 OEM virtual media** (`/redfish/v1/Managers/1/VM1/CfgCD`), for the X10DRU if its standard VirtualMedia is missing. [M6]
+7. **Supermicro X10/X11 OEM virtual media** (`/redfish/v1/Managers/1/VM1/CfgCD`), for the X10DRU if its standard VirtualMedia is missing. [M6] *Built on fakes; unverified on hardware (`plans/USER-TODO.md` item 42).*
 
 ### Robustness
 

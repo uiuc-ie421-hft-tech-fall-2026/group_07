@@ -57,7 +57,9 @@ def local_ikvm_sessions(host, port=5900, proc_net_tcp="/proc/net/tcp"):
                and line.split()[3] == "01")
 
 
-CONSOLE_FRAMES = "/var/lib/kvm/console-frames"  # KVM_CONSOLE_FRAMES overrides
+# The browser console shares a frame every 4 s while it is open, and one older than
+# CONSOLE_FRAME_MAX_AGE is never used: keep them in RAM (tmpfs) rather than write the SD card.
+CONSOLE_FRAMES = "/run/kvm/console-frames"  # KVM_CONSOLE_FRAMES overrides
 CONSOLE_FRAME_MAX_AGE = 30.0
 
 
@@ -160,6 +162,28 @@ class SupermicroDriver(IpmiDriver):
         data = self.ipmi.raw(0x30, 0x70, 0x0C, 0x00)
         code = data[-1] if data else None
         return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
+
+    # --- virtual media: standard Redfish VirtualMedia, else the OEM VM1/CfgCD (X10) ----
+
+    # Set by detect.make_driver from what detection found: the FRU board name and the Redfish
+    # service root's RedfishVersion. None means unknown; redfish.smc_prefers_oem then reads Redfish.
+    board = None
+    redfish_version = None
+
+    def _smc_vmedia(self, operation):
+        import redfish
+        client = self._virtual_media_client()
+        prefer_oem = redfish.smc_prefers_oem(client, self.board, self.redfish_version)
+        return redfish.smc_virtual_media(client, operation, prefer_oem)
+
+    def virtual_media_status(self):
+        return self._smc_vmedia("status")
+
+    def mount_virtual_media(self, image):
+        return self._smc_vmedia(("insert", image))
+
+    def unmount_virtual_media(self):
+        return self._smc_vmedia("eject")
 
 
 class SupermicroX9Driver(SupermicroDriver):
@@ -357,7 +381,8 @@ class SupermicroX9Driver(SupermicroDriver):
         deadline = time.monotonic() + (self.VMEDIA_WAIT_S if wait is None else wait)
         while True:
             devices = self._vm_devices(session)
-            if (devices[2] != vmedia.ATEN_NO_DISK) == inserted or time.monotonic() >= deadline:
+            _, cd_id = vmedia.aten_device_ids(devices)
+            if (devices[cd_id] != vmedia.ATEN_NO_DISK) == inserted or time.monotonic() >= deadline:
                 return devices
             time.sleep(self.VMEDIA_POLL_S)
 
@@ -374,13 +399,14 @@ class SupermicroX9Driver(SupermicroDriver):
                 pass
 
     def _vm_report(self, devices, config):
-        cd = devices[2]
+        floppy_id, cd_id = vmedia.aten_device_ids(devices)
+        cd = devices[cd_id]
         return {"method": "aten-smb",
-                "devices": [{"id": "cd", "device": 2, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
+                "devices": [{"id": "cd", "device": cd_id, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
                              "status_code": cd},
-                            {"id": "floppy", "device": 1, "media_types": ["Floppy", "USBStick"],
-                             "inserted": devices.get(1, vmedia.ATEN_NO_DISK) != vmedia.ATEN_NO_DISK,
-                             "status_code": devices.get(1)}],
+                            {"id": "floppy", "device": floppy_id, "media_types": ["Floppy", "USBStick"],
+                             "inserted": devices[floppy_id] != vmedia.ATEN_NO_DISK,
+                             "status_code": devices[floppy_id]}],
                 "share": {"image": self._vm_url(config), "user_set": (config or {}).get("user_set")}
                 if config else None}
 
@@ -399,7 +425,7 @@ class SupermicroX9Driver(SupermicroDriver):
         def mount(session):
             devices = self._vm_devices(session)
             config = self._vm_config(session)
-            if devices[2] != vmedia.ATEN_NO_DISK:
+            if devices[vmedia.aten_device_ids(devices)[1]] != vmedia.ATEN_NO_DISK:
                 current = self._vm_url(config)
                 if current == wanted:
                     return {"method": "aten-smb", "image": wanted, "inserted": True,
@@ -412,7 +438,7 @@ class SupermicroX9Driver(SupermicroDriver):
             reply = self._vm_post(session, "/cgi/uisopin.cgi", "time_stamp=" + self._stamp())
             code = re.search(r"VMCOMCODE=(\d+)", reply)
             devices = self._vm_wait(session, True, wait)
-            if devices[2] == vmedia.ATEN_NO_DISK:
+            if devices[vmedia.aten_device_ids(devices)[1]] == vmedia.ATEN_NO_DISK:
                 raise IpmiError("the BMC took the image but its virtual CD still reports no disk. It mounts the "
                                 "share itself over SMB1 as a guest: check that the share answers SMB1 with "
                                 "NTLMv1 for the BMC's address (sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh status "
@@ -427,12 +453,12 @@ class SupermicroX9Driver(SupermicroDriver):
         def unmount(session):
             devices = self._vm_devices(session)
             config = self._vm_config(session)
-            if devices[2] == vmedia.ATEN_NO_DISK:
+            if devices[vmedia.aten_device_ids(devices)[1]] == vmedia.ATEN_NO_DISK:
                 return {"method": "aten-smb", "inserted": False, "note": "nothing was inserted"}
             reply = self._vm_post(session, "/cgi/uisopout.cgi", "time_stamp=" + self._stamp())
             code = re.search(r"VMCOMCODE=(\d+)", reply)
             devices = self._vm_wait(session, False, wait)
-            if devices[2] != vmedia.ATEN_NO_DISK:
+            if devices[vmedia.aten_device_ids(devices)[1]] != vmedia.ATEN_NO_DISK:
                 raise IpmiError("the BMC still reports a disk in its virtual CD after the eject", "failed",
                                 code.group(0) if code else reply[:200])
             return {"method": "aten-smb", "ejected": self._vm_url(config), "inserted": False,

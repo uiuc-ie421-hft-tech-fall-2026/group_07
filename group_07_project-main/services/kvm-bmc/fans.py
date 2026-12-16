@@ -15,7 +15,13 @@ to the saved BMC mode: leaving auto, stale telemetry, a failed write, the
 sidecar stopping, and (from the state file) the sidecar starting after a crash.
 A sensor at its limit, a critical sensor or a failed fan sends every zone to
 100 % before anything else is considered. So does, for its own zones, a
-temperature sensor that stops reading while the server is on.
+temperature sensor that stops reading while the server is on. Auto mode is
+refused up front where the board's duty write is unknown or has been refused
+(fan_duty_unsupported).
+
+The controller also keeps a bounded history (six hours, one sample per 30 s) of
+every zone and sensor class, and a list of incidents, which tuning.py reads to
+suggest thermal-policy changes for an admin to approve.
 
 `python3 fans.py --restore` hands control back from the state file; systemd
 runs it after kvm-bmc stops, however it stopped.
@@ -71,14 +77,19 @@ STALE_TICKS = 3     # consecutive stale polls before auto hands back to the BMC
 MAX_TRACKED = 256   # temperature sensors remembered as reading (the sidecar reports at most 64)
 
 TEMP_UNITS = {"cel", "c", "°c", "degrees c", "celsius"}
+# Redfish health "Critical" is normalised to "crit" by the probe; IPMI sensors (ipmi_client.py) keep
+# kvm-mcp's words, "critical" and "non-recoverable".
+CRITICAL_STATUSES = ("crit", "critical", "non-recoverable")
 
-# Sensor statuses that mean critical. Redfish telemetry says "crit" (probe.py); the IPMI driver's
-# rows say "critical" and "non-recoverable" (kvm-mcp/ipmi.py), and reach the controller unchanged.
-CRITICAL_STATUSES = {"crit", "critical", "non-recoverable"}
+# Tuning history: one sample of every zone and sensor class this often, this many kept (6 h).
+HISTORY_INTERVAL_S = 30
+HISTORY_POINTS = 720
 
 
 class FanError(Exception):
-    pass
+    def __init__(self, message, detail=None):
+        super().__init__(message)
+        self.detail = detail
 
 
 # --- configuration ---------------------------------------------------------
@@ -165,6 +176,10 @@ class SupermicroIpmiBackend:
     def __init__(self, config, runner=subprocess.run):
         self.config = config
         self.runner = runner
+
+    def check_control(self):
+        """The X10-X12 duty command is assumed to work; the first write that fails says otherwise."""
+        return None
 
     def _raw(self, *arguments):
         command = ["ipmitool", "-I", "lanplus", "-H", self.config["host"], "-U", self.config["user"], "-E",
@@ -265,6 +280,16 @@ class DriverBackend:
             raise FanError(f"the {driver.family} driver has no fan commands; use dry-run or advise mode")
         return driver
 
+    def check_control(self):
+        """Raise FanError unless this BMC is known to take both fan mode and duty writes: detection must
+        have found a driver with fan commands, and the BMC must not have refused a duty write already
+        (the X9 test board's firmware answers 0x82)."""
+        driver = self.driver()
+        caps = driver.capabilities()
+        if not (caps.get("fan_mode") and caps.get("fan_duty")):
+            note = getattr(driver, "capability_notes", lambda: {})().get("fan_duty")
+            raise FanError(note or f"the {driver.family} driver cannot set the fan duty")
+
     def _call(self, function):
         _, ipmi, _ = _mcp()
         try:
@@ -314,14 +339,24 @@ def is_temperature(sensor):
     return unit in (None, "") and "temp" in name.lower()
 
 
-def is_critical(status):
-    return isinstance(status, str) and status.strip().lower() in CRITICAL_STATUSES
-
-
 def is_fan(sensor):
     unit = sensor.get("unit") if isinstance(sensor.get("unit"), str) else ""
     name = (sensor.get("name") or sensor.get("id") or "").lower()
     return unit.lower() == "rpm" or ("fan" in name and unit.lower() in ("%", "percent"))
+
+
+def is_critical(sensor):
+    return sensor.get("status") in CRITICAL_STATUSES
+
+
+def fan_zone(name):
+    """The fan zone a fan most likely belongs to, from its name: Supermicro's FAN1-FANn cool the CPU
+    zone (0) and FANA-FAND the peripheral zone (1); a Dell's Fan1-Fan6 are its one zone. None when the
+    name says nothing."""
+    match = re.search(r"fan\s*[-_]?\s*([0-9]+|[a-z])\b", (name or "").lower())
+    if not match:
+        return None
+    return 1 if match.group(1).isalpha() else 0
 
 
 def classify(sensor):
@@ -410,6 +445,13 @@ class FanController:
         # since the mode was last changed: (id, name) -> sensor class. One of these that stops
         # reading while the server is on has failed; one that never read is simply not fitted.
         self.reading = {}
+        # Tuning (tuning.py): a bounded history of what each zone and sensor class did, when the policy
+        # last changed, and the moments something went wrong (kept apart from the shorter decision log).
+        self.history = deque(maxlen=HISTORY_POINTS)
+        self.history_at = None
+        self.history_interval = config.get("fan_history_interval_s", HISTORY_INTERVAL_S)
+        self.policy_at = int(wall())
+        self.incidents = deque(maxlen=100)
         self._load()
 
     # Persistence keeps the chosen mode across restarts and lets a restart
@@ -471,6 +513,11 @@ class FanController:
         self.decisions.appendleft({"at": int(self.wall()), "kind": kind, "zone": zone,
                                    "duty": duty, "text": text})
 
+    def _incident(self, kind, text):
+        """Something a tuning check must hear about: full speed at a limit or on a critical sensor,
+        stale telemetry, a failed command."""
+        self.incidents.append({"at": int(self.wall()), "kind": kind, "text": text})
+
     # --- mode changes ------------------------------------------------------
 
     def configure(self, mode=None, profile=None):
@@ -482,12 +529,16 @@ class FanController:
                 raise FanError("invalid_profile")
             if mode == "auto" and not self.config.get("fan_control"):
                 raise FanError("fan_control_disabled")
+            if mode == "auto" and self.mode != "auto":
+                self.check_control()
             if profile is not None and profile != self.profile:
                 self.profile = profile
+                self.policy_at = int(self.wall())
                 self._record("setting", f"Profile set to {profile}")
             if mode is not None and mode != self.mode:
                 previous = self.mode
                 self.mode = mode
+                self.policy_at = int(self.wall())
                 self.fault = None
                 # A person chose this mode with the sensors as they are: one that has gone for
                 # good (a drive that was pulled) no longer holds its zone at full speed.
@@ -540,6 +591,8 @@ class FanController:
                 elif self.targets.get(name) != value:
                     self.targets[name] = value
                     changed[name] = value
+            if changed:
+                self.policy_at = int(self.wall())
             for name, value in sorted(changed.items()):
                 label = name.upper() if name in ("cpu", "vrm", "pch") else name.capitalize()
                 self._record("setting", f"{label} target set to {value} °C" if value is not None
@@ -566,10 +619,22 @@ class FanController:
                     "min_duty": max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"]),
                     "fan_min_duty": self.config.get("fan_min_duty", 20),
                     "zones": [{"zone": zone.zone, "classes": list(zone.classes)} for zone in self.zones],
-                    "classes": classes,
+                    "classes": classes, "targets": dict(self.targets), "policy_at": self.policy_at,
                     "safety": {"full_speed_at_limit": True, "full_speed_on_critical": True,
                                "no_sensor_full_speed": True, "stale_polls_before_hand_back": STALE_TICKS,
                                "limit_margin": LIMIT_MARGIN}}
+
+    def check_control(self):
+        """Refuse auto mode where the duty write is unknown or refused: a BMC whose driver has no fan
+        commands, one detection could not identify, or one that already refused a duty write."""
+        check = getattr(self.backend, "check_control", None)
+        if not callable(check):
+            return
+        try:
+            check()
+        except FanError as error:
+            self._record("fault", f"Auto mode refused: {error}")
+            raise FanError("fan_duty_unsupported", str(error)) from error
 
     def engage(self):
         if self.engaged:
@@ -594,6 +659,7 @@ class FanController:
             except FanError:
                 self.fault = "Could not hand the fans back to the BMC; check it directly"
                 self._record("fault", self.fault)
+                self._incident("hand_back_failed", self.fault)
                 return False
             self.engaged = False
             self._forget_writes()
@@ -619,12 +685,16 @@ class FanController:
                 if self.engaged and self.stale_ticks >= STALE_TICKS and \
                         self.release("BMC telemetry is stale"):
                     self.fault = "Telemetry went stale, so the BMC has the fans again"
+                    self._incident("stale", self.fault)
                 return
             self.stale_ticks = 0
             self.observed_at = snapshot.get("observed_at")
             sensors = [item for item in snapshot.get("sensors") or [] if isinstance(item, dict)]
             self._watch_fans(sensors, now)
-            self.override = self._override(sensors)
+            override = self._override(sensors)
+            if override and override != self.override:
+                self._incident("critical", f"Every zone at 100 %: {override}")
+            self.override = override
             stopped = self._stopped_reading(sensors, snapshot.get("power"))
             floor = max(self.config.get("fan_min_duty", 20), PROFILES[self.profile]["floor"])
             offset = PROFILES[self.profile]["offset"]
@@ -634,11 +704,61 @@ class FanController:
                 self._apply()
             elif self.engaged:
                 self.release("fan control is not in auto mode")
+            self._sample(sensors, floor, offset)
+
+    def _sample(self, sensors, floor, offset):
+        """Add one point to the tuning history, at most every history_interval seconds."""
+        wall = self.wall()
+        if self.history_at is not None and wall - self.history_at < self.history_interval:
+            return
+        self.history_at = wall
+        classes = {}
+        for sensor in sensors:
+            if not is_temperature(sensor) or not numeric(sensor.get("value")):
+                continue
+            sensor_class = classify(sensor)
+            target, limit = thresholds(sensor, sensor_class, offset, self.targets)
+            value = float(sensor["value"])
+            pressure = (value - target) / (limit - target)
+            known = classes.get(sensor_class)
+            if known is None or pressure > known["pressure"]:
+                classes[sensor_class] = {"value": round(value, 1), "target": target, "limit": limit,
+                                         "pressure": round(pressure, 3),
+                                         "sensor": sensor.get("name") or sensor.get("id")}
+        rpm = {}
+        for sensor in sensors:
+            if is_fan(sensor) and numeric(sensor.get("value")) and \
+                    str(sensor.get("unit") or "").lower() == "rpm":
+                zone = fan_zone(sensor.get("name") or sensor.get("id"))
+                if zone is not None:
+                    rpm.setdefault(zone, []).append(float(sensor["value"]))
+        numbers = [zone.zone for zone in self.zones]
+        zones = []
+        for zone in self.zones:
+            # Fans named for a zone the configuration lacks (a Dell's) count towards the first one.
+            speeds = rpm.get(zone.zone, []) + (
+                [value for key, values in rpm.items() if key not in numbers for value in values]
+                if zone.zone == numbers[0] else [])
+            hottest = getattr(zone, "hottest", None)
+            zones.append({"zone": zone.zone, "duty": zone.duty, "written": zone.written,
+                          "rpm": round(sum(speeds) / len(speeds)) if speeds else None,
+                          "driver": hottest["class"] if hottest else None,
+                          "at_limit": bool(getattr(zone, "at_limit", None))})
+        self.history.append({"t": int(wall), "mode": self.mode, "profile": self.profile,
+                             "engaged": self.engaged, "floor": floor, "override": bool(self.override),
+                             "zones": zones, "classes": classes})
+
+    def tuning_data(self):
+        """A consistent copy of what tuning.py reads: history, incidents and policy."""
+        with self.lock:
+            return {"samples": list(self.history), "incidents": list(self.incidents),
+                    "policy": self.policy(), "interval_s": self.history_interval,
+                    "fault": self.fault, "engaged": self.engaged}
 
     def _override(self, sensors):
         for sensor in sensors:
             name = sensor.get("name") or sensor.get("id") or "a sensor"
-            if is_critical(sensor.get("status")):
+            if is_critical(sensor):
                 if is_fan(sensor):
                     return f"{name} reports a critical state (failed or stalled fan)"
                 if is_temperature(sensor):
@@ -722,6 +842,11 @@ class FanController:
             reason = (f"{hottest['name']} {hottest['value']:g} °C is "
                       + (f"{gap:g} °C over" if gap > 0 else f"{-gap:g} °C under" if gap < 0 else "at")
                       + f" its {hottest['target']:g} °C target" + (f"; {limited}" if limited else ""))
+        limited_at = None if self.override or hottest is None or not at_limit else \
+            (at_limit[0].get("name") or at_limit[0].get("id"))
+        if limited_at and limited_at != getattr(zone, "at_limit", None):
+            self._incident("at_limit", f"{zone.label} at 100 %: {reason}")
+        zone.at_limit = limited_at
         zone.duty = duty
         zone.hottest = hottest
         zone.pressure = round(pressure, 3) if hottest else None
@@ -760,10 +885,12 @@ class FanController:
                 zone.written = self.written.get(getattr(zone, "target", zone.zone))
         except FanError as error:
             self.mode = "advise"
+            self.policy_at = int(self.wall())
             handed_back = self.release("a fan command failed")
             self.fault = f"A fan command failed ({error}); switched to advise mode" + \
                 ("" if handed_back else ", but the fans could not be handed back; check the BMC directly")
             self._record("fault", self.fault)
+            self._incident("command_failed", self.fault)
             self._save()
 
     # --- fan oscillation -----------------------------------------------------
@@ -790,7 +917,8 @@ class FanController:
             values = [(value, status) for _, value, status, _ in samples]
             swings = 0
             for (before, before_status), (after, after_status) in zip(values, values[1:]):
-                if is_critical(before_status) != is_critical(after_status):
+                if before_status != after_status and \
+                        (before_status in CRITICAL_STATUSES or after_status in CRITICAL_STATUSES):
                     swings += 1
                 elif before is not None and after is not None:
                     low, high = sorted((before, after))

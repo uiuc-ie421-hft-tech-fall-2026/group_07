@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -547,11 +546,9 @@ class BiosApiTest(GatewayCase if GatewayCase else unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("only an admin", body["error"])
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, admin)[0], 200)
-        for _ in range(200):
-            plan = self.json_request("GET", f"/hub/api/bios/plans/{plan['id']}", headers=viewer)[1]["plan"]
-            if plan["state"] != "awaiting_approval":
-                break
-            threading.Event().wait(0.02)
+        path = f"/hub/api/bios/plans/{plan['id']}"
+        plan = self.wait_for(lambda: (lambda p: p if p["state"] != "awaiting_approval" else None)(
+            self.json_request("GET", path, headers=viewer)[1]["plan"]))
         self.assertEqual(plan["state"], "approved")
         status, body = self.json_request("POST", f"/hub/api/bios/plans/{plan['id']}/step", {"step": 1}, op)
         self.assertEqual((status, body["plan"]["steps"][0]["done"]), (200, True))

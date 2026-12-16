@@ -1,0 +1,64 @@
+/* Power supplies, the "info needed" marker, the "Fill in server info" panel (hardware_ui.js), the
+   rack view's marker (rack.js) and the AI banner (ai_banner.js). The marker uses the accent colour,
+   never --warn or --fault: a missing answer is not a hardware fault. */
+
+.ai-banner { display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap;
+  background: var(--bg-elevated); border-bottom: 1px solid var(--border); border-left: 3px solid var(--accent);
+  padding: 8px 16px; color: var(--text-dim); font-size: 13px; }
+.ai-banner a { color: var(--accent); }
+.ai-banner-close { margin-left: auto; background: none; border: 0; color: var(--text-faint); font-size: 18px;
+  line-height: 1; cursor: pointer; padding: 0 4px; }
+.ai-banner-close:hover { color: var(--text); }
+
+.info-needed-btn { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px; flex: none;
+  border: 1px dashed var(--accent); border-radius: var(--radius); background: transparent; color: var(--accent);
+  font-size: 11px; cursor: pointer; }
+.info-needed-btn:hover, .info-needed-btn:focus-visible { background: var(--bg-elevated); }
+
+.psu-block { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-2, 8px);
+  border-left: 3px solid var(--border); padding-left: var(--space-2, 8px); }
+.psu-block[data-tone="ok"] { border-left-color: var(--ok); }
+.psu-block[data-tone="warn"] { border-left-color: var(--warn); }
+.psu-block[data-tone="fault"] { border-left-color: var(--fault); }
+.psu-details { min-width: 0; }
+.psu-details summary { cursor: pointer; }
+.psu-details ul { list-style: none; margin-top: 4px; display: grid; gap: 2px; font-size: 12px; color: var(--text-dim); }
+.psu-details li[data-tone="fault"] { color: var(--fault); }
+.psu-details li[data-tone="warn"] { color: var(--warn); }
+.psu-hint { color: var(--text-faint); }
+.psu-info-link { height: 24px; padding: 0 8px; flex: none; }
+
+.hw-dialog { margin: auto; width: min(760px, 94vw); max-height: 88vh; overflow: auto; background: var(--bg-panel); color: var(--text);
+  border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: var(--radius); padding: 0; }
+.hw-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.hw-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle); position: sticky; top: 0; background: var(--bg-panel); }
+.hw-head h2 { font-size: 15px; font-weight: 600; }
+.hw-body { display: grid; gap: 10px; padding: 12px 16px 16px; }
+.hw-question { border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent); border-radius: var(--radius);
+  padding: 8px 12px; display: grid; gap: 4px; }
+.hw-question h3, .hw-skipped h3, .hw-section { font-size: 13px; font-weight: 600; }
+.hw-help, .hw-meta, .hw-intro { color: var(--text-dim); font-size: 12px; }
+.hw-hint { color: var(--accent); font-size: 12px; }
+.hw-guess { font-size: 12.5px; }
+.hw-note { color: var(--text-dim); font-size: 12px; border-left: 2px solid var(--border); padding-left: 8px; }
+.hw-message { color: var(--warn); }
+.hw-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-field { display: grid; gap: 2px; font-size: 11px; color: var(--text-faint); }
+.hw-field input, .hw-field select { height: 28px; background: var(--bg-input); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 0 6px; min-width: 9rem; }
+.hw-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.hw-actions .btn, .hw-small { height: 26px; padding: 0 8px; }
+.hw-profile { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.hw-profile th { text-align: left; color: var(--text-faint); font-weight: 500; font-size: 11px; padding: 4px; }
+.hw-profile td { padding: 4px; border-top: 1px solid var(--border-subtle); vertical-align: middle; }
+.hw-read { color: var(--text-faint); }
+.hw-badge { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border);
+  color: var(--text-dim); white-space: nowrap; }
+.hw-badge[data-state="known"] { border-color: var(--ok); color: var(--ok); }
+.hw-badge[data-state="guessed"] { border-style: dashed; border-color: var(--accent); color: var(--accent); }
+
+.rack-item-info { color: var(--accent); font-size: 10px; flex: none; }
+.rack-item-info { cursor: pointer; }
+.rack-info-link { display: inline-block; margin-top: 6px; color: var(--accent); font-size: 12px; }
+.rack-info-link[hidden] { display: none; }

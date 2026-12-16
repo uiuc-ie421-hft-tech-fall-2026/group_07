@@ -159,7 +159,9 @@
 
   async function load() {
     clearTimeout(state.timer);
-    let delay = document.hidden ? 120000 : 30000;
+    // Performance mode (poll.js) stretches the idle interval; a running sweep is still followed closely.
+    const slow = (ms) => (typeof window !== "undefined" && window.kvmPoll ? window.kvmPoll.delay(ms) : ms);
+    let delay = document.hidden ? 120000 : slow(30000);
     try {
       const status = await api("routine");
       render(status);

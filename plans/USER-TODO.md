@@ -10,7 +10,7 @@ Written 2026-12-15, after the hardware test pass on the X9 and the Orange Pi hub
 
 ## Tests that need a password typed by you
 
-4. **T0 steps 2 and 3.** `bash scripts/verify_auth.sh https://orangepi4pro.taild8fc1b.ts.net admin` prompts for the admin password. Then make a `viewer` account, sign in with it, and check that keyboard, mouse, uploads, power and the BMC console are refused or hidden. Step 4, the no-cookie sweep, passed.
+4. **T0 browser check.** A temporary `viewer` account passed live API checks on 2026-12-15: reads returned 200; power, virtual-media change, USB profile change and the keyboard socket returned 403. It was removed. In a browser, still check that keyboard, mouse, uploads, power and the BMC console controls are hidden or refused. The exact `verify_auth.sh` script remains to be run if desired; admin sign-in and its read APIs were exercised separately.
 5. **T11 step 1: an agent client on a second PC.** A hub token is an access key, so create it yourself on the Hub page, then follow the page's setup for that PC (`/ca.crt`, MCP config). Check that the agent lists servers and reads X9 sensors. Revoke the token afterwards if it was only for the test.
 
 ## X9 settings
@@ -49,29 +49,26 @@ Written 2026-12-15, after the hardware test pass on the X9 and the Orange Pi hub
 
 Deploy `main` to the hub first (it has all four). Each item needs the hub with sudo, and the X9.
 
-23. **T9, rescue with a network disk (M4).** Run `sudo python3 /opt/pikvm/scripts/rescue_nfs_test.py apply`, adding `--target-ip` if the X9's address changed, and read its warnings. Then follow `plans/07-diskless-netboot/04-t9-live-test.md`: boot rescue, `rescue-work mount`, write a probe, reboot into rescue again, check the probe, run the collectors, look at Inventory and Diagnose, and time power-on to the shell. Netboot is already on. Undo: `… rescue_nfs_test.py undo`.
-24. **BMC virtual media (M6).** Put a small ISO (under 2 GiB) in `/var/lib/kvm/images`. Then:
-    - Run `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh setup --bmc 192.168.50.11 --iface end0.10`.
-    - Add `vmedia_sources = smb://<hub address on end0.10>/vmedia/` under `[x9-lab]` in `/etc/kvm/bmc-targets.ini`, then restart kvm-hub.
-    - Call `mount_virtual_media` (see `docs/BMC-VIRTUAL-MEDIA.md` § Live test).
-    - On the X9, check that a new `srN` appears and its sha256 matches the ISO.
-    - Undo with `… bmc_vmedia_share.sh undo`.
+23. **T9, rescue with a network disk (M4).** On 2026-12-15, `rescue_nfs_test.py apply` stopped before changing state: the Pi's `6.6.98-vendor-sun60iw2` kernel has `# CONFIG_NFSD is not set`. A Ganesha 6.5 VFS trial also failed to export the ext4 directory (`Function not implemented`) because this kernel has `# CONFIG_FHANDLE is not set`. The trial packages and files were removed. A kernel with NFSD or file handles is needed before the export can run. Then follow `plans/07-diskless-netboot/04-t9-live-test.md`: boot rescue, `rescue-work mount`, write a probe, reboot into rescue again, check the probe, run the collectors, look at Inventory and Diagnose, and time power-on to the shell. Netboot is already on. Undo: `… rescue_nfs_test.py undo`.
+24. **BMC virtual media (M6).** The hub now has a dedicated share at `/var/lib/kvm/vmedia-test`, served to the X9 alone on `192.168.50.2:445`, and `[x9-lab]` has `vmedia_sources = smb://192.168.50.2/vmedia/`. A small `probe.iso` was inserted and ejected through the BMC tab route on 2026-12-15; the X9 BMC returned `VMCOMCODE=001` and CD status `255 → 4 → 255`. The target is back to `access=read`, so another insert needs a deliberate temporary `access=control` grant. Remaining:
+    - While an image is inserted, on the X9 OS check that a new `srN` appears and its sha256 matches the hub's ISO (`probe.iso` SHA-256: `8d9179bca9278e1beac4ec20298cafe0bc4db39c1dee056cd087f31039a04c24`).
+    - If retaining the share is unnecessary, undo with `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh undo` and remove `vmedia_sources` from `[x9-lab]`.
 
     The share is SMB1, the only protocol the X9's BMC speaks. It is limited to the BMC's address on the BMC VLAN and is read-only.
-25. **The daily routine check (D3).** After deploying, `systemctl list-timers kvm-routine.timer` should list it. Run one now with `sudo systemctl start kvm-routine.service`, then look at the "Daily routine check" card on the Servers page. For the clear proposal to appear, the target and the hosted agent both need full access (decision 28).
+25. **The daily routine check (D3).** The timer was enabled and active after deployment. A manual `systemctl start kvm-routine.service` completed with `Result=success` on 2026-12-15 and wrote `/var/lib/kvm/agent/routine.json`. The Activity API shows the sweep with one new `x9-lab:attention:vbat` finding; it also shows the successful `mount_virtual_media` and `unmount_virtual_media` records from `kvm-mcp`. The Servers page card still needs a person to inspect it. Event-log clear proposals require the separate `ROUTINE_CLEAR_GRANT=1` plus target `access=full`; admin approval remains required.
 26. **BIOS optimize mode (S7).** Do this after item 3 (the battery), since a saved BIOS change was already lost once.
     - Open `/bios.html`, turn the mode on (admin), and record the X9's settings from BIOS setup.
     - Compare with the `netboot` profile and propose. Approve on the Hub page, then follow the checklist in the BMC console.
     - Do a full power cycle, record the settings again, and press Verify.
 27. **Decide the PXE OpROM value in the `netboot` profile.** It recommends `uefi`, which matches how the X9 netboots today. On 2026-12-15 it was set to Legacy only, which did not stick.
-28. **Decide how much access the routine task gets.** Proposing an event-log clear needs the agent's Access set to full, which also widens what its chat may do; an admin still approves each clear. Alternatively, leave clears off (`SEL_CLEAR=off` in `/etc/kvm/routine.conf`).
-29. **Decide whether the virtual-media share exposes all of `/var/lib/kvm/images`** (the default, read-only) or only a dedicated folder (`--dir`).
+28. **Decide how much access the routine task gets.** The software now has `ROUTINE_CLEAR_GRANT=1` for approved routine clears without widening chat access. It is off by default; the X9 target also needs `access=full` before a clear can be proposed, and an admin must approve each clear. Leave the grant off until that policy is chosen.
+29. **Virtual-media share scope decided:** use the dedicated `/var/lib/kvm/vmedia-test` folder (`--dir`), not the full boot-image collection. It holds only `probe.iso` for the live test; add an installer there only when needed.
 
 ## The no-hardware follow-ups (2026-12-15, late)
 
 These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy them first, then run `scripts/hub_refresh.sh` so that Caddy picks up the new `X-KVM-Hub-IP` header.
 
-30. **Read the X10's Redfish tree, so virtual media can be built for it** (plan § 7, item 7). The command asks for the BMC password; type it yourself:
+30. **Read the X10's Redfish tree, so virtual media can be built for it** (plan § 7, item 7). The hub currently configures only `[x9-lab]`; it has no X10 address or credentials. The command asks for the X10 BMC password; type it yourself:
 
     ```
     curl -sk -u ADMIN https://<x10-bmc>/redfish/v1/Managers/1 | python3 -m json.tool
@@ -101,3 +98,66 @@ These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy th
     - `systemctl enable --now kvm-uplink`.
 
     Then unplug the site LAN and time how long until the console works again (the plan says under 60 s). Plug it back in and confirm that traffic returns to the LAN.
+
+## Screen reading (S6, 2026-12-15)
+
+From `claude/s6-vlm` (`docs/SCREEN-READING.md`). Deploy it first. The hub agent's provider must be set, and for a local endpoint `SCREEN_MODEL` must name a vision model. Each read costs one model call unless the screen is blank or unchanged.
+
+36. **Read the X9's screen in BIOS setup.** Reboot the X9 into setup (Del during POST, through the BMC console). Then, on the Servers page's **Screen** card, pick `x9-lab` and press **Read screen**. Check that:
+    - the state is `bios_setup`;
+    - the text lines match the screen;
+    - `selected_item` names the highlighted entry.
+
+    Also try it with the browser BMC console open: the reading should say it came from the `hub browser console`.
+37. **Read it at GRUB and at a login prompt.** Read the screen again at the GRUB menu (expect `bootloader`, with the highlighted entry) and at the text login prompt (expect `login_prompt`, and `hostname` if the prompt shows one). Then leave the server idle until its display sleeps and read once more. Expect `blank_or_asleep` with `method` `local` or the "no preview" note, and no model call. Note any misreadings and the confidence of each, and press **Read screen** twice on an unchanged screen to confirm that the second answer is `cached`.
+38. **Ask the hub agent.** In a Hub page chat, ask "what is on x9-lab's screen?". It should call `read_screen`, and the audit log (Activity) should show a `read_screen` record with the state but no screen text. If you use a local endpoint, try it once without `SCREEN_MODEL` too: the reading should say that the model cannot read images.
+39. **Later, on VGA capture (after T6).** Set `capture = 1` in the X9's section of `/etc/kvm/bmc-targets.ini` and restart kvm-hub. Repeat 36 and 37 with `source` `capture` (through the agent: "read x9-lab's screen from the capture"). Note whether a black capture frame is caught locally: JPEG frames are checked on the hub only when `python3-pil` is installed.
+
+## Fan control on the X10DRU (D4, `claude/d4-fan-tuning`)
+
+40. **Auto mode on the X10DRU, by hand.** In `/etc/kvm/bmc.conf` on the hub, point the sidecar at the X10's BMC with `PREFER=redfish` and leave `FAN_CONTROL=0`. Then:
+    - `python3 /opt/pikvm/services/kvm-bmc/probe.py --snapshot` should list the CPU, PCH, DIMM, system and peripheral temperatures with `upper_critical`, and the FAN rows. If it lists none, note which Redfish paths the BMC has.
+    - Check the fan commands by hand (type the password yourself): `ipmitool -I lanplus -H <x10-bmc> -U ADMIN -E raw 0x30 0x45 0x00` prints the mode (`01` = full). Note it.
+    - Watch the BMC tab's Advise only recommendations for a while at idle and under load (for example `stress-ng --cpu 0` on the host).
+    - Set `FAN_CONTROL=1`, restart `kvm-bmc` and click Hub controls (admin). The BMC should switch to full mode, and the duties should follow the temperatures. Check the fans audibly and their RPM on the BMC tab.
+    - Then test each hand-back: click BMC decides; unplug the BMC's network cable for 30 s (stale telemetry); and `systemctl stop kvm-bmc`. Each time, `raw 0x30 0x45 0x00` should print the mode you noted.
+41. **Let tuning propose a change.** Leave the hub in control for at least an hour with some load. On the BMC tab, open Tuning suggestion, tick Allow tuning proposals, then click Propose for approval (or ask the hub agent "is there a fan tuning change worth making?"). Approve it on the Hub page. Thirty minutes later the plan on `GET /hub/api/thermal` should say `verified`. If it says `reverted`, note which sensor reached its limit.
+
+## X10 virtual media (plan § 7 item 7, `claude/x10-oem-vmedia`)
+
+42. **Try the X10 OEM virtual media on the X10DRU** (plan § 7, item 7; `docs/BMC-VIRTUAL-MEDIA.md`, "Supermicro X10"). It is built on `claude/x10-oem-vmedia` and tested only on a fake X10; the CfgCD field names, the `\SHARE\FILE.iso` path form and how a mounted CD shows up are guesses. Each `curl` asks for the X10 BMC password; type it yourself.
+    1. Read the tree and save both outputs for the next session (item 30 covers the first):
+
+       ```
+       curl -sk -u ADMIN https://<x10-bmc>/redfish/v1/Managers/1 | python3 -m json.tool
+       curl -sk -u ADMIN https://<x10-bmc>/redfish/v1/Managers/1/VM1/CfgCD | python3 -m json.tool
+       ```
+
+       Check that `CfgCD` has `Host`, `Path`, `Username` and `Password` (or other spellings), and which `Actions` it lists.
+    2. Set up the share for the X10's BMC address: `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh setup --bmc <x10-bmc> --iface <iface>`. Put a small ISO in it. Add an `[x10]` section to `/etc/kvm/bmc-targets.ini` with `vmedia_sources = smb://<hub addr>/vmedia/` and, for the test only, `access = control`.
+    3. Mount it, then read the status:
+
+       ```
+       cd /opt/pikvm/services/kvm-mcp
+       sudo python3 server.py --call mount_virtual_media '{"server": "x10", "image": "smb://<hub addr>/vmedia/<small>.iso"}'
+       sudo python3 server.py --call virtual_media_status '{"server": "x10"}'
+       ```
+
+       Expect `"method": "redfish-smc-oem"` and `"inserted": true`. Save the status's `bmc_fields`, and `curl … /redfish/v1/Managers/1/VM1` while it is mounted.
+    4. Boot it: reset the X10, press F11 at POST and pick the virtual CD-ROM. The ISO's boot menu should appear.
+    5. Unmount, then set `access` back:
+
+       ```
+       sudo python3 server.py --call unmount_virtual_media '{"server": "x10"}'   # "inserted": false
+       ```
+
+    If a step fails, save the error and the `curl` outputs; the fix is probably a field name or the path form.
+
+## Power supplies and server info (`claude/psu-overview`)
+
+43. **Check the power supply summary and answer the server-info questions** (`docs/HARDWARE-PROFILES.md`). Built and tested against fake BMCs. Live, the X9's `PS1 Status` was read (`Presence detected`). These items may need renumbering when the branch merges.
+    1. **Count the X9's supply bays.** Look at the back of the X9 and note the chassis label (a part number with an R before the wattage, such as `-R700`, means redundant). On the Servers page, click the x9-lab card's **Info** triangle and answer the chassis and power supply questions, then confirm or skip the rest (fans, VGA capture). The card should then read, for example, "1 of 2 detected · 1 OK, 1 not detected" (attention) or "1 of 1 detected · 1 OK".
+    2. **Fault decode, on a redundant box only.** With the server running on its other supply, unplug one supply's power cord for a minute. The card should show that supply as a fault ("input lost") and the server in attention. Plug it back in; the fault should clear on the next check, with the event kept as detail. Do not do this on a single-supply server.
+    3. **X10 supplies.** Once the X10 is configured on the hub, check whether its card lists `PS1 Status`/`PS2 Status` (IPMI) or Redfish supplies, and whether an empty bay shows as "not detected".
+    4. **AI lookup with a real key.** With a key or local endpoint saved on the Hub page, open a server's info panel and press **Look up with AI** (or enter a board model, which starts one). Check that the guesses are marked "AI guess · unconfirmed", that nothing you entered was replaced, and that Activity shows a `lookup_hardware_profile` record with the model but no key. Without a key, sign in again: the "To turn on AI features" banner should show once and go away when dismissed.
+    5. **Rack view.** On the console's rack view, a server with open questions shows a ⚠ in its 2D label and its 3D faceplate; clicking it (or "Fill in server info" in the 3D detail) opens the panel on the Servers page.

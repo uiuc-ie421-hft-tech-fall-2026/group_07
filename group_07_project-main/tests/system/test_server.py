@@ -11,6 +11,7 @@ Real HID/gadget devices cause an explicit refusal before the server starts.
 import argparse
 import hashlib
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,11 @@ BOUNDARY = "KvmSystemIntegrationBoundary"
 class ServerTests(unittest.TestCase):
     # Extra server environment for particular tests.
     SERVER_ENV = {
+        # A lockout long enough that a slow request under load still lands inside it.
         "test_a_full_throttle_table_does_not_lift_a_lockout": {"KVM_LOGIN_LOCKOUT_S": "120"},
+        "test_tunnel_sign_ins_are_throttled_per_real_client": {"KVM_LOGIN_LOCKOUT_S": "120"},
+        "test_ipv6_sign_ins_are_throttled_per_64": {"KVM_LOGIN_LOCKOUT_S": "120"},
+        "test_failed_sign_ins_are_throttled_per_client_and_audited": {"KVM_LOGIN_LOCKOUT_S": "3"},
         "test_thermal_policy_and_dump_follow_the_roles": {"KVM_BMC_VERIFIED": "1"},
     }
 
@@ -97,6 +102,32 @@ class ServerTests(unittest.TestCase):
             "LOG_LEVEL": "error",
         })
         env.update(self.SERVER_ENV.get(self._testMethodName, {}))
+        if self._testMethodName == "test_bmc_virtual_media_proxy_uses_the_hub_gate":
+            self.hub_calls = []
+            calls = self.hub_calls
+
+            class HubHandler(http.server.BaseHTTPRequestHandler):
+                def handle_request(self):
+                    length = int(self.headers.get("Content-Length", "0"))
+                    calls.append((self.command, self.path, self.headers.get("Cookie"), self.rfile.read(length)))
+                    data = json.dumps({"server": "x9-lab", "devices": [{"inserted": False}]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                do_GET = handle_request
+                do_POST = handle_request
+
+                def log_message(self, *_args):
+                    pass
+
+            hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), HubHandler)
+            self.addCleanup(hub.server_close)
+            self.addCleanup(hub.shutdown)
+            threading.Thread(target=hub.serve_forever, daemon=True).start()
+            env.update(KVM_AUTH_DISABLED="1", KVM_HUB_TEST_PORT=str(hub.server_port))
         # The server takes a free port itself and says which, so none can be taken in between.
         port_file = self.root / "kvm-web.port"
         env.update(PORT="0", KVM_PORT_FILE=str(port_file))
@@ -504,6 +535,24 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.internal(json.dumps({**record, "meta": {"pad": "x" * 9000}}).encode())[0], 413)
         self.assertEqual(len(self.audit()), written_before)
 
+    def test_bmc_virtual_media_proxy_uses_the_hub_gate(self):
+        cookie = "session=proxy-test"
+        status, _, body = self.request("GET", "/api/bmc/virtual-media?server=x9-lab", headers={"Cookie": cookie})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["server"], "x9-lab")
+        self.assertEqual(self.hub_calls[-1][:3], ("GET", "/hub/api/vmedia/x9-lab", cookie))
+
+        payload = {"server": "x9-lab", "action": "mount", "image": "smb://hub/vmedia/rescue.iso"}
+        status, _, body = self.request("POST", "/api/bmc/virtual-media", payload, headers={"Cookie": cookie})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.hub_calls[-1][:3], ("POST", "/hub/api/vmedia/x9-lab", cookie))
+        self.assertEqual(json.loads(self.hub_calls[-1][3]), payload)
+
+        count = len(self.hub_calls)
+        self.assertEqual(self.request("GET", "/api/bmc/virtual-media?server=../other")[0], 400)
+        self.assertEqual(self.request("PUT", "/api/bmc/virtual-media")[0], 405)
+        self.assertEqual(len(self.hub_calls), count)
+
     def test_thermal_policy_and_dump_follow_the_roles(self):
         import http.server
 
@@ -575,8 +624,11 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn(PASSWORD, raw)
         self.assertNotIn("not-the-password", raw)
 
-        time.sleep(1.5)
-        self.assertEqual(self.request("POST", "/api/auth/login", right)[0], 200)
+        # Once the lockout ends, the right password signs in again.
+        deadline = time.monotonic() + 15
+        while (status := self.request("POST", "/api/auth/login", right)[0]) == 429 and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertEqual(status, 200)
 
     def test_tunnel_sign_ins_are_throttled_per_real_client(self):
         # Through the tunnel Caddy keeps Cloudflare's list and appends the tunnel's

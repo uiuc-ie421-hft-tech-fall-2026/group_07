@@ -11,7 +11,8 @@ manager with an event log, and two PCIe devices.
 Scenarios:
     healthy    powered on, every sensor OK, a quiet event log
     attention  powered on, a critical slot temperature, a GPU reporting a
-               warning and a PCI SERR in the event log
+               warning, a failed second power supply and a PCI SERR in the
+               event log
     off        powered off (standby sensors only)
     down       listens on nothing, so the hub reports the BMC as unreachable
 
@@ -136,7 +137,10 @@ class Bmc:
             CHASSIS + "/Thermal": {"Temperatures": temperatures, "Fans": fans},
             CHASSIS + "/Power": {
                 "Voltages": voltages, "PowerControl": power_control,
-                "PowerSupplies": [{"Name": "PSU1", "Status": ok}, {"Name": "PSU2", "Status": ok}]},
+                # Two bays; in the attention scenario the second supply has failed.
+                "PowerSupplies": [{"Name": "PSU1", "Status": ok},
+                                  {"Name": "PSU2", "Status": {"State": "Enabled", "Health": "Critical"} if hot
+                                   else ok}]},
             "/redfish/v1/Managers": {"Members": [{"@odata.id": MANAGER}]},
             MANAGER: {
                 "@odata.id": MANAGER, "FirmwareVersion": "0.1-lab", "Manufacturer": "LabFake", "Model": "FakeBMC",

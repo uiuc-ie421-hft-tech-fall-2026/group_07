@@ -89,6 +89,11 @@ class ImageUrlTest(unittest.TestCase):
         status = '<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n<DEVICE ID="1" STATUS="255"/>\n' \
                  '<DEVICE ID="2" STATUS="1"/>\n</VM>'
         self.assertEqual(vmedia.aten_status(status), {1: 255, 2: 1})
+        live_x9 = '<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n' \
+                  '<DEVICE ID="0" STATUS="255"/>\n<DEVICE ID="1" STATUS="255"/>\n</VM>'
+        self.assertEqual(vmedia.aten_status(live_x9), {0: 255, 1: 255})
+        self.assertEqual(vmedia.aten_device_ids(vmedia.aten_status(live_x9)), (0, 1))
+        self.assertEqual(vmedia.aten_device_ids(vmedia.aten_status(status)), (1, 2))
         for text in ('<?xml version="1.0" ?><VM><CODE NO="2"/></VM>', "<html>login</html>", "",
                      '<VM><CODE NO="1"/><DEVICE ID="1" STATUS="255"/></VM>'):
             with self.subTest(text=text), self.assertRaises(vmedia.ImageError):
@@ -157,7 +162,7 @@ class FakeAtenVirtualMedia(http.server.ThreadingHTTPServer):
                 if fake.pending is not None:
                     fake.pending -= 1
                     if fake.pending <= 0:
-                        fake.devices[2], fake.pending = 1, None
+                        fake.devices[max(fake.devices)], fake.pending = 1, None
                 devices = "".join(f'<DEVICE ID="{n}" STATUS="{s}"/>\n' for n, s in sorted(fake.devices.items()))
                 return self.reply(f'<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n{devices}</VM>\n'.encode(),
                                   {"Content-Type": "text/xml"})
@@ -175,7 +180,7 @@ class FakeAtenVirtualMedia(http.server.ThreadingHTTPServer):
                     fake.pending = fake.delay
                 return self.reply(b"VMCOMCODE=001")
             if self.path == "/cgi/uisopout.cgi":
-                fake.devices[2], fake.pending = 255, None
+                fake.devices[max(fake.devices)], fake.pending = 255, None
                 return self.reply(b"VMCOMCODE=001")
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -237,6 +242,15 @@ class X9VirtualMediaTest(unittest.TestCase):
         self.assertEqual((result["inserted"], result["ejected"]), (False, IMAGE))
         self.assertEqual(len(self.web.posts("/cgi/uisopout.cgi")), 1)
         self.assertFalse(self.driver.virtual_media_status()["devices"][0]["inserted"])
+
+    def test_live_x9_zero_based_device_numbers(self):
+        self.web.devices = {0: 255, 1: 255}
+        status = self.driver.virtual_media_status()
+        self.assertEqual([device["device"] for device in status["devices"]], [1, 0])
+        self.assertFalse(status["devices"][0]["inserted"])
+        self.assertTrue(self.driver.mount_virtual_media(vmedia.parse_image(IMAGE))["inserted"])
+        self.assertTrue(self.driver.virtual_media_status()["devices"][0]["inserted"])
+        self.assertFalse(self.driver.unmount_virtual_media()["inserted"])
 
     def test_a_share_the_bmc_cannot_mount_is_reported(self):
         self.web.share_ok = False
@@ -393,6 +407,293 @@ class RedfishVirtualMediaTest(unittest.TestCase):
         self.assertTrue(beside.capabilities()["virtual_media"])
         self.assertTrue(beside.mount_virtual_media(vmedia.parse_image("http://h/a.iso"))["inserted"])
         self.assertFalse(beside.unmount_virtual_media()["inserted"])
+
+
+# --- Supermicro X10: the OEM VM1/CfgCD interface (Redfish 1.0 firmware) -------------------
+
+SHARE_PASSWORD = "s3cret-share-pw"
+CFGCD = "/redfish/v1/Managers/1/VM1/CfgCD"
+MOUNT = CFGCD + "/Actions/IsoConfig.Mount"
+UNMOUNT = CFGCD + "/Actions/IsoConfig.UnMount"
+
+
+def x10_tree(standard=False, actions=True, model="X10DRU-i+", version="1.0.1"):
+    """An X10's Redfish 1.0 tree: VM1/CfgCD and no VirtualMedia (FAQ 33539), or both with `standard`.
+    The CfgCD fields and the CD1 member are this code's assumptions, not a capture from a real X10."""
+    resources = tree() if standard else {
+        "/redfish/v1/Managers": {"Members": [{"@odata.id": "/redfish/v1/Managers/1"}]},
+        "/redfish/v1/Managers/1": {"@odata.id": "/redfish/v1/Managers/1"},
+        "/redfish/v1/Systems": {"Members": [{"@odata.id": "/redfish/v1/Systems/1"}]},
+        "/redfish/v1/Systems/1": {"@odata.id": "/redfish/v1/Systems/1"}}
+    resources["/redfish/v1"] = {"RedfishVersion": version}
+    resources["/redfish/v1/Systems/1"]["Model"] = model
+    resources["/redfish/v1/Managers/1/VM1"] = {"Members": [{"@odata.id": CFGCD}]}
+    resources[CFGCD] = {"@odata.id": CFGCD, "Id": "Config CD", "Host": "", "Path": "", "Username": "",
+                        "Password": ""}
+    if actions:
+        resources[CFGCD]["Actions"] = {"#IsoConfig.Mount": {"target": MOUNT}, "#IsoConfig.UnMount": {"target": UNMOUNT}}
+    return resources
+
+
+class FakeX10Session:
+    """A Redfish 1.0 Supermicro BMC's VM1: PATCH stores the share, IsoConfig.Mount adds a VM1/CD1 member
+    when the file is on its share, IsoConfig.UnMount removes it. `errors` maps (method, path) to an HTTP
+    status (and optional body) the BMC answers instead; `require_if_match` answers a PATCH without
+    If-Match with 428, as X11 firmware does."""
+
+    def __init__(self, resources, files=("/vmedia/ubuntu-live.iso",), errors=None, require_if_match=False):
+        self.tree = resources
+        self.files = set(files)
+        self.errors = dict(errors or {})
+        self.require_if_match = require_if_match
+        self.writes = []
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        verb = method or ("POST" if data is not None else "GET")
+        if (verb, path) in self.errors:
+            error = self.errors[(verb, path)]
+            status, body = error if isinstance(error, tuple) else (error, {})
+            return status, {}, json.dumps(body).encode()
+        if data is None:
+            if path not in self.tree:
+                return 404, {}, b"{}"
+            return 200, {"ETag": '"1"'}, json.dumps(self.tree[path]).encode()
+        body = json.loads(data)
+        self.writes.append((verb, path, body, dict(headers or {})))
+        if path not in self.tree and verb == "PATCH" or path not in (MOUNT, UNMOUNT) and verb == "POST":
+            return 404, {}, b"{}"
+        if verb == "PATCH":
+            if self.require_if_match and "If-Match" not in (headers or {}):
+                return 428, {}, b"{}"
+            self.tree[path].update(body)
+            return 200, {}, b"{}"
+        members = self.tree["/redfish/v1/Managers/1/VM1"]["Members"]
+        cd = "/redfish/v1/Managers/1/VM1/CD1"
+        if path == MOUNT:
+            config = self.tree[CFGCD]
+            if config["Path"].replace("\\", "/") in self.files and config["Host"]:
+                self.tree[cd] = {"@odata.id": cd, "Id": "CD1", "Name": "Virtual CD"}
+                if {"@odata.id": cd} not in members:
+                    members.append({"@odata.id": cd})
+        else:
+            self.tree.pop(cd, None)
+            members[:] = [member for member in members if member["@odata.id"] != cd]
+        return 204, {}, b""
+
+
+def x10_target(**extra):
+    return {"host": "10.0.0.10", "user": "ADMIN", "password": "bmc-pw", **extra}
+
+
+def x10_client(session, **extra):
+    return redfish.RedfishClient(x10_target(**extra), session=session, base="https://10.0.0.10")
+
+
+def x10_driver(session, board=None, **extra):
+    driver = supermicro.SupermicroDriver(x10_target(**extra), runner=lambda *args: None,
+                                         redfish=x10_client(session, **extra))
+    driver.board = board
+    return driver
+
+
+class X10OemVirtualMediaTest(unittest.TestCase):
+    def test_share_form(self):
+        self.assertEqual(vmedia.x10_share(vmedia.parse_image(IMAGE)), ("192.168.50.2", "\\vmedia\\ubuntu-live.iso"))
+        self.assertEqual(vmedia.x10_share(vmedia.parse_image("smb://10.0.0.5/isos/sub/a b.iso"))[1],
+                         "\\isos\\sub\\a b.iso")
+        for url in ("https://10.0.0.5/isos/a.iso", "nfs://10.0.0.5/isos/a.iso", "smb://filer/isos/a.iso",
+                    "smb://10.0.0.5:4455/isos/a.iso", "smb://10.0.0.5/a.iso", "smb://10.0.0.5/isos/a.img",
+                    "smb://10.0.0.5/isos/a%26b.iso"):
+            with self.subTest(url=url), self.assertRaises(vmedia.ImageError):
+                vmedia.x10_share(vmedia.parse_image(url))
+
+    def test_status_mount_and_unmount(self):
+        session = FakeX10Session(x10_tree())
+        driver = x10_driver(session)
+        status = driver.virtual_media_status()
+        self.assertEqual(status["method"], "redfish-smc-oem")
+        self.assertFalse(status["devices"][0]["inserted"])
+        self.assertEqual(status["share"], {"image": None, "user_set": False})
+
+        result = driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertEqual((result["image"], result["inserted"], result["user_set"]), (IMAGE, True, False))
+        patch, mount = session.writes
+        self.assertEqual(patch[:3], ("PATCH", CFGCD, {"Host": "192.168.50.2", "Path": "\\vmedia\\ubuntu-live.iso",
+                                                      "Username": "", "Password": ""}))
+        self.assertEqual(mount[:3], ("POST", MOUNT, {}))
+
+        status = driver.virtual_media_status()
+        self.assertEqual([(device["id"], device["inserted"]) for device in status["devices"]], [("CD1", True)])
+        self.assertEqual(status["share"]["image"], IMAGE)
+
+        ejected = driver.unmount_virtual_media()
+        self.assertEqual((ejected["ejected"], ejected["inserted"]), (IMAGE, False))
+        self.assertEqual(session.writes[-1][:3], ("POST", UNMOUNT, {}))
+        self.assertEqual(driver.unmount_virtual_media()["note"], "nothing was inserted")
+        self.assertEqual(len(session.writes), 3)
+
+    def test_action_targets_default_to_the_faq_paths(self):
+        session = FakeX10Session(x10_tree(actions=False))
+        driver = x10_driver(session)
+        driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        driver.unmount_virtual_media()
+        self.assertEqual([write[1] for write in session.writes], [CFGCD, MOUNT, UNMOUNT])
+
+    def test_already_mounted(self):
+        session = FakeX10Session(x10_tree(), files=("/vmedia/ubuntu-live.iso", "/vmedia/other.iso"))
+        driver = x10_driver(session)
+        driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        writes = len(session.writes)
+        self.assertEqual(driver.mount_virtual_media(vmedia.parse_image(IMAGE))["note"],
+                         "this image was already inserted")
+        with self.assertRaises(IpmiError) as caught:
+            driver.mount_virtual_media(vmedia.parse_image("smb://192.168.50.2/vmedia/other.iso"))
+        self.assertEqual(caught.exception.kind, "busy")
+        self.assertIn(IMAGE, str(caught.exception))
+        self.assertEqual(len(session.writes), writes)
+
+    def test_wrong_path_or_share_is_refused(self):
+        session = FakeX10Session(x10_tree())
+        driver = x10_driver(session)
+        for url in ("https://192.168.50.2/vmedia/a.iso", "smb://fileserver/vmedia/a.iso",
+                    "smb://192.168.50.2/a.iso"):
+            with self.subTest(url=url), self.assertRaises(IpmiError) as caught:
+                driver.mount_virtual_media(vmedia.parse_image(url))
+            self.assertEqual(caught.exception.kind, "invalid")
+        self.assertEqual(session.writes, [])
+        # A file the BMC cannot open: it takes the settings, but no CD appears.
+        with self.assertRaises(IpmiError) as caught:
+            redfish.smc_insert_media(x10_client(session), vmedia.parse_image("smb://192.168.50.2/vmedia/gone.iso"),
+                                     wait=0)
+        self.assertEqual(caught.exception.kind, "failed")
+        self.assertIn("reports no mounted CD", str(caught.exception))
+
+    def test_bmc_errors_map_to_error_kinds(self):
+        image = vmedia.parse_image(IMAGE)
+        for errors, kind in (({("PATCH", CFGCD): (400, {"error": {"message": "Invalid Path"}})}, "invalid"),
+                             ({("POST", MOUNT): 500}, "failed"),
+                             ({("POST", MOUNT): 405}, "unsupported"),
+                             ({("PATCH", CFGCD): 412}, "conflict"),
+                             ({("PATCH", CFGCD): 401}, "auth"),
+                             ({("GET", "/redfish/v1/Managers/1/VM1"): 503}, "failed")):
+            with self.subTest(errors=errors):
+                driver = x10_driver(FakeX10Session(x10_tree(), errors=errors))
+                with self.assertRaises(IpmiError) as caught:
+                    driver.mount_virtual_media(image)
+                self.assertEqual(caught.exception.kind, kind)
+        # 428 is retried once with If-Match, as on the standard path.
+        session = FakeX10Session(x10_tree(), require_if_match=True)
+        self.assertTrue(x10_driver(session).mount_virtual_media(image)["inserted"])
+        self.assertEqual([write[3].get("If-Match") for write in session.writes if write[0] == "PATCH"],
+                         [None, '"1"'])
+        # Neither interface: unsupported.
+        resources = x10_tree()
+        del resources[CFGCD]
+        with self.assertRaises(IpmiError) as caught:
+            x10_driver(FakeX10Session(resources)).virtual_media_status()
+        self.assertEqual(caught.exception.kind, "unsupported")
+
+    def test_share_credentials_go_to_the_bmc_only(self):
+        session = FakeX10Session(x10_tree())
+        driver = x10_driver(session, vmedia_user="isoreader", vmedia_password=SHARE_PASSWORD)
+        result = driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertEqual(session.writes[0][2]["Username"], "isoreader")
+        self.assertEqual(session.writes[0][2]["Password"], SHARE_PASSWORD)
+        self.assertTrue(result["user_set"])
+        status = driver.virtual_media_status()
+        self.assertTrue(status["share"]["user_set"])
+        for value in (result, status, driver.unmount_virtual_media()):
+            self.assertNotIn(SHARE_PASSWORD, json.dumps(value))
+        # A BMC that echoes the request in its error message does not leak it either.
+        echo = {"error": {"message": f"bad settings Password={SHARE_PASSWORD}"}}
+        driver = x10_driver(FakeX10Session(x10_tree(), errors={("PATCH", CFGCD): (400, echo)}),
+                            vmedia_password=SHARE_PASSWORD)
+        with self.assertRaises(IpmiError) as caught:
+            driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertNotIn(SHARE_PASSWORD, str(caught.exception) + str(caught.exception.detail))
+        self.assertIn("(removed)", str(caught.exception))
+
+    def test_bmc_spelling_of_the_settings_wins(self):
+        resources = x10_tree()
+        config = resources[CFGCD]
+        config["User"] = config.pop("Username")
+        session = FakeX10Session(resources)
+        x10_driver(session, vmedia_user="u").mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertEqual(set(session.writes[0][2]), {"Host", "Path", "User", "Password"})
+
+    def test_interface_order(self):
+        # Both interfaces on a board that is not an X10: the standard VirtualMedia wins.
+        session = FakeX10Session(x10_tree(standard=True, model="X11DPi-NT", version="1.8.0"))
+        client = x10_client(session)
+        self.assertFalse(redfish.smc_prefers_oem(client))
+        self.assertEqual(redfish.smc_interface(client), "standard")
+        self.assertEqual(x10_driver(session).virtual_media_status()["method"], "redfish")
+        # The standard collection empty: the OEM one.
+        session.tree["/redfish/v1/Managers/1/VirtualMedia"]["Members"] = []
+        self.assertEqual(redfish.smc_interface(client), "oem")
+        # An X10 (by detection's board name, the Redfish Model, or Redfish 1.0): the OEM one first.
+        session = FakeX10Session(x10_tree(standard=True))
+        self.assertEqual(x10_driver(session, board="X10DRU-i+").virtual_media_status()["method"], "redfish-smc-oem")
+        self.assertTrue(redfish.smc_prefers_oem(x10_client(session)))
+        self.assertTrue(redfish.smc_prefers_oem(x10_client(FakeX10Session(x10_tree(model="Super Server")))))
+        self.assertFalse(redfish.smc_prefers_oem(x10_client(session), board="X11SPM-F"))
+        self.assertFalse(redfish.smc_prefers_oem(
+            x10_client(FakeX10Session(x10_tree(model="Super Server", version="1.8.0")))))
+        # An X10 whose firmware has only the standard interface still works.
+        resources = x10_tree(standard=True)
+        del resources[CFGCD]
+        self.assertEqual(x10_driver(FakeX10Session(resources), board="X10DRU-i+").virtual_media_status()["method"],
+                         "redfish")
+
+    def test_detection_passes_the_board_to_the_driver(self):
+        import detect
+        target = targets.make_target("x10", {"host": "10.0.0.10", "user": "ADMIN", "password": "x",
+                                             "vmedia_user": "u", "vmedia_password": SHARE_PASSWORD})
+        self.assertEqual((target["vmedia_user"], target["vmedia_password"]), ("u", SHARE_PASSWORD))
+        driver = detect.make_driver(target, {"driver": "supermicro", "redfish": {"version": "1.0.1"},
+                                             "identity": {"board": "X10DRU-i+"}}, runner=lambda *args: None)
+        self.assertEqual((driver.board, driver.redfish_version), ("X10DRU-i+", "1.0.1"))
+        self.assertTrue(driver.capabilities()["virtual_media"])
+        with self.assertRaisesRegex(targets.ConfigError, "vmedia_password"):
+            targets.make_target("x10", {"host": "h", "user": "u", "password": "p", "vmedia_password": "a\nb"})
+
+
+class X10OemToolAuditTest(unittest.TestCase):
+    """The MCP tools on a real SupermicroDriver over the fake X10: the share password never reaches the
+    audit log, the tool result or the hub's own output."""
+
+    def test_credentials_never_in_audit_or_output(self):
+        import contextlib
+        import io
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        audit = Path(temp.name) / "audit.jsonl"
+        target = targets.make_target("x10", {"host": "10.0.0.10", "user": "ADMIN", "password": "bmc-pw",
+                                             "access": "control", "vmedia_sources": SHARE,
+                                             "vmedia_user": "isoreader", "vmedia_password": SHARE_PASSWORD})
+        hub = server.Hub({"hub": {"audit_log": str(audit)}, "targets": {"x10": target}})
+        session = FakeX10Session(x10_tree())
+        driver = supermicro.SupermicroDriver(target, runner=lambda *args: None,
+                                             redfish=redfish.RedfishClient(target, session=session,
+                                                                           base="https://10.0.0.10"))
+        hub.drivers["x10"] = driver
+        output = io.StringIO()
+        results = []
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            mcp = server.McpServer(hub, output=None)
+            results.append(mcp.call_tool("mount_virtual_media", {"server": "x10", "image": IMAGE}))
+            results.append(mcp.call_tool("virtual_media_status", {"server": "x10"}))
+            results.append(mcp.call_tool("unmount_virtual_media", {"server": "x10"}))
+            session.errors[("PATCH", CFGCD)] = (400, {"error": {"message": f"echo {SHARE_PASSWORD}"}})
+            results.append(mcp.call_tool("mount_virtual_media", {"server": "x10", "image": IMAGE}))
+        self.assertEqual([result["isError"] for result in results], [False, False, False, True])
+        self.assertEqual(session.writes[0][2]["Password"], SHARE_PASSWORD)
+        entries = [json.loads(line) for line in audit.read_text().splitlines()]
+        self.assertEqual([entry["tool"] for entry in entries],
+                         ["mount_virtual_media", "unmount_virtual_media", "mount_virtual_media"])
+        for text in (audit.read_text(), output.getvalue(), json.dumps(results)):
+            self.assertNotIn(SHARE_PASSWORD, text)
+            self.assertNotIn("bmc-pw", text)
 
 
 # --- MCP tools: gating and audit ----------------------------------------------------

@@ -30,7 +30,7 @@ firmware with no Redfish is taken to be an X9 at medium confidence. The result n
 | Driver | For | Adds to generic IPMI |
 | --- | --- | --- |
 | `supermicro-x9` | X9 boards (Nuvoton WPCM450, ATEN firmware) | cipher suite 3; fan mode; fan duty via `0x30 0x91 0x5A 0x03`; console screenshot and virtual media (CD-ROM image from an SMB1 share) via the ATEN web CGI; dedicated/shared LAN mode |
-| `supermicro` | X10, X11, H11, H12 | fan mode; fan duty via `0x30 0x70 0x66`; LAN mode |
+| `supermicro` | X10, X11, H11, H12 | fan mode; fan duty via `0x30 0x70 0x66`; LAN mode; virtual media over Redfish `VirtualMedia`, or the X10's OEM `VM1/CfgCD` (untested on hardware) |
 | `dell` | Dell iDRAC 7/8 (12th and 13th generation PowerEdge) | fan mode and duty via `0x30 0x30`; iDRAC 9 firmware 3.30+ refuses it and the tools say so |
 | `ipmi` | anything else that speaks IPMI | power, boot device, sensors, SEL, FRU, identify, SOL, BMC reset, users, LAN settings, raw |
 | `redfish` | a BMC with Redfish and no IPMI answer (IPMI over LAN off, or blocked) | power, boot device, sensors, event log, inventory, identify, PCIe, virtual media; no SOL, fans, users or raw |
@@ -86,6 +86,9 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `detect_bmc` | read | BMC type, evidence, active driver and capabilities |
 | `server_overview` | read | power, chassis faults, problem sensors, hottest sensor, recent events, PCIe summary, fan mode, and an `attention` list |
 | `get_sensors` | read | readings with status and, by default, thresholds |
+| `power_supply_status` | read | each power supply's state (IPMI sensor type 0x08 or Redfish), detected against expected, recent supply events; see `docs/HARDWARE-PROFILES.md` |
+| `hardware_profile`, `hardware_questions` | read | kvm-hub only: the server's hardware facts with their sources, and the open "info needed" questions |
+| `lookup_hardware_profile` | read (audited) | kvm-hub only: one model call to guess missing facts (unconfirmed until an admin confirms) |
 | `get_event_log` | read | newest SEL entries and fill level |
 | `get_pcie_devices` | read | PCIe devices, link state, card temperatures and power, logged bus errors |
 | `get_inventory` | read | BMC firmware, FRU (board, serials) |
@@ -110,6 +113,9 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `propose_bios_plan` | read | put a BIOS plan up for an admin's approval on the Hub page (writes nothing to the server) |
 | `record_bios_settings` | control | save BIOS values read on the setup screens (unreviewed) |
 | `apply_bios_plan` | full | write an approved Redfish BIOS plan to the BMC's pending settings |
+| `suggest_thermal_tuning` | read | the fan controller's history and its rule-based thermal-policy suggestion |
+| `propose_thermal_tuning` | read | put the suggestion up for an admin's approval on the Hub page (changes nothing) |
+| `apply_thermal_plan` | full | apply an approved fan tuning plan to the thermal policy |
 
 The BIOS tools (`bios.py`) keep their plans and records in kvm-hub; over stdio only `bios_profiles` and the
 Redfish read work. See `docs/BIOS-OPTIMIZE.md`.
@@ -186,6 +192,6 @@ probes, a fake `ipmitool` that answers like an X9DRi-LN4+ and refuses cipher sui
 HTTP server imitating the ATEN CGI. `test_bmc_fallbacks.py` adds a fake Redfish service (GPU,
 NIC, sensors, SEL) for the Redfish driver, the IPMI-to-Redfish fallbacks, PCIe metrics from both
 protocols, and the Dell fan commands. `test_bmc_vmedia.py` covers virtual media: image URLs and
-`vmedia_sources`, a fake X9 virtual media CGI, a fake Redfish VirtualMedia service, the tools' access,
+`vmedia_sources`, a fake X9 virtual media CGI, a fake Redfish VirtualMedia service, a fake X10 `VM1/CfgCD`, the tools' access,
 approval hints and audit, and `scripts/bmc_vmedia_share.sh` with fake system commands. No hardware or
 network access is needed.

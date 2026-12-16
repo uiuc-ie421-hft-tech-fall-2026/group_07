@@ -11,7 +11,9 @@ Redfish API over HTTPS. This module is used three ways:
   Redfish reports in much more detail than IPMI.
 
 Only standard DMTF properties are read. Vendor OEM sections are ignored, so the
-same code works on any vendor, at the cost of OEM-only details.
+same code works on any vendor, at the cost of OEM-only details. The one exception
+is Supermicro's OEM virtual media for Redfish 1.0 firmware (X10: VM1/CfgCD), which
+only the Supermicro driver uses.
 """
 
 import base64
@@ -534,6 +536,245 @@ def eject_media(client):
     after = _media_entry(client.get(path))
     return {"method": "redfish", "device": before["id"], "ejected": before["image"], "inserted": after["inserted"],
             "bmc_reply": reply}
+
+
+# --- Supermicro OEM virtual media (Redfish 1.0 firmware, X10) ----------------------
+#
+# Confirmed by Supermicro FAQ 32432 and FAQ 33539 (read 2026-12-15): BMC firmware with Redfish 1.0,
+# and every X10 board, has no /redfish/v1/Managers/1/VirtualMedia; it has /redfish/v1/Managers/1/VM1
+# instead, where VM1/CfgCD "configure[s] ISO image settings: host, path, username and password",
+# VM1/CfgCD/Actions/IsoConfig.Mount mounts the image and VM1/CfgCD/Actions/IsoConfig.UnMount
+# unmounts it, and VM1/CD<n>, VM1/Floppy<n> and VM1/USB<n> are the mounted devices.
+#
+# The FAQs give no methods, JSON bodies or status fields. ASSUMED here, to be checked on the X10DRU
+# (plans/USER-TODO.md): the settings are PATCHed as Host, Path, Username and Password (the casing of
+# names the CfgCD resource itself shows wins); the actions are POSTed with an empty object; Path is
+# \SHARE\FILE.iso (vmedia.x10_share); a mounted CD shows as a VM1/CD<n> member, inserted unless that
+# member says otherwise through a boolean Inserted or an empty Image/ImageName.
+
+SMC_VM1 = "/redfish/v1/Managers/1/VM1"
+SMC_CFGCD = SMC_VM1 + "/CfgCD"
+SMC_SETTINGS = ("Host", "Path", "Username", "Password")
+SMC_VMEDIA_WAIT_S = 30
+SMC_VMEDIA_POLL_S = 1.0
+
+
+def _smc_names(config):
+    """The BMC's own spelling of Host, Path, Username and Password (e.g. User, UserName)."""
+    names = {name: name for name in SMC_SETTINGS}
+    for key in config:
+        lower = str(key).lower()
+        if lower in ("host", "path", "password"):
+            names[lower.capitalize()] = key
+        elif lower in ("username", "user"):
+            names["Username"] = key
+    return names
+
+
+def _smc_config(client):
+    """VM1/CfgCD; 404 (no such resource) is `unsupported`."""
+    try:
+        return client.get(SMC_CFGCD)
+    except IpmiError as error:
+        if error.kind == "unsupported":
+            raise IpmiError("this BMC's Redfish service has neither the standard VirtualMedia nor Supermicro's "
+                            f"{SMC_CFGCD}", "unsupported") from error
+        raise
+
+
+def _smc_url(config):
+    names = _smc_names(config)
+    host, path = _text(config.get(names["Host"])), _text(config.get(names["Path"]))
+    if not host or not path:
+        return None
+    return "smb://" + host + path.replace("\\", "/")
+
+
+def _smc_device(member):
+    """One VM1 device -> the status entry. Values of keys with "password" in them never leave here."""
+    image = _text(member.get("Image")) or _text(member.get("ImageName"))
+    if isinstance(member.get("Inserted"), bool):
+        inserted = member["Inserted"]
+    elif "Image" in member or "ImageName" in member:
+        inserted = bool(image)
+    else:
+        inserted = True  # ASSUMPTION: the CD<n> member exists only while something is mounted
+    return {"id": _text(member.get("Id")) or (_id(member) or "").rsplit("/", 1)[-1], "media_types": ["CD"],
+            "inserted": inserted, "image": image,
+            "bmc_fields": sorted(str(key) for key in member if not str(key).startswith("@"))}
+
+
+def _smc_devices(client):
+    try:
+        collection = client.get(SMC_VM1)
+    except IpmiError as error:
+        if error.kind != "unsupported":
+            raise
+        return []
+    devices = []
+    for link in _items(collection.get("Members"))[:MAX_MEMBERS]:
+        path = _id(link)
+        if not path or not re.search(r"/CD\d*$", path, re.IGNORECASE):
+            continue
+        client.cache.pop(path, None)
+        try:
+            member = client.get(path)
+        except IpmiError as error:
+            if error.kind != "unsupported":
+                raise
+            continue
+        devices.append(_smc_device({"@odata.id": path, **member}))
+    return devices
+
+
+def _smc_state(client):
+    client.cache.pop(SMC_CFGCD, None)
+    client.cache.pop(SMC_VM1, None)
+    config = _smc_config(client)
+    devices = _smc_devices(client)
+    names = _smc_names(config)
+    share = {"image": _smc_url(config), "user_set": bool(_text(config.get(names["Username"])))}
+    return config, devices, share
+
+
+def _smc_inserted(devices):
+    return any(device["inserted"] for device in devices)
+
+
+def _smc_action(config, name):
+    target = _text(_obj(_obj(config.get("Actions")).get("#IsoConfig." + name)).get("target"))
+    return target if target and target.startswith("/") else f"{SMC_CFGCD}/Actions/IsoConfig.{name}"
+
+
+def _smc_wait(client, inserted, wait, poll):
+    deadline = time.monotonic() + (SMC_VMEDIA_WAIT_S if wait is None else wait)
+    while True:
+        config, devices, share = _smc_state(client)
+        if _smc_inserted(devices) == inserted or time.monotonic() >= deadline:
+            return config, devices, share
+        time.sleep(poll)
+
+
+def _scrub(error, secret):
+    """The same IpmiError without `secret` in its message or detail (a BMC may echo a request back)."""
+    if not secret or (secret not in str(error) and secret not in str(error.detail or "")):
+        return error
+    return IpmiError(str(error).replace(secret, "(removed)"), error.kind,
+                     str(error.detail).replace(secret, "(removed)") if error.detail else error.detail)
+
+
+def smc_virtual_media_status(client):
+    _, devices, share = _smc_state(client)
+    return {"method": "redfish-smc-oem", "devices": devices or [{"id": "CD", "media_types": ["CD"],
+                                                                "inserted": False, "image": None}],
+            "share": share}
+
+
+def smc_insert_media(client, image, wait=None, poll=SMC_VMEDIA_POLL_S):
+    """Store the share in VM1/CfgCD and run IsoConfig.Mount. The share's user name and password come
+    from the target's vmedia_user / vmedia_password (bmc-targets.ini), never from the image URL; with
+    none set the BMC logs in as a guest. Neither is returned, logged or put in an error."""
+    import vmedia
+    try:
+        host, path = vmedia.x10_share(image)
+    except vmedia.ImageError as error:
+        raise IpmiError(str(error), "invalid") from error
+    wanted = "smb://" + host + path.replace("\\", "/")
+    config, devices, share = _smc_state(client)
+    if _smc_inserted(devices):
+        if share["image"] == wanted:
+            return {"method": "redfish-smc-oem", "image": wanted, "inserted": True,
+                    "note": "this image was already inserted"}
+        raise IpmiError(f"the BMC's virtual CD already holds {share['image'] or 'an image'}; unmount it first", "busy")
+    user = client.target.get("vmedia_user") or ""
+    password = client.target.get("vmedia_password") or ""
+    names = _smc_names(config)
+    settings = {names["Host"]: host, names["Path"]: path, names["Username"]: user, names["Password"]: password}
+    try:
+        client.patch(SMC_CFGCD, settings)
+        client.post(_smc_action(config, "Mount"), {})
+    except IpmiError as error:
+        raise _scrub(error, password) from None
+    _, devices, share = _smc_wait(client, True, wait, poll)
+    if not _smc_inserted(devices):
+        raise IpmiError("the BMC accepted the image settings and IsoConfig.Mount, but reports no mounted CD. It "
+                        "mounts the share itself: check that the share lets the BMC in (as a guest, or as the "
+                        "target's vmedia_user), that the file exists, and the BMC's own Virtual Media page",
+                        "failed")
+    return {"method": "redfish-smc-oem", "image": wanted, "inserted": True, "user_set": bool(user),
+            "bmc_reply": "IsoConfig.Mount accepted"}
+
+
+def smc_eject_media(client, wait=None, poll=SMC_VMEDIA_POLL_S):
+    config, devices, share = _smc_state(client)
+    if not _smc_inserted(devices):
+        return {"method": "redfish-smc-oem", "inserted": False, "note": "nothing was inserted"}
+    client.post(_smc_action(config, "UnMount"), {})
+    _, devices, _ = _smc_wait(client, False, wait, poll)
+    if _smc_inserted(devices):
+        raise IpmiError("the BMC still reports a mounted CD after IsoConfig.UnMount", "failed")
+    return {"method": "redfish-smc-oem", "ejected": share["image"], "inserted": False,
+            "bmc_reply": "IsoConfig.UnMount accepted"}
+
+
+def smc_prefers_oem(client, board=None, redfish_version=None):
+    """Whether to try the OEM VM1 interface before the standard one: an X10 board (FAQ 33539: X10 has no
+    VirtualMedia URIs), or Redfish 1.0 firmware (FAQ 32432). The board comes from detection; without it,
+    the Redfish system and chassis Model and the service root's RedfishVersion are read."""
+    from supermicro import board_generation
+    if board is None:
+        for resource in (client.systems(max_age=300) + client.chassis(max_age=300)):
+            if board_generation(_text(resource.get("Model")))[1] is not None:
+                board = resource["Model"]
+                break
+    if board is not None and board_generation(board)[1] is not None:
+        return board_generation(board) == ("X", 10)
+    if redfish_version is None:
+        try:
+            redfish_version = _text(client.get("/redfish/v1", max_age=300).get("RedfishVersion"))
+        except IpmiError:
+            redfish_version = None
+    return bool(redfish_version) and re.match(r"1\.0(\.|$)", redfish_version) is not None
+
+
+def smc_interface(client, prefer_oem=False):
+    """"standard" or "oem": which virtual media interface this Supermicro BMC has. The standard
+    VirtualMedia collection wins when it has members, unless `prefer_oem`; the OEM VM1/CfgCD is used
+    when the standard one is missing or empty (or first, when `prefer_oem`). The choice is made before
+    anything is changed, so a mount never goes to both."""
+    def has_standard():
+        try:
+            virtual_media_members(client)
+            return True
+        except IpmiError as error:
+            if error.kind != "unsupported":
+                raise
+            return False
+
+    def has_oem():
+        try:
+            client.get(SMC_CFGCD)
+            return True
+        except IpmiError as error:
+            if error.kind != "unsupported":
+                raise
+            return False
+
+    probes = ((has_oem, "oem"), (has_standard, "standard")) if prefer_oem else \
+        ((has_standard, "standard"), (has_oem, "oem"))
+    for probe, name in probes:
+        if probe():
+            return name
+    raise IpmiError("this BMC's Redfish service has neither the standard VirtualMedia (some BMCs need a licence "
+                    f"for it) nor Supermicro's {SMC_CFGCD}", "unsupported")
+
+
+def smc_virtual_media(client, operation, prefer_oem=False):
+    """Run `operation` ("status", ("insert", image) or "eject") on the interface smc_interface picks."""
+    table = {"standard": {"status": virtual_media_status, "insert": insert_media, "eject": eject_media},
+             "oem": {"status": smc_virtual_media_status, "insert": smc_insert_media, "eject": smc_eject_media}}
+    name, *args = operation if isinstance(operation, tuple) else (operation,)
+    return table[smc_interface(client, prefer_oem)][name](client, *args)
 
 
 # --- the driver ------------------------------------------------------------------

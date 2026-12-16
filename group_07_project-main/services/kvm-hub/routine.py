@@ -579,6 +579,15 @@ class RoutineActions:
             self._save()
             return json.loads(json.dumps(session, default=str))
 
+    def _after(self, earlier):
+        """Now, but never before `earlier` (the session's previous stage). If the wall clock steps back
+        (an NTP correction; WSL steps it every 30 s) the stages still record the order they happened in,
+        and evaluation/score.py can score the run."""
+        try:
+            return max(self.clock(), float(earlier))
+        except (TypeError, ValueError):
+            return self.clock()
+
     # What the Servers page shows -------------------------------------------------------------
 
     def status(self):
@@ -701,7 +710,7 @@ class RoutineActions:
     def _propose(self, candidate):
         name = candidate["server"]
         archive = candidate.get("archive") or {}
-        now = self.clock()
+        now = self._after(candidate.get("detected_at"))
         how = "has overflowed" if candidate.get("overflow") else f"is {candidate.get('percent_used')}% full"
         title = f"Clear the BMC event log of {name}"
         session = {
@@ -776,7 +785,7 @@ class RoutineActions:
                 return
             session = json.loads(json.dumps(session, default=str))
         name, conversation = session["server"], session["conversation"]
-        now = self.clock()
+        now = self._after(session["proposed_at"])
         approval = {"decision": "approved" if approved else "declined", "by": user, "at": now}
         if not approved:
             self._update(session_id, state="declined", outcome="declined", approval=approval,
@@ -807,7 +816,7 @@ class RoutineActions:
                "events": [e for e in log.get("events") or [] if isinstance(e, dict)]}
         if not Sweep._full(sel, threshold):
             self._update(session_id, state="not_needed", outcome="not_needed", approval=approval,
-                         recovered_at=self.clock(),
+                         recovered_at=self._after(now),
                          detail=f"The log is only {sel['percent']}% full now; nothing was done.")
             self.agents.note(conversation, f"{name}'s event log is only {sel['percent']}% full now, so I did not "
                              "clear it.")
@@ -820,7 +829,7 @@ class RoutineActions:
         self.agents.note(conversation, f"Approved by {user}. Archived all {archive['events']} entries again "
                          f"({archive['path']}); clearing {name}'s event log through its BMC.")
         actor = f"routine:hosted-agent (approved by {user})"
-        started = self.clock()
+        started = self._after(now)
         arguments = {"server": name}
         try:
             routine_grant = self.config.load()["ROUTINE_CLEAR_GRANT"] == "1"
@@ -843,10 +852,10 @@ class RoutineActions:
         # Check: read it back.
         try:
             after, _ = self.hub.call("get_event_log", {"server": name, "last": 20}, caller=self.CALLER)
-            verify = {"at": self.clock(), "percent_used": percent(after.get("percent_used")),
+            verify = {"at": self._after(started), "percent_used": percent(after.get("percent_used")),
                       "entries": after.get("entries"), "overflow": after.get("overflow") is True}
         except Exception as error:  # the BMC did not answer the check
-            verify = {"at": self.clock(), "error": short(error)}
+            verify = {"at": self._after(started), "error": short(error)}
         cleared = "error" not in verify and not verify["overflow"] and (
             verify["percent_used"] is not None and verify["percent_used"] < threshold)
         if cleared:

@@ -773,6 +773,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             bmc_proxy_fans(c, body, summary, audit_user);
             return;
         }
+        if (bmc_proxy_handle_vmedia(c, hm)) return;
         if (bmc_proxy_handle_post(c, hm, audit_user, have_session && auth_is_admin(session))) return;
         if (bmc_proxy_handle_http(c, hm)) return;
         if (component_map_handle_http(c, hm)) return;
@@ -885,7 +886,10 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                                    return std::string("{\"capture_device\":") + (capture ? "true" : "false") +
                                        ",\"usb_udc_state\":" + json_string(udc_state) +
                                        ",\"netboot_interface\":" + json_string(iface) +
-                                       ",\"netboot_interface_present\":" + (if_nametoindex(iface.c_str()) ? "true" : "false") + "}";
+                                       ",\"netboot_interface_present\":" +
+                                       // No name, no lookup: SIOCGIFINDEX on "" fails anyway, but as root
+                                       // the kernel first tries to load a netdev module for it (~2 ms).
+                                       (!iface.empty() && if_nametoindex(iface.c_str()) ? "true" : "false") + "}";
                                }() + "," +
                                "\"action_in_progress\":" +
                                (running_action.empty() ? std::string("null") : json_string(running_action)) + "," +
@@ -1314,6 +1318,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
+    // Mongoose logs a character at a time to stdout, which is fully buffered into the journal or a file:
+    // a line from the NBD thread could wait there until some later std::endl. Each line goes out whole.
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::signal(SIGINT, stop_server);
     std::signal(SIGTERM, stop_server);
     mkdir(s_upload_dir, 0755);

@@ -1,0 +1,204 @@
+// Screen reading on the Servers page: each server's last reading (state, summary, when) next to the
+// frame it was read from, and for operators a Read screen button. Reads kvm-hub's /hub/api/screen
+// (services/kvm-hub/hub.py, screen_read.py, the kvm-mcp read_screen tool; docs/SCREEN-READING.md).
+(function (root) {
+  "use strict";
+
+  // ---- pure helpers (exported for tests) --------------------------------------------------
+
+  const STATE_LABELS = {
+    bios_post: "Firmware self-test (POST)",
+    bios_setup: "BIOS setup",
+    boot_menu: "Boot menu",
+    bootloader: "Bootloader (GRUB)",
+    kernel_boot: "OS booting",
+    kernel_panic: "Kernel panic",
+    login_prompt: "Login prompt",
+    desktop: "Logged-in desktop or shell",
+    os_installer: "OS installer",
+    blank_or_asleep: "Blank or asleep",
+    error_screen: "Error screen",
+    unknown: "Unknown",
+  };
+  // Tones for the card's border: a fault, something to look at, or fine.
+  const STATE_TONES = { kernel_panic: "fault", error_screen: "fault", unknown: "warn", blank_or_asleep: "warn" };
+
+  function stateLabel(state) {
+    return STATE_LABELS[state] || "Unknown";
+  }
+
+  function stateTone(reading) {
+    if (!reading) return "empty";
+    return STATE_TONES[reading.state] || "ok";
+  }
+
+  function headline(reading) {
+    if (!reading) return "Not read yet.";
+    return stateLabel(reading.state) + ": " + (reading.summary || "");
+  }
+
+  function ago(iso, now) {
+    const then = Date.parse(iso || "");
+    if (!Number.isFinite(then)) return "";
+    const seconds = Math.max(0, Math.round(((now || Date.now()) - then) / 1000));
+    if (seconds < 60) return seconds + " s ago";
+    if (seconds < 3600) return Math.round(seconds / 60) + " min ago";
+    if (seconds < 86400) return Math.round(seconds / 3600) + " h ago";
+    return Math.round(seconds / 86400) + " d ago";
+  }
+
+  function metaLine(reading, now) {
+    if (!reading) return "";
+    const parts = [];
+    const when = ago(reading.read_at, now);
+    if (when) parts.push("Read " + when);
+    if (reading.source) parts.push("from the " + reading.source);
+    if (reading.method === "local") parts.push("recognised on the hub, no model");
+    else if (reading.method === "model") parts.push("by " + (reading.model || reading.provider || "the model"));
+    if (typeof reading.confidence === "number" && reading.method === "model" && reading.state !== "unknown") {
+      parts.push("confidence " + Math.round(reading.confidence * 100) + "%");
+    }
+    if (reading.cached && !reading.stale) parts.push("same frame as before (cached)");
+    if (reading.stale) parts.push("an earlier reading: the screen model is rate limited");
+    return parts.join(" · ");
+  }
+
+  function fieldLines(reading) {
+    const fields = (reading && reading.fields) || {};
+    const lines = [];
+    if (fields.selected_item) lines.push("Selected: " + fields.selected_item);
+    if (fields.panic_reason) lines.push("Panic: " + fields.panic_reason);
+    if ((fields.error_codes || []).length) lines.push("Codes: " + fields.error_codes.join(", "));
+    if (fields.hostname) lines.push("Host name: " + fields.hostname);
+    return lines;
+  }
+
+  function frameUrl(server, reading) {
+    const version = (reading && reading.frame && reading.frame.sha256 || "").slice(0, 12) || (reading && reading.read_at) || "";
+    return "/hub/api/screen/" + encodeURIComponent(server) + "/frame?v=" + encodeURIComponent(version);
+  }
+
+  function settingsLine(settings) {
+    if (!settings) return "";
+    if (settings.provider === "off") {
+      return "No screen model is set up: only blank screens are recognised. Pick a provider on the Hub page, or set SCREEN_PROVIDER.";
+    }
+    if (!settings.vision) {
+      return "The " + settings.provider + " endpoint's model cannot read images: set SCREEN_MODEL to a vision model it serves.";
+    }
+    return "Screen model: " + (settings.model || settings.provider) + " (" + settings.provider + "), at most " +
+      settings.max_per_hour + " reads an hour (" + (settings.model_calls_last_hour || 0) + " used) and one per server every " +
+      settings.min_interval_s + " s. Blank screens and frames read before cost nothing.";
+  }
+
+  function readHint(canRead) {
+    return canRead ? "" : "Only operators and admins can read a screen: it may call the model.";
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, settingsLine, readHint };
+  }
+  if (typeof document === "undefined" || !document.addEventListener) return;
+
+  const $ = (id) => document.getElementById(id);
+  const state = { servers: [], settings: null, canRead: false, busy: false };
+
+  async function api(path, options) {
+    const response = await fetch("/hub/api/" + path, Object.assign({
+      credentials: "same-origin", headers: { "Content-Type": "application/json" } }, options || {}));
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || "HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function showError(error) {
+    $("screen-error").textContent = error ? String(error.message || error) : "";
+    $("screen-error").hidden = !error;
+  }
+
+  function selected() {
+    return state.servers.find((server) => server.server === $("screen-server").value) || state.servers[0] || null;
+  }
+
+  function render() {
+    const server = selected();
+    const reading = server && server.reading;
+    $("screen-card").dataset.state = stateTone(reading);
+    $("screen-state").textContent = headline(reading);
+    $("screen-meta").textContent = metaLine(reading);
+    const fields = fieldLines(reading);
+    $("screen-fields").textContent = fields.join(" · ");
+    $("screen-fields").hidden = !fields.length;
+    const lines = (reading && reading.text_lines) || [];
+    $("screen-text").textContent = lines.join("\n");
+    $("screen-text-box").hidden = !lines.length;
+    const frame = $("screen-frame");
+    frame.hidden = !(server && server.has_frame);
+    if (server && server.has_frame) {
+      frame.src = frameUrl(server.server, reading);
+      frame.alt = "The screen of " + server.server + " when it was last read";
+    }
+    $("screen-settings").textContent = settingsLine(state.settings);
+    $("screen-hint").textContent = readHint(state.canRead);
+    $("screen-read").hidden = !state.canRead;
+    $("screen-read").disabled = state.busy || !server;
+  }
+
+  async function readNow() {
+    const server = selected();
+    if (!server || state.busy) return;
+    state.busy = true;
+    render();
+    $("screen-meta").textContent = "Reading " + server.server + "'s screen (the BMC can take a few seconds)…";
+    try {
+      const result = await api("screen/" + encodeURIComponent(server.server), { method: "POST", body: "{}" });
+      server.reading = result.reading;
+      server.has_frame = server.has_frame || !!(result.reading && result.reading.frame);
+      showError(null);
+      // The read may have called the model: show the calls used now, not those from the page load.
+      const fresh = await api("screen").catch(() => null);
+      if (fresh && fresh.settings) state.settings = fresh.settings;
+    } catch (error) {
+      showError(error);
+    }
+    state.busy = false;
+    render();
+  }
+
+  async function load() {
+    let data;
+    try {
+      data = await api("screen");
+    } catch (error) {
+      if (error.status !== 401) showError(new Error("Screen reading is unavailable: " + error.message));
+      return;
+    }
+    state.servers = data.servers || [];
+    state.settings = data.settings || null;
+    state.canRead = !!data.can_read;
+    $("screen-card").hidden = !state.servers.length;
+    const select = $("screen-server");
+    const previous = select.value;
+    select.replaceChildren();
+    state.servers.forEach((server) => {
+      const option = document.createElement("option");
+      option.value = server.server;
+      option.textContent = server.server;
+      select.appendChild(option);
+    });
+    select.value = (state.servers.find((server) => server.server === previous) ||
+      state.servers.find((server) => server.reading) || state.servers[0] || {}).server || "";
+    render();
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    if (!$("screen-card")) return;
+    $("screen-server").addEventListener("change", render);
+    $("screen-read").addEventListener("click", readNow);
+    load();
+  });
+})(typeof window !== "undefined" ? window : globalThis);

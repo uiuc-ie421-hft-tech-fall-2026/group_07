@@ -10,7 +10,7 @@ A BMC can present an ISO image to its server as a USB CD-ROM, so the server can 
 
 Both changing tools are audited like `power` (`/var/log/kvm/bmc-mcp.jsonl`), and the hub agent asks a person before it runs them (its `CONFIRM` policy, `control` or `destructive`). Neither reboots the server or changes its boot order: boot the CD with the BIOS boot override menu, or try `set_boot_device` with `cdrom`.
 
-People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`: any signed-in user reads the drive, operators and admins insert or eject; the same `vmedia_sources` check applies and every insert and eject is audited), through the hub agent (which asks for approval), `/mcp`, or `server.py --call` on the hub.
+People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`) or the BMC tab (`web/bmc_vmedia.js`, `/api/bmc/virtual-media`). The BMC tab's kvm-web route forwards to the same hub API with the user's session cookie. Any signed-in user reads the drive; operators and admins insert or eject. The same `vmedia_sources` check applies and every insert and eject is audited. The hub agent (which asks for approval), `/mcp`, and `server.py --call` also expose the tools.
 
 ## Which image a server may get: `vmedia_sources`
 
@@ -29,7 +29,7 @@ The image URL takes no user name or password: tool arguments go to the audit log
 
 | Finding | How sure | Source |
 | --- | --- | --- |
-| The web page Virtual Media > CD-ROM Image stores a share host and image path (`/cgi/virtual_media_share_img.cgi`, fields `host`, `path`, `user`, `pwd`), and its Mount and Unmount buttons call `/cgi/uisopin.cgi` and `/cgi/uisopout.cgi`. `/cgi/vmstatus.cgi` reports the drives as XML: `<CODE NO="1"/>` for success, then `<DEVICE ID="1" …/>` (floppy/USB image) and `<DEVICE ID="2" …/>` (CD-ROM), `STATUS="255"` meaning no disk. `/cgi/ipmi.cgi` with `VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)` returns the stored `HOST`, `PATH`, `USER` and `PWD`. | Confirmed for X9 firmware 3.17; inferred for the test board's 3.19 | The page (`vm_cdrom.www`) and the CGI binaries in Supermicro's GPL source release for X9 firmware 3.17 (`SDK_SMT_X9_317`, kernel `2.6.17.WB_WPCM450`). The same release has `CapturePreview.cgi`, which works on the 3.19 board. |
+| The web page Virtual Media > CD-ROM Image stores a share host and image path (`/cgi/virtual_media_share_img.cgi`, fields `host`, `path`, `user`, `pwd`), and its Mount and Unmount buttons call `/cgi/uisopin.cgi` and `/cgi/uisopout.cgi`. `/cgi/vmstatus.cgi` reports the drives as XML: `<CODE NO="1"/>` for success and `STATUS="255"` for no disk. Firmware 3.17 numbers the floppy/USB image and CD-ROM `1` and `2`; the live X9 firmware 3.19 reports `0` and `1`. `/cgi/ipmi.cgi` with `VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)` returns the stored `HOST`, `PATH`, `USER` and `PWD`. | The `0`/`1` reply is confirmed on the live X9; the `1`/`2` reply is from the X9 firmware 3.17 source. | The live `vmstatus.cgi` response, plus the page (`vm_cdrom.www`) and CGI binaries in Supermicro's GPL source release for X9 firmware 3.17 (`SDK_SMT_X9_317`, kernel `2.6.17.WB_WPCM450`). |
 | The BMC mounts the share itself: `mount -t cifs '//HOST PATH' /tmp/vm -o username=USER,password=PWD,nolock`, with `username=administrator` when no user is set, and opens the image under `/tmp/vm`. | Confirmed for 3.17 | Strings in that release's `uiso` daemon (`USB_VD/OS/Linux/uiso.o`) |
 | Its CIFS client is the Linux 2.6.17 kernel's: SMB1 (NT1) only, NTLMv1 authentication. There is no HTTP, HTTPS or NFS client for images, so a URL cannot be used. | Confirmed for 3.17 (kernel config `CONFIG_CIFS=y`, the mount command above); SMB1 and NTLMv1 also reported by Supermicro and VMware | Kernel config in the same release; Supermicro FAQ 32576 (Windows hosts need SMB1 turned on for X9 virtual media); VMware Edge Compute Stack docs (CIFS 1.0 and NTLMv1) |
 | The stored share password is kept in plain text in the BMC's flash (`/nv/vm_image.conf`). | Confirmed for 3.17 | Strings in `virtual_media_share_img.cgi` and `uiso.o` |
@@ -41,7 +41,7 @@ The image URL takes no user name or password: tool arguments go to the audit log
 | The Java iKVM's Virtual Storage streams an ISO from the PC running the console over the iKVM connection. The X9 has no HTML5 console. The hub does not implement that protocol. | Reported | Supermicro and hosting-provider guides |
 | The host sees a USB CD-ROM named like "ATEN Virtual CDROM". | Inferred from other Supermicro boards | |
 
-The community scripts that drive the same CGIs (login, `virtual_media_share_img.cgi`, `uisopin.cgi`) date from 2015 to 2017 and name X8 and X9 boards. Nothing above has been seen on the test X9 yet.
+The community scripts that drive the same CGIs (login, `virtual_media_share_img.cgi`, `uisopin.cgi`) date from 2015 to 2017 and name X8 and X9 boards. On the live X9, the status, share-image, insert, and eject CGIs completed a cycle with a small diagnostic ISO on 2026-12-15. The BMC reported `VMCOMCODE=001` and CD status `255 → 4 → 255`; the target OS has not yet verified the USB CD-ROM contents.
 
 ### How the hub does it
 
@@ -79,7 +79,50 @@ Security: SMB1 and NTLMv1 are weak, which is why the share is read-only, has no 
 
 When a BMC serves Redfish (alone, or beside IPMI, as detection finds it), the same tools use the standard `VirtualMedia` resources: under the first manager that lists any, else under the first system. The CD device is the one whose `MediaTypes` has `CD` or `DVD`. `mount_virtual_media` posts `#VirtualMedia.InsertMedia` with `Image`, `Inserted`, `WriteProtected` and `TransferProtocolType` (from the URL: `smb://` → CIFS, `http(s)://` → HTTP(S), `nfs://` → NFS), retries with `Image` alone when the BMC rejects the optional fields, and falls back to a PATCH of `Image` on services without the action. Eject is `#VirtualMedia.EjectMedia`, or a PATCH clearing `Image`.
 
-This is checked only against a fake Redfish service. Vendors differ in which URL forms they take (some want `//host/share/file.iso` for CIFS), and some license virtual media (Supermicro X11 and later HTML5 firmware, for one). Supermicro X10 and X11 firmware without the standard action has an OEM interface (`/redfish/v1/Managers/1/VM1/CfgCD`) that the hub does not use. A BMC with IPMI and no Redfish other than the X9 has no virtual media in the hub.
+This is checked only against a fake Redfish service. Vendors differ in which URL forms they take (some want `//host/share/file.iso` for CIFS), and some license virtual media (Supermicro X11 and later HTML5 firmware, for one). A BMC with IPMI and no Redfish other than the X9 has no virtual media in the hub.
+
+### Supermicro X10: the OEM `VM1/CfgCD` interface (Redfish 1.0)
+
+Built and tested on a fake X10 Redfish service only. It has **not been tried on the X10DRU** (`plans/USER-TODO.md` item 42).
+
+What Supermicro confirms (read 2026-12-15):
+
+- [FAQ 33539](https://www.supermicro.com/en/support/faqs/faq.php?faq=33539): the `/redfish/v1/Managers/1/VM1` URIs are for BMC firmware with Redfish 1.0, and the `/redfish/v1/Managers/1/VirtualMedia` URIs are for Redfish 1.8. X10 boards do not support the `VirtualMedia` URIs and must use `VM1`. The FAQ lists `VM1`, `VM1/CfgCD`, `VM1/CfgCD/Actions/IsoConfig.Mount`, `VM1/CfgCD/Actions/IsoConfig.UnMount`, and `VM1/CD[mounted_dev_num]`, `VM1/Floppy[…]`, `VM1/USB[…]`.
+- [FAQ 32432](https://www.supermicro.com/en/support/faqs/faq.php?faq=32432): `VM1/CfgCD` configures the ISO image settings: host, path, username and password. `IsoConfig.Mount` mounts the image and `IsoConfig.UnMount` unmounts it.
+
+Neither FAQ gives HTTP methods, JSON bodies, field names or a way to read status. The code **assumes** the following; each point must be checked on the X10DRU:
+
+| Assumption | In the code |
+| --- | --- |
+| The settings are a `PATCH` of `VM1/CfgCD` with `Host`, `Path`, `Username` and `Password`. If the resource shows other spellings (`User`, `UserName`, …), the code uses those. A `428` is retried once with `If-Match`, as on the standard path. | `redfish._smc_names`, `smc_insert_media` |
+| `Host` is the share's IPv4 address. `Path` is `\SHARE\[FOLDER\]FILE.iso`, as in the X9's (and X10 web page's) CD-ROM image form, not `//host/share/…` or a URL. Images come only from SMB on port 445 and follow the X9's path character rules. | `vmedia.x10_share` |
+| The actions are `POST`ed with `{}`. They go to the targets named in the `Actions` object of `CfgCD`, or else to the FAQ paths. | `redfish._smc_action` |
+| A mounted CD shows up as a `VM1/CD<n>` member. It counts as inserted unless the member has a boolean `Inserted` set to false, or an empty `Image` or `ImageName`. The status reply lists each member's field names (`bmc_fields`) so the real schema can be read off. | `redfish._smc_device` |
+
+How the driver picks the interface (`SupermicroDriver`, `redfish.smc_interface`):
+
+- It tries the OEM interface first when detection found an X10 board, when the Redfish system or chassis `Model` names one, or when the service root reports `RedfishVersion` 1.0.x. Otherwise it tries the standard `VirtualMedia` first.
+- It moves to the other interface only when the first is missing (HTTP 404) or the standard collection is empty.
+- It picks before writing anything, so a mount never goes to both.
+
+The steps:
+
+1. Read `CfgCD` and the `VM1` members. If the CD holds another image, refuse (`busy`). If it holds this one, say so.
+2. `PATCH` the settings.
+3. `POST IsoConfig.Mount`.
+4. Poll for up to 30 seconds until a `CD<n>` member appears. If none does, fail with a hint to check the share.
+
+Unmount posts `IsoConfig.UnMount` and waits until the member is gone. The result's `method` is `redfish-smc-oem`. The error kinds are the same as on the standard path:
+
+- `invalid`: a URL the X10 cannot use, or HTTP 400;
+- `busy`;
+- `precondition`;
+- `conflict`: HTTP 412;
+- `unsupported`: HTTP 404, 405 or 501;
+- `auth`;
+- `failed`.
+
+Share login: the image URL still takes no user name or password. If the share needs a login, set `vmedia_user` and `vmedia_password` in the target's section of `bmc-targets.ini`. Without them the BMC logs in as a guest, with an empty user name and password; that is what `scripts/bmc_vmedia_share.sh` serves. The password goes to the BMC only. Results report only `user_set`, and if an error message echoes the password, it is replaced by `(removed)`. It is not known whether the X10's CIFS client still needs SMB1 like the X9's. The hub's share script allows SMB1 and newer.
 
 ## Live test on the X9 (not run yet)
 
@@ -126,7 +169,7 @@ Needs: the release with this change on the hub, a person with sudo on the hub, S
    sudo mount -o ro /dev/srN /mnt && ls /mnt && sudo umount /mnt
    ```
 
-7. In the BMC's web interface, Virtual Media > CD-ROM Image shows the hub's address and `\vmedia\<small>.iso`, and Device 2 with a disk. (Close that page afterwards: the X9 allows few web sessions.)
+7. In the BMC's web interface, Virtual Media > CD-ROM Image shows the hub's address and `\vmedia\<small>.iso`, and its CD device with a disk. The live X9 calls the CD Device 1, while firmware 3.17 calls it Device 2. (Close that page afterwards: the X9 allows few web sessions.)
 
 8. `sudo python3 server.py --call recent_actions '{"last": 5}'` shows the `mount_virtual_media` entry with the image and `"inserted": true`.
 

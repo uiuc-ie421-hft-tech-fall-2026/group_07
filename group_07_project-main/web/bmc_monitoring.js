@@ -47,7 +47,10 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   if (!tab || !healthText || !sensorsList || !eventsList) return;
   let ipmiServer = null;
 
+  // poll.js (absent in unit tests): shared load-time reads, hidden-tab pause, performance mode.
+  const poll = typeof kvmPoll !== "undefined" ? kvmPoll : null;
   async function getJson(path) {
+    if (poll && (path === "/api/capabilities" || path === "/hub/api/fleet")) return poll.getJson(path);
     const response = await fetch(path, { credentials: "same-origin" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
@@ -139,8 +142,21 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   let busy = false;
 
   function shown() {
+    if (poll) return poll.panelShown("monitoring");
     const panel = document.querySelector('[data-panel-tab="monitoring"]');
     return !document.hidden && (!panel || !panel.hidden);
+  }
+
+  // The console's status poll reads /hub/api/fleet every 15 s; reuse that copy while it is fresh
+  // rather than fetch it again for the health line.
+  let statusFleet = null;
+  let statusFleetAt = 0;
+  document.addEventListener("console:status", (event) => {
+    const fleet = event.detail?.fleet;
+    if (fleet && fleet !== statusFleet) { statusFleet = fleet; statusFleetAt = Date.now(); }
+  });
+  function latestFleet() {
+    return statusFleet && Date.now() - statusFleetAt < 20000 ? Promise.resolve(statusFleet) : getJson("/hub/api/fleet");
   }
 
   function changed(key, value) {
@@ -156,7 +172,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     try {
       const wantHistory = !ipmiServer && Date.now() - historyAt >= HISTORY_EVERY_MS;
       const [health, sensors, events, freshHistory] = ipmiServer ? await Promise.all([
-        getJson("/hub/api/fleet").then((fleet) => {
+        latestFleet().then((fleet) => {
           const server = fleet.servers?.find((entry) => entry.name === ipmiServer);
           return { reachable: Boolean(server && server.state !== "unreachable" && server.state !== "unknown"),
             stale: !server?.checked_epoch || Date.now() / 1000 - server.checked_epoch > 300,
@@ -223,5 +239,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
   document.addEventListener("console:tab", (event) => { if (event.detail === "monitoring") refresh(); });
   document.addEventListener("visibilitychange", refresh);
   refresh();
-  setInterval(refresh, ipmiServer ? 30000 : 5000);
+  // Paused (no timer) while the BMC tab is off screen; the events above refresh it when it returns.
+  if (poll) poll.every(ipmiServer ? 30000 : 5000, refresh, { when: shown, wakeOn: ["console:tab", "rack:view"] });
+  else setInterval(refresh, ipmiServer ? 30000 : 5000);
 });

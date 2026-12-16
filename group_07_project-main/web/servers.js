@@ -7,6 +7,11 @@
   const LABELS = { unreachable: "Unreachable", attention: "Needs attention", off: "Powered off", ok: "Healthy",
     unknown: "Not checked yet" };
 
+  // Performance mode (poll.js) stretches the steady-state interval; busy polls stay quick.
+  function pollDelay(ms) {
+    return typeof root.kvmPoll === "object" && root.kvmPoll ? root.kvmPoll.delay(ms) : ms;
+  }
+
   // ---- pure helpers (exported for tests) --------------------------------------------------
 
   function toneFor(server) {
@@ -155,10 +160,26 @@
   }
 
   function startCompact() {
+    // In the console, console_status.js already reads /hub/api/fleet every 15 s and publishes it
+    // with "console:status": render from that rather than poll the same document a second time.
+    if (typeof root.consoleFleetBmc === "function") {
+      let shown = null;
+      document.addEventListener("console:status", (event) => {
+        const state = event.detail || {};
+        if (state.fleet && state.fleet !== shown) {
+          shown = state.fleet;
+          renderCompact(state.fleet);
+          markCompactStale(false);
+        } else if (!state.fleet && state.failed && state.failed.fleet) {
+          markCompactStale(true);
+        }
+      });
+      return;
+    }
     let timer = null;
     const tick = async () => {
       clearTimeout(timer);
-      let delay = document.hidden ? 60000 : 15000;
+      let delay = pollDelay(15000);
       try {
         renderCompact(await api("fleet"));
         markCompactStale(false);
@@ -169,7 +190,7 @@
         markCompactStale(true);
         delay = 60000;
       }
-      timer = setTimeout(tick, delay);
+      if (!document.hidden) timer = setTimeout(tick, delay);  // hidden: visibilitychange resumes
     };
     document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
     tick();
@@ -282,12 +303,17 @@
     actions.appendChild(el("a", { class: "btn", href: hubLink({ ask: askQuestion(server) }) }, "Ask the agent"));
     foot.appendChild(actions);
     node.appendChild(foot);
+    // Power supplies and the "info needed" marker (hardware_ui.js).
+    if (root.hardwareUi) root.hardwareUi.decorateCard(node, server);
     return node;
   }
 
   function renderPage(data) {
     page.data = data;
     $("fleet-counts").textContent = countsLine(data.counts, data.total);
+    const hardware = root.hardwareUi ? root.hardwareUi.fleetLine(data) : "";
+    $("fleet-hardware").textContent = hardware;
+    $("fleet-hardware").hidden = !hardware;
     $("fleet-poll").textContent = data.total ? "Checked every " + Math.round(data.poll_seconds / 60 * 10) / 10 +
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
     renderSummary(data);
@@ -320,7 +346,8 @@
       showError(error);
     }
     const busy = page.data && (page.data.summary_running || page.data.servers.some((s) => s.checking));
-    page.timer = setTimeout(load, document.hidden ? 60000 : busy ? 2500 : 15000);
+    // A hidden tab sets no timer: visibilitychange loads again when it is shown.
+    if (!document.hidden) page.timer = setTimeout(load, busy ? 2500 : pollDelay(15000));
   }
 
   async function refresh(name) {
@@ -350,7 +377,11 @@
       });
       $("refresh-all").addEventListener("click", () => refresh(null));
       $("summary-rewrite").addEventListener("click", rewrite);
+      document.addEventListener("hardware:changed", () => load());
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+      if (typeof root.addEventListener === "function") {
+        root.addEventListener("kvm-ui-prefs", () => { if (!document.hidden) load(); });
+      }
       load();
     } else if ($("fleet-list")) {
       startCompact();

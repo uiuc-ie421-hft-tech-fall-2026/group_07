@@ -1,0 +1,299 @@
+"""Power supplies: what the BMC says about each supply, against how many the server should have.
+
+The number of supply bays belongs to the chassis and its power distribution board, not the
+motherboard: the same X9 board ships in single-supply and redundant chassis (Supermicro part
+numbers with "R", such as CSE-815TQ-R700, are redundant). So the expected count comes from
+the hub's hardware profile (services/kvm-hub/hardware_profile.py: an admin's answer, or an AI
+guess marked unconfirmed), or from a Redfish BMC that lists its empty bays. Without one the
+summary says how many were detected and that the expected count is unknown; it never invents one.
+
+Sources, in order:
+- IPMI: `ipmitool sdr type "Power Supply"` (sensor type 0x08), quick and including the compact
+  records that `sdr elist full` leaves out. On the X9 that is one line,
+  "PS1 Status | C8h | ok | 10.1 | Presence detected".
+- Redfish: Chassis/*/Power PowerSupplies, or Chassis/*/PowerSubsystem/PowerSupplies.
+- Recent SEL entries for power supplies add detail ("Failure detected" on 11/02); the live
+  sensor state alone decides each supply's status.
+
+IPMI power supply sensor offsets (IPMI 2.0 table 42-3, sensor type 08h):
+  0 presence detected, 1 failure detected, 2 predictive failure, 3 input lost (AC/DC),
+  4 input lost or out of range, 5 input out of range but present, 6 configuration error.
+"""
+
+import re
+
+from ipmi import IpmiError
+
+OFFSETS = {0: "presence detected", 1: "failure detected", 2: "predictive failure", 3: "input lost",
+           4: "input lost or out of range", 5: "input out of range but present", 6: "configuration error"}
+FAULT_BITS = (1, 3, 4)
+WARNING_BITS = (2, 5, 6)
+STATUSES = ("ok", "fault", "warning", "not_detected", "unknown")
+# What ipmitool prints for each offset (lib/ipmi_sel.c), lower case, and a few vendor spellings.
+TEXT_BITS = (
+    ("presence detected", 0), ("present", 0),
+    ("failure detected", 1), ("failure", 1), ("failed", 1),
+    ("predictive failure", 2), ("predictive", 2),
+    ("ac lost or out-of-range", 4), ("lost or out-of-range", 4), ("input lost or out of range", 4),
+    ("ac out-of-range, but present", 5), ("out-of-range, but present", 5), ("out of range but present", 5),
+    ("ac lost", 3), ("input lost", 3), ("power supply ac lost", 3),
+    ("config error", 6), ("configuration error", 6),
+)
+NAME_RE = re.compile(r"\b(ps|psu|pws|pwr ?supply|power ?supply)\s*#?\s*\d|\bpsu\b|power supply", re.I)
+SEL_RE = re.compile(r"power supply|\bps\s*\d|\bpsu", re.I)
+NUMBER_RE = re.compile(r"#\s*0x([0-9a-f]{1,2})\b", re.I)
+MAX_EVENTS = 5
+
+
+# --- decoding one supply's state ------------------------------------------------------------------
+
+def decode_bits(state=None, state_bits=None):
+    """The asserted offsets of a power supply sensor -> sorted list of ints, or None if unknown.
+
+    Handles what the sensor parsers produce: `ipmitool sensor` gives the state bytes as
+    state_bits "0x0100" (first byte offsets 0-7, second byte 8-14) and a reading like "0x1";
+    `sdr` gives text such as "Presence detected" or "Presence detected, Failure detected"."""
+    if isinstance(state_bits, str) and re.fullmatch(r"0x[0-9a-fA-F]{4}", state_bits.strip()):
+        raw = int(state_bits.strip(), 16)
+        mask = (raw >> 8) | ((raw & 0x7F) << 8)
+        return [bit for bit in range(15) if mask & (1 << bit)]
+    if isinstance(state, int) and not isinstance(state, bool):
+        return [bit for bit in range(15) if state & (1 << bit)]
+    if not isinstance(state, str) or not state.strip():
+        return None
+    text = state.strip().lower()
+    if re.fullmatch(r"0x[0-9a-f]{1,4}", text):
+        mask = int(text, 16)
+        return [bit for bit in range(15) if mask & (1 << bit)]
+    if text in ("no reading", "na", "disabled", "ns", "unavailable"):
+        return None
+    if text in ("not present", "absent", "device absent", "no presence detected"):
+        return []
+    bits = set()
+    # Longest phrases first, each removed once matched: "AC out-of-range, but present" holds a comma
+    # and the word "present", and "predictive failure" holds "failure".
+    for phrase, bit in sorted(TEXT_BITS, key=lambda item: -len(item[0])):
+        if phrase in text:
+            bits.add(bit)
+            text = text.replace(phrase, " ")
+    return sorted(bits) if bits else None
+
+
+def classify_bits(bits):
+    """(status, detail) for one supply from its asserted offsets."""
+    if bits is None:
+        return "unknown", "the BMC gave no readable state"
+    names = [OFFSETS.get(bit, f"offset {bit}") for bit in bits]
+    if any(bit in FAULT_BITS for bit in bits):
+        return "fault", ", ".join(names)
+    if any(bit in WARNING_BITS for bit in bits):
+        return "warning", ", ".join(names)
+    if 0 in bits:
+        return "ok", "presence detected"
+    return "not_detected", "no presence reported" + (f" ({', '.join(names)})" if names else "")
+
+
+def redfish_status(state, health):
+    """(status, detail) from a Redfish PowerSupply's Status.State and Status.Health."""
+    state = state if isinstance(state, str) else ""
+    health = (health if isinstance(health, str) else "").lower()
+    if state == "Absent":
+        return "not_detected", "Redfish: Absent"
+    detail = "Redfish: " + ", ".join(part for part in (state, health and health.capitalize()) if part)
+    if health == "critical":
+        return "fault", detail
+    if health == "warning" or state in ("UnavailableOffline", "Disabled"):
+        return "warning", detail
+    if health == "ok":
+        return "ok", detail
+    if state in ("Enabled", "StandbyOffline", "StandbySpare"):
+        return "ok", detail
+    return "unknown", detail or "Redfish gave no status"
+
+
+# --- reading ----------------------------------------------------------------------------------------
+
+def parse_sdr_type(text):
+    """`ipmitool sdr type "Power Supply"`: name | 0xNN or NNh | status | entity | reading text."""
+    supplies = []
+    for line in (text or "").splitlines():
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) < 5 or not cells[0]:
+            continue
+        number = None
+        match = re.fullmatch(r"(?:0x)?([0-9a-fA-F]{1,2})h?", cells[1])
+        if match:
+            number = int(match.group(1), 16)
+        reading = cells[4]
+        if re.match(r"-?\d+(\.\d+)?\s", reading):  # an analog power supply sensor (watts, amps): not a supply
+            continue
+        bits = None if cells[2].lower() == "ns" else decode_bits(reading)
+        supplies.append({"name": cells[0], "sensor_number": number, "raw": reading, "bits": bits})
+    return supplies
+
+
+def from_sensors(sensors):
+    """Power supply status sensors from a get_sensors list (any source)."""
+    supplies = []
+    for sensor in sensors or []:
+        if sensor.get("kind") != "discrete" or not NAME_RE.search(sensor.get("name") or ""):
+            continue
+        if sensor.get("source") == "redfish":
+            status, detail = redfish_status(sensor.get("state"), {"ok": "OK", "warning": "Warning",
+                                                                   "critical": "Critical"}.get(sensor.get("status")))
+            supplies.append({"name": sensor["name"], "status": status, "detail": detail, "raw": sensor.get("state"),
+                             "source": "redfish"})
+            continue
+        raw = sensor.get("state_bits") or sensor.get("state")
+        bits = None if sensor.get("status") == "unavailable" else decode_bits(sensor.get("state"),
+                                                                             sensor.get("state_bits"))
+        supplies.append({"name": sensor["name"], "raw": raw, "bits": bits, "source": "ipmi"})
+    return supplies
+
+
+def read_redfish(client):
+    """(supplies, slots_reported) from a Redfish service. slots_reported is True when the BMC lists
+    empty bays (State Absent), so the length of its list is the number of bays."""
+    supplies, absent = [], False
+    for chassis in client.chassis(max_age=30):
+        items = []
+        power = client.linked(chassis, "Power", 30)
+        if power and isinstance(power.get("PowerSupplies"), list):
+            items = [item for item in power["PowerSupplies"] if isinstance(item, dict)]
+        else:
+            subsystem = client.linked(chassis, "PowerSubsystem", 30)
+            link = (subsystem or {}).get("PowerSupplies")
+            if isinstance(link, dict) and isinstance(link.get("@odata.id"), str):
+                items = client.members(link["@odata.id"], 30)
+        for item in items:
+            status_obj = item.get("Status") if isinstance(item.get("Status"), dict) else {}
+            status, detail = redfish_status(status_obj.get("State"), status_obj.get("Health"))
+            absent |= status_obj.get("State") == "Absent"
+            name = item.get("Name") or item.get("MemberId") or item.get("Id") or f"Power supply {len(supplies) + 1}"
+            entry = {"name": str(name), "status": status, "detail": detail, "raw": status_obj.get("State"),
+                     "source": "redfish"}
+            for key, field in (("Model", "model"), ("PowerCapacityWatts", "capacity_w"),
+                               ("LastPowerOutputWatts", "output_w"), ("PartNumber", "part_number")):
+                if item.get(key) not in (None, ""):
+                    entry[field] = item[key]
+            supplies.append(entry)
+    return supplies, absent
+
+
+def read(driver):
+    """(supplies, source, slots_reported) from a driver: IPMI sdr type first, else Redfish.
+    Raises IpmiError when neither answers."""
+    ipmi = getattr(driver, "ipmi", None)
+    error = None
+    if ipmi is not None:
+        try:
+            supplies = parse_sdr_type(ipmi.run("sdr", "type", "Power Supply", timeout=30))
+            for supply in supplies:
+                supply["source"] = "ipmi"
+            if supplies or getattr(driver, "redfish", None) is None:
+                return supplies, "ipmi", False
+        except IpmiError as failure:
+            error = failure
+    client = getattr(driver, "redfish", None)
+    if client is not None:
+        try:
+            supplies, slots = read_redfish(client)
+            return supplies, "redfish", slots
+        except IpmiError as failure:
+            if error is not None:
+                raise IpmiError(f"{error} (IPMI); Redfish also failed: {failure}", error.kind) from failure
+            raise
+    if error is not None:
+        raise error
+    return from_sensors(driver.sensors(thresholds=False, max_age=30)), "sensors", False
+
+
+# --- the summary ------------------------------------------------------------------------------------
+
+def _sel_number(event):
+    match = NUMBER_RE.search(event.get("sensor") or "")
+    return int(match.group(1), 16) if match else None
+
+
+def power_events(events):
+    """The SEL entries about power supplies, newest last (at most MAX_EVENTS)."""
+    found = [event for event in events or [] if SEL_RE.search(event.get("sensor") or "")]
+    return [{key: event.get(key) for key in ("date", "time", "sensor", "event", "direction") if event.get(key)}
+            | ({"sensor_number": _sel_number(event)} if _sel_number(event) is not None else {})
+            for event in found[-MAX_EVENTS:]]
+
+
+def summarize(supplies, expected=None, expected_source=None, events=None, source=None, slots_reported=False,
+              expected_confirmed=None):
+    """The per-server power supply summary the Servers page and the agent show.
+
+    {expected, expected_source, detected, ok, fault, warning, not_detected, unknown, text,
+     supplies: [{name, state, status, detail}], events}"""
+    rows = []
+    for supply in supplies:
+        if "status" in supply:
+            status, detail = supply["status"], supply.get("detail") or ""
+        else:
+            status, detail = classify_bits(supply.get("bits"))
+        row = {"name": supply["name"], "state": supply.get("raw"), "status": status, "detail": detail,
+               "source": supply.get("source") or source}
+        for key in ("sensor_number", "model", "capacity_w", "output_w", "part_number"):
+            if supply.get(key) is not None:
+                row[key] = supply[key]
+        rows.append(row)
+    if slots_reported and expected is None:
+        expected, expected_source = len(rows), "redfish"
+    events = power_events(events)
+    for row in rows:
+        mine = [event for event in events if event.get("sensor_number") is not None
+                and event["sensor_number"] == row.get("sensor_number")]
+        if not mine and len(rows) == 1:
+            mine = [event for event in events if event.get("sensor_number") is None
+                    or not any(other.get("sensor_number") == event["sensor_number"] for other in rows)]
+        if mine:
+            last = mine[-1]
+            row["last_event"] = " ".join(str(last.get(key)) for key in ("event", "direction") if last.get(key)) + \
+                (f" ({last.get('date')} {last.get('time')})" if last.get("date") else "")
+    counts = {status: sum(1 for row in rows if row["status"] == status) for status in STATUSES}
+    detected = sum(1 for row in rows if row["status"] in ("ok", "fault", "warning"))
+    missing = 0
+    if isinstance(expected, int) and expected > len(rows):
+        missing = expected - len(rows)
+        for index in range(missing):
+            rows.append({"name": f"bay {len(rows) + 1} (no sensor)", "state": None, "status": "not_detected",
+                         "detail": "expected but the BMC reports no sensor for it", "source": None})
+        counts["not_detected"] += missing
+    result = {"expected": expected if isinstance(expected, int) else None,
+              "expected_source": expected_source if isinstance(expected, int) else None,
+              "detected": detected, "ok": counts["ok"], "fault": counts["fault"], "warning": counts["warning"],
+              "not_detected": counts["not_detected"], "unknown": counts["unknown"], "source": source,
+              "supplies": rows, "events": events}
+    if expected_confirmed is not None and result["expected"] is not None:
+        result["expected_confirmed"] = bool(expected_confirmed)
+    result["text"] = describe(result)
+    result["attention"] = attention(result)
+    return result
+
+
+def describe(summary):
+    """"1 of 2 detected · 1 OK, 1 not detected", or "1 detected (expected count unknown) · 1 OK"."""
+    parts = [f"{summary[key]} {label}" for key, label in (("fault", "fault"), ("warning", "warning"),
+                                                          ("ok", "OK"), ("not_detected", "not detected"),
+                                                          ("unknown", "unknown"))
+             if summary[key]]
+    if summary["expected"] is None:
+        head = f"{summary['detected']} detected (expected count unknown)"
+    else:
+        head = f"{summary['detected']} of {summary['expected']} detected"
+    return head + (" · " + ", ".join(parts) if parts else "")
+
+
+def attention(summary):
+    """What needs a person: a supply in fault or warning, or fewer detected than expected."""
+    items = []
+    for row in summary["supplies"]:
+        if row["status"] in ("fault", "warning"):
+            items.append(f"power supply {row['name']} {row['status']}: {row['detail']}")
+    if summary["expected"] is not None and summary["detected"] < summary["expected"]:
+        items.append(f"power supplies: {summary['detected']} of {summary['expected']} detected")
+    return items

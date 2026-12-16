@@ -69,6 +69,22 @@ Hub page as a `[recovery]` conversation and goes through the same approval as th
 until it recovers or `recovery_timeout` runs out. Sessions are kept in `/var/lib/kvm/agent/recovery.json`;
 `GET /hub/api/agent/recovery/runs` and `hub.py recovery-runs` return them as `evaluation/score.py` records.
 
+`racks.py` is the rack layout (`docs/RACK.md`): racks with a height in U and each server (a `bmc-targets.ini`
+name, or `@console`) or other equipment at a U range. `GET /hub/api/racks` (any role) feeds the console's 2D and
+3D rack views; `PUT` (admin) validates bounds and overlaps, refuses a stale version (409) and is audited
+`rack_layout_save`. Stored in `/var/lib/kvm/agent/racks.json`.
+
+`hardware_profile.py` keeps each server's hardware facts (board, chassis, power supply bays, fans, VGA capture)
+with where each came from, the "info needed" questions, and the one-off model lookup that guesses missing facts
+(`docs/HARDWARE-PROFILES.md`, `/hub/api/hardware`, `/hub/api/ai-status`). `fleet.py` adds each server's power
+supply summary (kvm-mcp's `power_supply_status`) to the fleet. Stored in `/var/lib/kvm/agent/hardware-profiles.json`.
+
+`screen_read.py` reads a server's screen (`docs/SCREEN-READING.md`): kvm-mcp's `read_screen` tool, which the
+hosted agent, `/mcp` clients, the recovery and diagnostic playbooks and the Servers page's **Screen** card
+(`web/screen_read.js`, `/hub/api/screen`) use. A vision model turns one BMC screenshot (or capture frame) into a
+state, the visible text and a summary. A blank frame is recognised on the hub without a model, a frame read
+before comes from a cache, and `SCREEN_MAX_PER_HOUR` / `SCREEN_MIN_INTERVAL_S` cap the model calls.
+
 `routine.py` is the agent's unattended routine work (`docs/ROUTINE-CHECKS.md`). `kvm-routine.timer` runs
 `hub.py routine-sweep` once a day: a read-only sweep of every server (power, sensors, chassis faults, the event
 log) that writes a dated report to `/var/lib/kvm/agent/routine/reports/`, files findings in `routine.json`
@@ -92,5 +108,11 @@ BIOS setup on boards without them, like the X9) with a profile and proposes the 
 settings (the reset stays a separate approved action); an X9 plan is a checklist a person follows. Plans and
 records are kept in `/var/lib/kvm/agent/bios.json`.
 
-Tests: `make test-bios-optimize` (fake Redfish BIOS, plans, approval, the API), `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-routine` (the sweep and the clear, then end to end: the timer's command, the Hub API, an admin's approval and the fake X9), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
+`thermal_tuning.py` is fan tuning (`docs/FANS.md`, "Tuning", `/hub/api/thermal`). It reads the BMC sidecar's
+rule-based suggestion (`GET /thermal-tuning` on loopback, `KVM_BMC_SIDECAR_URL`), puts it up for an admin's
+approval through `AgentHost.open_proposal` (kind `thermal`), applies an approved plan through the sidecar's
+`/thermal-policy`, checks the temperatures after 30 min and reverts a slower-fan change that let a sensor reach
+its limit. Off by default; plans are kept in `/var/lib/kvm/agent/thermal-tuning.json`.
+
+Tests: `make test-bios-optimize` (fake Redfish BIOS, plans, approval, the API), `make test-thermal-tuning` (the suggestion rules, plans, approval, check and revert against a real sidecar on loopback, the API), `make test-recovery` (the playbook with a fake BMC, health check and clock), `make test-routine` (the sweep and the clear, then end to end: the timer's command, the Hub API, an admin's approval and the fake X9), `make test-hub-gateway` (fake X9, stub console sign-in, fake Anthropic client and a fake
 OpenAI-compatible server) and `tests/hub_ui.test.cjs`, `tests/servers_ui.test.cjs` in `make test-frontend`.

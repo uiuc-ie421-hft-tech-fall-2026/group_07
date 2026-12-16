@@ -144,9 +144,16 @@ test-bmc:
 test-bmc-sidecar:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_sidecar test_bmc_ipmi_sidecar
 
-# Fan control: decisions, hand-back failsafes, IPMI commands and the sidecar API.
+# Fan control: decisions, hand-back failsafes, IPMI commands and the sidecar API; auto mode end to end
+# on a fake X10DRU (Redfish Thermal + X10 IPMI fan commands) and advice from IPMI SDR on a fake X9.
 test-bmc-fans:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_fans
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_fans test_bmc_fans_e2e
+
+# Fan tuning (D4): the rule-based suggestion, /thermal-tuning, the hub's plans, approval, apply, check, revert.
+.PHONY: test-thermal-tuning
+test: test-thermal-tuning
+test-thermal-tuning:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning
 
 test-bmc-mcp:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia
@@ -155,7 +162,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_hub_lan_guard
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_hub_lan_guard test_racks
 
 test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy
@@ -267,6 +274,19 @@ test-diagnostic-run:
 
 test-recovery:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_recovery
+
+# Screen reading (S6): blank-frame checks, reply validation, cache, rate limit, providers, read_screen, routes.
+.PHONY: test-screen-read
+test: test-screen-read
+test-screen-read:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read
+
+# Power supplies and hardware profiles: IPMI and Redfish supply states, expected against detected, the
+# profile store, the "info needed" questions, the model's lookup, the /hub/api/hardware routes and ai-status.
+.PHONY: test-hardware-profile
+test: test-hardware-profile
+test-hardware-profile:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_power_supplies test_hardware_profile
 
 # BIOS optimize mode: catalog, fake Redfish BIOS, plans, approval, apply, verify, the /hub/api/bios routes.
 .PHONY: test-bios-optimize

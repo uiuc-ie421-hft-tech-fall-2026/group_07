@@ -1,0 +1,542 @@
+"""Agent-driven fan tuning (SEMESTER-MVP D4): the hub suggests a thermal-policy change from the fan
+controller's history, an admin approves it, the hub applies it and checks the result.
+
+Where things live:
+
+- The history and the rule-based suggestion are the BMC sidecar's (services/kvm-bmc: fans.py keeps a
+  six-hour history per zone and sensor class, tuning.py turns it into a suggestion). The hub reads
+  them from the sidecar's loopback API, GET /thermal-tuning, which the hosted agent reaches through
+  the suggest_thermal_tuning tool and explains in chat. Reading changes nothing.
+- A plan is a suggestion an operator, or the agent (propose_thermal_tuning), put up for approval. It
+  goes to a person through the same approval as the hosted agent's own actions
+  (AgentHost.open_proposal); the call is apply_thermal_plan, which needs access=full, so only an admin
+  may approve, whether the change tightens or loosens cooling.
+- After approval the hub posts the change to the sidecar's /thermal-policy with admin=true, the same
+  route kvm-web proxies as /api/bmc/thermal-policy. The sidecar checks every target against the
+  controller's bounds again; class limits, the 100 % overrides and the hand-back rules never change.
+- After the settling window (SETTLE_S) the hub asks the sidecar whether every sensor stayed under its
+  limit with nothing forced to full speed and no hand-back since the change. If not, and the change
+  loosened cooling, the hub puts the previous policy back at once (that only tightens cooling again)
+  and raises an alert. A rollback of a verified plan is a new plan, approved the same way.
+
+Nothing is proposed while tuning mode is off (the default); an admin turns it on in the console's BMC tab
+(Tuning suggestion, Allow tuning proposals).
+Every proposal, decision, apply, check and revert is in the hub's audit log, which kvm-mcp copies to
+the console's audit log (console_audit.py). A plan nobody decides within APPROVAL_TTL_S expires, and
+one still waiting when the hub restarts is dropped.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from ipmi import IpmiError
+
+STATE_FILE = "thermal-tuning.json"
+APPROVAL_TTL_S = 4 * 3600
+SETTLE_S = 30 * 60
+MAX_PLANS = 50
+SIDECAR_URL = "http://127.0.0.1:8002"
+ROLE_RANK = {"viewer": 0, "operator": 1, "admin": 2}
+PLAN_RE = re.compile(r"t[0-9a-f]{8,24}")
+FINAL = ("declined", "expired", "superseded", "withdrawn", "verified", "out_of_bounds", "reverted",
+         "apply_failed")
+
+
+class TuningError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def copy(value):
+    return json.loads(json.dumps(value, default=str))
+
+
+def label(name):
+    return name.upper() if name in ("cpu", "vrm", "pch") else name.capitalize()
+
+
+class Sidecar:
+    """The kvm-bmc sidecar's loopback API (services/kvm-bmc/main.py)."""
+
+    def __init__(self, url=None, timeout=15):
+        self.url = (url or os.environ.get("KVM_BMC_SIDECAR_URL") or SIDECAR_URL).rstrip("/")
+        self.timeout = timeout
+
+    def request(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.url + path, data=data, method=method,
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read(1 << 20))
+        except urllib.error.HTTPError as error:
+            try:
+                reply = json.loads(error.read(4096))
+            except ValueError:
+                reply = {}
+            code = reply.get("error") if isinstance(reply, dict) else None
+            detail = reply.get("detail") if isinstance(reply, dict) else None
+            if code == "fans_unavailable":
+                raise TuningError("fan control is not set up on this hub (ENABLED=1 in /etc/kvm/bmc.conf)", 503) \
+                    from error
+            raise TuningError(f"the BMC sidecar refused it ({code or error.code}" + (f": {detail}" if detail else "")
+                              + ")", 409 if error.code in (400, 403, 409) else 502) from error
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise TuningError("the BMC sidecar (kvm-bmc) is not answering", 503) from error
+
+
+class ThermalTuner:
+    def __init__(self, hub, agents, state_dir, sidecar=None, clock=time.time, approval_ttl=APPROVAL_TTL_S,
+                 settle_s=SETTLE_S):
+        self.hub = hub
+        self.agents = agents
+        self.sidecar = sidecar or Sidecar()
+        self.clock = clock
+        self.approval_ttl = approval_ttl
+        self.settle_s = settle_s
+        self.path = Path(state_dir) / STATE_FILE
+        self.lock = threading.Lock()
+        self.checking = threading.Lock()
+        self._stop = threading.Event()
+        self.state = self._load()
+        hub.thermal = self  # the MCP tools (thermal.py's tool specs in server.py) reach the plans through this
+
+    # State ----------------------------------------------------------------------------------
+
+    def _load(self):
+        empty = {"mode": {"enabled": False, "changed_by": None, "changed_at": None}, "plans": []}
+        try:
+            state = json.loads(self.path.read_text())
+            if not isinstance(state, dict) or not isinstance(state.get("plans"), list):
+                raise ValueError("not a thermal tuning state file")
+        except FileNotFoundError:
+            return empty
+        except (OSError, ValueError) as error:
+            print(f"kvm-hub: ignoring unreadable {self.path}: {error}", file=sys.stderr, flush=True)
+            return empty
+        state.setdefault("mode", empty["mode"])
+        changed = False
+        for plan in state["plans"]:
+            if plan.get("state") == "awaiting_approval":
+                plan.update(state="expired", detail="The hub restarted before anyone decided; nothing was done.")
+                changed = True
+            elif plan.get("state") == "applying":
+                plan.update(state="apply_failed", detail="The hub restarted while applying; read the policy on the "
+                                                         "BMC tab before trying again.")
+                changed = True
+        if changed:
+            self._write(state)
+        return state
+
+    def _write(self, state):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                json.dump(state, handle, separators=(",", ":"), default=str)
+            os.replace(temporary, self.path)
+        except OSError as error:
+            print(f"kvm-hub: could not save {self.path}: {error}", file=sys.stderr, flush=True)
+
+    def _save(self):
+        self.state["plans"] = self.state["plans"][-MAX_PLANS:]
+        self._write(self.state)
+
+    def _plan(self, plan_id):
+        plan = next((p for p in self.state["plans"] if p["id"] == plan_id), None)
+        if plan is None:
+            raise TuningError("no such plan", 404)
+        return plan
+
+    def _update(self, plan_id, **fields):
+        with self.lock:
+            plan = self._plan(plan_id)
+            plan.update(fields)
+            self._save()
+            return copy(plan)
+
+    def _audit(self, tool, actor, ok=True, **arguments):
+        self.hub.audit({"tool": tool, "actor": actor, "ok": ok, "arguments": arguments})
+
+    def _note(self, plan, text, kind="assistant"):
+        if plan.get("conversation"):
+            self.agents.note(plan["conversation"], text, kind=kind)
+
+    def _expire(self):
+        now = self.clock()
+        expired = []
+        with self.lock:
+            for plan in self.state["plans"]:
+                if plan["state"] == "awaiting_approval" and now - plan["created_at"] > self.approval_ttl:
+                    plan.update(state="expired", detail=f"Nobody decided within {self.approval_ttl // 60} min; "
+                                                        "nothing was done.")
+                    expired.append(plan)
+            if expired:
+                self._save()
+        for plan in expired:
+            if plan.get("conversation"):
+                self.agents.close_proposal(plan["conversation"], "This fan tuning plan expired; nothing was done.")
+
+    # Reading ----------------------------------------------------------------------------------
+
+    def report(self, since=None):
+        return self.sidecar.request("GET", "/thermal-tuning" + (f"?since={int(since)}" if since is not None else ""))
+
+    def suggest(self, actor="console"):
+        """The sidecar's suggestion and the figures behind it. Changes nothing."""
+        report = self.report()
+        with self.lock:
+            enabled = self.state["mode"]["enabled"]
+        return {"mode_enabled": enabled, "suggestion": report["proposal"], "policy": report["policy"],
+                "history": report["history"], "fault": report.get("fault"), "engaged": report.get("engaged")}
+
+    # Plans ------------------------------------------------------------------------------------
+
+    def propose(self, actor="console", note=None):
+        """Store the current suggestion as a plan and put it up for an admin's approval."""
+        self._expire()
+        with self.lock:
+            enabled = self.state["mode"]["enabled"]
+        if not enabled:
+            raise TuningError("fan tuning is off; an admin allows tuning proposals in the console's BMC tab "
+                              "(Tuning suggestion)", 409)
+        report = self.report()
+        suggestion = report["proposal"]
+        if suggestion["status"] != "change":
+            raise TuningError("nothing to propose: " + " ".join(suggestion["reasons"] or ["no change suggested"]), 409)
+        policy = report["policy"]
+        plan = self._new_plan("tune", suggestion["changes"], policy, actor, note,
+                              reasons=suggestion["reasons"], warnings=suggestion["warnings"],
+                              loosens=suggestion["loosens"], summary=suggestion["summary"])
+        return self._propose(plan, actor)
+
+    def _new_plan(self, kind, changes, policy, actor, note, reasons, warnings, loosens, summary=None, rollback_of=None):
+        before = {"profile": policy["profile"],
+                  "targets": {name: (policy.get("targets") or {}).get(name)
+                              for name in (changes.get("targets") or {})}}
+        note = (str(note).strip()[:500] or None) if note else None
+        return {"id": f"t{time.time_ns():x}"[:25], "kind": kind, "state": "preview", "created_at": self.clock(),
+                "created_by": actor, "note": note, "changes": copy(changes), "before": before,
+                "mode": policy["mode"], "loosens": bool(loosens), "reasons": list(reasons),
+                "warnings": list(warnings), "summary": summary, "rollback_of": rollback_of, "conversation": None,
+                "approval": None, "apply": None, "verification": None, "detail": None,
+                "settle_s": self.settle_s}
+
+    def _propose(self, plan, actor):
+        superseded = []
+        with self.lock:
+            for old in self.state["plans"]:
+                if old["state"] == "awaiting_approval":
+                    old.update(state="superseded", detail=f"Replaced by plan {plan['id']}.")
+                    superseded.append(old)
+            plan["state"] = "awaiting_approval"
+            self.state["plans"].append(plan)
+            self._save()
+        for old in superseded:
+            if old.get("conversation"):
+                self.agents.close_proposal(old["conversation"], f"Replaced by a newer fan tuning plan ({plan['id']}).")
+        title = ("Fan tuning: " + self.describe(plan["changes"]) if plan["kind"] == "tune"
+                 else f"Fan tuning: roll back plan {plan['rollback_of']}")
+        conversation = self.agents.open_proposal(
+            title, self.proposal_text(plan), {"name": "apply_thermal_plan", "arguments": {"plan": plan["id"]}},
+            lambda approved, user, _conversation: self.decided(plan["id"], approved, user), kind="thermal")
+        plan = self._update(plan["id"], conversation=conversation.id)
+        self._audit("thermal_proposal", actor, plan=plan["id"], kind=plan["kind"], changes=plan["changes"],
+                    before=plan["before"], loosens=plan["loosens"])
+        return plan
+
+    @staticmethod
+    def describe(changes):
+        parts = []
+        if changes.get("profile"):
+            parts.append(f"profile {changes['profile']}")
+        for name, value in sorted((changes.get("targets") or {}).items()):
+            parts.append(f"{label(name)} target " + (f"{value} °C" if value is not None else "back to default"))
+        return ", ".join(parts) or "no change"
+
+    def proposal_text(self, plan):
+        lines = []
+        before = plan["before"]
+        if plan["changes"].get("profile"):
+            lines.append(f"- Profile: {before['profile']} -> {plan['changes']['profile']}")
+        for name, value in sorted((plan["changes"].get("targets") or {}).items()):
+            old = before["targets"].get(name)
+            lines.append(f"- {label(name)} target: {old if old is not None else 'built-in'} -> "
+                         f"{value if value is not None else 'built-in'}" + (" °C" if value is not None else ""))
+        why = "\n".join("- " + reason for reason in plan["reasons"])
+        text = f"Change the fan controller's thermal policy:\n" + "\n".join(lines)
+        if why:
+            text += "\n\nWhy:\n" + why
+        if plan.get("note"):
+            text += "\n\nThe agent adds: " + plan["note"]
+        effect = ("This runs the fans slower (it loosens cooling)." if plan["loosens"] else
+                  "This runs the fans harder (it tightens cooling).")
+        if plan["mode"] != "auto":
+            effect += (f" Fan control is in {plan['mode']} mode, so the change shows in the hub's advice and takes "
+                       "effect on the fans only in auto mode.")
+        minutes = max(1, plan["settle_s"] // 60)
+        text += (f"\n\n{effect} Approving sends it to the sidecar's thermal policy. Class limits, full speed on a "
+                 f"critical sensor and the hand-back to the BMC do not change. After {minutes} min the hub checks "
+                 "that every sensor stayed under its limit" +
+                 (" and, if one did not, puts the previous policy back by itself." if plan["loosens"] else "."))
+        if plan["warnings"]:
+            text += "\n\nNote:\n" + "\n".join("- " + warning for warning in plan["warnings"])
+        return text
+
+    def decided(self, plan_id, approved, user):
+        with self.lock:
+            plan = next((p for p in self.state["plans"] if p["id"] == plan_id), None)
+            if plan is None or plan["state"] != "awaiting_approval":
+                return
+            plan = copy(plan)
+        now = self.clock()
+        approval = {"decision": "approved" if approved else "declined", "by": user, "at": now}
+        if not approved:
+            self._update(plan_id, state="declined", approval=approval, detail=f"{user} declined; nothing was done.")
+            self._note(plan, f"{user} declined. The thermal policy was not changed.")
+            return
+        if now - plan["created_at"] > self.approval_ttl:
+            self._update(plan_id, state="expired", approval=approval,
+                         detail="Approved after the plan expired; nothing was done.")
+            self._note(plan, "This plan had expired, so nothing was done. Ask for a new suggestion.", kind="error")
+            return
+        self._update(plan_id, state="approved", approval=approval)
+        self._note(plan, f"Approved by {user}. Applying: {self.describe(plan['changes'])}.")
+        try:
+            self.hub.call("apply_thermal_plan", {"plan": plan_id},
+                          caller={"name": f"thermal-tuning (approved by {user})", "access": "full"})
+        except Exception as error:  # apply() records its own failures once it has started
+            with self.lock:
+                current = self._plan(plan_id)
+                early = current["state"] == "approved"
+                if early:
+                    current.update(state="apply_failed", detail=f"Not applied: {str(error)[:300]}")
+                    self._save()
+            if early:
+                self._note(plan, f"The thermal policy was not changed: {error}", kind="error")
+
+    def apply(self, plan_id):
+        """Send an approved plan to the sidecar's thermal policy. Refuses any plan a person has not
+        approved on the Hub page; called through the apply_thermal_plan tool."""
+        if not isinstance(plan_id, str) or not PLAN_RE.fullmatch(plan_id):
+            raise IpmiError("no such fan tuning plan", "invalid")
+        with self.lock:
+            try:
+                plan = self._plan(plan_id)
+            except TuningError as error:
+                raise IpmiError(str(error), "invalid") from error
+            if plan["state"] != "approved" or (plan.get("approval") or {}).get("decision") != "approved":
+                raise IpmiError(f"plan {plan_id} is {plan['state']}; only a plan an admin approved on the Hub page "
+                                "can be applied", "denied")
+            plan["state"] = "applying"
+            self._save()
+            plan = copy(plan)
+        try:
+            policy = self.sidecar.request("GET", "/thermal-policy")
+            drifted = []
+            if plan["changes"].get("profile") and policy["profile"] != plan["before"]["profile"]:
+                drifted.append(f"profile is {policy['profile']}")
+            for name, old in plan["before"]["targets"].items():
+                if (policy.get("targets") or {}).get(name) != old:
+                    drifted.append(f"{name} target")
+            if drifted:
+                raise TuningError("the thermal policy changed since the plan was made (" + ", ".join(drifted) +
+                                  "); ask for a new suggestion", 409)
+            result = self.sidecar.request("POST", "/thermal-policy", {**plan["changes"], "admin": True})
+        except TuningError as error:
+            plan = self._update(plan_id, state="apply_failed", detail=f"Not applied: {error}")
+            self._note(plan, f"The thermal policy was not changed: {error}", kind="error")
+            raise IpmiError(str(error), "failed") from error
+        now = self.clock()
+        detail = (f"Applied. The hub checks the temperatures at {time.strftime('%H:%M', time.localtime(now + plan['settle_s']))}"
+                  f" ({plan['settle_s'] // 60} min).")
+        plan = self._update(plan_id, state="settling", detail=detail,
+                            apply={"at": now, "check_at": now + plan["settle_s"], "profile": result.get("profile"),
+                                   "targets": result.get("targets"), "mode": result.get("mode")})
+        self._note(plan, detail)
+        return {"plan": plan_id, "state": "settling", "profile": result.get("profile"),
+                "targets": result.get("targets"), "check_at": plan["apply"]["check_at"]}
+
+    def verify(self, plan_id, actor):
+        """Did the temperatures stay in bounds since the plan was applied? A loosening change that let a
+        sensor reach its limit is reverted at once."""
+        with self.checking:
+            with self.lock:
+                plan = copy(self._plan(plan_id))
+            if plan["state"] not in ("settling", "unverified", "verified", "out_of_bounds"):
+                raise TuningError(f"plan {plan_id} is {plan['state']}; nothing to check", 409)
+            first = plan["state"] in ("settling", "unverified")  # a later re-check never reverts
+            report = self.report(since=plan["apply"]["at"])
+            check = report["check"]
+            result = {"at": self.clock(), "by": actor, "status": check["status"], "problems": check["problems"],
+                      "samples": check["samples"], "summary": check["summary"]}
+            if check["status"] == "in_bounds":
+                state = "verified"
+                detail = (f"Every sensor stayed under its limit over {check['samples']} samples since the change, with "
+                          "nothing forced to full speed.")
+            elif check["status"] == "not_enough_data":
+                state = "unverified"
+                detail = (f"Only {check['samples']} samples since the change (telemetry missing?); press Verify again "
+                          "later.")
+            else:
+                state = "out_of_bounds"
+                detail = "Out of bounds since the change: " + "; ".join(check["problems"][:5]) + "."
+            plan = self._update(plan_id, state=state, detail=detail, verification=result)
+            self._audit("thermal_verify", actor, ok=state == "verified", plan=plan_id, state=state,
+                        problems=check["problems"][:5])
+            self._note(plan, f"Check ({actor}): {detail}", kind="assistant" if state != "out_of_bounds" else "error")
+            if state == "out_of_bounds" and first and plan["loosens"]:
+                plan = self._revert(plan)
+            elif state == "out_of_bounds":
+                self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
+            return plan
+
+    def _revert(self, plan):
+        """Put the policy from before a loosening plan back. It only tightens cooling again."""
+        body = {"targets": dict(plan["before"]["targets"])} if plan["before"]["targets"] else {}
+        if plan["changes"].get("profile"):
+            body["profile"] = plan["before"]["profile"]
+        try:
+            self.sidecar.request("POST", "/thermal-policy", {**body, "admin": True})
+        except TuningError as error:
+            detail = f"{plan['detail']} Putting the previous policy back failed ({error}): restore it on the BMC tab."
+            self._audit("thermal_revert", "thermal-tuning", ok=False, plan=plan["id"], error=str(error))
+            self.agents.record_alert(f"ALERT: fan tuning plan {plan['id']} went out of bounds and could not be "
+                                     f"reverted: {error}", plan.get("conversation"))
+            plan = self._update(plan["id"], detail=detail)
+            self._note(plan, detail, kind="error")
+            return plan
+        detail = f"{plan['detail']} The previous policy is back ({self.describe(body)})."
+        self._audit("thermal_revert", "thermal-tuning", plan=plan["id"], restored=body)
+        self.agents.record_alert(f"Fan tuning plan {plan['id']} let a sensor reach its limit; the previous policy is "
+                                 "back.", plan.get("conversation"), status="warn")
+        plan = self._update(plan["id"], state="reverted", detail=detail)
+        self._note(plan, detail)
+        return plan
+
+    def rollback(self, plan_id, actor):
+        """Propose a new plan that puts the policy from before `plan_id` back."""
+        self._expire()
+        with self.lock:
+            plan = copy(self._plan(plan_id))
+        if plan["state"] not in ("settling", "verified", "unverified", "out_of_bounds") or plan["kind"] != "tune":
+            raise TuningError(f"plan {plan_id} is {plan['state']}; there is nothing to roll back", 409)
+        policy = self.sidecar.request("GET", "/thermal-policy")
+        changes = {}
+        if plan["changes"].get("profile"):
+            changes["profile"] = plan["before"]["profile"]
+        if plan["before"]["targets"]:
+            changes["targets"] = dict(plan["before"]["targets"])
+        # A suggestion either tightens or loosens cooling (tuning.py never mixes the two), so undoing it
+        # does the opposite.
+        rollback = self._new_plan("rollback", changes, policy, actor, None,
+                                  reasons=[f"Back to the policy from before plan {plan_id}."], warnings=[],
+                                  loosens=not plan["loosens"], rollback_of=plan_id)
+        return self._propose(rollback, actor)
+
+    def cancel(self, plan_id, actor):
+        with self.lock:
+            plan = self._plan(plan_id)
+            if plan["state"] != "awaiting_approval":
+                raise TuningError(f"plan {plan_id} is {plan['state']}, not waiting for approval", 409)
+            plan.update(state="withdrawn", detail=f"Withdrawn by {actor}; nothing was done.")
+            self._save()
+            plan = copy(plan)
+        if plan.get("conversation"):
+            self.agents.close_proposal(plan["conversation"], f"{actor} withdrew this fan tuning plan; nothing was done.")
+        self._audit("thermal_withdraw", actor, plan=plan_id)
+        return plan
+
+    def set_mode(self, enabled, actor):
+        if not isinstance(enabled, bool):
+            raise TuningError("enabled must be true or false")
+        with self.lock:
+            self.state["mode"] = {"enabled": enabled, "changed_by": actor, "changed_at": self.clock()}
+            self._save()
+            mode = dict(self.state["mode"])
+        self._audit("thermal_tuning_mode", actor, enabled=enabled)
+        return mode
+
+    def status(self):
+        self._expire()
+        with self.lock:
+            return {"mode": dict(self.state["mode"]), "approval_ttl_s": self.approval_ttl, "settle_s": self.settle_s,
+                    "plans": copy(self.state["plans"][-20:][::-1])}
+
+    def get(self, plan_id):
+        self._expire()
+        with self.lock:
+            return copy(self._plan(plan_id))
+
+    # Background: check plans whose settling window has passed ------------------------------------
+
+    def poll_once(self):
+        self._expire()
+        now = self.clock()
+        with self.lock:
+            due = [p["id"] for p in self.state["plans"] if p["state"] == "settling" and now >= p["apply"]["check_at"]]
+        for plan_id in due:
+            try:
+                self.verify(plan_id, "thermal-tuning")
+            except TuningError as error:  # the sidecar is down: try again at the next poll
+                print(f"kvm-hub: fan tuning check of {plan_id} waits: {error}", file=sys.stderr, flush=True)
+        return due
+
+    def poll_forever(self, interval=60):
+        while not self._stop.is_set():
+            try:
+                self.poll_once()
+            except Exception as error:  # never let the poller die
+                print(f"thermal-tuning: {error}", file=sys.stderr, flush=True)
+            self._stop.wait(interval)
+
+    def stop(self):
+        self._stop.set()
+
+    # HTTP --------------------------------------------------------------------------------------
+
+    def route(self, method, path, read_json, user, role):
+        """Answer /hub/api/<path> for paths under thermal; returns (status, payload)."""
+        rank = ROLE_RANK.get(role, -1)
+
+        def need(wanted):
+            if rank < ROLE_RANK[wanted]:
+                raise TuningError(f"{wanted} role required", 403)
+
+        try:
+            if path == "thermal" and method == "GET":
+                return 200, dict(self.status(), role=role)
+            if path == "thermal/mode" and method == "PUT":
+                need("admin")
+                return 200, {"mode": self.set_mode(read_json().get("enabled"), user)}
+            if path == "thermal/suggest" and method == "GET":
+                return 200, self.suggest(user)
+            if path == "thermal/plans" and method == "POST":
+                need("operator")
+                return 201, {"plan": self.propose(user, read_json().get("note"))}
+            match = re.fullmatch(r"thermal/plans/(t[0-9a-f]{8,24})(?:/(verify|rollback|cancel))?", path)
+            if match:
+                plan_id, action = match.groups()
+                if action is None and method == "GET":
+                    return 200, {"plan": self.get(plan_id)}
+                if action and method == "POST":
+                    need("operator")
+                    if action == "verify":
+                        return 200, {"plan": self.verify(plan_id, user)}
+                    if action == "rollback":
+                        return 201, {"plan": self.rollback(plan_id, user)}
+                    return 200, {"plan": self.cancel(plan_id, user)}
+            return 404, {"error": "not found"}
+        except TuningError as error:
+            return error.status, {"error": str(error)}
+        except IpmiError as error:
+            return 503, {"error": str(error)}
