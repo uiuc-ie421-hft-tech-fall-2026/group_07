@@ -89,6 +89,11 @@ class ImageUrlTest(unittest.TestCase):
         status = '<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n<DEVICE ID="1" STATUS="255"/>\n' \
                  '<DEVICE ID="2" STATUS="1"/>\n</VM>'
         self.assertEqual(vmedia.aten_status(status), {1: 255, 2: 1})
+        live_x9 = '<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n' \
+                  '<DEVICE ID="0" STATUS="255"/>\n<DEVICE ID="1" STATUS="255"/>\n</VM>'
+        self.assertEqual(vmedia.aten_status(live_x9), {0: 255, 1: 255})
+        self.assertEqual(vmedia.aten_device_ids(vmedia.aten_status(live_x9)), (0, 1))
+        self.assertEqual(vmedia.aten_device_ids(vmedia.aten_status(status)), (1, 2))
         for text in ('<?xml version="1.0" ?><VM><CODE NO="2"/></VM>', "<html>login</html>", "",
                      '<VM><CODE NO="1"/><DEVICE ID="1" STATUS="255"/></VM>'):
             with self.subTest(text=text), self.assertRaises(vmedia.ImageError):
@@ -157,7 +162,7 @@ class FakeAtenVirtualMedia(http.server.ThreadingHTTPServer):
                 if fake.pending is not None:
                     fake.pending -= 1
                     if fake.pending <= 0:
-                        fake.devices[2], fake.pending = 1, None
+                        fake.devices[max(fake.devices)], fake.pending = 1, None
                 devices = "".join(f'<DEVICE ID="{n}" STATUS="{s}"/>\n' for n, s in sorted(fake.devices.items()))
                 return self.reply(f'<?xml version="1.0" ?>\n<VM>\n<CODE NO="1"/>\n{devices}</VM>\n'.encode(),
                                   {"Content-Type": "text/xml"})
@@ -175,7 +180,7 @@ class FakeAtenVirtualMedia(http.server.ThreadingHTTPServer):
                     fake.pending = fake.delay
                 return self.reply(b"VMCOMCODE=001")
             if self.path == "/cgi/uisopout.cgi":
-                fake.devices[2], fake.pending = 255, None
+                fake.devices[max(fake.devices)], fake.pending = 255, None
                 return self.reply(b"VMCOMCODE=001")
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -237,6 +242,15 @@ class X9VirtualMediaTest(unittest.TestCase):
         self.assertEqual((result["inserted"], result["ejected"]), (False, IMAGE))
         self.assertEqual(len(self.web.posts("/cgi/uisopout.cgi")), 1)
         self.assertFalse(self.driver.virtual_media_status()["devices"][0]["inserted"])
+
+    def test_live_x9_zero_based_device_numbers(self):
+        self.web.devices = {0: 255, 1: 255}
+        status = self.driver.virtual_media_status()
+        self.assertEqual([device["device"] for device in status["devices"]], [1, 0])
+        self.assertFalse(status["devices"][0]["inserted"])
+        self.assertTrue(self.driver.mount_virtual_media(vmedia.parse_image(IMAGE))["inserted"])
+        self.assertTrue(self.driver.virtual_media_status()["devices"][0]["inserted"])
+        self.assertFalse(self.driver.unmount_virtual_media()["inserted"])
 
     def test_a_share_the_bmc_cannot_mount_is_reported(self):
         self.web.share_ok = False
