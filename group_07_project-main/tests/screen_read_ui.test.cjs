@@ -60,6 +60,7 @@ function page(canRead, servers) {
   nodes["screen-card"].hidden = true;
   const document = documentDouble(nodes);
   const requests = [];
+  let reads = 0;   // the model calls the hub reports: one more after each screen read
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/screen_read.js"), "utf8"), {
     document,
     fetch: async (url, options) => {
@@ -67,9 +68,11 @@ function page(canRead, servers) {
       requests.push([url, method, options && options.body]);
       if (url === "/hub/api/screen") {
         return { ok: true, status: 200, json: async () => ({ can_read: canRead, servers,
-          settings: { provider: "anthropic", model: "claude-opus-5-5", vision: true, max_per_hour: 30, min_interval_s: 20 } }) };
+          settings: { provider: "anthropic", model: "claude-opus-5-5", vision: true, max_per_hour: 30, min_interval_s: 20,
+            model_calls_last_hour: reads } }) };
       }
       if (url === "/hub/api/screen/b") return { ok: false, status: 409, json: async () => ({ error: "b has no screen source" }) };
+      reads += 1;
       return { ok: true, status: 200, json: async () => ({ server: "x9", reading: BIOS }) };
     },
   });
@@ -93,8 +96,12 @@ test("operators read a screen and see the reading next to its frame", async () =
   assert.equal(nodes["screen-read"].hidden, false);
   assert.equal(nodes["screen-text-box"].hidden, true);
 
+  assert.match(nodes["screen-settings"].textContent, /\(0 used\)/);
   await nodes["screen-read"].listeners.click();
-  assert.deepEqual(requests.at(-1), ["/hub/api/screen/x9", "POST", "{}"]);
+  assert.deepEqual(requests.at(-2), ["/hub/api/screen/x9", "POST", "{}"]);
+  // The read may have called the model, so the calls used are read again.
+  assert.deepEqual(requests.at(-1), ["/hub/api/screen", "GET", undefined]);
+  assert.match(nodes["screen-settings"].textContent, /\(1 used\)/);
   assert.equal(nodes["screen-state"].textContent, "BIOS setup: Aptio Setup Utility on the Boot tab.");
   assert.equal(nodes["screen-card"].dataset.state, "ok");
   assert.equal(nodes["screen-text"].textContent, "Aptio Setup Utility\nMain  Advanced  Boot");

@@ -44,7 +44,12 @@ function fanZoneRows(state) {
 function fanModeAvailability(state, role) {
   const result = {};
   for (const mode of Object.keys(FAN_MODES)) result[mode] = { enabled: true, reason: "" };
-  if (!state?.control_enabled) {
+  if (role === "viewer") {
+    // kvm-web refuses a viewer's POST /api/bmc/fans; say so instead of offering the buttons.
+    for (const mode of Object.keys(FAN_MODES)) {
+      result[mode] = { enabled: false, reason: "Only an operator or admin can change the fan settings." };
+    }
+  } else if (!state?.control_enabled) {
     result.auto = { enabled: false, reason: "Set FAN_CONTROL=1 in /etc/kvm/bmc.conf on the hub to allow this." };
   } else if (role !== "admin") {
     result.auto = { enabled: false, reason: "Only an admin can hand the fans to the hub." };
@@ -186,7 +191,7 @@ if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded
     }
     if (profile) {
       profile.value = state.profile || "balanced";
-      profile.disabled = busy;
+      profile.disabled = busy || role === "viewer";
     }
     if (note) {
       const reason = state.mode !== "auto" && available.auto.reason ? ` ${available.auto.reason}` : "";

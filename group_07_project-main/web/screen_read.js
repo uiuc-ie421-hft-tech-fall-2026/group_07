@@ -159,6 +159,9 @@
       server.reading = result.reading;
       server.has_frame = server.has_frame || !!(result.reading && result.reading.frame);
       showError(null);
+      // The read may have called the model: show the calls used now, not those from the page load.
+      const fresh = await api("screen").catch(() => null);
+      if (fresh && fresh.settings) state.settings = fresh.settings;
     } catch (error) {
       showError(error);
     }

@@ -19,7 +19,8 @@ Where things live:
   loosened cooling, the hub puts the previous policy back at once (that only tightens cooling again)
   and raises an alert. A rollback of a verified plan is a new plan, approved the same way.
 
-Nothing is proposed while tuning mode is off (the default); an admin turns it on on the Hub page.
+Nothing is proposed while tuning mode is off (the default); an admin turns it on in the console's BMC tab
+(Tuning suggestion, Allow tuning proposals).
 Every proposal, decision, apply, check and revert is in the hub's audit log, which kvm-mcp copies to
 the console's audit log (console_audit.py). A plan nobody decides within APPROVAL_TTL_S expires, and
 one still waiting when the hub restarts is dropped.
@@ -206,7 +207,8 @@ class ThermalTuner:
         with self.lock:
             enabled = self.state["mode"]["enabled"]
         if not enabled:
-            raise TuningError("fan tuning is off; an admin turns it on on the Hub page", 409)
+            raise TuningError("fan tuning is off; an admin allows tuning proposals in the console's BMC tab "
+                              "(Tuning suggestion)", 409)
         report = self.report()
         suggestion = report["proposal"]
         if suggestion["status"] != "change":

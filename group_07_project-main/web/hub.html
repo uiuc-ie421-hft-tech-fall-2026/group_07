@@ -5,7 +5,7 @@
     <title>Hub · Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="styles.css" />
-    <script src="hub.js?v=keys1" defer></script>
+    <script src="hub.js?v=screen1" defer></script>
     <style>
       body.hub-page { overflow: auto; height: auto; min-height: 100vh; }
       .hub-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-5); }
@@ -190,6 +190,33 @@
             <input id="agent-summary-auto" type="checkbox" />
             Rewrite the Servers page summary when a server's state changes (at most every 5 minutes)
           </label>
+          <div class="hub-field" style="grid-column: 1 / -1">
+            <h3>Screen reading</h3>
+            <span class="hub-note">The model that reads a server's screen for read_screen, the recovery and diagnostic
+              playbooks and the Servers page's Screen card. Blank screens and frames read before never call it.
+              The agent can change these too, but a change to the screen provider or key waits for a person's approval.</span>
+          </div>
+          <label class="hub-field">Screen model provider
+            <select id="screen-provider">
+              <option value="">Same as the chat model</option>
+              <option value="anthropic">Claude (Anthropic)</option>
+              <option value="openai">OpenAI</option>
+              <option value="local">OpenAI-compatible API</option>
+              <option value="off">Off: recognise blank screens only</option>
+            </select>
+          </label>
+          <label class="hub-field">Screen model (must take images)
+            <input id="screen-model" class="hub-input" list="screen-model-list" autocomplete="off" spellcheck="false" />
+            <datalist id="screen-model-list"></datalist>
+            <select id="screen-key" aria-label="Key for the screen model"></select>
+          </label>
+          <label class="hub-field">Model reads an hour, all servers (0 = never)
+            <input id="screen-max-per-hour" type="number" min="0" max="600" />
+          </label>
+          <label class="hub-field">Seconds between model reads of one server
+            <input id="screen-min-interval" type="number" min="0" max="3600" />
+          </label>
+          <p id="screen-usage" class="hub-note" style="grid-column: 1 / -1"></p>
           <div class="hub-row" style="grid-column: 1 / -1">
             <button class="btn btn-primary" type="submit">Save</button>
             <button class="btn" type="button" id="agent-test">Test connection</button>
