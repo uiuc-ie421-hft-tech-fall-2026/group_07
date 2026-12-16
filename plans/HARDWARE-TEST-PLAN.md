@@ -334,9 +334,9 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | M1 | ~~The live denial sweep (T0).~~ Step 4 passed 2026-12-15. Steps 2–3 need a password typed by a person ([USER-TODO](USER-TODO.md) item 4). |
 | M2 | Opto board, wiring, polarity, interlock and pulse tests (T5). The Orange Pi pin backend (3.1) is written but untested on the hub. |
 | M3 | ~~A target PXE boot.~~ Proxy mode on VLAN 1 passed T8a–T8d on the X9, 2026-12-15. Isolated mode (T8e) still needs the boot adapter. |
-| M4 | Storage, NFS export, target boot, persistence marker (T9). Ready to run since 2026-12-15: `scripts/rescue_nfs_test.py apply` sets up an SD-card test export for the X9 only, and the checklist is `plans/07-diskless-netboot/04-t9-live-test.md`. It has not run on the hub. |
+| M4 | Storage, NFS export, target boot, persistence marker (T9). `scripts/rescue_nfs_test.py apply` stopped on the hub before changing state: the vendor kernel has neither NFSD nor file handles. A Ganesha VFS trial failed for the same kernel reason. A compatible kernel is needed before the checklist in `plans/07-diskless-netboot/04-t9-live-test.md` can run. |
 | M5 | VGA capture (3.2, T6). Hub keyboard or Pico keyboard on a target (T1/T4). |
-| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup; virtual media is built (2026-12-15, `docs/BMC-VIRTUAL-MEDIA.md`: the X9 needs an SMB1 share on the BMC VLAN, `scripts/bmc_vmedia_share.sh`) and has not run on the X9. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
+| M6 | ~~BMC power actions~~ (timed 2026-12-15, T7). SOL works for GRUB and BIOS setup. X9 virtual-media insert/status/eject passed live through the console route with a dedicated SMB1 share; target OS recognition and checksum remain. Fan duty: X9 refuses it; try the X10DRU's BMC. No vendor other than Supermicro X9 has been seen live. |
 | M7 | Screen interpretation on a live frame, CMOS approval gate on real pins (T11). A fix-action playbook exists since 2026-12-15 (hung host: propose a BMC reset, act on approval; `docs/HUNG-HOST-RECOVERY.md`) and has not yet run on the X9 (T12). |
 | M8 | Both fault runs (T12). |
 
@@ -350,7 +350,7 @@ Then run `python3 evaluation/score.py runs.json --output report.json`, and keep 
 | P5 | Boot and capture network adapters. |
 | D1 | BMC power and virtual media as the preferred path (T7). |
 | D2 | ~~Alert delivery~~ to a webhook passed 2026-12-15 (T10). Pointing it at a phone (ntfy or Discord) is a person's choice. |
-| D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves. An integration test runs the approval flow end to end on fakes. Not yet run on the hub. |
+| D3 | Built 2026-12-15 (`docs/ROUTINE-CHECKS.md`): a daily read-only sweep (`kvm-routine.timer`) with dated reports and new-finding alerts. A manual sweep completed on the hub and reported the X9 VBAT finding. When a BMC event log is nearly full, it saves the log and proposes a clear that an admin approves; that approval flow has only run on fakes. |
 | D4 | Fan control on a BMC that accepts it (X10DRU). The controller needs Redfish temperatures, which the X9 lacks. |
 
 ### Stretch and research
