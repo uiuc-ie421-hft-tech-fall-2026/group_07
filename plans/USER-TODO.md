@@ -55,7 +55,7 @@ Deploy `main` to the hub first (it has all four). Each item needs the hub with s
     - If retaining the share is unnecessary, undo with `sudo bash /opt/pikvm/scripts/bmc_vmedia_share.sh undo` and remove `vmedia_sources` from `[x9-lab]`.
 
     The share is SMB1, the only protocol the X9's BMC speaks. It is limited to the BMC's address on the BMC VLAN and is read-only.
-25. **The daily routine check (D3).** The timer was enabled and active after deployment. A manual `systemctl start kvm-routine.service` completed with `Result=success` on 2026-12-15 and wrote `/var/lib/kvm/agent/routine.json`. The Servers page card still needs a person to inspect it. Event-log clear proposals require the separate `ROUTINE_CLEAR_GRANT=1` plus target `access=full`; admin approval remains required.
+25. **The daily routine check (D3).** The timer was enabled and active after deployment. A manual `systemctl start kvm-routine.service` completed with `Result=success` on 2026-12-15 and wrote `/var/lib/kvm/agent/routine.json`. The Activity API shows the sweep with one new `x9-lab:attention:vbat` finding; it also shows the successful `mount_virtual_media` and `unmount_virtual_media` records from `kvm-mcp`. The Servers page card still needs a person to inspect it. Event-log clear proposals require the separate `ROUTINE_CLEAR_GRANT=1` plus target `access=full`; admin approval remains required.
 26. **BIOS optimize mode (S7).** Do this after item 3 (the battery), since a saved BIOS change was already lost once.
     - Open `/bios.html`, turn the mode on (admin), and record the X9's settings from BIOS setup.
     - Compare with the `netboot` profile and propose. Approve on the Hub page, then follow the checklist in the BMC console.
