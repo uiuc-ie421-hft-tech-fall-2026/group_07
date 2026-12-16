@@ -28,7 +28,7 @@
 .psu-hint { color: var(--text-faint); }
 .psu-info-link { height: 24px; padding: 0 8px; flex: none; }
 
-.hw-dialog { width: min(760px, 94vw); max-height: 88vh; overflow: auto; background: var(--bg-panel); color: var(--text);
+.hw-dialog { margin: auto; width: min(760px, 94vw); max-height: 88vh; overflow: auto; background: var(--bg-panel); color: var(--text);
   border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: var(--radius); padding: 0; }
 .hw-dialog::backdrop { background: rgba(0, 0, 0, .55); }
 .hw-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 16px;
