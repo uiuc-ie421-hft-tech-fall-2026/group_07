@@ -18,10 +18,13 @@ and power. The layout is stored on the hub and edited by admins in the browser.
 - **Missing**: servers in the layout that are no longer in `bmc-targets.ini` (renamed or
   removed). They stay in their place, drawn with a red dashed border, until an admin
   moves or removes them, so a rename never loses a position silently.
-- The legend counts racks, placed, unplaced and missing servers and the U in use.
+- The legend counts racks, placed, unplaced and missing servers and the U in use. Only
+  machines count: the IP-KVM console entry (`@console`) is a connection, not a server.
 
 Clicking a server opens what fits it: the IP-KVM console (this page's console view) for
-the console's machine, otherwise the server's card on the Servers page.
+the console's machine, otherwise the server's card on the Servers page. The console opens as
+`#console=<name>` for a server marked as the console's machine, so it shows that server's BMC video
+and uses capture video and the hub's keyboard and mouse for it; the `@console` entry opens `#console`.
 
 ## Setting it up (admin)
 
@@ -39,7 +42,8 @@ the console's machine, otherwise the server's card on the Servers page.
    Escape clears the selection.
 6. Tick **The IP-KVM console shows this server** on the BMC server that the IP-KVM is
    cabled to, so clicking it opens the console. Alternatively place **IP-KVM console**
-   itself (the `@console` entry). Only one item can be the console's machine.
+   itself (**IP-KVM console** under **Connection**, offered while nothing is the console's machine).
+   Only one item can be the console's machine.
 7. **Save layout**. Save stays disabled while there are problems or no changes;
    **Cancel** discards the edit.
 
@@ -61,7 +65,7 @@ Served by kvm-hub with the console's sign-in.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/hub/api/racks` | `{version, racks[], updated, updated_by, servers[], unplaced[], missing[], can_edit, limits}`; `ETag: "racks-<version>"`. Any role. |
+| GET | `/hub/api/racks` | `{version, racks[], updated, updated_by, servers[], unplaced[], missing[], console, can_edit, limits}`; `ETag: "racks-<version>"`. Any role. `servers`, `unplaced` and `missing` list `bmc-targets.ini` machines only; `console` is `{"id": "@console", "machine"}`, where `machine` is the server marked `console`, `@console` when that entry is placed, or null. |
 | PUT | `/hub/api/racks` | Body `{version, racks[]}` (or the header `If-Match: "racks-<version>"`). Admin. 200 with the GET shape plus `notes[]`; 400 `{error, problems[]}`; 409 `{error, current}` when someone saved since; 428 when no version is given. Audited `rack_layout_save`. |
 
 ## Layout format
@@ -83,7 +87,8 @@ Stored as `/var/lib/kvm/agent/racks.json` (the hub's state directory), written a
 ```
 
 - `server` is a `bmc-targets.ini` section name (the stable id) or `@console`, the local
-  IP-KVM console's machine. A name that is not a target is kept and reported as missing.
+  IP-KVM console's machine. A name that is not a target is kept and reported as missing;
+  `@console` is never missing or unplaced. Layouts saved with it keep working.
 - `kind` is `switch`, `pdu`, `patch-panel`, `blank` or `other`; `label` is free text (≤ 48).
 - `bottom` is the lowest U the item fills (U1 is the bottom of the rack); `height` is in U.
 - Limits: at most 16 racks and 240 items; heights 1 to 60 U; names ≤ 48 characters.

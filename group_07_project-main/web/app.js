@@ -128,6 +128,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   // --- State ---
   let invertScroll = false;
   let captureEnabled = false;
+  // Why the hub's keyboard and mouse may not be used now (they would reach another machine), or "".
+  let captureBlocked = "";
+  // Redraws the capture hint; set once the keyboard and mouse code below has started.
+  let refreshCaptureStatus = () => {};
   let pointerInCaptureArea = false;
   let mouseButtons = 0;
   // Absolute pointer: the target's cursor goes where the browser's is over the
@@ -246,8 +250,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bmcFrame = document.getElementById("bmc-video");
   const bmcVideoNote = document.getElementById("bmc-video-note");
   const videoSource = document.getElementById("video-source");
+  const bmcServerSelect = document.getElementById("bmc-server");
+  const bmcServerLabel = document.getElementById("bmc-server-label");
+  const stagePanel = document.getElementById("stage-empty");
   let videoSourcePreference = videoSource?.value || "auto";
-  let bmcAvailable = null;
+  let whepConnected = false;
+  let whepStartedAt = 0;
+  let stageTimer = null;
+  const STAGE_GRACE_MS = 5000;
   const consoleVisible = () => {
     const view = document.getElementById("console-view");
     return !view || !view.hidden;
@@ -260,7 +270,109 @@ document.addEventListener("DOMContentLoaded", async () => {
     whepWaitingForVisible = false;
     if (currentPeerConnection) currentPeerConnection.close();
     currentPeerConnection = null;
+    whepConnected = false;
     videoEl.srcObject = null;
+  }
+
+  // --- Which server the console shows ---
+  // rack.js names it in the URL fragment (#console=x10); a plain #console is the IP-KVM console's
+  // own machine. kvm-bmc-video serves every ATEN BMC and lists them at /bmc-video-servers; a bridge
+  // that cannot list them is asked for its default only, as before. Capture video and the hub's
+  // keyboard and mouse reach the machine the IP-KVM is cabled to, so they are used for a named
+  // server only when the rack layout marks it as that machine.
+  const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;  // bmc-targets.ini names
+  let bmcList;                 // {servers: [{name, viewOnly}], default} once listed; null when not listed
+  let bmcListing = null;       // the listing request in flight
+  const bmcChecks = new Map(); // BMC server ("" for the bridge's default) -> {state, detail, at, tries}
+  const bmcCheckRunning = new Map();  // BMC server -> its readiness request in flight
+  let bmcRecheckTimer = null;
+  let bmcFrameServer = null;   // the server the loaded console page shows ("" for the default)
+  let rackMachine = window.rackConsoleMachine;  // {machine, loaded} from rack.js, until then undefined
+  let captureDevice = null;    // the hub's capture_device from console:status (null: not known)
+  let shownTarget;             // the target the console last set itself up for
+  let selection = 0;           // bumps on every change of target, so a late answer for an earlier one is dropped
+
+  function consoleTarget() {
+    const match = /^#console=(.*)$/.exec(location.hash || "");
+    if (!match) return null;
+    let name = null;
+    try { name = decodeURIComponent(match[1]); } catch { name = null; }
+    return name && SERVER_NAME.test(name) ? name : null;
+  }
+
+  // What the console does for the selected target. bmc is the BMC server whose video it shows
+  // ("" for the bridge's default), or null with bmcWhy; capture says whether capture video and the
+  // hub's keyboard and mouse belong to this target, or captureWhy.
+  function consolePlan() {
+    const target = consoleTarget();
+    const plan = { target, bmc: null, viewOnly: false, bmcWhy: "", capture: true, captureWhy: "" };
+    if (bmcList === undefined) plan.bmcWhy = "listing BMC servers…";
+    else if (bmcList === null) {
+      if (target) plan.bmcWhy = "the BMC video service did not list its servers";
+      else plan.bmc = "";
+    } else {
+      const server = bmcList.servers.find((entry) => entry.name === (target || bmcList.default));
+      if (server) { plan.bmc = server.name; plan.viewOnly = server.viewOnly; }
+      else if (target) plan.bmcWhy = `${target} has no BMC video on this hub`;
+      else if (bmcList.servers.length) plan.bmcWhy = "several BMC servers and no default: pick one";
+      else plan.bmcWhy = "no BMC server offers video";
+    }
+    if (target && target !== rackMachine?.machine) {
+      plan.capture = false;
+      const machine = rackMachine?.machine;
+      plan.captureWhy = rackMachine === undefined ? "Checking which server the IP-KVM is cabled to…"
+        : !rackMachine.loaded ? `The rack layout did not load, so it is not known whether the IP-KVM is cabled to ${target}`
+        : `Capture shows the IP-KVM console's machine${machine && machine !== "@console" ? ` (${machine})` : ""}, not ${target}`;
+    }
+    return plan;
+  }
+
+  async function listBmcServers() {
+    if (bmcList !== undefined) return;
+    if (!bmcListing) bmcListing = (async () => {
+      try {
+        const response = await fetch("/bmc-video-servers", { credentials: "same-origin" });
+        const data = response.ok ? await response.json() : null;
+        bmcList = data && Array.isArray(data.servers) ? {
+          servers: data.servers.filter((entry) => SERVER_NAME.test(String(entry?.name)))
+            .map((entry) => ({ name: String(entry.name), viewOnly: entry.view_only === true })),
+          default: SERVER_NAME.test(String(data.default)) ? String(data.default) : null,
+        } : null;
+      } catch {
+        bmcList = null;
+      }
+      bmcListing = null;
+      renderServerPicker();
+    })();
+    await bmcListing;
+  }
+
+  async function checkBmc(name) {
+    const url = name ? `/bmc-video-ready?server=${encodeURIComponent(name)}` : "/bmc-video-ready";
+    let check;
+    try {
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (response.ok) check = { state: "available" };
+      else {
+        const text = response.status === 503 ? await response.text().catch(() => "") : "";
+        check = /^Still checking/.test(text) ? { state: "checking" } : { state: "unavailable", detail: `HTTP ${response.status}` };
+      }
+    } catch {
+      check = { state: "unavailable", detail: "no answer" };
+    }
+    check.at = new Date();
+    return check;
+  }
+
+  // The bridge answers "still checking" while a slow BMC login runs: ask again a few times.
+  function scheduleBmcRecheck(name) {
+    const check = bmcChecks.get(name);
+    if (bmcRecheckTimer || !check || check.tries >= 5) return;
+    const mine = selection;
+    bmcRecheckTimer = setTimeout(() => {
+      bmcRecheckTimer = null;
+      if (mine === selection && consoleVisible()) startVideo();
+    }, 3000);
   }
 
   // Capture video starts first. The BMC console loads hidden beside it and replaces it only once
@@ -275,55 +387,109 @@ document.addEventListener("DOMContentLoaded", async () => {
     bmcVideoNote.hidden = !message;
   }
 
+  function loadBmcFrame(plan) {
+    bmcLoad += 1;
+    const query = new URLSearchParams();
+    if (plan.bmc) query.set("server", plan.bmc);
+    if (plan.viewOnly) query.set("view_only", "1");
+    const text = query.toString();
+    bmcFrame.src = `/bmc-console.html${text ? `?${text}` : ""}#${bmcLoad}`;
+    // console_frames.js names this server when it shares the frame.
+    bmcFrame.setAttribute("data-server", plan.bmc);
+    bmcFrameServer = plan.bmc;
+  }
+
   async function startVideo() {
     if (!consoleVisible()) return;
+    const mine = selection;
     if (!window.__bmcVideoSource && !currentPeerConnection) startWhep();
-    if (videoSourcePreference === "capture") return;
-    if (bmcAvailable === null) {
-      try { bmcAvailable = (await fetch("/bmc-video-ready", { credentials: "same-origin" })).ok; }
-      catch { bmcAvailable = false; }
+    if (videoSourcePreference === "capture") { renderStage(); return; }
+    await listBmcServers();
+    if (mine !== selection) return;
+    const plan = consolePlan();
+    if (plan.bmc === null) {
+      bmcNote(`BMC video: ${plan.bmcWhy}${plan.capture ? "; capture selected." : "."}`);
+      renderStage();
+      return;
     }
-    if (!bmcAvailable) bmcNote("BMC video unavailable; capture selected.");
-    if (!consoleVisible() || videoSourcePreference === "capture" || !bmcAvailable || !bmcFrame) return;
-    if (!bmcFrame.src || bmcFrame.src === "about:blank") {
-      bmcLoad += 1;
-      bmcFrame.src = `/bmc-console.html#${bmcLoad}`;
+    let check = bmcChecks.get(plan.bmc);
+    if (!check || check.state === "checking") {
+      // Calls that overlap (a hash change and the rack view's event) share one request.
+      let running = bmcCheckRunning.get(plan.bmc);
+      if (!running) {
+        const name = plan.bmc;
+        const tries = (check?.tries || 0) + 1;
+        running = checkBmc(name).then((answer) => {
+          answer.tries = tries;
+          bmcChecks.set(name, answer);
+          bmcCheckRunning.delete(name);
+          return answer;
+        });
+        bmcCheckRunning.set(name, running);
+      }
+      renderStage();
+      check = await running;
+      if (mine !== selection) return;
     }
+    if (check.state !== "available") {
+      bmcNote(check.state === "checking" ? "Still checking the BMC iKVM…" :
+        `BMC video unavailable${plan.capture ? "; capture selected." : "."}`);
+      if (check.state === "checking") scheduleBmcRecheck(plan.bmc);
+      renderStage();
+      return;
+    }
+    if (!consoleVisible() || videoSourcePreference === "capture" || !bmcFrame) return;
+    if (bmcFrameServer !== plan.bmc || !bmcFrame.src || bmcFrame.src === "about:blank") loadBmcFrame(plan);
+    renderStage();
   }
 
   function showBmcVideo() {
     bmcNote("");
+    const plan = consolePlan();
     window.__bmcVideoSource = true;
+    window.__bmcVideoViewOnly = plan.viewOnly;
     document.dispatchEvent(new CustomEvent("bmc:source"));
     stopWhep();
     document.body.classList.add("bmc-video-active");
     bmcFrame.hidden = false;
-    if (connectionStatus) connectionStatus.innerText = "BMC console";
+    if (connectionStatus) connectionStatus.innerText = bmcFrameServer ? `BMC console · ${bmcFrameServer}` : "BMC console";
     const ipDisplay = document.getElementById("ip-display");
     if (ipDisplay) ipDisplay.textContent = location.host;
     document.getElementById("video-health-status")?.setAttribute("hidden", "");
-    if (captureStatus) captureStatus.textContent = "Keyboard and mouse are handled by the BMC console";
+    if (captureStatus) captureStatus.textContent = plan.viewOnly
+      ? `View only: keyboard and mouse do not reach ${bmcFrameServer || "this server"}`
+      : "Keyboard and mouse are handled by the BMC console";
+    renderStage();
   }
 
   function unloadBmcVideo() {
-    if (bmcFrame) { bmcFrame.src = "about:blank"; bmcFrame.hidden = true; }
+    if (bmcFrame) {
+      bmcFrame.src = "about:blank";
+      bmcFrame.hidden = true;
+      bmcFrame.setAttribute("data-server", "");
+    }
+    bmcFrameServer = null;
     document.body.classList.remove("bmc-video-active");
     if (window.__bmcVideoSource) {
       window.__bmcVideoSource = false;
+      window.__bmcVideoViewOnly = false;
       document.dispatchEvent(new CustomEvent("bmc:source"));
+      refreshCaptureStatus();
     }
   }
 
   // The BMC cannot show video here (another viewer holds it, or its console never drew):
-  // capture video takes the screen back until the page is reloaded.
+  // capture video takes the screen back, when it shows this target, until the page is reloaded.
   function backToCapture(reason) {
-    bmcAvailable = false;
+    const plan = consolePlan();
+    const why = reason === "busy" ? "BMC video in use elsewhere" :
+      reason === "no-frame" ? "BMC connected but sent no full frame" : "BMC video disconnected";
+    if (bmcFrameServer !== null) bmcChecks.set(bmcFrameServer, { state: "unavailable", detail: why, at: new Date() });
     unloadBmcVideo();
-    bmcNote(reason === "busy" ? "BMC video in use elsewhere; capture selected." :
-      reason === "no-frame" ? "BMC connected but sent no full frame; capture selected." :
-      "BMC video disconnected; capture selected.");
+    bmcNote(`${why}${plan.capture ? "; capture selected." : "."}`);
     document.getElementById("video-health-status")?.removeAttribute("hidden");
     if (consoleVisible() && !currentPeerConnection) startWhep();
+    renderStage();
   }
 
   window.addEventListener("message", (event) => {
@@ -337,24 +503,147 @@ document.addEventListener("DOMContentLoaded", async () => {
     else if (["busy", "failed", "no-frame"].includes(data.state)) backToCapture(data.state);
   });
 
+  // Capture video and the hub's keyboard and mouse stay off while they would reach a machine
+  // other than the selected one.
+  function applyCaptureAccess(plan = consolePlan()) {
+    captureBlocked = plan.capture ? "" : plan.captureWhy;
+    captureArea.classList.toggle("input-blocked", !!captureBlocked);
+    if (captureBlocked) {
+      stopWhep();
+      if (captureEnabled) {
+        // Stop at once: leaving pointer lock is reported later, and input would flow until then.
+        disableCapture();
+        if (document.pointerLockElement === captureArea) document.exitPointerLock();
+      }
+    }
+    refreshCaptureStatus();
+  }
+
+  // A new target: drop the BMC viewer of the last one, and start over.
+  function selectionChanged() {
+    selection += 1;
+    shownTarget = consoleTarget();
+    if (bmcRecheckTimer) { clearTimeout(bmcRecheckTimer); bmcRecheckTimer = null; }
+    const plan = consolePlan();
+    if (bmcFrameServer !== null && bmcFrameServer !== plan.bmc) unloadBmcVideo();
+    bmcNote("");
+    applyCaptureAccess(plan);
+    renderServerPicker();
+    if (consoleVisible()) startVideo();
+    else renderStage();
+  }
+  function followTarget() {
+    if (consoleTarget() !== shownTarget) selectionChanged();
+    else if (consoleVisible()) startVideo();
+  }
+
+  function renderServerPicker() {
+    if (!bmcServerSelect) return;
+    const servers = bmcList?.servers || [];
+    const target = consoleTarget();
+    const choices = [["", "IP-KVM console"], ...servers.map((server) => [server.name, server.viewOnly ? `${server.name} (view only)` : server.name])];
+    if (target && !servers.some((server) => server.name === target)) choices.push([target, `${target} (no BMC video)`]);
+    bmcServerSelect.replaceChildren(...choices.map(([value, text]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      return option;
+    }));
+    bmcServerSelect.value = target || "";
+    if (bmcServerLabel) bmcServerLabel.hidden = servers.length < 2 && !target;
+  }
+
+  // The empty stage says what the console is trying to show, and why nothing is shown yet.
+  function renderStage() {
+    if (!stagePanel) return;
+    const plan = consolePlan();
+    // Capture gets a few seconds to connect before the stage calls itself empty, so a normal
+    // page load does not flash the panel.
+    const connecting = plan.capture && !whepConnected && whepFailures === 0 && captureDevice !== false &&
+      Date.now() - whepStartedAt < STAGE_GRACE_MS;
+    if (connecting && !stageTimer) stageTimer = setTimeout(() => { stageTimer = null; renderStage(); }, STAGE_GRACE_MS);
+    const showing = window.__bmcVideoSource || (plan.capture && whepConnected) || connecting;
+    stagePanel.hidden = showing || !consoleVisible();
+    if (stagePanel.hidden) return;
+    const set = (id, text) => { const node = document.getElementById(id); if (node) node.textContent = text; };
+    const machine = rackMachine?.machine;
+    set("stage-target", plan.target || `IP-KVM console's machine${machine && machine !== "@console" ? ` (${machine})` : ""}`);
+    const sources = [];
+    if (videoSourcePreference !== "capture" && plan.bmc !== null) {
+      sources.push(`BMC video · ${plan.bmc || "the bridge's default"}${plan.viewOnly ? " (view only)" : ""}`);
+    }
+    if (plan.capture) sources.push("Capture");
+    set("stage-source", sources.join(", ") || "None");
+    const check = plan.bmc === null ? null : bmcChecks.get(plan.bmc);
+    const when = check?.at ? ` at ${check.at.toLocaleTimeString()}` : "";
+    set("stage-check", videoSourcePreference === "capture" ? "Not used: Capture is selected"
+      : plan.bmc === null ? plan.bmcWhy.charAt(0).toUpperCase() + plan.bmcWhy.slice(1)
+      : !check ? "Checking…"
+      : check.state === "available" ? (bmcFrameServer === plan.bmc ? `Available${when}; connecting…` : `Available${when}`)
+      : check.state === "checking" ? `Still checking${when}`
+      : `Unavailable${when} (${check.detail || "no answer"})`);
+    set("stage-capture", !plan.capture ? plan.captureWhy
+      : captureDevice === false ? "No video capture device is detected on the hub"
+      : whepConnected ? "Connected"
+      : `Not connected (${connectionStatus?.innerText || "waiting"})`);
+  }
+
+  document.getElementById("stage-retry")?.addEventListener("click", () => {
+    // Ask the bridge again for its servers and this one's readiness, and reconnect capture.
+    bmcList = undefined;
+    bmcChecks.clear();
+    unloadBmcVideo();
+    whepFailures = 0;
+    stopWhep();
+    selectionChanged();
+  });
+
   videoSource?.addEventListener("change", () => {
     videoSourcePreference = videoSource.value;
     bmcNote("");
     if (videoSourcePreference === "capture") {
       unloadBmcVideo();
       if (consoleVisible() && !currentPeerConnection) startWhep();
+      renderStage();
     } else {
       // Retry readiness and a fresh viewer when the operator asks for BMC again.
-      bmcAvailable = null;
+      const plan = consolePlan();
+      if (plan.bmc !== null) bmcChecks.delete(plan.bmc);
       startVideo();
     }
   });
 
+  bmcServerSelect?.addEventListener("change", () => {
+    const name = bmcServerSelect.value;
+    location.hash = name && SERVER_NAME.test(name) ? `#console=${encodeURIComponent(name)}` : "#console";
+    followTarget();
+  });
+
+  window.addEventListener("hashchange", followTarget);
+
+  document.addEventListener("rack:console-machine", (event) => {
+    const next = event.detail || { machine: null, loaded: false };
+    // rack.js tells this after every layout redraw; only a change matters here.
+    if (rackMachine && next.machine === rackMachine.machine && next.loaded === rackMachine.loaded) return;
+    rackMachine = next;
+    const plan = consolePlan();
+    applyCaptureAccess(plan);
+    if (consoleVisible() && plan.capture && !window.__bmcVideoSource && !currentPeerConnection) startWhep();
+    renderStage();
+  });
+
+  document.addEventListener("console:status", (event) => {
+    const device = event.detail?.observation?.hardware?.capture_device;
+    captureDevice = typeof device === "boolean" ? device : null;
+    renderStage();
+  });
+
   document.addEventListener("rack:view", () => {
-    if (consoleVisible()) startVideo();
+    if (consoleVisible()) followTarget();
     else {
       stopWhep();
       unloadBmcVideo();
+      renderStage();
     }
   });
 
@@ -379,9 +668,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   async function startWhep() {
-    if (!consoleVisible()) return;
+    if (!consoleVisible() || captureBlocked) return;
     if (document.hidden) { whepWaitingForVisible = true; return; }
     const generation = ++whepGeneration;
+    whepStartedAt = Date.now();
     // Clear any existing retry timer
     if (whepRetryTimer) {
       clearTimeout(whepRetryTimer);
@@ -418,6 +708,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           if (connectionStatus) connectionStatus.innerText = "Connected";
           if (statusIndicator) statusIndicator.classList.add("connected");
           whepFailures = 0;
+          whepConnected = true;
+          renderStage();
           // Clear retry timer on successful connection
           if (whepRetryTimer) {
             clearTimeout(whepRetryTimer);
@@ -426,6 +718,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         } else if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
           if (connectionStatus) connectionStatus.innerText = "Disconnected";
           if (statusIndicator) statusIndicator.classList.remove("connected");
+          whepConnected = false;
+          renderStage();
           scheduleWhepRetry();
         }
       };
@@ -456,11 +750,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       console.error("WHEP failed:", err);
       if (connectionStatus) connectionStatus.innerText = "Connection failed";
       if (statusIndicator) statusIndicator.classList.remove("connected");
+      whepConnected = false;
+      renderStage();
       scheduleWhepRetry();
     }
   }
 
-  startVideo();
+  selectionChanged();
 
   // ==========================================
   // 4. USB MANAGER Logic (LOCAL FILES)
@@ -1289,6 +1585,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   // A viewer's keyboard and mouse socket is refused, so do not keep retrying it.
   if (canControl) connectHid();
   else hidInputDown = true;
+  refreshCaptureStatus = () => { if (!window.__bmcVideoSource) renderCaptureStatus(); };
+  if (captureBlocked) refreshCaptureStatus();
 
   function sendHidEvent(payload) {
     if (hid_ws && hid_ws.readyState === WebSocket.OPEN) {
@@ -1299,6 +1597,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   function renderCaptureStatus() {
     if (!captureStatus) return;
     captureStatus.classList.toggle("active", captureEnabled);
+    if (captureBlocked) {
+      // The reason names only a bmc-targets.ini name, which cannot hold markup.
+      captureStatus.textContent = `Keyboard and mouse off: ${captureBlocked}`;
+      return;
+    }
     const hint = captureEnabled
       ? '<span style="color: var(--success)">● Capturing</span> · <kbd>Ctrl+Alt+Shift+P</kbd> to exit'
       : '<kbd>Click</kbd> to capture · <kbd>Ctrl+Alt+Shift+P</kbd> to exit';
@@ -1308,6 +1611,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   function enableCapture() {
+    // A pointer lock asked for before the selection changed may still arrive: give it back.
+    if (captureBlocked) {
+      if (document.pointerLockElement === captureArea) document.exitPointerLock();
+      return;
+    }
     captureEnabled = true;
     pointerInCaptureArea = true;
     captureArea.classList.add("capturing");
@@ -1594,6 +1902,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // === RESTORED OLD LOCKING MECHANISM (Mousedown instead of Click) ===
   captureArea.addEventListener("mousedown", (e) => {
+    // Not while the hub's keyboard and mouse would reach another machine than the one selected.
+    if (captureBlocked) { e.preventDefault(); return; }
     if (absolutePointer) {
       // No pointer lock: this click starts capture and is not passed to the target.
       if (!captureEnabled) {

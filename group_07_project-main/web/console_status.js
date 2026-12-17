@@ -315,6 +315,7 @@ if (typeof document !== "undefined") {
 
     function publish() {
       state.bmcVideoSource = typeof window !== "undefined" && window.__bmcVideoSource === true;
+      state.bmcVideoViewOnly = state.bmcVideoSource && window.__bmcVideoViewOnly === true;
       state.updatedAt = Date.now();
       if (pillList) {
         for (const pill of consolePills(state)) {

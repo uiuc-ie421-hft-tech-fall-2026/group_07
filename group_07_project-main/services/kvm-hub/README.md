@@ -18,6 +18,8 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
   it `console_screenshot` returns the latest frame (under 30 s old) instead of the blank BMC preview.
   Only operators and admins may post frames, since agents treat them as the server's screen; a
   viewer's console stops sharing after the first refusal.
+  `?server=<name>` names the server the frame shows (kvm-bmc-video serves several); it must be one the
+  bridge can show, and a blank or repeated name is refused. Without a name the frame is the one X9.
 
 `agent.py` is the hub's own agent. Its model is Claude through the Anthropic API with the owner's key
 (official `anthropic` SDK, installed into `/var/lib/kvm/hub-venv` by `install.sh`; defaults to
@@ -70,8 +72,9 @@ until it recovers or `recovery_timeout` runs out. Sessions are kept in `/var/lib
 `GET /hub/api/agent/recovery/runs` and `hub.py recovery-runs` return them as `evaluation/score.py` records.
 
 `racks.py` is the rack layout (`docs/RACK.md`): racks with a height in U and each server (a `bmc-targets.ini`
-name, or `@console`) or other equipment at a U range. `GET /hub/api/racks` (any role) feeds the console's 2D and
-3D rack views; `PUT` (admin) validates bounds and overlaps, refuses a stale version (409) and is audited
+name, or the `@console` connection, which is never counted as a server) or other equipment at a U range.
+`GET /hub/api/racks` (any role) feeds the console's 2D and 3D rack views; `PUT` (admin) validates bounds and
+overlaps, refuses a stale version (409) and is audited
 `rack_layout_save`. Stored in `/var/lib/kvm/agent/racks.json`.
 
 `hardware_profile.py` keeps each server's hardware facts (board, chassis, power supply bays, fans, VGA capture)

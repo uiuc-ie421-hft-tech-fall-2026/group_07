@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT / "services/kvm-hub"))
 import racks  # noqa: E402
 from test_hub_gateway import GatewayCase  # noqa: E402
 
-KNOWN = ["x9-lab", "x10-db", racks.CONSOLE_ID]
+# The hub passes the bmc-targets.ini names only: @console is a connection, not a machine.
+KNOWN = ["x9-lab", "x10-db"]
 
 
 def layout(*rack_list):
@@ -123,12 +124,36 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(json.loads((self.dir / "racks.json").read_text())["version"], 1)
         self.assertEqual([p.name for p in self.dir.iterdir()], ["racks.json"])  # no temp file left
         view = self.store.view(KNOWN, True)
-        self.assertEqual(view["unplaced"], ["x10-db", "@console"])
+        self.assertEqual(view["unplaced"], ["x10-db"])
         self.assertEqual(view["missing"], [])
         # A target removed from bmc-targets.ini shows as missing, not dropped.
-        view = self.store.view(["x10-db", "@console"], True)
+        view = self.store.view(["x10-db"], True)
         self.assertEqual(view["missing"], ["x9-lab"])
         self.assertEqual(view["racks"][0]["items"][0]["server"], "x9-lab")
+
+    def test_only_machines_are_counted_and_the_console_is_a_connection(self):
+        machines = ["x10", "x9-lab"]
+        # Empty layout: two servers, both unplaced; @console is not a third.
+        view = self.store.view(machines, True)
+        self.assertEqual((view["servers"], view["unplaced"], view["missing"]), (machines, machines, []))
+        self.assertEqual(view["console"], {"id": "@console", "machine": None})
+        # An older caller that still lists @console among the targets gets the same answer.
+        self.assertEqual(self.store.view(machines + [racks.CONSOLE_ID], True)["servers"], machines)
+        # Both placed, one marked as the console's machine: nothing unplaced, nothing missing.
+        record, notes = self.store.save(layout(rack(items=[
+            {"server": "x10", "bottom": 1, "height": 2, "console": True},
+            {"server": "x9-lab", "bottom": 3, "height": 2}])), 0, machines, "alice")
+        view = self.store.view(machines, True)
+        self.assertEqual((notes, view["unplaced"], view["missing"]), ([], [], []))
+        self.assertEqual(view["console"]["machine"], "x10")
+        # A layout saved earlier with the @console entry still loads, saves and opens the console,
+        # and @console is neither unplaced nor missing.
+        _, notes = self.store.save(layout(rack(items=[
+            {"server": "@console", "bottom": 1, "height": 2},
+            {"server": "x9-lab", "bottom": 3, "height": 2}])), 1, machines, "alice")
+        view = self.store.view(machines, True)
+        self.assertEqual((notes, view["unplaced"], view["missing"]), ([], ["x10"], []))
+        self.assertEqual(view["console"]["machine"], "@console")
 
     def test_an_unreadable_file_is_reported_and_replaced_by_the_next_save(self):
         (self.dir / "racks.json").write_text("{not json")
@@ -151,7 +176,8 @@ class RackApiTest(GatewayCase):
         for headers, can_edit in ((self.VIEWER, False), (self.OPERATOR, False), (self.ADMIN, True)):
             status, view = self.json_request("GET", "/hub/api/racks", headers=headers)
             self.assertEqual((status, view["can_edit"], view["version"]), (200, can_edit, 0))
-            self.assertEqual(view["unplaced"], ["x9-lab", "@console"])
+            self.assertEqual((view["servers"], view["unplaced"]), (["x9-lab"], ["x9-lab"]))
+            self.assertEqual(view["console"], {"id": "@console", "machine": None})
         for headers in (self.VIEWER, self.OPERATOR):
             status, reply = self.json_request("PUT", "/hub/api/racks", dict(self.LAYOUT, version=0), headers)
             self.assertEqual((status, reply), (403, {"error": "admin role required"}))
@@ -166,7 +192,7 @@ class RackApiTest(GatewayCase):
                                             {**self.ADMIN, "If-Match": '"racks-0"'})
         view = json.loads(raw)
         self.assertEqual((status, view["version"], headers["ETag"]), (200, 1, '"racks-1"'))
-        self.assertEqual(view["unplaced"], ["@console"])
+        self.assertEqual(view["unplaced"], [])
         self.assertEqual(view["racks"][0]["id"], "rack-1")
         audit = [json.loads(line) for line in self.work.audit.read_text().splitlines()]
         self.assertEqual((audit[-1]["tool"], audit[-1]["actor"], audit[-1]["arguments"]),
@@ -191,6 +217,13 @@ class RackApiTest(GatewayCase):
             {"server": "gone", "bottom": 1, "height": 1}])), version=0), self.ADMIN)
         self.assertEqual((status, reply["missing"], reply["notes"]),
                          (200, ["gone"], ["gone is not in bmc-targets.ini (renamed or removed?)"]))
+
+    def test_a_saved_console_entry_is_not_a_machine(self):
+        status, reply = self.json_request("PUT", "/hub/api/racks", dict(layout(rack(items=[
+            {"server": "@console", "bottom": 1, "height": 2}])), version=0), self.ADMIN)
+        self.assertEqual((status, reply["notes"], reply["missing"]), (200, [], []))
+        self.assertEqual((reply["servers"], reply["unplaced"]), (["x9-lab"], ["x9-lab"]))
+        self.assertEqual(reply["console"]["machine"], "@console")
 
 
 if __name__ == "__main__":

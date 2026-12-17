@@ -5,15 +5,15 @@
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <script src="ui_prefs.js"></script>
-    <link rel="stylesheet" href="styles.css?v=physical3" />
+    <link rel="stylesheet" href="styles.css?v=multibmc1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="poll.js?v=perf1" defer></script>
     <script src="triage_rules.js" defer></script>
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
-    <script src="console_status.js?v=picostatus1" defer></script>
-    <script src="overview.js?v=picostatus1" defer></script>
+    <script src="console_status.js?v=multibmc1" defer></script>
+    <script src="overview.js?v=multibmc1" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -29,10 +29,10 @@
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js?v=psu1" defer></script>
-    <script src="rack.js?v=psu1" defer></script>
+    <script src="rack.js?v=multibmc1" defer></script>
     <script src="ai_banner.js?v=psu1" defer></script>
-    <script src="console_frames.js" defer></script>
-    <script src="app.js?v=psu1" defer></script>
+    <script src="console_frames.js?v=multibmc1" defer></script>
+    <script src="app.js?v=multibmc1" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -169,6 +169,16 @@
           <video id="video" autoplay muted playsinline></video>
           <iframe id="bmc-video" title="BMC remote console" hidden></iframe>
           <div id="capture-area" class="cursor-overlay"></div>
+          <section id="stage-empty" class="stage-empty" aria-live="polite" hidden>
+            <h2>Nothing on screen yet</h2>
+            <dl>
+              <dt>Server</dt><dd id="stage-target">—</dd>
+              <dt>Source</dt><dd id="stage-source">—</dd>
+              <dt>BMC video</dt><dd id="stage-check">—</dd>
+              <dt>Capture</dt><dd id="stage-capture">—</dd>
+            </dl>
+            <button id="stage-retry" class="btn" type="button">Retry</button>
+          </section>
 
           <div class="bottom-bar">
             <div class="bottom-bar-left">
@@ -190,6 +200,9 @@
             <div class="bottom-bar-right">
               <button id="video-link-copy" class="btn" type="button" title="Copy a short-lived capture URL for a WHEP-capable player">Copy capture link</button>
               <span id="video-link-status" class="stage-note" role="status" aria-live="polite"></span>
+              <label id="bmc-server-label" class="video-source-label" for="bmc-server" hidden>Server
+                <select id="bmc-server" aria-label="Server whose BMC video to show"></select>
+              </label>
               <label class="video-source-label" for="video-source">Video
                 <select id="video-source" aria-label="Video source">
                   <option value="auto">Auto</option>

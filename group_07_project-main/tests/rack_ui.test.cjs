@@ -71,15 +71,56 @@ test("whole-layout problems match the hub's rules", () => {
 });
 
 test("unplaced, missing and counts come from the hub's server list", () => {
-  const view = { servers: ["x9-lab", "x10-db", "@console"], racks: [
+  const view = { servers: ["x9-lab", "x10-db"], racks: [
     { id: "rack-1", name: "A", height: 42, items: [{ server: "x9-lab", bottom: 1, height: 2 },
       { server: "old-name", bottom: 5, height: 1 }, { kind: "switch", label: "ToR", bottom: 42, height: 1 }] }] };
-  assert.deepEqual(rack.rackUnplaced(view.servers, view), ["x10-db", "@console"]);
+  assert.deepEqual(rack.rackUnplaced(view.servers, view), ["x10-db"]);
   assert.deepEqual(rack.rackMissing(view.servers, view), ["old-name"]);
-  assert.deepEqual(rack.rackCounts(view), { racks: 1, placed: 2, unplaced: 2, missing: 1, units: 42, used: 4 });
-  assert.equal(rack.rackLegendText(view), "1 rack · 2 placed · 2 unplaced · 1 missing · 4/42 U used");
+  assert.deepEqual(rack.rackCounts(view), { racks: 1, placed: 2, unplaced: 1, missing: 1, units: 42, used: 4 });
+  assert.equal(rack.rackLegendText(view), "1 rack · 2 placed · 1 unplaced · 1 missing · 4/42 U used");
   assert.equal(rack.rackLegendText({ servers: ["a"], racks: [] }), "No rack layout yet · 1 server");
   assert.equal(rack.rackLegendText(null), "Rack layout unavailable");
+});
+
+test("the IP-KVM console is never counted as a server", () => {
+  // An older hub listed "@console" among the servers; with x10 and x9-lab that read as three.
+  for (const servers of [["x10", "x9-lab"], ["x10", "x9-lab", "@console"]]) {
+    const empty = { servers, racks: [] };
+    assert.equal(rack.rackLegendText(empty), "No rack layout yet · 2 servers");
+    assert.deepEqual(rack.rackUnplaced(servers, empty), ["x10", "x9-lab"]);
+    assert.equal(rack.rackConsoleMachine(empty), null);
+    // Both machines placed, x10 marked as the console's: nothing is left unplaced.
+    const assigned = { servers, racks: [{ id: "rack-1", name: "A", height: 42, items: [
+      { server: "x10", bottom: 1, height: 2, console: true }, { server: "x9-lab", bottom: 3, height: 2 }] }] };
+    assert.deepEqual(rack.rackUnplaced(servers, assigned), []);
+    assert.deepEqual(rack.rackMissing(servers, assigned), []);
+    assert.equal(rack.rackLegendText(assigned), "1 rack · 2 placed · 4/42 U used");
+    assert.equal(rack.rackConsoleMachine(assigned), "x10");
+    // A layout saved with the @console entry keeps working: placed, but not a server and not missing.
+    const legacy = { servers, racks: [{ id: "rack-1", name: "A", height: 42, items: [
+      { server: "@console", bottom: 1, height: 2 }, { server: "x9-lab", bottom: 3, height: 2 }] }] };
+    assert.deepEqual(rack.rackUnplaced(servers, legacy), ["x10"]);
+    assert.deepEqual(rack.rackMissing(servers, legacy), []);
+    assert.equal(rack.rackLegendText(legacy), "1 rack · 1 placed · 1 unplaced · 4/42 U used");
+    assert.equal(rack.rackConsoleMachine(legacy), "@console");
+    assert.equal(rack.rackOpenTarget(legacy.racks[0].items[0]).kind, "console");
+  }
+});
+
+test("opening the console names the server it shows", () => {
+  assert.deepEqual({ ...rack.rackOpenTarget({ server: "x10", console: true }) },
+    { kind: "console", server: "x10", href: "#console=x10", label: "Open console" });
+  assert.deepEqual({ ...rack.rackOpenTarget({ server: "@console" }) },
+    { kind: "console", server: null, href: "#console", label: "Open console" });
+  assert.deepEqual({ ...rack.rackHashView("#console=x9-lab") }, { view: "console", server: "x9-lab" });
+  assert.deepEqual({ ...rack.rackHashView("#console") }, { view: "console", server: null });
+  assert.deepEqual({ ...rack.rackHashView("#rack") }, { view: "rack", server: null });
+  assert.deepEqual({ ...rack.rackHashView("") }, { view: "rack", server: null });
+  // A name that is not a bmc-targets.ini name is dropped, not passed on.
+  for (const hash of ["#console=..%2Fx10", "#console=%E0%A4%A", "#console=a%20b", "#console=" + "a".repeat(65)]) {
+    assert.deepEqual({ ...rack.rackHashView(hash) }, { view: "console", server: null }, hash);
+  }
+  assert.equal(rack.rackConsoleHash("x 10"), "#console");
 });
 
 test("opening a server goes to the console or to its Servers card", () => {

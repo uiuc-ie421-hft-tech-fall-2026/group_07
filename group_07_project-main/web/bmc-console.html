@@ -26,6 +26,24 @@
     let viewer = null;
     let firstAttempt = true;
     let authFailed = false;
+    // web/app.js names the server to show (the bridge serves every ATEN BMC) and whether it is
+    // view only. The bridge drops a view-only viewer's keys and mouse whatever this page does.
+    const params = new URLSearchParams(location.search || "");
+    // Only a bmc-targets.ini name is passed on; any other value connects nowhere.
+    const named = params.get("server");
+    const server = named && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(named) ? named : null;
+    const badServer = named !== null && server === null;
+    const viewOnly = params.get("view_only") === "1";
+    function say(text) {
+      status.textContent = viewOnly ? `${text} · view only` : text;
+    }
+    function socketUrl(takeover) {
+      const query = new URLSearchParams();
+      if (server) query.set("server", server);
+      if (takeover) query.set("takeover", "1");
+      const text = query.toString();
+      return `${protocol}//${location.host}/bmc-vnc${text ? `?${text}` : ""}`;
+    }
     // Tells the console page (web/app.js) whether this viewer shows the BMC, so it can keep
     // capture video until the BMC draws and go back to it when the BMC cannot. load is the
     // number app.js gave this page in its URL fragment, so it can tell an unloaded page's
@@ -36,9 +54,14 @@
     }
     function connect() {
       if (document.hidden || authFailed || viewer) return;
+      if (badServer) {
+        say("Unknown BMC server");
+        report("failed");
+        return;
+      }
       retryTimer = null;
-      status.textContent = "Connecting to BMC video…";
-      const url = `${protocol}//${location.host}/bmc-vnc${firstAttempt ? "?takeover=1" : ""}`;
+      say("Connecting to BMC video…");
+      const url = socketUrl(firstAttempt);
       firstAttempt = false;
       const current = new RFB(document.getElementById("screen"), url, {
         credentials: { username: "placeholder", password: "placeholder" },
@@ -52,13 +75,14 @@
       current.showDotCursor = true;
       current.scaleViewport = true;
       current.resizeSession = false;
+      current.viewOnly = viewOnly;
       current.addEventListener("connect", () => {
-        status.textContent = "BMC session connected · waiting for video frame…";
+        say("BMC session connected · waiting for video frame…");
         firstFrameTimer = setTimeout(() => {
           if (viewer !== current || drew) return;
           viewer = null;
           current.disconnect();
-          status.textContent = "BMC connected but sent no full video frame";
+          say("BMC connected but sent no full video frame");
           report("no-frame");
           if (!document.hidden) {
             retryTimer = setTimeout(connect, retryMs);
@@ -73,16 +97,15 @@
         if (viewer !== current) return;
         clearTimeout(firstFrameTimer);
         retryMs = 2000;
-        status.textContent = "Server display is asleep (no video signal)";
-        wake.hidden = false;
+        say("Server display is asleep (no video signal)");
+        wake.hidden = viewOnly;
         report("asleep");
       });
       current.addEventListener("videoframe", (event) => {
         if (viewer !== current) return;
         retryMs = 2000;
         wake.hidden = true;
-        status.textContent = event.detail.full ? "BMC video active" :
-          "BMC video updating · waiting for full frame…";
+        say(event.detail.full ? "BMC video active" : "BMC video updating · waiting for full frame…");
         if (event.detail.full && !drew) {
           drew = true;
           clearTimeout(firstFrameTimer);
@@ -95,7 +118,7 @@
         viewer = null;
         wake.hidden = true;
         if (event.detail.code === 4009 || event.detail.code === 4010) {
-          status.textContent = "BMC video in use elsewhere · reload to take over";
+          say("BMC video in use elsewhere · reload to take over");
           report("busy");
           return;
         }
@@ -103,20 +126,20 @@
         // showing its last frame as if the BMC were still live.
         report("failed");
         if (authFailed || document.hidden) return;
-        status.textContent = "BMC video disconnected · reconnecting…";
+        say("BMC video disconnected · reconnecting…");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, 30000);
       });
       current.addEventListener("securityfailure", () => {
         authFailed = true;
         clearTimeout(retryTimer);
-        status.textContent = "BMC video authentication failed";
+        say("BMC video authentication failed");
       });
     }
     wake.addEventListener("click", () => {
-      if (!viewer) return;
+      if (!viewer || viewOnly) return;
       viewer.sendKey(0xffe1, "ShiftLeft");  // XK_Shift_L, pressed and released
-      status.textContent = "Waking server display…";
+      say("Waking server display…");
       viewer.focus();
     });
     document.addEventListener("visibilitychange", () => {
@@ -128,7 +151,7 @@
           viewer = null;
           current.disconnect();
         }
-        status.textContent = "BMC video paused while tab is hidden";
+        say("BMC video paused while tab is hidden");
       } else if (!authFailed) {
         connect();
       }

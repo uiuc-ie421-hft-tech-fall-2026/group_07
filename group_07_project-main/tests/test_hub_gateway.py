@@ -672,8 +672,8 @@ class HubApiTest(GatewayCase):
         frames = self.temp / "frames"
         os.environ["KVM_CONSOLE_FRAMES"] = str(frames)
 
-        def post(data, headers):
-            request = urllib.request.Request(self.base + "/hub/api/console/frame", data=data, method="POST",
+        def post(data, headers, query=""):
+            request = urllib.request.Request(self.base + "/hub/api/console/frame" + query, data=data, method="POST",
                                              headers={"Content-Type": "image/jpeg", **headers})
             try:
                 with urllib.request.urlopen(request, timeout=10) as response:
@@ -690,6 +690,22 @@ class HubApiTest(GatewayCase):
         status, reply = post(jpeg, self.OPERATOR)
         self.assertEqual((status, reply), (200, {"host": "127.0.0.1", "bytes": len(jpeg)}))
         self.assertEqual((frames / "127.0.0.1.jpg").read_bytes(), jpeg)
+        # The console names the server it shows (kvm-bmc-video serves several). Only a target the
+        # bridge can show is taken; a blank, repeated, unknown or ineligible name stores nothing.
+        targets = self.service.hub.targets
+        targets["x10"] = dict(targets["x9-lab"], host="192.0.2.10", driver="auto", web="auto")
+        targets["dell"] = dict(targets["x9-lab"], host="192.0.2.11", driver="dell", web="auto")
+        self.addCleanup(targets.pop, "x10")
+        self.addCleanup(targets.pop, "dell")
+        tenth = b"\xff\xd8\xff\xe1" + b"\1" * 200
+        self.assertEqual(post(tenth, self.OPERATOR, "?server=x10"), (200, {"host": "192.0.2.10", "bytes": len(tenth)}))
+        self.assertEqual((frames / "192.0.2.10.jpg").read_bytes(), tenth)
+        for query in ("?server=nope", "?server=", "?server=x10&server=x9-lab", "?server=dell",
+                      "?server=x9-lab"):  # this X9 has web = off: the bridge cannot show it
+            with self.subTest(query=query):
+                self.assertEqual(post(jpeg, self.OPERATOR, query)[0], 400)
+        self.assertEqual(sorted(path.name for path in frames.iterdir()), ["127.0.0.1.jpg", "192.0.2.10.jpg"])
+        self.assertEqual((frames / "192.0.2.10.jpg").read_bytes(), tenth)
 
     def test_console_bmc_readings_use_read_only_ipmi_tools(self):
         status, _ = self.json_request("GET", "/hub/api/bmc/x9-lab/sensors")

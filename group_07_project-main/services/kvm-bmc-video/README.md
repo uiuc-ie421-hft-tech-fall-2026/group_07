@@ -1,23 +1,61 @@
-# Supermicro X9 browser console bridge
+# Supermicro ATEN browser console bridge
 
 `kvm-bmc-video` serves the authenticated `/bmc-vnc` WebSocket on loopback. Caddy
-checks the hub session before proxying it. The X9 bridge keeps one active iKVM
-viewer. Opening the console in a new tab takes over; automatic reconnects cannot
-displace it. A displaced tab offers a reload to take over again.
+checks the hub session before proxying it. One bridge serves every ATEN target in
+`bmc-targets.ini` at once; each connection names one with `/bmc-vnc?server=<name>`.
+
+## Which servers, and which one a connection gets
+
+A target is served when its driver is `supermicro-x9`, `supermicro` or `auto` (the
+ATEN handshake then checks it) and its `web` is not `off`. `GET /bmc-video-servers`
+lists them, sorted, with each one's `access`, whether it is view only, and the
+default:
+
+```json
+{"servers": [{"name": "x10", "access": "control", "view_only": false},
+             {"name": "x9-lab", "access": "read", "view_only": true}],
+ "default": "x9-lab"}
+```
+
+A connection or readiness check without `?server=` gets the default:
+`KVM_BMC_VIDEO_TARGET` from `/etc/kvm/bmc-video.conf` when set (it must name a
+served target, or the service stops with an error), else the only `supermicro-x9`
+target, else the only served target. With no default the bridge answers 400 and
+lists the names to pick from. A name that is not served (unknown, blank, repeated,
+or not a `bmc-targets.ini` name) is refused with 404 `Unknown BMC server`; the
+bridge never repeats or logs the name a browser sent.
+
+## View only and control
+
+`access` in `bmc-targets.ini` decides what the console may do on that server. With
+`access = read` (the default) the bridge drops the browser's key, pointer and
+clipboard messages before they reach the BMC; the screen and the messages viewing
+needs (SetPixelFormat, SetEncodings, FramebufferUpdateRequest) still pass. With
+`access = control` or `full` everything passes. The console page also turns its
+input and Wake button off for a view-only server, but the bridge enforces it
+whatever the page does.
+
+## One viewer per server
+
+An ATEN BMC serves one iKVM session, so each server keeps one active viewer.
+Opening the console in a new tab takes that server over (`takeover=1`, which the
+page sends on its first attempt); the displaced tab is closed with 4009 and offers
+a reload to take over again. Automatic reconnects do not take over: they are closed
+with 4010 `Viewer already open`. Viewers of different servers never wait for or
+displace each other, and each server has its own readiness check, since an X9
+allows few web sessions.
 
 `/bmc-vnc` accepts a browser whose Origin is the Host Caddy passes on, or one
 of the names in `EXTRA_HOSTS` (from `/etc/kvm/hub-network.conf`) or
 `KVM_BMC_VIDEO_ORIGINS` (in `/etc/kvm/bmc-video.conf`), space separated. A
 Cloudflare Tunnel rewrites Host to `kvm.lab`, so list its public name there.
 
+## Configuration
+
 The bridge reads `/etc/kvm/bmc-targets.ini` through systemd's `bmc-config`
 credential. It uses the shared target parser, including `password_file`,
-`driver = auto`, `web`, and `verify_tls`. With one target, `driver = auto` is
-accepted and the ATEN handshake verifies compatibility. With multiple targets,
-one explicitly configured `supermicro-x9` target is selected if unique. To
-choose another target, set `KVM_BMC_VIDEO_TARGET=x9-lab` in
-`/etc/kvm/bmc-video.conf` and restart the service. Other drivers and `web = off`
-are rejected.
+`driver`, `web`, `access` and `verify_tls`. `install.sh` enables the service when
+the file names a served driver.
 
 The service runs with `DynamicUser=yes` and cannot open `/etc/kvm`, so the unit
 also loads `/etc/kvm/secrets` (root, 0700) as the systemd credential
@@ -50,13 +88,36 @@ sending credentials and refuses a changed certificate, including redirects to
 another origin. This pins the bridge login only; `verify_tls` controls other
 BMC clients. Review and update the pin after an intentional certificate rotation.
 
-The readiness endpoint `/bmc-video-ready` obtains an authenticated BMC web
-session and checks TCP port 5900; it returns 503 when either step fails. It does
-not prove that a target video frame will arrive. One check runs at a time, and
-its answer is kept for 30 s after a success and 10 s after a failure, so page
-loads do not each log in to the BMC. A request is answered within 9 s, under
-the 10 s websockets allows for the opening handshake: if the check is still
+The readiness endpoint `/bmc-video-ready?server=<name>` (the default without a
+name) obtains an authenticated BMC web session for that server and checks its TCP
+port 5900; it returns 503 when either step fails. It does not prove that a target
+video frame will arrive. Each server has its own check: one runs at a time per
+server, and its answer is kept for 30 s after a success and 10 s after a failure,
+so page loads do not each log in to the BMC. A request is answered within 9 s,
+under the 10 s websockets allows for the opening handshake: if the check is still
 running, the answer is 503 `Still checking the BMC iKVM` and the check finishes
-in the background for later requests. The console page keeps its first answer,
-so once a kept failure expires, a request waits up to 3 s for the new check
-before repeating the failure.
+in the background for later requests. Once a kept failure expires, a request
+waits up to 3 s for the new check before repeating the failure.
+
+## The console page
+
+The console view (`web/app.js`) shows one server at a time. The rack page opens it
+as `/#console=<name>` for the server marked as the IP-KVM console's machine;
+a plain `/#console` is the IP-KVM console's own machine and uses the bridge's
+default. With two or more servers the bottom bar has a **Server** picker, which
+changes the fragment. The page lists the servers, checks the chosen one's
+readiness, and loads `bmc-console.html?server=<name>` (with `view_only=1` for a
+view-only server) over capture video; a change of server closes the old viewer
+and opens the new one, and a late answer for the previous choice is ignored. A
+`Still checking` answer is asked again every 3 s, at most five times. Shared
+frames for `console_screenshot` name the server they show
+(`/hub/api/console/frame?server=<name>`); a frame is dropped if the server or
+the page changed while it was encoded.
+
+Capture video and the hub's own keyboard and mouse reach the machine the IP-KVM
+is cabled to. For a named server they are used only when the rack layout marks
+that server as the console's machine; otherwise they stay off and say why, so a
+picture or a keystroke never goes to a machine other than the one shown. While
+nothing is on screen the stage shows the server, the sources tried, the last
+readiness answer with its time, the capture state (for example "No video capture
+device is detected on the hub") and a **Retry** button.
