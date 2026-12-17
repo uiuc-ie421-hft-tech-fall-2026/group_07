@@ -65,8 +65,10 @@ function overviewRows(state) {
   rows.push({
     id: "input", label: "Input", tab: "control",
     tone: state.bmcVideoSource ? "unknown" : !input ? "unknown" : input.ready ? "ok" : "warn",
-    value: state.bmcVideoSource ? "BMC iKVM" : !input ? "Unknown" : input.ready ? "Ready" : "Unavailable",
-    detail: state.bmcVideoSource ? "Keyboard and mouse are sent through the BMC session."
+    value: state.bmcVideoSource ? (state.bmcVideoViewOnly ? "View only" : "BMC iKVM") : !input ? "Unknown" : input.ready ? "Ready" : "Unavailable",
+    detail: state.bmcVideoSource ? (state.bmcVideoViewOnly
+      ? "This server is view only (access = read): its keyboard and mouse are not sent."
+      : "Keyboard and mouse are sent through the BMC session.")
       : !input ? "Input status unavailable"
       : input.transport === "uart" ? overviewInputEmulator(input)
         : input.ready ? "USB gadget on the hub is open"

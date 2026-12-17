@@ -2,6 +2,7 @@
 
 The browser gets no BMC credential. The hub session gate protects /bmc-vnc.
 ATEN's short ClientInit deadline requires injecting it with credentials.
+One bridge serves every ATEN target in bmc-targets.ini: /bmc-vnc?server=<name> picks one.
 """
 import asyncio
 from http import HTTPStatus
@@ -50,7 +51,17 @@ def credential_reader(credentials):
     return read
 
 
+def aten_console(target):
+    """Whether the bridge may show this target: a Supermicro driver (or auto, which the ATEN
+    handshake then checks) with its web interface on."""
+    return target["driver"] in ("supermicro-x9", "supermicro", "auto") and target["web"] != "off"
+
+
 def configuration():
+    """(consoles, default): every target in bmc-targets.ini the bridge can show, by name, and
+    the name a connection that names no server gets, or None when that is not clear.
+    KVM_BMC_VIDEO_TARGET names the default; without it, the only supermicro-x9 target, else
+    the only target the bridge can show."""
     path = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/kvm"),
                         "bmc-config" if "CREDENTIALS_DIRECTORY" in os.environ else "bmc-targets.ini")
     hooks = {}
@@ -59,22 +70,20 @@ def configuration():
         hooks = {"base_dir": CONFIG_DIR,
                  "read_file": credential_reader(os.environ["CREDENTIALS_DIRECTORY"])}
     configured = targets.load_ini(path, **hooks)["targets"]
+    consoles = {name: target for name, target in configured.items() if aten_console(target)}
     selected = os.environ.get("KVM_BMC_VIDEO_TARGET")
     if selected:
         if selected not in configured:
             raise RuntimeError("Configured BMC video target not found")
-        target = configured[selected]
-    else:
-        candidates = [target for target in configured.values()
-                      if target["driver"] == "supermicro-x9"]
-        if not candidates and len(configured) == 1:
-            candidates = list(configured.values())
-        if len(candidates) != 1:
-            raise RuntimeError("Select one BMC video target with KVM_BMC_VIDEO_TARGET")
-        target = candidates[0]
-    if target["driver"] not in ("supermicro-x9", "auto") or target["web"] == "off":
-        raise RuntimeError("BMC video target must support the ATEN web console")
-    return target
+        if selected not in consoles:
+            raise RuntimeError("BMC video target must support the ATEN web console")
+        return consoles, selected
+    if not consoles:
+        raise RuntimeError("No BMC target supports the ATEN web console")
+    x9 = [name for name, target in consoles.items() if target["driver"] == "supermicro-x9"]
+    if len(x9) == 1:
+        return consoles, x9[0]
+    return consoles, next(iter(consoles)) if len(consoles) == 1 else None
 
 
 def new_session(target):
@@ -145,7 +154,62 @@ def padded(value):
     return value.encode("ascii").ljust(24, b"\0")
 
 
-async def bridge(websocket, target):
+# What a view-only viewer may still send the BMC: SetPixelFormat (0), SetEncodings (2) and
+# FramebufferUpdateRequest (3), which viewing needs.
+VIEW_MESSAGES = (0, 2, 3)
+
+
+def message_length(data, offset):
+    """Length of the client message starting at data[offset], None while its header is not all
+    there, or -1 for a type whose length the bridge does not know. ATEN's key (4) and pointer
+    (5) events are 18 bytes, not RFB's 8 and 6."""
+    kind = data[offset]
+    if kind in (0, 3, 4, 5):
+        return {0: 20, 3: 10, 4: 18, 5: 18}[kind]
+    if kind in (2, 6):  # SetEncodings: a count of encodings; ClientCutText: a text length
+        header = 4 if kind == 2 else 8
+        if len(data) - offset < header:
+            return None
+        if kind == 2:
+            return header + 4 * struct.unpack(">H", data[offset + 2:offset + 4])[0]
+        # Extended clipboard sends a negative length; its size is the absolute value.
+        return header + abs(struct.unpack(">i", data[offset + 4:offset + 8])[0])
+    return -1
+
+
+class ViewOnlyInput:
+    """Takes the browser's messages to the BMC apart and keeps only VIEW_MESSAGES: keys, the
+    mouse and clipboard text never reach a server the viewer may only watch. A message may
+    span frames. A type of unknown length drops the rest of its frame; noVNC sends one
+    message per frame, so the next frame starts afresh."""
+
+    def __init__(self):
+        self.pending = b""  # the start of a message whose rest is still to come
+        self.skip = 0  # bytes still to come of a message being dropped
+
+    def filter(self, frame):
+        data = self.pending + frame
+        self.pending = b""
+        skipped = min(self.skip, len(data))
+        self.skip -= skipped
+        offset = skipped
+        kept = bytearray()
+        while offset < len(data):
+            length = message_length(data, offset)
+            if length == -1:
+                break
+            if length is None or (data[offset] in VIEW_MESSAGES and offset + length > len(data)):
+                self.pending = data[offset:]
+                break
+            if data[offset] in VIEW_MESSAGES:
+                kept += data[offset:offset + length]
+            else:
+                self.skip = max(0, offset + length - len(data))
+            offset += length
+        return bytes(kept)
+
+
+async def bridge(websocket, target, view_only=False):
     host = target["host"]
     token_user, token_password = await asyncio.wait_for(asyncio.to_thread(new_session, target), 30)
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 5900), 8)
@@ -184,6 +248,8 @@ async def bridge(websocket, target):
         writer.write(b"\x36\x00\x01")
         await asyncio.wait_for(writer.drain(), 10)
 
+        view = ViewOnlyInput() if view_only else None
+
         async def client_to_bmc():
             first = True
             async for frame in websocket:
@@ -192,6 +258,8 @@ async def bridge(websocket, target):
                 if first:
                     first = False
                     frame = frame[1:]  # ClientInit already sent with credentials.
+                if view is not None:
+                    frame = view.filter(frame)
                 if frame:
                     writer.write(frame)
                     await writer.drain()
@@ -334,7 +402,8 @@ class Readiness:
             ready = await check_ready(self.target)
         except Exception as error:
             # check_ready lets some errors through, such as http.client.BadStatusLine.
-            print("BMC iKVM readiness check failed:", type(error).__name__, flush=True)
+            print("BMC iKVM readiness check failed:", self.target.get("name", "?"),
+                  type(error).__name__, flush=True)
             ready = False
         finally:
             self.running = None
@@ -342,26 +411,68 @@ class Readiness:
         return ready
 
 
+class Console:
+    """One BMC the bridge shows: its readiness check and the viewer holding its iKVM session.
+    An ATEN BMC serves one console session, so each server has one viewer at a time; viewers
+    of different servers never wait for or displace each other."""
+
+    def __init__(self, name, target):
+        self.name = name
+        self.target = target
+        # access = read: the viewer watches; its keys and mouse never reach the server.
+        self.view_only = target.get("access", "read") not in ("control", "full")
+        self.readiness = Readiness(target)
+        self.admission = asyncio.Lock()
+        self.active = None  # (task, websocket) of the viewer holding the session
+
+
+def choose(consoles, default, query):
+    """The Console a request's ?server= names (or the default when it names none), or
+    (status, message) to refuse it with. Names in messages come from the configuration,
+    never from the request."""
+    names = urllib.parse.parse_qs(query, keep_blank_values=True).get("server")
+    if names is None:
+        if default is None:
+            return HTTPStatus.BAD_REQUEST, "Select one BMC server: " + ", ".join(sorted(consoles))
+        return consoles[default]
+    if len(names) != 1 or not targets.NAME_RE.fullmatch(names[0]) or names[0] not in consoles:
+        return HTTPStatus.NOT_FOUND, "Unknown BMC server"
+    return consoles[names[0]]
+
+
+def server_list(consoles, default):
+    """/bmc-video-servers: the servers the console page may pick from, and the default."""
+    return {"servers": [{"name": name, "access": console.target.get("access", "read"),
+                         "view_only": console.view_only}
+                        for name, console in sorted(consoles.items())],
+            "default": default}
+
+
 async def main():
-    target = configuration()
-    readiness = Readiness(target)
-    admission = asyncio.Lock()
-    active = None
+    configured, default = configuration()
+    consoles = {name: Console(name, target) for name, target in configured.items()}
     extra = extra_origins()
 
     async def process_request(connection, request):
-        path = urllib.parse.urlsplit(request.path).path
+        parts = urllib.parse.urlsplit(request.path)
+        path = parts.path
+        if path == "/bmc-video-servers":
+            return connection.respond(HTTPStatus.OK, json.dumps(server_list(consoles, default)))
+        if path not in ("/bmc-video-ready", "/bmc-vnc"):
+            return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
+        if path == "/bmc-vnc" and not origin_allowed(request.headers.get("Origin", ""),
+                                                     request.headers.get("Host", ""), extra):
+            return connection.respond(HTTPStatus.FORBIDDEN, "Origin mismatch")
+        console = choose(consoles, default, parts.query)
+        if not isinstance(console, Console):
+            return connection.respond(*console)
         if path == "/bmc-video-ready":
-            ready = await readiness.answer()
+            ready = await console.readiness.answer()
             if ready is None:
                 return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, STILL_CHECKING)
             if not ready:
                 return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "BMC iKVM unavailable")
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
-        if path != "/bmc-vnc":
-            return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
-        if not origin_allowed(request.headers.get("Origin", ""), request.headers.get("Host", ""), extra):
-            return connection.respond(HTTPStatus.FORBIDDEN, "Origin mismatch")
         # The console types and clicks on the server: a viewer may not open it.
         cookie = request.headers.get("Cookie", "")
         if cookie and await asyncio.to_thread(session_status, cookie) == 403:
@@ -369,35 +480,37 @@ async def main():
         return None
 
     async def handler(websocket):
-        nonlocal active
+        query = urllib.parse.urlsplit(websocket.request.path).query
+        console = choose(consoles, default, query)
+        if not isinstance(console, Console):  # process_request refused it already
+            await websocket.close(code=1008, reason="Unknown BMC server")
+            return
         current = asyncio.current_task()
-        async with admission:
-            if active is not None:
-                takeover = urllib.parse.parse_qs(
-                    urllib.parse.urlsplit(websocket.request.path).query).get("takeover") == ["1"]
-                if not takeover:
+        async with console.admission:
+            if console.active is not None:
+                if urllib.parse.parse_qs(query).get("takeover") != ["1"]:
                     await websocket.close(code=4010, reason="Viewer already open")
                     return
-                old_task, old_websocket = active
+                old_task, old_websocket = console.active
                 await old_websocket.close(code=4009, reason="Another viewer connected")
                 old_task.cancel()
                 await asyncio.gather(old_task, return_exceptions=True)
-            active = (current, websocket)
+            console.active = (current, websocket)
         # Caddy let this viewer in with a console session cookie; keep checking it.
         cookie = getattr(websocket.request, "headers", {}).get("Cookie", "")
         watcher = asyncio.create_task(close_when_session_ends(websocket, cookie)) if cookie else None
         try:
-            await bridge(websocket, target)
+            await bridge(websocket, console.target, console.view_only)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             # Never log token values or raw frames.
-            print("iKVM connection ended:", type(error).__name__, flush=True)
+            print("iKVM connection ended:", console.name, type(error).__name__, flush=True)
         finally:
             if watcher is not None:
                 watcher.cancel()
-            if active is not None and active[0] is current:
-                active = None
+            if console.active is not None and console.active[0] is current:
+                console.active = None
 
     async with serve(handler, "127.0.0.1", 8004, process_request=process_request,
                      subprotocols=["binary"], compression=None, max_size=1048576):

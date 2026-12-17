@@ -249,9 +249,18 @@ class HubService:
         hosts = [t["host"] for t in self.hub.targets.values() if t.get("driver") == "supermicro-x9"]
         return hosts[0] if len(hosts) == 1 else None
 
-    def store_console_frame(self, data, directory=None):
-        """Keep the latest frame the browser console decoded, for console_screenshot."""
-        host = self.console_frame_host()
+    def store_console_frame(self, data, directory=None, server=None):
+        """Keep the latest frame the browser console decoded, for console_screenshot. The console
+        names the server it shows (kvm-bmc-video serves several); without a name, the one X9.
+        A name must be a target kvm-bmc-video can show (its aten_console rule)."""
+        if server is not None:
+            target = self.hub.targets.get(server) if isinstance(server, str) else None
+            if (target is None or target.get("driver") not in ("supermicro-x9", "supermicro", "auto")
+                    or target.get("web") == "off"):
+                raise ValueError("unknown server for the browser console frame")
+            host = target["host"]
+        else:
+            host = self.console_frame_host()
         if host is None:
             raise ValueError("no single Supermicro X9 target for the browser console")
         if not (data.startswith(b"\xff\xd8") or data.startswith(b"\x89PNG")) or len(data) < 64:
@@ -526,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
         """The rack layout (racks.py, docs/RACK.md): any signed-in role reads it, an admin saves it.
         A save names the version it was edited from (If-Match or "version"); an older one is a 409."""
         service = self.service
-        known = sorted(service.hub.targets) + [rack_layout.CONSOLE_ID]
+        known = sorted(service.hub.targets)  # machines only; the view adds the @console connection
         can_edit = rank >= ROLE_RANK["admin"]
         if method == "GET":
             view = service.racks.view(known, can_edit)
@@ -748,7 +757,13 @@ class Handler(BaseHTTPRequestHandler):
                 # operate the server may supply it; a viewer could otherwise show them a fake screen.
                 if not need("operator"):
                     return
-                return self.send_json(200, service.store_console_frame(self.read_body()))
+                # A blank or repeated server is refused, never read as "no name" (the one X9).
+                names = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query,
+                                              keep_blank_values=True).get("server")
+                if names is not None and len(names) != 1:
+                    return self.send_json(400, {"error": "name one server for the browser console frame"})
+                return self.send_json(200, service.store_console_frame(self.read_body(),
+                                                                       server=names[0] if names else None))
             if path == "agent" and method == "GET":
                 return self.send_json(200, {"config": service.agents.config.public(),
                                             "providers": hosted.PROVIDERS, "access_levels": ACCESS_LEVELS,

@@ -123,23 +123,38 @@ function rackPlacedServers(layout) {
   return (layout?.racks || []).flatMap((rack) => (rack.items || []).filter((item) => item.server).map((item) => item.server));
 }
 
+// The machines in a server list: "@console" is a way to reach the console, not a machine,
+// so it is never counted (an older hub listed it among the servers).
+function rackMachines(servers) {
+  return (servers || []).filter((server) => server !== RACK_CONSOLE_ID);
+}
+
 // Servers that exist but have no place yet, in the hub's order.
 function rackUnplaced(servers, layout) {
   const placed = new Set(rackPlacedServers(layout));
-  return (servers || []).filter((server) => !placed.has(server));
+  return rackMachines(servers).filter((server) => !placed.has(server));
 }
 
 // Servers in the layout that no longer exist (renamed or removed from bmc-targets.ini).
 function rackMissing(servers, layout) {
   const known = new Set(servers || []);
-  return rackPlacedServers(layout).filter((server) => !known.has(server));
+  return rackMachines(rackPlacedServers(layout)).filter((server) => !known.has(server));
+}
+
+// The item the IP-KVM console shows: the server marked "console", else "@console" when that
+// entry is placed, else null (the console can still be placed or assigned).
+function rackConsoleMachine(layout) {
+  const items = (layout?.racks || []).flatMap((rack) => rack.items || []).filter((item) => item.server);
+  const marked = items.find((item) => item.console && item.server !== RACK_CONSOLE_ID);
+  if (marked) return marked.server;
+  return items.some((item) => item.server === RACK_CONSOLE_ID) ? RACK_CONSOLE_ID : null;
 }
 
 function rackCounts(view) {
   const racks = view?.racks || [];
   const units = racks.reduce((sum, rack) => sum + (rack.height || 0), 0);
   const used = racks.reduce((sum, rack) => sum + (rack.items || []).reduce((n, item) => n + item.height, 0), 0);
-  return { racks: racks.length, placed: rackPlacedServers(view).length,
+  return { racks: racks.length, placed: rackMachines(rackPlacedServers(view)).length,
     unplaced: rackUnplaced(view?.servers, view).length, missing: rackMissing(view?.servers, view).length,
     units, used };
 }
@@ -147,7 +162,7 @@ function rackCounts(view) {
 function rackLegendText(view) {
   if (!view) return "Rack layout unavailable";
   const counts = rackCounts(view);
-  const servers = (view.servers || []).length;
+  const servers = rackMachines(view.servers).length;
   if (!counts.racks) return `No rack layout yet · ${servers} server${servers === 1 ? "" : "s"}`;
   const parts = [`${counts.racks} rack${counts.racks === 1 ? "" : "s"}`, `${counts.placed} placed`];
   if (counts.unplaced) parts.push(`${counts.unplaced} unplaced`);
@@ -167,10 +182,31 @@ function rackFallbackLayout() {
 }
 
 // What opening a server does: the console view for the IP-KVM machine, else its Servers card.
+// The console is told which server it is (null for the bare "@console" entry), so it shows that
+// server's BMC video and says so, rather than whichever BMC is the default.
 function rackOpenTarget(item) {
   if (!item?.server) return null;
-  if (item.server === RACK_CONSOLE_ID || item.console) return { kind: "console", label: "Open console" };
+  if (item.server === RACK_CONSOLE_ID || item.console) {
+    const server = item.server === RACK_CONSOLE_ID ? null : item.server;
+    return { kind: "console", server, href: rackConsoleHash(server), label: "Open console" };
+  }
   return { kind: "servers", href: `/servers.html#server-${encodeURIComponent(item.server)}`, label: "Open server details" };
+}
+
+// The console view's URL fragment: #console, or #console=<server> to show that server.
+const RACK_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;  // bmc-targets.ini names
+function rackConsoleHash(server) {
+  return server && RACK_SERVER_NAME.test(server) ? `#console=${encodeURIComponent(server)}` : "#console";
+}
+
+// Which view a fragment opens, and the server it names: {view: "console" | "rack", server}.
+// A name that is not a bmc-targets.ini name is dropped, never shown or sent on.
+function rackHashView(hash) {
+  const match = /^#console(?:=(.*))?$/.exec(hash || "");
+  if (!match) return { view: "rack", server: null };
+  let server = null;
+  try { server = match[1] ? decodeURIComponent(match[1]) : null; } catch { server = null; }
+  return { view: "console", server: server && RACK_SERVER_NAME.test(server) ? server : null };
 }
 
 // --- the editor's draft ------------------------------------------------------------
@@ -282,6 +318,7 @@ function createRackDraft(view) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { rackAlertEntries, rackItemBox, rackUnitAt, rackUnitScale, rackRangeProblem, rackFreeBottom,
     rackProblems, rackUnplaced, rackMissing, rackCounts, rackLegendText, rackFallbackLayout, rackOpenTarget,
+    rackConsoleMachine, rackConsoleHash, rackHashView,
     createRackDraft, rackItemName, rackInfoLabel, RACK_CONSOLE_ID };
 }
 
@@ -334,11 +371,12 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     if (inConsole) $("capture-area")?.focus?.();
     else renderElevations();
   }
-  function openConsole() { location.hash = "console"; show("console"); }
+  // The fragment names the server (#console=x10), so the console shows it and a reload keeps it.
+  function openConsole(server) { location.hash = rackConsoleHash(server).slice(1); show("console"); }
   function openItem(item) {
     const target = rackOpenTarget(item);
     if (!target) return;
-    if (target.kind === "console") openConsole(); else location.href = target.href;
+    if (target.kind === "console") openConsole(target.server); else location.href = target.href;
   }
 
   function currentMode() {
@@ -383,7 +421,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   });
 
   back.addEventListener("click", () => { location.hash = "rack"; show("rack"); });
-  window.addEventListener("hashchange", () => show(location.hash === "#console" ? "console" : "rack"));
+  window.addEventListener("hashchange", () => show(rackHashView(location.hash).view));
 
   // --- fleet state per server ---------------------------------------------------
 
@@ -632,6 +670,10 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     } else {
       const kinds = el("optgroup", { label: "Other equipment" }, ...Object.entries(RACK_KINDS).map(([kind, label]) => el("option", { value: `kind:${kind}`, text: label })));
       if (unplaced.length) options.push(el("optgroup", { label: "Unplaced servers" }, ...unplaced.map((server) => el("option", { value: `server:${server}`, text: serverInfo(server).name }))));
+      // The IP-KVM console is a connection, not a server: offered while no item is the console's machine.
+      if (rackConsoleMachine(draft) === null) {
+        options.push(el("optgroup", { label: "Connection" }, el("option", { value: `server:${RACK_CONSOLE_ID}`, text: rackItemName({ server: RACK_CONSOLE_ID }) })));
+      }
       options.push(kinds);
     }
     const previous = what.value;
@@ -822,7 +864,16 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     }
     return layout;
   }
+  // Tells the console (app.js) which machine the IP-KVM is cabled to, so it knows whether capture
+  // video and its keyboard and mouse belong to the server it shows. machine is null with no layout
+  // or none marked; loaded is false when the layout could not be read.
+  function announceConsoleMachine() {
+    const machine = view ? rackConsoleMachine(view) : null;
+    window.rackConsoleMachine = { machine, loaded: !!view };
+    document.dispatchEvent(new CustomEvent("rack:console-machine", { detail: window.rackConsoleMachine }));
+  }
   function refreshLayout() {
+    announceConsoleMachine();
     const counts = view ? rackCounts(view) : null;
     $("rack-legend").textContent = rackLegendText(view);
     $("rack-2d-count").textContent = counts ? `${counts.racks} RACK${counts.racks === 1 ? "" : "S"} · ${counts.placed} PLACED` : "OFFLINE";
@@ -902,7 +953,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
 
   // "/" opens the home page chosen in Settings; a #rack or #console link opens that view.
   if (!location.hash && prefs.get("landing") === "servers") { location.replace("/servers.html"); return; }
-  show(location.hash === "#console" || (!location.hash && prefs.get("landing") === "console") ? "console" : "rack");
+  show(rackHashView(location.hash).view === "console" || (!location.hash && prefs.get("landing") === "console") ? "console" : "rack");
   applyMode();
   loadLayout();
 });

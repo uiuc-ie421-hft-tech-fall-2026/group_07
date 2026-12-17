@@ -128,7 +128,7 @@ function makeForm(fields) {
   return form;
 }
 
-function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHidden = false } = {}) {
+function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHidden = false, extraIds = [], hash = "", windowProps = {} } = {}) {
   const ids = [
     "video", "bmc-video", "bmc-video-note", "video-source", "capture-area", "capture-status", "scroll-sensitivity-slider", "scroll-sensitivity-value",
     "invert-scroll", "toggle-panel", "close-panel", "control-panel", "panel-overlay", "fileInput",
@@ -139,7 +139,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     "drive-select", "drive-status", "drive-availability", "client-cmd-win", "client-cmd-linux", "copy-cmd-win", "copy-cmd-linux",
     "boot-upload-file", "absolute-pointer", "absolute-pointer-note", "keyboard-leds",
   ];
-  const elements = new Map(ids.map((id) => [id, new FakeElement(id === "video" ? "video" : id.endsWith("-form") ? "form" : "div", id)]));
+  const elements = new Map([...ids, ...extraIds].map((id) => [id, new FakeElement(id === "video" ? "video" : id.endsWith("-form") ? "form" : id === "bmc-server" ? "select" : "div", id)]));
   if (consoleHidden) {
     const consoleView = new FakeElement("main", "console-view");
     consoleView.hidden = true;
@@ -263,6 +263,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
 
   const windowListeners = new Map();
   const window = {
+    ...windowProps,
     addEventListener(type, callback) { windowListeners.set(type, [...(windowListeners.get(type) || []), callback]); },
     fire(type) { for (const callback of windowListeners.get(type) || []) callback({ type }); },
     post(data, { source, origin = "http://kvm.local:8000" } = {}) {
@@ -273,7 +274,7 @@ function createHarness(fetchOverride, { immediateTimerDelays = [1000], consoleHi
     document,
     window,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
-    location: { hostname: "kvm.local", host: "kvm.local:8000", origin: "http://kvm.local:8000" },
+    location: { hostname: "kvm.local", host: "kvm.local:8000", origin: "http://kvm.local:8000", hash },
     URL,
     URLSearchParams,
     fetch: defaultFetch,
@@ -689,6 +690,182 @@ test("unready BMC source explains why capture stays selected", async () => {
   h.byId("video-source").value = "capture";
   await h.byId("video-source").fire("change");
   assert.equal(h.byId("bmc-video-note").hidden, true);
+});
+
+// kvm-bmc-video serving two BMCs: the X10 may be operated, the X9 only watched.
+const TWO_BMCS = { servers: [{ name: "x10", access: "control", view_only: false },
+  { name: "x9-lab", access: "read", view_only: true }], default: "x9-lab" };
+const STAGE_IDS = ["bmc-server", "bmc-server-label", "stage-empty", "stage-target", "stage-source", "stage-check",
+  "stage-capture", "stage-retry"];
+
+// A fetch stub for the bridge: its server list, and each server's readiness from ready (name -> response).
+function bridge(ready, list = TWO_BMCS) {
+  return (url) => {
+    if (url === "/bmc-video-servers") return list instanceof Error ? Promise.reject(list) : response(list);
+    const match = /^\/bmc-video-ready(?:\?server=(.*))?$/.exec(url);
+    if (!match) return undefined;
+    const answer = ready[match[1] ? decodeURIComponent(match[1]) : ""];
+    return typeof answer === "function" ? answer() : answer || response(null, { ok: false, status: 404 });
+  };
+}
+
+test("the console shows the server the rack names, checks that server, and follows a new selection", async () => {
+  let releaseX10;
+  const x10Ready = new Promise((resolve) => { releaseX10 = () => resolve(response(null)); });
+  const h = createHarness(bridge({ "x10": () => x10Ready, "x9-lab": response(null) }), {
+    immediateTimerDelays: [], extraIds: STAGE_IDS, hash: "#console=x10",
+    windowProps: { rackConsoleMachine: { machine: "x9-lab", loaded: true } } });
+  await h.settle();
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  assert.deepEqual(h.calls.filter((call) => call.url.startsWith("/bmc-video")).map((call) => call.url),
+    ["/bmc-video-servers", "/bmc-video-ready?server=x10"]);
+  // The X10's answer is late: the operator has moved on to the X9, so it opens nothing.
+  h.context.location.hash = "#console=x9-lab";
+  h.window.fire("hashchange");
+  await h.settle();
+  releaseX10();
+  await h.settle();
+  assert.equal(frame.src, "/bmc-console.html?server=x9-lab&view_only=1#1");
+  assert.equal(frame.attributes.get("data-server"), "x9-lab");
+  assert.equal(h.byId("bmc-server").value, "x9-lab");
+  assert.equal(h.byId("bmc-server-label").hidden, false);
+  assert.deepEqual(h.byId("bmc-server").options.map((option) => option.textContent),
+    ["IP-KVM console", "x10", "x9-lab (view only)"]);
+  bmcReport(h, "active");
+  assert.match(h.byId("capture-status").textContent, /View only: keyboard and mouse do not reach x9-lab/);
+  assert.equal(h.byId("connection-status").innerText, "BMC console · x9-lab");
+  assert.equal(h.byId("stage-empty").hidden, true);
+  // Back to the X10 from the picker: the X9's viewer goes, the X10's comes, with control.
+  h.byId("bmc-server").value = "x10";
+  await h.byId("bmc-server").fire("change");
+  await h.settle();
+  assert.equal(h.context.location.hash, "#console=x10");
+  assert.equal(frame.src, "/bmc-console.html?server=x10#2");
+  assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
+});
+
+test("two BMCs and no default: the page asks for one instead of calling BMC video unavailable", async () => {
+  const h = createHarness(bridge({ "x10": response(null), "x9-lab": response(null) }, { ...TWO_BMCS, default: null }),
+    { immediateTimerDelays: [], extraIds: STAGE_IDS });
+  await h.settle();
+  assert.equal(h.calls.some((call) => call.url.startsWith("/bmc-video-ready")), false);
+  assert.match(h.byId("bmc-video-note").textContent, /several BMC servers and no default: pick one; capture selected/);
+  // Capture is still connecting: the stage does not call itself empty yet.
+  assert.equal(h.byId("stage-empty").hidden, true);
+  assert.equal(h.byId("bmc-video").src || "", "");
+  assert.equal(h.byId("bmc-server-label").hidden, false);
+  h.byId("bmc-server").value = "x10";
+  await h.byId("bmc-server").fire("change");
+  await h.settle();
+  assert.equal(h.byId("bmc-video").src, "/bmc-console.html?server=x10#1");
+});
+
+test("a server the IP-KVM is not cabled to gets no capture video or keyboard, and the stage says why", async () => {
+  let x10 = response(null, { ok: false, status: 503 });
+  const h = createHarness(bridge({ "x10": () => x10 }), {
+    immediateTimerDelays: [], extraIds: STAGE_IDS, hash: "#console=x10",
+    windowProps: { rackConsoleMachine: { machine: "x9-lab", loaded: true } } });
+  await h.settle();
+  assert.equal(h.peerConnections.length, 0, "capture video would show the X9 as the X10");
+  const area = h.byId("capture-area");
+  assert.equal(area.classList.contains("input-blocked"), true);
+  const click = await area.fire("mousedown");
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(h.document.pointerLockElement, null);
+  assert.match(h.byId("capture-status").textContent, /Keyboard and mouse off: Capture shows the IP-KVM console's machine \(x9-lab\), not x10/);
+  assert.equal(h.byId("stage-empty").hidden, false);
+  assert.equal(h.byId("stage-target").textContent, "x10");
+  assert.equal(h.byId("stage-source").textContent, "BMC video · x10");
+  assert.match(h.byId("stage-check").textContent, /^Unavailable at .* \(HTTP 503\)$/);
+  assert.match(h.byId("stage-capture").textContent, /not x10$/);
+  assert.match(h.byId("bmc-video-note").textContent, /^BMC video unavailable\.$/);
+  // The BMC came back: Retry asks again and opens it.
+  x10 = response(null);
+  await h.byId("stage-retry").fire("click");
+  await h.settle();
+  assert.equal(h.byId("bmc-video").src, "/bmc-console.html?server=x10#1");
+  assert.match(h.byId("stage-check").textContent, /^Available at .*; connecting…$/);
+  // Marked in the rack as the console's machine, the X10 gets capture and the keyboard back.
+  await h.document.fire("rack:console-machine", { detail: { machine: "x10", loaded: true } });
+  await h.settle();
+  assert.equal(area.classList.contains("input-blocked"), false);
+  assert.equal(h.peerConnections.length, 1);
+});
+
+test("blocking input during pointer lock stops the keyboard before the lock is released", async () => {
+  const h = createHarness(bridge({ "x10": response(null, { ok: false, status: 503 }) }), {
+    immediateTimerDelays: [], extraIds: STAGE_IDS, hash: "#console=x10",
+    windowProps: { rackConsoleMachine: { machine: "x10", loaded: true } } });
+  await h.settle();
+  const socket = latestSocket(h);
+  await h.byId("capture-area").fire("mousedown", { button: 0 });
+  assert.equal(h.document.pointerLockElement, h.byId("capture-area"));
+  // A real browser reports leaving pointer lock later, not inside exitPointerLock().
+  let released = null;
+  h.document.exitPointerLock = function () { released = () => { this.pointerLockElement = null; }; };
+  await h.document.fire("rack:console-machine", { detail: { machine: "x9-lab", loaded: true } });
+  assert.notEqual(released, null);
+  const before = socket.sent.length;
+  const key = await h.document.fire("keydown", { code: "KeyA" });
+  assert.equal(key.defaultPrevented, false);
+  assert.equal(socket.sent.length, before, "a key reached the X9 while the X10 was selected");
+  released();
+});
+
+test("a pointer lock granted after input was blocked does not start capture", async () => {
+  const h = createHarness(bridge({ "x10": response(null, { ok: false, status: 503 }) }), {
+    immediateTimerDelays: [], extraIds: STAGE_IDS, hash: "#console=x10",
+    windowProps: { rackConsoleMachine: { machine: "x10", loaded: true } } });
+  await h.settle();
+  const socket = latestSocket(h);
+  const area = h.byId("capture-area");
+  // The browser grants the lock later; meanwhile the rack says the IP-KVM went to another machine.
+  let grant = null;
+  area.requestPointerLock = () => {
+    grant = () => h.document.fire("pointerlockchange");
+    return Promise.resolve();
+  };
+  await area.fire("mousedown", { button: 0 });
+  await h.document.fire("rack:console-machine", { detail: { machine: "x9-lab", loaded: true } });
+  h.document.pointerLockElement = area;
+  await grant();
+  assert.equal(h.document.pointerLockElement, null, "the late lock was not given back");
+  const before = socket.sent.length;
+  const key = await h.document.fire("keydown", { code: "KeyA" });
+  assert.equal(key.defaultPrevented, false);
+  assert.equal(socket.sent.length, before, "a key reached the X9 while the X10 was selected");
+});
+
+test("with no capture device, the empty stage says so instead of staying black", async () => {
+  const h = createHarness((url) => {
+    if (url === "/whep/hdmi/whep") return response(null, { ok: false, status: 503 });
+    return bridge({ "": response(null, { ok: false, status: 503 }) }, new Error("offline"))(url);
+  }, { immediateTimerDelays: [], extraIds: STAGE_IDS });
+  await h.settle();
+  await h.document.fire("console:status", { detail: { observation: { hardware: { capture_device: false } } } });
+  assert.equal(h.byId("stage-empty").hidden, false);
+  assert.equal(h.byId("stage-target").textContent, "IP-KVM console's machine");
+  assert.equal(h.byId("stage-source").textContent, "BMC video · the bridge's default, Capture");
+  assert.equal(h.byId("stage-capture").textContent, "No video capture device is detected on the hub");
+  assert.match(h.byId("stage-check").textContent, /^Unavailable at .* \(HTTP 503\)$/);
+});
+
+test("a BMC still being checked is asked again a few times, then left alone", async () => {
+  const h = createHarness(bridge({ "x9-lab": response(null, { ok: false, status: 503, text: "Still checking the BMC iKVM" }) }),
+    { immediateTimerDelays: [], extraIds: STAGE_IDS });
+  await h.settle();
+  const checks = () => requestCalls(h, "/bmc-video-ready?server=x9-lab").length;
+  assert.equal(checks(), 1);
+  assert.match(h.byId("bmc-video-note").textContent, /Still checking/);
+  for (let round = 2; round <= 5; round += 1) {
+    const [id, timer] = [...h.timers].find(([, entry]) => entry.delay === 3000);
+    h.timers.delete(id);
+    timer.callback();
+    await h.settle();
+    assert.equal(checks(), round);
+  }
+  assert.equal([...h.timers.values()].some((entry) => entry.delay === 3000), false);
 });
 
 test("WHEP errors expose failed connection state and schedule a retry", async () => {

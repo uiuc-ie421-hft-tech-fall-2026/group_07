@@ -76,7 +76,8 @@ def validate(data, known=()):
     """A layout from the editor -> (clean layout, notes). Raises RackError with every problem.
 
     `known` is the set of server ids that exist now; a server outside it is kept and noted,
-    not refused, so a target that was renamed in bmc-targets.ini is not lost."""
+    not refused, so a target that was renamed in bmc-targets.ini is not lost. CONSOLE_ID is
+    a connection, not a target, and is never noted."""
     problems, notes = [], []
     if not isinstance(data, dict) or not isinstance(data.get("racks"), list):
         raise RackError(["the layout must be an object with a racks list"])
@@ -128,7 +129,7 @@ def validate(data, known=()):
                 if server in placed:
                     problems.append(f"{where}: {server} is already placed in {placed[server]}")
                 placed[server] = where
-                if known and server not in known:
+                if known and server not in known and server != CONSOLE_ID:
                     notes.append(f"{server} is not in bmc-targets.ini (renamed or removed?)")
                 if clean.get("console"):
                     console_items.append(server)
@@ -234,14 +235,25 @@ class RackStore:
         return record
 
     def view(self, known, can_edit):
-        """What GET /hub/api/racks returns: the layout plus who is placed, unplaced or missing."""
+        """What GET /hub/api/racks returns: the layout plus who is placed, unplaced or missing.
+
+        `known` are the bmc-targets.ini names. servers, unplaced and missing list machines only:
+        CONSOLE_ID is a way to reach the console, not a machine, so it is never counted. console
+        names the IP-KVM console's machine: the server marked "console", else CONSOLE_ID when
+        that entry is placed, else None."""
         record = self.load()
-        known = list(known)
-        placed = [item["server"] for rack in record["racks"] for item in rack.get("items") or []
-                  if isinstance(item, dict) and "server" in item]
+        known = [server for server in known if server != CONSOLE_ID]
+        items = [item for rack in record["racks"] for item in rack.get("items") or []
+                 if isinstance(item, dict) and "server" in item]
+        placed = [item["server"] for item in items]
+        machine = next((item["server"] for item in items
+                        if item.get("console") is True and item["server"] != CONSOLE_ID), None)
+        if machine is None and CONSOLE_ID in placed:
+            machine = CONSOLE_ID
         payload = {key: record.get(key) for key in ("version", "racks", "updated", "updated_by")}
         payload.update(servers=known, unplaced=[server for server in known if server not in placed],
-                       missing=[server for server in placed if server not in known],
+                       missing=[server for server in placed if server not in known and server != CONSOLE_ID],
+                       console={"id": CONSOLE_ID, "machine": machine},
                        can_edit=bool(can_edit), limits=limits())
         if record.get("load_error"):
             payload["load_error"] = record["load_error"]

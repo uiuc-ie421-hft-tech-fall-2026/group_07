@@ -282,6 +282,11 @@ test("BMC video source suppresses HDMI and USB gadget warnings", () => {
   assert.equal(overviewRows(state).find((item) => item.id === "video").value, "BMC iKVM");
   assert.equal(consoleAlerts(state).some((item) => /video|keyboard/i.test(item.title)), false);
   assert.equal(overviewTriage(state).testId, "check_target_display");
+  assert.match(overviewRows(state).find((item) => item.id === "input").detail, /sent through the BMC session/);
+  // A read-only server's console is not described as taking input.
+  const input = overviewRows({ ...state, bmcVideoViewOnly: true }).find((item) => item.id === "input");
+  assert.equal(input.value, "View only");
+  assert.match(input.detail, /view only \(access = read\): its keyboard and mouse are not sent/);
 });
 
 test("power availability and API errors are explained to the operator", () => {
@@ -634,6 +639,44 @@ test("the console shares frames only while its BMC canvas is showing", () => {
   assert.equal(shouldShare(doc(null)), false);
   const tiny = { querySelector: () => ({ width: 0, height: 0 }) };
   assert.equal(shouldShare(doc({ hidden: false, contentDocument: tiny })), false);
+});
+
+test("a shared frame names its server, and is dropped if the server changed while encoding", async () => {
+  let encoded = null;
+  const canvas = { width: 1024, height: 768, toBlob: (resolve) => { encoded = resolve; } };
+  const attributes = { "data-server": "x10" };
+  const frame = { hidden: false, src: "https://kvm.lab/bmc-console.html?server=x10#1",
+    getAttribute: (name) => attributes[name] ?? null,
+    contentDocument: { querySelector: (sel) => (sel === "#screen canvas" ? canvas : null) } };
+  const posted = [];
+  const context = { module: { exports: {} }, Promise, encodeURIComponent, String,
+    document: { hidden: false, getElementById: (id) => (id === "bmc-video" ? frame : null) },
+    fetch: async (url, options) => { posted.push({ url, body: options.body }); return { status: 200 }; } };
+  vm.runInNewContext(web("console_frames.js"), context);
+  const { share } = context.module.exports;
+  async function shareWith(change) {
+    const done = share();
+    change();
+    encoded("jpeg");
+    await done;
+  }
+  await shareWith(() => {});
+  assert.deepEqual(posted, [{ url: "/hub/api/console/frame?server=x10", body: "jpeg" }]);
+  // The page switched to the X9 while the X10's frame was being encoded: nothing is sent.
+  await shareWith(() => {
+    attributes["data-server"] = "x9-lab";
+    frame.src = "https://kvm.lab/bmc-console.html?server=x9-lab#2";
+  });
+  assert.equal(posted.length, 1);
+  // A reload of the same server's page also drops the frame it was encoding.
+  await shareWith(() => { frame.src = "https://kvm.lab/bmc-console.html?server=x9-lab#3"; });
+  assert.equal(posted.length, 1);
+  await shareWith(() => {});
+  assert.deepEqual(posted[1], { url: "/hub/api/console/frame?server=x9-lab", body: "jpeg" });
+  // kvm-bmc-video's default (an older bridge): no name, as before.
+  attributes["data-server"] = "";
+  await shareWith(() => {});
+  assert.equal(posted[2].url, "/hub/api/console/frame");
 });
 
 test("a failed capabilities check is retried, and BMC health is polled once it answers", async () => {

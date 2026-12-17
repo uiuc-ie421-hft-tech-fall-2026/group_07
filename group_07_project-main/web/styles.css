@@ -218,6 +218,19 @@ kbd {
 #bmc-video { position: absolute; inset: 0 0 36px; width: 100%; height: calc(100% - 36px); border: 0; background: #080d12; }
 .bmc-video-active #video, .bmc-video-active #capture-area { display: none; }
 
+/* Shown while nothing is on screen: what the console is trying to show, and why it is not. */
+.stage-empty {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, calc(-50% - 18px)); z-index: 11;
+  width: min(440px, calc(100% - 32px)); padding: var(--space-4); border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--bg-panel); color: var(--text); font-size: 13px;
+}
+.stage-empty[hidden] { display: none; }
+.stage-empty h2 { margin: 0 0 var(--space-3); font-size: 14px; }
+.stage-empty dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-3); }
+.stage-empty dt { color: var(--text-dim); }
+.stage-empty dd { margin: 0; overflow-wrap: anywhere; }
+.cursor-overlay.input-blocked { cursor: not-allowed; }
+
 .cursor-overlay {
   position: absolute;
   inset: 0 0 36px 0;

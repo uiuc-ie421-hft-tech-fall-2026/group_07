@@ -8,11 +8,13 @@ import http.client
 import http.server
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -62,7 +64,9 @@ class ConfigurationTest(unittest.TestCase):
             config.chmod(0o600)
             with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
                                       "KVM_BMC_VIDEO_TARGET": ""}):
-                target = video.configuration()
+                consoles, default = video.configuration()
+            self.assertEqual((list(consoles), default), (["x9-lab"], "x9-lab"))
+            target = consoles[default]
             self.assertEqual(target["password"], "test-password")
             self.assertEqual(target["driver"], "auto")
             self.assertEqual(target["web"], "https://127.0.0.1")
@@ -76,13 +80,50 @@ class ConfigurationTest(unittest.TestCase):
                 "[one]\nhost = 127.0.0.1\nuser = ADMIN\npassword = test\ndriver = auto\n"
                 "[two]\nhost = 127.0.0.2\nuser = ADMIN\npassword = test\ndriver = auto\n")
             config.chmod(0o600)
+            # Both are served; a connection that names neither must choose (see choose()).
             with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
                                       "KVM_BMC_VIDEO_TARGET": ""}):
-                with self.assertRaisesRegex(RuntimeError, "Select one"):
-                    video.configuration()
+                consoles, default = video.configuration()
+            self.assertEqual((sorted(consoles), default), (["one", "two"], None))
             with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
                                       "KVM_BMC_VIDEO_TARGET": "two"}):
-                self.assertEqual(video.configuration()["host"], "127.0.0.2")
+                consoles, default = video.configuration()
+            self.assertEqual((sorted(consoles), default), (["one", "two"], "two"))
+            self.assertEqual(consoles[default]["host"], "127.0.0.2")
+
+    def configure(self, text, selected=""):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "bmc-config"
+            config.write_text(text)
+            config.chmod(0o600)
+            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
+                                      "KVM_BMC_VIDEO_TARGET": selected}):
+                return video.configuration()
+
+    def test_every_aten_target_is_served_and_the_only_x9_is_the_default(self):
+        login = "user = ADMIN\npassword = test\n"
+        consoles, default = self.configure(
+            f"[x9-lab]\nhost = 127.0.0.1\n{login}driver = supermicro-x9\naccess = read\n"
+            f"[x10]\nhost = 127.0.0.2\n{login}driver = auto\naccess = control\n"
+            f"[x11]\nhost = 127.0.0.3\n{login}driver = supermicro\n"
+            f"[dell]\nhost = 127.0.0.4\n{login}driver = dell\n"
+            f"[quiet]\nhost = 127.0.0.5\n{login}driver = auto\nweb = off\n"
+            f"[ipmi-only]\nhost = 127.0.0.6\n{login}driver = ipmi\n")
+        self.assertEqual(sorted(consoles), ["x10", "x11", "x9-lab"])
+        self.assertEqual(default, "x9-lab")
+        self.assertEqual(consoles["x10"]["access"], "control")
+
+    def test_a_named_default_must_be_an_aten_target(self):
+        text = ("[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\npassword = test\ndriver = supermicro-x9\n"
+                "[dell]\nhost = 127.0.0.4\nuser = ADMIN\npassword = test\ndriver = dell\n")
+        with self.assertRaisesRegex(RuntimeError, "must support the ATEN web console"):
+            self.configure(text, "dell")
+        with self.assertRaisesRegex(RuntimeError, "not found"):
+            self.configure(text, "nope")
+
+    def test_no_aten_target_at_all(self):
+        with self.assertRaisesRegex(RuntimeError, "No BMC target supports the ATEN web console"):
+            self.configure("[dell]\nhost = 127.0.0.4\nuser = ADMIN\npassword = test\ndriver = dell\n")
 
 
 class CredentialPasswordFileTest(unittest.TestCase):
@@ -100,7 +141,8 @@ class CredentialPasswordFileTest(unittest.TestCase):
             config.chmod(0o600)
             with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
                                       "KVM_BMC_VIDEO_TARGET": ""}):
-                return video.configuration()
+                consoles, default = video.configuration()
+                return consoles[default]
 
     def test_documented_relative_path(self):
         # Relative to /etc/kvm, where kvm-hub reads the same file.
@@ -330,8 +372,10 @@ CLIENT_INIT = b"\x01"  # a shared session
 # What the browser sends: its version, ATEN security (16) and the
 # placeholder, then, once the X9 accepts, ClientInit in a frame of its own.
 BROWSER_FRAMES = [REPLY, b"\x10", PLACEHOLDER, CLIENT_INIT]
-TARGET = {"host": "127.0.0.1", "user": "ADMIN", "password": "test",
-          "driver": "supermicro-x9", "web": "auto", "verify_tls": False}
+TARGET = {"name": "x9-lab", "host": "127.0.0.1", "user": "ADMIN", "password": "test",
+          "driver": "supermicro-x9", "web": "auto", "verify_tls": False, "access": "control"}
+# configuration()'s answer when TARGET is the only server.
+SERVED = ({"x9-lab": TARGET}, "x9-lab")
 GUARD = 20  # seconds; far longer than any wait the tests expect to end, even under load
 FLOOD = 32 << 20  # bytes of input, far more than loopback buffers hold
 
@@ -357,7 +401,7 @@ class BridgeAsyncio:
     asyncio.sleep lasts beat times as long. The limits that ran out are kept
     in expired, and the sleeps in slept, in main.py's seconds. open_connection
     dials the fake X9 instead and keeps the address the bridge asked for in
-    dialed. All else is asyncio's own."""
+    dialed; ports maps a host to its own fake X9's port. All else is asyncio's own."""
 
     def __init__(self, scale, beat=0.01, short=()):
         self.scale = scale
@@ -369,6 +413,7 @@ class BridgeAsyncio:
         self.dialed = []
         self.logins = []  # the web logins' to_thread calls, which wait_for may be given
         self.port = None  # the fake X9's
+        self.ports = {}  # host: port, for tests with a fake X9 per server
 
     def __getattr__(self, name):
         return getattr(asyncio, name)
@@ -395,7 +440,7 @@ class BridgeAsyncio:
 
     async def open_connection(self, host, port):
         self.dialed.append((host, port))
-        return await asyncio.open_connection("127.0.0.1", self.port)
+        return await asyncio.open_connection("127.0.0.1", self.ports.get(host, self.port))
 
 
 async def until(condition, within=GUARD):
@@ -507,7 +552,9 @@ class FakeBmc:
         self.result = result
         self.sessions = []
 
-    async def start(self, case):
+    async def start(self, case, host=None):
+        """Listen on loopback; the bridge reaches this X9 when it dials host (any host
+        without other fakes)."""
         listener = socket.socket()
         # A small receive window makes a BMC that stops reading back up fast.
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
@@ -515,7 +562,10 @@ class FakeBmc:
         listener.listen()
         self.server = await asyncio.start_server(self.serve, sock=listener)
         case.addAsyncCleanup(self.close)
-        case.aio.port = listener.getsockname()[1]
+        if host is None:
+            case.aio.port = listener.getsockname()[1]
+        else:
+            case.aio.ports[host] = listener.getsockname()[1]
         return self
 
     def ready(self, index):
@@ -728,7 +778,7 @@ class ViewersTest(BridgeCase):
             yield
 
         self.patch("serve", serve)
-        self.patch("configuration", lambda: TARGET)
+        self.patch("configuration", lambda: SERVED)
         self.launch(video.main())
         self.assertTrue(await until(lambda: served), "main() did not start serving")
         return served[0]
@@ -978,6 +1028,208 @@ class FakeConnection:
         return int(status), text
 
 
+# Client messages as the console page's noVNC sends them to an ATEN BMC.
+PIXEL_FORMAT = b"\x00" + bytes(3) + b"\x20\x18\x00\x01" + bytes(12)  # SetPixelFormat, 20 bytes
+ENCODINGS = b"\x02\x00\x00\x02" + struct.pack(">ii", 0, 87)  # SetEncodings with two
+UPDATE = b"\x03\x01" + struct.pack(">HHHH", 0, 0, 1024, 768)  # FramebufferUpdateRequest
+KEY = b"\x04\x00\x01\x00\x00\x00\x00\x00\x04" + bytes(9)  # ATEN key event: A down
+POINTER = b"\x05\x00\x01\x00\x10\x00\x20" + bytes(11)  # ATEN pointer event: a click
+CUT = b"\x06\x00\x00\x00" + struct.pack(">I", 5) + b"hello"  # ClientCutText
+VIEWING = PIXEL_FORMAT + ENCODINGS + UPDATE
+
+
+class ViewOnlyInputTest(unittest.TestCase):
+    """What a view-only viewer's messages leave for the BMC."""
+
+    def test_keeps_what_viewing_needs_and_drops_keys_mouse_and_clipboard(self):
+        view = video.ViewOnlyInput()
+        self.assertEqual(view.filter(PIXEL_FORMAT + KEY + ENCODINGS + POINTER + CUT + UPDATE), VIEWING)
+        for message in (KEY, POINTER, CUT):
+            self.assertEqual(view.filter(message), b"")
+        self.assertEqual(view.filter(UPDATE), UPDATE)
+
+    def test_messages_split_across_frames(self):
+        view = video.ViewOnlyInput()
+        stream = KEY + PIXEL_FORMAT + POINTER + ENCODINGS + CUT + UPDATE
+        self.assertEqual(b"".join(view.filter(stream[i:i + 1]) for i in range(len(stream))), VIEWING)
+        for size in (2, 3, 7, 11):
+            with self.subTest(size=size):
+                view = video.ViewOnlyInput()
+                kept = b"".join(view.filter(stream[i:i + size]) for i in range(0, len(stream), size))
+                self.assertEqual(kept, VIEWING)
+
+    def test_long_clipboard_text_is_skipped_without_keeping_it(self):
+        view = video.ViewOnlyInput()
+        self.assertEqual(view.filter(b"\x06\x00\x00\x00" + struct.pack(">I", 1 << 20) + b"x" * 1000), b"")
+        for _ in range(1023):
+            self.assertEqual(view.filter(b"x" * 1024), b"")
+        self.assertEqual(view.filter(b"x" * 24 + UPDATE), UPDATE)
+        self.assertEqual((view.pending, view.skip), (b"", 0))
+
+    def test_extended_clipboard_negative_length_skips_only_its_payload(self):
+        # Extended clipboard sends -n for an n-byte payload; read unsigned it would swallow ~4 GB.
+        view = video.ViewOnlyInput()
+        extended = b"\x06\x00\x00\x00" + struct.pack(">i", -4) + b"\x00\x00\x00\x01"
+        self.assertEqual(view.filter(extended + UPDATE), UPDATE)
+        self.assertEqual((view.pending, view.skip), (b"", 0))
+
+    def test_an_unknown_type_drops_the_rest_of_its_frame(self):
+        view = video.ViewOnlyInput()
+        self.assertEqual(view.filter(UPDATE + b"\x3c" + KEY + UPDATE), UPDATE)
+        self.assertEqual(view.filter(UPDATE), UPDATE)
+
+
+# Two servers on one bridge: the X9 may only be watched, the X10 operated. Their hosts are
+# only names here: each one reaches its own FakeBmc.
+X9 = dict(TARGET, name="x9-lab", host="192.0.2.9", access="read")
+X10 = dict(TARGET, name="x10", host="192.0.2.10", driver="auto", access="control")
+
+
+def request(path, **headers):
+    return types.SimpleNamespace(path=path, headers={"Host": "kvm.lab", "Origin": "https://kvm.lab", **headers})
+
+
+class MultiServerTest(BridgeCase):
+    async def serve(self, default="x9-lab"):
+        """main()'s (handler, process_request), serving X9 and X10 until the test ends."""
+        served = []
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, *args, process_request=None, **kwargs):
+            served.append((handler, process_request))
+            yield
+
+        self.patch("serve", serve)
+        self.patch("configuration", lambda: ({"x9-lab": X9, "x10": X10}, default))
+        self.launch(video.main())
+        self.assertTrue(await until(lambda: served), "main() did not start serving")
+        return served[0]
+
+    async def bmcs(self):
+        return await FakeBmc().start(self, X9["host"]), await FakeBmc().start(self, X10["host"])
+
+    async def test_each_viewer_reaches_the_server_it_names(self):
+        handler, _ = await self.serve()
+        x9, x10 = await self.bmcs()
+        ten = FakeBrowser(path="/bmc-vnc?server=x10&takeover=1")
+        nine = FakeBrowser(path="/bmc-vnc?server=x9-lab&takeover=1")
+        self.launch(handler(ten))
+        self.assertTrue(await until(lambda: x10.ready(0)), "the X10 handshake did not finish")
+        self.launch(handler(nine))
+        self.assertTrue(await until(lambda: x9.ready(0)), "the X9 handshake did not finish")
+        self.assertEqual(self.logins, [X10, X9])
+        self.assertEqual(self.aio.dialed, [(X10["host"], 5900), (X9["host"], 5900)])
+        x10.sessions[0].writer.write(b"ten")
+        x9.sessions[0].writer.write(b"nine")
+        self.assertTrue(await until(lambda: ten.screen() == b"ten"))
+        self.assertTrue(await until(lambda: nine.screen() == b"nine"))
+        self.assertEqual(self.aio.expired, [])
+
+    async def test_a_read_only_server_gets_no_keys_or_mouse_and_control_does(self):
+        handler, _ = await self.serve()
+        x9, x10 = await self.bmcs()
+        frames = BROWSER_FRAMES[:3] + [CLIENT_INIT + PIXEL_FORMAT, ENCODINGS + UPDATE, KEY, POINTER,
+                                       CUT, KEY + UPDATE]
+        nine = FakeBrowser(frames, path="/bmc-vnc?server=x9-lab")
+        ten = FakeBrowser(frames, path="/bmc-vnc?server=x10")
+        self.launch(handler(nine))
+        self.launch(handler(ten))
+        everything = PIXEL_FORMAT + ENCODINGS + UPDATE + KEY + POINTER + CUT + KEY + UPDATE
+        self.assertTrue(await until(lambda: x10.ready(0) and x10.sessions[0].input() == everything),
+                        "control input did not reach the X10")
+        self.assertTrue(await until(lambda: x9.ready(0) and x9.sessions[0].input() == VIEWING + UPDATE),
+                        "the X9 did not get just what viewing needs")
+        # The screen still reaches the read-only viewer.
+        x9.sessions[0].writer.write(b"watch")
+        self.assertTrue(await until(lambda: nine.screen() == b"watch"))
+
+    async def test_a_second_viewer_of_one_server_leaves_the_other_server_alone(self):
+        handler, _ = await self.serve()
+        x9, x10 = await self.bmcs()
+        nine = FakeBrowser(path="/bmc-vnc?server=x9-lab")
+        first = FakeBrowser(path="/bmc-vnc?server=x10")
+        nine_task = self.launch(handler(nine))
+        one = self.launch(handler(first))
+        self.assertTrue(await until(lambda: x9.ready(0) and x10.ready(0)), "a handshake did not finish")
+        # A retry is turned away from the X10 only.
+        retry = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.assertTrue(await finished(self.launch(handler(retry))))
+        self.assertEqual(retry.closed_code, 4010)
+        # A reload takes the X10 over, and the X9's viewer never notices.
+        takeover = FakeBrowser(path="/bmc-vnc?server=x10&takeover=1")
+        self.launch(handler(takeover))
+        self.assertTrue(await until(lambda: x10.ready(1)), "reload did not take the X10 over")
+        self.assertTrue(await finished(one))
+        self.assertEqual(first.closed_code, 4009)
+        self.assertEqual((len(x9.sessions), nine.closed_code), (1, None))
+        self.assertFalse(nine_task.done())
+        self.assertFalse(x9.sessions[0].ended.is_set())
+        x9.sessions[0].writer.write(b"still nine")
+        self.assertTrue(await until(lambda: nine.screen() == b"still nine"))
+        # The X9's viewer leaving frees only the X9.
+        nine.outbox.put_nowait(None)
+        self.assertTrue(await finished(nine_task))
+        later = FakeBrowser(path="/bmc-vnc?server=x9-lab")
+        self.launch(handler(later))
+        self.assertTrue(await until(lambda: x9.ready(1)), "the X9 stayed taken")
+        self.assertIsNone(takeover.closed_code)
+        self.assertEqual(self.logins, [X9, X10, X10, X9])
+
+    async def test_without_a_name_the_default_server(self):
+        handler, process_request = await self.serve(default="x10")
+        x9, x10 = await self.bmcs()
+        self.assertIsNone(await process_request(FakeConnection(), request("/bmc-vnc?takeover=1")))
+        browser = FakeBrowser(path="/bmc-vnc?takeover=1")
+        self.launch(handler(browser))
+        self.assertTrue(await until(lambda: x10.ready(0)), "the default server was not reached")
+        self.assertEqual((self.logins, x9.sessions), ([X10], []))
+
+    async def test_without_a_name_or_a_default_the_names_are_listed(self):
+        _, process_request = await self.serve(default=None)
+        for path in ("/bmc-vnc", "/bmc-vnc?takeover=1", "/bmc-video-ready"):
+            with self.subTest(path=path):
+                self.assertEqual(await process_request(FakeConnection(), request(path)),
+                                 (400, "Select one BMC server: x10, x9-lab"))
+
+    async def test_an_unknown_name_is_refused_without_repeating_it(self):
+        _, process_request = await self.serve()
+        for query in ("server=nope", "server=..%2Fx10", "server=x10%0Aforged", "server=", "server=X10",
+                      "server=x10&server=x9-lab", "server=" + "a" * 65):
+            for path in ("/bmc-vnc", "/bmc-video-ready"):
+                with self.subTest(path=path, query=query):
+                    self.assertEqual(await process_request(FakeConnection(), request(f"{path}?{query}")),
+                                     (404, "Unknown BMC server"))
+        self.assertEqual(self.logins, [])
+
+    async def test_readiness_is_kept_per_server(self):
+        results = {"x9-lab": True, "x10": False}
+        checked = []
+
+        async def check_ready(target):
+            checked.append(target["name"])
+            return results[target["name"]]
+
+        self.patch("check_ready", check_ready)
+        _, process_request = await self.serve()
+
+        async def ready(query=""):
+            return await process_request(FakeConnection(), request("/bmc-video-ready" + query))
+
+        self.assertEqual(await ready("?server=x9-lab"), (200, "BMC iKVM available"))
+        self.assertEqual(await ready("?server=x10"), (503, "BMC iKVM unavailable"))
+        self.assertEqual(await ready(), (200, "BMC iKVM available"))  # the default, x9-lab
+        self.assertEqual(checked, ["x9-lab", "x10"])  # each server checked once, its answer kept
+
+    async def test_the_server_list(self):
+        _, process_request = await self.serve()
+        status, text = await process_request(FakeConnection(), request("/bmc-video-servers"))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(text), {
+            "servers": [{"name": "x10", "access": "control", "view_only": False},
+                        {"name": "x9-lab", "access": "read", "view_only": True}],
+            "default": "x9-lab"})
+
+
 class ReadinessTest(unittest.IsolatedAsyncioTestCase):
     """/bmc-video-ready's answer around a stand-in for check_ready that finishes on release."""
 
@@ -1117,7 +1369,7 @@ class ReadinessTest(unittest.IsolatedAsyncioTestCase):
             served.set_result(process_request)
             yield None
 
-        with patch.object(video, "configuration", return_value=TARGET), \
+        with patch.object(video, "configuration", return_value=SERVED), \
                 patch.object(video, "serve", serve):
             main = asyncio.create_task(video.main())
             self.addCleanup(main.cancel)
@@ -1150,7 +1402,7 @@ class OriginTest(unittest.IsolatedAsyncioTestCase):
             served.set_result(process_request)
             yield None
 
-        with patch.dict(os.environ, environ), patch.object(video, "configuration", return_value=TARGET), \
+        with patch.dict(os.environ, environ), patch.object(video, "configuration", return_value=SERVED), \
                 patch.object(video, "serve", serve):
             main = asyncio.create_task(video.main())
             self.addCleanup(main.cancel)
@@ -1226,7 +1478,7 @@ class ServedReadinessTest(unittest.IsolatedAsyncioTestCase):
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
         serve = video.serve
-        with patch.object(video, "configuration", return_value=TARGET), \
+        with patch.object(video, "configuration", return_value=SERVED), \
                 patch.object(video, "check_ready", check_ready), \
                 patch.object(video, "serve", lambda handler, host, _, **options:
                              serve(handler, host, port, **options)):

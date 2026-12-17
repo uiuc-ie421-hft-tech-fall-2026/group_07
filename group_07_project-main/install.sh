@@ -167,7 +167,8 @@ if sudo grep -Eq '^ENABLED=1$' /etc/kvm/bmc.conf; then
 else
     sudo systemctl disable --now kvm-bmc 2>/dev/null || true
 fi
-if sudo grep -Eq '^[[:space:]]*driver[[:space:]]*=[[:space:]]*(supermicro-x9|auto)([[:space:]]|$)' /etc/kvm/bmc-targets.ini 2>/dev/null; then
+# The drivers kvm-bmc-video can show (services/kvm-bmc-video/main.py aten_console).
+if sudo grep -Eq '^[[:space:]]*driver[[:space:]]*=[[:space:]]*(supermicro-x9|supermicro|auto)([[:space:]]|$)' /etc/kvm/bmc-targets.ini 2>/dev/null; then
     sudo systemctl enable kvm-bmc-video
     sudo systemctl restart kvm-bmc-video
 else

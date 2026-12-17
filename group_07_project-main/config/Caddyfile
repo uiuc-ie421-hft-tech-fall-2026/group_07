@@ -84,8 +84,8 @@ kvm.lab {
 				}
 			}
 
-			# Supermicro iKVM WebSocket and availability probe, behind session auth.
-			@bmc_video path /bmc-vnc /bmc-video-ready
+			# Supermicro iKVM WebSocket, its server list and availability probe, behind session auth.
+			@bmc_video path /bmc-vnc /bmc-video-ready /bmc-video-servers
 			handle @bmc_video {
 				reverse_proxy 127.0.0.1:8004
 			}

@@ -10,9 +10,9 @@ const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace(/^\s*import RFB from [^\n]*\n/m, "");
 
 // Runs the page's script, in a frame of the dashboard unless framed is false, loaded
-// with hash as its URL fragment. viewers holds every RFB it made, in order; timers the
+// with search as its query and hash as its URL fragment. viewers holds every RFB it made, in order; timers the
 // setTimeout calls still pending, by id; posted what it sent the dashboard.
-function loadPage({ framed = true, hash = "#1" } = {}) {
+function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
   const viewers = [];
   const posted = [];
   const timers = new Map();
@@ -65,7 +65,8 @@ function loadPage({ framed = true, hash = "#1" } = {}) {
     RFB: FakeRFB,
     document,
     window,
-    location: { protocol: "https:", host: "kvm.lab", origin: "https://kvm.lab", hash },
+    location: { protocol: "https:", host: "kvm.lab", origin: "https://kvm.lab", hash, search },
+    URLSearchParams,
     setTimeout: (callback, delay) => { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout: (id) => timers.delete(id),
   }, { filename: "web/bmc-console.html" });
@@ -207,4 +208,39 @@ test("the Wake button goes away with its viewer and sends nothing once disconnec
   assert.equal(wake.hidden, true);
   wake.click();
   assert.deepEqual(page.viewers[0].keys, []);
+});
+
+test("the page connects to the server web/app.js names, and only its first attempt takes over", () => {
+  const page = loadPage({ search: "?server=x10" });
+  assert.equal(page.viewers[0].url, "wss://kvm.lab/bmc-vnc?server=x10&takeover=1");
+  assert.equal(page.viewers[0].viewOnly, false);
+  page.viewers[0].fire("disconnect", { code: 1006, clean: false });
+  page.runTimer();
+  assert.equal(page.viewers[1].url, "wss://kvm.lab/bmc-vnc?server=x10");
+  assert.doesNotMatch(page.element("state").textContent, /view only/);
+});
+
+test("a view-only server shows so, sends no input and offers no Wake key", () => {
+  const page = loadPage({ search: "?server=x9-lab&view_only=1" });
+  const viewer = page.viewers[0];
+  const wake = page.element("wake");
+  assert.equal(viewer.url, "wss://kvm.lab/bmc-vnc?server=x9-lab&takeover=1");
+  assert.equal(viewer.viewOnly, true);
+  assert.match(page.element("state").textContent, /view only$/);
+  viewer.fire("screenoff");
+  assert.equal(wake.hidden, true);
+  assert.match(page.element("state").textContent, /asleep.* · view only$/);
+  wake.click();
+  assert.deepEqual(viewer.keys, []);
+  viewer.fire("videoframe", { full: true });
+  assert.equal(page.element("state").textContent, "BMC video active · view only");
+});
+
+test("a server value that is not a bmc-targets.ini name connects nowhere", () => {
+  for (const search of ["?server=..%2Fx10", "?server=", "?server=x10%0A"]) {
+    const page = loadPage({ search });
+    assert.equal(page.viewers.length, 0, search);
+    assert.equal(page.element("state").textContent, "Unknown BMC server");
+    assert.deepEqual(page.states(), ["failed"]);
+  }
 });
