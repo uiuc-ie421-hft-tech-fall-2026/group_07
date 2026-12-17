@@ -110,9 +110,24 @@
     return JSON.stringify({ servers: [server], settings: settings || null, can_read: !!canRead }, null, 2);
   }
 
+  const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;  // bmc-targets.ini names, as rack.js and dashboard.js
+  const CONSOLE_LABELS = { control: "Take control", view: "Open console (view only)" };
+  const RAW_LABELS = { show: "Show raw JSON", hide: "Hide raw JSON" };
+
+  // The server's BMC console on the home page (#console=<name>, as the rack view and the dashboard open
+  // it). View only when its access in bmc-targets.ini is read (kvm-bmc-video passes no input then) or
+  // the person is a viewer (canControl false: the console refuses a viewer's keyboard and mouse).
+  // An older hub that does not say the access gets "Take control"; the console still enforces it.
+  function consoleLink(entry, canControl) {
+    if (!entry || !SERVER_NAME.test(entry.server || "")) return null;
+    const viewOnly = !canControl || (typeof entry.access === "string" && !["control", "full"].includes(entry.access));
+    return { href: "/#console=" + encodeURIComponent(entry.server), viewOnly,
+      key: viewOnly ? "view" : "control", label: CONSOLE_LABELS[viewOnly ? "view" : "control"] };
+  }
+
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, modelName, settingsLine,
-      readHint, rawJson };
+      readHint, rawJson, consoleLink, CONSOLE_LABELS, RAW_LABELS };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -129,6 +144,12 @@
       throw error;
     }
     return data;
+  }
+
+  // Buttons keep one width across their labels (page_controls.js, which the Servers page loads first).
+  function setLabel(button, labels, current) {
+    if (root.kvmControls) root.kvmControls.setLabel(button, labels, current);
+    else button.textContent = labels[current];
   }
 
   function showError(error) {
@@ -164,13 +185,21 @@
     $("screen-hint").textContent = readHint(state.canRead);
     $("screen-read").hidden = !state.canRead;
     $("screen-read").disabled = state.busy || !server;
+    const link = consoleLink(server, state.canRead);
+    const open = $("screen-console");
+    open.hidden = !link;
+    if (link) {
+      open.setAttribute("href", link.href);
+      setLabel(open, CONSOLE_LABELS, link.key);
+      open.title = (link.viewOnly ? "Watch " : "Use the keyboard and mouse of ") + server.server + " in its BMC console";
+    }
   }
 
   function toggleRaw() {
     const box = $("screen-raw-box");
     box.hidden = !box.hidden;
     $("screen-raw-toggle").setAttribute("aria-expanded", String(!box.hidden));
-    $("screen-raw-toggle").textContent = box.hidden ? "Raw JSON" : "Hide raw JSON";
+    setLabel($("screen-raw-toggle"), RAW_LABELS, box.hidden ? "show" : "hide");
     $("screen-raw-copied").textContent = "";
   }
 
@@ -226,8 +255,19 @@
       option.textContent = server.server;
       select.appendChild(option);
     });
-    select.value = (state.servers.find((server) => server.server === previous) ||
+    // The server the Servers page is focused on (servers.js, #server-<name>) comes first.
+    const focus = typeof root.kvmServerFocus === "string" ? root.kvmServerFocus : null;
+    select.value = (state.servers.find((server) => server.server === focus) ||
+      state.servers.find((server) => server.server === previous) ||
       state.servers.find((server) => server.reading) || state.servers[0] || {}).server || "";
+    render();
+  }
+
+  // Focusing the page on another server shows that server's screen.
+  function follow(event) {
+    const name = event && event.detail && event.detail.server;
+    if (!name || !state.servers.some((server) => server.server === name)) return;
+    $("screen-server").value = name;
     render();
   }
 
@@ -237,6 +277,7 @@
     $("screen-read").addEventListener("click", readNow);
     $("screen-raw-toggle").addEventListener("click", toggleRaw);
     $("screen-raw-copy").addEventListener("click", copyRaw);
+    document.addEventListener("servers:focus", follow);
     load();
   });
 })(typeof window !== "undefined" ? window : globalThis);

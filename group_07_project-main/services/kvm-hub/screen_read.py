@@ -523,8 +523,9 @@ class ScreenReader:
         servers = []
         for name, target in sorted(self.hub.targets.items()):
             reading = self.last(name)
+            # access: the Servers page labels its console link "view only" for read (no input).
             servers.append({"server": name, "reading": reading, "has_frame": self.frame(name) is not None,
-                            "capture": bool(target.get("capture"))})
+                            "capture": bool(target.get("capture")), "access": target.get("access") or "read"})
         return {"servers": servers, "settings": self.settings()}
 
     # Frames
