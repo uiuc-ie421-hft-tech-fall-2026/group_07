@@ -101,6 +101,10 @@ name, or the `@console` connection, which is never counted as a server) or other
 overlaps, refuses a stale version (409) and is audited
 `rack_layout_save`. Stored in `/var/lib/kvm/agent/racks.json`.
 
+`snapshots.py` gives the home page's dashboard the latest picture of each server's screen (`docs/RACK.md`,
+`GET /hub/api/snapshots`, any role). It grabs a frame the way the screen reader does, at most once a minute per
+server, never asks the model, and otherwise serves the newest frame the hub already holds, with its age.
+
 `hardware_profile.py` keeps each server's hardware facts (board, chassis, power supply bays, fans, VGA capture)
 with where each came from, the "info needed" questions, and the one-off model lookup that guesses missing facts
 (`docs/HARDWARE-PROFILES.md`, `/hub/api/hardware`, `/hub/api/ai-status`). `fleet.py` adds each server's power

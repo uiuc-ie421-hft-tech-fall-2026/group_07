@@ -56,7 +56,7 @@ test("every page with a top bar links home from its logo and has the Settings ge
     assert.match(html[page], /aria-haspopup="dialog" aria-expanded="false"/, page);
     // ui_prefs.js runs before anything else, without defer, so preferences apply before paint.
     const first = html[page].match(/<script[^>]*src="([^"]+)"[^>]*>/);
-    assert.equal(first[1], "ui_prefs.js", page);
+    assert.match(first[1], /^ui_prefs\.js(\?v=[A-Za-z0-9]+)?$/, page);
     assert.doesNotMatch(first[0], /defer|async|module/, page);
     assert.doesNotMatch(html[page], /href="\/">Back to console/, page);
   }

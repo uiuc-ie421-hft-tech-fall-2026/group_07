@@ -274,6 +274,12 @@ test: test-screen-read
 test-screen-read:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read
 
+# The dashboard's screen snapshots (snapshots.py): rate limit, stored-frame fallback, routes, no model call.
+.PHONY: test-snapshots
+test: test-snapshots
+test-snapshots:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_snapshots
+
 # Power supplies and hardware profiles: IPMI and Redfish supply states, expected against detected, the
 # profile store, the "info needed" questions, the model's lookup, the /hub/api/hardware routes and ai-status.
 .PHONY: test-hardware-profile

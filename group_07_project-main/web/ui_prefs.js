@@ -17,15 +17,18 @@
 //                                     another tab of the same browser.
 //
 // Preferences (defaults in DEFAULTS):
-//   rackView      "2d" | "3d"   the rack page's view (2D elevation or 3D aisle)
-//   perfMode      boolean       performance mode: 2D only, no animations or
+//   rackView      "dashboard" | "2d" | "3d"   the home page's view: the servers dashboard (the
+//                               default), the 2D rack elevation or the 3D aisle
+//   perfMode      boolean       performance mode: no 3D, no animations or
 //                               transitions, and slower polling (polling code reads
 //                               uiPrefs.get("perfMode"))
 //   landing       "rack" | "console" | "servers"   what "/" opens without a #view
 //   showUnplaced  boolean       list servers that have no rack position beside the rack
 //
-// Stored in localStorage under "kvm-ui-prefs" as {"v": 1, "prefs": {...}}. An older
-// "rack-view-mode" value is moved in once. Unreadable JSON falls back to the defaults.
+// Stored in localStorage under "kvm-ui-prefs" as {"v": 1, "prefs": {...}, "home": "dashboard"}.
+// An older "rack-view-mode" value is moved in once. Before the dashboard, 2D was the default and
+// was stored like a choice, so a stored "2d" without "home" is read once as the dashboard.
+// Unreadable JSON falls back to the defaults.
 // These are conveniences only: nothing here changes what the server allows.
 (function (root) {
   "use strict";
@@ -33,8 +36,9 @@
   const VERSION = 1;
   const LEGACY_RACK_KEY = "rack-view-mode";
   const EVENT = "kvm-ui-prefs";
-  const DEFAULTS = Object.freeze({ rackView: "2d", perfMode: false, landing: "rack", showUnplaced: true });
-  const CHOICES = { rackView: ["2d", "3d"], landing: ["rack", "console", "servers"] };
+  const HOME = "dashboard";  // marks prefs stored since the dashboard became the default
+  const DEFAULTS = Object.freeze({ rackView: "dashboard", perfMode: false, landing: "rack", showUnplaced: true });
+  const CHOICES = { rackView: ["dashboard", "2d", "3d"], landing: ["rack", "console", "servers"] };
 
   function valid(name, value) {
     if (!(name in DEFAULTS)) return false;
@@ -53,30 +57,36 @@
   // storage: a localStorage-like object (or null); target: where the change event goes;
   // media: matchMedia, for prefers-reduced-motion.
   function createUiPrefs(storage, target, media) {
-    function read() {
+    // keep: write a migrated value back (not when another tab's write is being read).
+    function read(keep = true) {
       let text = null;
       try { text = storage ? storage.getItem(STORAGE_KEY) : null; } catch (error) { text = null; }
       if (text != null) {
         try {
           const parsed = JSON.parse(text);
-          return clean(parsed && parsed.v === VERSION ? parsed.prefs : null);
+          const prefs = clean(parsed && parsed.v === VERSION ? parsed.prefs : null);
+          if (parsed && parsed.v === VERSION && parsed.home !== HOME && prefs.rackView === "2d") {
+            prefs.rackView = HOME;
+            if (keep) write(prefs);
+          }
+          return prefs;
         } catch (error) {
           return { ...DEFAULTS };
         }
       }
-      // First run with this module: take over the rack page's older setting.
+      // First run with this module: take over the rack page's older setting (its 2D was the default).
       const prefs = { ...DEFAULTS };
       let legacy = null;
       try { legacy = storage ? storage.getItem(LEGACY_RACK_KEY) : null; } catch (error) { legacy = null; }
       if (legacy === "2d" || legacy === "3d") {
-        prefs.rackView = legacy;
+        prefs.rackView = legacy === "3d" ? "3d" : HOME;
         write(prefs);
         try { storage.removeItem(LEGACY_RACK_KEY); } catch (error) { /* keep going */ }
       }
       return prefs;
     }
     function write(prefs) {
-      try { if (storage) storage.setItem(STORAGE_KEY, JSON.stringify({ v: VERSION, prefs })); } catch (error) {
+      try { if (storage) storage.setItem(STORAGE_KEY, JSON.stringify({ v: VERSION, prefs, home: HOME })); } catch (error) {
         /* private mode or full storage: the change still applies to this page */
       }
     }
@@ -116,7 +126,7 @@
       },
       // Another tab wrote the key: take its values without writing them back.
       reload() {
-        const next = read();
+        const next = read(false);
         const changed = Object.keys(DEFAULTS).filter((name) => next[name] !== prefs[name]);
         prefs = next;
         emit(changed);
@@ -132,18 +142,19 @@
     <div class="ui-settings-head"><h2 id="ui-settings-title">Settings</h2>
       <button type="button" class="icon-btn ui-settings-close" data-close aria-label="Close settings">×</button></div>
     <p class="ui-settings-note">Saved in this browser only.</p>
-    <fieldset class="ui-settings-field"><legend>Rack view <small>applies now</small></legend>
-      <label><input type="radio" name="ui-rackView" value="2d"> 2D elevation</label>
+    <fieldset class="ui-settings-field"><legend>Home view <small>applies now</small></legend>
+      <label><input type="radio" name="ui-rackView" value="dashboard"> Dashboard</label>
+      <label><input type="radio" name="ui-rackView" value="2d"> 2D rack elevation</label>
       <label><input type="radio" name="ui-rackView" value="3d"> 3D aisle</label>
-      <small class="ui-settings-hint" data-perf-hint hidden>Performance mode keeps the rack in 2D.</small>
+      <small class="ui-settings-hint" data-perf-hint hidden>Performance mode turns the 3D view off.</small>
     </fieldset>
     <label class="ui-settings-check"><input type="checkbox" name="ui-perfMode">
-      <span>Performance mode <small>2D only and no motion now; slower status polling from the next load</small></span></label>
+      <span>Performance mode <small>no 3D and no motion now; slower status polling from the next load</small></span></label>
     <label class="ui-settings-check"><input type="checkbox" name="ui-showUnplaced">
       <span>Show unplaced servers beside the rack <small>applies now</small></span></label>
     <label class="ui-settings-field ui-settings-select"><span>Home page <small>next time you open the console</small></span>
       <select name="ui-landing">
-        <option value="rack">Rack view</option><option value="console">Console</option><option value="servers">Servers</option>
+        <option value="rack">Home view</option><option value="console">Console</option><option value="servers">Servers</option>
       </select></label>
     <div class="ui-settings-actions"><button type="button" class="btn-text" data-reset>Reset to defaults</button></div>`;
 
@@ -171,7 +182,7 @@
     function sync() {
       const values = prefs.all();
       for (const radio of panel.querySelectorAll('[name="ui-rackView"]')) {
-        radio.checked = radio.value === (values.perfMode ? "2d" : values.rackView);
+        radio.checked = radio.value === (values.perfMode && values.rackView === "3d" ? "dashboard" : values.rackView);
         radio.disabled = values.perfMode && radio.value === "3d";
       }
       panel.querySelector("[data-perf-hint]").hidden = !values.perfMode;
