@@ -10,12 +10,25 @@ Remediation playbooks run **after** triage (Feature 11) selects a cause or a hum
 
 ## Playbook format
 
-YAML under `/etc/kvm/playbooks/`:
+YAML under `/etc/kvm/playbooks/`.
+
+A playbook does not declare whether it is destructive. Its impact is worked
+out from every step and that step's arguments, with `plan_impact(steps)` in
+`group_07_project-main/services/kvm-mcp/server.py`. That function gives the
+highest access level any step needs, and whether any step is destructive by
+the same rule a single tool call uses (`is_destructive`). Any `power` step
+(on, soft, off, cycle, reset, diag) makes the whole playbook destructive. So
+does a step the hub does not know, such as `boot_select` or `cmos_clear`
+until they exist as tools. A playbook that is destructive always waits for
+approval.
+
+Boot the repair image. It power-cycles the host, so it is destructive and
+waits for approval:
 
 ```yaml
 id: boot_alpine_repair
 applies_to: [grub_fail, boot_loop, unknown]
-destructive: false
+# impact (computed): destructive, because of the power cycle
 steps:
   - tool: boot_select
     args: {image: alpine-diskless}
@@ -24,12 +37,11 @@ steps:
   - wait: {expect_label: userspace_login, timeout_s: 180}
 ```
 
-Destructive example:
+Clear the CMOS. It is also destructive:
 
 ```yaml
 id: cmos_factory_reset
-destructive: true
-requires_approval: true
+# impact (computed): destructive, because of the power steps and cmos_clear
 steps:
   - tool: power
     args: {action: off}
@@ -52,7 +64,7 @@ After each step: grab frame → classify → compare to `expect_*`. On mismatch:
 ### Session policy
 
 - Max autonomous steps / max wall time per incident
-- Always pause on `destructive: true` until admin approves
+- Always pause on a destructive playbook (as computed, never as labelled) until an admin approves
 - Human takeover cancels agent mid-playbook cleanly
 
 ## Evaluation (from proposal)
@@ -75,6 +87,6 @@ Metrics:
 
 ## Acceptance
 
-- Two non-destructive playbooks complete unattended with correct verify
+- Two non-destructive playbooks complete unattended with correct verify (a playbook with a power step is destructive, so boot repair is not one of them)
 - One destructive playbook blocks until UI approval, then completes
 - Full session reconstructable from audit + agent logs

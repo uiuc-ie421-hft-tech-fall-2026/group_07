@@ -487,7 +487,8 @@ class RoutineIntegrationTest(GatewayCase):
         conversation = self.json_request("GET", f"/hub/api/agent/conversations/{session['conversation']}",
                                          headers=viewer)[1]
         self.assertEqual(conversation["awaiting"]["name"], "clear_event_log")
-        decide = {"conversation": session["conversation"], "approve": True}
+        decide = {"conversation": session["conversation"], "approve": True,
+                  "proposal": conversation["awaiting"]["id"], "digest": conversation["awaiting"]["digest"]}
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, viewer)[0], 403)
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 400)   # needs an admin
         self.assertEqual(self.work.read_state().get("sel_clears", 0), 0)

@@ -695,6 +695,38 @@ class HubDetectionTest(unittest.TestCase):
         release.set()
         dead.join(10)
 
+    def test_an_unreadable_audit_log_is_not_an_empty_one(self):
+        hub = self.hub({}, {})
+        self.assertEqual(hub.call("recent_actions", {})[0], {"actions": []})  # nothing audited yet
+        self.work.audit.mkdir()
+        with self.assertRaisesRegex(server.ToolError, "cannot read the audit log"):
+            hub.call("recent_actions", {})
+
+
+class PlanImpactTest(unittest.TestCase):
+    """A plan's impact comes from every step and its arguments, not from a label (review A11)."""
+
+    def test_any_power_change_makes_a_plan_destructive(self):
+        repair = [{"tool": "set_boot_device", "args": {"server": "x9", "device": "pxe"}},
+                  {"tool": "power", "args": {"server": "x9", "action": "cycle"}},
+                  {"wait": {"expect_label": "userspace_login", "timeout_s": 180}}]
+        self.assertEqual(server.plan_impact(repair), {"level": "control", "destructive": True})
+        self.assertEqual(server.plan_impact(repair[:1] + repair[2:]), {"level": "control", "destructive": False})
+        for action in server.POWER_ACTIONS:
+            self.assertTrue(server.plan_impact([{"tool": "power", "arguments": {"server": "x9", "action": action}}])
+                            ["destructive"], action)
+
+    def test_arguments_and_unknown_steps_count(self):
+        self.assertEqual(server.plan_impact([{"tool": "get_sensors", "args": {"server": "x9"}}]),
+                         {"level": "read", "destructive": False})
+        self.assertEqual(server.plan_impact([]), {"level": "read", "destructive": False})
+        typed = [{"tool": "serial_console", "args": {"server": "x9", "keys": ["enter"]}}]
+        self.assertEqual(server.plan_impact(typed), {"level": "control", "destructive": True})
+        persistent = [{"tool": "set_boot_device", "args": {"server": "x9", "device": "disk", "persistent": True}}]
+        self.assertTrue(server.plan_impact(persistent)["destructive"])
+        for unknown in ([{"tool": "cmos_clear"}], [{"tool": "power", "args": "cycle"}], ["power"]):
+            self.assertEqual(server.plan_impact(unknown), {"level": "full", "destructive": True}, unknown)
+
 
 class McpProtocolTest(unittest.TestCase):
     """The real server.py over stdio, detecting and driving the fake X9."""

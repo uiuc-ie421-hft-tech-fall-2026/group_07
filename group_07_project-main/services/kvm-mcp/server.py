@@ -724,8 +724,10 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
     def tool_recent_actions(self, last):
         try:
             lines = self.audit_path.read_text().splitlines()[-last:]
-        except OSError:
+        except FileNotFoundError:  # nothing audited yet
             return {"actions": []}
+        except (OSError, UnicodeDecodeError) as error:  # unreadable is not the same as empty
+            raise ToolError(f"cannot read the audit log: {error}", "failed") from error
         actions = []
         for line in lines:
             try:
@@ -779,6 +781,28 @@ def is_destructive(name, args):
     if name == "set_boot_device":
         return bool(args.get("persistent"))
     return False
+
+
+def plan_impact(steps):
+    """What a plan or playbook can do, worked out from every one of its steps and their arguments, never
+    taken from a label the plan gives itself: {"level": the highest access any step needs, "destructive":
+    whether any step is (so any power change makes the whole plan destructive)}. A step is {"tool": name,
+    "args" or "arguments": {...}}; one without a tool (a wait) does nothing. A tool this server does not
+    know, or a step that cannot be read, counts as level full and destructive."""
+    level, destructive = "read", False
+    for step in steps or []:
+        if isinstance(step, dict) and set(step) == {"wait"}:
+            continue
+        name = step.get("tool") if isinstance(step, dict) else None
+        args = (step.get("arguments") or step.get("args") or {}) if isinstance(step, dict) else None
+        if name in TOOLS_BY_NAME and isinstance(args, dict):
+            step_level, step_destructive = required_level(name, args), is_destructive(name, args)
+        else:
+            step_level, step_destructive = "full", True
+        if target_config.ACCESS_LEVELS.index(step_level) > target_config.ACCESS_LEVELS.index(level):
+            level = step_level
+        destructive = destructive or step_destructive
+    return {"level": level, "destructive": destructive}
 
 
 def public_tool(spec):

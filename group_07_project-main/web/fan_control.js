@@ -72,14 +72,27 @@ function describeFanError(status, payload) {
   return known[code] || (payload && payload.message) || `Request failed (HTTP ${status}).`;
 }
 
-// The tuning suggestion (kvm-hub's /hub/api/thermal/suggest): its reasons and notes, and whether
-// this person may put it up for an admin's approval.
+// The server a suggestion or plan is for, as its BMC reports it:
+// "x10 (Supermicro X10DRU-i+, GUID …, BMC 10.0.0.10)".
+function describeMachine(machine) {
+  if (!machine) return "an unknown server";
+  const facts = [[machine.manufacturer, machine.board].filter(Boolean).join(" "),
+    machine.guid ? `GUID ${machine.guid}` : machine.serial ? `serial ${machine.serial}` : "",
+    machine.host ? `BMC ${machine.host}` : ""].filter(Boolean);
+  return `${machine.target || "the sidecar's server"}${facts.length ? ` (${facts.join(", ")})` : ""}`;
+}
+
+// The tuning suggestion (kvm-hub's /hub/api/thermal/suggest): the server it is for, its reasons and
+// notes, and whether this person may put it up for an admin's approval.
 function tuningView(data, role) {
   const suggestion = data && data.suggestion;
   if (!suggestion) return { lines: ["No suggestion available."], propose: false, reason: "", toggle: false };
-  const lines = [...(suggestion.reasons || []), ...(suggestion.warnings || []).map((text) => `Note: ${text}`)];
+  const server = data.machine ? `For ${describeMachine(data.machine)}`
+    : `Server not confirmed: ${data.machine_error || "the BMC did not say which server it is"}`;
+  const lines = [server, ...(suggestion.reasons || []), ...(suggestion.warnings || []).map((text) => `Note: ${text}`)];
   let reason = "";
   if (suggestion.status !== "change") reason = "Nothing to propose.";
+  else if (!data.machine) reason = "The hub cannot tell which server the fan controller is on.";
   else if (!data.mode_enabled) reason = role === "admin" ? "Allow tuning proposals first." : "Fan tuning is off; an admin can allow it.";
   else if (role !== "admin" && role !== "operator") reason = "Only an operator or admin can propose a change.";
   return { lines, propose: !reason, reason, toggle: role === "admin", enabled: Boolean(data.mode_enabled) };

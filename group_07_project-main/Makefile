@@ -162,7 +162,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_hub_lan_guard test_racks
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_hosted_agent_approvals test_hub_lan_guard test_racks
 
 test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy

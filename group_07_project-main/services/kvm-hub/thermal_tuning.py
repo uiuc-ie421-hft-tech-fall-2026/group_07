@@ -19,6 +19,13 @@ Where things live:
   loosened cooling, the hub puts the previous policy back at once (that only tightens cooling again)
   and raises an alert. A rollback of a verified plan is a new plan, approved the same way.
 
+Each plan records the server it was made for (the plan's `machine`): the sidecar's BMC address, the
+hub's name for that address and the hardware the BMC reports (board, serial number, system GUID; the
+sidecar's GET /identity). The proposal shows it, and the plan is applied, checked or rolled back only
+while the sidecar still reports the same hardware: a plan made for one server is never sent to another
+after the sidecar is pointed elsewhere. A tool call that names a server is refused unless the sidecar
+watches that server; the fan controller runs only for the server in the sidecar's /etc/kvm/bmc.conf.
+
 Nothing is proposed while tuning mode is off (the default); an admin turns it on in the console's BMC tab
 (Tuning suggestion, Allow tuning proposals).
 Every proposal, decision, apply, check and revert is in the hub's audit log, which kvm-mcp copies to
@@ -61,6 +68,37 @@ def copy(value):
 
 def label(name):
     return name.upper() if name in ("cpu", "vrm", "pch") else name.capitalize()
+
+
+MACHINE_KEYS = ("host", "board", "manufacturer", "serial", "guid")
+
+
+def same_machine(made_for, now):
+    """Whether two identities name the same hardware: they share a system GUID or a serial number, and
+    every one of GUID, serial and board that both report agrees. Anything less is not the same."""
+    if not isinstance(made_for, dict) or not isinstance(now, dict):
+        return False
+
+    def value(identity, key):
+        found = identity.get(key)
+        return found.strip().lower() if isinstance(found, str) and found.strip() else None
+
+    shared = [key for key in ("guid", "serial", "board") if value(made_for, key) and value(now, key)]
+    if not {"guid", "serial"} & set(shared):
+        return False
+    return all(value(made_for, key) == value(now, key) for key in shared)
+
+
+def describe_machine(machine):
+    """"x10 (Supermicro X10DRU-i+, GUID ..., BMC 10.0.0.10)", for proposals and errors."""
+    if not machine:
+        return "an unrecorded server"
+    facts = [" ".join(part for part in (machine.get("manufacturer"), machine.get("board")) if part)]
+    facts.append(f"GUID {machine['guid']}" if machine.get("guid") else f"serial {machine.get('serial')}")
+    if machine.get("host"):
+        facts.append(f"BMC {machine['host']}")
+    name = machine.get("target") or "the sidecar's server"
+    return f"{name} (" + ", ".join(fact for fact in facts if fact) + ")"
 
 
 class Sidecar:
@@ -191,41 +229,92 @@ class ThermalTuner:
     def report(self, since=None):
         return self.sidecar.request("GET", "/thermal-tuning" + (f"?since={int(since)}" if since is not None else ""))
 
-    def suggest(self, actor="console"):
-        """The sidecar's suggestion and the figures behind it. Changes nothing."""
+    def _names(self, host):
+        """The hub's names for the server whose BMC is at `host` (kvm-mcp's targets)."""
+        targets = getattr(self.hub, "targets", None) or {}
+        return sorted(name for name, target in targets.items()
+                      if host and isinstance(target, dict) and target.get("host") == host)
+
+    def machine(self, server=None):
+        """The server the sidecar's fan controller is on, as its BMC reports it now. With `server`, refuse
+        unless that is the hub's name for it. Raises TuningError when the server cannot be told."""
+        try:
+            found = self.sidecar.request("GET", "/identity")
+        except TuningError as error:
+            raise TuningError(f"cannot tell which server the fan controller is on: {error}", error.status) from error
+        found = found if isinstance(found, dict) else {}
+        machine = {key: found[key][:128] if isinstance(found.get(key), str) and found[key].strip() else None
+                   for key in MACHINE_KEYS}
+        if not (machine["guid"] or machine["serial"]):
+            raise TuningError("cannot tell which server the fan controller is on: its BMC reports neither a "
+                              "system GUID nor a serial number", 409)
+        names = self._names(machine["host"])
+        machine["target"] = names[0] if names else None
+        if server is not None and server not in names:
+            known = getattr(self.hub, "targets", None) or {}
+            if server not in known:
+                raise TuningError(f"unknown server {server!r}", 404)
+            raise TuningError(f"fan tuning runs only for the server in the hub's BMC sidecar, which is "
+                              f"{describe_machine(machine)}, not {server}; nothing was done", 409)
+        return machine
+
+    def _same(self, plan, now, legacy=False, then="; ask for a new suggestion"):
+        """Raise TuningError unless the sidecar still reports the server `plan` was made for. With `legacy`,
+        a plan saved before plans recorded their server passes, so its check and rollback work as before."""
+        if legacy and "machine" not in plan:
+            return
+        if not same_machine(plan.get("machine"), now):
+            raise TuningError(f"plan {plan['id']} was made for {describe_machine(plan.get('machine'))}, but the "
+                              f"fan controller is now on {describe_machine(now)}{then}", 409)
+
+    def suggest(self, actor="console", server=None):
+        """The sidecar's suggestion, the figures behind it and the server they are for. Changes nothing.
+        A suggestion still reads when the server cannot be told, unless the caller named one."""
+        machine, unknown = None, None
+        try:
+            machine = self.machine(server)
+        except TuningError as error:
+            if server is not None:
+                raise
+            unknown = str(error)
         report = self.report()
         with self.lock:
             enabled = self.state["mode"]["enabled"]
         return {"mode_enabled": enabled, "suggestion": report["proposal"], "policy": report["policy"],
-                "history": report["history"], "fault": report.get("fault"), "engaged": report.get("engaged")}
+                "history": report["history"], "fault": report.get("fault"), "engaged": report.get("engaged"),
+                "machine": machine, "machine_error": unknown}
 
     # Plans ------------------------------------------------------------------------------------
 
-    def propose(self, actor="console", note=None):
-        """Store the current suggestion as a plan and put it up for an admin's approval."""
+    def propose(self, actor="console", note=None, server=None):
+        """Store the current suggestion as a plan for the sidecar's server and put it up for an admin's
+        approval. With `server`, refuse unless the sidecar watches that server."""
         self._expire()
         with self.lock:
             enabled = self.state["mode"]["enabled"]
         if not enabled:
             raise TuningError("fan tuning is off; an admin allows tuning proposals in the console's BMC tab "
                               "(Tuning suggestion)", 409)
+        machine = self.machine(server)
         report = self.report()
         suggestion = report["proposal"]
         if suggestion["status"] != "change":
             raise TuningError("nothing to propose: " + " ".join(suggestion["reasons"] or ["no change suggested"]), 409)
         policy = report["policy"]
-        plan = self._new_plan("tune", suggestion["changes"], policy, actor, note,
+        plan = self._new_plan("tune", suggestion["changes"], policy, actor, note, machine,
                               reasons=suggestion["reasons"], warnings=suggestion["warnings"],
                               loosens=suggestion["loosens"], summary=suggestion["summary"])
         return self._propose(plan, actor)
 
-    def _new_plan(self, kind, changes, policy, actor, note, reasons, warnings, loosens, summary=None, rollback_of=None):
+    def _new_plan(self, kind, changes, policy, actor, note, machine, reasons, warnings, loosens, summary=None,
+                  rollback_of=None):
         before = {"profile": policy["profile"],
                   "targets": {name: (policy.get("targets") or {}).get(name)
                               for name in (changes.get("targets") or {})}}
         note = (str(note).strip()[:500] or None) if note else None
         return {"id": f"t{time.time_ns():x}"[:25], "kind": kind, "state": "preview", "created_at": self.clock(),
-                "created_by": actor, "note": note, "changes": copy(changes), "before": before,
+                "created_by": actor, "note": note, "machine": copy(machine), "changes": copy(changes),
+                "before": before,
                 "mode": policy["mode"], "loosens": bool(loosens), "reasons": list(reasons),
                 "warnings": list(warnings), "summary": summary, "rollback_of": rollback_of, "conversation": None,
                 "approval": None, "apply": None, "verification": None, "detail": None,
@@ -244,14 +333,15 @@ class ThermalTuner:
         for old in superseded:
             if old.get("conversation"):
                 self.agents.close_proposal(old["conversation"], f"Replaced by a newer fan tuning plan ({plan['id']}).")
-        title = ("Fan tuning: " + self.describe(plan["changes"]) if plan["kind"] == "tune"
-                 else f"Fan tuning: roll back plan {plan['rollback_of']}")
+        where = (plan.get("machine") or {}).get("target") or (plan.get("machine") or {}).get("board") or "server"
+        title = (f"Fan tuning ({where}): " + self.describe(plan["changes"]) if plan["kind"] == "tune"
+                 else f"Fan tuning ({where}): roll back plan {plan['rollback_of']}")
         conversation = self.agents.open_proposal(
             title, self.proposal_text(plan), {"name": "apply_thermal_plan", "arguments": {"plan": plan["id"]}},
             lambda approved, user, _conversation: self.decided(plan["id"], approved, user), kind="thermal")
         plan = self._update(plan["id"], conversation=conversation.id)
         self._audit("thermal_proposal", actor, plan=plan["id"], kind=plan["kind"], changes=plan["changes"],
-                    before=plan["before"], loosens=plan["loosens"])
+                    before=plan["before"], loosens=plan["loosens"], machine=plan["machine"])
         return plan
 
     @staticmethod
@@ -273,7 +363,8 @@ class ThermalTuner:
             lines.append(f"- {label(name)} target: {old if old is not None else 'built-in'} -> "
                          f"{value if value is not None else 'built-in'}" + (" °C" if value is not None else ""))
         why = "\n".join("- " + reason for reason in plan["reasons"])
-        text = f"Change the fan controller's thermal policy:\n" + "\n".join(lines)
+        text = (f"Server: {describe_machine(plan.get('machine'))}\n\n"
+                "Change the fan controller's thermal policy:\n" + "\n".join(lines))
         if why:
             text += "\n\nWhy:\n" + why
         if plan.get("note"):
@@ -341,6 +432,7 @@ class ThermalTuner:
             self._save()
             plan = copy(plan)
         try:
+            self._same(plan, self.machine())
             policy = self.sidecar.request("GET", "/thermal-policy")
             drifted = []
             if plan["changes"].get("profile") and policy["profile"] != plan["before"]["profile"]:
@@ -375,6 +467,22 @@ class ThermalTuner:
             if plan["state"] not in ("settling", "unverified", "verified", "out_of_bounds"):
                 raise TuningError(f"plan {plan_id} is {plan['state']}; nothing to check", 409)
             first = plan["state"] in ("settling", "unverified")  # a later re-check never reverts
+            # A plan saved before plans recorded their server is checked as before. When the server cannot
+            # be told right now (sidecar down, or an IPMI read that briefly lost the GUID and serial),
+            # machine() raises and the poller tries again later; only a different server ends the check.
+            now = self.machine() if "machine" in plan else None
+            try:
+                self._same(plan, now, legacy=True, then="")
+            except TuningError as error:
+                if not first:
+                    raise  # a re-check: keep the earlier result
+                # Another server's temperatures say nothing about this plan, and its policy is not reverted.
+                detail = f"Not checked, and nothing reverted: {error}."
+                plan = self._update(plan_id, state="unverified", detail=detail)
+                self._audit("thermal_verify", actor, ok=False, plan=plan_id, state="unverified", problems=[str(error)])
+                self.agents.record_alert(f"Fan tuning plan {plan_id}: {detail}", plan.get("conversation"))
+                self._note(plan, detail, kind="error")
+                return plan
             report = self.report(since=plan["apply"]["at"])
             check = report["check"]
             result = {"at": self.clock(), "by": actor, "status": check["status"], "problems": check["problems"],
@@ -430,6 +538,8 @@ class ThermalTuner:
             plan = copy(self._plan(plan_id))
         if plan["state"] not in ("settling", "verified", "unverified", "out_of_bounds") or plan["kind"] != "tune":
             raise TuningError(f"plan {plan_id} is {plan['state']}; there is nothing to roll back", 409)
+        machine = self.machine()
+        self._same(plan, machine, legacy=True)
         policy = self.sidecar.request("GET", "/thermal-policy")
         changes = {}
         if plan["changes"].get("profile"):
@@ -438,7 +548,7 @@ class ThermalTuner:
             changes["targets"] = dict(plan["before"]["targets"])
         # A suggestion either tightens or loosens cooling (tuning.py never mixes the two), so undoing it
         # does the opposite.
-        rollback = self._new_plan("rollback", changes, policy, actor, None,
+        rollback = self._new_plan("rollback", changes, policy, actor, None, machine,
                                   reasons=[f"Back to the policy from before plan {plan_id}."], warnings=[],
                                   loosens=not plan["loosens"], rollback_of=plan_id)
         return self._propose(rollback, actor)
@@ -522,7 +632,11 @@ class ThermalTuner:
                 return 200, self.suggest(user)
             if path == "thermal/plans" and method == "POST":
                 need("operator")
-                return 201, {"plan": self.propose(user, read_json().get("note"))}
+                body = read_json()
+                server = body.get("server")
+                if server is not None and not isinstance(server, str):
+                    raise TuningError("server must be a server name")
+                return 201, {"plan": self.propose(user, body.get("note"), server)}
             match = re.fullmatch(r"thermal/plans/(t[0-9a-f]{8,24})(?:/(verify|rollback|cancel))?", path)
             if match:
                 plan_id, action = match.groups()

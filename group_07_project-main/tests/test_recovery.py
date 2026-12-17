@@ -168,11 +168,60 @@ class DetectionTest(RecoveryCase):
         self.assertEqual(self.recovery.poll_once()["x9"], "recent_power_action")
         self.assertEqual(self.recovery.status()["sessions"], [])
 
+    def test_a_probe_outage_is_unknown_not_a_failed_host(self):
+        def broken(check):
+            raise RuntimeError("checker crashed")
+
+        self.recovery.checker = broken
+        self.assertTrue(all(d == {"x9": "check_unknown"} for d in self.poll(8)))
+        self.recovery.checker = lambda check: {"detail": "no verdict"}  # missing data is unknown too
+        self.assertTrue(all(d == {"x9": "check_unknown"} for d in self.poll(8)))
+        self.assertEqual(self.hub.calls, [])
+        self.assertEqual(self.recovery.status()["sessions"], [])
+        monitor = self.recovery.status()["monitor"]["x9"]
+        self.assertEqual((monitor["consecutive_failures"], monitor["last_check"]["ok"]), (0, None))
+        # An unknown neither ends a run of real failures nor adds to it.
+        self.recovery.checker = self.check
+        self.healthy = False
+        self.assertEqual([d["x9"] for d in self.poll(2)], ["waiting", "waiting"])
+        self.recovery.checker = broken
+        self.assertEqual([d["x9"] for d in self.poll(3)], ["check_unknown"] * 3)
+        self.recovery.checker = self.check
+        self.assertEqual(self.poll(1)[0]["x9"], "awaiting_approval")  # the third failure, 75 s after the first
+
+    def test_unavailable_power_history_is_not_no_recent_action(self):
+        def unreadable(last):
+            raise OSError("audit log unreadable")
+
+        self.hub.tool_recent_actions = unreadable
+        self.healthy = False
+        self.assertEqual(self.poll()[3]["x9"], "power_history_unknown")
+        self.assertEqual(self.recovery.status()["sessions"], [])
+        # A full page of history that does not reach back over the grace period says nothing either.
+        stamp = recovery.time.strftime("%Y-%m-%dT%H:%M:%S+0000", recovery.time.gmtime(self.clock() - 60))
+        self.hub.tool_recent_actions = lambda last: {"actions": [
+            {"time": stamp, "tool": "set_fan_mode", "arguments": {"server": "x9"}}] * last}
+        self.clock.sleep(recovery.REEVALUATE_S)
+        self.assertEqual(self.recovery.poll_once()["x9"], "power_history_unknown")
+        del self.hub.tool_recent_actions
+        self.clock.sleep(recovery.REEVALUATE_S)
+        self.assertEqual(self.recovery.poll_once()["x9"], "awaiting_approval")
+
     def test_every_check_failing_at_once_points_at_the_hubs_network(self):
         self.hub.targets["x9b"] = FakeHub.target("x9b")
         self.healthy = False
         self.assertTrue(all(d == {"x9": "all_checks_failing", "x9b": "all_checks_failing"}
                             for d in self.poll(6)[3:]))
+        self.assertNotIn("server_overview", self.hub.tools())
+
+    def test_a_check_the_hub_cannot_make_does_not_show_its_network_works(self):
+        # x9b's check cannot be made (no route from the hub), x9's fails: no server passes, so nothing is proposed.
+        self.hub.targets["x9b"] = FakeHub.target("x9b", "ssh:10.0.1.20")
+        own = self.check
+        self.recovery.checker = lambda check: ({"ok": None, "detail": "Network is unreachable"}
+                                               if check["host"] == "10.0.1.20" else own(check))
+        self.healthy = False
+        self.assertTrue(all(d == {"x9": "all_checks_failing", "x9b": "check_unknown"} for d in self.poll(6)[3:]))
         self.assertNotIn("server_overview", self.hub.tools())
 
     def test_read_access_blocks_the_proposal_but_says_why(self):
@@ -295,6 +344,57 @@ class ApprovalTest(RecoveryCase):
         self.assertEqual(self.recovery.status()["sessions"][0]["outcome"], "not_run")
         self.assertNotIn("power", self.hub.tools())
 
+    def operator_power(self, at, action="cycle"):
+        self.hub.actions.append({"time": recovery.time.strftime("%Y-%m-%dT%H:%M:%S+0000", recovery.time.gmtime(at)),
+                                 "tool": "power", "actor": "console:alice",
+                                 "arguments": {"server": "x9", "action": action}, "ok": True})
+
+    def test_an_operator_reboot_after_the_proposal_blocks_the_reset(self):
+        session, conversation = self.hang()
+        self.operator_power(self.clock() + 30)
+        self.clock.sleep(recovery.GRACE_S + 100)  # long past the grace period, still before the proposal expires
+        self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+        session = self.recovery.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("not_run", "not_run"))
+        self.assertIn("console:alice ran cycle on x9", session["detail"])
+        self.assertNotIn("power", self.hub.tools())
+
+    def test_a_reset_needs_fresh_evidence_at_approval(self):
+        def unavailable(*args):
+            raise OSError("not reachable from the hub")
+
+        def approve_and_expect_nothing(reason):
+            self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+            session = self.recovery.status()["sessions"][0]
+            self.assertEqual(session["outcome"], "not_run")
+            self.assertIn(reason, session["detail"])
+            self.assertNotIn("power", self.hub.tools())
+            self.recovery.checker = self.check
+            self.hub.__dict__.pop("tool_recent_actions", None)
+            self.healthy = True  # the next outage starts afresh
+            self.assertEqual(self.recovery.check_now("x9"), "healthy")
+
+        # A probe outage at approval time does not confirm the hang.
+        _, conversation = self.hang()
+        self.recovery.checker = unavailable
+        approve_and_expect_nothing("could not be checked")
+
+        # Nor does an audit log that cannot be read rule out a person's reboot.
+        _, conversation = self.hang()
+        self.hub.tool_recent_actions = unavailable
+        approve_and_expect_nothing("since the proposal is unknown")
+
+        # A failure after the check passed in between is another outage, not the one proposed.
+        _, conversation = self.hang()
+        self.healthy = True
+        self.recovery.poll_once()
+        self.healthy = False
+        self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+        session = self.recovery.status()["sessions"][0]
+        self.assertEqual(session["outcome"], "not_run")
+        self.assertIn("not the outage", session["detail"])
+        self.assertNotIn("power", self.hub.tools())
+
     def test_an_undecided_proposal_expires_and_a_restart_does_not_resume_it(self):
         _, conversation = self.hang()
         self.clock.sleep(recovery.APPROVAL_TTL_S + 1)
@@ -397,6 +497,26 @@ class ProbeTest(unittest.TestCase):
         free = closed.getsockname()[1]
         closed.close()
         self.assertFalse(recovery.probe({"kind": "tcp", "host": "127.0.0.1", "port": free}, timeout=1)["ok"])
+
+    def test_a_check_the_hub_could_not_make_is_unknown(self):
+        import errno
+        import socket
+        import subprocess
+        from unittest import mock
+
+        tcp = {"kind": "tcp", "host": "x9.lab", "port": 22}
+        ping = {"kind": "ping", "host": "x9.lab", "port": None}
+        for error in (socket.gaierror(-2, "Name or service not known"), OSError(errno.ENETUNREACH, "unreachable")):
+            with mock.patch.object(recovery.socket, "create_connection", side_effect=error):
+                self.assertIsNone(recovery.probe(tcp)["ok"], error)
+        with mock.patch.object(recovery.socket, "create_connection", side_effect=ConnectionRefusedError()):
+            self.assertIs(recovery.probe(tcp)["ok"], False)  # the host's own refusal is a failure
+        with mock.patch.object(recovery.subprocess, "run", side_effect=FileNotFoundError("ping")):
+            self.assertIsNone(recovery.probe(ping)["ok"])
+        for code, ok in ((0, True), (1, False), (2, None)):
+            done = subprocess.CompletedProcess([], code, "", "ping: x9.lab: Name or service not known")
+            with mock.patch.object(recovery.subprocess, "run", return_value=done):
+                self.assertIs(recovery.probe(ping)["ok"], ok, code)
 
 
 if __name__ == "__main__":

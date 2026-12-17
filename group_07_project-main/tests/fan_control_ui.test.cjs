@@ -60,11 +60,19 @@ test("summary, zone rows and mode availability describe the controller", () => {
 
 test("the tuning view lists the reasons and says who may propose", () => {
   const { tuningView } = pure();
-  const data = { mode_enabled: true, suggestion: { status: "change", reasons: ["CPU reached its 85 °C limit"],
+  const machine = { target: "x10", manufacturer: "Supermicro", board: "X10DRU-i+", serial: "ZM1", guid: "10-aa",
+    host: "10.0.0.10" };
+  const data = { mode_enabled: true, machine, suggestion: { status: "change", reasons: ["CPU reached its 85 °C limit"],
     warnings: ["In advise mode the temperatures follow the BMC"], changes: { targets: { cpu: 65 } } } };
   const view = tuningView(data, "operator");
-  assert.deepEqual([...view.lines], ["CPU reached its 85 °C limit", "Note: In advise mode the temperatures follow the BMC"]);
+  assert.deepEqual([...view.lines], ["For x10 (Supermicro X10DRU-i+, GUID 10-aa, BMC 10.0.0.10)",
+    "CPU reached its 85 °C limit", "Note: In advise mode the temperatures follow the BMC"]);
   assert.equal(view.propose, true);
+  // Without a confirmed server nothing is proposed.
+  const unknown = tuningView({ ...data, machine: null, machine_error: "its BMC reports neither" }, "admin");
+  assert.equal(unknown.lines[0], "Server not confirmed: its BMC reports neither");
+  assert.equal(unknown.propose, false);
+  assert.match(unknown.reason, /cannot tell which server/);
   assert.equal(view.toggle, false);
   assert.equal(tuningView(data, "viewer").propose, false);
   assert.match(tuningView({ ...data, mode_enabled: false }, "operator").reason, /an admin can allow it/);
