@@ -113,6 +113,18 @@ report still cover every server; **Ask the agent about x10** opens the Hub chat 
 so a summary of one server never costs a model call on its own. **Show all servers** clears the focus,
 and a name that is not a configured server shows the whole fleet.
 
+Focused, the page reads top to bottom: the server's card, its agent summary and routine check side by
+side (one column on narrow screens), Virtual media, Screen, and at the bottom the fleet's counts line
+with **Needs attention only** and **Check all now**, then the other servers' cards. Clicking anywhere on
+another server's card that is not one of its own controls (or its name, a link) focuses the page on it.
+A summary step, routine finding or attention line longer than two lines ends in an ellipsis; a click,
+Enter or Space shows it in full, and again cuts it back (`web/page_controls.js`). Buttons whose label
+changes (**Show raw JSON** / **Hide raw JSON**, **Rewrite summary** / **Writing…**, **Take control** /
+**Open console (view only)**) keep the width of their longest label. The Screen card follows the focused
+server, and its **Take control** button opens that server's BMC console on the home page
+(`/#console=x10`); it reads **Open console (view only)** for a server with `access = read` in
+`bmc-targets.ini`, and for viewers, whose keyboard and mouse the console refuses.
+
 ## Updating the hub
 
 `install.sh` links `/opt/pikvm` to the checkout it runs from. After that, deploy commits instead of
@@ -200,7 +212,7 @@ needs no Tailscale settings and leaves everything else of Tailscale's alone.
 | `web/hub.html`, `web/hub.js` | the Hub page |
 | `web/console_frames.js` | shares the browser BMC console's frames for `console_screenshot` |
 | `scripts/deploy_to_hub.sh`, `scripts/activate_release.sh` | deploying a commit to the hub, rollback |
-| `web/servers.html`, `web/servers.js` | the Servers page and the console's All servers block |
+| `web/servers.html`, `web/servers.js`, `web/page_controls.js` | the Servers page (and its clamped lists and fixed-width buttons) and the console's All servers block |
 | `services/kvm-mcp/bios.py`, `services/kvm-hub/bios_optimize.py`, `web/bios.html`, `web/bios_optimize.js` | BIOS optimize mode |
 | `system/kvm-hub.service`, `system/kvm-hub-net.service`, `system/kvm-hub-lan.service` | the services |
 | `system/avahi/kvm-hub.service` | mDNS advertisement |

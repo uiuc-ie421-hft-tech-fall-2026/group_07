@@ -14,8 +14,10 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
   actions; admins also manage tokens and the agent's settings. `/hub/api/fleet` feeds the Servers page
   (`web/servers.html`) and the console's "All servers" block.
   `/hub/api/console/frame` takes the frames the browser BMC console decodes (`web/console_frames.js`,
-  every 4 s while that console is visible): an X9 serves one iKVM session, so while the console holds
-  it `console_screenshot` returns the latest frame (under 30 s old) instead of the blank BMC preview.
+  every 4 s while that console is visible, on its first picture and as it closes): an X9 serves one
+  iKVM session, so while the console holds it `console_screenshot` returns the latest frame (under
+  30 s old) instead of the blank BMC preview. The dashboard's snapshots also get each frame, by server
+  name, at any age.
   Only operators and admins may post frames, since agents treat them as the server's screen; a
   viewer's console stops sharing after the first refusal.
   `?server=<name>` names the server the frame shows (kvm-bmc-video serves several); it must be one the

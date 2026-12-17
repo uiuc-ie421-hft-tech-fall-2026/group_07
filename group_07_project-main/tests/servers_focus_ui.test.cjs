@@ -1,11 +1,13 @@
 // The Servers page focused on one server (#server-<name>): the summary card and the daily routine
 // check card show that server only; with no focus, or an unknown name, they show the whole fleet.
+// Also the page's layout: the order of its sections, selecting another server from its card, long
+// list items cut to two lines, and buttons that keep one width when their label changes.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { focusFrom, mentions, focusedSummary } = require("../web/servers.js");
+const { focusFrom, mentions, focusedSummary, selectsCard } = require("../web/servers.js");
 const { serverHeadline, forServer, findingLine } = require("../web/routine.js");
 const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
 
@@ -79,10 +81,42 @@ test("the routine card's counts and lines for one server", () => {
   assert.equal(findingLine(ROUTINE.findings[0]), "New: x10: VBAT is non-recoverable");
 });
 
-// The page with both scripts in one window, as servers.html loads them.
+const HTML = fs.readFileSync(path.join(__dirname, "../web/servers.html"), "utf8");
+// The sections of <main>, in the page's own order (the order with no focus).
+const SECTIONS = ["selected-server", "fleet-head", "fleet-error", "summary-pair", "vmedia-card", "screen-card", "fleet-empty",
+  "server-grid"];
+
+test("the page's sections are in the order the scripts expect", () => {
+  const at = SECTIONS.map((id) => HTML.indexOf('id="' + id + '"'));
+  assert.ok(at.every((index) => index > HTML.indexOf('<main id="servers-main"')), "every section is inside <main>");
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  // The summary and routine cards share one two-column row.
+  const pair = HTML.slice(HTML.indexOf('id="summary-pair"'), HTML.indexOf('id="vmedia-card"'));
+  assert.match(pair, /id="summary-card"[\s\S]*id="routine-card"/);
+  assert.match(HTML, /\.summary-pair \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(HTML, /@media \(max-width: 760px\) \{ \.summary-pair \{ grid-template-columns: 1fr; \} \}/);
+  // Buttons whose label changes hold every label, stacked, from the start.
+  assert.match(HTML, /id="screen-raw-toggle" class="btn btn-stack"[^>]*><span class="btn-label is-current" data-label="show">Show raw JSON<\/span><span class="btn-label" data-label="hide" aria-hidden="true">Hide raw JSON<\/span>/);
+  assert.match(HTML, /id="screen-console" class="btn btn-stack"[^>]*><span class="btn-label is-current" data-label="control">Take control<\/span><span class="btn-label" data-label="view" aria-hidden="true">Open console \(view only\)<\/span>/);
+  assert.match(HTML, /\.btn-stack > \.btn-label \{ grid-area: 1 \/ 1;/);
+});
+
+// The text of each item of a list (an item holds its text in a .clamp-text span).
+function items(list) {
+  return list.children.map((item) => item.textContent || text(item));
+}
+
+// The label a button shows (a stacked button shows one of its spans).
+function label(button) {
+  const current = button.children.find((span) => /\bis-current\b/.test(span.className));
+  return current ? current.textContent : button.textContent;
+}
+
+// The page with its scripts in one window, as servers.html loads them.
 async function openPage(hash, summary) {
-  const html = fs.readFileSync(path.join(__dirname, "../web/servers.html"), "utf8");
-  const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
+  const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
+  for (const [id, node] of Object.entries(nodes)) node.id = id;
+  nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
   nodes["summary-title"].textContent = "Fleet summary";
   const document = documentDouble(nodes, { body: { dataset: { page: "servers" } },
     createTextNode: (value) => ({ textContent: value, children: [] }) });
@@ -95,54 +129,60 @@ async function openPage(hash, summary) {
     summary: summary || { ...SUMMARY, servers: { ...SUMMARY.servers, x10: "<b>On</b>; VBAT is non-recoverable" } } };
   const context = vm.createContext({
     document, location, URLSearchParams, CustomEvent: CustomEventDouble, setTimeout() {}, clearTimeout() {},
-    history: { pushState(state, title, url) { pushed.push(url); location.hash = ""; } },
+    history: { pushState(state, title, url) { pushed.push(url); location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } },
     fetch: async (url) => ({ ok: true, status: 200, json: async () => (url === "/hub/api/routine" ? ROUTINE : fleet) }),
     addEventListener(type, callback) { events[type] = callback; },
   });
-  for (const name of ["servers.js", "routine.js"]) {
+  for (const name of ["page_controls.js", "servers.js", "routine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../web", name), "utf8"), context);
   }
   await document.ready();
   await settle();
   assert.equal(nodes["fleet-error"].textContent, "", "the page rendered without an error");
-  return { nodes, document, location, events, pushed };
+  return { nodes, document, location, events, pushed, context };
 }
 
 function expectFleetWide(nodes) {
   assert.equal(nodes["summary-title"].textContent, "Fleet summary");
   assert.equal(nodes["summary-headline"].textContent, SUMMARY.headline);
   assert.equal(nodes["summary-next"].children.length, 3);
-  assert.equal(nodes["summary-rewrite"].textContent, "Rewrite summary");
+  assert.equal(label(nodes["summary-rewrite"]), "Rewrite summary");
   assert.equal(nodes["summary-ask"].hidden, true);
   assert.equal(nodes["routine-title"].textContent, "Daily routine check");
   assert.equal(nodes["routine-headline"].textContent, "3 findings, 2 new on 2 servers.");
   assert.equal(nodes["routine-findings"].children.length, 3);
   assert.equal(nodes["routine-sessions"].children.length, 2);
-  assert.equal(nodes["routine-run"].textContent, "Run the check now");
+  assert.equal(label(nodes["routine-run"]), "Run the check now");
   assert.equal(nodes["routine-report"].textContent, "Latest report");
   assert.equal(nodes["selected-server"].hidden, true);
+  assert.deepEqual(nodes["servers-main"].children.map((node) => node.id), SECTIONS);
 }
 
 function expectX10(nodes) {
   assert.equal(nodes["summary-title"].textContent, "Agent summary · x10");
   // Model text goes in as text: the markup is shown, not parsed.
   assert.equal(nodes["summary-headline"].textContent, "<b>On</b>; VBAT is non-recoverable");
-  assert.deepEqual(nodes["summary-next"].children.map(item => item.textContent),
+  assert.deepEqual(items(nodes["summary-next"]),
     ["Replace x10's CMOS battery.", "Clear x10 and x9-lab event logs after archiving."]);
   assert.match(nodes["summary-meta"].textContent, /from the fleet summary; 1 step is about other servers/);
-  assert.equal(nodes["summary-rewrite"].textContent, "Rewrite fleet summary");
+  assert.equal(label(nodes["summary-rewrite"]), "Rewrite fleet summary");
   assert.equal(nodes["summary-ask"].hidden, false);
   assert.match(new URLSearchParams(nodes["summary-ask"].href.split("?")[1]).get("ask"), /^Summarize x10 /);
   assert.equal(nodes["routine-title"].textContent, "Daily routine check · x10");
   assert.equal(nodes["routine-headline"].textContent, "2 findings, 1 new on x10.");
-  assert.deepEqual(nodes["routine-findings"].children.map(item => item.textContent),
+  assert.deepEqual(items(nodes["routine-findings"]),
     ["New: VBAT is non-recoverable", "its BMC event log is 100% full"]);
+  assert.deepEqual(nodes["routine-findings"].children.map((item) => item.attributes["data-tone"]), ["fault", "warn"]);
   assert.match(text(nodes["routine-sessions"]), /event log of x10/);
   assert.doesNotMatch(text(nodes["routine-sessions"]), /x9-lab/);
   assert.equal(nodes["routine-card"].dataset.state, "findings");
-  assert.equal(nodes["routine-run"].textContent, "Run the check now (all servers)");
+  assert.equal(label(nodes["routine-run"]), "Run the check now (all servers)");
   assert.equal(nodes["routine-report"].textContent, "Latest report (all servers)");
   assert.equal(nodes["selected-server"].hidden, false);
+  // Focused: the server's own cards first, the fleet's header and the other servers at the bottom.
+  assert.deepEqual(nodes["servers-main"].children.map((node) => node.id),
+    ["selected-server", "fleet-error", "summary-pair", "vmedia-card", "screen-card", "fleet-head", "fleet-empty", "server-grid"]);
+  assert.equal(nodes["servers-main"].dataset.layout, "focused");
 }
 
 test("with no focus the summary and routine cards cover the whole fleet", async () => {
@@ -160,7 +200,7 @@ test("focused on x10, the summary and routine cards show x10 only, and follow th
   assert.equal(nodes["summary-title"].textContent, "Agent summary · x9-lab");
   assert.equal(nodes["summary-headline"].textContent, "On; one fan warning");
   assert.equal(nodes["routine-headline"].textContent, "1 finding, 1 new, 1 cleared since the check before on x9-lab.");
-  assert.deepEqual(nodes["routine-findings"].children.map(item => item.textContent), ["New: FAN2 is warning"]);
+  assert.deepEqual(items(nodes["routine-findings"]), ["New: FAN2 is warning"]);
 
   location.hash = "#server-nope";  // not a configured server: the whole fleet
   events.hashchange();
@@ -184,4 +224,160 @@ test("a server the summary has no line for says so rather than showing the fleet
   assert.equal(nodes["summary-title"].textContent, "Agent summary · x10");
   assert.equal(nodes["summary-headline"].textContent, "The last summary had no line for x10.");
   assert.equal(nodes["summary-next"].children.length, 2);
+});
+
+// The card of a server in the grid, and the parts of it a person clicks.
+function gridCard(nodes, name) {
+  const card = nodes["server-grid"].children.find((node) => node.getAttribute("id") === "server-" + name);
+  const title = card.children[0].children[0];
+  const link = title.children[1].children[0];
+  const check = card.children.at(-1).children[1].children[0];
+  return { card, link, check };
+}
+
+const plain = { closest: () => null };                       // the card's text: not a control
+const control = (tag) => ({ closest: (selector) => (selector.includes(tag) ? { tag } : null) });
+
+test("only clicks outside a card's own controls select it", () => {
+  assert.equal(selectsCard(plain), true);
+  assert.equal(selectsCard(null), true);
+  assert.equal(selectsCard(control("button")), false);
+  assert.equal(selectsCard(control("a")), false);
+  assert.equal(selectsCard(control("summary")), false);       // a details toggle
+  assert.equal(selectsCard(control("[role='button']")), false);  // a long line that opens on a click
+});
+
+test("clicking another server's card selects it, and its own buttons do not", async () => {
+  const { nodes, location, pushed, events } = await openPage("#server-x10");
+  let card = gridCard(nodes, "x9-lab");
+  assert.equal(card.card.dataset.selectable, "true");
+  assert.equal(card.link.tag, "a");
+  assert.equal(card.link.attributes.href, "#server-x9-lab");
+  assert.equal(card.link.textContent, "x9-lab");
+  assert.equal(nodes["selected-card"].children[0].dataset.selectable, undefined);  // the selected one is not a link
+
+  // A click on a control inside the card (Check now, Ask the agent, a details toggle) is left to it.
+  card.card.listeners.click({ target: control("button"), button: 0, preventDefault() { throw new Error("prevented"); } });
+  assert.deepEqual(pushed, []);
+  assert.equal(location.hash, "#server-x10");
+  assert.equal(typeof card.check.listeners.click, "function");
+  // A modified click is not a selection either.
+  card.card.listeners.click({ target: plain, ctrlKey: true, preventDefault() { throw new Error("prevented"); } });
+  assert.deepEqual(pushed, []);
+
+  // Anywhere else on the card selects its server: a history entry, the page refocused.
+  let prevented = false;
+  card.card.listeners.click({ target: plain, button: 0, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(pushed, ["/servers.html#server-x9-lab"]);
+  assert.equal(location.hash, "#server-x9-lab");
+  assert.equal(nodes["selected-card"].children[0].getAttribute("id"), "server-x9-lab");
+  assert.equal(nodes["summary-title"].textContent, "Agent summary · x9-lab");
+  assert.equal(nodes["selected-heading"].focused, true);
+
+  // The title link does the same from the keyboard (Enter on a link is a click); Ctrl-click opens a tab.
+  card = gridCard(nodes, "x10");
+  card.link.listeners.click({ ctrlKey: true, preventDefault() { throw new Error("prevented"); } });
+  assert.equal(pushed.length, 1);
+  card.link.listeners.click({ button: 0, preventDefault() {} });
+  assert.deepEqual(pushed, ["/servers.html#server-x9-lab", "/servers.html#server-x10"]);
+  assert.equal(nodes["selected-card"].children[0].getAttribute("id"), "server-x10");
+  // Back returns to the server before.
+  location.hash = "#server-x9-lab";
+  events.popstate();
+  assert.equal(nodes["selected-card"].children[0].getAttribute("id"), "server-x9-lab");
+});
+
+test("summary steps, findings and attention lines are cut to two lines until clicked", async () => {
+  const { nodes } = await openPage("");
+  const span = nodes["summary-next"].children[0].children[0];
+  assert.equal(span.className, "clamp-text");
+  assert.equal(span.textContent, SUMMARY.next[0]);
+  assert.equal(nodes["routine-findings"].children[0].children[0].className, "clamp-text");
+  const attention = gridCard(nodes, "x10").card.children.find((node) => node.className === "fleet-problems");
+  assert.deepEqual(items(attention), ["VBAT is non-recoverable"]);
+  assert.equal(attention.children[0].children[0].className, "clamp-text");
+});
+
+// page_controls.js on its own, with a document that lays items out as the test says.
+function controls() {
+  const frames = [];
+  const spans = [];
+  const document = documentDouble({}, {
+    createElement(tag) {
+      const node = element(tag);
+      if (tag === "span") spans.push(node);
+      return node;
+    },
+    querySelectorAll: () => spans.filter((node) => node.className === "clamp-text"),
+  });
+  const context = vm.createContext({ document, requestAnimationFrame: (callback) => frames.push(callback) });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/page_controls.js"), "utf8"), context);
+  const layout = () => { while (frames.length) frames.shift()(); };
+  return { api: context.kvmControls, context, layout };
+}
+
+test("a long item opens and closes on a click or a key, and a short one stays plain", () => {
+  const { api, context, layout } = controls();
+  const list = element("ul");
+  const lines = ["Short.", "A very long finding ".repeat(20)];
+  api.clampList(list, lines, { key: "findings", decorate: (item, index) => item.setAttribute("data-index", index) });
+  assert.equal(list.hidden, false);
+  assert.deepEqual(list.children.map((item) => item.attributes["data-index"]), ["0", "1"]);
+  const [short, long] = list.children.map((item) => item.children[0]);
+  short.scrollHeight = 20; short.clientHeight = 20;        // fits in two lines
+  long.scrollHeight = 120; long.clientHeight = 40;         // cut off
+  layout();
+  assert.deepEqual(short.attributes, {});                  // plain text: no button, no tab stop
+  assert.deepEqual(long.attributes, { role: "button", tabindex: "0", "aria-expanded": "false" });
+  short.listeners.click();
+  assert.equal(short.attributes["aria-expanded"], undefined);
+
+  long.listeners.click();
+  assert.equal(long.attributes["aria-expanded"], "true");
+  long.listeners.click();
+  assert.equal(long.attributes["aria-expanded"], "false");
+  let prevented = 0;
+  long.listeners.keydown({ key: "Enter", preventDefault() { prevented += 1; } });
+  assert.equal(long.attributes["aria-expanded"], "true");
+  long.listeners.keydown({ key: " ", preventDefault() { prevented += 1; } });
+  assert.equal(long.attributes["aria-expanded"], "false");
+  long.listeners.keydown({ key: "a", preventDefault() { prevented += 1; } });
+  assert.equal(prevented, 2);
+
+  // Selecting text in an open item is not a click that closes it.
+  long.listeners.click();
+  context.getSelection = () => ({ isCollapsed: false, anchorNode: long, toString: () => "long finding" });
+  long.listeners.click();
+  assert.equal(long.attributes["aria-expanded"], "true");
+  delete context.getSelection;
+
+  // The next poll redraws the list: the open item stays open, and laying it out again keeps it so.
+  api.clampList(list, lines, { key: "findings" });
+  const again = list.children[1].children[0];
+  assert.equal(again.attributes["aria-expanded"], "true");
+  again.scrollHeight = 120; again.clientHeight = 120;
+  layout();
+  assert.equal(again.attributes["aria-expanded"], "true");
+  // The same text in another list is its own item.
+  const other = element("ul");
+  api.clampList(other, lines, { key: "steps" });
+  assert.equal(other.children[1].children[0].attributes["aria-expanded"], undefined);
+  api.clampList(other, [], { key: "steps" });
+  assert.equal(other.hidden, true);
+});
+
+test("a stacked button keeps every label and shows one", () => {
+  const { api } = controls();
+  const button = element("button");
+  button.className = "btn";
+  api.setLabel(button, { idle: "Rewrite summary", busy: "Writing…" }, "busy");
+  assert.equal(button.className, "btn btn-stack");
+  assert.deepEqual(button.children.map((span) => [span.dataset.label, span.textContent, span.className,
+    span.attributes["aria-hidden"]]), [["idle", "Rewrite summary", "btn-label", "true"], ["busy", "Writing…", "btn-label is-current", undefined]]);
+  const spans = button.children;
+  api.setLabel(button, { idle: "Rewrite fleet summary", busy: "Writing…" }, "idle");
+  assert.equal(button.children, spans);                    // the same spans, relabelled
+  assert.equal(api.currentLabel(button), "Rewrite fleet summary");
+  assert.equal(button.className, "btn btn-stack");
 });

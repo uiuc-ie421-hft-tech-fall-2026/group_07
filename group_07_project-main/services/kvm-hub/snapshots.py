@@ -5,11 +5,13 @@ comes the same way the screen reader's does (ScreenReader.grab: the BMC preview,
 browser console frame while that holds an X9's only iKVM session, or the hub's capture for a
 server wired to it), at most once per server every MIN_INTERVAL_S, whether the last try worked
 or not: X9 BMCs allow few web sessions. Between tries, and when a try fails, the newest frame
-the hub already holds is served with its age:
+the hub already holds is served with its age and source:
 
 - the last snapshot taken here (kept in memory only, so nothing is written to the SD card);
-- the frame behind the server's last screen reading (screen-frames/, screen_read.py);
-- the browser BMC console's last shared frame (/run/kvm/console-frames, supermicro.py).
+- the frame behind the server's last screen reading (screen-frames/, screen_read.py), and any frame
+  a screen reading grabbed since (one the rate limit kept from the model is not saved there);
+- the browser BMC console's last shared frame (/run/kvm/console-frames, supermicro.py), which kvm-hub
+  also hands over by server name as it stores it (note()).
 
 docs/RACK.md describes the routes (GET /hub/api/snapshots...).
 """
@@ -70,7 +72,23 @@ class Snapshots:
         self.lock = threading.Lock()
         self.locks = {}               # server -> lock held while its BMC is asked
         self.held = {}                # server -> {image, mime, taken, source, sha256}
-        self.tries = {}               # server -> {at, error}
+        self.noted = {}               # server -> {kept_by: (taken, image, mime, source)} from note()
+        self.tries = {}               # server -> {at, error, kind}
+        listeners = getattr(screen, "frame_listeners", None)
+        if listeners is not None:  # every frame a screen reading grabs
+            listeners.append(self._read_frame)
+
+    def _read_frame(self, server, image, mime, source):
+        self.note(server, image, mime, source, "screen reading")
+
+    def note(self, server, image, mime, source, kept_by):
+        """A frame of server's screen made elsewhere (a screen reading, the browser console), now.
+        mime None: from the image's own bytes."""
+        if image_mime(image) is None:
+            return
+        mime = mime or image_mime(image)
+        with self.lock:
+            self.noted.setdefault(server, {})[kept_by] = (self.clock(), image, mime, source)
 
     def _server_lock(self, server):
         with self.lock:
@@ -87,7 +105,7 @@ class Snapshots:
             if not self._due(server):
                 return False
             started = self.clock()
-            error = None
+            error = kind = None
             try:
                 image, mime, info = self._grab(server)
                 if image is None:
@@ -100,8 +118,11 @@ class Snapshots:
                                              "sha256": hashlib.sha256(image).hexdigest()}
             except Exception as error_:  # a BMC, driver or capture failure; the dashboard shows it
                 error = str(error_) or type(error_).__name__
+                # "busy": an iKVM viewer holds the X9's only console session, so it makes no preview.
+                kind = getattr(error_, "kind", None)
             with self.lock:
-                self.tries[server] = {"at": started, "error": error[:MAX_ERROR_CHARS] if error else None}
+                self.tries[server] = {"at": started, "error": error[:MAX_ERROR_CHARS] if error else None,
+                                      "kind": kind if isinstance(kind, str) else None}
             return error is None
 
     def _grab(self, server):
@@ -120,8 +141,11 @@ class Snapshots:
         found = []
         with self.lock:
             held = self.held.get(server)
+            noted = dict(self.noted.get(server) or {})
         if held:
             found.append((held["taken"], held["image"], held["mime"], held["source"], "snapshot"))
+        for kept_by, (taken, image, mime, source) in noted.items():
+            found.append((taken, image, mime, source, kept_by))
         try:
             frame = self.screen.frame(server)
             reading = self.screen.last(server) or {}
@@ -164,6 +188,8 @@ class Snapshots:
             out["last_try"] = {"at": iso(last["at"]), "ok": not last.get("error")}
             if last.get("error"):
                 out["error"] = last["error"]
+                if last.get("kind"):
+                    out["error_kind"] = last["kind"]
             out["next_try_s"] = max(0, round(self.min_interval_s - (now - last["at"])))
         elif held is None:
             out["next_try_s"] = 0

@@ -154,9 +154,13 @@ def padded(value):
     return value.encode("ascii").ljust(24, b"\0")
 
 
-# What a view-only viewer may still send the BMC: SetPixelFormat (0), SetEncodings (2) and
-# FramebufferUpdateRequest (3), which viewing needs.
-VIEW_MESSAGES = (0, 2, 3)
+# What a view-only viewer may still send the BMC: SetPixelFormat (0), SetEncodings (2),
+# FramebufferUpdateRequest (3) and ATEN's video start (0x37), which viewing needs.
+VIEW_MESSAGES = (0, 2, 3, 0x37)
+# ATEN's video start, which the console page's noVNC sends once before its first update request:
+# updateInfo (0x37), then runImage (0x07 0x07 0x80). Without it a BMC may keep the session open
+# and never start its video, so a view-only viewer would wait for a picture that never comes.
+VIDEO_START = b"\x37\x07\x07\x80"
 
 
 def message_length(data, offset):
@@ -164,6 +168,8 @@ def message_length(data, offset):
     there, or -1 for a type whose length the bridge does not know. ATEN's key (4) and pointer
     (5) events are 18 bytes, not RFB's 8 and 6."""
     kind = data[offset]
+    if kind == 0x37:  # only the video start is known; any other 0x37 message is not
+        return len(VIDEO_START) if VIDEO_START.startswith(data[offset:offset + len(VIDEO_START)]) else -1
     if kind in (0, 3, 4, 5):
         return {0: 20, 3: 10, 4: 18, 5: 18}[kind]
     if kind in (2, 6):  # SetEncodings: a count of encodings; ClientCutText: a text length
@@ -209,14 +215,27 @@ class ViewOnlyInput:
         return bytes(kept)
 
 
-async def bridge(websocket, target, view_only=False):
+# The step a failed viewer stopped at, as the close code and reason the console page gets, so it
+# can say why there is no picture (web/bmc-console.html names them). A failure once video has
+# started closes as before.
+STAGE_CLOSE = {"login": (4011, "BMC web login failed"),
+               "ikvm": (4012, "BMC iKVM port did not answer"),
+               "handshake": (4013, "BMC iKVM handshake failed")}
+
+
+async def bridge(websocket, target, view_only=False, progress=None):
+    """Relay one viewer. progress, a dict, gets the step reached as "stage" (see STAGE_CLOSE)."""
+    progress = {} if progress is None else progress
     host = target["host"]
+    progress["stage"] = "login"
     token_user, token_password = await asyncio.wait_for(asyncio.to_thread(new_session, target), 30)
+    progress["stage"] = "ikvm"
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 5900), 8)
     tasks = []
     heartbeat = None
     try:
         await websocket.send(await asyncio.wait_for(reader.readexactly(12), 10))
+        progress["stage"] = "handshake"
         version = await asyncio.wait_for(websocket.recv(), 10)
         writer.write(version)
         await asyncio.wait_for(writer.drain(), 10)
@@ -242,6 +261,7 @@ async def bridge(websocket, target, view_only=False):
         if struct.unpack(">I", result)[0] != 0:
             raise RuntimeError("BMC rejected iKVM session")
         await websocket.send(result + await asyncio.wait_for(reader.read(4096), 5))
+        progress["stage"] = "video"
         # ATEN stops servicing input when the native viewer heartbeat is absent,
         # even while framebuffer updates keep arriving. Use absolute mouse mode
         # because noVNC sends absolute coordinates.
@@ -499,13 +519,17 @@ async def main():
         # Caddy let this viewer in with a console session cookie; keep checking it.
         cookie = getattr(websocket.request, "headers", {}).get("Cookie", "")
         watcher = asyncio.create_task(close_when_session_ends(websocket, cookie)) if cookie else None
+        progress = {}
         try:
-            await bridge(websocket, console.target, console.view_only)
+            await bridge(websocket, console.target, console.view_only, progress)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             # Never log token values or raw frames.
-            print("iKVM connection ended:", console.name, type(error).__name__, flush=True)
+            print("iKVM connection ended:", console.name, progress.get("stage"), type(error).__name__,
+                  flush=True)
+            if progress.get("stage") in STAGE_CLOSE:
+                await websocket.close(*STAGE_CLOSE[progress["stage"]])
         finally:
             if watcher is not None:
                 watcher.cancel()

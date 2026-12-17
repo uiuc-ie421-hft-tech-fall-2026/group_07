@@ -618,6 +618,7 @@ class HubScreenTest(gateway.GatewayCase):
         self.assertEqual(status, 200)
         self.assertEqual((listing["can_read"], listing["servers"][0]["reading"]), (False, None))
         self.assertEqual(listing["settings"]["provider"], "anthropic")
+        self.assertEqual(listing["servers"][0]["access"], "control")  # for the page's Take control link
         self.assertEqual(self.json_request("POST", "/hub/api/screen/x9-lab", {}, self.VIEWER)[0], 403)
         self.assertEqual(self.json_request("POST", "/hub/api/screen/nope", {}, self.OPERATOR)[0], 404)
         self.assertEqual(self.json_request("GET", "/hub/api/screen/x9-lab/frame", headers=self.VIEWER)[0], 404)

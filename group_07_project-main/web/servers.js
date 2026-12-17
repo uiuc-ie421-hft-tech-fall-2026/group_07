@@ -117,9 +117,16 @@
     return "Summarize " + name + " for me: its state, what needs attention and what I should do next.";
   }
 
+  // The parts of a card that do their own thing on a click; a click anywhere else selects the card.
+  const CARD_CONTROLS = "a, button, input, select, textarea, label, summary, details, [role='button'], [tabindex]";
+
+  function selectsCard(target) {
+    return !(target && typeof target.closest === "function" && target.closest(CARD_CONTROLS));
+  }
+
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink,
-      focusFrom, mentions, focusedSummary, summaryQuestion };
+      focusFrom, mentions, focusedSummary, summaryQuestion, selectsCard };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -153,6 +160,24 @@
       throw error;
     }
     return data;
+  }
+
+  // Long list items are cut to two lines until clicked, and buttons keep one width across their
+  // labels (page_controls.js). Without it (the console's Overview), plain items and labels.
+  function fillList(list, lines, options) {
+    if (root.kvmControls) return root.kvmControls.clampList(list, lines, options);
+    list.replaceChildren(...lines.map((line, index) => {
+      const item = el("li", {}, line);
+      if (options && options.decorate) options.decorate(item, index);
+      return item;
+    }));
+    list.hidden = !lines.length;
+    return list;
+  }
+
+  function setLabel(button, labels, current) {
+    if (root.kvmControls) root.kvmControls.setLabel(button, labels, current);
+    else button.textContent = labels[current];
   }
 
   function noteFor(data, name) {
@@ -310,10 +335,7 @@
     $("summary-meta").textContent = meta.join(" · ");
     $("summary-stale").hidden = !(summary && summary.stale && !data.summary_running && summary.status === "ok");
 
-    const steps = $("summary-next");
-    steps.replaceChildren();
-    ((focus ? part.next : summary && summary.next) || []).forEach((step) => steps.appendChild(el("li", {}, step)));
-    steps.hidden = !steps.children.length;
+    fillList($("summary-next"), (focus ? part.next : summary && summary.next) || [], { key: "summary-next" });
     const other = $("summary-other");
     other.textContent = ((focus ? part.other : summary && summary.other) || []).join("\n");
     other.hidden = !other.textContent;
@@ -326,8 +348,8 @@
     rewrite.hidden = !agentOn;
     rewrite.disabled = !!data.summary_running;
     // Focused, the button still rewrites the whole fleet's summary (one model call, the same rate limit).
-    rewrite.textContent = data.summary_running ? "Writing…" : (summary ? "Rewrite " : "Write ") +
-      (focus ? "fleet summary" : "summary");
+    setLabel(rewrite, { idle: (summary ? "Rewrite " : "Write ") + (focus ? "fleet summary" : "summary"), busy: "Writing…" },
+      data.summary_running ? "busy" : "idle");
     const open = $("summary-open");
     open.hidden = !(summary && summary.conversation);
     if (summary && summary.conversation) open.href = hubLink({ conversation: summary.conversation });
@@ -351,9 +373,13 @@
     }
   }
 
+  // A modified or middle click opens a link in a new tab or window as usual.
+  function modified(event) {
+    return !!event && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0);
+  }
+
   function showAll(event) {
-    // A modified or middle click opens the link in a new tab or window as usual.
-    if (event && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0)) return;
+    if (modified(event)) return;
     if (event) event.preventDefault();
     const url = location.pathname + location.search;
     if (root.history && typeof root.history.pushState === "function") root.history.pushState(null, "", url);
@@ -361,13 +387,59 @@
     if (page.data) renderPage(page.data);
   }
 
-  function card(server, data) {
+  // Focus the page on another server (its card's title link, or a click on its card). A history entry
+  // rather than a hash change, so the browser does not jump to the card before it moves to the top.
+  function selectServer(name, event) {
+    if (modified(event)) return;
+    if (event) event.preventDefault();
+    const hash = "#server-" + encodeURIComponent(name);
+    if (root.history && typeof root.history.pushState === "function") {
+      root.history.pushState(null, "", location.pathname + location.search + hash);
+    } else {
+      location.hash = hash;
+    }
+    if (page.data) renderPage(page.data);
+    const heading = $("selected-heading");
+    if (heading && typeof heading.focus === "function") heading.focus({ preventScroll: true });
+    if (typeof root.scrollTo === "function") root.scrollTo(0, 0);
+  }
+
+  // Focused, the fleet's header (counts, filter, Check all now) goes below the server's own cards, just
+  // above the other servers' cards; otherwise it heads the page. Only that one block moves, and only
+  // when the layout changes, so nothing else loses keyboard focus on a poll.
+  function arrange(focused) {
+    const main = $("servers-main");
+    const head = $("fleet-head");
+    if (!main || !head || typeof main.insertBefore !== "function") return;
+    const layout = focused ? "focused" : "fleet";
+    if (main.dataset.layout === layout) return;
+    main.dataset.layout = layout;
+    main.insertBefore(head, $(focused ? "fleet-empty" : "fleet-error"));
+  }
+
+  // `selectable`: another server's card, which focuses the page on its server when clicked.
+  function card(server, data, selectable) {
     const tone = toneFor(server);
     const node = el("article", { class: "fleet-card", id: "server-" + server.name, "data-tone": tone });
     const head = el("header", { class: "fleet-card-head" });
     const title = el("div", { class: "fleet-card-title" });
     title.appendChild(el("span", { class: "fleet-dot", "data-tone": tone, "aria-hidden": "true" }));
-    title.appendChild(el("h2", {}, server.name));
+    const name = el("h2", {}, selectable ? undefined : server.name);
+    if (selectable) {
+      // The title is a real link: focusable, Enter selects, and a middle click opens a new tab.
+      const link = el("a", { class: "fleet-card-link", href: "#server-" + encodeURIComponent(server.name),
+        title: "Show " + server.name + " at the top" }, server.name);
+      link.addEventListener("click", (event) => selectServer(server.name, event));
+      name.appendChild(link);
+      node.dataset.selectable = "true";
+      node.addEventListener("click", (event) => {
+        if (modified(event) || !selectsCard(event.target)) return;
+        const selection = typeof root.getSelection === "function" ? root.getSelection() : null;
+        if (selection && !selection.isCollapsed && String(selection)) return;  // selecting text, not the card
+        selectServer(server.name, event);
+      });
+    }
+    title.appendChild(name);
     head.appendChild(title);
     head.appendChild(el("span", { class: "status-badge", "data-tone": tone }, stateLabel(server)));
     node.appendChild(head);
@@ -383,9 +455,8 @@
     }
     if (server.error) node.appendChild(el("p", { class: "fleet-problem", "data-tone": "fault" }, server.error));
     if ((server.attention || []).length) {
-      const list = el("ul", { class: "fleet-problems" });
-      server.attention.forEach((item) => list.appendChild(el("li", {}, item)));
-      node.appendChild(list);
+      node.appendChild(fillList(el("ul", { class: "fleet-problems" }), server.attention.map(String),
+        { key: "attention:" + server.name }));
     }
     const facts = factsFor(server);
     if (facts.length) {
@@ -433,6 +504,7 @@
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
     const selectedName = focusFrom(location.hash, data.servers.map(server => server.name));
     const selected = data.servers.find(server => server.name === selectedName);
+    arrange(!!selected);
     renderSummary(data, selectedName);
     const grid = $("server-grid");
     const focus = $("selected-card");
@@ -447,7 +519,7 @@
     const shown = data.servers.filter(server => server !== selected &&
       (!attentionOnly || server.state === "attention" || server.state === "unreachable"));
     function appendCard(parent, server) {
-      const node = card(server, data);
+      const node = card(server, data, server !== selected);
       const details = node.querySelector("details");
       if (details && open.has(node.id)) details.open = true;
       parent.appendChild(node);
@@ -503,6 +575,8 @@
       $("refresh-all").addEventListener("click", () => refresh(null));
       $("summary-rewrite").addEventListener("click", rewrite);
       $("show-all-servers").addEventListener("click", showAll);
+      // Before the first answer: a #server- link most likely names a server, so lay the page out for it.
+      arrange(/^#server-./.test(location.hash || ""));
       document.addEventListener("hardware:changed", () => load());
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
       if (typeof root.addEventListener === "function") {

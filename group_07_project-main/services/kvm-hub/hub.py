@@ -254,9 +254,10 @@ class HubService:
         return hosts[0] if len(hosts) == 1 else None
 
     def store_console_frame(self, data, directory=None, server=None):
-        """Keep the latest frame the browser console decoded, for console_screenshot. The console
-        names the server it shows (kvm-bmc-video serves several); without a name, the one X9.
-        A name must be a target kvm-bmc-video can show (its aten_console rule)."""
+        """Keep the latest frame the browser console decoded, for console_screenshot and the
+        dashboard's snapshots (by server name). The console names the server it shows
+        (kvm-bmc-video serves several); without a name, the one X9. A name must be a target
+        kvm-bmc-video can show (its aten_console rule)."""
         if server is not None:
             target = self.hub.targets.get(server) if isinstance(server, str) else None
             if (target is None or target.get("driver") not in ("supermicro-x9", "supermicro", "auto")
@@ -265,6 +266,8 @@ class HubService:
             host = target["host"]
         else:
             host = self.console_frame_host()
+            server = next((name for name, target in self.hub.targets.items()
+                           if target.get("driver") == "supermicro-x9"), None)
         if host is None:
             raise ValueError("no single Supermicro X9 target for the browser console")
         if not (data.startswith(b"\xff\xd8") or data.startswith(b"\x89PNG")) or len(data) < 64:
@@ -274,6 +277,7 @@ class HubService:
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_bytes(data)
         os.replace(tmp, path)
+        self.snapshots.note(server, data, None, "hub browser console", "browser console")
         return {"host": host, "bytes": len(data)}
 
     def connect_info(self):

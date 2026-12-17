@@ -287,6 +287,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bmcCheckRunning = new Map();  // BMC server -> its readiness request in flight
   let bmcRecheckTimer = null;
   let bmcFrameServer = null;   // the server the loaded console page shows ("" for the default)
+  let bmcProgress = "";        // how far the loaded console page got: "connecting" or "connected"
+  let bmcWatchdog = null;
   let rackMachine = window.rackConsoleMachine;  // {machine, loaded} from rack.js, until then undefined
   let captureDevice = null;    // the hub's capture_device from console:status (null: not known)
   let shownTarget;             // the target the console last set itself up for
@@ -320,9 +322,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (target && target !== rackMachine?.machine) {
       plan.capture = false;
       const machine = rackMachine?.machine;
-      plan.captureWhy = rackMachine === undefined ? "Checking which server the IP-KVM is cabled to…"
-        : !rackMachine.loaded ? `The rack layout did not load, so it is not known whether the IP-KVM is cabled to ${target}`
-        : `Capture shows the IP-KVM console's machine${machine && machine !== "@console" ? ` (${machine})` : ""}, not ${target}`;
+      plan.captureWhy = rackMachine === undefined ? "Checking which server the hub's HDMI capture is cabled to…"
+        : !rackMachine.loaded ? `The rack layout did not load, so it is not known whether the hub's HDMI capture is cabled to ${target}`
+        : `The hub's HDMI capture and keyboard are cabled to ${machine && machine !== "@console" ? machine : "another machine"}, not ${target}`;
     }
     return plan;
   }
@@ -356,10 +358,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (response.ok) check = { state: "available" };
       else {
         const text = response.status === 503 ? await response.text().catch(() => "") : "";
-        check = /^Still checking/.test(text) ? { state: "checking" } : { state: "unavailable", detail: `HTTP ${response.status}` };
+        check = /^Still checking/.test(text) ? { state: "checking" }
+          : { state: "unavailable", detail: `the BMC did not answer the hub's check (HTTP ${response.status})` };
       }
     } catch {
-      check = { state: "unavailable", detail: "no answer" };
+      check = { state: "unavailable", detail: "the hub did not answer" };
     }
     check.at = new Date();
     return check;
@@ -388,6 +391,21 @@ document.addEventListener("DOMContentLoaded", async () => {
     bmcVideoNote.hidden = !message;
   }
 
+  // The console page reports each step ("connecting", "connected") and gives up by itself on a BMC
+  // that does not answer (45 s) or draw (20 s). A page silent for this long has stopped (its
+  // script did not load, say): the console then says so instead of "connecting…" for good.
+  const BMC_SILENT_MS = 60000;
+  function watchBmcFrame() {
+    clearTimeout(bmcWatchdog);
+    const load = bmcLoad;
+    bmcWatchdog = setTimeout(() => {
+      bmcWatchdog = null;
+      if (load === bmcLoad && bmcFrameServer !== null && !window.__bmcVideoSource) {
+        backToCapture("failed", "the BMC console page stopped answering");
+      }
+    }, BMC_SILENT_MS);
+  }
+
   function loadBmcFrame(plan) {
     bmcLoad += 1;
     const query = new URLSearchParams();
@@ -398,6 +416,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     // console_frames.js names this server when it shares the frame.
     bmcFrame.setAttribute("data-server", plan.bmc);
     bmcFrameServer = plan.bmc;
+    bmcProgress = "";
+    watchBmcFrame();
   }
 
   async function startVideo() {
@@ -464,6 +484,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   function unloadBmcVideo() {
+    // console_frames.js keeps the last picture for the dashboard before the page goes.
+    if (window.__bmcVideoSource && bmcFrameServer !== null) document.dispatchEvent(new CustomEvent("bmc:closing"));
+    clearTimeout(bmcWatchdog);
+    bmcWatchdog = null;
+    bmcProgress = "";
     if (bmcFrame) {
       bmcFrame.src = "about:blank";
       bmcFrame.hidden = true;
@@ -481,13 +506,14 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // The BMC cannot show video here (another viewer holds it, or its console never drew):
   // capture video takes the screen back, when it shows this target, until the page is reloaded.
-  function backToCapture(reason) {
+  // detail is the console page's reason, when it has one.
+  function backToCapture(reason, detail) {
     const plan = consolePlan();
-    const why = reason === "busy" ? "BMC video in use elsewhere" :
-      reason === "no-frame" ? "BMC connected but sent no full frame" : "BMC video disconnected";
+    const why = detail || (reason === "busy" ? "someone else has this BMC's console open" :
+      reason === "no-frame" ? "it connected but sent no picture" : "the connection dropped");
     if (bmcFrameServer !== null) bmcChecks.set(bmcFrameServer, { state: "unavailable", detail: why, at: new Date() });
     unloadBmcVideo();
-    bmcNote(`${why}${plan.capture ? "; capture selected." : "."}`);
+    bmcNote(`BMC video unavailable: ${why}${plan.capture ? "; capture selected." : "."}`);
     document.getElementById("video-health-status")?.removeAttribute("hidden");
     if (consoleVisible() && !currentPeerConnection) startWhep();
     renderStage();
@@ -500,8 +526,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (bmcFrame.src === "about:blank" || !consoleVisible()) return;
     // "asleep": the BMC answers but the host display has no signal. Show the console anyway,
     // since its Wake button (or any key) is how the operator brings the picture back.
-    if (["active", "asleep"].includes(data.state) && videoSourcePreference !== "capture") showBmcVideo();
-    else if (["busy", "failed", "no-frame"].includes(data.state)) backToCapture(data.state);
+    const detail = typeof data.detail === "string" ? data.detail.slice(0, 120) : "";
+    if (["active", "asleep"].includes(data.state) && videoSourcePreference !== "capture") {
+      clearTimeout(bmcWatchdog);
+      bmcWatchdog = null;
+      showBmcVideo();
+    } else if (["busy", "failed", "no-frame"].includes(data.state)) backToCapture(data.state, detail);
+    else if (["connecting", "connected"].includes(data.state)) {
+      bmcProgress = data.state;
+      watchBmcFrame();
+      renderStage();
+    }
   });
 
   // Capture video and the hub's keyboard and mouse stay off while they would reach a machine
@@ -579,20 +614,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     const machine = rackMachine?.machine;
     const mapped = machine && machine !== "@console" ? machine : null;
     set("stage-target", plan.target || (captureDevice === false ? plan.bmc || "No server selected" : mapped || "Hub capture"));
+    const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+    const lead = (text) => text.replace(/^the /, "The ");  // server names keep their case
+    const whose = plan.bmc ? `${plan.bmc}'s` : "the default server's";
     const sources = [];
     if (videoSourcePreference !== "capture" && plan.bmc !== null) {
-      sources.push(`BMC video · ${plan.bmc || "the bridge's default"}${plan.viewOnly ? " (view only)" : ""}`);
+      sources.push(`${whose} BMC video${plan.viewOnly ? " (view only)" : ""}`);
     }
-    if (plan.capture) sources.push("Capture");
-    set("stage-source", sources.join(", ") || "None");
+    if (plan.capture) sources.push("the hub's HDMI capture");
+    set("stage-source", lead(sources.join(", ")) || "None");
+    // In plain words: how far the BMC video got, or why it cannot be shown.
     const check = plan.bmc === null ? null : bmcChecks.get(plan.bmc);
-    const when = check?.at ? ` at ${check.at.toLocaleTimeString()}` : "";
-    set("stage-check", videoSourcePreference === "capture" ? "Not used: Capture is selected"
-      : plan.bmc === null ? plan.bmcWhy.charAt(0).toUpperCase() + plan.bmcWhy.slice(1)
-      : !check ? "Checking…"
-      : check.state === "available" ? (bmcFrameServer === plan.bmc ? `Available${when}; connecting…` : `Available${when}`)
-      : check.state === "checking" ? `Still checking${when}`
-      : `Unavailable${when} (${check.detail || "no answer"})`);
+    set("stage-check", videoSourcePreference === "capture" ? "Not used: you chose Capture as the source"
+      : plan.bmc === null ? capital(plan.bmcWhy)
+      : !check ? `Checking that ${whose} BMC video is reachable…`
+      : check.state === "checking" ? `Still waiting for ${whose} BMC to answer…`
+      : check.state !== "available" ? `Couldn't connect at ${check.at ? check.at.toLocaleTimeString() : "?"}: ${check.detail || "no answer"}`
+      : bmcFrameServer !== plan.bmc ? `${lead(whose)} BMC video is reachable`
+      : bmcProgress === "connected" ? "Connected, but no picture yet"
+      : `Connecting to ${whose} BMC video…`);
     set("stage-capture", !plan.capture ? plan.captureWhy
       : captureDevice === false ? "No video capture device is detected on the hub"
       : whepConnected ? "Connected"

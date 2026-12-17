@@ -679,6 +679,38 @@ test("a shared frame names its server, and is dropped if the server changed whil
   assert.equal(posted[2].url, "/hub/api/console/frame");
 });
 
+test("a closing console sends a copy of its last picture, and the dashboard hears of each frame", async () => {
+  // app.js unloads the console right after "bmc:closing": the copy is drawn first and sent
+  // whatever the frame then shows.
+  let encoded = null;
+  const drawn = [];
+  const canvas = { width: 1024, height: 768, toBlob: () => assert.fail("the closing page's own canvas was encoded") };
+  const attributes = { "data-server": "x9-lab" };
+  const frame = { hidden: false, src: "https://kvm.lab/bmc-console.html?server=x9-lab&view_only=1#3",
+    getAttribute: (name) => attributes[name] ?? null,
+    contentDocument: { querySelector: (sel) => (sel === "#screen canvas" ? canvas : null) } };
+  const posted = [];
+  const events = [];
+  const document = {
+    hidden: false,
+    getElementById: (id) => (id === "bmc-video" ? frame : null),
+    createElement: (tag) => ({ tag, getContext: () => ({ drawImage: (source) => drawn.push(source) }),
+      toBlob: (resolve) => { encoded = resolve; } }),
+    dispatchEvent: (event) => events.push(event),
+  };
+  const context = { module: { exports: {} }, Promise, encodeURIComponent, String, document, CustomEvent: CustomEventDouble,
+    fetch: async (url, options) => { posted.push({ url, body: options.body }); return { ok: true, status: 200 }; } };
+  vm.runInNewContext(web("console_frames.js"), context);
+  const done = context.module.exports.share(true);
+  assert.deepEqual(drawn, [canvas]);
+  frame.src = "about:blank";  // the page goes while the copy is encoded
+  attributes["data-server"] = "";
+  encoded("jpeg");
+  await done;
+  assert.deepEqual(posted, [{ url: "/hub/api/console/frame?server=x9-lab", body: "jpeg" }]);
+  assert.deepEqual(events.map((event) => [event.type, event.detail.server]), [["console:frame-shared", "x9-lab"]]);
+});
+
 test("a failed capabilities check is retried, and BMC health is polled once it answers", async () => {
   const document = documentDouble({});
   const calls = [];
