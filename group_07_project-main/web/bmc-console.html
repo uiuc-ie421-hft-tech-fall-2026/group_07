@@ -42,11 +42,11 @@
       still.width = 0;
       liveCanvas = null;
     }
-    function pause(reason) {
+    function pause(reason, detail) {
       if (!hadVideo || ++failures > 4) {
         clearPause();
         hadVideo = false;
-        report(reason);
+        report(reason, detail);
         return;
       }
       if (liveCanvas && liveCanvas.width && liveCanvas.height) {
@@ -80,11 +80,22 @@
     // Tells the console page (web/app.js) whether this viewer shows the BMC, so it can keep
     // capture video until the BMC draws and go back to it when the BMC cannot. load is the
     // number app.js gave this page in its URL fragment, so it can tell an unloaded page's
-    // late report from this one's.
-    function report(state) {
+    // late report from this one's. "connecting" and "connected" say how far a viewer got,
+    // and detail why one failed, so app.js can say why nothing is on screen yet.
+    function report(state, detail) {
       if (window.parent === window) return;
-      window.parent.postMessage({ type: "bmc-video", state, load: location.hash.slice(1) }, location.origin);
+      const message = { type: "bmc-video", state, load: location.hash.slice(1) };
+      if (detail) message.detail = detail;
+      window.parent.postMessage(message, location.origin);
     }
+    // kvm-bmc-video closes a viewer with these codes when the BMC fails before video starts.
+    const CLOSED = {
+      4011: "the BMC's web login failed",
+      4012: "the BMC's iKVM port did not answer",
+      4013: "the BMC's iKVM handshake failed",
+    };
+    // noVNC has no time limit of its own before it connects: give up on a BMC that never answers.
+    const HANDSHAKE_MS = 45000;
     function connect() {
       if (document.hidden || authFailed || viewer) return;
       if (badServer) {
@@ -103,6 +114,18 @@
       viewer = current;
       let drew = false;
       let firstFrameTimer = null;
+      report("connecting");
+      const handshakeTimer = setTimeout(() => {
+        if (viewer !== current) return;
+        viewer = null;
+        current.disconnect();
+        say("The BMC did not answer within 45 s · retrying…");
+        pause("failed", "the BMC did not answer within 45 s");
+        if (!document.hidden) {
+          retryTimer = setTimeout(connect, retryMs);
+          retryMs = Math.min(retryMs * 2, 30000);
+        }
+      }, HANDSHAKE_MS);
       // rfb.js asks ATEN for no cursor encoding and skips ATEN's own cursor message, so
       // its cursor stays empty and the pointer would vanish over the screen: show a dot.
       current.showDotCursor = true;
@@ -110,13 +133,15 @@
       current.resizeSession = false;
       current.viewOnly = viewOnly || !waiting.hidden;
       current.addEventListener("connect", () => {
+        clearTimeout(handshakeTimer);
         say("BMC session connected · waiting for video frame…");
+        report("connected");
         firstFrameTimer = setTimeout(() => {
           if (viewer !== current || drew) return;
           viewer = null;
           current.disconnect();
           say("BMC connected but sent no full video frame");
-          pause("no-frame");
+          pause("no-frame", "it connected but sent no picture in 20 s");
           if (!document.hidden) {
             retryTimer = setTimeout(connect, retryMs);
             retryMs = Math.min(retryMs * 2, 30000);
@@ -128,6 +153,7 @@
       // one Shift key, which wakes the display without typing anything.
       current.addEventListener("screenoff", () => {
         if (viewer !== current) return;
+        clearTimeout(handshakeTimer);
         clearTimeout(firstFrameTimer);
         retryMs = 2000;
         drew = false;
@@ -153,12 +179,14 @@
         say("BMC video active");
         if (!drew) {
           drew = true;
+          clearTimeout(handshakeTimer);
           clearTimeout(firstFrameTimer);
           report("active");
         }
       });
       current.addEventListener("disconnect", (event) => {
         if (viewer !== current) return;
+        clearTimeout(handshakeTimer);
         clearTimeout(firstFrameTimer);
         viewer = null;
         wake.hidden = true;
@@ -170,11 +198,12 @@
         }
         if (authFailed || document.hidden) {
           clearPause();
-          report("failed");
+          report("failed", authFailed ? "the BMC refused the iKVM login" : "");
           return;
         }
-        pause("failed");
-        say("BMC video disconnected · reconnecting…");
+        const why = CLOSED[event.detail.code];
+        pause("failed", why);
+        say(why ? `BMC video failed: ${why} · retrying…` : "BMC video disconnected · reconnecting…");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, 30000);
       });

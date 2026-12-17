@@ -3,9 +3,13 @@
 // BMC console (#console=<name>); "Details" opens its card on the Servers page.
 //
 // Server state comes from console_status.js ("console:status", /hub/api/fleet). Snapshots come from
-// kvm-hub (snapshots.py): GET /hub/api/snapshots lists what the hub holds without asking any BMC;
+// kvm-hub (snapshots.py): GET /hub/api/snapshots lists the newest frame the hub holds for each server
+// (its own snapshot, a screen reading's or the browser console's) without asking any BMC;
 // GET /hub/api/snapshots/<name> takes a new one when the hub's per-server interval allows (it never
-// calls the screen model); the image is /hub/api/snapshots/<name>/image. Refreshes run only while
+// calls the screen model); the image is /hub/api/snapshots/<name>/image. Each round lists, then asks
+// for a new snapshot of each server that is due, one server at a time. A round runs every minute and
+// at once whenever the dashboard comes on screen (page load, back from a console, tab shown again),
+// so a frame the console or a screen reading just made shows straight away. Refreshes run only while
 // the dashboard is on screen and the tab is visible (poll.js). The IP-KVM console ("@console") is a
 // connection, not a server, so it never gets a tile.
 
@@ -70,18 +74,30 @@ function dashAttention(server, limit = 3) {
   return { shown: lines.slice(0, limit), more: Math.max(0, lines.length - limit) };
 }
 
+// An X9's preview is off while an iKVM viewer (the browser console) holds its only session.
+const DASH_BUSY = "the BMC preview is off while its console is open";
+
 // "Taken 2 min ago · BMC preview", with why it is an older frame when it is. `elapsed` is the
-// seconds since the hub answered (the age it gave was right then).
-function dashSnapshotLine(snap, elapsed = 0) {
+// seconds since the hub answered (the age it gave was right then); loading, that a new snapshot
+// is being asked for.
+function dashSnapshotLine(snap, elapsed = 0, loading = false) {
   if (!snap || !snap.has_frame) {
-    if (snap?.error) return `No snapshot: ${snap.error}`;
+    if (loading) return "Taking a snapshot…";
+    if (snap?.error) return `No snapshot: ${snap.error_kind === "busy" ? DASH_BUSY : snap.error}`;
     return snap ? "No snapshot yet" : "Checking for a snapshot…";
   }
   const parts = [`Taken ${dashAge((snap.age_s || 0) + Math.max(0, elapsed))}`];
   parts.push(DASH_SOURCES[snap.source] || snap.source || "unknown source");
   if (snap.kept_by === "screen reading") parts.push("from the last screen reading");
-  if (snap.error) parts.push(`new snapshot failed: ${snap.error}`);
+  if (loading) parts.push("taking a new one…");
+  else if (snap.error_kind === "busy") parts.push(`${DASH_BUSY}, so this is the newest frame kept`);
+  else if (snap.error) parts.push(`new snapshot failed: ${snap.error}`);
   return parts.join(" · ");
+}
+
+// Whether the hub may take a new snapshot now (its per-server interval has passed).
+function dashDue(snap) {
+  return !(snap?.next_try_s > 0);
 }
 
 function dashImageUrl(name, snap) {
@@ -91,7 +107,7 @@ function dashImageUrl(name, snap) {
 }
 
 // Everything one tile shows.
-function dashTileModel(name, server, snap, elapsed = 0) {
+function dashTileModel(name, server, snap, elapsed = 0, loading = false) {
   const attention = dashAttention(server);
   const age = snap?.has_frame ? (snap.age_s || 0) + Math.max(0, elapsed) : null;
   return {
@@ -103,7 +119,8 @@ function dashTileModel(name, server, snap, elapsed = 0) {
     attention: attention.shown,
     more: attention.more,
     image: dashImageUrl(name, snap),
-    shotLine: dashSnapshotLine(snap, elapsed),
+    shotLine: dashSnapshotLine(snap, elapsed, loading),
+    loading,
     // An old picture, or one kept because the last try failed, is dimmed so it is not read as live.
     shotStale: !!snap?.has_frame && (age > 600 || !!snap.error),
     console: { href: `#console=${encodeURIComponent(name)}`, label: "Open console" },
@@ -136,8 +153,11 @@ function createDashboard(env) {
   let fleetFailed = false;
   const snaps = new Map();    // name -> {meta, at}
   let listed = false;         // GET /hub/api/snapshots answered once
+  const loading = new Set();  // servers whose new snapshot is being asked for
   const tiles = new Map();    // name -> {node, img, src}
   let loop = null;
+  let running = null;         // the round in flight
+  let wasShown = false;
 
   function el(tag, props = {}, ...children) {
     const node = doc.createElement(tag);
@@ -158,7 +178,7 @@ function createDashboard(env) {
     const servers = new Map((fleet?.servers || []).map((server) => [server.name, server]));
     return dashServerNames(fleet, { servers: [...snaps.keys()].map((server) => ({ server })) }).map((name) => {
       const held = snaps.get(name);
-      return dashTileModel(name, servers.get(name), held?.meta, held ? (now() - held.at) / 1000 : 0);
+      return dashTileModel(name, servers.get(name), held?.meta, held ? (now() - held.at) / 1000 : 0, loading.has(name));
     });
   }
 
@@ -168,9 +188,10 @@ function createDashboard(env) {
     if (model.image && (!img || previous.src !== model.image)) {
       img = el("img", { src: model.image, alt: `${model.name}'s screen`, loading: "lazy", decoding: "async" });
     }
-    const shot = el("a", { class: `dash-shot${model.shotStale ? " stale" : ""}`, href: model.console.href,
+    const shot = el("a", { class: `dash-shot${model.shotStale ? " stale" : ""}${model.loading ? " loading" : ""}`,
+      href: model.console.href,
       "aria-label": `Open ${model.name}'s BMC console` },
-      model.image ? img : el("span", { class: "dash-noshot", text: "No snapshot" }));
+      model.image ? img : el("span", { class: "dash-noshot", text: model.loading ? "Taking a snapshot…" : "No snapshot" }));
     const facts = [model.power ? `Power ${model.power}` : "Power unknown", model.hottest ? `Hottest ${model.hottest}` : null]
       .filter(Boolean);
     const node = el("article", { class: "dash-tile", "data-tone": model.tone, "data-server": model.name },
@@ -215,32 +236,53 @@ function createDashboard(env) {
     return response.json();
   }
 
-  // One refresh: the hub's list once, then each server in turn (one BMC at a time).
-  async function refresh() {
+  // One round: the hub's list (the newest frame it holds for each server, from any source; it asks
+  // no BMC), then a new snapshot of each server that is due, one at a time. A server snapped within
+  // the hub's interval keeps the frame listed. Rounds never overlap.
+  function refresh() {
+    if (!running) running = round().finally(() => { running = null; });
+    return running;
+  }
+
+  async function list() {
+    const listing = await getJson("/hub/api/snapshots");
+    listed = true;
+    for (const meta of listing.servers || []) {
+      if (meta?.server && meta.server !== DASH_CONSOLE_ID) snaps.set(meta.server, { meta, at: now() });
+    }
+    render();
+  }
+
+  async function round() {
     let ok = 0, failed = 0;
-    if (!listed) {
-      try {
-        const listing = await getJson("/hub/api/snapshots");
-        listed = true;
-        for (const meta of listing.servers || []) {
-          if (meta?.server && meta.server !== DASH_CONSOLE_ID) snaps.set(meta.server, { meta, at: now() });
-        }
-        render();
-      } catch (error) {
-        return false;
-      }
+    try {
+      await list();
+    } catch (error) {
+      if (!listed) return false;
     }
     for (const name of dashServerNames(fleet, { servers: [...snaps.keys()].map((server) => ({ server })) })) {
       if (!shown()) break;  // hidden or left mid-way: stop asking
+      if (!dashDue(snaps.get(name)?.meta)) continue;
+      loading.add(name);
+      render();
       try {
         snaps.set(name, { meta: await getJson(`/hub/api/snapshots/${encodeURIComponent(name)}`), at: now() });
         ok += 1;
       } catch (error) {
         failed += 1;
       }
+      loading.delete(name);
       render();
     }
     return failed === 0 || ok > 0;
+  }
+
+  // The dashboard came on screen (back from a console, another home view or a hidden tab): a round
+  // now, so what the console or a screen reading made meanwhile shows without waiting a minute.
+  function onScreen() {
+    const visible = shown();
+    if (visible && !wasShown) loop.runNow();
+    wasShown = visible;
   }
 
   function start() {
@@ -251,8 +293,12 @@ function createDashboard(env) {
       render();
     });
     render();
+    wasShown = shown();  // the first round runs now (immediate), not again from onScreen
     if (env.poll && typeof env.poll.every === "function") {
       loop = env.poll.every(DASH_REFRESH_MS, refresh, { immediate: true, when: shown, wakeOn: ["rack:view", "rack:home-mode"] });
+      for (const name of ["visibilitychange", "rack:view", "rack:home-mode"]) doc.addEventListener(name, onScreen);
+      // The console shares its last picture as it closes, which can land after that round's list.
+      doc.addEventListener("console:frame-shared", () => { if (shown()) list().catch(() => {}); });
     } else if (shown()) {
       refresh();
     }
@@ -265,7 +311,7 @@ function createDashboard(env) {
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { dashTone, dashStateLabel, dashAge, dashServerNames, dashHottest, dashAttention, dashSnapshotLine,
-    dashImageUrl, dashTileModel, dashCountsLine, createDashboard, DASH_CONSOLE_ID, DASH_REFRESH_MS };
+    dashDue, dashImageUrl, dashTileModel, dashCountsLine, createDashboard, DASH_CONSOLE_ID, DASH_REFRESH_MS };
 }
 
 if (typeof document !== "undefined" && typeof document.getElementById === "function" && typeof window !== "undefined") {

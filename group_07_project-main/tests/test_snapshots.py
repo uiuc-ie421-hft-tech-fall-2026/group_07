@@ -5,11 +5,14 @@ BMC is a fake driver; frames are PNGs from test_screen_read. No hardware, networ
 """
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
@@ -119,6 +122,60 @@ class SnapshotTest(SnapshotCase):
         meta = self.snaps.meta("x10")
         self.assertEqual((meta["age_s"], meta["source"], meta["kept_by"]), (20, "hub browser console", "browser console"))
 
+    def test_the_newest_frame_wins_whichever_way_it_was_made(self):
+        self.snaps.snapshot("x9")                                        # NOW: the BMC preview
+        self.reader._save("x9", {"state": "bios_setup", "source": "bmc preview",
+                                 "read_at": screen_read.now_iso(NOW - 60)}, panic_frame(), "image/png")
+        self.shared["10.0.0.9"] = (panic_frame(), "image/png", NOW - 30)
+        self.assertEqual(self.snaps.meta("x9")["kept_by"], "snapshot")
+        # The browser console uploads a frame (kvm-hub hands it over by name): newer, so it wins.
+        self.now += 20
+        self.snaps.note("x9", panic_frame(), None, "hub browser console", "browser console")
+        meta = self.snaps.meta("x9")
+        self.assertEqual((meta["kept_by"], meta["source"], meta["mime"], meta["age_s"], meta["stored"]),
+                         ("browser console", "hub browser console", "image/png", 0, True))
+        self.assertEqual(self.snaps.image("x9"), (panic_frame(), "image/png"))
+        # A newer snapshot wins again; a non-image is never noted.
+        self.now += 60
+        self.snaps.snapshot("x9")
+        self.snaps.note("x9", b"not an image", "image/png", "hub browser console", "browser console")
+        self.assertEqual((self.snaps.meta("x9")["kept_by"], self.snaps.image("x9")[0]), ("snapshot", bios_frame()))
+
+    def test_a_screen_readings_frame_reaches_the_dashboard_even_when_the_model_was_not_asked(self):
+        # The rate limit keeps the model away and the reading keeps its old frame; the dashboard
+        # still gets the new one.
+        self.agents.config.update({"SCREEN_MAX_PER_HOUR": "0"})
+        reader = screen_read.ScreenReader(self.hub, self.agents, self.dir / "agent2", clock=lambda: self.now,
+                                          snapshot_path=self.dir / "last_frame.jpg")
+        snaps = snapshots.Snapshots(self.hub, reader, clock=lambda: self.now, console_frame=lambda target: None)
+        reading = reader.read("x9", "auto", self.driver)
+        self.assertTrue(reading["rate_limited"])
+        self.assertIsNone(reader.frame("x9"))
+        meta = snaps.meta("x9")
+        self.assertEqual((meta["has_frame"], meta["kept_by"], meta["source"], meta["age_s"]),
+                         (True, "screen reading", "bmc preview", 0))
+        self.assertEqual(snaps.image("x9"), (bios_frame(), "image/png"))
+        self.assertEqual(self.driver.shots, 1)  # the reading's grab, not another for the dashboard
+        self.assertEqual(reader.stats["model_calls"], 0)
+
+    def test_a_busy_bmc_falls_back_to_the_consoles_frame_and_says_why(self):
+        # An iKVM viewer (the browser console) holds the X9's only session, so it makes no preview.
+        self.shared["10.0.0.9"] = (panic_frame(), "image/png", NOW - 40)
+        self.driver.error = IpmiError("the BMC did not produce a console preview: this hub's browser BMC console "
+                                      "(kvm-bmc-video) is connected to the BMC's iKVM", "busy")
+        meta = self.snaps.snapshot("x9")
+        self.assertEqual((meta["has_frame"], meta["kept_by"], meta["source"], meta["age_s"], meta["stored"]),
+                         (True, "browser console", "hub browser console", 40, True))
+        self.assertEqual(meta["error_kind"], "busy")
+        self.assertEqual(self.snaps.image("x9"), (panic_frame(), "image/png"))
+        # Another kind of failure carries its own kind, and a plain exception none.
+        self.driver.error = IpmiError("the BMC web login failed", "unreachable")
+        self.now += 60
+        self.assertEqual(self.snaps.snapshot("x9")["error_kind"], "unreachable")
+        self.driver.error = OSError("timed out")
+        self.now += 60
+        self.assertNotIn("error_kind", self.snaps.snapshot("x9"))
+
     def test_no_preview_reads_as_an_error_not_a_frame(self):
         self.driver.error = IpmiError("the BMC did not produce a console preview", "unsupported")
         meta = self.snaps.snapshot("x9")
@@ -191,6 +248,25 @@ class HubSnapshotTest(gateway.GatewayCase):
         audit = self.work.audit.read_text() if self.work.audit.exists() else ""
         self.assertNotIn("x9-lab", "".join(line for line in audit.splitlines()
                                            if json.loads(line).get("tool") in ("read_screen", "console_screenshot")))
+
+    def test_a_frame_the_browser_console_shares_is_on_the_dashboard(self):
+        # This X9 has web = off, so its frame file is not looked up by host: kvm-hub hands the
+        # frame to the snapshots by name as it stores it.
+        frames = mock.patch.dict(os.environ, {"KVM_CONSOLE_FRAMES": str(self.temp / "frames")})
+        frames.start()
+        self.addCleanup(frames.stop)
+        jpeg = b"\xff\xd8\xff\xe0" + b"\0" * 200
+        request = urllib.request.Request(self.base + "/hub/api/console/frame", data=jpeg, method="POST",
+                                         headers={"Cookie": "session=op", "Content-Type": "image/jpeg"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            self.assertEqual(response.status, 200)
+        status, listing = self.json_request("GET", "/hub/api/snapshots", headers=self.VIEWER)
+        meta = listing["servers"][0]
+        self.assertEqual((status, meta["server"], meta["has_frame"], meta["source"], meta["kept_by"], meta["mime"]),
+                         (200, "x9-lab", True, "hub browser console", "browser console", "image/jpeg"))
+        status, headers, image = self.request("GET", "/hub/api/snapshots/x9-lab/image", headers=self.VIEWER)
+        self.assertEqual((status, headers["Content-Type"], image), (200, "image/jpeg", jpeg))
+        self.assertEqual(self.driver.shots, 0)
 
     def test_the_screen_readers_own_use_of_frames_is_unchanged(self):
         self.json_request("GET", "/hub/api/snapshots/x9-lab", headers=self.VIEWER)

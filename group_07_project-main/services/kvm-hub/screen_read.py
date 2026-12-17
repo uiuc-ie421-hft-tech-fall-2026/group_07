@@ -441,6 +441,7 @@ class ScreenReader:
         self.picked = {}                         # provider -> the model it picked when none is set
         self.readings = self._load()
         self.stats = {"model_calls": 0, "cache_hits": 0, "local": 0, "rate_limited": 0, "no_vision": 0}
+        self.frame_listeners = []                # f(server, image, mime, source) for each frame read() grabs
 
     # Persistence: the last reading per server, and its frame, for the Servers page.
 
@@ -578,6 +579,12 @@ class ScreenReader:
         if source not in SOURCES:
             raise ScreenError(f"source must be one of {', '.join(SOURCES)}", "invalid")
         image, mime, info = self.grab(server, source, driver)
+        if image is not None:
+            for listener in self.frame_listeners:  # the dashboard's snapshots, whatever the model says
+                try:
+                    listener(server, image, mime, info.get("source") or "bmc preview")
+                except Exception:
+                    pass
         if image is None:
             reading = {"state": "blank_or_asleep", "text_lines": [], "fields": {}, "confidence": 0.5,
                        "summary": ("The BMC produced no preview image. On the X9 this is how a host display that "

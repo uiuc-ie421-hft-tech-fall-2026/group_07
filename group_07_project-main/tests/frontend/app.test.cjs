@@ -584,8 +584,8 @@ test("rack landing defers WHEP and closes it when the console is left", async ()
 });
 
 // The BMC console page reports from its frame; load is the number in its URL fragment.
-function bmcReport(h, state, { load = "1", source = h.byId("bmc-video").contentWindow, origin } = {}) {
-  h.window.post({ type: "bmc-video", state, load }, { source, origin });
+function bmcReport(h, state, { load = "1", source = h.byId("bmc-video").contentWindow, origin, detail } = {}) {
+  h.window.post({ type: "bmc-video", state, load, ...(detail ? { detail } : {}) }, { source, origin });
 }
 
 test("BMC source replaces capture video only once the BMC console draws a frame", async () => {
@@ -632,7 +632,7 @@ for (const state of ["failed", "busy", "no-frame"]) {
     assert.equal(frame.hidden, true);
     assert.equal(h.document.body.classList.contains("bmc-video-active"), false);
     assert.match(h.byId("bmc-video-note").textContent,
-      state === "busy" ? /in use elsewhere/ : state === "no-frame" ? /no full frame/ : /disconnected/);
+      state === "busy" ? /someone else has this BMC's console open/ : state === "no-frame" ? /sent no picture/ : /connection dropped/);
     assert.equal(h.peerConnections.length, 2, "capture video restarts");
     assert.equal(h.peerConnections[1].closed, undefined);
   });
@@ -781,24 +781,82 @@ test("a server the IP-KVM is not cabled to gets no capture video or keyboard, an
   const click = await area.fire("mousedown");
   assert.equal(click.defaultPrevented, true);
   assert.equal(h.document.pointerLockElement, null);
-  assert.match(h.byId("capture-status").textContent, /Keyboard and mouse off: Capture shows the IP-KVM console's machine \(x9-lab\), not x10/);
+  assert.match(h.byId("capture-status").textContent, /Keyboard and mouse off: The hub's HDMI capture and keyboard are cabled to x9-lab, not x10/);
   assert.equal(h.byId("stage-empty").hidden, false);
   assert.equal(h.byId("stage-target").textContent, "x10");
-  assert.equal(h.byId("stage-source").textContent, "BMC video · x10");
-  assert.match(h.byId("stage-check").textContent, /^Unavailable at .* \(HTTP 503\)$/);
-  assert.match(h.byId("stage-capture").textContent, /not x10$/);
+  assert.equal(h.byId("stage-source").textContent, "x10's BMC video");
+  assert.match(h.byId("stage-check").textContent, /^Couldn't connect at .*: the BMC did not answer the hub's check \(HTTP 503\)$/);
+  assert.equal(h.byId("stage-capture").textContent, "The hub's HDMI capture and keyboard are cabled to x9-lab, not x10");
   assert.match(h.byId("bmc-video-note").textContent, /^BMC video unavailable\.$/);
   // The BMC came back: Retry asks again and opens it.
   x10 = response(null);
   await h.byId("stage-retry").fire("click");
   await h.settle();
   assert.equal(h.byId("bmc-video").src, "/bmc-console.html?server=x10#1");
-  assert.match(h.byId("stage-check").textContent, /^Available at .*; connecting…$/);
+  assert.equal(h.byId("stage-check").textContent, "Connecting to x10's BMC video…");
+  h.byId("bmc-video").contentWindow = {};
+  bmcReport(h, "connected");
+  assert.equal(h.byId("stage-check").textContent, "Connected, but no picture yet");
   // Marked in the rack as the console's machine, the X10 gets capture and the keyboard back.
   await h.document.fire("rack:console-machine", { detail: { machine: "x10", loaded: true } });
   await h.settle();
   assert.equal(area.classList.contains("input-blocked"), false);
   assert.equal(h.peerConnections.length, 1);
+});
+
+// The console the operator opened for x9-lab (view only, not on the hub's capture) sat on
+// "Available at …; connecting…" with nothing saying how far it got or why it stopped.
+test("a view-only server's console says how far it got in plain words, and why it stopped", async () => {
+  const h = createHarness(bridge({ "x9-lab": response(null) }), {
+    immediateTimerDelays: [], extraIds: STAGE_IDS, hash: "#console=x9-lab",
+    windowProps: { rackConsoleMachine: { machine: "@console", loaded: true } } });
+  await h.settle();
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  assert.equal(frame.src, "/bmc-console.html?server=x9-lab&view_only=1#1");
+  assert.equal(h.byId("stage-empty").hidden, false);
+  assert.equal(h.byId("stage-source").textContent, "x9-lab's BMC video (view only)");
+  assert.equal(h.byId("stage-check").textContent, "Connecting to x9-lab's BMC video…");
+  assert.equal(h.byId("stage-capture").textContent,
+    "The hub's HDMI capture and keyboard are cabled to another machine, not x9-lab");
+  // Each step the page reports restarts the watchdog; a page that then goes silent is given up on.
+  const watchdogs = () => [...h.timers.entries()].filter(([, timer]) => timer.delay === 60000);
+  bmcReport(h, "connecting");
+  bmcReport(h, "connected");
+  assert.equal(h.byId("stage-check").textContent, "Connected, but no picture yet");
+  assert.equal(watchdogs().length, 1);
+  const [id, timer] = watchdogs()[0];
+  h.timers.delete(id);
+  timer.callback();
+  await h.settle();
+  assert.equal(frame.src, "about:blank");
+  assert.match(h.byId("stage-check").textContent, /^Couldn't connect at .*: the BMC console page stopped answering$/);
+  assert.equal(h.byId("bmc-video-note").textContent, "BMC video unavailable: the BMC console page stopped answering.");
+  // Retry opens it again; this time the page passes on the bridge's reason.
+  await h.byId("stage-retry").fire("click");
+  await h.settle();
+  assert.equal(frame.src, "/bmc-console.html?server=x9-lab&view_only=1#2");
+  bmcReport(h, "failed", { load: "2", detail: "the BMC's web login failed" });
+  await h.settle();
+  assert.match(h.byId("stage-check").textContent, /: the BMC's web login failed$/);
+  assert.equal(watchdogs().length, 0);
+});
+
+test("a drawn BMC console stops the watchdog and shares its last picture as it closes", async () => {
+  const h = createHarness((url) => url === "/bmc-video-ready" ? response(null) : undefined,
+    { immediateTimerDelays: [] });
+  await h.settle();
+  let closing = 0;
+  h.document.addEventListener("bmc:closing", () => { closing += 1; });
+  const frame = h.byId("bmc-video");
+  frame.contentWindow = {};
+  bmcReport(h, "active");
+  assert.equal([...h.timers.values()].some((timer) => timer.delay === 60000), false);
+  assert.equal(closing, 0);
+  h.byId("video-source").value = "capture";
+  await h.byId("video-source").fire("change");
+  assert.equal(frame.src, "about:blank");
+  assert.equal(closing, 1);
 });
 
 test("blocking input during pointer lock stops the keyboard before the lock is released", async () => {
@@ -854,9 +912,9 @@ test("with no capture device, the empty stage says so instead of staying black",
   await h.document.fire("console:status", { detail: { observation: { hardware: { capture_device: false } } } });
   assert.equal(h.byId("stage-empty").hidden, false);
   assert.equal(h.byId("stage-target").textContent, "No server selected");
-  assert.equal(h.byId("stage-source").textContent, "BMC video · the bridge's default, Capture");
+  assert.equal(h.byId("stage-source").textContent, "The default server's BMC video, the hub's HDMI capture");
   assert.equal(h.byId("stage-capture").textContent, "No video capture device is detected on the hub");
-  assert.match(h.byId("stage-check").textContent, /^Unavailable at .* \(HTTP 503\)$/);
+  assert.match(h.byId("stage-check").textContent, /^Couldn't connect at .*: the BMC did not answer the hub's check \(HTTP 503\)$/);
 });
 
 test("a BMC still being checked is asked again a few times, then left alone", async () => {

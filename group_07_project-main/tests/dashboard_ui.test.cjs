@@ -42,6 +42,18 @@ test("the snapshot line says how old the picture is, where it came from and why 
   assert.equal(dash.dashSnapshotLine({ server: "x10", has_frame: false }), "No snapshot yet");
   assert.equal(dash.dashSnapshotLine({ server: "x10", has_frame: false, error: "no BMC detected" }), "No snapshot: no BMC detected");
   assert.equal(dash.dashSnapshotLine(null), "Checking for a snapshot…");
+  // An X9 makes no preview while its console is open: the newest kept frame, and why.
+  const busy = { error: "the BMC did not produce a console preview: this hub's browser BMC console …", error_kind: "busy" };
+  assert.equal(dash.dashSnapshotLine({ ...fresh, ...busy, age_s: 90, source: "hub browser console", kept_by: "browser console" }),
+    "Taken 2 min ago · browser console · the BMC preview is off while its console is open, so this is the newest frame kept");
+  assert.equal(dash.dashSnapshotLine({ server: "x9-lab", has_frame: false, ...busy }),
+    "No snapshot: the BMC preview is off while its console is open");
+  // While a new snapshot is asked for.
+  assert.equal(dash.dashSnapshotLine(fresh, 0, true), "Taken just now · BMC preview · taking a new one…");
+  assert.equal(dash.dashSnapshotLine({ server: "x10", has_frame: false }, 0, true), "Taking a snapshot…");
+  assert.equal(dash.dashDue({ next_try_s: 0 }), true);
+  assert.equal(dash.dashDue({ has_frame: false }), true);
+  assert.equal(dash.dashDue({ next_try_s: 12 }), false);
   assert.equal(dash.dashImageUrl("x10", fresh), "/hub/api/snapshots/x10/image?v=f62379110b9fadf7");
   assert.equal(dash.dashImageUrl("x10", { has_frame: false }), null);
   assert.equal(dash.dashImageUrl("@console", fresh), null);
@@ -83,9 +95,10 @@ function page({ hidden = false } = {}) {
       stored: false, sha256: SHA.replace("f6", "a1") },
     "/hub/api/snapshots/x9-lab": { server: "x9-lab", has_frame: false, error: "another iKVM session holds the console" },
   };
+  // An answer may be a function: its promise, so a test can hold a request open.
   const fetch = async (path) => {
     requests.push(path);
-    const body = answers[path];
+    const body = typeof answers[path] === "function" ? await answers[path]() : answers[path];
     return { ok: !!body, status: body ? 200 : 404, json: async () => body };
   };
   let clock = 1_000_000;
@@ -94,9 +107,10 @@ function page({ hidden = false } = {}) {
     setTimeout: (fn, ms) => { timers.push({ id: ++ids, fn, at: clock + ms }); return ids; },
     clearTimeout: (id) => { const at = timers.findIndex((timer) => timer.id === id); if (at >= 0) timers.splice(at, 1); } });
   const board = dash.createDashboard({ document: doc, fetch, poll, now: () => clock });
-  // Runs the timers that are due by the fake clock, and what they start.
+  // Runs the timers that are due by the fake clock, and what they start (or an event started).
   async function runTimers() {
     for (;;) {
+      for (let i = 0; i < 20; i++) await settle();
       const due = timers.filter((timer) => timer.at <= clock).sort((a, b) => a.at - b.at)[0];
       if (!due) return;
       timers.splice(timers.indexOf(due), 1);
@@ -167,17 +181,64 @@ test("nothing is fetched while the page is hidden or the dashboard is not shown"
   await doc.dispatchEvent({ type: "rack:home-mode", detail: { mode: "2d" } });
   await runTimers();
   assert.equal(requests.length, 3);
-  // Back on the dashboard after a minute: one more round, per server only.
+  // Back on the dashboard after a minute: one more round.
   nodes.dashboard.hidden = false;
   await doc.dispatchEvent({ type: "rack:home-mode", detail: { mode: "dashboard" } });
   await runTimers();
-  assert.deepEqual(requests.slice(3), ["/hub/api/snapshots/x10", "/hub/api/snapshots/x9-lab"]);
+  assert.deepEqual(requests.slice(3), ["/hub/api/snapshots", "/hub/api/snapshots/x10", "/hub/api/snapshots/x9-lab"]);
   // The tab is hidden: the loop stops without asking again.
   doc.hidden = true;
   advance(dash.DASH_REFRESH_MS);
   await doc.dispatchEvent({ type: "visibilitychange" });
   await runTimers();
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
+});
+
+test("coming back to the dashboard asks at once for every server that is due, and reuses a fresh snapshot", async () => {
+  const { doc, nodes, board, requests, answers, runTimers, advance } = page();
+  // The hub snapped x10 20 s ago: within its minute, so only x9-lab is asked for.
+  answers["/hub/api/snapshots"].servers[0].next_try_s = 40;
+  board.start();
+  await runTimers();
+  assert.deepEqual(requests, ["/hub/api/snapshots", "/hub/api/snapshots/x9-lab"]);
+  // Off to a console for ten seconds, where the console shared a frame of x10 ...
+  nodes["rack-view"].hidden = true;
+  await doc.dispatchEvent({ type: "rack:view", detail: { view: "console" } });
+  advance(10000);
+  answers["/hub/api/snapshots"].servers[0] = { server: "x10", has_frame: true, age_s: 2, source: "hub browser console",
+    kept_by: "browser console", stored: true, sha256: SHA.replace("f6", "c3"), next_try_s: 30 };
+  // ... and back: the list comes at once, without waiting for the minute, and shows that frame.
+  nodes["rack-view"].hidden = false;
+  await doc.dispatchEvent({ type: "rack:view", detail: { view: "dashboard" } });
+  await runTimers();
+  assert.deepEqual(requests.slice(2), ["/hub/api/snapshots", "/hub/api/snapshots/x9-lab"]);
+  const [x10] = tiles(nodes);
+  assert.match(text(x10), /Taken just now · browser console/);
+  assert.equal(find(x10, (node) => node.tag === "img").src, "/hub/api/snapshots/x10/image?v=c32379110b9fadf7");
+  // A frame the closing console shares after that list makes the dashboard list again.
+  await doc.dispatchEvent({ type: "console:frame-shared", detail: { server: "x10" } });
+  await runTimers();
+  assert.deepEqual(requests.slice(4), ["/hub/api/snapshots"]);
+});
+
+test("each tile shows that its snapshot is being taken, then the picture", async () => {
+  const { nodes, board, answers, runTimers } = page();
+  let release;
+  const meta = answers["/hub/api/snapshots/x9-lab"];
+  answers["/hub/api/snapshots/x9-lab"] = () => new Promise((resolve) => { release = () => resolve(
+    { server: "x9-lab", has_frame: true, age_s: 0, source: "bmc preview", kept_by: "snapshot", sha256: SHA }); });
+  board.start();
+  await runTimers();
+  let [, x9] = tiles(nodes);
+  assert.match(text(x9), /Taking a snapshot…/);
+  assert.equal(find(x9, (node) => node.tag === "a").className, "dash-shot loading");
+  release();
+  await runTimers();
+  [, x9] = tiles(nodes);
+  assert.match(text(x9), /Taken just now · BMC preview/);
+  assert.doesNotMatch(text(x9), /Taking/);
+  assert.equal(find(x9, (node) => node.tag === "img").src, `/hub/api/snapshots/x9-lab/image?v=${SHA.slice(0, 16)}`);
+  assert.ok(meta);
 });
 
 test("with no servers configured the dashboard says so", async () => {

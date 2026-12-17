@@ -20,15 +20,22 @@ console stays reachable from the console page. Each tile shows:
 
 Click the picture or **Open console** for the server's BMC console (`#console=<name>`);
 **Details** opens its card on the Servers page. State comes from `/hub/api/fleet` (every 15 s, as
-the rest of the page). Snapshots refresh once a minute, one server at a time, and only while the
-dashboard is on screen and the tab is visible.
+the rest of the page). Snapshots refresh once a minute, and at once whenever the dashboard comes on
+screen (page load, back from a console or another view, the tab shown again), only while the
+dashboard is on screen and the tab is visible. A round lists what the hub holds, then asks for a new
+snapshot of each server whose minute is up, one server at a time; a tile says "Taking a snapshot…"
+meanwhile. A server snapped within the minute keeps the frame it has.
 
 Snapshots (`services/kvm-hub/snapshots.py`) only grab an image; they never ask the screen model.
 The hub takes the image the way the screen reader does (`ScreenReader.grab`) and asks each server's
 BMC at most once a minute, whether the last try worked or not, since X9 BMCs allow few web sessions
 (and the preview fails while an iKVM viewer holds the console). Between tries, or when one fails,
-it serves the newest frame it already holds: its own last snapshot (in memory only), the frame
-behind the server's last screen reading, or the browser console's last shared frame.
+it serves the newest frame it already holds, whichever way it was made: its own last snapshot (in
+memory only), a screen reading's frame (**Read screen**, including one the rate limit kept from the
+model), or the browser console's last shared frame. The console shares a frame every 4 s while it
+is open, as soon as it first draws, and once more as it closes, so the picture you just saw is on
+the dashboard when you come back. When an X9's preview fails because the console holds its only
+iKVM session, the tile says so and shows the newest frame kept.
 
 ## Rack views
 
@@ -93,7 +100,7 @@ Served by kvm-hub with the console's sign-in.
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/hub/api/racks` | `{version, racks[], updated, updated_by, servers[], unplaced[], missing[], console, can_edit, limits}`; `ETag: "racks-<version>"`. Any role. `servers`, `unplaced` and `missing` list `bmc-targets.ini` machines only; `console` is `{"id": "@console", "machine"}`, where `machine` is the server marked `console`, `@console` when that entry is placed, or null. |
-| GET | `/hub/api/snapshots` | `{servers[], min_interval_s}`: per server `{server, has_frame, taken_at, age_s, source, kept_by, mime, bytes, sha256, stored, error, last_try, next_try_s}`. Asks no BMC. Any role. |
+| GET | `/hub/api/snapshots` | `{servers[], min_interval_s}`: per server `{server, has_frame, taken_at, age_s, source, kept_by, mime, bytes, sha256, stored, error, error_kind, last_try, next_try_s}`; `kept_by` is `snapshot`, `screen reading` or `browser console`, and `error_kind` is the failure's kind (`busy`: an iKVM viewer holds the X9's console). Asks no BMC. Any role. |
 | GET | `/hub/api/snapshots/<server>` | The same for one server, after taking a new snapshot if its last try is a minute old. 404 for a server not in `bmc-targets.ini`. Any role. Not audited (read-only, no model). |
 | GET | `/hub/api/snapshots/<server>/image` | The newest frame's bytes (PNG or JPEG); 404 when there is none yet. Any role. |
 | PUT | `/hub/api/racks` | Body `{version, racks[]}` (or the header `If-Match: "racks-<version>"`). Admin. 200 with the GET shape plus `notes[]`; 400 `{error, problems[]}`; 409 `{error, current}` when someone saved since; 428 when no version is given. Audited `rack_layout_save`. |

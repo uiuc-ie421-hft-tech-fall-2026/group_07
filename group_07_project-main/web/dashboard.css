@@ -18,6 +18,9 @@
 .dash-shot:hover, .dash-shot:focus-visible { border-color: #a0efb4; outline: none; box-shadow: 0 0 0 1px #a0efb4; }
 .dash-shot img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
 .dash-shot.stale img { opacity: .55; filter: grayscale(.6); }
+.dash-shot.loading { border-color: #4f7a5d; animation: dash-loading 1.2s ease-in-out infinite alternate; }
+@keyframes dash-loading { to { border-color: #2b3c31; } }
+@media (prefers-reduced-motion: reduce) { .dash-shot.loading { animation: none; } }
 .dash-noshot { display: flex; align-items: center; justify-content: center; height: 100%; color: #5d7867; font: 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
 .dash-shot-meta { margin: 0; color: #8fa897; font: 10.5px var(--font-mono); overflow-wrap: anywhere; }
 .dash-tile-head { display: flex; align-items: center; gap: 8px; min-width: 0; }

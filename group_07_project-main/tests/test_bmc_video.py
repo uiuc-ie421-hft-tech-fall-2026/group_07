@@ -1035,6 +1035,7 @@ UPDATE = b"\x03\x01" + struct.pack(">HHHH", 0, 0, 1024, 768)  # FramebufferUpdat
 KEY = b"\x04\x00\x01\x00\x00\x00\x00\x00\x04" + bytes(9)  # ATEN key event: A down
 POINTER = b"\x05\x00\x01\x00\x10\x00\x20" + bytes(11)  # ATEN pointer event: a click
 CUT = b"\x06\x00\x00\x00" + struct.pack(">I", 5) + b"hello"  # ClientCutText
+VIDEO_START = b"\x37\x07\x07\x80"  # ATEN updateInfo and runImage, sent once before the first update
 VIEWING = PIXEL_FORMAT + ENCODINGS + UPDATE
 
 
@@ -1076,6 +1077,18 @@ class ViewOnlyInputTest(unittest.TestCase):
     def test_an_unknown_type_drops_the_rest_of_its_frame(self):
         view = video.ViewOnlyInput()
         self.assertEqual(view.filter(UPDATE + b"\x3c" + KEY + UPDATE), UPDATE)
+        self.assertEqual(view.filter(UPDATE), UPDATE)
+
+    def test_atens_video_start_reaches_the_bmc(self):
+        # Dropped, a BMC may keep the session open and never draw: a view-only console
+        # then waits for a picture that never comes.
+        view = video.ViewOnlyInput()
+        self.assertEqual(view.filter(VIDEO_START), VIDEO_START)
+        self.assertEqual(view.filter(ENCODINGS + VIDEO_START + UPDATE), ENCODINGS + VIDEO_START + UPDATE)
+        self.assertEqual(b"".join(view.filter(VIDEO_START[i:i + 1]) for i in range(4)), VIDEO_START)
+        self.assertEqual((view.pending, view.skip), (b"", 0))
+        # Any other 0x37 message is of unknown length, as before.
+        self.assertEqual(view.filter(b"\x37\x01" + KEY + UPDATE), b"")
         self.assertEqual(view.filter(UPDATE), UPDATE)
 
 
@@ -1124,6 +1137,45 @@ class MultiServerTest(BridgeCase):
         self.assertTrue(await until(lambda: ten.screen() == b"ten"))
         self.assertTrue(await until(lambda: nine.screen() == b"nine"))
         self.assertEqual(self.aio.expired, [])
+
+    async def test_a_read_only_server_gets_atens_video_start(self):
+        # noVNC's ATEN start, frame by frame: SetEncodings, the video start, the first update.
+        handler, _ = await self.serve()
+        x9, _ = await self.bmcs()
+        nine = FakeBrowser(BROWSER_FRAMES + [ENCODINGS, VIDEO_START, UPDATE, KEY],
+                           path="/bmc-vnc?server=x9-lab&takeover=1")
+        self.launch(handler(nine))
+        self.assertTrue(await until(lambda: x9.ready(0) and x9.sessions[0].input() == ENCODINGS + VIDEO_START + UPDATE),
+                        "the X9 did not get the video start")
+
+    async def test_a_viewer_is_told_which_step_failed(self):
+        # The console page shows the reason; a failure after video started closes as before.
+        handler, _ = await self.serve()
+
+        def refused(target):
+            raise RuntimeError("BMC web session unavailable")
+
+        self.patch("new_session", refused)
+        browser = FakeBrowser(path="/bmc-vnc?server=x9-lab&takeover=1")
+        self.assertTrue(await finished(self.launch(handler(browser))))
+        self.assertEqual(browser.closed_code, 4011)
+        self.patch("new_session", lambda target: token(1))
+        self.aio.scale = 0.02  # a 10 s limit runs out after 0.2 s
+        for script, code in (("silent", 4012), ("no-result", 4013)):
+            with self.subTest(script):
+                await FakeBmc(script).start(self, X9["host"])
+                self.aio.short = {10}
+                browser = FakeBrowser(path="/bmc-vnc?server=x9-lab&takeover=1")
+                self.assertTrue(await finished(self.launch(handler(browser))))
+                self.assertEqual(browser.closed_code, code)
+        bmc = await FakeBmc().start(self, X9["host"])
+        self.aio.short = set()
+        browser = FakeBrowser(path="/bmc-vnc?server=x9-lab&takeover=1")
+        task = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        bmc.sessions[0].writer.close()
+        self.assertTrue(await finished(task))
+        self.assertIsNone(browser.closed_code)
 
     async def test_a_read_only_server_gets_no_keys_or_mouse_and_control_does(self):
         handler, _ = await self.serve()

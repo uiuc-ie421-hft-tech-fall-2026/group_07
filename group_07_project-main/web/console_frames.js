@@ -1,9 +1,11 @@
 // While the BMC console (the #bmc-video frame, bmc-console.html) is open and this tab is visible,
-// share the frame it decodes with the hub every few seconds. An X9 BMC serves one iKVM session, so
-// while this console holds it the BMC's own preview is blank; console_screenshot (agents, the
-// Servers page) then uses the frame shared here.
+// share the frame it decodes with the hub every few seconds, as soon as it first draws, and once
+// more as it closes. An X9 BMC serves one iKVM session, so while this console holds it the BMC's
+// own preview is blank; console_screenshot (agents, the Servers page) and the dashboard's snapshots
+// then use the frame shared here.
 (function () {
   const INTERVAL_MS = 4000;
+  const FIRST_MS = 500;  // after the console first draws, so the frame is on screen
   const ENDPOINT = "/hub/api/console/frame";
 
   function consoleCanvas(doc) {
@@ -34,18 +36,33 @@
     return server ? `${ENDPOINT}?server=${encodeURIComponent(server)}` : ENDPOINT;
   }
 
+  // A copy of the console's picture drawn into this page now, since the console page itself is
+  // about to go.
+  function copyCanvas(doc, canvas) {
+    const copy = doc.createElement("canvas");
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const context = copy.getContext && copy.getContext("2d");
+    if (!context) return null;
+    context.drawImage(canvas, 0, 0);
+    return copy;
+  }
+
   let sending = false;
   let refused = false; // a viewer may watch the console but not supply the screen agents see
-  async function share() {
-    if (refused || sending || !shouldShare(document)) return;
-    const canvas = consoleCanvas(document);
+  // last: app.js is closing the console (the "bmc:closing" event), so send a copy of what it
+  // shows now whatever happens to the page while it is encoded.
+  async function share(last = false) {
+    if (refused || (sending && !last) || !shouldShare(document)) return;
     const source = frameSource(document);
-    sending = true;
+    const canvas = last ? copyCanvas(document, consoleCanvas(document)) : consoleCanvas(document);
+    if (!canvas) return;
+    if (!last) sending = true;
     try {
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
       const now = frameSource(document);
       // Another server or a reload while encoding: this frame may not be the named server's.
-      if (blob && now && now.server === source.server && now.src === source.src && shouldShare(document)) {
+      if (blob && (last || (now && now.server === source.server && now.src === source.src && shouldShare(document)))) {
         const response = await fetch(frameEndpoint(source.server), {
           method: "POST",
           credentials: "same-origin",
@@ -53,11 +70,15 @@
           body: blob
         });
         if (response.status === 403) refused = true;
+        // The dashboard lists again, if it is on screen, to show this frame.
+        else if (response.ok && typeof CustomEvent === "function") {
+          document.dispatchEvent(new CustomEvent("console:frame-shared", { detail: { server: source.server } }));
+        }
       }
     } catch {
       // The next tick tries again; a missing frame only makes the screenshot fall back.
     } finally {
-      sending = false;
+      if (!last) sending = false;
     }
   }
 
@@ -65,5 +86,7 @@
     module.exports = { consoleCanvas, shouldShare, frameSource, frameEndpoint, share };
   } else {
     setInterval(share, INTERVAL_MS);
+    document.addEventListener("bmc:source", () => { if (window.__bmcVideoSource) setTimeout(share, FIRST_MS); });
+    document.addEventListener("bmc:closing", () => share(true));
   }
 })();

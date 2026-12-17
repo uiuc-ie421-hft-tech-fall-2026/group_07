@@ -5,7 +5,8 @@
 // the kvm-ui-prefs change event and the options.wakeOn document events resume it, at once if a
 // run is due. With performance mode on (uiPrefs perfMode, ui_prefs.js) every interval is
 // PERF_FACTOR times longer. A run whose fn returns false counts as failed: the next waits are
-// doubled, up to MAX_BACKOFF times, until one succeeds.
+// doubled, up to MAX_BACKOFF times, until one succeeds. runNow() on the loop runs it at once, due
+// or not.
 //
 // getJson(path, ttl) shares one answer between the modules that ask for the same read-only
 // document at page load (/api/auth/me, /api/capabilities, /hub/api/fleet): concurrent calls share
@@ -95,6 +96,13 @@
 
       return {
         kick,
+        // Run now, due or not (for example: its panel came back on screen). A kick that follows
+        // keeps it at once.
+        runNow() {
+          if (!ready() || running) return;
+          last = -Infinity;
+          schedule(0);
+        },
         stop() {
           stopped = true;
           if (timer !== null) clearTimer(timer);
