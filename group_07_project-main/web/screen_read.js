@@ -78,7 +78,15 @@
     return "/hub/api/screen/" + encodeURIComponent(server) + "/frame?v=" + encodeURIComponent(version);
   }
 
-  function settingsLine(settings) {
+  // The model in use: the one set, else the one the provider picked (OpenAI with no model set takes
+  // its Luna model), else the one the selected reading names when it came from the same provider.
+  function modelName(settings, reading) {
+    if (settings.effective_model || settings.model) return settings.effective_model || settings.model;
+    if (reading && reading.provider === settings.provider && reading.model) return reading.model;
+    return "the " + settings.provider + " default";
+  }
+
+  function settingsLine(settings, reading) {
     if (!settings) return "";
     if (settings.provider === "off") {
       return "No screen model is set up: only blank screens are recognised. Pick a provider on the Hub page, or set SCREEN_PROVIDER.";
@@ -86,7 +94,7 @@
     if (!settings.vision) {
       return "The " + settings.provider + " endpoint's model cannot read images: set SCREEN_MODEL to a vision model it serves.";
     }
-    return "Screen model: " + (settings.model || settings.provider) + " (" + settings.provider + "), at most " +
+    return "Screen model: " + modelName(settings, reading) + " (" + settings.provider + "), at most " +
       settings.max_per_hour + " reads an hour (" + (settings.model_calls_last_hour || 0) + " used) and one per server every " +
       settings.min_interval_s + " s. Blank screens and frames read before cost nothing.";
   }
@@ -95,8 +103,16 @@
     return canRead ? "" : "Only operators and admins can read a screen: it may call the model.";
   }
 
+  // What GET /hub/api/screen returns, for the selected server only. Readings hold the frame's hash and
+  // size, never its bytes.
+  function rawJson(server, settings, canRead) {
+    if (!server) return "";
+    return JSON.stringify({ servers: [server], settings: settings || null, can_read: !!canRead }, null, 2);
+  }
+
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, settingsLine, readHint };
+    module.exports = { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, modelName, settingsLine,
+      readHint, rawJson };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -142,10 +158,30 @@
       frame.src = frameUrl(server.server, reading);
       frame.alt = "The screen of " + server.server + " when it was last read";
     }
-    $("screen-settings").textContent = settingsLine(state.settings);
+    $("screen-settings").textContent = settingsLine(state.settings, reading);
+    $("screen-raw").textContent = rawJson(server, state.settings, state.canRead);
+    $("screen-raw-toggle").disabled = !server;
     $("screen-hint").textContent = readHint(state.canRead);
     $("screen-read").hidden = !state.canRead;
     $("screen-read").disabled = state.busy || !server;
+  }
+
+  function toggleRaw() {
+    const box = $("screen-raw-box");
+    box.hidden = !box.hidden;
+    $("screen-raw-toggle").setAttribute("aria-expanded", String(!box.hidden));
+    $("screen-raw-toggle").textContent = box.hidden ? "Raw JSON" : "Hide raw JSON";
+    $("screen-raw-copied").textContent = "";
+  }
+
+  async function copyRaw() {
+    const text = $("screen-raw").textContent;
+    try {
+      await root.navigator.clipboard.writeText(text);
+      $("screen-raw-copied").textContent = "Copied.";
+    } catch (error) {
+      $("screen-raw-copied").textContent = "Copying is blocked here: select the text and copy it.";
+    }
   }
 
   async function readNow() {
@@ -199,6 +235,8 @@
     if (!$("screen-card")) return;
     $("screen-server").addEventListener("change", render);
     $("screen-read").addEventListener("click", readNow);
+    $("screen-raw-toggle").addEventListener("click", toggleRaw);
+    $("screen-raw-copy").addEventListener("click", copyRaw);
     load();
   });
 })(typeof window !== "undefined" ? window : globalThis);

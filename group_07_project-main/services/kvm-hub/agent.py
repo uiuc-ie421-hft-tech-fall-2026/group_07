@@ -245,6 +245,16 @@ class AgentConflict(AgentError):
     """A stale or repeated request: the state it was made against has changed (HTTP 409)."""
 
 
+class ReplyIncomplete(AgentError):
+    """A one-shot reply (read_image, ask) that the model stopped before finishing it."""
+
+
+def incomplete_error(reason):
+    if reason in ("max_output_tokens", "length", "max_tokens"):
+        return ReplyIncomplete("the model ran out of output tokens before it finished its reply")
+    return ReplyIncomplete(f"the model stopped before it finished its reply ({reason})")
+
+
 # --- configuration ---------------------------------------------------------------
 
 def parse_conf(text):
@@ -570,6 +580,8 @@ class AnthropicProvider:
                                               messages=[self.image_user(prompt, image, mime)])
         if getattr(message, "stop_reason", None) == "refusal":
             raise AgentError("the model declined to read this screen")
+        if getattr(message, "stop_reason", None) == "max_tokens":
+            raise incomplete_error("max_tokens")
         return "".join(block.text for block in message.content if getattr(block, "type", "") == "text")
 
     def ask(self, system, prompt, max_tokens=1200):
@@ -578,6 +590,8 @@ class AnthropicProvider:
                                               messages=[self.user(prompt)])
         if getattr(message, "stop_reason", None) == "refusal":
             raise AgentError("the model declined to answer")
+        if getattr(message, "stop_reason", None) == "max_tokens":
+            raise incomplete_error("max_tokens")
         return "".join(block.text for block in message.content if getattr(block, "type", "") == "text")
 
     def tool_results(self, results):
@@ -604,6 +618,11 @@ class AnthropicProvider:
 
 # EFFORT setting -> OpenAI reasoning effort ("off" sends none and leaves the model's default).
 OPENAI_EFFORTS = {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"}
+# One-shot questions (read_image, ask). OpenAI counts a reasoning model's reasoning in max_output_tokens,
+# so the request gets this much room on top of the answer's own budget, and low effort: reading a screen
+# or naming a board needs little thought. EFFORT "off" still sends no reasoning setting.
+ONE_SHOT_REASONING_TOKENS = 8000
+ONE_SHOT_EFFORT = "low"
 
 
 class OpenAICompatProvider:
@@ -744,66 +763,60 @@ class OpenAICompatProvider:
                        {"type": "image_url", "image_url": {"url": encoded}}]
         return {"role": "user", "content": content}
 
-    def read_image(self, system, prompt, image, mime, max_tokens=1500):
-        """One image and a question, no tools, a small output budget: the reply's text (screen_read.py)."""
+    def _one_shot(self, system, item, max_tokens, declined):
+        """One user message, no tools: the reply's text. A reply the model did not finish raises
+        ReplyIncomplete, so callers can say so instead of failing to parse a cut-off answer."""
         if not self.model:
             self._pick_model()
         if self.responses:
-            body = {"model": self.model, "instructions": system, "input": [self.image_user(prompt, image, mime)],
-                    "store": False, "max_output_tokens": max_tokens}
-            data = self._request("/responses", body, timeout=120)
+            body = {"model": self.model, "instructions": system, "input": [item], "store": False,
+                    "max_output_tokens": max_tokens + ONE_SHOT_REASONING_TOKENS}
+            if self.effort:
+                body["reasoning"] = {"effort": ONE_SHOT_EFFORT}
+            try:
+                data = self._request("/responses", body, timeout=120)
+            except AgentError as error:
+                # A model without reasoning (a SCREEN_MODEL like gpt-4.1) refuses the setting with HTTP 400,
+                # which costs nothing: ask once more without it.
+                if "reasoning" not in body or "HTTP 400" not in str(error) or "reasoning" not in str(error):
+                    raise
+                del body["reasoning"]
+                data = self._request("/responses", body, timeout=120)
             output = data.get("output") if isinstance(data, dict) else None
             if not isinstance(output, list):
                 raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}")
             texts = []
-            for item in output:
-                for part in (item.get("content") or []) if isinstance(item, dict) else []:
+            for entry in output:
+                for part in (entry.get("content") or []) if isinstance(entry, dict) else []:
                     if isinstance(part, dict) and part.get("type") == "output_text":
                         texts.append(part.get("text") or "")
                     elif isinstance(part, dict) and part.get("type") == "refusal":
-                        raise AgentError("the model declined to read this screen")
+                        raise AgentError(declined)
+            if data.get("status") == "incomplete":
+                raise incomplete_error((data.get("incomplete_details") or {}).get("reason") or "incomplete")
             return "".join(texts)
-        body = {"model": self.model, "messages": [{"role": "system", "content": system},
-                                                  self.image_user(prompt, image, mime)],
+        body = {"model": self.model, "messages": [{"role": "system", "content": system}, item],
                 "max_tokens": max_tokens, "stream": False}
         data = self._request("/chat/completions", body, timeout=120)
         try:
-            content = data["choices"][0]["message"].get("content")
+            choice = data["choices"][0]
+            content = choice["message"].get("content")
         except (KeyError, IndexError, TypeError, AttributeError) as error:
             raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}") from error
+        if choice.get("finish_reason") == "length":
+            raise incomplete_error("length")
         if isinstance(content, list):  # some servers answer in parts
             content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
         return content if isinstance(content, str) else ""
 
+    def read_image(self, system, prompt, image, mime, max_tokens=1500):
+        """One image and a question, no tools, a small output budget: the reply's text (screen_read.py)."""
+        return self._one_shot(system, self.image_user(prompt, image, mime), max_tokens,
+                              "the model declined to read this screen")
+
     def ask(self, system, prompt, max_tokens=1200):
         """One text question, no tools, a small output budget: the reply's text (hardware_profile.py)."""
-        if not self.model:
-            self._pick_model()
-        if self.responses:
-            body = {"model": self.model, "instructions": system, "input": [self.user(prompt)], "store": False,
-                    "max_output_tokens": max_tokens}
-            data = self._request("/responses", body, timeout=120)
-            output = data.get("output") if isinstance(data, dict) else None
-            if not isinstance(output, list):
-                raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}")
-            texts = []
-            for item in output:
-                for part in (item.get("content") or []) if isinstance(item, dict) else []:
-                    if isinstance(part, dict) and part.get("type") == "output_text":
-                        texts.append(part.get("text") or "")
-                    elif isinstance(part, dict) and part.get("type") == "refusal":
-                        raise AgentError("the model declined to answer")
-            return "".join(texts)
-        body = {"model": self.model, "messages": [{"role": "system", "content": system}, self.user(prompt)],
-                "max_tokens": max_tokens, "stream": False}
-        data = self._request("/chat/completions", body, timeout=120)
-        try:
-            content = data["choices"][0]["message"].get("content")
-        except (KeyError, IndexError, TypeError, AttributeError) as error:
-            raise AgentError(f"unexpected reply from {self.base}: {str(data)[:200]}") from error
-        if isinstance(content, list):
-            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-        return content if isinstance(content, str) else ""
+        return self._one_shot(system, self.user(prompt), max_tokens, "the model declined to answer")
 
     def tool_results(self, results):
         if self.responses:

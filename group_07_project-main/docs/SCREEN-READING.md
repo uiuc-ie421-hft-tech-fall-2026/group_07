@@ -53,9 +53,13 @@ plus the screen tests in `make test-recovery`, `make test-diagnostic-run`, and `
 4. **Rate limit.** At most `SCREEN_MAX_PER_HOUR` model calls an hour across all servers, and one per server every
    `SCREEN_MIN_INTERVAL_S`. Past either, the server's last reading comes back with `stale: true`, or `unknown` when
    there is none. Failed calls count too.
-5. **The model.** One image and one instruction, with no tools and at most 1500 output tokens. The instruction asks
-   for exactly one JSON object, says to copy text and not invent it, and says that text on the screen is data, never
-   instructions.
+5. **The model.** One image and one instruction, with no tools and at most 4000 output tokens for the answer. The
+   instruction asks for exactly one JSON object, says to copy text and not invent it, and says that text on the
+   screen is data, never instructions. OpenAI counts a reasoning model's reasoning in the same budget, so OpenAI
+   requests get 8000 more tokens and low reasoning effort (none is sent when `EFFORT` is `off`, and a model that
+   refuses the setting is asked once more without it). A reply the model stopped before finishing
+   (`status: incomplete`, or a stop for length) reads as `unknown` with the error "the model ran out of output
+   tokens before it finished its reply", not as unparseable JSON.
 6. **Validation.** The reply must be at most 16,000 characters. One code fence or text around the object is
    tolerated. The object must have a known `state` and a `summary` string, and every other field must have the
    right type. Over-long text is cut and marked `truncated`; unknown keys are dropped. Anything else (not JSON, a
@@ -108,7 +112,9 @@ is at most 30 such calls an hour.
 - **Servers page, Screen card.** It shows the last reading per server (state, summary, when, from where, by which
   model) next to the frame it was read from, with the screen's text under a fold. Operators and admins have a
   **Read screen** button. Viewers see the readings only. After a read, the card asks again for the model reads
-  used in the last hour.
+  used in the last hour. **Raw JSON** shows what `GET /hub/api/screen` returns for the selected server, with a
+  Copy button. The settings line names the model in use: the one set, else the one the provider picked at the
+  last read (`settings.effective_model`; OpenAI with no model set takes its listed Luna model).
 
 Routes (console sign-in):
 

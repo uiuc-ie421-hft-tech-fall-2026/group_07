@@ -56,8 +56,30 @@
     return finding.severity === "fault" ? "fault" : finding.severity === "warn" ? "warn" : "ok";
   }
 
-  function findingLine(finding) {
-    return (finding.new ? "New: " : "") + finding.text + (finding.unconfirmed ? " (not rechecked: the BMC did not answer)" : "");
+  // With `server` (the page is focused on it), the "<server>: " every finding starts with is left out.
+  function findingLine(finding, server) {
+    const text = server && String(finding.text).startsWith(server + ": ") ? finding.text.slice(server.length + 2) : finding.text;
+    return (finding.new ? "New: " : "") + text + (finding.unconfirmed ? " (not rechecked: the BMC did not answer)" : "");
+  }
+
+  // Each finding, cleared finding and proposal carries the server it is about.
+  function forServer(items, server) {
+    return server ? (items || []).filter((item) => item && item.server === server) : items || [];
+  }
+
+  // The headline for one server: its own findings out of the last (fleet-wide) check.
+  function serverHeadline(status, server) {
+    if (!(status && status.last_run)) return headline(status);
+    const findings = forServer(status.findings, server);
+    const cleared = forServer(status.cleared, server).length;
+    if (!findings.length) {
+      return "No findings on " + server + " at the last check" + (cleared ? "; " + cleared + " cleared since the check before." : ".");
+    }
+    const fresh = findings.filter((finding) => finding.new).length;
+    const parts = [findings.length + (findings.length === 1 ? " finding" : " findings")];
+    if (fresh) parts.push(fresh + " new");
+    if (cleared) parts.push(cleared + " cleared since the check before");
+    return parts.join(", ") + " on " + server + ".";
   }
 
   function sessionLine(session) {
@@ -72,7 +94,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { headline, metaLine, findingLine, findingTone, sessionLine, canRetry, when };
+    module.exports = { headline, serverHeadline, forServer, metaLine, findingLine, findingTone, sessionLine, canRetry, when };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -108,23 +130,28 @@
 
   function render(status) {
     state.data = status;
+    // The server the Servers page is focused on (servers.js sets it from #server-<name>), or none.
+    const focus = typeof root.kvmServerFocus === "string" && root.kvmServerFocus ? root.kvmServerFocus : null;
+    const findings = forServer(status.findings, focus);
     const card = $("routine-card");
     const run = status.last_run;
-    card.dataset.state = status.running ? "running" : run ? (run.summary && run.summary.findings ? "findings" : "ok") : "empty";
-    $("routine-headline").textContent = headline(status);
+    const found = focus ? findings.length : run && run.summary && run.summary.findings;
+    card.dataset.state = status.running ? "running" : run ? (found ? "findings" : "ok") : "empty";
+    $("routine-title").textContent = focus ? "Daily routine check · " + focus : "Daily routine check";
+    $("routine-headline").textContent = focus ? serverHeadline(status, focus) : headline(status);
     $("routine-meta").textContent = metaLine(status);
 
     const list = $("routine-findings");
     list.replaceChildren();
-    (status.findings || []).slice(0, 20).forEach((finding) => {
-      list.appendChild(el("li", { "data-tone": findingTone(finding) }, findingLine(finding)));
+    findings.slice(0, 20).forEach((finding) => {
+      list.appendChild(el("li", { "data-tone": findingTone(finding) }, findingLine(finding, focus)));
     });
-    list.hidden = !(status.findings || []).length;
+    list.hidden = !findings.length;
 
     const actions = $("routine-sessions");
     actions.replaceChildren();
     const operator = status.role === "operator" || status.role === "admin";
-    (status.sessions || []).slice(0, 3).forEach((session) => {
+    forServer(status.sessions, focus).slice(0, 3).forEach((session) => {
       const item = el("li", { "data-state": session.state }, sessionLine(session));
       if (session.state === "awaiting_approval" && session.conversation) {
         item.appendChild(el("a", { class: "routine-link", href: "/hub.html?conversation=" + encodeURIComponent(session.conversation) },
@@ -138,14 +165,16 @@
     });
     actions.hidden = !actions.children.length;
 
+    // The check and its report cover every server, focused or not.
     const report = $("routine-report");
+    report.textContent = focus ? "Latest report (all servers)" : "Latest report";
     report.hidden = !(run && run.report);
     if (run && run.report) report.setAttribute("href", "/hub/api/routine/reports/" + encodeURIComponent(run.report));
 
     const button = $("routine-run");
     button.hidden = !operator;
     button.disabled = !!status.running;
-    button.textContent = status.running ? "Checking…" : "Run the check now";
+    button.textContent = status.running ? "Checking…" : focus ? "Run the check now (all servers)" : "Run the check now";
     const manual = status.last_manual;
     if (manual && manual.status && !["ok", "findings"].includes(manual.status)) {
       showError(new Error("The check run by " + manual.by + " did not finish: " + (manual.detail || manual.status)));
@@ -217,6 +246,7 @@
     $("routine-run").addEventListener("click", runNow);
     $("routine-enabled").addEventListener("change", setEnabled);
     $("routine-clear-grant").addEventListener("change", setClearGrant);
+    document.addEventListener("servers:focus", () => { if (state.data) render(state.data); });
     load();
   });
 })(typeof window !== "undefined" ? window : globalThis);

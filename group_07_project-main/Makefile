@@ -156,7 +156,7 @@ test-thermal-tuning:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning
 
 test-bmc-mcp:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia test_x10_aten_web
 
 test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
@@ -273,6 +273,12 @@ test-recovery:
 test: test-screen-read
 test-screen-read:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read
+
+# The dashboard's screen snapshots (snapshots.py): rate limit, stored-frame fallback, routes, no model call.
+.PHONY: test-snapshots
+test: test-snapshots
+test-snapshots:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_snapshots
 
 # Power supplies and hardware profiles: IPMI and Redfish supply states, expected against detected, the
 # profile store, the "info needed" questions, the model's lookup, the /hub/api/hardware routes and ai-status.

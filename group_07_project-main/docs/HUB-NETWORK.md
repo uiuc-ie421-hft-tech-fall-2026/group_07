@@ -103,6 +103,16 @@ do next. **Rewrite summary** asks for a new one; the agent also rewrites it when
 changes (at most every 5 minutes; turn this off on the Hub page). The console's Overview tab shows the
 same headline and a one-line status per server under **All servers**.
 
+A link to one server (`/servers.html#server-x10`, as the rack view and the console use) focuses the page
+on it: its card moves to the top, the summary card becomes **Agent summary · x10** with that server's own
+line from the fleet summary and the next steps that name it or name no server (a whole-name match on the
+step text, since steps carry no server field; steps naming only other servers are left out and counted),
+and the **Daily routine check** card lists only that server's findings and
+proposals with its own counts. **Rewrite fleet summary**, **Run the check now (all servers)** and the
+report still cover every server; **Ask the agent about x10** opens the Hub chat with a question to send,
+so a summary of one server never costs a model call on its own. **Show all servers** clears the focus,
+and a name that is not a configured server shows the whole fleet.
+
 ## Updating the hub
 
 `install.sh` links `/opt/pikvm` to the checkout it runs from. After that, deploy commits instead of

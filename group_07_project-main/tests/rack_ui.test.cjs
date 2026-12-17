@@ -131,9 +131,31 @@ test("opening a server goes to the console or to its Servers card", () => {
   assert.equal(rack.rackOpenTarget({ server: "x9-lab", console: true }).kind, "console");
   assert.equal(rack.rackOpenTarget({ server: "x 10" }).href, "/servers.html#server-x%2010");
   assert.equal(rack.rackOpenTarget({ kind: "pdu" }), null);
+  // With no layout the 3D aisle is empty racks: the IP-KVM console is not drawn as a server.
   const fallback = rack.rackFallbackLayout();
   assert.equal(fallback.racks.length, 8);
-  assert.deepEqual(fallback.racks.flatMap((r) => r.items.map((i) => i.server)), ["@console"]);
+  assert.deepEqual(fallback.racks.flatMap((r) => r.items), []);
+});
+
+test("the home page opens on the dashboard; 2D and 3D are choices", () => {
+  assert.equal(rack.rackHomeMode(undefined, false), "dashboard");
+  assert.equal(rack.rackHomeMode("dashboard", false), "dashboard");
+  assert.equal(rack.rackHomeMode("2d", false), "2d");
+  assert.equal(rack.rackHomeMode("3d", false), "3d");
+  assert.equal(rack.rackHomeMode("3d", true), "dashboard");   // performance mode: no 3D
+  assert.equal(rack.rackHomeMode("2d", true), "2d");
+  assert.equal(rack.rackHomeMode("4d", false), "dashboard");
+  // The page itself: the dashboard is the first mode button and pressed, the 2D rack is not.
+  const html = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
+  assert.match(html, /<button id="rack-mode-dash" type="button" aria-pressed="true">\[ DASHBOARD \]<\/button>\s*<button id="rack-mode-2d" type="button" aria-pressed="false">/);
+  assert.match(html, /<section id="dashboard" class="dash"/);
+  assert.match(html, /<script src="dashboard\.js\?v=[a-z0-9]+" defer><\/script>/);
+});
+
+test("the layout editor no longer offers the IP-KVM console as an item to place", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
+  assert.doesNotMatch(source, /label: "Connection"/);
+  assert.doesNotMatch(source, /value: `server:\$\{RACK_CONSOLE_ID\}`/);
 });
 
 test("the editor's draft places, moves and removes, and sends a clean layout", () => {
@@ -165,4 +187,13 @@ test("the editor's draft places, moves and removes, and sends a clean layout", (
   assert.equal(draft.racks.length, 1);
   for (let n = 0; n < 15; n++) draft.addRack();
   assert.equal(draft.addRack(), null);           // at most 16 racks
+});
+
+test("the page keeps the console-machine function it publishes an object under", () => {
+  // window.rackConsoleMachine = {...} replaces the global function of that name in a plain script,
+  // so the page must not call it by that name after the first announcement.
+  const source = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
+  const page = source.slice(source.indexOf("// --- the page"));
+  assert.match(page, /window\.rackConsoleMachine = /);
+  assert.doesNotMatch(page, /[^.\w]rackConsoleMachine\(/);
 });

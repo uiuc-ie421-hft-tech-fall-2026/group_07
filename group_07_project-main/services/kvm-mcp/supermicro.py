@@ -170,6 +170,8 @@ class SupermicroDriver(IpmiDriver):
     def capabilities(self):
         caps = super().capabilities()
         caps.update({"fan_mode": True, "fan_duty": True, "lan_interface_mode": True})
+        import aten_web
+        caps.update(aten_web.capabilities(self, caps))  # screenshot and virtual media over the web CGI
         return caps
 
     def _web_session(self):
@@ -279,6 +281,7 @@ class SupermicroDriver(IpmiDriver):
         return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
 
     # --- virtual media: standard Redfish VirtualMedia, else the OEM VM1/CfgCD (X10) ----
+    # With neither (X10 firmware 3.27), the ATEN web CGI /cgi/op.cgi: see aten_web.virtual_media.
 
     # Set by detect.make_driver from what detection found: the FRU board name and the Redfish
     # service root's RedfishVersion. None means unknown; redfish.smc_prefers_oem then reads Redfish.
@@ -286,10 +289,8 @@ class SupermicroDriver(IpmiDriver):
     redfish_version = None
 
     def _smc_vmedia(self, operation):
-        import redfish
-        client = self._virtual_media_client()
-        prefer_oem = redfish.smc_prefers_oem(client, self.board, self.redfish_version)
-        return redfish.smc_virtual_media(client, operation, prefer_oem)
+        import aten_web
+        return aten_web.virtual_media(self, operation)
 
     def virtual_media_status(self):
         return self._smc_vmedia("status")
@@ -299,6 +300,13 @@ class SupermicroDriver(IpmiDriver):
 
     def unmount_virtual_media(self):
         return self._smc_vmedia("eject")
+
+    # --- console preview through the ATEN web CGI (X9 and X10 alike; see aten_web.py) ----
+
+    def screenshot(self, wait=6.0):
+        """(image bytes, mime type) of the host's screen; `screenshot_source` says where it came from."""
+        import aten_web
+        return aten_web.screenshot(self, wait)
 
 
 class SupermicroX9Driver(SupermicroDriver):
@@ -360,84 +368,20 @@ class SupermicroX9Driver(SupermicroDriver):
     def screenshot(self, wait=6.0):
         """Ask the BMC to capture the host's screen and return (image bytes, mime type).
 
-        `screenshot_source` says where the image came from: the BMC's preview, or the hub's
-        browser console when that holds the X9's only iKVM session."""
-        host = self.target["host"]
-        self.screenshot_source = {"source": "bmc preview"}
-        if local_ikvm_sessions(host):
-            frame = shared_console_frame(host)
-            if frame:
-                image, mime, age = frame
-                self.screenshot_source = {"source": "hub browser console", "age_seconds": round(age, 1)}
-                return image, mime
-        session = self._web_session()
-        try:
-            stamp = str(int(time.time() * 1000))
-            # ATEN firmware variants: X9 uses CapturePreview.cgi; later ones use op.cgi sys_preview.
-            triggers = (("/cgi/CapturePreview.cgi?IKVM_PREVIEW_XML=(0,0)&time_stamp=" + stamp, None),
-                        ("/cgi/op.cgi", {"op": "sys_preview", "_": ""}))
-            fetch = "/cgi/url_redirect.cgi?url_name=Snapshot&url_type=img&time_stamp="
-            deadline = time.monotonic() + wait
-            for trigger, data in triggers:
-                status, _, _ = session.request(trigger, data)
-                if status != 200:
-                    continue
-                while True:
-                    time.sleep(0.5)
-                    status, headers, body = session.request(fetch + str(int(time.time() * 1000)))
-                    image = _image_type(body)
-                    if status == 200 and image:
-                        try:
-                            if image == "bmp" and len(body) >= 26:
-                                width, height = struct.unpack_from("<ii", body, 18)
-                                if width < 320 or abs(height) < 200:
-                                    raise ValueError("BMC returned a preview placeholder")
-                            return _to_png(body, image), "image/png" if image != "jpeg" else "image/jpeg"
-                        except ValueError:
-                            # Some X9 firmware serves the preview while it is still being written.
-                            # Keep polling until the image is complete or the deadline expires.
-                            pass
-                    if time.monotonic() > deadline:
-                        break
-            if local_ikvm_sessions(host):
-                raise IpmiError("the BMC did not produce a console preview: this hub's browser BMC console "
-                                "(kvm-bmc-video) is connected to the BMC's iKVM, and an X9 serves one console "
-                                "session at a time. That page shares its frames with the hub while it is open "
-                                "and visible, but none arrived in the last %d s: bring the console tab to the "
-                                "front (or reload it), or close it, and try again" % CONSOLE_FRAME_MAX_AGE,
-                                "busy")
-            raise IpmiError("the BMC did not produce a console preview (the host may have no video "
-                            "signal, or another iKVM session holds the console)", "unsupported")
-        except web.WebError as error:
-            raise IpmiError(str(error), "unreachable") from error
-        finally:
-            try:
-                session.request("/cgi/logout.cgi", timeout=5)
-            except web.WebError:
-                pass
-
+        The same preview code as the X10's (aten_web.screenshot)."""
+        return super().screenshot(wait)
 
     # --- virtual media: CD-ROM image from an SMB share ------------------------------
+    # The login, form posts and stored share are shared with the X10 (aten_web.py).
 
     # The BMC mounts the share in the background after uisopin.cgi answers; give it this long.
     VMEDIA_WAIT_S = 30
     VMEDIA_POLL_S = 1.0
-    FORM = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-            "X-Requested-With": "XMLHttpRequest"}
 
     def _vm_post(self, session, path, body):
         """POST a form body exactly as the BMC's own page sends it, and return the reply text."""
-        try:
-            status, _, reply = session.request(path, body.encode("latin-1"), headers=self.FORM)
-        except web.WebError as error:
-            raise IpmiError(str(error), "unreachable") from error
-        if status != 200:
-            raise IpmiError(f"the BMC answered HTTP {status} to {path}", "failed")
-        text = reply.decode("latin-1", "replace").strip()
-        if "infficient priv" in text or "insufficient priv" in text:
-            raise IpmiError("the BMC user lacks the privilege for virtual media (it needs an "
-                            "administrator account on the BMC)", "privilege", text[:200])
-        return text
+        import aten_web
+        return aten_web.post(session, path, body, aten_web.FORM)
 
     @staticmethod
     def _stamp():
@@ -452,20 +396,13 @@ class SupermicroX9Driver(SupermicroDriver):
 
     def _vm_config(self, session):
         """The share host and path stored on the BMC (its password is never returned)."""
-        try:
-            text = self._vm_post(session, "/cgi/ipmi.cgi",
-                                 "VIRTUAL_MEDIA_SHARE_IMAGE.XML=(0,0)&time_stamp=" + self._stamp())
-        except IpmiError as error:
-            if error.kind == "privilege":
-                raise
-            return None
-        return vmedia.aten_config(text)
+        import aten_web
+        return aten_web.stored_share(session)
 
     @staticmethod
     def _vm_url(config):
-        if not config or not config.get("host") or not config.get("path"):
-            return None
-        return "smb://" + config["host"] + config["path"].replace("\\", "/")
+        import aten_web
+        return aten_web.share_url(config)
 
     def _vm_wait(self, session, inserted, wait):
         deadline = time.monotonic() + (self.VMEDIA_WAIT_S if wait is None else wait)
@@ -477,16 +414,9 @@ class SupermicroX9Driver(SupermicroDriver):
             time.sleep(self.VMEDIA_POLL_S)
 
     def _vm_session(self, action):
-        session = self._web_session()
-        try:
+        import aten_web
+        with aten_web.session(self) as session:
             return action(session)
-        except web.WebError as error:
-            raise IpmiError(str(error), "unreachable") from error
-        finally:
-            try:
-                session.request("/cgi/logout.cgi", timeout=5)
-            except web.WebError:
-                pass
 
     def _vm_report(self, devices, config):
         floppy_id, cd_id = vmedia.aten_device_ids(devices)

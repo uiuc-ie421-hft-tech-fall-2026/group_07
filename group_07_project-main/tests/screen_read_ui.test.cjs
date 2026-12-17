@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, settingsLine, readHint } = require("../web/screen_read.js");
+const { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, modelName, settingsLine, readHint, rawJson } =
+  require("../web/screen_read.js");
 const { element, documentDouble, settle } = require("./dom_double.cjs");
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
@@ -53,16 +54,42 @@ test("fields, frame links, settings and the read hint", () => {
   assert.equal(readHint(true), "");
 });
 
+test("the settings line names the model in use, not only the provider", () => {
+  // OpenAI with no model set: the hub reports the model the provider picked at the last read.
+  const openai = { provider: "openai", model: "", effective_model: "gpt-6-luna", vision: true, max_per_hour: 30,
+    min_interval_s: 20, model_calls_last_hour: 2 };
+  assert.match(settingsLine(openai), /^Screen model: gpt-6-luna \(openai\), at most 30 reads an hour \(2 used\)/);
+  // An older hub without effective_model: the selected reading names it when it came from the same provider.
+  const older = Object.assign({}, openai, { effective_model: undefined });
+  assert.equal(modelName(older, { provider: "openai", model: "gpt-6-luna" }), "gpt-6-luna");
+  assert.equal(modelName(older, { provider: "anthropic", model: "claude-opus-5-5" }), "the openai default");
+  assert.equal(modelName(older, null), "the openai default");
+  assert.equal(modelName({ provider: "anthropic", model: "claude-haiku-5", effective_model: "claude-haiku-5" }), "claude-haiku-5");
+});
+
+test("raw JSON is the API's answer for one server, pretty-printed", () => {
+  const entry = { server: "x10", reading: BIOS, has_frame: true, capture: false };
+  const settings = { provider: "openai", model: "", effective_model: "gpt-6-luna" };
+  const text = rawJson(entry, settings, true);
+  assert.deepEqual(JSON.parse(text), { servers: [entry], settings, can_read: true });
+  assert.match(text, /\n  "servers": \[/);
+  assert.equal(rawJson(null, settings, true), "");
+});
+
 function page(canRead, servers) {
   const ids = ["screen-card", "screen-server", "screen-read", "screen-state", "screen-meta", "screen-fields",
-    "screen-text", "screen-text-box", "screen-frame", "screen-settings", "screen-hint", "screen-error"];
+    "screen-text", "screen-text-box", "screen-frame", "screen-settings", "screen-hint", "screen-error",
+    "screen-raw-toggle", "screen-raw-box", "screen-raw", "screen-raw-copy", "screen-raw-copied"];
   const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
   nodes["screen-card"].hidden = true;
+  nodes["screen-raw-box"].hidden = true;
+  const copied = [];
   const document = documentDouble(nodes);
   const requests = [];
   let reads = 0;   // the model calls the hub reports: one more after each screen read
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/screen_read.js"), "utf8"), {
     document,
+    navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
     fetch: async (url, options) => {
       const method = (options && options.method) || "GET";
       requests.push([url, method, options && options.body]);
@@ -76,7 +103,7 @@ function page(canRead, servers) {
       return { ok: true, status: 200, json: async () => ({ server: "x9", reading: BIOS }) };
     },
   });
-  return { nodes, document, requests };
+  return { nodes, document, requests, copied };
 }
 
 test("operators read a screen and see the reading next to its frame", async () => {
@@ -126,4 +153,38 @@ test("viewers see readings but no Read screen button", async () => {
   assert.match(nodes["screen-hint"].textContent, /Only operators and admins/);
   assert.equal(nodes["screen-state"].textContent, "BIOS setup: Aptio Setup Utility on the Boot tab.");
   assert.deepEqual(requests.map(([url]) => url), ["/hub/api/screen"]);
+});
+
+test("Raw JSON shows and copies the selected server's API answer", async () => {
+  const unusable = { state: "unknown", summary: "The screen model's reply could not be used.", method: "model",
+    provider: "openai", model: "gpt-6-luna", error: "the model ran out of output tokens before it finished its reply",
+    read_at: "2026-12-17T17:12:04Z", frame: { sha256: "f62379110b9f", mime: "image/png", bytes: 17245 } };
+  const { nodes, document, copied } = page(true, [
+    { server: "x10", reading: unusable, has_frame: true, capture: false },
+    { server: "x9-lab", reading: null, has_frame: false, capture: false },
+  ]);
+  await document.ready();
+  await settle();
+  assert.equal(nodes["screen-raw-box"].hidden, true);
+  assert.equal(nodes["screen-raw-toggle"].textContent, "");     // the page's own label until opened
+  nodes["screen-raw-toggle"].listeners.click();
+  assert.equal(nodes["screen-raw-box"].hidden, false);
+  assert.equal(nodes["screen-raw-toggle"].getAttribute("aria-expanded"), "true");
+  assert.equal(nodes["screen-raw-toggle"].textContent, "Hide raw JSON");
+  const shown = JSON.parse(nodes["screen-raw"].textContent);
+  assert.deepEqual(shown.servers.map((entry) => entry.server), ["x10"]);
+  assert.equal(shown.servers[0].reading.error, unusable.error);
+  assert.equal(shown.can_read, true);
+  assert.equal(shown.settings.provider, "anthropic");
+  await nodes["screen-raw-copy"].listeners.click();
+  assert.deepEqual(copied, [nodes["screen-raw"].textContent]);
+  assert.equal(nodes["screen-raw-copied"].textContent, "Copied.");
+
+  nodes["screen-server"].value = "x9-lab";                      // follows the selected server
+  nodes["screen-server"].listeners.change();
+  assert.deepEqual(JSON.parse(nodes["screen-raw"].textContent).servers, [
+    { server: "x9-lab", reading: null, has_frame: false, capture: false }]);
+  nodes["screen-raw-toggle"].listeners.click();
+  assert.equal(nodes["screen-raw-box"].hidden, true);
+  assert.equal(nodes["screen-raw-toggle"].textContent, "Raw JSON");
 });

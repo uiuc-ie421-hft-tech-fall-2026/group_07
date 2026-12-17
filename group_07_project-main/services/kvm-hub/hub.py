@@ -10,7 +10,8 @@ Runs behind Caddy on 127.0.0.1:8003 and serves:
                 tokens, network status, and the hosted agent (settings, chat,
                 approvals, alerts); the fleet view (every server's latest
                 health and the agent's summary, fleet.py); screen readings
-                (screen_read.py); and the rack layout (racks.py). Uses the
+                (screen_read.py); screen snapshots for the dashboard
+                (snapshots.py); and the rack layout (racks.py). Uses the
                 console's own sign-in.
 
     hub.py serve [--listen 127.0.0.1:8003]
@@ -61,6 +62,7 @@ from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
 import routine  # noqa: E402
 import racks as rack_layout  # noqa: E402
 from screen_read import ScreenReader  # noqa: E402
+from snapshots import Snapshots  # noqa: E402
 import hardware_profile  # noqa: E402
 from inventory_merge import merge as merge_inventory, candidates as inventory_candidates  # noqa: E402
 from tokens import ACCESS_LEVELS, TokenError, TokenStore  # noqa: E402
@@ -185,6 +187,8 @@ class HubService:
         # read_screen (kvm-mcp) for the hosted agent, /mcp clients, the playbooks and the Servers page.
         self.screen = ScreenReader(hub, agents, agents.state_dir)
         hub.screen_reader = self.screen
+        # The dashboard's screen pictures: the screen reader's frames, never its model (snapshots.py).
+        self.snapshots = Snapshots(hub, self.screen)
         self.thermal = ThermalTuner(hub, agents, agents.state_dir)
         self.racks = rack_layout.RackStore(agents.state_dir)
         # Hardware profiles and their questions (hardware_profile.py): the power supply count, the
@@ -704,6 +708,20 @@ class Handler(BaseHTTPRequestHandler):
                 frame = service.screen.frame(match.group(1)) if match.group(1) in service.hub.targets else None
                 if frame is None:
                     return self.send_json(404, {"error": "no screen frame kept for this server"})
+                return self.send_bytes(200, *frame)
+            if path == "snapshots" and method == "GET":
+                return self.send_json(200, service.snapshots.overview())
+            match = re.fullmatch(r"snapshots/([A-Za-z0-9_.-]{1,64})(/image)?", path)
+            if match and method == "GET":
+                # Any signed-in role: a picture of the screen, as GET screen/<server>/frame gives.
+                server = match.group(1)
+                if server not in service.hub.targets:
+                    return self.send_json(404, {"error": "server not found"})
+                if not match.group(2):
+                    return self.send_json(200, service.snapshots.snapshot(server))
+                frame = service.snapshots.image(server)
+                if frame is None:
+                    return self.send_json(404, {"error": "no snapshot of this server's screen yet"})
                 return self.send_bytes(200, *frame)
             match = re.fullmatch(r"vmedia/([A-Za-z0-9_.-]{1,64})", path)
             if match and method in ("GET", "POST"):

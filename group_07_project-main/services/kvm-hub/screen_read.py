@@ -46,7 +46,9 @@ MAX_SUMMARY_CHARS = 300
 MAX_FIELD_CHARS = 200
 MAX_CODES = 10
 MAX_CODE_CHARS = 64
-MAX_OUTPUT_TOKENS = 1500
+# The answer's own budget: 40 lines of 160 characters in JSON. OpenAI's reasoning models get room
+# for their reasoning on top of it (agent.py ONE_SHOT_REASONING_TOKENS).
+MAX_OUTPUT_TOKENS = 4000
 CACHE_SIZE = 64
 CACHE_TTL_S = 3600
 SNAPSHOT_PATH = "/run/kvm/last_frame.jpg"   # kvm-web's capture frame (docs/VIDEO-HEALTH.md); KVM_FRAME_SNAPSHOT
@@ -436,6 +438,7 @@ class ScreenReader:
         self.cache = collections.OrderedDict()   # (sha256, provider, model) -> (time, reading)
         self.calls = collections.deque()         # times of model calls in the last hour
         self.last_call = {}                      # server -> time of its last model call
+        self.picked = {}                         # provider -> the model it picked when none is set
         self.readings = self._load()
         self.stats = {"model_calls": 0, "cache_hits": 0, "local": 0, "rate_limited": 0, "no_vision": 0}
 
@@ -497,10 +500,24 @@ class ScreenReader:
         now = self.clock()
         with self.lock:
             used = sum(1 for moment in self.calls if now - moment < 3600)
-        return {"provider": role["PROVIDER"], "model": role["MODEL"] or self.hosted.DEFAULT_MODELS.get(role["PROVIDER"], ""),
+        model = role["MODEL"] or self.hosted.DEFAULT_MODELS.get(role["PROVIDER"], "")
+        return {"provider": role["PROVIDER"], "model": model,
+                "effective_model": model or self.picked_model(role["PROVIDER"]),
                 "vision": role["PROVIDER"] != "off" and can_see(role["PROVIDER"], values),
                 "max_per_hour": limits["max_per_hour"], "min_interval_s": limits["min_interval_s"],
                 "model_calls_last_hour": used}
+
+    def picked_model(self, provider_name):
+        """The model a provider with no model set picked (OpenAI lists its models and takes the Luna one,
+        agent.py MODEL_HINTS): the one seen at the last read, else the newest kept reading's. Never asks
+        the provider, so loading the Servers page costs no API call. "" when no read has shown it yet."""
+        with self.lock:
+            if self.picked.get(provider_name):
+                return self.picked[provider_name]
+            readings = [reading for reading in self.readings.values()
+                        if reading.get("provider") == provider_name and reading.get("model")]
+        readings.sort(key=lambda reading: str(reading.get("read_at") or ""))
+        return readings[-1]["model"] if readings else ""
 
     def overview(self):
         servers = []
@@ -645,18 +662,24 @@ class ScreenReader:
                             note="Rate limited: " + why + "; this is the previous reading.")
             return unknown("Not read: " + why + ".", method="none", rate_limited=True, cached=False,
                            local_check=local_check)
+        provider = None
         try:
             provider = self.agents.provider_factory(role)
             reader = getattr(provider, "read_image", None)
             if reader is None:
                 raise self.hosted.AgentError(f"the {provider_name} provider cannot read images")
             text = reader(SYSTEM_PROMPT, USER_PROMPT, image, mime, max_tokens=MAX_OUTPUT_TOKENS)
-            model_name = getattr(provider, "model", "") or model_name
         except Exception as error:  # the model's failure is a reading of unknown, not the tool's failure
             message = getattr(error, "message", None) or str(error) or type(error).__name__
+            model_name = self._note_model(provider_name, role["MODEL"], provider, model_name)
+            if isinstance(error, self.hosted.ReplyIncomplete):  # it answered, but did not finish
+                return unknown("The screen model's reply could not be used (" + message[:200] + "), so the state "
+                               "is unknown.", method="model", provider=provider_name, model=model_name,
+                               cached=False, error=message[:300], reply_excerpt="", local_check=local_check)
             return unknown("The screen model could not be asked: " + message[:200], method="model",
                            provider=provider_name, model=model_name, cached=False, error=message[:300],
                            local_check=local_check)
+        model_name = self._note_model(provider_name, role["MODEL"], provider, model_name)
         reading, why = parse_reply(text)
         if reading is None:
             return unknown("The screen model's reply could not be used (" + why + "), so the state is unknown.",
@@ -671,6 +694,14 @@ class ScreenReader:
             while len(self.cache) > CACHE_SIZE:
                 self.cache.popitem(last=False)
         return dict(reading)
+
+    def _note_model(self, provider_name, configured, provider, fallback):
+        """The model the provider used; with none configured, kept as the provider's pick for settings()."""
+        model_name = getattr(provider, "model", "") or fallback
+        if model_name and not configured:
+            with self.lock:
+                self.picked[provider_name] = model_name
+        return model_name
 
 
 def evidence(reading):

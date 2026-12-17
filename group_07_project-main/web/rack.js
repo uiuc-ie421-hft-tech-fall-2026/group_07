@@ -1,4 +1,5 @@
-// The rack page: every server at its real place in the rack (docs/RACK.md).
+// The home page (docs/RACK.md): the dashboard (dashboard.js) by default, or every server at its
+// real place in the rack, drawn flat (2D) or as an aisle (3D).
 //
 // The layout comes from the hub (GET /hub/api/racks): racks with a height in U, each
 // holding servers (bmc-targets.ini names, or "@console" for the IP-KVM console's machine)
@@ -172,14 +173,19 @@ function rackLegendText(view) {
   return parts.join(" · ");
 }
 
-// When nothing is laid out, the 3D aisle still shows the console's machine as before.
+// When nothing is laid out, the 3D aisle shows empty racks. The IP-KVM console is a connection,
+// not a server, so it is not drawn as one.
 function rackFallbackLayout() {
   const racks = [];
-  for (let n = 0; n < 8; n++) {
-    racks.push({ key: `fallback-${n}`, name: `Rack ${String(n + 1).padStart(2, "0")}`, height: 42,
-      items: n === 1 ? [{ key: "fallback-console", server: RACK_CONSOLE_ID, bottom: 17, height: 4 }] : [] });
-  }
+  for (let n = 0; n < 8; n++) racks.push({ key: `fallback-${n}`, name: `Rack ${String(n + 1).padStart(2, "0")}`, height: 42, items: [] });
   return { fallback: true, racks };
+}
+
+// The home view a preference names: "dashboard" (the default), "2d" or "3d". Performance mode
+// never shows 3D; an older or unknown value shows the dashboard.
+function rackHomeMode(rackView, perfMode) {
+  if (rackView === "3d") return perfMode ? "dashboard" : "3d";
+  return rackView === "2d" ? "2d" : "dashboard";
 }
 
 // What opening a server does: the console view for the IP-KVM machine, else its Servers card.
@@ -319,7 +325,7 @@ function createRackDraft(view) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { rackAlertEntries, rackItemBox, rackUnitAt, rackUnitScale, rackRangeProblem, rackFreeBottom,
     rackProblems, rackUnplaced, rackMissing, rackCounts, rackLegendText, rackFallbackLayout, rackOpenTarget,
-    rackConsoleMachine, rackConsoleHash, rackHashView,
+    rackConsoleMachine, rackConsoleHash, rackHashView, rackHomeMode,
     createRackDraft, rackItemName, rackInfoLabel, RACK_CONSOLE_ID };
 }
 
@@ -327,15 +333,18 @@ if (typeof module !== "undefined" && module.exports) {
 
 if (typeof document !== "undefined" && typeof document.getElementById === "function") document.addEventListener("DOMContentLoaded", () => {
   const $ = (id) => document.getElementById(id);
+  // announceConsoleMachine() sets window.rackConsoleMachine (an object app.js reads), which in a
+  // plain script replaces the global function of that name: keep the function here first.
+  const consoleMachineOf = rackConsoleMachine;
   const rackView = $("rack-view");
   const consoleView = $("console-view");
   const back = $("rack-back");
   if (!rackView || !consoleView || !back) return;
   const scene = document.querySelector(".rack-scene");
-  const mode3d = $("rack-mode-3d"), mode2d = $("rack-mode-2d");
+  const mode3d = $("rack-mode-3d"), mode2d = $("rack-mode-2d"), modeDash = $("rack-mode-dash"), dashboard = $("dashboard");
   const elevation = $("rack-elevation"), elevations = $("rack-elevations"), picker = $("rack-picker");
   const editButton = $("rack-edit"), addRackButton = $("rack-add"), editor = $("rack-editor");
-  const fallbackPrefs = { rackView: "2d", perfMode: false, landing: "rack", showUnplaced: true };
+  const fallbackPrefs = { rackView: "dashboard", perfMode: false, landing: "rack", showUnplaced: true };
   const prefs = window.uiPrefs || { get: (name) => fallbackPrefs[name], set() {} };
   const el = (tag, props = {}, ...children) => {
     const node = document.createElement(tag);
@@ -380,21 +389,28 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     if (target.kind === "console") openConsole(target.server); else location.href = target.href;
   }
 
+  // Editing the layout always shows the 2D rack.
   function currentMode() {
-    return prefs.get("perfMode") ? "2d" : prefs.get("rackView") === "3d" ? "3d" : "2d";
+    return draft ? "2d" : rackHomeMode(prefs.get("rackView"), !!prefs.get("perfMode"));
   }
   function applyMode() {
     const mode = currentMode();
-    const twoD = mode === "2d";
-    scene.classList.toggle("two-d", twoD);
-    rackView.classList.toggle("two-d", twoD);
-    elevation.hidden = !twoD;
-    mode3d.setAttribute("aria-pressed", String(!twoD));
-    mode2d.setAttribute("aria-pressed", String(twoD));
+    const flat = mode !== "3d";  // the dashboard and the 2D rack share the flat page layout
+    scene.classList.toggle("two-d", flat);
+    rackView.classList.toggle("two-d", flat);
+    rackView.classList.toggle("dash-mode", mode === "dashboard");
+    elevation.hidden = mode !== "2d";
+    if (dashboard) dashboard.hidden = mode !== "dashboard";
+    for (const [button, which] of [[modeDash, "dashboard"], [mode2d, "2d"], [mode3d, "3d"]]) {
+      button?.setAttribute("aria-pressed", String(mode === which));
+    }
+    if (modeDash) modeDash.disabled = !!draft;
     mode3d.disabled = !!prefs.get("perfMode") || !!draft;
-    mode3d.title = prefs.get("perfMode") ? "Performance mode keeps the rack in 2D (Settings)" : "";
+    mode3d.title = prefs.get("perfMode") ? "Performance mode turns the 3D view off (Settings)" : "";
     scene.dispatchEvent(new CustomEvent("rack:mode", { detail: { mode } }));
-    if (twoD) renderElevations(); else load3d();
+    document.dispatchEvent(new CustomEvent("rack:home-mode", { detail: { mode } }));
+    renderEyebrow();
+    if (mode === "2d") renderElevations(); else if (mode === "3d") load3d();
   }
   // The 3D aisle (rack_3d.js, and three.js behind it) is fetched only when 3D is first shown.
   let loading3d = null;
@@ -409,16 +425,17 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   }
   mode3d.addEventListener("click", () => { if (draft) return; prefs.set("rackView", "3d"); applyMode(); });
   mode2d.addEventListener("click", () => { prefs.set("rackView", "2d"); applyMode(); });
+  modeDash?.addEventListener("click", () => { if (draft) return; prefs.set("rackView", "dashboard"); applyMode(); });
   document.addEventListener("kvm-ui-prefs", (event) => {
     const changed = event.detail?.changed || [];
     if (changed.includes("rackView") || changed.includes("perfMode")) applyMode();
     if (changed.includes("showUnplaced")) renderSide();
   });
-  // WebGL is unavailable: the 3D view cannot be drawn, so stay in 2D.
+  // WebGL is unavailable: the 3D view cannot be drawn, so show the dashboard.
   scene.addEventListener("rack:no-webgl", () => {
     mode3d.disabled = true;
     mode3d.title = "3D needs WebGL, which this browser has turned off";
-    if (currentMode() === "3d") { prefs.set("rackView", "2d"); applyMode(); }
+    if (currentMode() === "3d") { prefs.set("rackView", "dashboard"); applyMode(); }
   });
 
   back.addEventListener("click", () => { location.hash = "rack"; show("rack"); });
@@ -670,11 +687,9 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       if (!found.item.server) options.push(...Object.entries(RACK_KINDS).map(([kind, label]) => el("option", { value: `kind:${kind}`, text: `Change to: ${label}` })));
     } else {
       const kinds = el("optgroup", { label: "Other equipment" }, ...Object.entries(RACK_KINDS).map(([kind, label]) => el("option", { value: `kind:${kind}`, text: label })));
+      // The IP-KVM console is a connection, not a server, so it is not offered: tick "The IP-KVM
+      // console shows this server" on the server it is cabled to instead.
       if (unplaced.length) options.push(el("optgroup", { label: "Unplaced servers" }, ...unplaced.map((server) => el("option", { value: `server:${server}`, text: serverInfo(server).name }))));
-      // The IP-KVM console is a connection, not a server: offered while no item is the console's machine.
-      if (rackConsoleMachine(draft) === null) {
-        options.push(el("optgroup", { label: "Connection" }, el("option", { value: `server:${RACK_CONSOLE_ID}`, text: rackItemName({ server: RACK_CONSOLE_ID }) })));
-      }
       options.push(kinds);
     }
     const previous = what.value;
@@ -805,7 +820,6 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     editButton.hidden = on || !view?.can_edit;
     $("rack-save-status").textContent = "";
     if (on && !draft.racks.length) draft.addRack("Rack 1", 42);
-    if (on && currentMode() !== "2d") prefs.set("rackView", "2d");
     applyMode();
     if (on) { fillEditor(); elevations.querySelector(".rack-name-input")?.focus(); } else editButton.focus();
   }
@@ -869,16 +883,21 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   // video and its keyboard and mouse belong to the server it shows. machine is null with no layout
   // or none marked; loaded is false when the layout could not be read.
   function announceConsoleMachine() {
-    const machine = view ? rackConsoleMachine(view) : null;
+    const machine = view ? consoleMachineOf(view) : null;
     window.rackConsoleMachine = { machine, loaded: !!view };
     document.dispatchEvent(new CustomEvent("rack:console-machine", { detail: window.rackConsoleMachine }));
+  }
+  function renderEyebrow() {
+    const counts = view ? rackCounts(view) : null;
+    $("rack-eyebrow").textContent = currentMode() === "dashboard" ? "SYS://FLEET / DASHBOARD" :
+      counts?.racks ? `SYS://FLEET / ${counts.racks} RACK${counts.racks === 1 ? "" : "S"}` : "SYS://FLEET / UNMAPPED";
   }
   function refreshLayout() {
     announceConsoleMachine();
     const counts = view ? rackCounts(view) : null;
     $("rack-legend").textContent = rackLegendText(view);
     $("rack-2d-count").textContent = counts ? `${counts.racks} RACK${counts.racks === 1 ? "" : "S"} · ${counts.placed} PLACED` : "OFFLINE";
-    $("rack-eyebrow").textContent = counts?.racks ? `SYS://FLEET / ${counts.racks} RACK${counts.racks === 1 ? "" : "S"}` : "SYS://FLEET / UNMAPPED";
+    renderEyebrow();
     const layout = layoutFor3d();
     scene.rackLayout = layout;
     scene.dispatchEvent(new CustomEvent("rack:layout", { detail: layout }));
@@ -892,16 +911,14 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       const item = rack.items.find((entry) => entry.server && entry.server === selected3d);
       if (item) return { rack, item };
     }
-    if (!view?.racks?.length && selected3d === RACK_CONSOLE_ID) return { rack: null, item: { server: RACK_CONSOLE_ID, bottom: 17, height: 4 } };
     return { rack: null, item: null };
   }
   function renderDetail() {
     const fallback = !view?.racks?.length;
     const { rack, item } = selectedItem();
     const info = item ? serverInfo(item.server) : null;
-    $("rack-select").hidden = !fallback;
-    $("rack-detail-kicker").textContent = rack ? rack.name.toUpperCase() : "CONNECTED HARDWARE";
-    $("rack-detail-name").textContent = item ? info.name : fallback ? "IP-KVM console" : "Pick a server";
+    $("rack-detail-kicker").textContent = rack ? rack.name.toUpperCase() : "RACK LAYOUT";
+    $("rack-detail-name").textContent = item ? info.name : fallback ? "No rack layout" : "Pick a server";
     $("rack-detail-slot").textContent = item && rack ? `U${item.bottom}${item.height > 1 ? `–U${item.bottom + item.height - 1}` : ""} · ${item.height}U` : fallback ? "No rack layout" : "No server picked";
     $("rack-power").textContent = item ? `Power ${info.power || "unknown"}` : "Power —";
     $("rack-bmc").textContent = item ? `State ${info.state}` : "State —";
@@ -912,8 +929,8 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     if (info?.infoNeeded) $("rack-info").href = `/servers.html#info-${encodeURIComponent(item.server)}`;
     $("rack-hint").textContent = item ? (info.attention.length ? info.attention.slice(0, 2).join("; ") : `${info.name} selected.`) +
       (info.infoNeeded ? ` · ⚠ ${rackInfoLabel(info.infoNeeded)}` : "") :
-      fallback ? (view?.can_edit ? "No rack layout yet: switch to 2D and choose Edit layout to map servers to racks. Until then, select the console's server here." :
-        "No rack layout yet. Select the console's server to open it.") :
+      fallback ? (view?.can_edit ? "No rack layout yet: switch to 2D and choose Edit layout to map servers to racks." :
+        "No rack layout yet. The dashboard lists every server.") :
       "Click a server in the aisle, or use the 2D view.";
   }
   function select3d(server) {
@@ -922,8 +939,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
     renderRackAlerts();
     scene.dispatchEvent(new CustomEvent("rack:selected", { detail: { server } }));
   }
-  scene.addEventListener("rack:select", (event) => select3d(event.detail?.server || RACK_CONSOLE_ID));
-  $("rack-select").addEventListener("click", () => select3d(RACK_CONSOLE_ID));
+  scene.addEventListener("rack:select", (event) => { if (event.detail?.server) select3d(event.detail.server); });
   $("rack-open").addEventListener("click", () => openItem(selectedItem().item));
 
   document.addEventListener("console:status", (event) => {

@@ -8,9 +8,14 @@ Detection runs in layers, cheapest and least intrusive first:
 3. Web fingerprint: the login page names the firmware family (ATEN/Supermicro,
    iDRAC, iLO, XClarity, MegaRAC, OpenBMC).
 4. Redfish service root (unauthenticated): present on X10+ Supermicro firmware
-   and most current BMCs; absent on X9.
+   and most current BMCs; absent on X9. The X10DRU-XLL's (firmware 3.27) takes
+   1.4-3.2 s to answer, so the probe waits longer and tries twice (once, briefly,
+   when nothing else at the address answered).
 5. With credentials: IPMI `mc info` (IANA manufacturer ID, firmware) and FRU
    (board model, e.g. X9DRi-LN4+), which settle the generation.
+6. Only for a Supermicro BMC whose FRU names no board generation and whose
+   service root did not answer: the authenticated Redfish Systems/1/ (Model,
+   SKU). Any answer means X10 or later; X9 firmware has no Redfish at all.
 """
 
 import ipaddress
@@ -200,13 +205,21 @@ def web_fingerprint(host, base=None, verify_tls=False, timeout=4):
     return None
 
 
-def redfish_root(host, verify_tls=False, timeout=4, base=None):
+REDFISH_TIMEOUT = 8  # seconds; the X10DRU-XLL's service root takes up to 3.2 s
+
+
+def redfish_root(host, verify_tls=False, timeout=REDFISH_TIMEOUT, base=None, attempts=2):
+    """The unauthenticated service root, or None. A connection error or timeout is tried again (slow
+    BMC web servers drop the odd request); an HTTP answer is not."""
     base = base if base and base not in ("auto", "off") else f"https://{host}"
-    session = web.Session(base, verify_tls=verify_tls, timeout=timeout)
-    try:
-        status, _, body = session.request("/redfish/v1/", headers={"Accept": "application/json"})
-    except web.WebError:
-        return None
+    for attempt in range(attempts):
+        session = web.Session(base, verify_tls=verify_tls, timeout=timeout)
+        try:
+            status, _, body = session.request("/redfish/v1/", headers={"Accept": "application/json"})
+            break
+        except web.WebError:
+            if attempt + 1 >= attempts:
+                return None
     if status != 200:
         return None
     try:
@@ -244,6 +257,36 @@ def identify(target, runner=None):
     return {"error": str(last), "error_kind": last.kind if last else "failed"}
 
 
+def _clean(value):
+    text = value.strip() if isinstance(value, str) else ""
+    return text[:128] or None
+
+
+def redfish_system(target):
+    """With credentials, the Redfish computer system Systems/1/ (Supermicro's only one), or None.
+
+    {"model", "sku", "manufacturer"}, each a string or None: an answer at all shows the BMC serves
+    Redfish, even when its slow service root timed out during detection."""
+    try:
+        system = RedfishClient(target, timeout=REDFISH_TIMEOUT).get("/redfish/v1/Systems/1/")
+    except IpmiError:
+        return None
+    if "@odata.id" not in system and "@odata.type" not in system:
+        return None  # an empty or non-Redfish 200 (an X9's web server) is no Redfish answer
+    return {"model": _clean(system.get("Model")), "sku": _clean(system.get("SKU")),
+            "manufacturer": _clean(system.get("Manufacturer"))}
+
+
+def needs_redfish_system(target, result):
+    """Whether detection should ask the authenticated Redfish: a Supermicro BMC whose FRU names no board
+    generation and whose service root did not answer. A real X9 has its board in the FRU (or no
+    Redfish to answer), so this changes nothing for it."""
+    if not target.get("user") or target.get("redfish", "auto") == "off" or result.get("redfish"):
+        return False
+    first = classify(dict(result))
+    return first["vendor"] == "supermicro" and first["generation"] is None
+
+
 def classify(result):
     """Choose a family and driver from the gathered evidence. Mutates and returns `result`."""
     evidence = []
@@ -267,18 +310,29 @@ def classify(result):
             vendor = redfish["vendor"].lower()
         if not vendor and "Supermicro" in redfish.get("oem", []):
             vendor = "supermicro"
-    elif result.get("ipmi"):
+    system = result.get("redfish_system")
+    if system is not None:
+        evidence.append("authenticated Redfish answered" + ("" if redfish else " (the service root did not)") +
+                        (f": system model {system['model']}" if system.get("model") else ""))
+    elif result.get("ipmi") and not redfish:
         evidence.append("no Redfish service")
 
     family, confidence, generation = None, "low", None
     board = ident.get("board")
     if vendor == "supermicro":
         series, generation = board_generation(board)
+        source = "FRU"
+        for key in ("model", "sku"):
+            if generation is None and board_generation((system or {}).get(key))[1] is not None:
+                board, source = system[key], "Redfish system " + ("Model" if key == "model" else "SKU")
+                series, generation = board_generation(board)
         if generation is not None:
-            evidence.append(f"board {board} is generation {series}{generation}")
+            evidence.append(f"board {board} is generation {series}{generation}" +
+                            ("" if source == "FRU" else f" (from the {source})"))
             family = "supermicro-x9" if generation <= 9 else "supermicro"
             confidence = "high"
-        elif redfish:
+        elif redfish or system is not None:
+            # X9 firmware has no Redfish; any Redfish answer means X10 or later.
             family, confidence = "supermicro", "medium"
         else:
             # ATEN firmware without Redfish is X9-era (X10 gained Redfish with firmware 3.x).
@@ -330,10 +384,19 @@ def detect(target, runner=None, probes=None):
         result["web"] = (probes.get("web") or web_fingerprint)(host, target.get("web"), target.get("verify_tls", False))
     # Redfish is probed on its own switch, so a target with the web UI turned off still finds it.
     if target.get("redfish", "auto") != "off":
-        result["redfish"] = (probes.get("redfish") or redfish_root)(
-            host, target.get("verify_tls", False), base=target.get("redfish"))
+        if probes.get("redfish"):
+            probe = probes["redfish"]
+        elif result["ipmi"] or result.get("web"):
+            probe = redfish_root
+        else:
+            # Nothing else answered (a server that is off the network): one short try, as before.
+            def probe(*args, **kwargs):
+                return redfish_root(*args, timeout=4, attempts=1, **kwargs)
+        result["redfish"] = probe(host, target.get("verify_tls", False), base=target.get("redfish"))
     if target.get("user") and (result["ipmi"] or result.get("web")):
         result["identity"] = (probes.get("identify") or identify)(target, runner)
+    if needs_redfish_system(target, result):
+        result["redfish_system"] = (probes.get("redfish_system") or redfish_system)(target)
     classify(result)
     result["security_notes"] = notes
     result["elapsed_s"] = round(time.monotonic() - started, 2)
@@ -346,7 +409,8 @@ def make_driver(target, detection=None, runner=None):
         family = (detection or {}).get("driver") or "ipmi"
     driver_class = DRIVERS[family]
     use_redfish = target.get("redfish", "auto") != "off" and (
-        family == "redfish" or bool((detection or {}).get("redfish")))
+        family == "redfish" or bool((detection or {}).get("redfish"))
+        or (detection or {}).get("redfish_system") is not None)
     client = RedfishClient(target) if use_redfish else None
     if driver_class is RedfishDriver:
         return RedfishDriver(target, client=client)

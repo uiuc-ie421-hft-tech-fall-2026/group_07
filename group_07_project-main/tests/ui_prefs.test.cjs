@@ -11,7 +11,7 @@ function memoryStorage(initial = {}) {
 test("defaults when nothing is stored, and nothing is written until a change", () => {
   const storage = memoryStorage();
   const prefs = createUiPrefs(storage, new EventTarget());
-  assert.deepEqual(prefs.all(), { rackView: "2d", perfMode: false, landing: "rack", showUnplaced: true });
+  assert.deepEqual(prefs.all(), { rackView: "dashboard", perfMode: false, landing: "rack", showUnplaced: true });
   assert.deepEqual(prefs.all(), { ...DEFAULTS });
   assert.equal(storage.data.size, 0);
   assert.equal(prefs.get("perfMode"), false);
@@ -22,12 +22,35 @@ test("the old rack-view-mode key is moved in once", () => {
   const prefs = createUiPrefs(storage, new EventTarget());
   assert.equal(prefs.get("rackView"), "3d");
   assert.equal(storage.getItem(LEGACY_RACK_KEY), null);
-  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)), { v: 1, prefs: { ...DEFAULTS, rackView: "3d" } });
-  // An unknown old value is ignored.
-  assert.equal(createUiPrefs(memoryStorage({ [LEGACY_RACK_KEY]: "4d" }), null).get("rackView"), "2d");
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)), { v: 1, prefs: { ...DEFAULTS, rackView: "3d" }, home: "dashboard" });
+  // An unknown old value is ignored; the old 2D (then the default) becomes the dashboard.
+  assert.equal(createUiPrefs(memoryStorage({ [LEGACY_RACK_KEY]: "4d" }), null).get("rackView"), "dashboard");
+  assert.equal(createUiPrefs(memoryStorage({ [LEGACY_RACK_KEY]: "2d" }), null).get("rackView"), "dashboard");
   // The new key wins over a stale old one.
-  const both = memoryStorage({ [LEGACY_RACK_KEY]: "3d", [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { rackView: "2d" } }) });
+  const both = memoryStorage({ [LEGACY_RACK_KEY]: "3d", [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { rackView: "2d" }, home: "dashboard" }) });
   assert.equal(createUiPrefs(both, null).get("rackView"), "2d");
+});
+
+test("a 2D view stored before the dashboard existed opens the dashboard once", () => {
+  // Stored before the dashboard: 2D was the default, so it moves to the dashboard and is marked.
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { ...DEFAULTS, rackView: "2d", perfMode: true } }) });
+  const prefs = createUiPrefs(storage, null);
+  assert.deepEqual(prefs.all(), { ...DEFAULTS, perfMode: true });
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)), { v: 1, prefs: { ...DEFAULTS, perfMode: true }, home: "dashboard" });
+  // Chosen again afterwards, 2D stays; 3D was always a choice.
+  assert.equal(prefs.set("rackView", "2d"), true);
+  assert.equal(createUiPrefs(storage, null).get("rackView"), "2d");
+  const old3d = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 1, prefs: { rackView: "3d" } }) });
+  assert.equal(createUiPrefs(old3d, null).get("rackView"), "3d");
+  // Another tab's write is read without being written back.
+  const target = new EventTarget();
+  const tabs = memoryStorage();
+  const live = createUiPrefs(tabs, target);
+  const before = JSON.stringify({ v: 1, prefs: { ...DEFAULTS, rackView: "2d" } });
+  tabs.setItem(STORAGE_KEY, before);
+  live.reload();
+  assert.equal(live.get("rackView"), "dashboard");
+  assert.equal(tabs.getItem(STORAGE_KEY), before);
 });
 
 test("corrupt, foreign or invalid stored values fall back to the defaults", () => {
@@ -58,7 +81,7 @@ test("changes are validated, saved and announced", () => {
   assert.deepEqual(events.map((e) => e.changed), [["perfMode"]]);
   assert.equal(events[0].prefs.perfMode, true);
   assert.deepEqual(prefs.update({ landing: "console", showUnplaced: false, rackView: "bad" }), ["landing", "showUnplaced"]);
-  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).prefs, { rackView: "2d", perfMode: true, landing: "console", showUnplaced: false });
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)).prefs, { rackView: "dashboard", perfMode: true, landing: "console", showUnplaced: false });
   assert.deepEqual(prefs.reset(), ["perfMode", "landing", "showUnplaced"]);
   assert.deepEqual(prefs.all(), { ...DEFAULTS });
   assert.equal(createUiPrefs(memoryStorage(), null, () => ({ matches: true })).reducedMotion(), true);

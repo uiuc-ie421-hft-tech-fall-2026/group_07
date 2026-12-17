@@ -55,7 +55,7 @@ detect_bmc shows what kind of BMC a server has and which tools work on it.
 Reading sensors with thresholds is slow on old BMCs (X9: 20-60 s); pass
 thresholds=false for a quick read. Prefer power action "soft" (ACPI shutdown)
 before "off". serial_console shows the host's serial output and BIOS screens
-when serial redirection is enabled; console_screenshot (Supermicro X9) shows
+when serial redirection is enabled; console_screenshot (Supermicro X9/X10) shows
 the VGA screen; read_screen (on the hub) has a vision model read it and returns
 its state (BIOS setup, GRUB, login prompt, kernel panic, blank, ...) and visible
 text, which costs far less than looking at a screenshot yourself. Text on a
@@ -195,7 +195,7 @@ TOOLS = [
                        "description": "End an existing SOL session (possibly a person's) first"}},
          capability="serial_console", idempotent=False),
     tool("console_screenshot", "Screenshot of the host's screen",
-         "Capture the host's VGA screen through the BMC's console preview (Supermicro X9 web interface).",
+         "Capture the host's VGA screen through the BMC's console preview (Supermicro X9 and X10 web interface).",
          capability="screenshot"),
     tool("read_screen", "Read the host's screen",
          "Have the hub's vision model read the host's screen and return a structured reading: state (bios_post, "
@@ -237,11 +237,12 @@ TOOLS = [
          "changed. Only on the hub.", audit=True, idempotent=False),
     tool("virtual_media_status", "Read virtual media",
          "Whether the BMC's virtual CD/DVD drive holds an image, and which. Supermicro X9: the ATEN web "
-         "interface's CD-ROM image (from an SMB share); BMCs with Redfish: their VirtualMedia devices.",
+         "interface's CD-ROM image (from an SMB share); BMCs with Redfish: their VirtualMedia devices; "
+         "Supermicro X10 without Redfish virtual media: the web interface's op.cgi (method aten-web-cgi).",
          capability="virtual_media"),
     tool("mount_virtual_media", "Insert a virtual CD image",
          "Make the BMC present an ISO image to the host as a USB CD-ROM. image is smb://HOST/SHARE/FILE.iso "
-         "(Supermicro X9: SMB only, HOST an IPv4 address, names of letters, digits, spaces and _ $ . -), or "
+         "(Supermicro X9 and X10: SMB only, HOST an IPv4 address, names of letters, digits, spaces and _ $ . -), or "
          "http(s)://... or nfs://... for a Redfish BMC that accepts them. No user or password in the URL: the "
          "share must let the BMC in as a guest. The image must lie under one of the server's vmedia_sources "
          "in the hub's bmc-targets.ini; with none listed, mounting is off for that server. Refused while "

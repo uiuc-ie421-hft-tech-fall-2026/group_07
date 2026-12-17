@@ -78,7 +78,8 @@ test("the new cards' controls are on their pages", () => {
   const need = {
     "hub.html": ["screen-provider", "screen-model", "screen-model-list", "screen-key", "screen-max-per-hour",
       "screen-min-interval", "screen-usage"],
-    "servers.html": ["screen-card", "screen-read", "screen-settings", "vmedia-card", "vmedia-mount", "vmedia-eject"],
+    "servers.html": ["screen-card", "screen-read", "screen-settings", "screen-raw-toggle", "screen-raw-box", "screen-raw",
+      "screen-raw-copy", "screen-raw-copied", "vmedia-card", "vmedia-mount", "vmedia-eject"],
     "index.html": ["fan-tuning", "fan-tuning-text", "fan-tuning-propose", "fan-tuning-allow", "bmc-vmedia-insert"],
   };
   for (const [page, ids] of Object.entries(need)) {

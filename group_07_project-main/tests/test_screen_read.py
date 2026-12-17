@@ -379,6 +379,34 @@ class ReaderTest(ReaderCase):
         self.assertEqual(self.reader.read("both", driver=FakeDriver(error=error))["source"], "capture")
 
 
+class ModelNameTest(ReaderCase):
+    def test_a_cut_off_reply_reads_as_unknown_and_says_why(self):
+        self.replies[:] = [hosted.ReplyIncomplete("the model ran out of output tokens before it finished its reply")]
+        reading = self.read(bios_frame())
+        self.assertEqual((reading["state"], reading["method"], reading["confidence"]), ("unknown", "model", 0.0))
+        self.assertEqual(reading["error"], "the model ran out of output tokens before it finished its reply")
+        self.assertIn("could not be used (the model ran out of output tokens", reading["summary"])
+        self.assertEqual(reading["model"], "claude-opus-5-5")
+        self.assertEqual(self.read(bios_frame())["state"], "bios_setup")   # not cached: asked again
+
+    def test_settings_name_the_model_the_provider_picked(self):
+        self.config.update({"SCREEN_PROVIDER": "openai"})
+        settings = self.reader.settings()
+        self.assertEqual((settings["provider"], settings["model"], settings["effective_model"]), ("openai", "", ""))
+        self.replies[:] = [hosted.ReplyIncomplete("the model ran out of output tokens before it finished its reply")]
+        self.assertEqual(self.read(bios_frame())["model"], "fake-vision")    # the fake's pick, like gpt-6-luna
+        settings = self.reader.settings()
+        self.assertEqual((settings["model"], settings["effective_model"]), ("", "fake-vision"))
+        # After a restart, the newest kept reading from that provider names it.
+        again = screen_read.ScreenReader(self.hub, self.agents, self.dir / "agent", clock=lambda: self.now)
+        self.assertEqual(again.settings()["effective_model"], "fake-vision")
+        # A model that is set is shown as set; another provider's readings do not count.
+        self.config.update({"SCREEN_MODEL": "gpt-6-luna"})
+        self.assertEqual(self.reader.settings()["effective_model"], "gpt-6-luna")
+        self.config.update({"SCREEN_PROVIDER": "local", "SCREEN_MODEL": "", "BASE_URL": "127.0.0.1:9"})
+        self.assertEqual(again.settings()["effective_model"], "")
+
+
 # --- real providers against fake endpoints -----------------------------------------------------------------
 
 class ProviderTest(unittest.TestCase):
@@ -389,8 +417,10 @@ class ProviderTest(unittest.TestCase):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append((self.path, body))
-                data = json.dumps(replies.pop(0)).encode()
-                self.send_response(200)
+                reply = replies.pop(0)
+                status, reply = reply if isinstance(reply, tuple) else (200, reply)
+                data = json.dumps(reply).encode()
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -425,7 +455,8 @@ class ProviderTest(unittest.TestCase):
         text = hosted.make_provider(values).read_image("sys", "read", b"img", "image/jpeg", max_tokens=1500)
         self.assertIn("kernel_panic", text)
         path, body = requests[0]
-        self.assertEqual((path, body["max_output_tokens"], body["store"]), ("/v1/responses", 1500, False))
+        self.assertEqual((path, body["max_output_tokens"], body["store"]),
+                         ("/v1/responses", 1500 + hosted.ONE_SHOT_REASONING_TOKENS, False))
         self.assertEqual(body["input"][0]["content"][1]["type"], "input_image")
         self.assertNotIn("tools", body)
 
@@ -439,6 +470,81 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual((sent[0]["max_tokens"], sent[0]["model"]), (900, "claude-opus-5-5"))
         self.assertNotIn("tools", sent[0])
         self.assertEqual(sent[0]["messages"][0]["content"][1]["source"]["media_type"], "image/png")
+
+    def openai(self, replies, **settings):
+        address, requests = self.serve(replies)
+        values = hosted.role_values({**hosted.DEFAULTS, "PROVIDER": "openai", "BASE_URL": f"http://{address}/v1",
+                                     "API_KEY": "sk-test", "SCREEN_MODEL": "gpt-6-luna", **settings}, "screen")
+        return hosted.make_provider(values), requests
+
+    def test_openai_reads_leave_room_for_reasoning_at_low_effort(self):
+        provider, requests = self.openai([
+            {"status": "completed", "output": [{"type": "reasoning", "summary": []}, {"type": "message", "content": [
+                {"type": "output_text", "text": BIOS_REPLY}]}]},
+            {"status": "completed", "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": "{}"}]}]}])
+        text = provider.read_image("sys", "read", b"img", "image/png", max_tokens=screen_read.MAX_OUTPUT_TOKENS)
+        self.assertEqual(screen_read.parse_reply(text)[0]["state"], "bios_setup")
+        body = requests[0][1]
+        self.assertEqual(body["max_output_tokens"], screen_read.MAX_OUTPUT_TOKENS + hosted.ONE_SHOT_REASONING_TOKENS)
+        self.assertEqual(body["reasoning"], {"effort": "low"})       # not the chat's EFFORT (medium)
+        self.assertEqual(provider.ask("sys", "which board?", max_tokens=1200), "{}")
+        self.assertEqual((requests[1][1]["max_output_tokens"], requests[1][1]["reasoning"]),
+                         (1200 + hosted.ONE_SHOT_REASONING_TOKENS, {"effort": "low"}))
+        # EFFORT off sends no reasoning setting at all.
+        provider, requests = self.openai([{"status": "completed", "output": []}], EFFORT="off")
+        provider.read_image("sys", "read", b"img", "image/png", max_tokens=100)
+        self.assertNotIn("reasoning", requests[0][1])
+
+    def test_openai_models_without_reasoning_are_asked_again_without_it(self):
+        refused = (400, {"error": {"message": "Unsupported parameter: 'reasoning.effort' is not supported with "
+                                              "this model.", "param": "reasoning.effort"}})
+        provider, requests = self.openai([refused, {"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": BIOS_REPLY}]}]}], SCREEN_MODEL="gpt-4.1")
+        text = provider.read_image("sys", "read", b"img", "image/png", max_tokens=100)
+        self.assertEqual(screen_read.parse_reply(text)[0]["state"], "bios_setup")
+        self.assertEqual(([path for path, _ in requests], "reasoning" in requests[0][1], "reasoning" in requests[1][1]),
+                         (["/v1/responses", "/v1/responses"], True, False))
+        # Other HTTP errors are not retried.
+        provider, requests = self.openai([(400, {"error": {"message": "Invalid image."}})])
+        with self.assertRaisesRegex(hosted.AgentError, "HTTP 400"):
+            provider.read_image("sys", "read", b"img", "image/png", max_tokens=100)
+        self.assertEqual(len(requests), 1)
+
+    def test_openai_replies_cut_off_by_the_token_budget_say_so(self):
+        # What the X10 read got: the reasoning used the budget, so no text (or half a JSON object) came back.
+        cut = [{"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [{"type": "reasoning", "summary": []}]},
+               {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [{"type": "reasoning", "summary": []}, {"type": "message", "content": [
+                    {"type": "output_text", "text": '{"state": "bios_setup", "text_lines": ["Aptio'}]}]},
+               {"status": "incomplete", "incomplete_details": {"reason": "content_filter"}, "output": []}]
+        provider, _ = self.openai(cut)
+        for _ in range(2):
+            with self.assertRaisesRegex(hosted.ReplyIncomplete, "^the model ran out of output tokens"):
+                provider.read_image("sys", "read", b"img", "image/png", max_tokens=100)
+        with self.assertRaisesRegex(hosted.ReplyIncomplete, r"stopped before it finished its reply \(content_filter\)"):
+            provider.ask("sys", "which board?", max_tokens=100)
+        # A finished reply with no text is still "no text", not a cut-off one.
+        provider, _ = self.openai([{"status": "completed", "output": [{"type": "reasoning", "summary": []}]}])
+        text = provider.read_image("sys", "read", b"img", "image/png", max_tokens=100)
+        self.assertEqual(screen_read.parse_reply(text), (None, "the model returned no text"))
+
+    def test_chat_completions_and_anthropic_report_cut_off_replies(self):
+        address, requests = self.serve([{"choices": [{"finish_reason": "length", "message": {"content": '{"sta'}}]}])
+        values = hosted.role_values({**hosted.DEFAULTS, "PROVIDER": "local", "BASE_URL": address,
+                                     "SCREEN_MODEL": "qwen2.5vl:7b"}, "screen")
+        with self.assertRaisesRegex(hosted.ReplyIncomplete, "ran out of output tokens"):
+            hosted.make_provider(values).read_image("sys", "read", b"img", "image/png", max_tokens=1500)
+        self.assertEqual(requests[0][1]["max_tokens"], 1500)          # local endpoints: the budget as asked
+        self.assertNotIn("reasoning", requests[0][1])
+        client = types.SimpleNamespace(messages=types.SimpleNamespace(create=lambda **params: types.SimpleNamespace(
+            stop_reason="max_tokens", content=[types.SimpleNamespace(type="text", text='{"state": "bi')])))
+        provider = hosted.make_provider({"PROVIDER": "anthropic", "MODEL": ""}, anthropic_client=client)
+        for call in (lambda: provider.read_image("sys", "read", b"img", "image/png", 900),
+                     lambda: provider.ask("sys", "which board?", 900)):
+            with self.assertRaisesRegex(hosted.ReplyIncomplete, "ran out of output tokens"):
+                call()
 
 
 # --- the kvm-mcp tool ------------------------------------------------------------------------------------------
@@ -560,10 +666,11 @@ class HubScreenTest(gateway.GatewayCase):
         self.assertNotIn("sk-ant-fake", json.dumps(body))           # keys show as hints only
         self.assertEqual({key["id"]: key["hint"] for key in body["config"]["keys"]}[screens["id"]], "…1111")
         status, listing = self.json_request("GET", "/hub/api/screen", headers=self.VIEWER)
-        self.assertEqual({key: listing["settings"][key] for key in ("provider", "model", "max_per_hour",
-                                                                    "min_interval_s", "model_calls_last_hour")},
-                         {"provider": "anthropic", "model": "claude-haiku-5", "max_per_hour": 12,
-                          "min_interval_s": 5, "model_calls_last_hour": 0})
+        self.assertEqual({key: listing["settings"][key] for key in ("provider", "model", "effective_model",
+                                                                    "max_per_hour", "min_interval_s",
+                                                                    "model_calls_last_hour")},
+                         {"provider": "anthropic", "model": "claude-haiku-5", "effective_model": "claude-haiku-5",
+                          "max_per_hour": 12, "min_interval_s": 5, "model_calls_last_hour": 0})
         self.json_request("POST", "/hub/api/screen/x9-lab", {}, self.OPERATOR)
         self.assertEqual(self.json_request("GET", "/hub/api/screen", headers=self.VIEWER)[1]["settings"]
                          ["model_calls_last_hour"], 1)

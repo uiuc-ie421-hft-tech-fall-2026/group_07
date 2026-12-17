@@ -142,6 +142,10 @@ many are new), each open finding with new ones marked, the latest proposals and
 what came of them (with a link to decide on the Hub page), and a link to the
 latest report. Operators get **Run the check now**, which runs a sweep in
 kvm-hub and then proposes what it found. Admins get the **Run every day** switch.
+When the page is focused on one server (`#server-<name>`), the card lists only
+the findings and proposals whose `server` is that one, with its own counts
+("2 findings, 1 new on x10."); running the check and the report still cover
+every server, and the buttons say so.
 
 ## API
 

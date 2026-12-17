@@ -4,9 +4,10 @@
     <meta charset="utf-8" />
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js"></script>
+    <script src="ui_prefs.js?v=dash1"></script>
     <link rel="stylesheet" href="styles.css?v=multibmc1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
+    <link rel="stylesheet" href="dashboard.css?v=dash1" />
     <script src="poll.js?v=perf1" defer></script>
     <script src="triage_rules.js" defer></script>
     <script src="edac_finding.js" defer></script>
@@ -29,7 +30,8 @@
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js?v=focus1" defer></script>
-    <script src="rack.js?v=focus1" defer></script>
+    <script src="rack.js?v=dash1" defer></script>
+    <script src="dashboard.js?v=dash1" defer></script>
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="console_frames.js?v=multibmc1" defer></script>
     <script src="app.js?v=focus1" defer></script>
@@ -40,7 +42,7 @@
       <!-- Top bar: identity, live status, session -->
       <header class="topbar">
         <div class="brand">
-          <a id="brand-home" class="brand-home" href="/#rack" title="Home: the rack view">
+          <a id="brand-home" class="brand-home" href="/#rack" title="Home: the dashboard">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <rect x="2" y="3" width="20" height="8" rx="1.5"/>
             <rect x="2" y="13" width="20" height="8" rx="1.5"/>
@@ -84,9 +86,10 @@
         <div class="rack-intro">
           <span id="rack-eyebrow" class="rack-eyebrow">SYS://FLEET</span>
           <h1>THE<br>DATACENTER<span class="rack-cursor">_</span></h1>
-          <p>Every server at its place in the rack. Pick one to open its console or details.</p>
+          <p>Every server at a glance. Pick one to open its console or details.</p>
           <div class="rack-mode-switch" role="group" aria-label="View mode">
-            <button id="rack-mode-2d" type="button" aria-pressed="true">[ 2D RACK ]</button>
+            <button id="rack-mode-dash" type="button" aria-pressed="true">[ DASHBOARD ]</button>
+            <button id="rack-mode-2d" type="button" aria-pressed="false">[ 2D RACK ]</button>
             <button id="rack-mode-3d" type="button" aria-pressed="false">[ 3D WALK ]</button>
           </div>
           <div id="rack-legend" class="rack-legend" aria-live="polite">Loading the rack layout…</div>
@@ -101,6 +104,15 @@
           <div class="rack-camera-help">W A S D move <span>·</span> Drag look <span>·</span> Scroll zoom</div>
           <button id="rack-reset" class="rack-reset" type="button" title="Reset camera angle">Reset view</button>
         </div>
+        <section id="dashboard" class="dash" aria-label="Servers dashboard" hidden>
+          <div class="dash-head">
+            <span>SERVERS</span>
+            <strong id="dashboard-count">…</strong>
+            <a class="dash-head-link" href="/servers.html">Servers page ↗</a>
+          </div>
+          <p id="dashboard-note" class="dash-note" role="status">Loading the servers…</p>
+          <div id="dashboard-grid" class="dash-grid" aria-live="polite"></div>
+        </section>
         <section id="rack-elevation" class="rack-physical" aria-label="Rack elevation" hidden>
           <div class="rack-physical-head">
             <span>RACK ELEVATION</span>
@@ -156,7 +168,6 @@
           <h2 id="rack-detail-name">Server</h2>
           <p id="rack-hint">Loading the rack layout…</p>
           <div class="rack-detail-meta"><span id="rack-detail-slot">—</span><span id="rack-power">Power checking…</span><span id="rack-bmc">State checking…</span></div>
-          <button id="rack-select" class="rack-select" type="button" hidden>Select connected server</button>
           <button id="rack-open" class="rack-open" type="button" disabled><span id="rack-open-label">Open console</span> <span aria-hidden="true">↗</span></button>
           <a id="rack-info" class="rack-info-link" href="/servers.html" hidden><span aria-hidden="true">⚠</span> Fill in server info</a>
         </div>
