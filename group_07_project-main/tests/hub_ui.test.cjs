@@ -114,6 +114,7 @@ async function hubPage(options = {}) {
       const match = /\/hub\/api\/agent\/conversations\/(\w+)$/.exec(url);
       if (match) return new Promise((resolve) => waiting.push({ id: match[1], resolve }));
       sent.push([url, (init && init.method) || "GET", init && init.body ? JSON.parse(init.body) : undefined]);
+      if (options.routes && options.routes[url]) return options.routes[url]();
       if (url === "/hub/api/agent") return reply(agent);
       if (url === "/hub/api/screen") return reply({ servers: [], settings: options.screen || null });
       return reply({ hosts: [], snippets: {}, tokens: [], uplink: {}, management: {} });
@@ -125,10 +126,11 @@ async function hubPage(options = {}) {
   return {
     nodes, waiting, sent,
     // Answers a conversation fetch (the oldest, or the one for `id`) with that conversation.
-    async answer(busy, id) {
+    async answer(busy, id, extra) {
       const at = id ? waiting.findIndex((call) => call.id === id) : 0;
       const [call] = waiting.splice(at, 1);
-      call.resolve(reply({ id: call.id, kind: "chat", busy, events: [{ type: "user", text: "about " + call.id }] }));
+      call.resolve(reply({ id: call.id, kind: "chat", busy, events: [{ type: "user", text: "about " + call.id }],
+        ...(extra || {}) }));
       await settle();
       await settle();
     },
@@ -256,4 +258,68 @@ test("viewers get no chat, memory or check controls, and operators keep them", a
   const operator = await hubPage({ agent: { role: "operator" } });
   assert.deepEqual(["chat-form", "memory-form", "agent-watch-now"].map((id) => operator.nodes[id].hidden),
     [false, false, false]);
+});
+
+// ---- approvals and the settings' scope (review findings A3, A8, A9) -------------------------
+
+function findButton(node, label) {
+  if (node.tag === "button" && node.textContent === label) return node;
+  for (const child of node.children || []) {
+    const found = findButton(child, label);
+    if (found) return found;
+  }
+  return null;
+}
+
+test("a decision names the proposal it was made on, with a literal boolean", () => {
+  const { decisionBody } = require("../web/hub.js");
+  const card = { id: "p1234", digest: "abcd", name: "power", level: "control" };
+  assert.deepEqual(decisionBody("aaaaaaaaaaaa", card, true),
+    { conversation: "aaaaaaaaaaaa", proposal: "p1234", digest: "abcd", approve: true });
+  assert.equal(decisionBody("aaaaaaaaaaaa", card, "yes").approve, false);
+});
+
+test("the Approve button decides the card it was drawn for, and a stale card reloads", async () => {
+  const conflict = () => ({ ok: false, status: 409,
+    json: async () => ({ error: "that approval request is out of date" }) });
+  const page = await hubPage({ routes: { "/hub/api/agent/decide": conflict } });
+  const first = { id: "p-first", digest: "d1", name: "identify_led", level: "control", title: "Chassis identify LED",
+    arguments: { seconds: 5 } };
+  const picked = page.pick("aaaaaaaaaaaa");
+  await page.answer(false, "aaaaaaaaaaaa", { awaiting: first });
+  await picked;
+  const approve = findButton(page.nodes["chat-log"], "Approve");
+  assert.ok(approve);
+  approve.listeners.click();
+  await settle();
+  const [, method, body] = page.sent.find(([url]) => url === "/hub/api/agent/decide");
+  assert.equal(method, "POST");
+  assert.deepEqual(body, { conversation: "aaaaaaaaaaaa", proposal: "p-first", digest: "d1", approve: true });
+  // The hub refused it as stale: the page shows the error and fetches the conversation as it is now.
+  assert.equal(page.nodes["hub-error"].hidden, false);
+  assert.match(page.nodes["hub-error"].textContent, /out of date/);
+  assert.equal(page.waiting.at(-1).id, "aaaaaaaaaaaa");
+});
+
+test("the settings say what is in effect, scope by scope, and never 'fully autonomous'", async () => {
+  const { scopeLines } = require("../web/hub.js");
+  const scopes = [
+    { scope: "chat", title: "Chat with a person", lines: ["Server tools up to access=control.", "More."] },
+    { scope: "timer", title: "Health checks", lines: ["Every 15 minutes: read-only."] }];
+  assert.deepEqual(scopeLines(scopes),
+    ["Chat with a person: Server tools up to access=control. More.", "Health checks: Every 15 minutes: read-only."]);
+  assert.deepEqual(scopeLines(undefined), []);
+  const page = await hubPage({ agent: { role: "admin", scopes } });
+  assert.match(text(page.nodes["agent-scopes"]), /Health checks: Every 15 minutes: read-only\./);
+  const html = fs.readFileSync(path.join(__dirname, "../web/hub.html"), "utf8");
+  assert.doesNotMatch(html, /fully autonomous/);
+  assert.match(html, /id="agent-scopes"/);
+});
+
+test("a settings save names the revision it was loaded from", async () => {
+  const page = await hubPage({ agent: { role: "admin", config: { PROVIDER: "off", keys: [], REVISION: "rev-1" } } });
+  await page.nodes["agent-form"].listeners.submit({ preventDefault() {} });
+  await settle();
+  const [, , body] = page.sent.find(([url, verb]) => url === "/hub/api/agent" && verb === "PUT");
+  assert.equal(body.REVISION, "rev-1");
 });

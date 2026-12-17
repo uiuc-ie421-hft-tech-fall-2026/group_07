@@ -541,7 +541,10 @@ class BiosApiTest(GatewayCase if GatewayCase else unittest.TestCase):
         plan = body["plan"]
         self.assertEqual(self.json_request("GET", f"/hub/api/bios/plans/{plan['id']}", headers=viewer)[1]["plan"]["id"],
                          plan["id"])
-        decide = {"conversation": plan["conversation"], "approve": True}
+        awaiting = self.json_request("GET", f"/hub/api/agent/conversations/{plan['conversation']}",
+                                     headers=op)[1]["awaiting"]
+        decide = {"conversation": plan["conversation"], "approve": True, "proposal": awaiting["id"],
+                  "digest": awaiting["digest"]}
         status, body = self.json_request("POST", "/hub/api/agent/decide", decide, op)
         self.assertEqual(status, 400)
         self.assertIn("only an admin", body["error"])

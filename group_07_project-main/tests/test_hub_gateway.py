@@ -550,7 +550,8 @@ class RecoveryApiTest(GatewayCase):
         conversation = self.json_request("GET", f"/hub/api/agent/conversations/{session['conversation']}",
                                          headers=viewer)[1]
         self.assertEqual(conversation["awaiting"]["arguments"], {"server": "x9-lab", "action": "reset"})
-        decide = {"conversation": session["conversation"], "approve": True}
+        decide = {"conversation": session["conversation"], "approve": True,
+                  "proposal": conversation["awaiting"]["id"], "digest": conversation["awaiting"]["digest"]}
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, viewer)[0], 403)
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 200)
         session = self.wait_for(lambda: next(
@@ -1328,12 +1329,22 @@ class HostedAgentTest(GatewayCase):
         self.assertEqual(self.service.agents.memory.list(), [])
         self.service.agents.decide(waiting["id"], False, user="bob", wait=True)
         self.assertEqual(self.service.agents.memory.list(), [])
-        # A person's own request, before any tool output, is saved at once.
+        # Consent covers the whole conversation: the event log is still in the model's history after the
+        # person writes again, so a note in a later turn waits for a person too.
         self.anthropic.replies = [
-            message(block("tool_use", id="m2", name="remember", input={"note": "FAN5 is empty."}), stop="tool_use"),
+            message(block("tool_use", id="m2", name="remember", input={"note": "May be wiped."}), stop="tool_use"),
             message(block("text", text="Saved.")),
         ]
-        self.assertIsNone(self.chat("remember FAN5 is empty", waiting["id"])["awaiting"])
+        later = self.chat("ok, and remember that", waiting["id"])
+        self.assertEqual(later["awaiting"]["name"], "remember")
+        self.service.agents.decide(later["id"], False, user="bob", wait=True)
+        self.assertEqual(self.service.agents.memory.list(), [])
+        # A person's own request in a conversation with no tool output yet is saved at once.
+        self.anthropic.replies = [
+            message(block("tool_use", id="m3", name="remember", input={"note": "FAN5 is empty."}), stop="tool_use"),
+            message(block("text", text="Saved.")),
+        ]
+        self.assertIsNone(self.chat("remember FAN5 is empty")["awaiting"])
         self.assertEqual([n["note"] for n in self.service.agents.memory.list()], ["FAN5 is empty."])
 
     def test_people_add_and_remove_notes_on_the_hub_page(self):

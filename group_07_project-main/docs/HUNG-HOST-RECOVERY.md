@@ -115,7 +115,7 @@ All routes need a console sign-in.
 | `GET /hub/api/agent/recovery/runs` | any | Read-only evaluation records (below) |
 | `POST /hub/api/agent/recovery/plan` | operator | `{"server", "expected_first_tests"?, "fault_injected_at"?}` for the next proposal; audited |
 | `POST /hub/api/agent/recovery/check` | operator | Check one server now and propose if the rule holds |
-| `POST /hub/api/agent/decide` | operator | The Hub page's Approve/Decline (`{"conversation", "approve"}`) |
+| `POST /hub/api/agent/decide` | operator | The Hub page's Approve/Decline (`{"conversation", "proposal", "digest", "approve"}`, from the conversation's `awaiting`; 409 if that card is no longer waiting) |
 
 Sessions are saved in `/var/lib/kvm/agent/recovery.json` (0600; the last 100).
 To print the evaluation records on the hub without the API, run

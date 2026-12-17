@@ -160,10 +160,22 @@
     return { approve: true, decline: true, note: "" };
   }
 
+  // The body of a decision on one approval card: it names the proposal the person saw (its id and
+  // digest), so a stale tab or a repeated click can never decide a later card (agent.py decide).
+  function decisionBody(conversationId, awaiting, approve) {
+    return { conversation: conversationId, proposal: awaiting.id, digest: awaiting.digest, approve: approve === true };
+  }
+
+  // "In effect now" on the Hub page: what the agent may do in each scope, from the hub (agent.py
+  // effective_scopes).
+  function scopeLines(scopes) {
+    return (scopes || []).map((scope) => scope.title + ": " + (scope.lines || []).join(" "));
+  }
+
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { memoryLine, conversationLabel, runReplyNote, snippetFor, describeEvent, modelGroups, parseChoice,
       keyOptions, autoLabel, OTHER_MODEL, screenProvider, screenModelPlaceholder, screenWarning, screenUsageLine,
-      screenBody, approvalView };
+      screenBody, approvalView, decisionBody, scopeLines };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -181,7 +193,11 @@
       throw new Error("signed out");
     }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    if (!response.ok) {
+      const error = new Error(data.error || "HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
     return data;
   }
 
@@ -528,6 +544,9 @@
     $("agent-watch-now").hidden = !operator;
     $("chat-form").hidden = !operator;
     $("memory-form").hidden = !operator;
+    const scopes = $("agent-scopes");
+    scopes.textContent = "";
+    scopeLines(state.agent.scopes).forEach((line) => scopes.appendChild(el("div", {}, line)));
     renderKeys();
     fillScreenFields();
     fillModelFields();
@@ -634,6 +653,8 @@
       ACCESS: $("agent-access").value, CONFIRM: $("agent-confirm").value, EFFORT: $("agent-effort").value,
       WATCH_INTERVAL_MIN: $("agent-watch").value || "0",
       SUMMARY_AUTO: $("agent-summary-auto").checked ? "1" : "0",
+      // The settings this form was loaded from: a save over someone else's newer change is refused.
+      REVISION: state.agent.config.REVISION,
     }, activeKeyChoices(), screenFormBody());
     try {
       await api("agent", { method: "PUT", body: JSON.stringify(body) });
@@ -643,6 +664,11 @@
       await loadAgent();
     } catch (error) {
       showError(error);
+      if (error.status === 409) {
+        await loadAgent().catch(() => {});
+        $("agent-status").textContent = "Not saved: the settings were changed elsewhere. The form now shows them; " +
+          "make your change again.";
+      }
     }
   }
 
@@ -690,16 +716,17 @@
       const box = el("div", { class: "chat-approval" });
       box.appendChild(el("strong", {}, "The agent wants to: " + conversation.awaiting.title));
       box.appendChild(el("pre", { class: "hub-mono" }, JSON.stringify(conversation.awaiting.arguments, null, 1)));
-      const view = approvalView(conversation.awaiting, state.agent && state.agent.role);
+      const awaiting = conversation.awaiting;
+      const view = approvalView(awaiting, state.agent && state.agent.role);
       const row = el("div", { class: "hub-row" });
       if (view.approve) {
         const yes = el("button", { class: "btn btn-primary", type: "button" }, "Approve");
-        yes.addEventListener("click", () => decide(true));
+        yes.addEventListener("click", () => decide(conversation.id, awaiting, true));
         row.appendChild(yes);
       }
       if (view.decline) {
         const no = el("button", { class: "btn", type: "button" }, "Decline");
-        no.addEventListener("click", () => decide(false));
+        no.addEventListener("click", () => decide(conversation.id, awaiting, false));
         row.appendChild(no);
       }
       if (view.note) row.appendChild(el("span", { class: "hub-note" }, view.note));
@@ -756,14 +783,21 @@
     }
   }
 
-  async function decide(approve) {
+  // Decides the card that was clicked, never whatever the conversation waits for by now.
+  async function decide(conversationId, awaiting, approve) {
     try {
-      state.conversation = await api("agent/decide", { method: "POST", body: JSON.stringify({
-        conversation: state.conversation.id, approve }) });
+      const next = await api("agent/decide", { method: "POST",
+        body: JSON.stringify(decisionBody(conversationId, awaiting, approve)) });
+      if (!state.conversation || state.conversation.id !== conversationId) return;  // another one is open now
+      state.conversation = next;
       renderConversation();
       pollConversation();
     } catch (error) {
       showError(error);
+      // A stale card (decided elsewhere, or replaced): show the conversation as it is now.
+      if (error.status === 409 && state.conversation && state.conversation.id === conversationId) {
+        await openConversation(conversationId).catch(() => {});
+      }
     }
   }
 

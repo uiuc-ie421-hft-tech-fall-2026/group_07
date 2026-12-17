@@ -66,8 +66,11 @@ class HungOsRunTest(GatewayCase):
         for session in sessions:
             if prompted and session["state"] == "awaiting_approval" and session["id"] not in self.approvals:
                 self.approvals.append(session["id"])
+                awaiting = self.json_request("GET", f"/hub/api/agent/conversations/{session['conversation']}",
+                                             headers={"Cookie": "session=op"})[1]["awaiting"]
                 status, _ = self.json_request("POST", "/hub/api/agent/decide",
-                                              {"conversation": session["conversation"], "approve": True},
+                                              {"conversation": session["conversation"], "approve": True,
+                                               "proposal": awaiting["id"], "digest": awaiting["digest"]},
                                               {"Cookie": "session=op"})
                 self.assertEqual(status, 200)
         time.sleep(0.05)

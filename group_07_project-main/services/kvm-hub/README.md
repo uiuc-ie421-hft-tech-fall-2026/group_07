@@ -36,7 +36,28 @@ marking the newest model of each tier (Sol, Luna, Opus, Sonnet, Haiku, ...); the
 those unless **Show older models** is ticked, and accepts any typed model name. A key saved in
 `agent.conf` by an older version moves into the list on start. Other settings live in
 `/etc/kvm/agent.conf` (0600). Tool calls the `CONFIRM` policy covers pause the conversation until a person
-approves or declines on the Hub page; the decision and the call are both audited. `WATCH_INTERVAL_MIN`
+approves or declines on the Hub page; the decision and the call are both audited.
+
+Approvals are strict:
+
+- Each paused call gets a server-issued, one-use proposal id and a digest of its exact name and arguments.
+  `POST /hub/api/agent/decide` must send `{"conversation", "proposal", "digest", "approve"}` with `approve`
+  a literal `true` or `false`; a missing or mistyped field is a 400, and a decision for a card that is no
+  longer waiting (another tab, a repeated click) is a 409. A model reply that gives two tool calls the same
+  id runs neither.
+- A decline is final, whatever the settings say by the time the run resumes.
+- Before every call that changes something (a server, the settings or the memory), the hub re-reads the
+  settings and asks kvm-web for the person's current role. The lower access, the stricter `CONFIRM`, and
+  the lower of the role they wrote with and their role now apply. If the agent was turned off or their
+  session has ended, nothing is changed.
+- A person's message starts a job: at most `MAX_STEPS` model turns, `TOOL_CALLS_PER_TURN` x `MAX_STEPS`
+  tool calls and `JOB_MAX_SECONDS` of work (`agent.py`). Waiting for an approval does not count, and
+  resuming after one does not refill the budget.
+
+`PUT /hub/api/agent` may send `REVISION` (from `GET /hub/api/agent`'s `config`); if the settings changed
+since, the save is refused with a 409. The Hub page always sends it. Saves are serialized and written
+through a unique temporary file. `GET /hub/api/agent` also returns `scopes`: what the agent may do in
+chat, in health checks and in event runs with the current settings, shown on the Hub page. `WATCH_INTERVAL_MIN`
 runs a read-only health check on a timer and records alerts in `/var/lib/kvm/agent/alerts.jsonl`.
 The last 40 conversations are saved in `/var/lib/kvm/agent/conversations.json` (0600; text only, no
 API keys, model history or screenshots) and come back after a restart. A run cut short by the restart, or
@@ -47,7 +68,10 @@ The agent also has tools for itself. `hub_settings` and `change_hub_settings` re
 settings from chat (admins only; provider, address, access and approval-policy changes wait for an admin's
 approval; the API key stays on the Hub page). `remember` and `forget` keep short notes people tell it
 about servers in `/var/lib/kvm/agent/memory.json` (`agent_memory.py`); every chat and health check sees
-them, only chats with a person change them, and the Hub page lists them with Forget buttons. A health
+them, only chats with a person change them, and the Hub page lists them with Forget buttons. Health
+checks, summaries, image checks and playbooks never change them. A person's request covers a note only
+while the conversation holds no tool output: tool output from any earlier turn stays in the model's
+context, so once the agent has read any, each note it makes waits for a person's approval. A health
 check started from the Hub page opens in the chat; replying turns it into a chat with the chat model and
 the agent's normal access, carrying the check's record.
 

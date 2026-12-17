@@ -19,11 +19,13 @@ also rewrites the Servers page's fleet summary when a server's state changes
 """
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -45,7 +47,12 @@ OPENAI_URL = "https://api.openai.com/v1"
 ACCESS_LEVELS = ("read", "control", "full")
 # The most a person of each console role may have the agent do, by asking for it or approving it.
 ROLE_ACCESS = {"viewer": "read", "operator": "control", "admin": "full"}
-CONFIRM_POLICIES = ("control", "destructive", "never")
+CONFIRM_POLICIES = ("control", "destructive", "never")  # strictest first
+# A job is what one person's message (or one unattended run) sets going; resuming it after an approval
+# does not refill its budget. MAX_STEPS bounds its model turns; these bound its tool calls and the time
+# the hub spends working on it (waiting for a person is not counted).
+TOOL_CALLS_PER_TURN = 8
+JOB_MAX_SECONDS = 1800
 EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
 DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "", "local": ""}
 # With no model picked for a role, take the provider's listed model whose id contains this word:
@@ -164,8 +171,78 @@ def level_allowed(level, cap):
     return ACCESS_LEVELS.index(level) <= ACCESS_LEVELS.index(cap)
 
 
+def lower_access(*levels):
+    """The lowest of some access levels; None entries are ignored."""
+    return min((level for level in levels if level is not None), key=ACCESS_LEVELS.index)
+
+
+def lower_role(*roles):
+    """The lowest of some console roles (an unknown one counts as viewer); None entries are ignored, and
+    all None is None (no role cap)."""
+    order = list(ROLE_ACCESS)
+    known = [role for role in roles if role is not None]
+    return min(known, key=lambda role: order.index(role) if role in order else -1) if known else None
+
+
+def stricter_confirm(*policies):
+    """The approval policy that asks about the most."""
+    return min(policies, key=CONFIRM_POLICIES.index)
+
+
+def call_digest(name, args):
+    """Names one tool call's exact content: an approval is for this and nothing else."""
+    text = json.dumps({"name": name, "arguments": args}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def changes_state(name, args):
+    """Whether a call may change something: a server, the hub's settings or the agent's memory."""
+    if spec_for(name) is None or not isinstance(args, dict):
+        return False  # _gate refuses it
+    return name in MEMORY_TOOLS or call_level(name, args) != "read"
+
+
+def effective_scopes(values, grants=()):
+    """What the hub agent may do with these settings, scope by scope, for the Hub page. `grants`: lines
+    for standing grants other settings make (e.g. the routine clear's own access)."""
+    playbooks = ("Recovery, BIOS, routine and fan playbooks always wait for a person's approval, whatever the "
+                 "approval policy says.")
+    if values.get("PROVIDER", "off") == "off":
+        return [{"scope": "all", "title": "Off", "lines": ["The hub agent is off: no chats, health checks or "
+                                                           "summaries call a model.", playbooks, *grants]}]
+    access, policy = values.get("ACCESS", "read"), values.get("CONFIRM", "control")
+    asks = {"control": "Asks a person before every change to a server.",
+            "destructive": "Asks a person before power-offs, resets and other destructive actions; other changes "
+                           "within the access above run without asking.",
+            "never": "Runs server actions within the access above without asking."}[policy]
+    chat = [f"Server tools up to access={access}, and never more than the person's role allows: operators up to "
+            "control, admins up to full.",
+            asks,
+            "Always waits for an admin before changing the providers, keys, endpoint address, access or approval "
+            "policy; only admins may change the agent's settings at all.",
+            "Notes the agent saves after it has read any tool output in the conversation wait for a person.",
+            "A person approves only what their role allows: operators approve control actions; full-access "
+            "actions and settings changes need an admin.",
+            f"Each message gets at most {values.get('MAX_STEPS', '16')} model turns, including turns after "
+            "approvals."]
+    minutes = values.get("WATCH_INTERVAL_MIN", "0")
+    timer = [("Every " + minutes + " minutes" if minutes not in ("", "0") else "Only when started from this page")
+             + ": read-only. It never changes a server, the settings or the memory, and records an alert when "
+             "something needs a person."]
+    events = [("Rewrites the Servers summary when a server's state changes"
+               if values.get("SUMMARY_AUTO", "1") == "1" else "Writes the Servers summary only when asked")
+              + "; summaries and console image checks are read-only.", playbooks, *grants]
+    return [{"scope": "chat", "title": "Chat with a person", "lines": chat},
+            {"scope": "timer", "title": "Health checks", "lines": timer},
+            {"scope": "event", "title": "Event runs", "lines": events}]
+
+
 class AgentError(Exception):
     pass
+
+
+class AgentConflict(AgentError):
+    """A stale or repeated request: the state it was made against has changed (HTTP 409)."""
 
 
 # --- configuration ---------------------------------------------------------------
@@ -302,9 +379,18 @@ def annotate_models(provider, info):
 
 
 class AgentConfig:
+    """agent.conf. Writes are serialized (one lock per file in this process) and atomic (a unique temporary
+    file, then a rename). `REVISION` in the loaded values names the file's content: a save that passes the
+    revision it was edited from is refused with AgentConflict when the file has changed since."""
+
+    _locks = {}
+    _locks_guard = threading.Lock()
+
     def __init__(self, path=None, keys_path=None):
         self.path = Path(path or os.environ.get("KVM_AGENT_CONF") or AGENT_CONF)
         self.keys = KeyStore(keys_path or os.environ.get("KVM_AGENT_KEYS") or self.path.with_name("agent-keys.json"))
+        with self._locks_guard:
+            self.lock = self._locks.setdefault(str(self.path.resolve()), threading.RLock())
 
     def migrate_keys(self):
         """Move a key saved in the settings themselves (before key lists) into the key list."""
@@ -319,16 +405,18 @@ class AgentConfig:
         return entry
 
     def load(self):
-        values = dict(DEFAULTS)
         try:
-            saved = parse_conf(self.path.read_text())
+            raw = self.path.read_bytes()
         except OSError:
-            saved = {}
-        values.update(saved)
+            raw = b""
+        values = dict(DEFAULTS)
+        saved = parse_conf(raw.decode("utf-8", "replace"))
+        values.update((key, value) for key, value in saved.items() if key != "REVISION")
         # Files written before OpenAI had its own entry (they have no WATCH_MODEL line) used
         # "openai" for a local OpenAI-compatible endpoint, which is "local" now.
         if saved and "WATCH_MODEL" not in saved and values["PROVIDER"] == "openai" and values["BASE_URL"]:
             values["PROVIDER"] = "local"
+        values["REVISION"] = hashlib.sha256(raw).hexdigest()[:16]
         return values
 
     def public(self, values=None):
@@ -341,34 +429,49 @@ class AgentConfig:
         shown["keys"] = self.keys.list()
         return shown
 
-    def update(self, changes):
-        values = self.load()
-        clear_api_key = False
-        for key, value in changes.items():
-            key = key.upper()
-            if key == "CLEAR_API_KEY":
-                clear_api_key = str(value).strip().lower() in ("1", "true", "yes", "on")
-                continue
-            if key not in DEFAULTS:
-                raise AgentError(f"unknown setting {key}")
-            value = str(value).strip()
-            if "\n" in value or "\r" in value:
-                raise AgentError(f"{key} must be one line")
-            if key == "API_KEY" and value == "":
-                continue  # empty means "keep the saved key"; CLEAR_API_KEY removes it
-            values[key] = value
-        if clear_api_key:
-            values["API_KEY"] = ""
-        self.validate(values)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix(".tmp")
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write("# Hosted agent settings (kvm-hub). Edited from the console's Hub page.\n")
-            for key in DEFAULTS:
-                handle.write(f"{key}={values[key]}\n")
-        os.replace(temp, self.path)
-        return values
+    def update(self, changes, revision=None):
+        """Apply `changes` to the saved settings. With `revision` (from load()), refuse with AgentConflict
+        if the file has changed since; without, the changes are applied to whatever is saved now."""
+        with self.lock:
+            values = self.load()
+            if revision is not None and str(revision) != values["REVISION"]:
+                raise AgentConflict("the hub agent's settings were changed elsewhere since you loaded them; "
+                                    "reload them and save again")
+            clear_api_key = False
+            for key, value in changes.items():
+                key = key.upper()
+                if key == "CLEAR_API_KEY":
+                    clear_api_key = str(value).strip().lower() in ("1", "true", "yes", "on")
+                    continue
+                if key not in DEFAULTS:
+                    raise AgentError(f"unknown setting {key}")
+                value = str(value).strip()
+                if "\n" in value or "\r" in value:
+                    raise AgentError(f"{key} must be one line")
+                if key == "API_KEY" and value == "":
+                    continue  # empty means "keep the saved key"; CLEAR_API_KEY removes it
+                values[key] = value
+            if clear_api_key:
+                values["API_KEY"] = ""
+            self.validate(values)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            text = "# Hosted agent settings (kvm-hub). Edited from the console's Hub page.\n" + "".join(
+                f"{key}={values[key]}\n" for key in DEFAULTS)
+            fd, temp = tempfile.mkstemp(prefix=self.path.name + ".", suffix=".tmp", dir=self.path.parent)
+            try:
+                with os.fdopen(fd, "w") as handle:  # mkstemp makes it 0600
+                    handle.write(text)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temp, self.path)
+            except BaseException:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+                raise
+            values["REVISION"] = hashlib.sha256(text.encode()).hexdigest()[:16]
+            return values
 
     def validate(self, values):
         checks = {"PROVIDER": PROVIDERS, "WATCH_PROVIDER": ("",) + PROVIDERS[1:], "SCREEN_PROVIDER": ("",) + PROVIDERS,
@@ -770,8 +873,10 @@ class Conversation:
         self.provider = None      # set by whoever starts it; None after a restart until a person replies
         self.messages = []
         self.events = []
-        self.pending = None       # {"calls": [...], "results": [...], "decisions": {id: bool}}
-        self.awaiting = None      # the call waiting for a person
+        # {"calls": [...], "results": [...], "duplicates": {provider call ids used twice},
+        #  "decisions": {proposal id: (approved, user, digest)}}
+        self.pending = None
+        self.awaiting = None      # the proposal waiting for a person: its server-issued id and digest, the call
         self.busy = False
         self.created = self.updated = time.time()
         self.lock = threading.Lock()
@@ -780,7 +885,16 @@ class Conversation:
         self.user = None          # and their name
         self.started_as = kind    # watch and summary runs become chats when a person replies
         self.log = []             # plain-text record, handed to the chat model when a run becomes a chat
-        self.tool_output_seen = False  # the model has read tool output since the person last wrote
+        # The model has read tool output somewhere in this conversation's history. Memory consent covers
+        # the whole conversation, not one turn: output from an earlier turn stays in the model's context,
+        # so once it has read any, every note it makes waits for a person.
+        self.tool_output_seen = False
+        # The current job (see TOOL_CALLS_PER_TURN): the settings it started with and what is left of its
+        # budget. Approvals resume it; only a person's new message starts another.
+        self.job = None
+        # Returns the console role the person who wrote last has now (None once their session has ended);
+        # checked before every call that changes something. Not saved.
+        self.actor = None
 
     def event(self, kind, **fields):
         self.events.append({"type": kind, "time": time.time(), **fields})
@@ -984,7 +1098,9 @@ class AgentHost:
             raise AgentError(f"no such conversation (the hub keeps the last {self.MAX_CONVERSATIONS})")
         return conversation
 
-    def chat(self, text, conversation_id=None, user="console", wait=False, kind="chat", role=None):
+    def chat(self, text, conversation_id=None, user="console", wait=False, kind="chat", role=None, actor=None):
+        """A person's message. `role` is their console role now; `actor`, if given, returns their role
+        at any later moment (None once their session has ended), and is asked before each change."""
         text = (text or "").strip()
         if not text:
             raise AgentError("say something")
@@ -1002,7 +1118,6 @@ class AgentHost:
             if conversation.awaiting:
                 raise AgentError("approve or decline the pending action first")
             model_text = text
-            conversation.tool_output_seen = False
             if conversation.kind != "chat" or conversation.provider is None:
                 model_text = self._continue_as_chat(conversation, values) + text
                 # The record handed over includes the earlier tool output.
@@ -1010,6 +1125,8 @@ class AgentHost:
             conversation.busy = True
             conversation.role = role
             conversation.user = user
+            conversation.actor = actor
+            conversation.job = self._new_job(values)
             conversation.event("user", text=text, user=user)
             conversation.log.append(f"Person ({user}): {text}")
             conversation.messages.append(conversation.provider.user(model_text))
@@ -1049,30 +1166,40 @@ class AgentHost:
         return (f"Earlier in this conversation the hub {activity} {label} on its own{access_note}. Its record:\n\n"
                 f"{record}\n\nA person now replies to it:\n")
 
-    def decide(self, conversation_id, approve, user="console", wait=False, role=None):
+    def decide(self, conversation_id, approve, user="console", wait=False, role=None, proposal=None, digest=None):
+        """A person's decision on the proposal waiting in a conversation. `approve` must be True or False.
+        `proposal` and `digest` name the card the person saw (the Hub API requires them): a decision for
+        any other proposal, or a second one for the same, is refused with AgentConflict. In-process
+        callers may leave them out to decide whatever is waiting."""
+        if not isinstance(approve, bool):
+            raise AgentError("approve must be true or false")
         conversation = self.get(conversation_id)
-        values = self.config.load()
         with conversation.lock:
-            if not conversation.awaiting:
-                raise AgentError("nothing is waiting for approval")
-            if approve and conversation.awaiting["name"] == "change_hub_settings" and role not in (None, "admin"):
+            awaiting = conversation.awaiting
+            if not awaiting:
+                raise AgentConflict("nothing is waiting for approval: it was decided already or withdrawn")
+            if (proposal, digest) != (None, None) and (proposal != awaiting["id"] or digest != awaiting["digest"]):
+                raise AgentConflict("that approval request is out of date; reload the conversation and decide "
+                                    "the one it shows now")
+            if approve and awaiting["name"] == "change_hub_settings" and role not in (None, "admin"):
                 raise AgentError("only an admin can approve changes to the hub agent's settings")
-            level = conversation.awaiting.get("level") or "full"
+            level = awaiting.get("level") or "full"
             if approve and role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
                 raise AgentError(f"this action needs access={level}; only an admin can approve it")
-            call_id = conversation.awaiting["id"]
-            conversation.pending["decisions"][call_id] = (bool(approve), user)
-            conversation.event("approved" if approve else "declined", name=conversation.awaiting["name"],
-                               user=user)
+            conversation.pending["decisions"][awaiting["id"]] = (approve, user, awaiting["digest"])
+            conversation.event("approved" if approve else "declined", name=awaiting["name"], user=user)
             self.hub.audit({"tool": "agent_approval", "actor": user, "ok": True,
-                            "arguments": {"call": conversation.awaiting["name"], "approve": bool(approve),
-                                          "conversation": conversation.id}})
+                            "arguments": {"call": awaiting["name"], "approve": approve,
+                                          "conversation": conversation.id, "proposal": awaiting["id"]}})
             conversation.awaiting = None
             conversation.busy = True
         self._save_conversations()
         handler = self.proposals.pop(conversation.id, None)
         if handler is not None:
-            return self._decide_proposal(conversation, handler, bool(approve), user, wait)
+            return self._decide_proposal(conversation, handler, approve, user, wait)
+        # The run resumes the job it paused: the settings it started with (each call is also checked
+        # against the current ones) and what is left of its budget.
+        values = conversation.job["values"] if conversation.job else self.config.load()
         return self._start(conversation, values, wait)
 
     # Playbook proposals ---------------------------------------------------------------
@@ -1092,14 +1219,18 @@ class AgentHost:
         conversation.event("assistant", text=text)
         conversation.log += [f"Hub (playbook): {title}", f"Agent: {text}"]
         conversation.pending = {"calls": [], "results": [], "decisions": {}}
-        conversation.awaiting = {"id": "proposal_" + uuid.uuid4().hex[:8], "name": call["name"],
-                                 "arguments": call["arguments"], "level": call_level(call["name"], call["arguments"]),
-                                 "title": title}
+        conversation.awaiting = self._proposal(call["name"], call["arguments"], title)
         conversation.event("approval", **conversation.awaiting)
         self.proposals[conversation.id] = handler
         self._remember(conversation)
         self._save_conversations()
         return conversation
+
+    @staticmethod
+    def _proposal(name, arguments, title):
+        """What a person is asked to approve: a server-issued, one-use id and the digest of the exact call."""
+        return {"id": "p" + uuid.uuid4().hex, "digest": call_digest(name, arguments), "name": name,
+                "arguments": arguments, "level": call_level(name, arguments), "title": title}
 
     def note(self, conversation_id, text, kind="assistant", save=True):
         """Add a line to a playbook's conversation; quietly nothing if it is gone."""
@@ -1332,10 +1463,29 @@ class AgentHost:
             threading.Thread(target=self._run, args=(conversation, values), daemon=True).start()
         return conversation.public()
 
+    @staticmethod
+    def _new_job(values):
+        steps = int(values["MAX_STEPS"])
+        return {"values": dict(values), "turns": steps, "tool_calls": steps * TOOL_CALLS_PER_TURN,
+                "seconds": JOB_MAX_SECONDS, "used": 0.0, "since": None}
+
+    @staticmethod
+    def _job_clock(job, stop=False):
+        """Seconds the job has been worked on, counting the run under way; stop=True banks them (the run
+        pauses or ends)."""
+        since = job["since"]
+        spent = job["used"] + (time.monotonic() - since if since is not None else 0.0)
+        if stop:
+            job["used"], job["since"] = spent, None
+        return spent
+
     def _run(self, conversation, values):
         provider = conversation.provider
         tools = provider.tools(tool_specs(conversation.access))
-        steps = int(values["MAX_STEPS"])
+        if conversation.job is None:
+            conversation.job = self._new_job(values)
+        job = conversation.job
+        job["since"] = time.monotonic()
         handed_over = False
         try:
             while True:
@@ -1344,10 +1494,17 @@ class AgentHost:
                     # decision starts may be under way, so leave busy to it.
                     handed_over = True
                     return
-                if steps <= 0:
-                    conversation.event("error", text=f"stopped after {values['MAX_STEPS']} model turns (MAX_STEPS)")
+                if job["turns"] <= 0:
+                    conversation.event("error", text=f"stopped after {job['values']['MAX_STEPS']} model turns "
+                                                     "(MAX_STEPS)")
                     return
-                steps -= 1
+                if self._job_clock(job) > job["seconds"]:
+                    conversation.event("error", text=f"stopped after {job['seconds'] // 60} minutes of work")
+                    return
+                if self.config.load()["PROVIDER"] == "off":
+                    conversation.event("error", text="stopped: the hub agent was turned off")
+                    return
+                job["turns"] -= 1
                 conversation.messages = compact_history(conversation.messages)
                 reply = provider.complete(SYSTEM_PROMPT + self.memory.prompt(), conversation.messages, tools)
                 conversation.model = getattr(provider, "model", "") or conversation.model
@@ -1360,15 +1517,18 @@ class AgentHost:
                 if reply.stop == "refusal" or not reply.calls:
                     return
                 truncated = reply.stop in ("max_tokens", "length")
+                ids = [call_id for call_id, _, _ in reply.calls]
                 conversation.pending = {"calls": [{"id": call_id, "name": name, "arguments": args,
                                                    "truncated": truncated} for call_id, name, args in reply.calls],
-                                        "results": [], "decisions": {}}
+                                        "results": [], "decisions": {},
+                                        "duplicates": {call_id for call_id in ids if ids.count(call_id) > 1}}
         except Exception as error:  # provider failures must reach the person, not kill the thread
             message = getattr(error, "message", None) or str(error) or type(error).__name__
             conversation.event("error", text=message)
             self._abandon_calls(conversation, message)
         finally:
             if not handed_over:
+                self._job_clock(job, stop=True)
                 with conversation.lock:
                     conversation.busy = False
             self._save_conversations()  # the run's end, or the approval it now waits for
@@ -1388,8 +1548,9 @@ class AgentHost:
             pass
         conversation.pending = None
 
-    def _gate(self, call, values, conversation=None):
-        """run, ask, or a refusal message."""
+    def _gate(self, call, values, conversation=None, actor_role=None):
+        """run, ask, or a refusal message. `actor_role`: the console role the person who asked has now,
+        when known; the lower of it and the role they wrote with applies."""
         name, args = call["name"], call["arguments"]
         spec = spec_for(name)
         if spec is None:
@@ -1405,7 +1566,7 @@ class AgentHost:
         if ACCESS_LEVELS.index(level) > ACCESS_LEVELS.index(access):
             return (f"{name} needs access={level}; the hosted agent is limited to access={access} "
                     "(an admin can raise it on the Hub page)")
-        role = getattr(conversation, "role", None)
+        role = lower_role(getattr(conversation, "role", None), actor_role)
         if role is not None and not level_allowed(level, ROLE_ACCESS.get(role, "read")):
             return (f"{name} needs access={level}, more than a person with the {role} role may have the agent "
                     "do; ask an admin")
@@ -1416,7 +1577,7 @@ class AgentHost:
             # remember; a person confirms notes made after reading any.
             return "ask"
         if name == "change_hub_settings":
-            if conversation is None or conversation.role != "admin":
+            if conversation is None or role != "admin":
                 return "only an admin can change the hub agent's settings; ask an admin, or use the Hub page"
             changes = args.get("changes")
             if not isinstance(changes, dict) or not changes:
@@ -1429,27 +1590,85 @@ class AgentHost:
             return "ask"
         return "run"
 
+    def _current_values(self, job_values):
+        """The job's settings, never looser than the saved ones are now: the lower access, the stricter
+        approval policy, and PROVIDER as saved now."""
+        now = self.config.load()
+        return dict(job_values, ACCESS=lower_access(job_values["ACCESS"], now["ACCESS"]),
+                    CONFIRM=stricter_confirm(job_values["CONFIRM"], now["CONFIRM"]), PROVIDER=now["PROVIDER"])
+
+    @staticmethod
+    def _actor_role(conversation):
+        """(the asking person's console role now, or None if unknown; a refusal message or None)."""
+        if conversation.actor is None:
+            return None, None
+        try:
+            role = conversation.actor()
+        except Exception:  # kvm-web did not answer: do not change anything on a guess
+            return None, "could not confirm the person's console role just now; try again shortly"
+        if role is None:
+            return None, (f"the console session of the person who asked ({conversation.user}) has ended or "
+                          "their role changed; ask again")
+        return role, None
+
+    def _decide_call(self, conversation, call, values):
+        """(run or a refusal, the approver, the settings it runs with), or None to wait for a person.
+
+        A recorded decline is final, whatever the settings are now. An approval covers only the proposal
+        it was given for, once, and the call must still pass the current settings and role."""
+        pending = conversation.pending
+        if call["id"] in pending["duplicates"]:
+            return "the model sent two tool calls with the same id; neither was run", None, values
+        record = None
+        if call.get("proposal"):
+            record = pending["decisions"].pop(call["proposal"]["id"], None)
+            if record is None:
+                return "not run: nobody approved it", None, values
+            approved, approver, digest = record
+            if not approved:
+                return f"a person ({approver}) declined this action", None, values
+            if digest != call["proposal"]["digest"] or digest != call_digest(call["name"], call["arguments"]):
+                return "not run: the approved action does not match this call", None, values
+        values = self._current_values(values)
+        actor_role = None
+        if changes_state(call["name"], call["arguments"]):
+            if values["PROVIDER"] == "off":
+                return "not run: the hub agent was turned off", None, values
+            actor_role, problem = self._actor_role(conversation)
+            if problem:
+                return problem, None, values
+        decision = self._gate(call, values, conversation, actor_role=actor_role)
+        if record is not None:
+            return ("run" if decision in ("run", "ask") else decision), record[1], values
+        if decision != "ask":
+            return decision, None, values
+        call["proposal"] = self._proposal(call["name"], call["arguments"], spec_for(call["name"])["title"])
+        # Hand over in one step: once decide() can see `awaiting` it may start the next run, so this
+        # run must already have banked its time and let go of `busy` (see _run's finally).
+        if conversation.job is not None:
+            self._job_clock(conversation.job, stop=True)
+        with conversation.lock:
+            conversation.awaiting = call["proposal"]
+            conversation.event("approval", **conversation.awaiting)
+            conversation.busy = False
+        return None
+
     def _process_calls(self, conversation, values):
         pending = conversation.pending
+        pending.setdefault("duplicates", set())
+        job = conversation.job
         while len(pending["results"]) < len(pending["calls"]):
             call = pending["calls"][len(pending["results"])]
-            decision = self._gate(call, values, conversation)
-            approver = None
-            if decision == "ask":
-                if call["id"] not in pending["decisions"]:
-                    level = call_level(call["name"], call["arguments"])
-                    # Hand over in one step: once decide() can see `awaiting` it may start the next
-                    # run, so this run must already have let go of `busy` (see _run's finally).
-                    with conversation.lock:
-                        conversation.awaiting = {"id": call["id"], "name": call["name"],
-                                                 "arguments": call["arguments"], "level": level,
-                                                 "title": spec_for(call["name"])["title"]}
-                        conversation.event("approval", **conversation.awaiting)
-                        conversation.busy = False
-                    return False
-                approved, approver = pending["decisions"][call["id"]]
-                decision = "run" if approved else f"a person ({approver}) declined this action"
-            pending["results"].append(self._execute(conversation, call, values, decision, approver))
+            decided = self._decide_call(conversation, call, values)
+            if decided is None:
+                return False
+            decision, approver, run_values = decided
+            if decision == "run" and job is not None:
+                if job["tool_calls"] <= 0:
+                    decision = "not run: this request has used all its tool calls"
+                else:
+                    job["tool_calls"] -= 1
+            pending["results"].append(self._execute(conversation, call, run_values, decision, approver))
         conversation.messages.extend(conversation.provider.tool_results(pending["results"]))
         conversation.pending = None
         if any(call["name"] not in MEMORY_TOOLS for call in pending["calls"]):
@@ -1499,6 +1718,7 @@ class AgentHost:
         if name == "hub_settings":
             shown = self.config.public()
             shown.pop("API_KEY_HINT", None)
+            shown.pop("REVISION", None)  # for the Hub page's saves, not a setting
             return {"settings": shown, "allowed": {"PROVIDER": PROVIDERS, "ACCESS": ACCESS_LEVELS,
                                                    "CONFIRM": CONFIRM_POLICIES, "EFFORT": EFFORTS,
                                                    "MAX_STEPS": "1-64", "WATCH_INTERVAL_MIN": "0-1440",
@@ -1516,7 +1736,8 @@ class AgentHost:
         self.hub.audit({"tool": "hub_agent_settings", "actor": actor, "ok": True, "arguments": changes})
         changed = {key: {"from": before.get(key, ""), "to": values[key]} for key in changes
                    if before.get(key, "") != values[key]}
-        return {"changed": changed, "note": "applies to new conversations and the next health check"}
+        return {"changed": changed, "note": "applies to new conversations and the next health check; lower access, "
+                                            "a stricter approval policy or turning the agent off take effect at once"}
 
     # Watch loop ---------------------------------------------------------------------
 
@@ -1558,6 +1779,7 @@ class AgentHost:
         provider = self.provider_factory(role_values(values, "watch" if kind == "watch" else "chat", self.config.keys))
         conversation = Conversation(kind, provider.name, getattr(provider, "model", ""), "read")
         conversation.provider = provider
+        conversation.job = self._new_job(run_values)
         self._remember(conversation)
         conversation.busy = True
         conversation.event("user", text=label or prompt, user=kind)

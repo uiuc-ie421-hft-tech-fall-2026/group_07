@@ -196,8 +196,8 @@ class HubService:
         self.session_cache = {}
         self.cache_lock = threading.Lock()
 
-    def console_user(self, cookie):
-        """Ask kvm-web who owns this session cookie; cached briefly. None when kvm-web says
+    def console_user(self, cookie, fresh=False):
+        """Ask kvm-web who owns this session cookie; cached briefly unless `fresh`. None when kvm-web says
         the session is not valid; ConsoleUnavailable when kvm-web could not answer, which is
         not cached, so a kvm-web restart does not sign anyone out."""
         if not cookie:
@@ -206,7 +206,7 @@ class HubService:
         now = time.monotonic()
         with self.cache_lock:
             hit = self.session_cache.get(key)
-            if hit and hit[0] > now:
+            if hit and hit[0] > now and not fresh:
                 return hit[1]
         request = urllib.request.Request(self.auth_url + "/api/auth/me", headers={"Cookie": cookie})
         try:
@@ -225,6 +225,24 @@ class HubService:
             if len(self.session_cache) > 256:
                 self.session_cache.clear()
         return user
+
+    def actor(self, cookie, name):
+        """For the hosted agent: a function that returns this person's console role now, asked fresh from
+        kvm-web (kvm-web ends a session when its user is removed or given another role). None once the
+        session is gone or belongs to someone else."""
+        def role():
+            user = self.console_user(cookie, fresh=True)
+            return user["role"] if user and user.get("user", "console") == name else None
+        return role
+
+    def agent_grants(self):
+        """Standing grants outside agent.conf, for the Hub page's "In effect now"."""
+        try:
+            routine_grant = self.routine.config.load().get("ROUTINE_CLEAR_GRANT") == "1"
+        except Exception:  # an unreadable routine.conf grants nothing
+            routine_grant = False
+        return ["Routine event-log clears an admin approves run with access=full (ROUTINE_CLEAR_GRANT), "
+                "whatever the agent's own access is."] if routine_grant else []
 
     def console_frame_host(self):
         """The BMC the browser console (kvm-bmc-video) shows: the one Supermicro X9 target."""
@@ -739,6 +757,8 @@ class Handler(BaseHTTPRequestHandler):
                                             "conversations": service.agents.list(),
                                             "watch": service.agents.watch_state,
                                             "alerts": service.agents.alerts(), "role": user["role"],
+                                            "scopes": hosted.effective_scopes(service.agents.config.load(),
+                                                                              service.agent_grants()),
                                             "memory": service.agents.memory.list()})
             if path == "agent/catalog" and method == "GET":
                 if not need("admin"):
@@ -779,7 +799,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "agent" and method == "PUT":
                 if not need("admin"):
                     return
-                values = service.agents.config.update(self.read_json())
+                # A save from the Hub page names the revision its form was loaded from (REVISION); if
+                # the settings changed since, it is refused (409) instead of undoing that change.
+                body = self.read_json()
+                revision = body.pop("REVISION", None)
+                values = service.agents.config.update(body, revision=revision)
                 service.hub.audit({"tool": "hub_agent_settings", "actor": name, "ok": True,
                                    "arguments": {k: v for k, v in values.items() if k != "API_KEY"}})
                 return self.send_json(200, {"config": service.agents.config.public(values)})
@@ -884,18 +908,30 @@ class Handler(BaseHTTPRequestHandler):
                 if not need("operator"):
                     return
                 body = self.read_json()
+                actor = service.actor(self.headers.get("Cookie", ""), name)
                 return self.send_json(200, service.agents.chat(body.get("message"), body.get("conversation"),
-                                                               user=name, role=user["role"]))
+                                                               user=name, role=user["role"], actor=actor))
             if path == "agent/decide" and method == "POST":
                 if not need("operator"):
                     return
+                # The decision names the card the person saw (its proposal id and digest), and approve
+                # is a literal true or false: anything else is refused, never guessed.
                 body = self.read_json()
-                return self.send_json(200, service.agents.decide(body.get("conversation"), body.get("approve"),
-                                                                 user=name, role=user["role"]))
+                if not isinstance(body.get("approve"), bool):
+                    return self.send_json(400, {"error": "approve must be true or false"})
+                if not isinstance(body.get("conversation"), str) or not body["conversation"]:
+                    return self.send_json(400, {"error": "name the conversation you decide in"})
+                if not all(isinstance(body.get(key), str) and body[key] for key in ("proposal", "digest")):
+                    return self.send_json(400, {"error": "name the proposal you decide (proposal and digest)"})
+                return self.send_json(200, service.agents.decide(body["conversation"], body["approve"],
+                                                                 user=name, role=user["role"],
+                                                                 proposal=body["proposal"], digest=body["digest"]))
             match = re.fullmatch(r"agent/conversations/([0-9a-f]{12})", path)
             if match and method == "GET":
                 return self.send_json(200, service.agents.get(match.group(1)).public())
             return self.send_json(404, {"error": "not found"})
+        except hosted.AgentConflict as error:
+            return self.send_json(409, {"error": str(error)})
         except (TokenError, hosted.AgentError, NoteError, KeyStoreError, ValueError) as error:
             return self.send_json(400, {"error": str(error)})
 

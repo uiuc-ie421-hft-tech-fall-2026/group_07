@@ -484,7 +484,10 @@ class ThermalApiTest(GatewayCase if GatewayCase else unittest.TestCase):
         status, body = self.json_request("POST", "/hub/api/thermal/plans", {"note": "hot CPU"}, op)
         self.assertEqual((status, body["plan"]["state"]), (201, "awaiting_approval"))
         plan = body["plan"]
-        decide = {"conversation": plan["conversation"], "approve": True}
+        awaiting = self.json_request("GET", f"/hub/api/agent/conversations/{plan['conversation']}",
+                                     headers=op)[1]["awaiting"]
+        decide = {"conversation": plan["conversation"], "approve": True, "proposal": awaiting["id"],
+                  "digest": awaiting["digest"]}
         status, body = self.json_request("POST", "/hub/api/agent/decide", decide, op)
         self.assertEqual(status, 400)
         self.assertIn("only an admin", body["error"])

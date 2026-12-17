@@ -83,7 +83,10 @@ There are two ways to put an agent on the servers, and both use the same tools (
   one for health checks, from the same provider or different ones. A model can use another key of its
   provider. The lists show the newest model of each tier unless **Show older models** is ticked. On
   OpenAI the models default to the Sol and Luna models. Set its access and when it must ask a person (any change, only destructive actions, or
-  never). It chats on the Hub page; an action that needs approval shows Approve/Decline there. With
+  no server action; changes to its providers, keys, address, access or approval policy, some notes and
+  playbook actions always ask). **In effect now** lists
+  what it may do in chat, health checks and event runs. It chats on the Hub page; an action that needs
+  approval shows Approve/Decline there. With
   **Health check every N minutes** it runs a read-only check on that interval and records an alert only
   when something needs a person.
 

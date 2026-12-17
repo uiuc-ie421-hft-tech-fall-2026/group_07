@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="styles.css?v=physical3" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
-    <script src="hub.js?v=screen1" defer></script>
+    <script src="hub.js?v=approvals1" defer></script>
     <style>
       body.hub-page { overflow: auto; height: auto; min-height: 100vh; }
       .hub-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-5); }
@@ -187,9 +187,15 @@
             <select id="agent-confirm">
               <option value="control">any change (recommended)</option>
               <option value="destructive">power-offs, resets and other destructive actions</option>
-              <option value="never">nothing (fully autonomous)</option>
+              <option value="never">no server action within the access above</option>
             </select>
           </label>
+          <div class="hub-field" style="grid-column: 1 / -1">
+            <span>In effect now</span>
+            <span class="hub-note">Changes to the agent's providers, keys, address, access or approval policy, notes
+              made after reading tool output and playbook actions always wait for a person, whatever this says.</span>
+            <div id="agent-scopes" class="hub-note"></div>
+          </div>
           <label class="hub-field" id="agent-effort-field">Effort
             <select id="agent-effort"></select>
           </label>
