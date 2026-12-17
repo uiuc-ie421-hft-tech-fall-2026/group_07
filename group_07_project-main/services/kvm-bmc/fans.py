@@ -9,10 +9,11 @@ zone at or below its target. It runs in one of three modes:
   advise  the hub computes and shows what it would set, but writes nothing
   auto    the hub sets the zone duties (needs FAN_CONTROL=1 in bmc.conf)
 
-In auto mode the BMC is first switched to its "full" fan mode so it does not
-fight the hub, and its previous mode is saved. Any of these hands control back
-to the saved BMC mode: leaving auto, stale telemetry, a failed write, the
-sidecar stopping, and (from the state file) the sidecar starting after a crash.
+In auto mode the hub first saves the BMC's current mode and its takeover
+intent, then switches the BMC to its "full" fan mode so it does not fight the
+hub. Any of these hands control back to the saved BMC mode: leaving auto,
+stale telemetry, a failed write, the sidecar stopping, and (from the state
+file) the sidecar starting after a crash.
 A sensor at its limit, a critical sensor or a failed fan sends every zone to
 100 % before anything else is considered. Auto mode is refused up front where
 the board's duty write is unknown or has been refused (fan_duty_unsupported).
@@ -72,6 +73,7 @@ KI = 1.5
 MAX_STEP = 10       # most a zone's duty moves per tick, except overrides
 MIN_CHANGE = 3      # smaller moves are not written, to avoid hunting
 STALE_TICKS = 3     # consecutive stale polls before auto hands back to the BMC
+STATE_SAVE_FAILED = "the fan recovery state could not be saved"
 
 TEMP_UNITS = {"cel", "c", "°c", "degrees c", "celsius"}
 # Redfish health "Critical" is normalised to "crit" by the probe; IPMI sensors (ipmi_client.py) keep
@@ -426,7 +428,7 @@ class FanController:
         self.state_path = Path(path) if path else None
         self.mode = "advise"
         self.profile = "balanced"
-        self.engaged = False        # the BMC is in full mode under the hub's control
+        self.engaged = False        # the hub owns, or is about to take, the BMC's full mode
         self.saved_mode = None      # the BMC's mode before the hub engaged
         self.fault = None
         self.last_tick = None
@@ -478,11 +480,12 @@ class FanController:
                         self.targets[name] = value
         if saved.get("engaged"):
             self.engaged = True
-            self.release("the sidecar restarted while it controlled the fans")
+            self.release("the sidecar restarted with the fans recorded under hub control")
 
     def _save(self):
+        """Persist the controller state atomically; return False after reporting a failure."""
         if not self.state_path:
-            return
+            return True
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.state_path.with_suffix(".tmp")
@@ -493,14 +496,21 @@ class FanController:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.state_path)
-            # The rename is only durable once the directory entry reaches the disk.
-            directory = os.open(self.state_path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-        except OSError:
-            pass
+            # The rename is only durable once the directory entry reaches the disk. Windows
+            # cannot open a directory this way; the Linux deployment can and must sync it.
+            if os.name != "nt":
+                directory = os.open(self.state_path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        except OSError as error:
+            self.fault = (f"Could not save the fan recovery state to {self.state_path} ({error}); "
+                          "a restart may not know how to hand the fans back")
+            self._record("fault", self.fault)
+            self._incident("state_save_failed", self.fault)
+            return False
+        return True
 
     def _record(self, kind, text, zone=None, duty=None):
         self.decisions.appendleft({"at": int(self.wall()), "kind": kind, "zone": zone,
@@ -508,7 +518,7 @@ class FanController:
 
     def _incident(self, kind, text):
         """Something a tuning check must hear about: full speed at a limit or on a critical sensor,
-        stale telemetry, a failed command."""
+        stale telemetry, a failed command or a failed recovery-state write."""
         self.incidents.append({"at": int(self.wall()), "kind": kind, "text": text})
 
     # --- mode changes ------------------------------------------------------
@@ -630,12 +640,17 @@ class FanController:
         if self.engaged:
             return
         self.saved_mode = self.backend.read_mode()
-        if self.saved_mode == "full":
-            self.saved_mode = "standard"  # never "restore" to a mode the hub chose
-        self.backend.set_mode("full")
         self.engaged = True
         self._forget_writes()
-        self._save()
+        # The state file is the ownership record. Write the intent before touching the BMC:
+        # a crash after this point can always be handed back, while a crash before the mode
+        # write only causes a harmless extra hand-back. A full reading is evidence, not
+        # something to rewrite: hub-owned full mode has an ownership record that hands it
+        # back first; otherwise full was the operator's own setting and is restored as such.
+        if not self._save():
+            self.engaged = False
+            raise FanError(STATE_SAVE_FAILED)
+        self.backend.set_mode("full")
         self._record("engage", f"Took over the fans (BMC mode was {self.saved_mode})")
 
     def release(self, reason):
@@ -845,10 +860,16 @@ class FanController:
             self.mode = "advise"
             self.policy_at = int(self.wall())
             handed_back = self.release("a fan command failed")
-            self.fault = f"A fan command failed ({error}); switched to advise mode" + \
-                ("" if handed_back else ", but the fans could not be handed back; check the BMC directly")
+            state_save_failed = str(error) == STATE_SAVE_FAILED
+            if state_save_failed:
+                # _save() has already logged the OS error; do not misreport it as a BMC command.
+                self.fault = "The fan recovery state could not be saved; switched to advise mode"
+            else:
+                self.fault = f"A fan command failed ({error}); switched to advise mode" + \
+                    ("" if handed_back else ", but the fans could not be handed back; check the BMC directly")
             self._record("fault", self.fault)
-            self._incident("command_failed", self.fault)
+            if not state_save_failed:
+                self._incident("command_failed", self.fault)
             self._save()
 
     # --- fan oscillation -----------------------------------------------------
@@ -938,7 +959,7 @@ def restore_from_state(config):
     if isinstance(saved, dict) and not saved.get("engaged"):
         return 0
     controller = FanController(config)  # loading an engaged or damaged state releases it
-    if controller.engaged:
+    if controller.fault:
         print(f"fans: {controller.fault}", file=sys.stderr)
         return 1
     return 0

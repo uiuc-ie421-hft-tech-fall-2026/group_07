@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import stat
 import sys
 import tempfile
 import threading
@@ -160,6 +161,37 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(h.backend.mode, "optimal")
         self.assertFalse(h.controller.state()["engaged"])
 
+    def test_a_pre_existing_full_mode_is_kept_and_restored(self):
+        h = Harness()
+        h.backend.mode = "full"
+        h.controller.configure(mode="auto")
+        state = h.tick(cool_server())
+        self.assertEqual(state["bmc_mode"], "full")
+        self.assertTrue(any(item["kind"] == "engage" and "BMC mode was full" in item["text"]
+                            for item in state["decisions"]))
+        state = h.controller.configure(mode="advise")
+        self.assertEqual(h.backend.mode, "full")
+        self.assertTrue(any(item["kind"] == "release" and "(full mode)" in item["text"]
+                            for item in state["decisions"]))
+
+    def test_recorded_ownership_restores_the_mode_observed_before_takeover(self):
+        for before in ("full", "optimal"):
+            with self.subTest(before=before):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "state.json"
+                    h = Harness(state_path=str(path))
+                    h.backend.mode = before
+                    h.controller.configure(mode="auto")
+                    h.tick(cool_server())
+                    # The board is still in full mode when the replacement process starts.
+                    replacement = fans.DryRunBackend()
+                    replacement.mode = "full"
+                    restarted = fans.FanController({"enabled": True}, backend=replacement,
+                                                   state_path=str(path))
+                    self.assertFalse(restarted.engaged)
+                    self.assertEqual(replacement.writes, [("mode", before)])
+                    self.assertEqual(replacement.mode, before)
+
     def test_stale_telemetry_hands_fans_back(self):
         h = Harness()
         h.controller.configure(mode="auto")
@@ -227,6 +259,124 @@ class ControllerTest(unittest.TestCase):
                 self.assertEqual(restored, 0)
                 self.assertFalse(json.loads(path.read_text())["engaged"])
 
+    def test_a_state_write_failure_is_reported_in_the_result_and_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            h = Harness(state_path=str(path))
+            with mock.patch("builtins.open", side_effect=OSError("disk full")):
+                state = h.controller.configure(profile="cool")
+            self.assertIn("fan recovery state", state["fault"])
+            self.assertTrue(any(item["kind"] == "fault" and "fan recovery state" in item["text"]
+                                for item in state["decisions"]))
+            self.assertIn("state_save_failed",
+                          [item["kind"] for item in h.controller.tuning_data()["incidents"]])
+
+    def test_recovery_intent_is_on_disk_before_takeover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            seen = []
+
+            class Checking(fans.DryRunBackend):
+                def set_mode(self, mode):
+                    if mode == "full":
+                        seen.append(json.loads(path.read_text()))
+                    super().set_mode(mode)
+
+            backend = Checking()
+            backend.mode = "optimal"
+            h = Harness(state_path=str(path), backend=backend)
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            self.assertEqual(len(seen), 1)
+            self.assertEqual((seen[0]["engaged"], seen[0]["saved_mode"]), (True, "optimal"))
+
+    def test_an_interrupted_takeover_is_handed_back_from_the_recorded_intent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+
+            class Interrupted(fans.DryRunBackend):
+                def set_mode(self, mode):
+                    super().set_mode(mode)
+                    raise RuntimeError("interrupted after the BMC write")
+
+            backend = Interrupted()
+            backend.mode = "optimal"
+            h = Harness(state_path=str(path), backend=backend)
+            h.controller.configure(mode="auto")
+            with self.assertRaises(RuntimeError):
+                h.tick(cool_server())
+            self.assertEqual(backend.mode, "full")
+            saved = json.loads(path.read_text())
+            self.assertEqual((saved["engaged"], saved["saved_mode"]), (True, "optimal"))
+
+            # The replacement process is attached to the same board, still in full mode.
+            replacement = fans.DryRunBackend()
+            replacement.mode = "full"
+            restarted = fans.FanController({"enabled": True}, backend=replacement, state_path=str(path))
+            self.assertFalse(restarted.engaged)
+            self.assertEqual(replacement.mode, "optimal")
+            self.assertEqual(replacement.writes, [("mode", "optimal")])
+
+    def test_a_failed_state_write_prevents_takeover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            h = Harness(state_path=str(path))
+            h.controller.configure(mode="auto")
+            h.backend.writes.clear()
+            with mock.patch("builtins.open", side_effect=OSError("disk full")):
+                state = h.tick(cool_server())
+            self.assertEqual(h.backend.mode, "standard")
+            self.assertEqual(h.backend.writes, [])
+            self.assertEqual(state["mode"], "advise")
+            self.assertIn("fan recovery state", state["fault"])
+            self.assertFalse(json.loads(path.read_text())["engaged"])
+
+    def test_a_failed_state_rename_prevents_takeover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            h = Harness(state_path=str(path))
+            h.controller.configure(mode="auto")
+            h.backend.writes.clear()
+            with mock.patch.object(fans.os, "replace", side_effect=OSError("rename failed")):
+                state = h.tick(cool_server())
+            self.assertEqual(h.backend.mode, "standard")
+            self.assertEqual(h.backend.writes, [])
+            self.assertEqual(state["mode"], "advise")
+            self.assertIn("fan recovery state", state["fault"])
+            self.assertFalse(json.loads(path.read_text())["engaged"])
+
+    def test_restore_reports_a_failed_recovery_state_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"engaged": True, "saved_mode": "optimal"}))
+            errors = io.StringIO()
+            with mock.patch.object(fans.os, "replace", side_effect=OSError("rename failed")):
+                with contextlib.redirect_stderr(errors):
+                    status = fans.restore_from_state({"fan_state_path": str(path), "fan_backend": "dry-run"})
+            self.assertEqual(status, 1)
+            self.assertIn("fan recovery state", errors.getvalue())
+
+    @unittest.skipIf(fans.os.name == "nt", "Windows cannot fsync a directory")
+    def test_a_failed_state_directory_sync_prevents_takeover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            h = Harness(state_path=str(path))
+            h.controller.configure(mode="auto")
+            h.backend.writes.clear()
+            real_fsync = fans.os.fsync
+
+            def fsync(descriptor):
+                if stat.S_ISDIR(fans.os.fstat(descriptor).st_mode):
+                    raise OSError("directory sync failed")
+                return real_fsync(descriptor)
+
+            with mock.patch.object(fans.os, "fsync", fsync):
+                state = h.tick(cool_server())
+            self.assertEqual(h.backend.mode, "standard")
+            self.assertEqual(h.backend.writes, [])
+            self.assertEqual(state["mode"], "advise")
+            self.assertIn("fan recovery state", state["fault"])
+
     def test_state_is_flushed_to_disk_before_and_after_the_rename(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
@@ -238,7 +388,8 @@ class ControllerTest(unittest.TestCase):
                 real_fsync(descriptor)
             with mock.patch.object(fans.os, "fsync", fsync):
                 h.controller.configure(mode="auto")
-            self.assertEqual(synced, [False, True])  # the temp file, then its directory
+            # Windows cannot fsync a directory; on Linux the sequence is the temp file, then it.
+            self.assertEqual(synced, [False] if fans.os.name == "nt" else [False, True])
             self.assertEqual(json.loads(path.read_text())["mode"], "auto")
 
     def test_oscillating_fans_are_reported_with_the_threshold_fix(self):
