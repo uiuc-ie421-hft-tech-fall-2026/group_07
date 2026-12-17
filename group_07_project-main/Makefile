@@ -33,6 +33,7 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/iscsi.cpp \
 			$(SRC_DIR)/memory_findings.cpp \
 			$(SRC_DIR)/bmc_proxy.cpp \
+			$(SRC_DIR)/thermal_camera.cpp \
 			$(SRC_DIR)/inventory.cpp \
 			$(SRC_DIR)/component_map.cpp \
 			$(SRC_DIR)/hid_link.cpp \
@@ -286,3 +287,10 @@ $(OBJS): Makefile
 clean:
 	@echo "Cleaning build directory..."
 	@rm -rf $(BUILD_DIR)
+
+# Thermal camera (S4): frames, PNG encoder, UVC parser, the sidecar with the fake camera through kvm-web
+# (roles, snapshots, audit), the monitor's alerts and the agent tool.
+.PHONY: test-thermal-camera
+test: test-thermal-camera
+test-thermal-camera: $(BUILD_DIR)/kvm-web-test
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_camera

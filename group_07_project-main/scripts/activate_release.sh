@@ -33,7 +33,7 @@ READY_SETTLE=${READY_SETTLE:-2}
 # one restarted: everything it reads when it starts. A running service keeps the old release as its
 # working directory, so web/ changes need kvm-web restarted too, and start_stream.sh loads MediaMTX,
 # its config and the EDID once. kvm-usb restarts before kvm-web (see restart_services).
-SERVICES=(kvm-usb kvm-web kvm-stream kvm-remote-snapshot kvm-hub kvm-hub-net kvm-hub-lan kvm-bmc kvm-bmc-video kvm-netboot kvm-boot-http kvm-monitor)
+SERVICES=(kvm-usb kvm-web kvm-stream kvm-remote-snapshot kvm-hub kvm-hub-net kvm-hub-lan kvm-bmc kvm-bmc-video kvm-thermal-camera kvm-netboot kvm-boot-http kvm-monitor)
 declare -A WATCH=(
     [kvm-web]="build/kvm-web web config/hid_mappings.csv config/gpio_pinout.conf"
     [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh bin/mediamtx config/mediamtx.yml config/mediamtx-remote.yml config/edid.txt"
@@ -44,6 +44,7 @@ declare -A WATCH=(
     [kvm-hub-lan]="services/kvm-mcp/hub_network.py"
     [kvm-bmc]="services/kvm-bmc services/kvm-mcp"
     [kvm-bmc-video]="services/kvm-bmc-video services/kvm-mcp"
+    [kvm-thermal-camera]="services/kvm-thermal-camera"
     [kvm-netboot]="scripts/netboot_setup.sh"
     [kvm-boot-http]="scripts/boot_asset_server.py"
     [kvm-monitor]="services/kvm-monitor"

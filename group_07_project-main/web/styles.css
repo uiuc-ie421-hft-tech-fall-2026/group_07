@@ -1765,3 +1765,15 @@ body.login-page {
 .component-map-region { fill: #28513a; stroke: #a6eabc; stroke-width: 3; }
 .component-map-region.fault { fill: #9a3038; stroke: #ff8b8b; }
 .component-map-svg text { fill: #f2f7ef; font: 24px var(--font-mono); pointer-events: none; }
+
+/* Thermal camera tab (web/thermal_camera.js): the preview with region boxes drawn over it. */
+.thermal-camera-stage { position: relative; width: 100%; max-width: 640px; aspect-ratio: 4 / 3; background: #000; border-radius: 6px; overflow: hidden; }
+.thermal-camera-stage img { display: block; width: 100%; height: 100%; }
+.thermal-camera-boxes { position: absolute; inset: 0; pointer-events: none; }
+.thermal-camera-box { position: absolute; box-sizing: border-box; border: 2px solid var(--ok); }
+.thermal-camera-box[data-tone="warn"] { border-color: var(--warn); }
+.thermal-camera-box[data-tone="fault"] { border-color: var(--fault); }
+.thermal-camera-box span { position: absolute; left: 0; top: 0; padding: 0 3px; font-size: 11px; white-space: nowrap; color: #fff; background: rgba(0, 0, 0, 0.65); }
+.thermal-camera-hottest { position: absolute; width: 10px; height: 10px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #000; pointer-events: none; }
+.thermal-camera-scale { display: flex; align-items: center; gap: 8px; max-width: 640px; margin-top: 6px; font-size: 12px; }
+.thermal-camera-scale-bar { flex: 1; height: 10px; border-radius: 3px; background: linear-gradient(to right, #000, #28006e 18%, #8c0096 38%, #dc3228 58%, #fa9600 78%, #ffdc3c 92%, #ffffeb); }

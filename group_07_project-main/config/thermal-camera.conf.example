@@ -1,0 +1,52 @@
+# Thermal camera (services/kvm-thermal-camera, docs/THERMAL-CAMERA.md). Copy to
+# /etc/kvm/thermal-camera.conf (root, 0600), set ENABLED=1 and run install.sh or
+# `sudo systemctl enable --now kvm-thermal-camera`. Nothing runs without this file and ENABLED=1.
+# Check a config and take one frame with:
+#   sudo python3 /opt/pikvm/services/kvm-thermal-camera/main.py --check
+ENABLED=0
+
+# fake: a simulated camera (a warm blob that circles, plus FAKE_HOTSPOT), for demos and tests.
+# uvc:  a radiometric USB camera of the Topdon TC001 / InfiRay P2 kind. UNVERIFIED: written from
+#       public notes and never run against a camera; check it against a reference first.
+SOURCE=fake
+
+# Frames per second taken and served (0.2 to 8). The console polls at most once a second.
+FPS=2
+
+# The server the camera looks at, as named in bmc-targets.ini (shown to people and the agent).
+SERVER=
+
+# A reading older than this many seconds is stale: no snapshots, and the monitor warns.
+STALE_S=10
+
+# Where snapshots go, and how many to keep (the oldest are deleted).
+SNAPSHOT_DIR=/var/lib/kvm/thermal-camera
+SNAPSHOT_KEEP=100
+
+# A fixed colour scale in degrees C; empty follows each frame's own range.
+SCALE_MIN_C=
+SCALE_MAX_C=
+
+# Named regions: REGION_<name>=x,y,w,h[,warn_c[,crit_c]], where x,y is the top-left corner and
+# w,h the size, all as fractions of the frame (0 to 1). A region whose hottest point reaches
+# warn_c raises a warning in the monitor, crit_c a fault. Leave a threshold empty to skip it.
+# Draw them where the parts appear in the picture: see docs/THERMAL-CAMERA.md.
+#REGION_CPU1=0.10,0.20,0.25,0.30,85,95
+#REGION_CPU2=0.55,0.20,0.25,0.30,85,95
+#REGION_PSU=0.00,0.70,0.30,0.30,70,85
+
+# The fake camera: its size in pixels, background and blob temperatures, and an optional fixed
+# hot spot x,y,radius,peak_c (fractions of the frame, degrees C).
+FAKE_WIDTH=64
+FAKE_HEIGHT=48
+FAKE_AMBIENT_C=27
+FAKE_BLOB_C=52
+FAKE_HOTSPOT=0.30,0.35,0.06,78
+
+# The USB camera: its video device, sensor size (the camera's frame is twice this height), ffmpeg,
+# and the raw units per kelvin (64 on the TC001: degrees C = raw / 64 - 273.15).
+UVC_DEVICE=/dev/video0
+UVC_WIDTH=256
+UVC_HEIGHT=192
+UVC_FFMPEG=/usr/bin/ffmpeg
+UVC_UNITS_PER_KELVIN=64

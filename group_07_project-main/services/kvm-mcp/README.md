@@ -110,6 +110,7 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `propose_bios_plan` | read | put a BIOS plan up for an admin's approval on the Hub page (writes nothing to the server) |
 | `record_bios_settings` | control | save BIOS values read on the setup screens (unreviewed) |
 | `apply_bios_plan` | full | write an approved Redfish BIOS plan to the BMC's pending settings |
+| `read_thermal_camera` | read | the hub's thermal camera: frame and per-region temperatures, regions over threshold; `grid`/`image` on request (no BMC involved; `docs/THERMAL-CAMERA.md`) |
 
 The BIOS tools (`bios.py`) keep their plans and records in kvm-hub; over stdio only `bios_profiles` and the
 Redfish read work. See `docs/BIOS-OPTIMIZE.md`.

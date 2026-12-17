@@ -98,3 +98,12 @@ These come from `claude/mvp-followups-rest` and `codex/mvp-followups`. Deploy th
     - `systemctl enable --now kvm-uplink`.
 
     Then unplug the site LAN and time how long until the console works again (the plan says under 60 s). Plug it back in and confirm that traffic returns to the LAN.
+
+## S4, the thermal camera (software built 2026-12-15)
+
+The software runs against a simulated camera; see `group_07_project-main/docs/THERMAL-CAMERA.md`. To see it before buying anything, copy `config/thermal-camera.conf.example` to `/etc/kvm/thermal-camera.conf`, set `ENABLED=1` (keep `SOURCE=fake`) and run `sudo systemctl enable --now kvm-thermal-camera`: a Thermal tab appears in the console.
+
+36. **Choose and buy the camera.** The software expects a radiometric USB (UVC) camera of the Topdon TC001 / InfiRay P2 kind: 256×192, about USD 200 to 250. Before buying, check that the model sends temperature data over plain UVC on Linux (a 256x384 YUYV mode in `v4l2-ctl --list-formats-ext`) without a phone app or vendor command. An MLX90640 (32×24, I²C) is the cheaper fallback, but it has no backend yet. The camera needs a USB port, which means a powered hub (BOM-AND-PORTS.md).
+37. **Mount it and point it at the board.** Fix it above the open chassis, or at the grille, so that the CPUs, VRMs, DIMMs and PSU are all in view. Note the distance and field of view in `docs/THERMAL-CAMERA.md`. Then set `SOURCE=uvc`, `UVC_DEVICE` and `SERVER` in `/etc/kvm/thermal-camera.conf`, run `sudo python3 /opt/pikvm/services/kvm-thermal-camera/main.py --check`, and restart the service. If `--check` says "implausible temperatures" or the frame size is wrong, the camera's layout differs from the unverified backend: save one raw frame (`ffmpeg -f v4l2 -input_format yuyv422 -video_size 256x384 -i /dev/video0 -frames:v 1 -f rawvideo frame.raw`) for the parser.
+38. **Draw the regions.** With the server under load, open the Thermal tab, find each part in the picture, and add `REGION_<name>=x,y,w,h,warn_c,crit_c` lines (fractions of the frame) for at least the CPUs and the PSU. Choose thresholds after item 39, not before.
+39. **Check the temperatures against a reference.** Hold a thermocouple or a calibrated spot thermometer on two or three surfaces in view (a heat sink, a DIMM, the PSU grille), and compare with the camera at the same spots. Record the offsets and the emissivity the camera assumes. Then set the thresholds, and the monitor will alert on them (`thermal_camera:<region>`).
