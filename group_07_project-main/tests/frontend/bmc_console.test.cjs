@@ -159,18 +159,18 @@ test("a viewer taken over or turned away tells the dashboard the BMC is busy", (
   assert.deepEqual(page.states(), ["active", "busy", "busy"]);
 });
 
-test("a connection failure after a full frame returns the parent to capture", () => {
+test("a transient disconnect keeps the viewer until a fatal auth failure", () => {
   const page = loadPage();
   page.viewers[0].fire("disconnect", { code: 1006, clean: false });
   assert.deepEqual(page.states(), ["failed"]);
   page.runTimer();
   page.viewers[1].fire("videoframe", { full: true });
   page.viewers[1].fire("disconnect", { code: 1006, clean: false });
-  assert.deepEqual(page.states(), ["failed", "active", "failed"]);
+  assert.deepEqual(page.states(), ["failed", "active", "buffering"]);
   page.runTimer();
   page.viewers[2].fire("securityfailure", { status: 1 });
   page.viewers[2].fire("disconnect", { code: 1000, clean: true });
-  assert.deepEqual(page.states(), ["failed", "active", "failed", "failed"]);
+  assert.deepEqual(page.states(), ["failed", "active", "buffering", "failed"]);
 });
 
 test("a page opened on its own, outside the dashboard, posts nothing", () => {
@@ -207,4 +207,55 @@ test("the Wake button goes away with its viewer and sends nothing once disconnec
   assert.equal(wake.hidden, true);
   wake.click();
   assert.deepEqual(page.viewers[0].keys, []);
+});
+
+test("a burst of frames is copied only on loss and input waits for a full frame", () => {
+  const page = loadPage();
+  const viewer = page.viewers[0];
+  let copies = 0;
+  const canvas = { width: 800, height: 600 };
+  page.element("screen").querySelector = () => canvas;
+  page.element("still").getContext = () => ({
+    drawImage(source) {
+      assert.equal(source, canvas);
+      copies++;
+    },
+  });
+  for (let i = 0; i < 500; i++) viewer.fire("videoframe", { full: true });
+  assert.equal(copies, 0);
+  viewer.fire("disconnect", { code: 1006 });
+  assert.equal(copies, 1);
+  assert.equal(page.element("waiting").hidden, false);
+  page.runTimer();
+  const next = page.viewers[1];
+  assert.equal(next.viewOnly, true);
+  next.fire("videoframe", { full: false });
+  assert.equal(page.element("waiting").hidden, false);
+  next.fire("videoframe", { full: true });
+  assert.equal(page.element("waiting").hidden, true);
+  assert.equal(next.viewOnly, false);
+  assert.deepEqual(page.states(), ["active", "buffering", "active"]);
+});
+
+test("repeated losses eventually release the dashboard", () => {
+  const page = loadPage();
+  page.viewers[0].fire("videoframe", { full: true });
+  for (let i = 0; i < 5; i++) {
+    page.viewers[i].fire("disconnect", { code: 1006 });
+    if (i < 4) page.runTimer();
+  }
+  assert.equal(page.states().at(-1), "failed");
+  assert.equal(page.element("waiting").hidden, true);
+});
+
+test("a takeover during a retry discards the frozen screen", () => {
+  const page = loadPage();
+  page.viewers[0].fire("videoframe", { full: true });
+  page.viewers[0].fire("disconnect", { code: 1006 });
+  page.runTimer();
+  page.viewers[1].fire("disconnect", { code: 4010 });
+  assert.equal(page.element("waiting").hidden, true);
+  assert.equal(page.element("still").width, 0);
+  assert.deepEqual(page.states(), ["active", "buffering", "busy"]);
+  assert.deepEqual(page.delays(), []);
 });

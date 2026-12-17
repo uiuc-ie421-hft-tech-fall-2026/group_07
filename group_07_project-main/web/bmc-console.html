@@ -10,11 +10,18 @@
     #state { position:absolute; z-index:2; top:12px; left:12px; padding:6px 9px; background:#07120cdd; border:1px solid #497154; }
     #wake { position:absolute; z-index:2; top:44px; left:12px; padding:6px 12px; background:#163322; color:#d9f7e3; border:1px solid #6fae84; font:inherit; cursor:pointer; }
     #wake[hidden] { display:none; }
+    #waiting:not([hidden]) {position:absolute;inset:0;display:grid;place-items:center;background:#080d12;z-index:3}
+    #waiting canvas {position:absolute;width:100%;height:100%;object-fit:contain;opacity:.35}
+    #waiting span {position:relative;display:flex;align-items:center;padding:14px 20px;background:#08131bf2;border:1px solid #659586;border-radius:10px;font:16px system-ui}
+    #waiting span::before {content:"";width:20px;height:20px;margin-right:12px;border:3px solid #36504a;border-top-color:#96ffcf;border-radius:50%;animation:spin 1s linear infinite}
+    @keyframes spin {to {transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){#waiting span::before {animation:none}}
   </style>
 </head>
 <body>
   <div id="state" role="status">Connecting to BMC video…</div>
   <button id="wake" type="button" hidden>Wake display (sends Shift)</button>
+  <div id="waiting" role="status" hidden><canvas id="still"></canvas><span>Reconnecting &middot; video paused</span></div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
     import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-screen-off";
@@ -25,6 +32,32 @@
     let retryMs = 2000;
     let viewer = null;
     let firstAttempt = true;
+    const waiting = document.getElementById("waiting");
+    const still = document.getElementById("still");
+    let liveCanvas = null;
+    let hadVideo = false;
+    let failures = 0;
+    function clearPause() {
+      waiting.hidden = true;
+      still.width = 0;
+      liveCanvas = null;
+    }
+    function pause(reason) {
+      if (!hadVideo || ++failures > 4) {
+        clearPause();
+        hadVideo = false;
+        report(reason);
+        return;
+      }
+      if (liveCanvas && liveCanvas.width && liveCanvas.height) {
+        still.width = liveCanvas.width;
+        still.height = liveCanvas.height;
+        still.getContext("2d").drawImage(liveCanvas, 0, 0);
+      }
+      liveCanvas = null;
+      waiting.hidden = false;
+      report("buffering");
+    }
     let authFailed = false;
     // Tells the console page (web/app.js) whether this viewer shows the BMC, so it can keep
     // capture video until the BMC draws and go back to it when the BMC cannot. load is the
@@ -45,6 +78,7 @@
         wsProtocols: ["binary"]
       });
       viewer = current;
+      current.viewOnly = !waiting.hidden;
       let drew = false;
       let firstFrameTimer = null;
       // rfb.js asks ATEN for no cursor encoding and skips ATEN's own cursor message, so
@@ -59,7 +93,7 @@
           viewer = null;
           current.disconnect();
           status.textContent = "BMC connected but sent no full video frame";
-          report("no-frame");
+          pause("no-frame");
           if (!document.hidden) {
             retryTimer = setTimeout(connect, retryMs);
             retryMs = Math.min(retryMs * 2, 30000);
@@ -74,16 +108,25 @@
         clearTimeout(firstFrameTimer);
         retryMs = 2000;
         status.textContent = "Server display is asleep (no video signal)";
+        clearPause();
+        current.viewOnly = false;
         wake.hidden = false;
         report("asleep");
       });
       current.addEventListener("videoframe", (event) => {
         if (viewer !== current) return;
+        // Avoid changing the DOM on each decoded tile.
+        if (drew && wake.hidden) return;
+        if (!event.detail.full) return;
+        clearPause();
+        current.viewOnly = false;
+        liveCanvas = document.getElementById("screen").querySelector?.("canvas");
         retryMs = 2000;
+        failures = 0;
+        hadVideo = true;
         wake.hidden = true;
-        status.textContent = event.detail.full ? "BMC video active" :
-          "BMC video updating · waiting for full frame…";
-        if (event.detail.full && !drew) {
+        status.textContent = "BMC video active";
+        if (!drew) {
           drew = true;
           clearTimeout(firstFrameTimer);
           report("active");
@@ -96,18 +139,23 @@
         wake.hidden = true;
         if (event.detail.code === 4009 || event.detail.code === 4010) {
           status.textContent = "BMC video in use elsewhere · reload to take over";
+          clearPause();
           report("busy");
           return;
         }
-        // Even a viewer that drew earlier can stall. The parent must not keep
-        // showing its last frame as if the BMC were still live.
-        report("failed");
-        if (authFailed || document.hidden) return;
+        if (authFailed || document.hidden) {
+          clearPause();
+          report("failed");
+          return;
+        }
+        pause("failed");
         status.textContent = "BMC video disconnected · reconnecting…";
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, 30000);
       });
       current.addEventListener("securityfailure", () => {
+        if (viewer !== current) return;
+        clearPause();
         authFailed = true;
         clearTimeout(retryTimer);
         status.textContent = "BMC video authentication failed";
@@ -121,6 +169,7 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
+        clearPause();
         clearTimeout(retryTimer);
         retryTimer = null;
         if (viewer) {
