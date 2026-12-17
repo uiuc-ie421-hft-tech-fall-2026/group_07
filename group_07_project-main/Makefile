@@ -156,7 +156,7 @@ test-thermal-tuning:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_tuning
 
 test-bmc-mcp:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_mcp test_bmc_fallbacks test_bmc_vmedia test_x10_aten_web
 
 test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video

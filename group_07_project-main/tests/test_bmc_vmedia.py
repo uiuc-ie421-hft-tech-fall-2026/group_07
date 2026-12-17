@@ -602,12 +602,14 @@ class X10OemVirtualMediaTest(unittest.TestCase):
         self.assertTrue(x10_driver(session).mount_virtual_media(image)["inserted"])
         self.assertEqual([write[3].get("If-Match") for write in session.writes if write[0] == "PATCH"],
                          [None, '"1"'])
-        # Neither interface: unsupported.
+        # Neither interface and the web interface off: unsupported (with web on, the driver falls back to
+        # the web CGI; test_x10_aten_web.py covers that).
         resources = x10_tree()
         del resources[CFGCD]
         with self.assertRaises(IpmiError) as caught:
-            x10_driver(FakeX10Session(resources)).virtual_media_status()
+            x10_driver(FakeX10Session(resources), web="off").virtual_media_status()
         self.assertEqual(caught.exception.kind, "unsupported")
+        self.assertIn("VM1/CfgCD", str(caught.exception))
 
     def test_share_credentials_go_to_the_bmc_only(self):
         session = FakeX10Session(x10_tree())

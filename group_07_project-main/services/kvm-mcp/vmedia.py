@@ -6,6 +6,8 @@ depends on the BMC:
 - Supermicro X9 (ATEN firmware, Nuvoton WPCM450) mounts it from an SMB share itself, with
   the Linux 2.6.17 kernel CIFS client: SMB1 only, NTLMv1 (see docs/BMC-VIRTUAL-MEDIA.md).
   Its web CGI takes a share host and a path such as \\vmedia\\ubuntu.iso.
+- Supermicro X10 takes the same host and path, through Redfish's OEM VM1/CfgCD where the
+  firmware has it, else through its web CGI /cgi/op.cgi (aten_web.py).
 - Redfish BMCs take a URL (HTTP, HTTPS, CIFS or NFS, depending on the BMC) through the
   standard VirtualMedia resource.
 
@@ -119,17 +121,17 @@ def aten_share(image):
 
 
 def x10_share(image):
-    """(Host, Path) for the Supermicro X10 Redfish 1.0 OEM image settings (VM1/CfgCD), from a parsed
-    smb:// image: Host is the share's IPv4 address, Path is \\SHARE\\[FOLDER\\]FILE.iso.
+    """(Host, Path) for a Supermicro X10's image settings, from a parsed smb:// image: Host is the
+    share's IPv4 address, Path is \\SHARE\\[FOLDER\\]FILE.iso. Used for the Redfish 1.0 OEM
+    VM1/CfgCD and for the web CGI's op=config_iso (aten_web.py).
 
-    Supermicro FAQ 32432 says only that CfgCD holds the image's "host, path, username and password".
-    That Path takes the same \\SHARE\\FILE.iso form as the X9 web form (and the X10 web page's
-    "Path to Image"), and not //host/share/file.iso or a URL, is an ASSUMPTION carried over from
-    the ATEN firmware both generations share; so are SMB-only images and the X9's path character
-    rules. Check them on the X10DRU (plans/USER-TODO.md)."""
+    The web CGI took exactly this form on the X10DRU-XLL (firmware 3.27, 2026-12-16). For VM1/CfgCD,
+    Supermicro FAQ 32432 says only that it holds the image's "host, path, username and password";
+    that its Path takes the same form is an ASSUMPTION carried over from the ATEN firmware both
+    generations share, as are the X9's path character rules for both."""
     if image["scheme"] != "smb":
-        raise ImageError("the Supermicro X10 OEM virtual media (Redfish 1.0 VM1/CfgCD) reads images from an "
-                         "SMB share only: use smb://HOST/SHARE/FILE.iso")
+        raise ImageError("the Supermicro X10 BMC reads virtual media images from an SMB share only: "
+                         "use smb://HOST/SHARE/FILE.iso")
     if image["port"] not in (None, 445):
         raise ImageError("the X10 BMC's image settings take no SMB port; the share must answer on 445")
     try:

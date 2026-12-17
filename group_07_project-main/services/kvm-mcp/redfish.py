@@ -804,12 +804,13 @@ def smc_interface(client, prefer_oem=False):
                     f"for it) nor Supermicro's {SMC_CFGCD}", "unsupported")
 
 
-def smc_virtual_media(client, operation, prefer_oem=False):
-    """Run `operation` ("status", ("insert", image) or "eject") on the interface smc_interface picks."""
+def smc_virtual_media(client, operation, prefer_oem=False, interface=None):
+    """Run `operation` ("status", ("insert", image) or "eject") on `interface` ("standard" or "oem"), or
+    else on the one smc_interface picks."""
     table = {"standard": {"status": virtual_media_status, "insert": insert_media, "eject": eject_media},
              "oem": {"status": smc_virtual_media_status, "insert": smc_insert_media, "eject": smc_eject_media}}
     name, *args = operation if isinstance(operation, tuple) else (operation,)
-    return table[smc_interface(client, prefer_oem)][name](client, *args)
+    return table[interface or smc_interface(client, prefer_oem)][name](client, *args)
 
 
 # --- the driver ------------------------------------------------------------------

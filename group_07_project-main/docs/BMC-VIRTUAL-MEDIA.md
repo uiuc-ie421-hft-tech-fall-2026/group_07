@@ -79,17 +79,49 @@ Security: SMB1 and NTLMv1 are weak, which is why the share is read-only, has no 
 
 When a BMC serves Redfish (alone, or beside IPMI, as detection finds it), the same tools use the standard `VirtualMedia` resources: under the first manager that lists any, else under the first system. The CD device is the one whose `MediaTypes` has `CD` or `DVD`. `mount_virtual_media` posts `#VirtualMedia.InsertMedia` with `Image`, `Inserted`, `WriteProtected` and `TransferProtocolType` (from the URL: `smb://` → CIFS, `http(s)://` → HTTP(S), `nfs://` → NFS), retries with `Image` alone when the BMC rejects the optional fields, and falls back to a PATCH of `Image` on services without the action. Eject is `#VirtualMedia.EjectMedia`, or a PATCH clearing `Image`.
 
-This is checked only against a fake Redfish service. Vendors differ in which URL forms they take (some want `//host/share/file.iso` for CIFS), and some license virtual media (Supermicro X11 and later HTML5 firmware, for one). A BMC with IPMI and no Redfish other than the X9 has no virtual media in the hub.
+This is checked only against a fake Redfish service. Vendors differ in which URL forms they take (some want `//host/share/file.iso` for CIFS), and some license virtual media (Supermicro X11 and later HTML5 firmware, for one). A BMC with IPMI and no Redfish other than a Supermicro (X9, or an X10 through its web CGI) has no virtual media in the hub.
+
+### Supermicro X10: the ATEN web CGI `/cgi/op.cgi` (firmware 3.27)
+
+On the live X10DRU-XLL with BMC firmware 3.27 (ASPEED AST2400, 2026-12-16), Redfish 1.0.0 works after following the BMC's trailing-slash redirects, but `/redfish/v1/Managers/1/VM1/CfgCD`, `VM1/` and the standard `VirtualMedia/` all return 404: this firmware has no Redfish virtual media. Its web interface does, through `/cgi/op.cgi`, and that is what the hub uses on it (`services/kvm-mcp/aten_web.py`, method `aten-web-cgi`). See `plans/X10-RESCUE-LIVE-CHECK-2026-12-16.md`.
+
+`SupermicroDriver` tries Redfish first (the standard `VirtualMedia`, then the OEM `VM1/CfgCD` below). Only when the BMC has neither (HTTP 404, 405 or 501), or detection found no Redfish service, does it use the web CGI, logged in with the target's BMC user as for the screenshot. It remembers that, so later calls do not ask Redfish again. Any other Redfish error (a refused login, a timeout) is reported as it is, without trying the web CGI. With `web = off` on the target there is no fallback and the tools report `unsupported`. Each result names the `method` and, on the web CGI, a `fallback_reason`.
+
+This sequence mounted and booted an ISO on the live X10. Each step is a form POST to `/cgi/op.cgi`:
+
+| Step | Form | Reply |
+| --- | --- | --- |
+| 1 | `op=umount_iso` | then a 3 s pause |
+| 2 | `op=config_iso`, `host` (the share's IPv4 address), `path` (`\SHARE\[FOLDER\]FILE.iso`), `user`, `pwd` | then a 2 s pause |
+| 3 | `op=mount_iso` | `VMCOMCODE=001` when the BMC takes it |
+| 4 | `op=vm_status` | device `0` (the CD-ROM image): status `255` empty, `4` mounted |
+
+`mount_virtual_media` reads `vm_status` first: if the CD holds this image it says so, and if it holds another (or one the BMC does not name) it refuses (`busy`). Otherwise it runs the four steps, then polls `vm_status` for up to 30 seconds. A `mount_iso` reply other than `VMCOMCODE=001` fails at once (`failed`, with the code in the message and the reply in `detail`). `user` and `pwd` are the target's `vmedia_user` and `vmedia_password`, empty for a guest share; the password is never returned and is replaced by `(removed)` if the BMC echoes it. `unmount_virtual_media` posts `op=umount_iso` and waits for status `255`. `virtual_media_status` reads `vm_status`, and the stored share from `ipmi.cgi` `VIRTUAL_MEDIA_SHARE_IMAGE.XML` as on the X9. The pauses are `aten_web.OP_WAITS`.
+
+Not yet seen on the hardware: the exact markup of the `vm_status` reply (the code reads the X9's `<DEVICE ID="0" STATUS="255"/>` form, and reports the reply in the error detail if device 0 is missing), and whether this firmware returns the stored share from `ipmi.cgi`. Without the stored share, a second mount of the same image is refused as `busy` instead of reported as already inserted.
+
+The X10 boots the virtual CD in legacy (BIOS) mode, even after `set_boot_device` `cdrom` with `efi: true`, so its images need a BIOS El Torito entry. The console screenshot on this X10 also goes through the web CGI (the same preview code as the X9's, 512×384 PNG), and fails while an iKVM viewer holds the console.
+
+#### Live check on the X10
+
+1. Deploy the release with this change and restart the hub (`sudo systemctl restart kvm-hub`), so it detects the BMCs again.
+2. In `/etc/kvm/bmc-targets.ini`, set `driver = auto` in `[x10]` (or `driver = supermicro`). Keep `vmedia_sources = smb://192.168.50.2/vmedia/` and `access = control`.
+3. On the Servers page the x10 card should say `BMC supermicro`, and the x9-lab card still `BMC supermicro-x9`. `sudo python3 server.py --detect x10` (in `/opt/pikvm/services/kvm-mcp`) shows the evidence.
+4. Mount an image through the hub's tool, then read the status:
+
+   ```sh
+   cd /opt/pikvm/services/kvm-mcp
+   sudo python3 server.py --call mount_virtual_media '{"server": "x10", "image": "smb://192.168.50.2/vmedia/hello-x10.iso"}'
+   sudo python3 server.py --call virtual_media_status '{"server": "x10"}'
+   ```
+
+   Expect `"method": "aten-web-cgi"`, `"inserted": true` and `"bmc_reply": "VMCOMCODE=001"`. If status fails with "does not list the CD-ROM image", save its `detail`: that is the real `vm_status` reply.
+5. Optional: boot it (`set_boot_device` `cdrom`, then a power reset, or F11 at POST), then `console_screenshot` on x10.
+6. `sudo python3 server.py --call unmount_virtual_media '{"server": "x10"}'` gives `"inserted": false`.
 
 ### Supermicro X10: the OEM `VM1/CfgCD` interface (Redfish 1.0)
 
-Built and tested on a fake X10 Redfish service. On the live X10DRU-XLL with BMC
-firmware 3.27 (2026-12-16), Redfish itself works after following the BMC's
-trailing-slash redirects, but both `/redfish/v1/Managers/1/VM1/` and the
-standard `VirtualMedia/` returned 404. A person successfully mounted an ISO
-through the BMC's `/cgi/op.cgi` web interface instead. This firmware needs a
-separate CGI driver path; the Redfish OEM mount remains unverified on other X10
-firmware. See `plans/X10-RESCUE-LIVE-CHECK-2026-12-16.md`.
+Built and tested on a fake X10 Redfish service only. The live X10DRU-XLL (firmware 3.27) does not have it (see above); other X10 firmware may.
 
 What Supermicro confirms (read 2026-12-15):
 
@@ -110,6 +142,7 @@ How the driver picks the interface (`SupermicroDriver`, `redfish.smc_interface`)
 - It tries the OEM interface first when detection found an X10 board, when the Redfish system or chassis `Model` names one, or when the service root reports `RedfishVersion` 1.0.x. Otherwise it tries the standard `VirtualMedia` first.
 - It moves to the other interface only when the first is missing (HTTP 404) or the standard collection is empty.
 - It picks before writing anything, so a mount never goes to both.
+- With neither interface, it uses the web CGI (above).
 
 The steps:
 
