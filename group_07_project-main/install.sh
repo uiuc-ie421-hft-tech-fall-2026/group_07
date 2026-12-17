@@ -15,6 +15,14 @@ echo "Installing build, password hashing, HTTPS and video capture dependencies..
 sudo apt-get update
 sudo apt-get install -y build-essential libargon2-dev argon2 openssl caddy dnsmasq-base ipxe curl python3 python3-venv python3-websockets ipmitool avahi-daemon ffmpeg v4l-utils smartmontools tgt
 
+# system/kvm-bmc-video.service runs its bridge with /usr/bin/python3. The package name alone does
+# not promise the websockets 13 API the bridge imports, so check that exact import before building.
+if ! sudo /usr/bin/python3 -c 'from websockets.asyncio.server import serve' 2>/dev/null; then
+    echo "install.sh: /usr/bin/python3 cannot import websockets.asyncio.server (needed by kvm-bmc-video)." >&2
+    echo "install.sh: upgrade python3-websockets so the system Python has websockets 13 or newer, then retry." >&2
+    exit 1
+fi
+
 # Build beside the running copy first. If this fails, nothing has been stopped,
 # rotated or replaced, and the KVM keeps running.
 echo "Building project..."

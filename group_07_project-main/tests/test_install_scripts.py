@@ -16,13 +16,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 UNIT_FILES = sorted(p.name for pattern in ("*.service", "*.timer") for p in (ROOT / "system").glob(pattern))
 
-# Answers the installer's checks the way an existing install with an admin account would.
-# rm runs only when every path it names is inside TEST_ROOT.
+# Answers the installer's checks the way an existing install with an admin account would;
+# FAIL_WEBSOCKETS_IMPORT=1 makes the Python import check fail. rm runs only when every
+# path it names is inside TEST_ROOT.
 FAKE_SUDO = r"""#!/bin/bash
 echo "$*" >> "$SUDO_LOG"
 case "$1" in
     tee) cat > /dev/null ;;
     grep) [[ "$*" == *':admin$'* ]] && exit 0; exit 1 ;;
+    /usr/bin/python3)
+        [[ -z "${FAIL_WEBSOCKETS_IMPORT:-}" ]] && exit 0
+        exit 1 ;;
     rm)
         [[ -n "${TEST_ROOT:-}" ]] || exit 0
         shift
@@ -101,14 +105,17 @@ class InstallScriptTest(unittest.TestCase):
         self.assertIn("kvm-rescue-clock.timer", UNIT_FILES)
         self.assertEqual(sorted(installed), UNIT_FILES)
 
-    def test_the_routine_timer_is_on_and_the_rescue_timers_stay_off(self):
-        # The routine check only reads the BMCs (docs/ROUTINE-CHECKS.md); the importers wait for a person.
+    def test_the_storage_and_routine_timers_are_on_and_the_rescue_timers_stay_off(self):
+        # Storage reads local disk health, the routine check only reads the BMCs
+        # (docs/ROUTINE-CHECKS.md), and the importers wait for a person.
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.sudo_commands()
-        self.assertIn("kvm-routine.timer", UNIT_FILES)
-        self.assertLess(commands.index("systemctl daemon-reload"),
-                        commands.index("systemctl enable --now kvm-routine.timer"))
+        for timer in ("kvm-storage.timer", "kvm-routine.timer"):
+            with self.subTest(timer=timer):
+                self.assertIn(timer, UNIT_FILES)
+                self.assertLess(commands.index("systemctl daemon-reload"),
+                                commands.index(f"systemctl enable --now {timer}"))
         self.assertFalse([c for c in commands if c.startswith("systemctl enable") and "kvm-rescue" in c])
 
     def test_run_folders_are_declared_for_every_boot_before_services_start(self):
@@ -130,6 +137,24 @@ class InstallScriptTest(unittest.TestCase):
         self.assertEqual(len(installs), 1, installs)
         for package in ("ffmpeg", "v4l-utils"):
             self.assertIn(package, installs[0])
+
+    def test_the_video_bridge_websockets_import_is_checked_with_the_unit_python(self):
+        # kvm-bmc-video.service runs /usr/bin/python3, and main.py imports websockets.asyncio.server.
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        check = "/usr/bin/python3 -c from websockets.asyncio.server import serve"
+        self.assertIn(check, commands)
+        install = next(i for i, c in enumerate(commands) if c.startswith("apt-get install"))
+        self.assertLess(install, commands.index(check))
+
+    def test_a_missing_video_bridge_websockets_import_stops_before_the_build(self):
+        result = self.install(FAIL_WEBSOCKETS_IMPORT="1")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("/usr/bin/python3 cannot import websockets.asyncio.server", result.stderr)
+        self.assertIn("websockets 13 or newer", result.stderr)
+        self.assertFalse(self.make_log.exists())
+        self.assertEqual([c for c in self.sudo_commands() if c.startswith("systemctl")], [])
 
     def test_tgt_is_installed_but_kept_stopped_until_iscsi_is_enabled(self):
         # tgt starts listening on every address when installed; ISCSI_ENABLE=0 is the shipped default.

@@ -260,6 +260,30 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(tree("d", "v3"), "ddd")
         self.assertEqual(self.running(), self.tmp / "releases" / "ddd")
 
+    def test_uplink_change_restarts_it_while_running_but_not_when_disabled(self):
+        self.env["ACTIVE"] += " kvm-uplink"
+
+        def tree(name, failover):
+            path = self.make_tree(self.tmp / f"in-{name}")
+            for rel, text in {"scripts/uplink_failover.py": failover,
+                              "system/kvm-uplink.service": "[Service]\n"}.items():
+                (path / rel).parent.mkdir(parents=True, exist_ok=True)
+                (path / rel).write_text(text)
+            return str(path)
+
+        self.run_script(tree("a", "v1"), "aaa")
+        self.run_script(tree("b", "v1"), "bbb")
+        self.assertEqual(self.restarted(), [], "unchanged uplink code must not restart it")
+        self.run_script(tree("c", "v2"), "ccc")
+        self.assertEqual(self.restarted(), ["kvm-uplink"])
+        # The same comparison applies on the way back to the older release.
+        self.run_script("--rollback")
+        self.assertEqual(self.restarted(), ["kvm-uplink"])
+        # kvm-uplink is opt-in; one that is not running is not started by a release change.
+        self.env["ACTIVE"] = "kvm-web kvm-hub kvm-usb"
+        self.run_script(tree("d", "v3"), "ddd")
+        self.assertEqual(self.restarted(), [])
+
     def test_every_unit_in_the_release_is_installed(self):
         path = self.make_tree(self.tmp / "in-units")
         names = ["kvm-rescue-clock.service", "kvm-rescue-clock.timer", "kvm-new.service", "kvm-new.timer"]
@@ -285,6 +309,26 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertIn("disable --now kvm-routine.timer", calls)
         self.assertIn("disable --now kvm-routine.service", calls)
         self.assertNotIn("disable --now kvm-local.timer", calls)
+
+    def test_the_storage_timer_is_enabled_when_it_first_arrives(self):
+        # On by default, as install.sh enables it: an upgrade that introduces storage monitoring
+        # starts the timer when its unit file first appears.
+        path = self.make_tree(self.tmp / "in-storage")
+        (path / "system" / "kvm-storage.timer").write_text("[Timer]\n")
+        self.run_script(str(path), "storage")
+        log = self.log.read_text().splitlines()
+        self.assertIn("enable --now kvm-storage.timer", log)
+        self.assertLess(log.index("daemon-reload"), log.index("enable --now kvm-storage.timer"))
+
+    def test_a_storage_timer_left_disabled_is_not_enabled_again(self):
+        # systemctl disable leaves the unit file in UNIT_DIR. With it already present,
+        # activation updates the file but must not undo the person's choice.
+        (self.tmp / "units" / "kvm-storage.timer").write_text("[Timer]\n")
+        path = self.make_tree(self.tmp / "in-storage")
+        (path / "system" / "kvm-storage.timer").write_text("[Timer]\nOnBootSec=2min\n")
+        self.run_script(str(path), "storage")
+        self.assertNotIn("enable --now kvm-storage.timer", self.log.read_text().splitlines())
+        self.assertIn("OnBootSec=2min", (self.tmp / "units" / "kvm-storage.timer").read_text())
 
     def test_the_routine_timer_is_enabled_once_when_it_first_arrives(self):
         # On by default as install.sh has it, but a later release must not turn it back on after a
