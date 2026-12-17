@@ -561,6 +561,39 @@ class WebSessionPatchTest(unittest.TestCase):
         self.assertEqual(PatchHandler.seen, [("/redfish/v1/Systems/1", "application/json", {"IndicatorLED": "Off"})])
 
 
+class RedfishRedirectTest(unittest.TestCase):
+    def test_same_bmc_trailing_slash_redirect_is_followed_for_get(self):
+        class Session:
+            paths = []
+
+            def request(self, path, data=None, headers=None, method=None):
+                self.paths.append(path)
+                if path == "/redfish/v1/Systems":
+                    return 301, {"Location": "https://10.0.0.9/redfish/v1/Systems/"}, b""
+                return 200, {}, b'{"Members": []}'
+
+        session = Session()
+        client = redfish.RedfishClient(TARGET, session=session, base="https://10.0.0.9")
+        self.assertEqual(client.get("/redfish/v1/Systems"), {"Members": []})
+        self.assertEqual(session.paths, ["/redfish/v1/Systems", "/redfish/v1/Systems/"])
+
+    def test_redirect_cannot_send_credentials_to_another_host_or_replay_a_write(self):
+        class Session:
+            calls = 0
+
+            def request(self, path, data=None, headers=None, method=None):
+                self.calls += 1
+                return 301, {"Location": "https://other.example/redfish/v1/Systems/"}, b""
+
+        session = Session()
+        client = redfish.RedfishClient(TARGET, session=session, base="https://10.0.0.9")
+        with self.assertRaises(IpmiError):
+            client.get("/redfish/v1/Systems")
+        with self.assertRaises(IpmiError):
+            client.patch("/redfish/v1/Systems/1", {"IndicatorLED": "Off"})
+        self.assertEqual(session.calls, 2)
+
+
 class TruncatedHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         # A chunked reply cut off mid-chunk, as a flaky BMC sends (IncompleteRead).

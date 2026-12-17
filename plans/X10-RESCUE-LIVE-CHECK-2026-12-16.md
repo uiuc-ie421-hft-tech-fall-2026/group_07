@@ -24,9 +24,15 @@ status` reported `apply has not run`, and `nfs-server`, `tgt` and `kvm-iscsi`
 were inactive. The X10 host lacks a NIC until its Ultra riser is installed;
 the network-disk write, reboot and persistence check remain to be done.
 
-The X10 BMC's current Redfish service reported version 1.0.0, but read-only GETs
-of `/redfish/v1/Managers/1/VirtualMedia`, `/redfish/v1/Managers/1/VM1`, and
-`/redfish/v1/Managers/1/VM1/CfgCD` all returned unsupported. The deployed
+The X10 BMC has a valid Redfish 1.0.0 service. Its collection and resource URLs
+redirect to trailing-slash URLs (HTTP 301), which the deployed client incorrectly
+treated as empty JSON. A patched client followed same-BMC GET redirects and read
+one system, one manager and host power `On` live. This fix is in
+`services/kvm-mcp/redfish.py`; it was tested from a temporary copy without
+replacing the deployed service.
+
+Read-only GETs of both `/redfish/v1/Managers/1/VirtualMedia/` and
+`/redfish/v1/Managers/1/VM1/` still returned 404. The deployed
 `virtual_media_status` call likewise returned unsupported. This does not
 contradict the operator's successful manual mount through the BMC's CGI web
 interface (`/cgi/op.cgi`). The hub's X10 virtual-media driver needs a supported

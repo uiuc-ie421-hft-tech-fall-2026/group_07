@@ -20,6 +20,7 @@ import base64
 import json
 import re
 import time
+from urllib.parse import urljoin, urlsplit
 
 from ipmi import IpmiError
 import web
@@ -97,10 +98,29 @@ class RedfishClient:
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-        try:
-            status, response_headers, payload = self.session.request(path, data, headers=headers, method=method)
-        except web.WebError as error:
-            raise IpmiError(f"Redfish: {error}", "unreachable") from error
+        # Older Supermicro firmware redirects each collection and resource to
+        # its trailing-slash URL. web.Session deliberately never follows redirects,
+        # so follow only same-origin GET redirects here, without sending credentials
+        # to another host or replaying a write against a new URL.
+        for redirects in range(5):
+            try:
+                status, response_headers, payload = self.session.request(path, data, headers=headers, method=method)
+            except web.WebError as error:
+                raise IpmiError(f"Redfish: {error}", "unreachable") from error
+            if status not in (301, 302, 303, 307, 308):
+                break
+            if data is not None or method not in (None, "GET"):
+                raise IpmiError(f"Redfish {method or 'POST'} {path} redirected a write", "failed")
+            location = next((value for key, value in response_headers.items()
+                             if str(key).lower() == "location"), None)
+            source = urlsplit(self.base + path)
+            destination = urlsplit(urljoin(self.base + path, location or ""))
+            if (not location or destination.scheme != source.scheme or
+                    destination.netloc.lower() != source.netloc.lower() or not destination.path.startswith("/")):
+                raise IpmiError(f"Redfish GET {path} redirected outside its BMC", "failed")
+            path = destination.path + ("?" + destination.query if destination.query else "")
+        else:
+            raise IpmiError("Redfish GET redirected too many times", "failed")
         if reply_headers is not None:
             reply_headers.update({str(key).lower(): value for key, value in (response_headers or {}).items()})
         if status in (401, 403):

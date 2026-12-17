@@ -83,7 +83,13 @@ This is checked only against a fake Redfish service. Vendors differ in which URL
 
 ### Supermicro X10: the OEM `VM1/CfgCD` interface (Redfish 1.0)
 
-Built and tested on a fake X10 Redfish service only. It has **not been tried on the X10DRU** (`plans/USER-TODO.md` item 42).
+Built and tested on a fake X10 Redfish service. On the live X10DRU-XLL with BMC
+firmware 3.27 (2026-12-16), Redfish itself works after following the BMC's
+trailing-slash redirects, but both `/redfish/v1/Managers/1/VM1/` and the
+standard `VirtualMedia/` returned 404. A person successfully mounted an ISO
+through the BMC's `/cgi/op.cgi` web interface instead. This firmware needs a
+separate CGI driver path; the Redfish OEM mount remains unverified on other X10
+firmware. See `plans/X10-RESCUE-LIVE-CHECK-2026-12-16.md`.
 
 What Supermicro confirms (read 2026-12-15):
 
