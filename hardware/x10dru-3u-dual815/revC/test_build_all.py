@@ -38,9 +38,16 @@ FAULTS = {
     "printed part larger than the bed": ({"FAB_PRINT_BED": "150.0"}, "fab_printed_parts_fit_bed"),
     "more tapped holes than allowed": ({"FAB_MAX_TAPPED_HOLES": "50"}, "fab_tapped_holes"),
     "a hardware item more than allowed": ({"FAB_MAX_HW_TYPES": "14"}, "fab_hardware_types"),
-    "card clamp too hot for PETG": ({"PRINT_SERVICE_C": '{"P05": 55.0, "P06": 62.0}'}, "print_heat_margin_P06"),
+    "card clamp too hot for PETG": ({"PRINT_SERVICE_C": '{"P05": 55.0, "P06": 62.0, "P09": 70.0}'}, "print_heat_margin_P06"),
     "card clamp nut proud of its pocket": ({"CARD_CLAMP": "dict(w=11.0, depth=5.0, web=2.0, end=4.0, floor_clr=0.2)"},
                                            "card_clamp_nut_captive"),
+    # Rev C.5 NVMe card in the low-profile slot, P09 clamp-duct
+    "NVMe hood roof down onto the card": ({"NVME_DUCT": "dict(wall=1.6, roof=2.0, clr=0.3, chimney_z=65.0, chimney_d=6.0, "
+        "mouth=0.0)"}, "nvme_duct_to_card"),
+    "NVMe hood chimney below the vent rows": ({"NVME_DUCT": "dict(wall=1.6, roof=2.0, clr=1.0, chimney_z=47.0, "
+        "chimney_d=6.0, mouth=0.0)"}, "nvme_duct_exit_to_inlet"),
+    "NVMe hood in PETG-GF (card exhaust too hot)": ({"PRINT_MATERIAL": '{"P05": "PETG", "P06": "PETG-GF", '
+        '"P07": "PA612-CF", "P08": "PA612-CF", "P09": "PETG-GF"}'}, "print_heat_margin_P09"),
     # Rev C.4 printed build option (VARIANT is overridden like any other assignment)
     "printed cage web too thick for the M3x5": ({"VARIANT": '"printed"', "PSU_CAGE": "dict(top=2.0, side=1.2, div=2.2, "
         "guide=1.6, clr=0.4, web=2.0, skin_gap=0.1, block_z0=20.0, screw_dy=(45.0, 150.0))"}, "psu_cage_thread_past_nut"),

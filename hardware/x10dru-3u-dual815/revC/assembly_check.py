@@ -151,8 +151,10 @@ def plan_insertion(parts, uniq):
        extra_offset=(0, -6.0, 0))
     installed[:] = [o for o in installed if o[0] != "MB_X10DRU-XLL_envelope"]
     do("17b motherboard slid back 6 mm into the I/O cut-outs", ["MB_X10DRU-XLL_envelope"], (0, 1, 0), 6, 0.5)
-    do("18 risers + PCIe cards lowered", ["PCIe_card_envelopes"], (0, 0, -1), 140, 1.0)
+    do("18 risers + PCIe cards lowered (the NVMe card on the low-profile riser)",
+       ["RSC-R1UW-E8R_envelope", "PCIe_card_envelopes", "NVMe_Intel_AIC_envelope"], (0, 0, -1), 140, 1.0)
     do("18b printed card clamps lowered behind the board edge onto the card brackets", pick("P06"), (0, 0, -1), 60, 0.5)
+    do("18c P09 clamp-duct lowered over the NVMe card, its bar onto the LP bracket", pick("P09"), (0, 0, -1), 60, 0.5)
     do("19 DIMMs", ["DDR4_RDIMM_envelopes"], (0, 0, -1), 140, 2.0)
     do("20 rear top rail A03 + its clips", pick("A03_", "A11_clip_A03"), (0, 0, -1), 60, 0.7)
     do("21 coolers lowered onto the CPUs", ["NH-D9DX_i4_3U_envelope"], (0, 0, -1), 140, 2.0)

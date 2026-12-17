@@ -7,5 +7,5 @@ saw,"angle notches (A02 x2 ends, A03/A04 coped ends, A05 top)",14,two saw cuts +
 drill + tap,M3 tapped holes in the angle,56,"2.5 mm drill, M3 spiral-point tap"
 drill + tap,M4 tapped holes in the angle,6,"3.3 mm drill, M4 spiral-point tap"
 countersink,rack-ear screw holes (flush heads),10,90 deg countersink
-print,printed parts,7,"P05_PSU_skid x4 (PETG), P06_card_clamp_FH x2 (PETG-GF), P06b_card_clamp_LP x1 (PETG-GF)"
+print,printed parts,7,"P05_PSU_skid x4 (PETG), P06_card_clamp_FH x2 (PETG-GF), P09_LP_clamp_duct x1 (PA612-CF)"
 assemble,screws (screw version),155,15 distinct hardware items

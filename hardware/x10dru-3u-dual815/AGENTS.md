@@ -1,8 +1,42 @@
 # X10DRU-XLL 3U chassis: working instructions and handoff
 
-Status snapshot: 2026-12-09. Rev C.2 uses OEM trays, four printed PSU skids, and separate 1/32 and 1/64 steel nests. Use `revC/cut/waterjet_runs.csv` for the six jobs and `revC/fit-test/FIT_TEST.md` for the fit sequence. Both coupon keep-outs are pinned. Production cutting is on hold pending physical measurements. Update this document when the component revisions,
+Status snapshot: 2026-12-16 (Rev C.5 adds the Intel NVMe card in the LP slot; see the first handoff below). 2026-12-09: Rev C.2 uses OEM trays, four printed PSU skids, and separate 1/32 and 1/64 steel nests. Use `revC/cut/waterjet_runs.csv` for the six jobs and `revC/fit-test/FIT_TEST.md` for the fit sequence. Both coupon keep-outs are pinned. Production cutting is on hold pending physical measurements. Update this document when the component revisions,
 integration state, or validation results change. This file applies to this chassis
 directory; the surrounding IE421 FA26 repository contains unrelated work.
+
+## Handoff 2026-12-16: Rev C.5, Intel NVMe card in the low-profile slot
+
+User: "I can put the 1.2 TB Intel card into a riser"; they asked for a bracket for it. Done on branch
+`claude/nvme-bracket` (not committed). What changed and why:
+
+- **Slot: the RSC-R1UW-E8R low-profile x8 slot.** The card is an Intel SSD 750 1.2 TB add-in card (SSDPEDMW012T4),
+  HHHL and x4. It enumerates live at 82:00.0, a CPU2 root port, and Supermicro QRG-1702 routes the LP x8 slot from
+  CPU2. Which brackets it has is still open (M22). The SYS-1028UX-CR-LL1 page lists the HBA in its
+  own "SAS3 integrated" slot, so the LP slot is free. On the 1U riser the card lies flat: the LP window (68.86 wide) is
+  its 68.9 height. The FH slots were the alternative. They take a card with only its full-height bracket, but they get
+  no hood and less air.
+- **Model:** `NVME_CARD` holds Intel's published envelope (SSD 750 spec 332059 fig. 3-2, the same drawing as the P3700's
+  330566: 167.65 long, 68.90 high, 14.47 / 2.67 component envelope, 56.15 heatsink; 22 W, 195 g). The 750 spec gives
+  no airflow; 300 LFM is the P3700's figure for the same board ([EST]). `NVME_HS_UP` is HOLD: the envelope is the same either
+  way. The LP riser is a HOLD envelope (`RISER_LP`, M09). The old generic LP card envelope is gone; `PCIe_card_envelopes`
+  now holds the two FH cards.
+- **Retention: `P09_LP_clamp_duct`** replaces `P06b`. It has the same clamp bar on the same S06 holes and the same J19
+  screws, so the counts stay at 155 screws, 15 hardware items and 62 tapped holes; all three limits are still at their
+  maximum. A **hood** is printed onto the bar: a roof 1 mm over the card from its front end to the panel, a right wall beside
+  its top edge, and a 45° chimney over the two vent rows above the window. It is PA612-CF in both builds (service 70 °C).
+  No far-end support: an HHHL card is held by its connector and clamped bracket, as in the factory 1U. The riser still
+  needs the A12 support at fit-up (M09). No adapter is designed: with only the full-height bracket, buy Intel's LP
+  bracket or use a FH slot (BUILD.md §5 step 10).
+- **Checks (16 new, all pass, metal and printed):** bracket over the LP window and under the clamp bar; card clearance
+  to the coolers, FH cards, FH clamps, board and rear ports, DIMMs, PSUs and the lid/rear rail; hood to card, riser and
+  neighbours; nothing in the 25 mm ahead of the hood mouth; hood exit-to-inlet area ≥ 0.45 (0.51; T7's open zone is
+  ~0.24); `print_heat_margin_P09`. The airflow estimate is in `checks.json` → `nvme_airflow`: about 110 LFM with the
+  NF-A12x25 fans and 200 with the NF-F12, against the P3700's 300. **Thermal is the open risk:** BUILD.md §7 step 5 logs
+  the card under sustained writes; the next fix is the faster fans, then a 40 mm fan at the hood mouth.
+- **Assembly:** step 18 lowers the LP riser and the NVMe card with the FH cards; new step 18c lowers P09.
+  `test_build_all.py` has three new faults: the roof onto the card, the chimney below the vents, and P09 in PETG-GF.
+- **Open:** M22 (brackets in hand, heatsink up or down, bracket foot against the x 210.5 clamp hole, bracket
+  open area) and M09 (riser thickness, reach and height under the roof).
 
 ## Rev C supersedes everything below (2026-11-13)
 

@@ -517,7 +517,7 @@
    "rule": "<=",
    "unit": "mm",
    "ok": true,
-   "note": "largest printed size (bed and height): P05_PSU_skid 179.5, P06_card_clamp_FH 50.4, P06b_card_clamp_LP 31.5"
+   "note": "largest printed size (bed and height): P05_PSU_skid 179.5, P06_card_clamp_FH 50.4, P09_LP_clamp_duct 167.6"
   },
   "psu_skid_printable_height": {
    "value": 3.09,
@@ -542,6 +542,14 @@
    "unit": "C",
    "ok": true,
    "note": "PETG-GF (or PETG) HDT 68 C vs 55 C service [EST]"
+  },
+  "print_heat_margin_P09": {
+   "value": 44.0,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "C",
+   "ok": true,
+   "note": "PA612-CF HDT 114 C vs 70 C service [EST]"
   },
   "card_clamp_holes_on_panel": {
    "value": 0.0,
@@ -598,6 +606,134 @@
    "unit": "mm",
    "ok": true,
    "note": "M3x8 (J19 screw) through panel + bar web: thread showing past the nylon ring"
+  },
+  "nvme_bracket_covers_lp_window": {
+   "value": 0.956,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "CEM low-profile bracket (79.2 x 18.42) over the S06 LP window (68.86 x 16.51): least overlap at an edge, so the clamp presses it flat all round",
+   "provisional": "NVME_LP_BRACKET (M22)"
+  },
+  "nvme_bracket_under_clamp_bar": {
+   "value": 6.218,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the bracket's foot end reaches this far under the P09 clamp bar (foot position [EST], M22)",
+   "provisional": "NVME_LP_BRACKET (M22)"
+  },
+  "nvme_card_finger_edge_on_window": {
+   "value": 0.038,
+   "limit": 0.5,
+   "rule": "<=",
+   "unit": "mm",
+   "ok": true,
+   "note": "the card's 68.9 height against the QRG window width: the riser slot puts the card where the window is",
+   "provisional": "RISER_LP (M09)"
+  },
+  "nvme_card_clear_of_coolers": {
+   "value": 117.851,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest NH-D9DX_i4_3U_envelope",
+   "provisional": "CPU_UV"
+  },
+  "nvme_card_clear_of_FH_cards": {
+   "value": 20.355,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest PCIe_card_envelopes"
+  },
+  "nvme_card_clear_of_FH_clamps": {
+   "value": 6.918,
+   "limit": 2.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest P06_card_clamp_FH"
+  },
+  "nvme_card_clear_of_board_and_rear_ports": {
+   "value": 6.23,
+   "limit": 2.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest MB_X10DRU-XLL_envelope",
+   "provisional": "M12, M22"
+  },
+  "nvme_card_clear_of_DIMMs": {
+   "value": 104.35,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest DDR4_RDIMM_envelopes",
+   "provisional": "DIMM_V"
+  },
+  "nvme_card_clear_of_PSUs": {
+   "value": 83.461,
+   "limit": 3.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest PWS-751P-1R_envelope"
+  },
+  "nvme_card_clear_of_lid_and_rear_rail": {
+   "value": 68.274,
+   "limit": 10.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "card envelope [PUB] to the nearest A03_rear_top_rail"
+  },
+  "nvme_duct_clear_of_neighbours": {
+   "value": 1.318,
+   "limit": 1.0,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "P09 hood to the nearest other part: P06_card_clamp_FH"
+  },
+  "nvme_duct_to_card": {
+   "value": 1.0,
+   "limit": 0.8,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "air gap all round the card envelope (roof and wall)"
+  },
+  "nvme_duct_to_riser": {
+   "value": 1.0,
+   "limit": 0.5,
+   "rule": ">=",
+   "unit": "mm",
+   "ok": true,
+   "note": "roof over the riser top (riser height HOLD M09)",
+   "provisional": "RISER_LP (M09)"
+  },
+  "nvme_duct_mouth_unobstructed": {
+   "value": 0,
+   "limit": 0,
+   "rule": "<=",
+   "unit": "parts",
+   "ok": true,
+   "note": "nothing in the 25 mm of air ahead of the hood mouth"
+  },
+  "nvme_duct_exit_to_inlet": {
+   "value": 0.513,
+   "limit": 0.45,
+   "rule": ">=",
+   "unit": "ratio",
+   "ok": true,
+   "note": "hood exit area (bracket at 40% open + 813 mm2 of vent slots) over its mouth: about twice the open PCIe zone's 0.24 (T7). Estimated 109 / 200 LFM over the card with NF-A12x25 / NF-F12 iPPC fans, against the 300 Intel gives for the same card as the DC P3700",
+   "provisional": "NVME_BRACKET_OPEN (M22), thermal T7"
   }
  },
  "assembly": {
@@ -732,12 +868,17 @@
     "first_hit": null
    },
    {
-    "step": "18 risers + PCIe cards lowered",
+    "step": "18 risers + PCIe cards lowered (the NVMe card on the low-profile riser)",
     "ok": true,
     "first_hit": null
    },
    {
     "step": "18b printed card clamps lowered behind the board edge onto the card brackets",
+    "ok": true,
+    "first_hit": null
+   },
+   {
+    "step": "18c P09 clamp-duct lowered over the NVMe card, its bar onto the LP bracket",
     "ok": true,
     "first_hit": null
    },
@@ -876,7 +1017,7 @@
     "A03_rear_top_rail",
     "P06_card_clamp_FH[0]",
     "P06_card_clamp_FH[1]",
-    "P06b_card_clamp_LP",
+    "P09_LP_clamp_duct",
     "S01_floor_pan",
     "S04_side_skin_L",
     "S04_side_skin_R",
@@ -1138,7 +1279,7 @@
     "S01_floor_pan",
     "S06_rear_panel"
    ],
-   "P06b_card_clamp_LP": [
+   "P09_LP_clamp_duct": [
     "S06_rear_panel"
    ],
    "MB_standoffs_M3x8[0]": [
@@ -2204,15 +2345,36 @@
    "valid": true
   },
   {
-   "part": "P06b_card_clamp_LP",
+   "part": "P09_LP_clamp_duct",
    "qty": 1,
-   "volume_cm3": 1.81,
-   "material": "PETG-GF",
-   "mass_g": 2.4,
-   "bbox_mm": "11.0 x 31.5 x 6.0",
+   "volume_cm3": 37.61,
+   "material": "PA612-CF",
+   "mass_g": 42.1,
+   "bbox_mm": "88.2 x 47.1 x 167.6",
    "valid": true
   }
  ],
+ "nvme_airflow": {
+  "hood_exit_mm2": 1268,
+  "hood_vent_slots_mm2": 813,
+  "hood_inlet_mm2": 2471,
+  "exit_to_inlet": 0.513,
+  "rear_open_mm2": 14047,
+  "chassis_cfm": [
+   32.0,
+   59.0
+  ],
+  "mean_rear_exit_lfm": [
+   212,
+   390
+  ],
+  "card_approach_lfm_est": [
+   109,
+   200
+  ],
+  "card_needs_lfm": 300.0,
+  "note": "rough orifice estimate (+/-40 %, thermal review T7); the DC P3700 (same board and heatsink) asks 300 LFM at 55 C inlet; the SSD 750 spec gives none; log the card temperature under a sustained write (BUILD.md 7)"
+ },
  "sheets": {
   "purchase": {
    "1/32 in": {
@@ -2371,7 +2533,7 @@
     "tool": "print",
     "operation": "printed parts",
     "count": 7,
-    "how": "P05_PSU_skid x4 (PETG), P06_card_clamp_FH x2 (PETG-GF), P06b_card_clamp_LP x1 (PETG-GF)"
+    "how": "P05_PSU_skid x4 (PETG), P06_card_clamp_FH x2 (PETG-GF), P09_LP_clamp_duct x1 (PA612-CF)"
    },
    {
     "tool": "assemble",

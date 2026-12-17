@@ -315,21 +315,58 @@ FAB_PRINT_BED = 250.0           # [DES] largest printed footprint (user's printe
 VARIANTS = ("metal", "printed")
 VARIANT = os.environ.get("REVC_VARIANT", "metal")
 assert VARIANT in VARIANTS, f"REVC_VARIANT must be one of {VARIANTS}"
-PRINT_MATERIAL = {"P05": "PETG", "P06": "PETG-GF", "P07": "PA612-CF", "P08": "PA612-CF"}   # [DES] by part prefix
+# [DES] by part prefix. P09 (NVMe clamp-duct, Rev C.5) is PA612-CF in both builds: it sits in the card exhaust,
+# too hot for PETG-GF / PETG. Keep the dict on one line: test_build_all.py overrides it line by line.
+PRINT_MATERIAL = {"P05": "PETG", "P06": "PETG-GF", "P07": "PA612-CF", "P08": "PA612-CF", "P09": "PA612-CF"}
 if VARIANT == "printed":
     PRINT_MATERIAL["P06"] = "PA612-CF"   # one filament for every print of the variant
 PRINT_FALLBACK = {"PETG-GF": "PETG"}     # [DES] a part may be printed in this instead (heat margin checked for both)
 PRINT_HDT = {"PETG": 68.0, "PETG-GF": 74.0, "PA612-CF": 114.0}   # [EST] heat deflection, typical datasheets
                                 # (PA612-CF: Polymaker PolyMide TDS, 1.8 MPa, not annealed; ELEGOO quotes 182 annealed)
-PRINT_SERVICE_C = {"P05": 55.0, "P06": 55.0, "P07": 60.0, "P08": 40.0}   # [EST] hottest surface touched at full
+PRINT_SERVICE_C = {"P05": 55.0, "P06": 55.0, "P07": 60.0, "P08": 40.0, "P09": 70.0}   # [EST] hottest surface touched at full
                                                      #       load: PSU case (the cage wraps it: +5), intake air,
-                                                     #       PCIe exhaust at the rear panel
+                                                     #       PCIe exhaust at the rear panel; P09: 22 W NVMe card
+                                                     #       exhaust (55 C inlet + about 13 K across the card)
 PRINT_HEAT_MARGIN = 10.0        # [DES] HDT minus service temperature, for the fallback material too
 CARD_CLAMP = dict(w=11.0, depth=6.0, web=2.0, end=4.0, floor_clr=0.2)   # [DES] P06 printed PCIe clamp bar
                                 # (was the S16 folded U-channel): width, depth off the panel, web under the nut
                                 # pocket, hole to bar end (less at the bottom, clear of the floor by floor_clr). M3x8 button from outside, nyloc captive in a hex pocket.
 CLAMP_LP_LIFT = 1.5             # [DES] S06 lifts the clamp_LP_23 hole: 2 mm web to the COM window
 NYLOC3_AF, NYLOC3_H = 5.5, 4.0  # [PUB] M3 nyloc (DIN 985) across flats, height
+# ---- Intel NVMe add-in card in the low-profile slot (Rev C.5, user 2026-12-16: "I can put the 1.2 TB Intel card
+# into a riser") ----
+# The card: Intel SSD 750 Series 1.2 TB add-in card, SSDPEDMW012T4 (identified live on the X10, 2026-12-16: it
+# enumerates at 82:00.0, link x4, behind a CPU2 root port). PCIe 3.0 x4, half height, half length (HHHL), single
+# slot, full-cover passive heatsink. It goes in the low-profile x8 slot of the RSC-R1UW-E8R riser (the SYS-1028UX-
+# CR-LL1 HBA sits in its own "SAS3 integrated" slot, so the LP slot is free; Supermicro QRG-1702 lists that slot as
+# PCI-E 3.0 x8 from CPU2, which matches bus 82). On the 1U riser the card lies FLAT: its
+# height runs along x (the LP window is exactly its 68.9 height) and its length runs forward from the rear panel.
+NVME_CARD = dict(h=68.90, l=167.65, pcb=1.57, top=14.47, bot=2.67, hs_h=56.15, finger=8.25,
+                 power_w=22.0, mass_g=195.0, lfm=300.0)
+                                # [PUB] Intel SSD 750 product spec 332059-001, fig. 3-2 (the same drawing as the DC
+                                #       P3700 spec 330566 fig. 3-2): height incl. the edge fingers, length from the
+                                #       bracket, PCB, component envelope on the heatsink / back side (CEM), heatsink
+                                #       height (from the top edge), finger depth; table 7: 22 W active write (1.2 TB);
+                                #       up to 195 g; 0-55 C ambient "with certain airflow conditions".
+                                # [EST] lfm: the 750 spec gives no airflow figure; 300 LFM at 55 C is the DC P3700's
+                                #       (330566), the same board and heatsink at up to 25 W
+NVME_HS_UP = True               # [HOLD M22] heatsink side faces up (+z) on the RSC-R1UW-E8R. The overall envelope
+                                #       is the same either way (the bracket centres it in the window); only the PCB
+                                #       moves, so the checks hold for both
+NVME_LP_BRACKET = dict(L=79.20, w=18.42, foot_dx=8.9)
+                                # [PUB] CEM low-profile bracket length and width; [EST] foot_dx: how far its screw foot
+                                #       reaches past the card's top edge (FH: 120.02 - 111.15), M22
+RISER_LP = dict(t=11.5, y0=110.0, z1=NVME_CARD["bot"] + NVME_CARD["pcb"] + NVME_CARD["top"])
+                                # [HOLD M09] RSC-R1UW-E8R envelope: PCB + x8 connector left of the card's finger edge
+                                #       (t, along x), from the rear PCB edge forward y0, top at the card envelope's top
+NVME_DUCT = dict(wall=1.6, roof=2.0, clr=1.0, chimney_z=65.0, chimney_d=6.0, mouth=0.0)
+                                # [DES] P09 hood over the card, one print with the LP clamp bar: wall and roof
+                                #       thickness, clearance to the card envelope, chimney (the roof rises at 45 deg
+                                #       near the panel to take in the two vent rows above the LP window; chimney_z is
+                                #       the underside of its top, chimney_d its depth at full height), mouth: how far
+                                #       the hood runs ahead of the card's front end
+NVME_BRACKET_OPEN = 0.40        # [EST] open fraction of Intel's perforated bracket (hex vents, fig. 3-2); M22
+CHASSIS_CFM = (32.0, 59.0)      # [EST] chassis airflow, thermal review T1: 3 x NF-A12x25 at 100 % / NF-F12 iPPC-3000
 PRINT_POCKET_CLR = 0.3          # [DES] hex pocket across flats over the nut (press the nut in)
 # ---- printed-variant parts (Rev C.4) ----
 PSU_CAGE = dict(top=2.0, side=1.2, div=2.2, guide=1.6, clr=0.4, web=1.2, skin_gap=0.1, block_z0=20.0, screw_dy=(45.0, 150.0))

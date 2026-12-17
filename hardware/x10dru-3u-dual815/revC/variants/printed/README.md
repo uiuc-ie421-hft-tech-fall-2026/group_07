@@ -12,7 +12,7 @@ Do not edit the outputs here by hand. The metal build (`python build_all.py`) is
 |---|---|---|
 | PSU bay | S13 divider, S18 right guide and S14 cage top (3 waterjet parts, 8 tongues folded over), 4 printed P05 skids, J10 screws with washers and nuts | **P07_PSU_cage**: one PA612-CF print with the skids built in. Pegs drop into the same floor holes, and 2 × M3 × 5 go through the right skin into nuts dropped into the cage |
 | Control bracket | A10 angle, sawn, with the control holes drilled through the band and bracket together; 6 LED panel clips | **P08_control_bracket**: holes printed to the band's waterjet positions (nothing to drill); the LEDs press in from behind, no clips |
-| Card clamps | P06, PETG-GF | P06 in PA612-CF, so every print uses one filament |
+| Card clamps | P06, PETG-GF; P09 LP clamp-duct (Rev C.5), PA612-CF | P06 in PA612-CF as well, so every print uses one filament |
 
 The numbers for both builds are in `reports/fabrication_ops.csv` here and in `revC/reports/`; the README in `revC/` compares them.
 
@@ -34,7 +34,8 @@ Use the spool's own settings where they differ. Typical for PA612-CF:
 |---|---|---|---|
 | `P07_PSU_cage` | 1 | **standing on its rear end**, tunnels vertical (as exported). Every face is a wall, so no supports; the nut slots and screw holes are short bridges. 0.2 mm layers, 4 walls, 30 % infill; brim recommended (187 mm tall on a 158 × 46 mm footprint) | see `reports/checks.json` → printed |
 | `P08_control_bracket` | 1 | front face down (as exported), 0.2 mm layers, 100 % infill | |
-| `P06_card_clamp_FH` / `P06b_card_clamp_LP` | 2 / 1 | panel face down, nut pockets up, 100 % infill | |
+| `P06_card_clamp_FH` | 2 | panel face down, nut pockets up, 100 % infill | |
+| `P09_LP_clamp_duct` | 1 | standing on the clamp bar's panel face (as exported), 168 mm tall; the walls stand up, the chimney ramp is a 45° overhang, no supports. 0.2 mm layers, 3 walls, 100 % infill in the bar (BUILD.md §1) | |
 
 Check before fitting: each PSU slides through its tunnel with a little side play (0.4 mm design clearance a side). An M3 nut drops to the bottom of each slot and lines up with its hole. A 3 mm LED pushes into each LED hole until its collar stops it. If the LED is loose, add a drop of glue; if it won't go in, open the hole with a 3.0 mm drill.
 

@@ -443,7 +443,9 @@ always_screw = [
     ("J17", "Motherboard: M3x8 F-F standoffs on the floor", 15,
      "M3x4 wafer from below (head <= 1 mm) + M3x6 pan through the board",
      "standoff holes cut from params.MB_HOLES once M02 is measured (transfer-drilled until then)"),
-    ("J19", "Control bracket, printed card clamps" if METAL else "Printed card clamps (P08 control bracket: held by the switch nuts)", 12 if METAL else 6, "M3x8 button + nyloc (same screw as the J13 skin clips)",
+    ("J19", "Control bracket, printed card clamps (P06 x2, P09 LP clamp-duct)" if METAL else
+     "Printed card clamps (P06 x2, P09 LP clamp-duct; P08 control bracket: held by the switch nuts)", 12 if METAL else 6,
+     "M3x8 button + nyloc (same screw as the J13 skin clips)",
      "card clamps: head outside the rear panel, the nyloc pressed into the bar's hex pocket (no wrench behind the cards)"),
 ]
 with open(os.path.join(OUTROOT, "fastening_schedule.csv"), "w", newline="") as f:
@@ -720,6 +722,94 @@ chk("card_clamp_nut_captive", CARD_CLAMP["depth"] - CARD_CLAMP["web"] - NYLOC3_H
     note="the M3 nyloc sits wholly inside its hex pocket")
 chk("card_clamp_thread_past_nyloc", 8.0 - (T + CARD_CLAMP["web"] + NYLOC3_H), 1.0, ">=",
     note="M3x8 (J19 screw) through panel + bar web: thread showing past the nylon ring")
+# Rev C.5: Intel NVMe add-in card in the low-profile slot, held by the P09 clamp-duct
+_by = {p_.name: p_ for p_ in parts}
+_ng, _nd = CH.nvme_geom(), CH.nvme_duct_geom()
+_card = _by["NVMe_Intel_AIC_envelope"].solids[0]
+_duct = _by["P09_LP_clamp_duct"].solids[0]
+
+
+def _min_dist(solid, names, reach=40.0):
+    """Least distance from solid to any solid of the named parts (bounding boxes within reach), and which."""
+    bb, best = solid.bounding_box(), (math.inf, "")
+    for n_ in names:
+        for s_ in _by[n_].solids:
+            b_ = s_.bounding_box()
+            if (b_.min.X > bb.max.X + reach or bb.min.X > b_.max.X + reach or b_.min.Y > bb.max.Y + reach or
+                    bb.min.Y > b_.max.Y + reach or b_.min.Z > bb.max.Z + reach or bb.min.Z > b_.max.Z + reach):
+                continue
+            d_ = s_.distance_to(solid)
+            if d_ < best[0]:
+                best = (d_, n_)
+    return best if best[1] else (reach, "nothing within reach")
+
+
+_wx0, _wx1, _wz0, _wz1 = _ng["window"]
+_br_x0 = _ng["foot_x1"] - NVME_LP_BRACKET["L"]          # bracket end below the finger edge
+chk("nvme_bracket_covers_lp_window", min((NVME_LP_BRACKET["w"] - (_wz1 - _wz0)) / 2, _wx0 - _br_x0,
+                                         _ng["foot_x1"] - _wx1), 0.5, ">=",
+    note=f"CEM low-profile bracket ({NVME_LP_BRACKET['L']} x {NVME_LP_BRACKET['w']}) over the S06 LP window "
+         f"({_wx1 - _wx0:.2f} x {_wz1 - _wz0:.2f}): least overlap at an edge, so the clamp presses it flat all round")
+chk("nvme_bracket_under_clamp_bar", _ng["foot_x1"] - _nd["bar"][0], 3.0, ">=",
+    note="the bracket's foot end reaches this far under the P09 clamp bar (foot position [EST], M22)")
+chk("nvme_card_finger_edge_on_window", abs(_ng["x1"] - _wx1), 0.5, "<=",
+    note="the card's 68.9 height against the QRG window width: the riser slot puts the card where the window is")
+for _lab, _names, _lim in (("coolers", ["NH-D9DX_i4_3U_envelope"], 10.0), ("FH_cards", ["PCIe_card_envelopes"], 3.0),
+                           ("FH_clamps", ["P06_card_clamp_FH"], 2.0),
+                           ("board_and_rear_ports", ["MB_X10DRU-XLL_envelope"], 2.0),
+                           ("DIMMs", ["DDR4_RDIMM_envelopes"], 3.0), ("PSUs", ["PWS-751P-1R_envelope"], 3.0),
+                           ("lid_and_rear_rail", ["S05_lid", "A03_rear_top_rail"] + [n_ for n_ in _by if n_.startswith("A02_")], 10.0)):
+    _d, _who = _min_dist(_card, _names, reach=1.0e4)
+    chk(f"nvme_card_clear_of_{_lab}", _d, _lim, ">=", note=f"card envelope [PUB] to the nearest {_who}")
+_d, _who = _min_dist(_duct, [n_ for n_ in _by if n_ not in ("P09_LP_clamp_duct", "S06_rear_panel", "FASTENER_ENVELOPES",
+                                                          "NVMe_Intel_AIC_envelope", "RSC-R1UW-E8R_envelope")], reach=20.0)
+chk("nvme_duct_clear_of_neighbours", _d, 1.0, ">=", note=f"P09 hood to the nearest other part: {_who}")
+chk("nvme_duct_to_card", _duct.distance_to(_card), 0.8, ">=", note="air gap all round the card envelope (roof and wall)")
+chk("nvme_duct_to_riser", _duct.distance_to(_by["RSC-R1UW-E8R_envelope"].solids[0]), 0.5, ">=",
+    note="roof over the riser top (riser height HOLD M09)")
+_ko = CH.nvme_duct_mouth_keepout()
+_kob = _ko.bounding_box()
+_ko_hits = []
+for p_ in parts:
+    if p_.kind == "env":
+        continue
+    for s_ in p_.solids:
+        b_ = s_.bounding_box()
+        if (b_.min.X < _kob.max.X and _kob.min.X < b_.max.X and b_.min.Y < _kob.max.Y and _kob.min.Y < b_.max.Y and
+                b_.min.Z < _kob.max.Z and _kob.min.Z < b_.max.Z):
+            _i = s_ & _ko
+            if _i is not None and _i.volume > 0.05:
+                _ko_hits.append(p_.name)
+chk("nvme_duct_mouth_unobstructed", len(_ko_hits), 0, "<=", unit="parts",
+    note="nothing in the 25 mm of air ahead of the hood mouth" + (f": {sorted(set(_ko_hits))}" if _ko_hits else ""))
+# airflow (rough orifice picture, thermal review T7): the hood's exits are the card's own vented bracket and the
+# vent slots its chimney covers; the velocity over the card is about the chassis' mean rear-exit velocity times
+# (hood exit area / hood cross-section at the mouth)
+_s06 = SPECS["S06_rear_panel"]
+_ox = _s06.origin[0]
+_vents = [(f[1] + _ox, f[2], f[3] + _ox, f[4]) for f in _s06.features
+          if f[0] == "rect" and abs((f[3] - f[1]) - 14.0) < 0.01 and abs((f[4] - f[2]) - 8.0) < 0.01]
+_cardwin = [(f[1] + _ox, f[2], f[3] + _ox, f[4]) for f in _s06.features
+            if f[0] == "rect" and abs((f[4] - f[2]) - 16.5) < 0.6 and (f[3] - f[1]) > 60.0]
+_a_vent_all = sum((x1_ - x0_) * (z1_ - z0_) for x0_, z0_, x1_, z1_ in _vents)
+_a_cards = sum((x1_ - x0_) * (z1_ - z0_) for x0_, z0_, x1_, z1_ in _cardwin) * NVME_BRACKET_OPEN
+_a_hood_vents = sum(max(0.0, min(x1_, _nd["xr0"]) - max(x0_, _nd["xl1"])) * max(0.0, min(z1_, _nd["zc0"]) - max(z0_, _nd["zr0"]))
+                    for x0_, z0_, x1_, z1_ in _vents)
+_a_exit = _a_hood_vents + (_wx1 - _wx0) * (_wz1 - _wz0) * NVME_BRACKET_OPEN
+_a_in = (_nd["xr0"] - _nd["xl1"]) * (_nd["zr0"] - (PCB_Z + PCB_T))
+_ratio = _a_exit / _a_in
+_v_mean = [q_ * 0.000471947 / ((_a_vent_all + _a_cards) * 1e-6) * 196.85 for q_ in CHASSIS_CFM]     # LFM
+NVME_AIRFLOW = dict(hood_exit_mm2=round(_a_exit), hood_vent_slots_mm2=round(_a_hood_vents), hood_inlet_mm2=round(_a_in),
+                    exit_to_inlet=round(_ratio, 3), rear_open_mm2=round(_a_vent_all + _a_cards),
+                    chassis_cfm=list(CHASSIS_CFM), mean_rear_exit_lfm=[round(v_) for v_ in _v_mean],
+                    card_approach_lfm_est=[round(v_ * _ratio) for v_ in _v_mean], card_needs_lfm=NVME_CARD["lfm"],
+                    note="rough orifice estimate (+/-40 %, thermal review T7); the DC P3700 (same board and heatsink) asks "
+                         "300 LFM at 55 C inlet; the SSD 750 spec gives none; log the card temperature under a sustained write (BUILD.md 7)")
+chk("nvme_duct_exit_to_inlet", _ratio, 0.45, ">=", unit="ratio",
+    note=f"hood exit area (bracket at {NVME_BRACKET_OPEN:.0%} open + {_a_hood_vents:.0f} mm2 of vent slots) over its "
+         f"mouth: about twice the open PCIe zone's 0.24 (T7). Estimated "
+         f"{NVME_AIRFLOW['card_approach_lfm_est'][0]} / {NVME_AIRFLOW['card_approach_lfm_est'][1]} LFM over the card "
+         f"with NF-A12x25 / NF-F12 iPPC fans, against the 300 Intel gives for the same card as the DC P3700")
 if not METAL:                               # Rev C.4 printed variant: P07 cage, P08 bracket
     _cb = CH.psu_cage_box()
     (_a0, _a1), (_b0, _b1) = _cb["psu"]
@@ -750,6 +840,10 @@ PROVISIONAL = {
     "cooler_1_to_DIMM_slots": "CPU_UV, DIMM_U", "cooler_2_to_DIMM_slots": "CPU_UV, DIMM_U",
     "bp0_connector_height_error": "TRAY_DRIVE_Z", "tray_rail_end_to_backplane": "TRAY_L",
     "rack_width_behind_ears": "RACK_RAIL_CLR (M17)", "rack_width_over_outside_heads": "RACK_RAIL_CLR (M17)",
+    "nvme_bracket_covers_lp_window": "NVME_LP_BRACKET (M22)", "nvme_bracket_under_clamp_bar": "NVME_LP_BRACKET (M22)",
+    "nvme_card_finger_edge_on_window": "RISER_LP (M09)", "nvme_duct_to_riser": "RISER_LP (M09)",
+    "nvme_card_clear_of_board_and_rear_ports": "M12, M22", "nvme_card_clear_of_coolers": "CPU_UV",
+    "nvme_card_clear_of_DIMMs": "DIMM_V", "nvme_duct_exit_to_inlet": "NVME_BRACKET_OPEN (M22), thermal T7",
 }
 for k_, hold_ in PROVISIONAL.items():
     if k_ in checks:
@@ -950,6 +1044,43 @@ annotate_numbered(img, "Bay detail - section through lane 1",
                    ("Flat floor: row 0 slides on it; divider tabs fold under it", (160, 120, DECK_TOP), (60, 40))],
                   info).save(os.path.join(OUT["drawings"], "revC_bay_detail.png"))
 
+# Rev C.5: the NVMe card in the low-profile slot, under its P09 clamp-duct (rear corner, lid off)
+_nv_keep = ("S06", "S01", "P06", "P09", "NVMe", "RSC-R1UW", "PCIe_card", "MB_X10DRU", "NH-D9DX", "DDR4")
+_NV_X, _NV_Y0 = (40.0, 320.0), 300.0
+_nv_clip = _box(_NV_X[0], _NV_X[1], _NV_Y0, D + 2.0, -1.0, 140.0)
+for _pose, _hide, _fn, _sub in (
+        ((30, 40), (), "revC_nvme_duct.png",
+         "Rear half seen from the front, lid off. The P09 hood (dark) covers the card from its front end to the panel."),
+        ((30, 40), ("P09",), "revC_nvme_card.png",
+         "Same view without P09: the card (blue) lies flat on the RSC-R1UW-E8R, its bracket in the LP window.")):
+    _sn = Scene()
+    for p_ in parts:
+        if p_.kind == "env" or not p_.name.startswith(_nv_keep) or (_hide and p_.name.startswith(_hide)):
+            continue
+        for s_ in p_.solids:
+            b_ = s_.bounding_box()
+            if b_.max.Y < _NV_Y0 or b_.min.X > _NV_X[1] or b_.max.X < _NV_X[0]:
+                continue
+            pc_ = s_ if (b_.min.Y >= _NV_Y0 and b_.min.X >= _NV_X[0] and b_.max.X <= _NV_X[1]) else (s_ & _nv_clip)
+            if pc_ is not None and pc_.volume > 1e-3:
+                _sn.add(pc_, "#2b6cb0" if p_.name.startswith("NVMe") else p_.color, 0.1)
+    img, info = _sn.render(*_pose, 1700, 1200)
+    _lab = [("Intel SSD 750 1.2 TB add-in card (HHHL, x4, 22 W) [PUB envelope]", (_ng["x0"] + 20, _ng["y0"], _ng["zb"] + 6), (-90, 60)),
+            ("RSC-R1UW-E8R riser (envelope, HOLD M09)", (_ng["x0"] - 6, MB_Y1 - 100, _ng["zt"]), (-90, -40)),
+            ("Rear panel S06: LP window below, vent rows above", (_ng["x0"] + 40, D - T, 95.0), (60, -60)),
+            ("FH cards on the RSC-R1UW-2E16, P06 clamps at the panel", (70.0, D - 120, 43.0), (-80, -60)),
+            ("CPU2 cooler (fins exhaust above the card)", (COOLER_XY[0][0], COOLER_XY[0][1], COOLER_TOP), (-60, -60))]
+    if "P09" not in _hide:
+        _lab += [("P09 clamp bar on the two LP holes (J19, as before)", (_nd["bar"][1], D - T - 3, 50.0), (70, -40)),
+                 ("P09 roof 1 mm over the card; 45 deg chimney over two vent rows", ((_nd["xl1"] + _nd["xr0"]) / 2, _nd["ya"] + 10, _nd["zr1"] + 10), (60, -70)),
+                 ("Hood mouth: air in along the heatsink", ((_nd["xl1"] + _nd["xr0"]) / 2, _nd["ym"], _nd["zr1"]), (60, 40))]
+    else:
+        _lab += [("LP bracket foot end: under the P09 bar here", (_ng["x1"] + 4, D - T - 2, (_ng["zb"] + _ng["zt"]) / 2), (70, -40))]
+    annotate_numbered(img, "Rev C.5 - NVMe card in the low-profile slot", _sub, _lab, info,
+                      notes=(f"Estimated {NVME_AIRFLOW['card_approach_lfm_est'][0]} LFM over the card with NF-A12x25 "
+                             f"(DC P3700 figure: 300 LFM at 55 C). Envelopes for bought parts; renders from the B-rep solids.",)
+                      ).save(os.path.join(OUT["drawings"], _fn))
+
 # ====================================================================== BOM / reports
 log("writing BOM and reports")
 bom = []
@@ -1022,7 +1153,7 @@ report = dict(revision="C", generated_by="build_all.py", fabrication_release=Fal
                             min_web_mm=WJ_MIN_WEB, findings=dfm_fail, perforation_slots=n_perf,
                             micro_tab_parts=[r["part"] for r in dfm_rows if r["rule"] == "micro_tab"],
                             mate_holes=CH.MATE_REPORT, tab_slots=CH.SLOT_REPORT), interference=inter if not FAST else "skipped (--fast)",
-              tray_hook=SL.hook_report(), printed=print_rows,
+              tray_hook=SL.hook_report(), printed=print_rows, nvme_airflow=NVME_AIRFLOW,
               sheets=dict(purchase={g: {k: v for k, v in purchase[g].items()} for g in GAUGES},
                           steel_kg=sheet_mass, catalog=SHEET_CATALOG, parts=len(flat_rows)),
               angle=dict(pieces=len(cuts), total_m=round(total_angle / 1000, 2), bars_8ft=len(bars)),

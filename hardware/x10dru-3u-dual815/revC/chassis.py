@@ -705,6 +705,118 @@ def card_clamp_solid(holes, print_pose=False):
     return s
 
 
+# ============================================================== Rev C.5: NVMe card in the LP slot, P09 duct
+def lp_window():
+    """(x0, x1, z0, z1) of the low-profile card window that S06 cuts (world x, z)."""
+    f = next(ff for ff in json.load(open(R1_JSON))["features"] if ff["id"] == "PCIe_LP")
+    x0 = rear_to_front(f["x"], f["w"])
+    return x0, x0 + f["w"], f["z"] + REAR_DZ, f["z"] + REAR_DZ + f["h"]
+
+
+def nvme_geom():
+    """The Intel NVMe add-in card lying flat on the RSC-R1UW-E8R (NVME_CARD [PUB]): its finger edge on the LP
+    window's left edge, its height along +x, its length forward from the rear panel, and its CEM envelope
+    (back side + PCB + heatsink side, 18.71 mm) centred on the window like the bracket that holds it."""
+    c = NVME_CARD
+    wx0, wx1, wz0, wz1 = lp_window()
+    x0 = wx0
+    x1 = x0 + c["h"]
+    env = c["bot"] + c["pcb"] + c["top"]
+    zb = (wz0 + wz1) / 2 - env / 2
+    zt = zb + env
+    pcb0 = zb + (c["bot"] if NVME_HS_UP else c["top"])
+    return dict(x0=x0, x1=x1, y0=D - T - c["l"], y1=D - T - 1.0, zb=zb, zt=zt, pcb=(pcb0, pcb0 + c["pcb"]),
+                window=(wx0, wx1, wz0, wz1), foot_x1=x1 + NVME_LP_BRACKET["foot_dx"])
+
+
+def nvme_card_solid():
+    """Envelope of the card (ends 1 mm inside the panel, like the other card envelopes): the PCB over its full
+    height, the heatsink-side envelope over the heatsink's 56.15 from the top edge, the back-side envelope
+    clear of the edge fingers (they sit in the riser's connector)."""
+    g, c = nvme_geom(), NVME_CARD
+    p0, p1 = g["pcb"]
+    up = NVME_HS_UP
+    s = box(g["x0"], g["x1"], g["y0"], g["y1"], p0, p1)
+    s = s + box(g["x1"] - c["hs_h"], g["x1"], g["y0"], g["y1"], p1 if up else p0, (p1 + c["top"]) if up else (p0 - c["top"]))
+    s = s + box(g["x0"] + c["finger"], g["x1"], g["y0"], g["y1"], p0 if up else p1, (p0 - c["bot"]) if up else (p1 + c["bot"]))
+    return s
+
+
+def lp_riser_solid():
+    """RSC-R1UW-E8R envelope [HOLD M09]: riser PCB + x8 connector, standing in the board's WIO slot left of the
+    card's finger edge, from the PCB rear edge forward RISER_LP['y0']."""
+    g = nvme_geom()
+    return box(g["x0"] - RISER_LP["t"], g["x0"], MB_Y1 - RISER_LP["y0"], MB_Y1, PCB_Z + PCB_T + 0.05,
+               g["zb"] + RISER_LP["z1"])
+
+
+def nvme_duct_geom():
+    """P09 hood: x of the walls, z of the roof and chimney, y where the roof starts to rise (ya) and reaches
+    the chimney (yb), and the clamp bar x (the LP clamp holes)."""
+    g, d = nvme_geom(), NVME_DUCT
+    hx = rear_clamp_holes()["LP"][0][0]
+    bar_x0 = hx - CARD_CLAMP["w"] / 2
+    zr0 = g["zt"] + d["clr"]
+    zc0 = d["chimney_z"]
+    yb = D - T - d["chimney_d"]
+    ya = yb - (zc0 - zr0)
+    xr0 = g["x1"] + d["clr"]
+    xl1 = g["x0"] - 4.0                     # left wall over the riser (chimney only), inner face
+    return dict(xl0=xl1 - d["wall"], xl1=xl1, xr0=xr0, xr1=max(xr0 + d["wall"], bar_x0 + 0.5),
+                zr0=zr0, zr1=zr0 + d["roof"], zc0=zc0, zc1=zc0 + d["roof"], ya=ya, yb=yb,
+                ym=g["y0"] - d["mouth"], zw0=g["zb"], bar=(bar_x0, bar_x0 + CARD_CLAMP["w"]))
+
+
+def _yz_prism(pts, x0, x1):
+    from build123d import Plane
+    return extrude(Plane.YZ.offset(x0) * Polygon(*pts, align=None), amount=x1 - x0)
+
+
+def nvme_duct_solid(print_pose=False):
+    """P09: the LP card clamp bar and a hood over the NVMe card in ONE PA612-CF print (replaces P06b).
+    The bar is the P06 bar on the same two S06 holes (J19: M3x8 button from outside, nyloc in a hex pocket).
+    The hood is a roof 1 mm over the card envelope from its front end to the panel and a right-hand wall
+    down to the card's underside; the riser and the board close the other two sides. Near the panel the
+    roof rises at 45 deg into a chimney over the vent rows above the LP window, so the air the hood takes in
+    at the card's front end leaves through the card's own bracket and those vents, and passes the heatsink
+    on the way (thermal review T7: the open PCIe zone gets about a quarter of the chassis' exit velocity).
+    print_pose: panel face down: every wall stands up, the ramp is a 45 deg overhang, the nut pockets
+    open upward (no supports)."""
+    h, c = nvme_duct_geom(), CARD_CLAMP
+    k = 0.4142 * NVME_DUCT["roof"]                     # tan 22.5: the ramp keeps its thickness
+    y1 = D - T
+
+    def top(zbot, ystart):
+        return [(ystart, zbot), (y1, zbot), (y1, h["zc1"]), (h["yb"] - k, h["zc1"]), (h["ya"] - k, h["zr1"]),
+                (ystart, h["zr1"])]
+
+    roof = [(h["ym"], h["zr0"]), (h["ya"], h["zr0"]), (h["yb"], h["zc0"]), (y1, h["zc0"]), (y1, h["zc1"]),
+            (h["yb"] - k, h["zc1"]), (h["ya"] - k, h["zr1"]), (h["ym"], h["zr1"])]
+    s = _yz_prism(roof, h["xl0"], h["xr1"])
+    s = s + _yz_prism(top(h["zw0"], h["ym"]), h["xr0"], h["xr1"])                 # right wall
+    s = s + _yz_prism(top(h["zr0"], h["ya"] - k - 2.0), h["xl0"], h["xl1"])       # chimney left wall
+    (x, za), (_, zb) = rear_clamp_holes()["LP"]
+    lo = card_clamp_end_low([(x, za), (x, zb)])
+    s = s + box(h["bar"][0], h["bar"][1], y1 - c["depth"], y1, za - lo, zb + c["end"])
+    tools = []
+    for z in (za, zb):
+        tools.append(cyl((x, y1 + 1.0, z), (x, y1 - c["depth"] - 1.0, z), HOLE_D))
+        pk = _hex_prism(0.0, 0.0, 0.0, c["depth"] - c["web"] + 1.0, NYLOC3_AF + PRINT_POCKET_CLR)
+        tools.append(pk.rotate(Axis.X, 90).moved(Location((x, y1 - c["web"], z))))
+    s = cut(s, tools)
+    if print_pose:
+        s = s.rotate(Axis.X, -90)
+        bb = s.bounding_box()
+        s = s.moved(Location((-bb.min.X, -bb.min.Y, -bb.min.Z)))
+    return s
+
+
+def nvme_duct_mouth_keepout(depth=25.0):
+    """Air approach to the hood mouth: a box in front of it that nothing may occupy (checked in build_all)."""
+    h = nvme_duct_geom()
+    return box(h["xl1"], h["xr0"], h["ym"] - depth, h["ym"] - 0.5, nvme_geom()["zb"], h["zr0"])
+
+
 def post_foot_xy():
     y0 = YB_POST + AT + 0.2
     return [(xc + POST_FOOT_DX, y0 + CLIP_L / 2) for xc in bp_post_x()]
@@ -981,15 +1093,20 @@ def purchased():
                     note="~422.6 x 29.2 [EST]; connector housings at scaled centres."))
     # PCIe cards (horizontal, on the factory risers), envelopes only
     cards = []
-    for fid, L in (("PCIe_FH_lower", 266.7), ("PCIe_FH_upper", 266.7), ("PCIe_LP", 168.0)):
+    for fid, L in (("PCIe_FH_lower", 266.7), ("PCIe_FH_upper", 266.7)):
         f = next(ff for ff in json.load(open(R1_JSON))["features"] if ff["id"] == fid)
         x0 = rear_to_front(f["x"], f["w"]) + 2.0
         x1 = x0 + f["w"] - 4.0
         zc = f["z"] + REAR_DZ + f["h"] / 2
         cards.append(box(x0, x1, D - T - L, D - T - 1.0, zc - 1.0, zc + 1.0) +
                      box(x0 + 8, x1 - 8, D - T - L + 20, D - T - 20, zc + 1.0, zc + 9.0))
-    out.append(Part("PCIe_card_envelopes", "buy", 3, cards, C_BUY["card"],
-                    note="FH cards 266.7 long on RSC-R1UW-2E16, LP card on RSC-R1UW-E8R; riser supports HOLD (M08-M10)."))
+    out.append(Part("PCIe_card_envelopes", "buy", 2, cards, C_BUY["card"],
+                    note="FH cards 266.7 long on RSC-R1UW-2E16; riser supports HOLD (M08-M10)."))
+    out.append(Part("NVMe_Intel_AIC_envelope", "buy", 1, [nvme_card_solid()], C_BUY["card"],
+                    note="Intel SSD 750 1.2 TB add-in card (SSDPEDMW012T4), HHHL, x4, 22 W [PUB envelope] on the "
+                         "RSC-R1UW-E8R low-profile slot, low-profile bracket under the P09 clamp (M22)."))
+    out.append(Part("RSC-R1UW-E8R_envelope", "buy", 1, [lp_riser_solid()], C_BUY["card"],
+                    note="Low-profile riser, PCB + x8 connector envelope [HOLD M09]; riser support A12 at fit-up."))
     return out
 
 
@@ -1052,11 +1169,16 @@ def build(open_lane=(1, 2)):
         env = next(p for p in parts if p.name == "FASTENER_ENVELOPES")
         env.solids += [cyl((W, y, z), (W + HEAD_BTN[0], y, z), HEAD_BTN[1]) for (y, z) in psu_cage_screws()]
     clamps = rear_clamp_holes()
-    for name, groups in (("P06_card_clamp_FH", ("FH_left", "FH_right")), ("P06b_card_clamp_LP", ("LP",))):
+    for name, groups in (("P06_card_clamp_FH", ("FH_left", "FH_right")),):
         parts.append(Part(name, "print", len(groups), [card_clamp_solid(clamps[g]) for g in groups], C_PRINT,
                           note="Printed PCIe card clamp bar (was the folded S16 strip): M3x8 button from outside, "
                                "nyloc pressed into the bar's hex pocket, so no wrench is needed behind the cards.",
                           extra=dict(print_solid=card_clamp_solid(clamps[groups[0]], print_pose=True))))
+    parts.append(Part("P09_LP_clamp_duct", "print", 1, [nvme_duct_solid()], C_PRINT,
+                      note="Rev C.5: LP card clamp bar + hood over the NVMe card, one PA612-CF print (replaces "
+                           "P06b): the same two J19 screws, no new fastener. The hood makes the card's bracket and "
+                           "the vents above it the exit for the air at card height (thermal review T7).",
+                      extra=dict(print_solid=nvme_duct_solid(print_pose=True))))
     sl, uniq = sled_set(open_lane)
     parts += sl
     parts += purchased()

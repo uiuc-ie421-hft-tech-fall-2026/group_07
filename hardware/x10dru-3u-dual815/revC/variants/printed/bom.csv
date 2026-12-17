@@ -2,7 +2,7 @@ item,qty,category,spec,note
 P07_PSU_cage,1,print,"PA612-CF, 157.9 x 46.3 x 187.5",174.8 g each
 P08_control_bracket,1,print,"PA612-CF, 122.0 x 19.0 x 19.1",14.0 g each
 P06_card_clamp_FH,2,print,"PA612-CF, 11.0 x 50.4 x 6.0",3.4 g each
-P06b_card_clamp_LP,1,print,"PA612-CF, 11.0 x 31.5 x 6.0",2.0 g each
+P09_LP_clamp_duct,1,print,"PA612-CF, 88.2 x 47.1 x 167.6",42.1 g each
 S01_floor_pan,1,sheet 1/32 in,flat 462.65 x 700.21,"Flat floor (OEM-style, no hats): side flanges to the skins (J01); locating slots for the dividers, fan wall and PSU divider; standoff holes transfer-drilled (M02)."
 S04_side_skin_L,1,sheet 1/32 in,flat 701.0 x 133.18,Outside skin with a 4 mm inward top lip (lid seat). Ear bolts M4 into the tapped top rail.
 S04_side_skin_R,1,sheet 1/32 in,flat 701.0 x 133.18,Mirror of left: the lip folds the other way.
