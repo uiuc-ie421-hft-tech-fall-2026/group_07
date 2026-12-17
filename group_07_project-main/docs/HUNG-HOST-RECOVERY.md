@@ -40,17 +40,24 @@ so the playbook works with the hosted agent's provider set to off.
 The hub proposes a reset only when all of the following are true:
 
 1. The OS check failed at least 3 times in a row, with at least 45 s from the
-   first failure to the latest. A single success starts the count again.
+   first failure to the latest. A single success starts the count again. A
+   check the hub could not make is `check_unknown`, not a failure: the checker
+   broke or gave no result, `ping` is missing or could not run, the hub could
+   not resolve the name, or it has no route to the network. An unknown check
+   neither adds to the count nor resets it, and nothing is decided on it.
 2. The BMC answers and reports chassis power **on**. If the power is off, the
    server is off, not hung. If the BMC does not answer, it could not reset the
    server anyway.
 3. The hub's audit log shows no power action on that server in the last
    10 minutes. The server may still be booting, or someone may be working on it.
-4. If several servers have checks, they are not all failing at the same time.
-   That usually means the hub's own network is down.
+   If the audit log cannot be read, or its last 200 entries do not reach back
+   10 minutes, the decision is `power_history_unknown` and nothing is proposed:
+   missing history does not show that nobody acted.
+4. If several servers have checks, they are not all failing (or unknown) at the
+   same time. That usually means the hub's own network is down.
 
-Off, unreachable and recently power-cycled servers are read again every 60 s
-while their check keeps failing.
+Off, unreachable and recently power-cycled servers, and those with unknown
+power history, are read again every 60 s while their check keeps failing.
 
 A frozen or black console picture, a reading of the screen and new BMC events
 are recorded as evidence only. They are never a reason to propose. On the X9,
@@ -91,10 +98,14 @@ What happens after each decision:
   done. A proposal still waiting when the hub restarts also expires, the same
   way the agent's own approvals do.
 - **Approved:** the hub checks once more before acting. If the OS check passes
-  again, the outcome is `recovered_without_action`. If the power is no longer
-  on, the BMC does not answer, or `ACCESS` was lowered, the outcome is
-  `not_run`. Otherwise it sends `power reset` through the server's kvm-mcp
-  driver; the X9 uses IPMI `chassis power reset`. The audit log records this
+  again, the outcome is `recovered_without_action`. The outcome is `not_run`,
+  and nothing is sent, if `ACCESS` was lowered, the fresh OS check could not be
+  made, the check passed at any point while the proposal waited (a later
+  failure is a new outage), the power is no longer on, the BMC does not answer,
+  or the audit log shows a power action on the server since the proposal (or in
+  the last 10 minutes) or cannot be read. The audit log is read last, just
+  before the reset. Otherwise it sends `power reset` through the server's
+  kvm-mcp driver; the X9 uses IPMI `chassis power reset`. The audit log records this
   as `recovery:hosted-agent (approved by <user>)`.
 - **After the reset:** every `os_check_seconds`, the hub reads the power state
   and runs the OS check. It stops at the first pass (`recovered`) or at

@@ -13,13 +13,17 @@ Detection is deliberately conservative. A proposal needs all of:
    banner, a TCP connect or a ping to the server's own address). Without one the
    playbook never proposes anything.
 2. That check failing MISSES times in a row (default 3, every `os_check_seconds`,
-   default 15), the first failure at least MIN_SPAN_S (45 s) before the last.
+   default 15), the first failure at least MIN_SPAN_S (45 s) before the last. A
+   check that could not be made (the checker broke or gave no result, or the hub
+   could not resolve or route to the address) is unknown: it neither counts as a
+   failure nor ends the run, and nothing is decided on it.
 3. The BMC answering and reporting chassis power on. Off is not hung, and a BMC
    that does not answer could not reset the host anyway.
 4. No power action on the server in the hub's audit log for GRACE_S (600 s): it
-   may be booting, or a person may be working on it.
-5. When several servers have checks, not all of them failing at once, which
-   points at the hub's own network instead.
+   may be booting, or a person may be working on it. An audit log that cannot be
+   read, or does not reach back that far, is not evidence that nobody acted.
+5. When several servers have checks, not all of them failing (or unknown) at once,
+   which points at the hub's own network instead.
 
 The console's video (a frozen or black frame), a reading of the screen
 (read_screen: its state and summary, docs/SCREEN-READING.md) and new BMC events
@@ -28,12 +32,18 @@ to sleep looks the same as a hung one on the screen. One proposal is made per ou
 declined or unsuccessful one is not repeated until the check has passed again
 (or an operator asks for a new check).
 
+Before an approved reset is sent the playbook looks again, and does nothing
+unless a fresh OS check fails outright (not passes, not unknown) in the same
+outage the proposal was made for, the BMC reports power on, and the audit log
+shows no power action on the server since the proposal or within GRACE_S.
+
 Every proposal is kept in recovery.json in the agent's state directory with
 the times the evaluation needs (docs/eval-methodology.md); `evaluation()`
 turns them into the shape of evaluation/example.json for evaluation/score.py.
 """
 
 import calendar
+import errno
 import json
 import os
 from pathlib import Path
@@ -57,6 +67,7 @@ APPROVAL_TTL_S = 900
 REEVALUATE_S = 60          # a server found off, unreachable or recently power-cycled is read again after this
 MAX_SESSIONS = 100
 MAX_RECHECKS = 120
+HISTORY = 200              # audit log entries read for the recent power action guard
 STATE_FILE = "recovery.json"
 FAULT = "hung_os"
 CLOSED = ("declined", "expired", "blocked", "recovered", "recovered_without_action", "not_recovered",
@@ -93,12 +104,26 @@ def describe_check(check):
     return f"{check['kind']}:{host}" + (f":{check['port']}" if check.get("port") else "")
 
 
+class HistoryUnavailable(Exception):
+    """The hub's audit log could not say whether anyone acted on a server recently."""
+
+
+# Socket errors that mean the hub could not make the check, not that the server failed it.
+HUB_SIDE_ERRNOS = {errno.ENETUNREACH, errno.EACCES, errno.EPERM}
+
+
 def probe(check, timeout=3.0):
-    """One OS health check: {"ok": bool, "detail": text}. Never raises."""
+    """One OS health check: {"ok": True or False, "detail": text}, or "ok": None when the hub could not
+    make the check (no ping program, a name it cannot resolve, no route of its own). Never raises."""
     try:
         if check["kind"] == "ping":
-            result = subprocess.run(["ping", "-c", "1", "-W", str(max(1, int(timeout))), check["host"]],
-                                    capture_output=True, text=True, timeout=timeout + 2)
+            try:
+                result = subprocess.run(["ping", "-c", "1", "-W", str(max(1, int(timeout))), check["host"]],
+                                        capture_output=True, text=True, timeout=timeout + 2)
+            except OSError as error:
+                return {"ok": None, "detail": f"ping could not run: {error}"[:120]}
+            if result.returncode not in (0, 1):  # ping exits 1 for no reply, 2 for any other error
+                return {"ok": None, "detail": ("ping failed: " + (result.stderr or "").strip())[:120]}
             return {"ok": result.returncode == 0,
                     "detail": "echo reply" if result.returncode == 0 else "no echo reply"}
         with socket.create_connection((check["host"], check["port"]), timeout=timeout) as connection:
@@ -111,8 +136,11 @@ def probe(check, timeout=3.0):
         return {"ok": False, "detail": "connected, but no SSH banner"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "detail": "ping timed out"}
+    except socket.gaierror as error:
+        return {"ok": None, "detail": f"the hub could not resolve {check['host']}: {error}"[:120]}
     except (OSError, ValueError) as error:
-        return {"ok": False, "detail": (str(error) or type(error).__name__)[:120]}
+        unknown = isinstance(error, OSError) and error.errno in HUB_SIDE_ERRNOS
+        return {"ok": None if unknown else False, "detail": (str(error) or type(error).__name__)[:120]}
 
 
 def screen_note(screen):
@@ -234,11 +262,15 @@ class HungHostRecovery:
     # Detection --------------------------------------------------------------------------
 
     def _check(self, name):
+        """One OS check: "ok" is True (passed), False (failed) or None (unknown: the check could not be
+        made, so it says nothing about the server)."""
         try:
             result = dict(self.checker(self.hub.targets[name]["os_check"]))
-        except Exception as error:  # a broken checker counts as a failed check, not a crash
-            result = {"ok": False, "detail": str(error)[:120]}
-        result["ok"] = result.get("ok") is True
+        except Exception as error:  # a broken checker is a probe outage, not a failed host
+            result = {"ok": None, "detail": f"the check could not run: {str(error) or type(error).__name__}"[:120]}
+        if not isinstance(result.get("ok"), bool):
+            result["ok"] = None
+            result.setdefault("detail", "the check gave no result")
         result["time"] = iso(self.clock())
         return result
 
@@ -251,7 +283,10 @@ class HungHostRecovery:
             now = self.clock()
             entry = self.monitor.setdefault(name, {"failures": []})
             entry["last"] = result
-            if result["ok"]:
+            if result["ok"] is None:
+                # Unknown: the run of failures neither grows nor ends.
+                entry["decision"] = "check_unknown"
+            elif result["ok"]:
                 entry.update(failures=[], failed=0, first_failure=None, episode=None, decision="healthy",
                              next_eval=0)
             else:
@@ -261,12 +296,17 @@ class HungHostRecovery:
                 entry["failed"] = entry.get("failed", 0) + 1
                 entry["failures"] = (entry["failures"] + [now])[-20:]
         self._expire_proposals()
+        # Only a check that passes shows the hub's own network works: one it could not make does not.
         all_failing = len(self.checked()) > 1 and all(
-            self.monitor.get(name, {}).get("failures") for name in self.checked())
+            self.monitor.get(name, {}).get("failures")
+            or (self.monitor.get(name, {}).get("last") or {}).get("ok", False) is None
+            for name in self.checked())
         decisions = {}
         for name in names:
             entry = self.monitor[name]
-            if not entry["failures"]:
+            if entry["last"]["ok"] is None:
+                decisions[name] = "check_unknown"
+            elif not entry["failures"]:
                 decisions[name] = "healthy"
             elif all_failing:
                 entry["decision"] = decisions[name] = "all_checks_failing"
@@ -307,17 +347,31 @@ class HungHostRecovery:
         except Exception:
             return None
 
-    def _recent_power_action(self, name, now):
+    def _recent_power_action(self, name, now, since=None):
+        """The latest power action on `name` in the audit log within the grace period (or since `since`,
+        when that is earlier), or None. Raises HistoryUnavailable when the log cannot say: an unreadable
+        log, or one whose entries do not reach back to the start of the window, is not "nobody acted"."""
+        cutoff = now - self.grace if since is None else min(since, now - self.grace)
         try:
-            actions = self.hub.tool_recent_actions(200)["actions"]
-        except Exception:
-            return None
+            actions = self.hub.tool_recent_actions(HISTORY)["actions"]
+        except Exception as error:
+            raise HistoryUnavailable(f"the audit log could not be read: {str(error) or type(error).__name__}"[:200])
+        if not isinstance(actions, list):
+            raise HistoryUnavailable("the audit log gave no list of actions")
         for action in reversed(actions):
-            if action.get("tool") != "power" or (action.get("arguments") or {}).get("server") != name:
+            if not isinstance(action, dict) or action.get("tool") != "power":
+                continue
+            if (action.get("arguments") or {}).get("server") != name:
                 continue
             when = audit_time(action.get("time"))
-            if when is not None and now - when < self.grace:
+            if when is None:
+                raise HistoryUnavailable(f"a power action on {name} in the audit log has no readable time")
+            if when >= cutoff:
                 return action
+        if len(actions) >= HISTORY:
+            oldest = audit_time(actions[0].get("time")) if isinstance(actions[0], dict) else None
+            if oldest is None or oldest > cutoff:
+                raise HistoryUnavailable(f"the last {HISTORY} audit entries do not reach back far enough")
         return None
 
     def _frame_age(self, name):
@@ -337,7 +391,10 @@ class HungHostRecovery:
             return "bmc_unreachable", {"error": str(error)[:200]}
         if power != "on":
             return "powered_off" if power == "off" else "power_unknown", {"power": power}
-        recent = self._recent_power_action(name, now)
+        try:
+            recent = self._recent_power_action(name, now)
+        except HistoryUnavailable as error:
+            return "power_history_unknown", {"error": str(error)}
         if recent:
             return "recent_power_action", {"action": recent}
         sensors = (overview.get("sensors") or {}).get("problems") or []
@@ -478,23 +535,43 @@ class HungHostRecovery:
             self.agents.note(session["conversation"], f"ACCESS is now {values['ACCESS']}, so the reset was not "
                              "sent.", kind="error")
             return
-        # The situation may have changed while the proposal waited: look again before acting.
+        # The situation may have changed while the proposal waited: look again before acting. A reset needs
+        # fresh evidence from both sides (the OS check failing outright in the same outage, the BMC reporting
+        # power on) and no sign in the audit log that someone acted on the server meanwhile.
         before = self._check(name)
         try:
             _, power = self._overview(name)
         except Exception as error:  # an unreadable BMC, whatever the cause
             power = None
             power_error = str(error)[:200]
-        if before["ok"]:
+        if before["ok"] is True:
             self._update(session_id, state="recovered_without_action", outcome="recovered_without_action",
                          approval=approval, recovered_at=self.clock(), rechecks=[before],
                          detail="The OS check passed again before the reset; nothing was done.")
             self.agents.note(session["conversation"], f"{session['os_check']} answers again, so I did not reset "
                              f"{name}.")
             return
-        if power != "on":
+        detail = None
+        if before["ok"] is None:
+            detail = (f"{session['os_check']} could not be checked before the reset ({before.get('detail')}), "
+                      "so the hang is not confirmed; nothing was done.")
+        elif self.monitor.get(name, {}).get("episode") != session_id:
+            detail = (f"{session['os_check']} passed while the proposal waited, so this is not the outage it was "
+                      "made for; nothing was done.")
+        elif power != "on":
             detail = (f"The BMC did not answer before the reset ({power_error}); nothing was done."
                       if power is None else f"Power is now {power}; nothing was done.")
+        else:
+            try:  # last, right before acting: has anyone used power on it since the proposal?
+                recent = self._recent_power_action(name, self.clock(), since=session["detected_at"])
+            except HistoryUnavailable as error:
+                recent = None
+                detail = f"Whether anyone acted on {name} since the proposal is unknown ({error}); nothing was done."
+            if recent:
+                what = (recent.get("arguments") or {}).get("action") or "a power action"
+                detail = (f"{recent.get('actor') or 'Someone'} ran {what} on {name} at {recent.get('time')}, "
+                          f"since the proposal or within {self.grace} s; nothing was done.")
+        if detail:
             self._update(session_id, state="not_run", outcome="not_run", approval=approval, detail=detail)
             self.agents.note(session["conversation"], detail, kind="error")
             return

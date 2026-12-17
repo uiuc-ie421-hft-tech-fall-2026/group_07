@@ -4,7 +4,7 @@
 
 **Proposal goal:** An agent that uses the same interfaces as a remote engineer — video frames, BMC telemetry/logs, SMART, console — to diagnose faults and run routine remediation under supervision. Destructive actions require engineer approval. Screen classification on-device; full reasoning on a remote model over either uplink.
 
-**Baseline:** README “Future Work” already sketches LLM-assisted recovery; no agent code exists. All tool surfaces (HID, power, media, and planned boot/BMC/GPIO) become the agent’s action space.
+**Baseline:** An agent now exists in the hub (`group_07_project-main/services/kvm-hub/`): the hosted agent (`agent.py`) calls the BMC tools of `services/kvm-mcp` and asks a person before control or destructive calls, as its `CONFIRM` setting says; supervised playbooks run beside it, among them hung host recovery (`recovery.py`, [HUNG-HOST-RECOVERY.md](../../group_07_project-main/docs/HUNG-HOST-RECOVERY.md)), the read-only first test (`playbook.py`), routine checks, BIOS optimize and fan tuning. Each acts only on a person's request or approval, one action at a time. The multi-step playbooks below (YAML, verify loop) are not built yet. All tool surfaces (HID, power, media, and planned boot/BMC/GPIO) become the agent’s action space.
 
 ## Sub-plans
 

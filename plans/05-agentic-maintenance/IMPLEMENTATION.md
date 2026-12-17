@@ -59,8 +59,9 @@ Tool list: see `01-observation-tooling.md`.
 ## Playbook executor
 
 ```python
+impact = plan_impact(playbook.steps)  # from every step and its arguments, never a label (kvm-mcp server.py)
 for step in playbook.steps:
-    if playbook.destructive and not approved: wait_approval()
+    if impact["destructive"] and not approved: wait_approval()
     result = run_tool(step)
     if step.wait: wait_until(expect, timeout) or fail→escalate
 ```
