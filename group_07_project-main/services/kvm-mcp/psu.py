@@ -4,7 +4,7 @@ The number of supply bays belongs to the chassis and its power distribution boar
 motherboard: the same X9 board ships in single-supply and redundant chassis (Supermicro part
 numbers with "R", such as CSE-815TQ-R700, are redundant). So the expected count comes from
 the hub's hardware profile (services/kvm-hub/hardware_profile.py: an admin's answer, or an AI
-guess marked unconfirmed), or from a Redfish BMC that lists its empty bays. Without one the
+guess marked unconfirmed), or from Redfish or Supermicro SMBIOS bay records. Without one the
 summary says how many were detected and that the expected count is unknown; it never invents one.
 
 Sources, in order:
@@ -174,7 +174,7 @@ def read_redfish(client):
                      "source": "redfish"}
             for key, field in (("Model", "model"), ("PowerCapacityWatts", "capacity_w"),
                                ("LastPowerOutputWatts", "output_w"), ("PartNumber", "part_number")):
-                if item.get(key) not in (None, ""):
+                if status != "not_detected" and item.get(key) not in (None, "", "To Be Filled By O.E.M.", 32768):
                     entry[field] = item[key]
             supplies.append(entry)
     return supplies, absent
@@ -223,6 +223,48 @@ def power_events(events):
             for event in found[-MAX_EVENTS:]]
 
 
+def bay_number(name):
+    match = re.fullmatch(r"(?:PSU?|PWS|Power\s*Supply)\s*#?\s*([1-8])(?:\s+Status)?", name.strip(), re.I)
+    return int(match[1]) if match else None
+
+
+def with_inventory(supplies, inventory, scanned_at):
+    """Match by bay only. Live sensors decide health, even if SMBIOS still says OK."""
+    bays = {bay_number(row["name"]): row for row in inventory}
+    seen = set()
+    result = []
+    for supply in supplies:
+        number = bay_number(supply["name"])
+        seen.add(number)
+        row = dict(supply)
+        match = bays.get(number)
+        state = row.get("status") or classify_bits(row.get("bits"))[0]
+        if match and match["present"] and state in ("ok", "fault", "warning"):
+            for key in ("model", "capacity_w"):
+                if key in match:
+                    row.setdefault(key, match[key])
+        result.append(row)
+    # Do not add a second copy of an ambiguously named sensor.
+    if None in seen:
+        return result
+    for number, slot in bays.items():
+        if number in seen or not number:
+            continue
+        status = "unknown"
+        if slot["present"] is False:
+            status = "not_detected"
+        elif slot["present"]:
+            if slot.get("unplugged"):
+                status = "fault"
+            else:
+                status = {"ok": "ok", "critical": "fault", "warning": "warning"}.get(
+                    (slot.get("health") or "").lower(), "unknown")
+        detail = "Unplugged" if slot.get("unplugged") else (slot.get("health") or
+                  {True: "Present", False: "Absent", None: "Unknown"}[slot["present"]])
+        result.append(dict(slot, status=status, source="smbios", detail=f"{detail} (SMBIOS {scanned_at})"))
+    return result
+
+
 def summarize(supplies, expected=None, expected_source=None, events=None, source=None, slots_reported=False,
               expected_confirmed=None):
     """The per-server power supply summary the Servers page and the agent show.
@@ -237,7 +279,7 @@ def summarize(supplies, expected=None, expected_source=None, events=None, source
             status, detail = classify_bits(supply.get("bits"))
         row = {"name": supply["name"], "state": supply.get("raw"), "status": status, "detail": detail,
                "source": supply.get("source") or source}
-        for key in ("sensor_number", "model", "capacity_w", "output_w", "part_number"):
+        for key in ("sensor_number", "model", "capacity_w", "output_w", "part_number", "present"):
             if supply.get(key) is not None:
                 row[key] = supply[key]
         rows.append(row)
@@ -255,12 +297,14 @@ def summarize(supplies, expected=None, expected_source=None, events=None, source
             row["last_event"] = " ".join(str(last.get(key)) for key in ("event", "direction") if last.get(key)) + \
                 (f" ({last.get('date')} {last.get('time')})" if last.get("date") else "")
     counts = {status: sum(1 for row in rows if row["status"] == status) for status in STATUSES}
-    detected = sum(1 for row in rows if row["status"] in ("ok", "fault", "warning"))
+    detected = sum(1 for row in rows if row.get("present") or row["status"] in ("ok", "fault", "warning"))
     missing = 0
     if isinstance(expected, int) and expected > len(rows):
         missing = expected - len(rows)
-        for index in range(missing):
-            rows.append({"name": f"bay {len(rows) + 1} (no sensor)", "state": None, "status": "not_detected",
+        used = {bay_number(row["name"]) for row in rows}
+        unused = [index for index in range(1, expected + 1) if index not in used]
+        for index in unused[:missing]:
+            rows.append({"name": f"bay {index} (no sensor)", "state": None, "status": "not_detected",
                          "detail": "expected but the BMC reports no sensor for it", "source": None})
         counts["not_detected"] += missing
     result = {"expected": expected if isinstance(expected, int) else None,

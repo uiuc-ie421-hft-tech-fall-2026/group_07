@@ -145,6 +145,8 @@ TOOLS = [
          {"last": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}, capability="event_log"),
     tool("get_inventory", "Read hardware inventory",
          "BMC firmware and manufacturer, and FRU data: board model, serials, product name.",
+         {"smbios": {"type": "boolean", "default": False,
+                     "description": "Also read Supermicro web inventory when enabled"}},
          capability="inventory"),
     tool("get_bmc_network", "Read BMC network settings",
          "The BMC's LAN settings, IPMI users on channel 1, and (Supermicro) dedicated/shared LAN mode.",
@@ -560,8 +562,20 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
     def tool_get_event_log(self, driver, server, last):
         return {"server": server, **driver.event_log(last)}
 
-    def tool_get_inventory(self, driver, server):
-        return {"server": server, **driver.inventory()}
+    def tool_get_inventory(self, driver, server, smbios=False):
+        web_inventory = smbios and hasattr(driver, "smbios_inventory") and driver.target.get("web") != "off"
+        try:
+            result = {"server": server, **driver.inventory()}
+        except IpmiError as error:
+            if not web_inventory:
+                raise
+            result = {"server": server, "error": str(error)}
+        if web_inventory:
+            try:
+                result["smbios"] = driver.smbios_inventory()
+            except IpmiError as error:
+                result["smbios_error"] = error.kind
+        return result
 
     def tool_get_bmc_network(self, driver, server):
         result = {"server": server, "lan": driver.lan_config()}
@@ -645,7 +659,14 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
         return self.hardware_profiles
 
     def tool_power_supply_status(self, driver, server, events):
-        supplies, source, slots = psu.read(driver)
+        inventory = getattr(self.hardware_profiles, "supply_inventory", None)
+        bays, scanned_at = inventory(server) if inventory else ([], None)
+        try:
+            supplies, source, slots = psu.read(driver)
+        except IpmiError:
+            if not bays:
+                raise
+            supplies, source, slots = [], "smbios", False
         log = None
         if events and driver.capabilities().get("event_log"):
             try:
@@ -661,6 +682,10 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
             expected, expected_source, confirmed = len(supplies), "redfish", True
         elif profile:
             expected, expected_source, confirmed = profile["value"], profile["source"], profile["confirmed"]
+        if bays and (source == "ipmi" or not supplies):
+            if not supplies:
+                source = "smbios"
+            supplies = psu.with_inventory(supplies, bays, scanned_at)
         return {"server": server, **psu.summarize(supplies, expected, expected_source, log, source,
                                                   expected_confirmed=confirmed)}
 

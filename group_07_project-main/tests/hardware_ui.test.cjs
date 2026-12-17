@@ -150,3 +150,25 @@ test("an admin confirms the guess with the profile's version; a viewer reads onl
   assert.match(shown, /How many power supplies should x9-lab have\?/);
   assert.equal(walk(viewer.body, (node) => node.tag === "button" && /Save|Don't know|Confirm|Look up/.test(node.textContent)).length, 0);
 });
+
+test("BMC population uses physical capacity only when independently known", () => {
+  const {inventoryLines} = require("../web/hardware_ui.js");
+  const view = {fields: {}, smbios: {dimms_mb: {A1: 8192, B1: 16384},
+    supplies: [{name: "PSU1", present: false}, {name: "PSU2", present: true, capacity_w: 750}]}};
+  assert.deepEqual(inventoryLines(view), ["24 GB installed · 2 DIMMs populated", "PSU1 · Absent", "PSU2 · Present · 750 W"]);
+  view.fields.dimm_slots = {state: "guessed", value: 12};
+  assert.doesNotMatch(inventoryLines(view)[0], /of/);
+  view.fields.dimm_slots = {state: "known", value: 16};
+  assert.match(inventoryLines(view)[0], /2 of 16/);
+  assert.equal(sourceLabel({source: "spec"}), "Board spec");
+});
+
+test("opening an unscanned server requests its inventory once and shows the result", async () => {
+  const view = {...VIEW(false), first_scan: true};
+  const h = load(view, {"/hub/api/hardware/x9-lab/observe": {...view, first_scan: false,
+    smbios: {supplies: [{name: "PSU1", present: false}, {name: "PSU2", present: true, capacity_w: 750}]}}});
+  await h.ui.openPanel("x9-lab");
+  assert.equal(h.calls.filter(c => c.method === "POST" && c.url.endsWith("/observe")).length, 1);
+  assert.match(text(h.body), /PSU1 · Absent/);
+  assert.match(text(h.body), /PSU2 · Present · 750 W/);
+});

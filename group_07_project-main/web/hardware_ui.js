@@ -10,7 +10,7 @@
 (function (root) {
   "use strict";
 
-  const SOURCES = { fru: "FRU", redfish: "Redfish", bmc: "BMC", inventory: "Inventory", config: "Config",
+  const SOURCES = { smbios: "BMC SMBIOS", spec: "Board spec", fru: "FRU", redfish: "Redfish", bmc: "BMC", inventory: "Inventory", config: "Config",
     manual: "Admin", ai: "AI guess", default: "Default" };
   const STATUS_LABELS = { ok: "OK", fault: "Fault", warning: "Warning", not_detected: "Not detected", unknown: "Unknown" };
 
@@ -82,8 +82,29 @@
       (filled ? plural(filled, "fact", "facts") + " guessed" : "nothing new") + (lookup.status === "cached" ? " (cached)" : "");
   }
 
+  function inventoryLines(view) {
+    const info = view.smbios || {};
+    const lines = [];
+    const cpus = Object.values(info.cpus || {});
+    const dimms = Object.entries(info.dimms_mb || {});
+    const slots = view.fields.dimm_slots;
+    if (info.bios_version) lines.push("BIOS " + info.bios_version);
+    if (cpus.length) lines.push(plural(cpus.length, "CPU", "CPUs") + " installed · " + [...new Set(cpus)].join(", "));
+    if (dimms.length) {
+      const capacity = slots?.state === "known" && slots.value >= dimms.length ? " of " + slots.value : "";
+      const total = dimms.reduce((mb, [, size]) => mb + size, 0) / 1024;
+      lines.push(total + " GB installed · " + dimms.length + capacity + " DIMMs populated");
+    }
+    (info.supplies || []).forEach(row => {
+      const state = row.present === false ? "Absent" : row.present !== true ? "Presence unknown" :
+        row.unplugged ? "Present, unplugged" : "Present";
+      lines.push([row.name, state, row.model, row.capacity_w && row.capacity_w + " W", row.health].filter(Boolean).join(" · "));
+    });
+    return lines;
+  }
+
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { sourceLabel, psuText, psuTone, infoLabel, fleetLine, guessText, lookupText };
+    module.exports = { inventoryLines, sourceLabel, psuText, psuTone, infoLabel, fleetLine, guessText, lookupText };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -151,7 +172,8 @@
       (ps.supplies || []).forEach((supply) => list.appendChild(el("li", { "data-tone":
         supply.status === "fault" ? "fault" : supply.status === "warning" || supply.status === "not_detected" ? "warn" :
           supply.status === "ok" ? "ok" : "unknown" },
-      supply.name + ": " + (STATUS_LABELS[supply.status] || supply.status) + (supply.detail ? " · " + supply.detail : ""))));
+      supply.name + ": " + [STATUS_LABELS[supply.status] || supply.status, supply.model,
+        supply.capacity_w && supply.capacity_w + " W"].filter(Boolean).join(" · ") + (supply.detail ? " · " + supply.detail : ""))));
       if (ps.expected === null || ps.expected === undefined) {
         list.appendChild(el("li", { class: "psu-hint" }, "How many there should be is not known: answer it in Server info."));
       }
@@ -181,7 +203,10 @@
     panel.body = el("div", { class: "hw-body" });
     dialog.appendChild(head);
     dialog.appendChild(panel.body);
-    dialog.addEventListener("close", () => document.dispatchEvent(new CustomEvent("hardware:changed")));
+    dialog.addEventListener("close", () => {
+      panel.request = null;
+      document.dispatchEvent(new CustomEvent("hardware:changed"));
+    });
     document.body.appendChild(dialog);
     panel.dialog = dialog;
     return dialog;
@@ -190,6 +215,8 @@
   async function openPanel(server) {
     const dialog = ensureDialog();
     panel.server = server;
+    panel.busy = false;
+    const request = panel.request = {};
     panel.view = null;
     panel.message = "";
     panel.title.textContent = "Fill in server info · " + server;
@@ -198,9 +225,26 @@
     try {
       const [view, ai] = await Promise.all([api("hardware/" + encodeURIComponent(server)),
         api("ai-status").catch(() => null)]);
-      panel.view = view;
+      if (request !== panel.request) return;
       panel.ai = ai;
+      panel.view = view;
+      if (view.first_scan) {
+        panel.body.textContent = "Reading hardware from " + server + "…";
+        const path = "hardware/" + encodeURIComponent(server);
+        let scan = view;
+        if (!scan.scanning) scan = await api(path + "/observe", {method: "POST", body: "{}"});
+        // If the fleet hook is already scanning, wait for its result without a second BMC login.
+        for (let attempt = 0; scan.scanning && attempt < 30; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          if (request !== panel.request) return;
+          scan = await api(path);
+        }
+        if (request !== panel.request) return;
+        panel.view = scan;
+        if (scan.scanning) panel.message = "Inventory is still being read. Reopen the panel for the latest results.";
+      }
     } catch (error) {
+      if (request !== panel.request) return;
       panel.message = String(error.message || error);
     }
     render();
@@ -208,6 +252,7 @@
 
   async function send(path, body, method) {
     if (panel.busy) return;
+    const request = panel.request;
     panel.busy = true;
     panel.message = "";
     render();
@@ -215,10 +260,13 @@
       const payload = Object.assign({ version: panel.view.version }, body || {});
       const data = await api("hardware/" + encodeURIComponent(panel.server) + path,
         { method: method || "POST", body: JSON.stringify(payload) });
+      if (request !== panel.request) return;
+      if (data.observed?.error) panel.message = data.observed.error;
       panel.view = data.server ? data : panel.view;
       if (data.result && data.result.status) panel.message = lookupText({ last: "now", status: data.result.status,
         filled: data.result.filled, model: data.result.model });
     } catch (error) {
+      if (request !== panel.request) return;
       if (error.status === 409 && error.data && error.data.current) {
         panel.view = error.data.current;
         panel.message = "Someone changed this server's info meanwhile; it was reloaded. " + (error.data.error || "");
@@ -352,8 +400,24 @@
     if (panel.message) body.appendChild(el("p", { class: "hw-message", role: "status" }, panel.message));
     if (!view) return;
     const canEdit = !!view.can_edit;
+    if (view.scan_warning && view.scan_warning !== panel.message) {
+      body.appendChild(el("p", { class: "hw-note" }, view.scan_warning));
+    }
+    const lines = inventoryLines(view);
+    if (lines.length) {
+      body.appendChild(el("h3", { class: "hw-section" }, "BMC inventory"));
+      if (view.smbios_at) body.appendChild(el("p", { class: "hw-meta" }, new Date(view.smbios_at).toLocaleString()));
+      lines.forEach(line => body.appendChild(el("p", { class: "hw-note" }, line)));
+      if (view.smbios.dimms_mb) {
+        const details = el("details");
+        details.appendChild(el("summary", {}, "Populated DIMM locations"));
+        Object.entries(view.smbios.dimms_mb).sort().forEach(([name, mb]) =>
+          details.appendChild(el("div", { class: "hw-meta" }, name + " · " + mb / 1024 + " GB")));
+        body.appendChild(details);
+      }
+    }
     body.appendChild(el("p", { class: "hw-intro" }, view.questions.length ?
-      "The hub cannot read these from the BMC. Stock (OEM) parts are assumed until you say otherwise." :
+      "These details still need confirmation. You can skip any you don’t know." :
       "Nothing to fill in for this server."));
     if (!canEdit && view.questions.length) {
       body.appendChild(el("p", { class: "hw-note" }, "Only an admin can answer these: ask an admin."));

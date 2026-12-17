@@ -186,8 +186,9 @@ class Fleet:
         snapshot["power_supplies"] = {key: summary.get(key) for key in (
             "expected", "expected_source", "expected_confirmed", "detected", "ok", "fault", "warning",
             "not_detected", "unknown", "text", "source")}
-        snapshot["power_supplies"]["supplies"] = [{key: row.get(key) for key in ("name", "status", "detail", "state")}
-                                                  for row in summary.get("supplies") or []]
+        fields = ("name", "status", "detail", "state", "model", "capacity_w", "source")
+        snapshot["power_supplies"]["supplies"] = [
+            {key: row[key] for key in fields if key in row} for row in summary.get("supplies") or []]
         for item in summary.get("attention") or []:
             if item not in snapshot["attention"]:
                 snapshot["attention"].append(item)

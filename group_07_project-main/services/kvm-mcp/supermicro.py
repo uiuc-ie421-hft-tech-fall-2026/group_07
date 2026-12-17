@@ -34,6 +34,8 @@ import socket
 import struct
 import time
 import zlib
+from urllib.parse import quote
+import xml.etree.ElementTree as ET
 
 from ipmi import IpmiDriver, IpmiError
 import vmedia
@@ -91,6 +93,72 @@ FAN_MODES = {"standard": 0x00, "full": 0x01, "optimal": 0x02, "pue": 0x03, "heav
 LAN_MODES = {0x00: "dedicated", 0x01: "shared (onboard LAN1)", 0x02: "failover"}
 
 
+def _part(value):
+    text = (value or "").strip()
+    if not text or len(text) > 128 or text.lower() in {
+            "to be filled by o.e.m.", "default string", "unknown", "n/a", "none", "not specified"}:
+        return None
+    return text
+
+
+def parse_smbios(body):
+    """ATEN sys_smbios. Keep only explicit inventory fields, never serials or raw XML."""
+    if len(body) > 512 * 1024 or b"<!" in body or b"\0" in body:
+        raise ValueError("unexpected SMBIOS document")
+    try:
+        root = ET.fromstring(body)
+    except (ET.ParseError, LookupError) as error:
+        raise ValueError("invalid SMBIOS document") from error
+    if root.tag != "IPMI":
+        raise ValueError("not an IPMI inventory")
+    info = {}
+    for tag, attr, key in (("SYSTEM", "PN", "system_model"), ("BIOS", "VER", "bios_version")):
+        node = root.find(tag)
+        if node is not None and _part(node.get(attr)):
+            info[key] = _part(node.get(attr))
+    cpus, dimms, supplies = {}, {}, {}
+    for node in root.findall("CPU"):
+        socket_name = _part(node.get("SOCKET"))
+        model = _part(node.get("VER"))
+        if socket_name and model and len(cpus) < 8:
+            cpus[socket_name.upper()] = model
+    for node in root.findall("DIMM"):
+        location = _part(node.get("LOCATION"))
+        size = re.fullmatch(r"([1-9]\d{0,6})\s*(MB|GB)", node.get("SIZE", "").strip(), re.I)
+        if location and size and len(dimms) < 96:
+            dimms[location.upper()] = int(size[1]) * (1024 if size[2].upper() == "GB" else 1)
+    if cpus:
+        info["cpus"] = cpus
+    if dimms:
+        info["dimms_mb"] = dimms
+    for node in root.findall("PowerSupply"):
+        name = node.get("LOCATION", "").strip().upper()
+        if not re.fullmatch(r"PSU[1-8]", name):
+            continue
+        present = {"YES": True, "NO": False}.get(node.get("PRESENT", "").strip().upper())
+        row = {"name": name, "present": present}
+        if present:
+            model = _part(node.get("PN")) or _part(node.get("NAME"))
+            watts = re.fullmatch(r"(\d{1,5})\s*Watts?", node.get("MAXPOWER", "").strip(), re.I)
+            if model:
+                row["model"] = model
+            if watts and 0 < int(watts[1]) < 32768:
+                row["capacity_w"] = int(watts[1])
+            row["unplugged"] = {"YES": True, "NO": False}.get(node.get("UNPLUGGED", "").strip().upper())
+            row["health"] = _part(node.get("STATUS"))
+        supplies[name] = row
+    if supplies:
+        info["supplies"] = [supplies[key] for key in sorted(supplies)]
+        # Only a complete numbered sequence supports a count. A lone populated PSU
+        # may come from firmware that omits all the other bays.
+        if (set(supplies) == {f"PSU{i + 1}" for i in range(len(supplies))}
+                and (len(supplies) > 1 or supplies["PSU1"]["present"] is False)):
+            info["psu_expected"] = len(supplies)
+    if not info:
+        raise ValueError("no SMBIOS records")
+    return info
+
+
 class SupermicroDriver(IpmiDriver):
     """Supermicro X10/X11/H11/H12 boards (ASPEED BMC, ATEN or later firmware)."""
 
@@ -103,6 +171,53 @@ class SupermicroDriver(IpmiDriver):
         caps = super().capabilities()
         caps.update({"fan_mode": True, "fan_duty": True, "lan_interface_mode": True})
         return caps
+
+    def _web_session(self):
+        base = self.target.get("web")
+        if base == "off":
+            raise IpmiError("the web interface is disabled for this target (web = off)", "unsupported")
+        if base in (None, "", "auto"):
+            # The login carries the BMC password: never send it in clear text just because the
+            # landing page answered on http://. Plain HTTP needs an explicit http:// web URL.
+            host = self.target["host"]
+            base = f"https://[{host}]" if ":" in host and not host.startswith("[") else f"https://{host}"
+        try:
+            session = web.Session(base, verify_tls=self.target.get("verify_tls", False), timeout=15,
+                                  cert_sha256=self.target.get("web_cert_sha256", ""))
+        except web.WebError as error:
+            raise IpmiError(str(error), "invalid") from error
+        try:
+            status, _, body = session.request("/cgi/login.cgi",
+                                              {"name": self.target["user"], "pwd": self.target["password"]})
+        except web.WebError as error:
+            raise IpmiError(str(error), "unreachable") from error
+        sid = session.cookie("SID")
+        if status != 200 or not sid:
+            raise IpmiError("the BMC web interface rejected the login (or allows too few sessions; "
+                            "a BMC cold reset clears stuck sessions)", "auth",
+                            body[:200].decode("latin-1", "replace"))
+        return session
+
+    def smbios_inventory(self):
+        """Read the same SMBIOS inventory as the Supermicro web console."""
+        session = self._web_session()
+        try:
+            page = "/cgi/url_redirect.cgi?url_name=sys_smbios"
+            stamp = time.strftime("%a %b %d %Y %H:%M:%S GMT%z (%Z)")
+            form = "SMBIOS_INFO.XML=(0%2C0)&time_stamp=" + quote(stamp, safe="()") + "&_="
+            headers = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                       "Referer": session.base_url + page, "X-Requested-With": "XMLHttpRequest"}
+            status, _, body = session.request("/cgi/ipmi.cgi", form.encode("ascii"), headers=headers)
+            if status != 200:
+                raise IpmiError(f"SMBIOS inventory returned HTTP {status}", "unavailable")
+            return parse_smbios(body)
+        except (ValueError, web.WebError) as error:
+            raise IpmiError("BMC SMBIOS inventory unavailable", "unavailable") from error
+        finally:
+            try:
+                session.request("/cgi/logout.cgi", timeout=5)
+            except web.WebError:
+                pass
 
     # --- fans ----------------------------------------------------------------
 
@@ -241,31 +356,6 @@ class SupermicroX9Driver(SupermicroDriver):
                 "raw_duty": raw_duty}
 
     # --- web console preview -------------------------------------------------
-
-    def _web_session(self):
-        base = self.target.get("web")
-        if base == "off":
-            raise IpmiError("the web interface is disabled for this target (web = off)", "unsupported")
-        if base in (None, "", "auto"):
-            # The login carries the BMC password: never send it in clear text just because the
-            # landing page answered on http://. Plain HTTP needs an explicit http:// web URL.
-            base = f"https://{self.target['host']}"
-        try:
-            session = web.Session(base, verify_tls=self.target.get("verify_tls", False), timeout=15,
-                                  cert_sha256=self.target.get("web_cert_sha256", ""))
-        except web.WebError as error:
-            raise IpmiError(str(error), "invalid") from error
-        try:
-            status, _, body = session.request("/cgi/login.cgi",
-                                              {"name": self.target["user"], "pwd": self.target["password"]})
-        except web.WebError as error:
-            raise IpmiError(str(error), "unreachable") from error
-        sid = session.cookie("SID")
-        if status != 200 or not sid:
-            raise IpmiError("the BMC web interface rejected the login (or allows too few sessions; "
-                            "a BMC cold reset clears stuck sessions)", "auth",
-                            body[:200].decode("latin-1", "replace"))
-        return session
 
     def screenshot(self, wait=6.0):
         """Ask the BMC to capture the host's screen and return (image bytes, mime type).

@@ -334,9 +334,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         const response = await fetch("/bmc-video-servers", { credentials: "same-origin" });
         const data = response.ok ? await response.json() : null;
         bmcList = data && Array.isArray(data.servers) ? {
-          servers: data.servers.filter((entry) => SERVER_NAME.test(String(entry?.name)))
+          servers: data.servers.filter((entry) => typeof entry?.name === "string" && SERVER_NAME.test(entry.name))
             .map((entry) => ({ name: String(entry.name), viewOnly: entry.view_only === true })),
-          default: SERVER_NAME.test(String(data.default)) ? String(data.default) : null,
+          default: typeof data.default === "string" && SERVER_NAME.test(data.default) &&
+            data.servers.some(entry => entry?.name === data.default) ? data.default : null,
         } : null;
       } catch {
         bmcList = null;
@@ -541,16 +542,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!bmcServerSelect) return;
     const servers = bmcList?.servers || [];
     const target = consoleTarget();
-    const choices = [["", "IP-KVM console"], ...servers.map((server) => [server.name, server.viewOnly ? `${server.name} (view only)` : server.name])];
+    const choices = servers.map(server => [server.name, server.viewOnly ? server.name + " (view only)" : server.name]);
+    // The empty route is a source, never another BMC. Keep bare links usable without
+    // silently changing the machine receiving keyboard or mouse input.
+    const noCapture = captureDevice === false && servers.length > 0;
+    if (!noCapture || !target) {
+      const label = noCapture ? (bmcList.default ? "Default BMC · " + bmcList.default : "Choose a server")
+        : bmcList?.default ? "Hub capture / default BMC" : "Hub capture";
+      choices.unshift(["", label]);
+    }
     if (target && !servers.some((server) => server.name === target)) choices.push([target, `${target} (no BMC video)`]);
     bmcServerSelect.replaceChildren(...choices.map(([value, text]) => {
       const option = document.createElement("option");
       option.value = value;
+      option.disabled = !value && noCapture;
       option.textContent = text;
       return option;
     }));
     bmcServerSelect.value = target || "";
-    if (bmcServerLabel) bmcServerLabel.hidden = servers.length < 2 && !target;
+    if (bmcServerLabel) bmcServerLabel.hidden = !target && (servers.length === 0 || (servers.length === 1 && !!bmcList.default));
   }
 
   // The empty stage says what the console is trying to show, and why nothing is shown yet.
@@ -567,7 +577,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (stagePanel.hidden) return;
     const set = (id, text) => { const node = document.getElementById(id); if (node) node.textContent = text; };
     const machine = rackMachine?.machine;
-    set("stage-target", plan.target || `IP-KVM console's machine${machine && machine !== "@console" ? ` (${machine})` : ""}`);
+    const mapped = machine && machine !== "@console" ? machine : null;
+    set("stage-target", plan.target || (captureDevice === false ? plan.bmc || "No server selected" : mapped || "Hub capture"));
     const sources = [];
     if (videoSourcePreference !== "capture" && plan.bmc !== null) {
       sources.push(`BMC video · ${plan.bmc || "the bridge's default"}${plan.viewOnly ? " (view only)" : ""}`);
@@ -634,7 +645,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.addEventListener("console:status", (event) => {
     const device = event.detail?.observation?.hardware?.capture_device;
+    const previous = captureDevice;
     captureDevice = typeof device === "boolean" ? device : null;
+    if (previous !== captureDevice) renderServerPicker();
     renderStage();
   });
 

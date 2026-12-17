@@ -11,11 +11,15 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
 sys.path.insert(0, str(ROOT / "services/kvm-hub"))
 
+import supermicro
+import server as mcp
+import psu
 import agent as hosted  # noqa: E402
 import hardware_profile as hw  # noqa: E402
 import test_hub_gateway as gateway  # noqa: E402
@@ -73,6 +77,106 @@ class ProfileCase(unittest.TestCase):
 
     def version(self, server="x9"):
         return self.profiles.view(server)["version"]
+
+
+def populated_xml():
+    modules = "".join(f'<DIMM LOCATION="P{socket}-DIMM{letter}{n}" SIZE="{size} MB" SN="omit-me"/>'
+                      for socket, letters, count, size in [(2, "EFGH", 2, 16384), (1, "ABCD", 1, 8192)]
+                      for letter in letters for n in range(1, count + 1))
+    return (f'<IPMI><SYSTEM PN="Super Server" SN="omit-me"/><BIOS VER="2.0"/>'
+            f'<CPU SOCKET="CPU2" VER="Xeon"/><CPU SOCKET="CPU1" VER="Xeon"/>{modules}'
+            '<PowerSupply LOCATION="PSU2" PRESENT="YES" UNPLUGGED="NO" STATUS="OK" '
+            'PN="PWS-751P-1R" MAXPOWER="750 Watts" SN="omit-me"/>'
+            '<PowerSupply LOCATION="PSU1" PRESENT="NO" UNPLUGGED="NO" STATUS="Unknown" '
+            'PN="To Be Filled By O.E.M." MAXPOWER="32768 Watts"/></IPMI>').encode()
+
+
+class InventoryTest(ProfileCase):
+    def test_first_link_through_the_driver_and_fleet_hook(self):
+        driver = supermicro.SupermicroDriver({"web": "auto", "host": "example.invalid", "user": "operator",
+                                               "password": "test-only"}, ipmitool=Mock())
+        driver.inventory = lambda: {"fru": {"Board Product": "X10DRU-XLL"}}
+        self.hub.drivers["bare"] = driver
+        self.hub.call = lambda name, args, **kw: (mcp.Hub.tool_get_inventory(None, driver, **args), [])
+        self.now = 1
+        with patch.object(supermicro.web, "Session") as factory:
+            session = factory.return_value
+            session.base_url = "https://example.invalid"
+            session.request.side_effect = [(200, {}, b""), (200, {}, populated_xml()), (200, {}, b"")]
+            self.profiles.after_check("bare", {"state": "ok"})
+            self.profiles.after_check("bare", {"state": "ok"})
+            self.assertEqual([c.args[0] for c in session.request.call_args_list],
+                             ["/cgi/login.cgi", "/cgi/ipmi.cgi", "/cgi/logout.cgi"])
+            self.assertTrue(session.request.call_args_list[1].args[1].startswith(b"SMBIOS_INFO.XML=(0%2C0)&"))
+        view = self.profiles.view("bare")
+        fields = view["fields"]
+        info = view["smbios"]
+        self.assertEqual(fields["system_model"]["value"], "Super Server")
+        self.assertEqual(len(info["cpus"]), 2)
+        self.assertEqual(len(info["dimms_mb"]), 12)
+        self.assertEqual(sum(info["dimms_mb"].values()), 160 * 1024)
+        self.assertEqual(fields["dimm_slots"]["value"], 16)
+        self.assertEqual(fields["dimm_slots"]["source"], "spec")
+        self.assertEqual(fields["max_memory_gb"]["value"], 2048)
+        self.assertEqual(fields["psu_expected"]["value"], 2)
+        self.assertEqual(info["supplies"][0], {"name": "PSU1", "present": False})
+        self.assertEqual(info["supplies"][1]["capacity_w"], 750)
+        self.assertNotIn("omit-me", self.profiles.path.read_text())
+        self.assertNotIn("32768", self.profiles.path.read_text())
+        self.assertNotIn("test-only", self.profiles.path.read_text())
+        rows = psu.with_inventory([], *self.profiles.supply_inventory("bare"))
+        self.assertEqual(psu.summarize(rows, expected=2)["detected"], 1)
+        live = [{"name": "PS2 Status", "bits": [0, 1]}]
+        merged = psu.with_inventory(live, *self.profiles.supply_inventory("bare"))
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0]["model"], "PWS-751P-1R")
+        self.assertEqual(psu.summarize(merged, expected=2)["fault"], 1)
+        hub = types.SimpleNamespace(hardware_profiles=self.profiles)
+        with patch.object(psu, "read", side_effect=supermicro.IpmiError("unavailable", "unreachable")):
+            summary = mcp.Hub.tool_power_supply_status(hub, driver, "bare", 0)
+            self.assertEqual((summary["detected"], summary["expected"], summary["source"]), (1, 2, "smbios"))
+        self.now += hw.OBSERVE_EVERY_S
+        self.assertEqual(self.profiles.supply_inventory("bare"), ([], None))
+
+    def test_population_never_sets_slot_limits_and_manual_edits_win(self):
+        info = supermicro.parse_smbios(populated_xml())
+        self.hub.call = lambda *a, **kw: ({"smbios": info}, [])
+        self.profiles.observe("bare")
+        for field in ("cpu_sockets", "dimm_slots", "max_memory_gb"):
+            self.assertEqual(self.profiles.view("bare")["fields"][field]["state"], "unknown")
+        self.profiles.edit("bare", {"psu_expected": 3, "board_model": "X10DRU-XLL",
+                                    "dimm_slots": 24}, self.version("bare"), "admin")
+        self.profiles.observe("bare")
+        fields = self.profiles.view("bare")["fields"]
+        self.assertEqual(fields["psu_expected"]["value"], 3)
+        self.assertEqual(fields["dimm_slots"]["value"], 24)
+        self.assertEqual(fields["cpu_sockets"]["value"], 2)
+        self.profiles.edit("bare", {"board_model": "X10DRU"}, self.version("bare"), "admin")
+        self.assertIsNone(self.profiles.view("bare")["fields"]["cpu_sockets"]["value"])
+
+    def test_failed_web_inventory_retries_and_preserves_fru(self):
+        self.hub.call = Mock(side_effect=[({"fru": {"Board Product": "X9SPU-F"}, "smbios_error": "failed"}, []),
+                                          ({"smbios": supermicro.parse_smbios(populated_xml())}, [])])
+        self.profiles.after_check("bare")
+        self.assertEqual(self.profiles.view("bare")["fields"]["dimm_slots"]["value"], 4)
+        self.assertTrue(self.profiles.view("bare")["scan_warning"])
+        self.now += 301
+        self.profiles.after_check("bare")
+        self.assertIsNone(self.profiles.view("bare")["scan_warning"])
+        self.assertEqual(self.profiles.expected_psus("bare")["value"], 2)
+
+    def test_ambiguous_and_malformed_inventory(self):
+        for body in (b"<html/>", b"<!DOCTYPE IPMI><IPMI/>", b"<IPMI>", b"<IPMI/>"):
+            with self.assertRaises(ValueError):
+                supermicro.parse_smbios(body)
+        info = supermicro.parse_smbios(b'<IPMI><DIMM LOCATION="A" SIZE="8 GB"/><DIMM LOCATION="A" SIZE="8192 MB"/>'
+                                      b'<PowerSupply LOCATION="PSU1" PRESENT="YES" UNPLUGGED="YES" '
+                                      b'MAXPOWER="32768 Watts" PN="To Be Filled By O.E.M."/></IPMI>')
+        self.assertNotIn("psu_expected", info)
+        self.assertNotIn("capacity_w", info["supplies"][0])
+        self.assertNotIn("model", info["supplies"][0])
+        self.assertEqual(info["dimms_mb"], {"A": 8192})
+        self.assertEqual(psu.with_inventory([], info["supplies"], "now")[0]["status"], "fault")
 
 
 class QuestionTest(ProfileCase):

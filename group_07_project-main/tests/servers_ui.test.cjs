@@ -84,3 +84,59 @@ test("the Overview list keeps polling through a hub outage and says when it is o
   assert.equal(nodes["fleet-list"].dataset.stale, "false");
   assert.equal(timers.length, 1);
 });
+
+test("named console alerts follow selection and take priority over the rack cable", async () => {
+  const ids = ["fleet-section", "fleet-list", "fleet-meta", "fleet-headline", "fleet-stale", "console-server"];
+  const nodes = Object.fromEntries(ids.map(id => [id, element()]));
+  const scene = element();
+  const document = documentDouble(nodes, {body: {dataset: {}}, querySelector: () => scene});
+  const location = {hash: "#console=x10"};
+  const events = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/servers.js"), "utf8"), {
+    document, location, consoleFleetBmc() {}, addEventListener(type, callback) { events[type] = callback; }
+  });
+  await document.ready();
+  scene.listeners["rack:layout"]({detail: {racks: [{items: [{server: "x9", console: true}]}]}});
+  const fleet = {total: 2, counts: {attention: 2}, servers: [
+    {name: "x9", state: "attention", attention: ["Fan warning"]},
+    {name: "x10", state: "attention", attention: ["Battery critical"]}],
+    summary: {servers: {x10: "Older note"}}};
+  document.dispatchEvent({type: "console:status", detail: {fleet}});
+  const focus = nodes["console-server"];
+  assert.match(text(focus), /Battery critical/);
+  assert.doesNotMatch(text(focus), /Older note|Fan warning/);
+  assert.doesNotMatch(text(nodes["fleet-list"]), /x10/);
+  location.hash = "#console";
+  events.hashchange();
+  assert.match(text(focus), /Fan warning/);
+  assert.doesNotMatch(text(focus), /Battery/);
+  scene.listeners["rack:layout"]({detail: {racks: []}});
+  assert.equal(focus.hidden, true);
+  assert.equal(nodes["fleet-list"].children.length, 2);
+  location.hash = "#console=x10";
+  events.hashchange();
+  document.dispatchEvent({type: "console:status", detail: {failed: {fleet: true}}});
+  assert.equal(focus.hidden, true);
+});
+
+test("the selected card is first and appears only once, including after hash navigation", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "../web/servers.html"), "utf8");
+  const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
+  const document = documentDouble(nodes, {body: {dataset: {page: "servers"}}});
+  const location = {hash: "#server-x10", search: ""};
+  const events = {};
+  const fleet = {total: 2, counts: {ok: 2}, servers: ["x9", "x10"].map(name => ({name, state: "ok"}))};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/servers.js"), "utf8"), {
+    document, location, URLSearchParams, setTimeout() {}, clearTimeout() {},
+    fetch: async () => ({ok: true, json: async () => fleet}),
+    addEventListener(type, callback) { events[type] = callback; }
+  });
+  await document.ready();
+  await settle();
+  for (const [name, other] of [["x10", "x9"], ["x9", "x10"]]) {
+    assert.equal(nodes["selected-card"].children[0]?.getAttribute("id"), "server-" + name);
+    assert.deepEqual(nodes["server-grid"].children.map(card => card.getAttribute("id")), ["server-" + other]);
+    location.hash = "#server-" + other;
+    events.hashchange();
+  }
+});

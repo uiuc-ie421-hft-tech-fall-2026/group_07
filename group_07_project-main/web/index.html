@@ -28,11 +28,11 @@
     <script src="fan_control.js?v=thermalid1" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
-    <script src="servers.js?v=psu1" defer></script>
-    <script src="rack.js?v=multibmc1" defer></script>
+    <script src="servers.js?v=focus1" defer></script>
+    <script src="rack.js?v=focus1" defer></script>
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="console_frames.js?v=multibmc1" defer></script>
-    <script src="app.js?v=multibmc1" defer></script>
+    <script src="app.js?v=focus1" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -243,19 +243,10 @@
           <div class="panel-content">
 
             <!-- ================= Overview ================= -->
-            <section class="panel-section" id="fleet-section" data-panel-tab="overview" hidden>
-              <div class="section-title">
-                <h3>All servers</h3>
-                <a id="fleet-meta" class="section-meta fleet-meta-link" href="/servers.html">Open Servers</a>
-              </div>
-              <p id="fleet-headline" class="fleet-headline" hidden></p>
-              <p id="fleet-stale" class="fleet-stale" role="status" hidden>The hub is not answering; this list may be out of date.</p>
-              <ul id="fleet-list" class="record-list fleet-compact" aria-live="polite" aria-label="Every server on this hub"></ul>
-            </section>
-
             <section class="panel-section" data-panel-tab="overview">
+              <ul id="console-server" class="record-list fleet-compact panel-section" aria-label="Selected server alerts" aria-live="polite" hidden></ul>
               <div class="section-title">
-                <h3>Needs attention</h3>
+                <h3 id="console-alert-heading">Console alerts</h3>
                 <span id="attention-meta" class="section-meta">Checking…</span>
               </div>
               <ul id="attention-list" class="record-list" aria-live="polite" aria-label="Conditions that need attention"></ul>
@@ -263,13 +254,25 @@
 
             <section class="panel-section" data-panel-tab="overview">
               <div class="section-title">
-                <h3>Machine status</h3>
+                <h3 id="console-machine-heading">Machine status</h3>
                 <span id="overview-updated" class="section-meta">Checking…</span>
               </div>
               <dl id="overview-status" class="status-table" aria-live="polite">
                 <div class="status-row" data-tone="unknown"><dt>Status</dt><dd>Loading…</dd></div>
               </dl>
             </section>
+
+            <div data-panel-tab="overview" hidden>
+              <section class="panel-section" id="fleet-section" hidden>
+                <div class="section-title">
+                  <h3>Fleet overview</h3>
+                  <a id="fleet-meta" class="section-meta fleet-meta-link" href="/servers.html">Open Servers</a>
+                </div>
+                <p id="fleet-headline" class="fleet-headline" hidden></p>
+                <p id="fleet-stale" class="fleet-stale" role="status" hidden>The hub is not answering; this list may be out of date.</p>
+                <ul id="fleet-list" class="record-list fleet-compact" aria-live="polite" aria-label="Server status across the fleet"></ul>
+              </section>
+            </div>
 
             <section class="panel-section" data-panel-tab="overview">
               <div class="section-title">

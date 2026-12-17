@@ -4,6 +4,8 @@ A BMC says little about the hardware around it. The X9's FRU names only "Supermi
 number of power supply bays belongs to the chassis and its power distribution board, not the
 board. So each server has a profile of a few facts (FIELDS), each with its source:
 
+    spec                capacities for an exact motherboard match
+    smbios              Supermicro web inventory, including reported PSU bays
     fru, redfish, bmc   read from the BMC (FRU, Redfish, BMC detection)
     inventory           the rescue image's DMI inventory (kvm-web), when the target is linked
     config              bmc-targets.ini (the capture key)
@@ -37,7 +39,14 @@ import urllib.error
 import urllib.request
 
 FILE_NAME = "hardware-profiles.json"
-KNOWN_SOURCES = ("fru", "redfish", "bmc", "inventory", "config", "manual")
+# Exact identifiers only. Physical capacities are independent of BIOS population.
+# https://www.supermicro.com/en/products/motherboard/X10DRU-XLL (2 TB with 3DS LRDIMMs)
+# https://www.supermicro.com/manuals/motherboard/C216/MNL-1330.pdf
+BOARD_SPECS = {
+    "X10DRU-XLL": dict(cpu_sockets=2, dimm_slots=16, max_memory_gb=2048, fan_headers=8),
+    "X9SPU-F": dict(cpu_sockets=1, dimm_slots=4, max_memory_gb=32, fan_headers=5),
+}
+KNOWN_SOURCES = ("smbios", "spec", "fru", "redfish", "bmc", "inventory", "config", "manual")
 GUESS_SOURCES = ("ai", "default")
 OBSERVE_EVERY_S = 6 * 3600
 LOOKUP_MIN_INTERVAL_S = 60       # per server, for lookups a person asks for
@@ -79,8 +88,8 @@ QUESTIONS = [
      "help": "The number of power supply bays belongs to the chassis, not the board. Supermicro part numbers "
              "with an R, such as CSE-815TQ-R700, are redundant."},
     {"id": "psu_expected", "fields": ("psu_expected",),
-     "prompt": "How many power supplies should this server have?",
-     "help": "Count the supply bays at the back of the chassis. The BMC reports only the supplies it sees."},
+     "prompt": "How many power supply bays does this server have?",
+     "help": "Count all the bays at the back of the chassis, including empty bays."},
     {"id": "board_model", "fields": ("board_model",),
      "prompt": "Which motherboard does this server have?",
      "help": "The BMC's FRU data does not name it. It is printed on the board, and on the BIOS screen."},
@@ -243,6 +252,7 @@ class HardwareProfiles:
         self.lock = threading.RLock()
         self.calls = collections.deque()      # times of model calls in the last hour
         self.last_call = {}                   # server -> time of its last model call
+        self.scanning = set()
         self.running = set()                  # servers with a lookup under way
 
     # Persistence
@@ -323,6 +333,12 @@ class HardwareProfiles:
             if field in observed and entry.get("source") != observed[field].get("source"):
                 entry["read_value"] = {"value": observed[field].get("value"), "source": observed[field].get("source")}
             result[field] = entry
+        board = result["board_model"]
+        if board["state"] == "known":
+            model = board["value"].upper().removeprefix("MBD-")
+            for field, value in BOARD_SPECS.get(model, {}).items():
+                if result[field]["state"] != "known":
+                    result[field] = dict(value=value, source="spec", state="known", label=FIELDS[field]["label"])
         return result
 
     def _questions(self, server, fields, record):
@@ -375,7 +391,9 @@ class HardwareProfiles:
         return {"server": server, "version": record["version"], "fields": fields, "questions": open_,
                 "skipped": skipped, "info_needed": len(open_), "notes": self._notes(server, fields),
                 "lookup": lookup, "updated": record.get("updated"), "updated_by": record.get("updated_by"),
-                "can_edit": bool(can_edit)}
+                "first_scan": "scan_due" not in record, "scanning": server in self.scanning,
+                "smbios": record.get("smbios"), "smbios_at": record.get("smbios_at"),
+                "scan_warning": record.get("scan_warning"), "can_edit": bool(can_edit)}
 
     def info_needed(self, server):
         """{open, questions} for the Servers page's warning triangle."""
@@ -391,6 +409,13 @@ class HardwareProfiles:
                     if key in ("server", "version", "info_needed", "questions")}
                    for name in sorted(self.hub.targets)]
         return {"servers": servers, "ai": ai_status(self.agents), "can_edit": bool(can_edit)}
+
+    def supply_inventory(self, server):
+        """Never use expired inventory as live evidence. The panel still dates the last scan."""
+        record = self._record(self._load(), server)
+        if record.get("scan_warning") or self.clock() >= record.get("scan_due", 0):
+            return [], None
+        return (record.get("smbios") or {}).get("supplies", []), record.get("smbios_at")
 
     def expected_psus(self, server):
         """{value, source, confirmed} for power_supply_status, or None."""
@@ -551,14 +576,28 @@ class HardwareProfiles:
             return True
 
     def observe(self, server, caller=None, inventory=None):
-        """Read the BMC's FRU (and the rescue inventory, when given) into the profile."""
+        """Coalesce simultaneous panel and fleet scans without holding the lock during I/O."""
+        with self.lock:
+            if server in self.scanning:
+                return {"read": {}, "changed": [], "error": "Inventory scan in progress"}
+            self.scanning.add(server)
+        try:
+            return self._scan(server, caller, inventory)
+        finally:
+            with self.lock:
+                self.scanning.discard(server)
+
+    def _scan(self, server, caller, inventory):
         facts = {}
         try:
-            result, _ = self.hub.call("get_inventory", {"server": server},
+            result, _ = self.hub.call("get_inventory", {"server": server, "smbios": True},
                                       caller=caller or {"name": "hardware-profile", "access": "read"})
         except Exception as error:  # a BMC that does not answer leaves the profile as it was
             result = {"error": str(error)}
-        fru = result.get("fru") or {}
+        found = self.hub.detections.get(server) or {}
+        identity = found.get("identity") or {}
+        fru = {**(identity.get("fru") or {}), **(result.get("fru") or {})}
+        info = result.get("smbios") or {}
         source = "redfish" if (self.hub.drivers.get(server) and
                                getattr(self.hub.drivers[server], "family", "") == "redfish") else "fru"
         facts["board_model"] = (clean_text(fru.get("Board Product")) or clean_text(fru.get("Board Part Number")),
@@ -566,11 +605,18 @@ class HardwareProfiles:
         facts["chassis_model"] = (clean_text(fru.get("Chassis Part Number")), source)
         facts["system_model"] = (clean_text(fru.get("Product Part Number")) or clean_text(fru.get("Product Name")),
                                  source)
-        found = self.hub.detections.get(server) or {}
-        if found.get("family"):
-            facts["bmc_generation"] = (clean_text(str(found.get("family"))), "bmc")
+        if info.get("psu_expected"):
+            facts["psu_expected"] = (info["psu_expected"], "smbios")
+        if not facts["system_model"][0]:
+            facts["system_model"] = (clean_text(info.get("system_model")), "smbios")
+        driver = self.hub.drivers.get(server)
+        family = found.get("family") or getattr(driver, "family", None)
+        if family:
+            facts["bmc_generation"] = (clean_text(family), "bmc")
         if not facts["board_model"][0]:
-            facts["board_model"] = (clean_text((found.get("identity") or {}).get("board")), "bmc")
+            board_name = clean_text(identity.get("board")) or clean_text(getattr(driver, "board", None))
+            if board_name != facts["system_model"][0]:
+                facts["board_model"] = (board_name, "bmc")
         if isinstance(inventory, dict):
             board = inventory.get("board") or {}
             system = inventory.get("system") or {}
@@ -578,15 +624,41 @@ class HardwareProfiles:
                 facts["board_model"] = (clean_text(board.get("name") or board.get("product")), "inventory")
             if not facts["system_model"][0]:
                 facts["system_model"] = (clean_text(system.get("product")), "inventory")
-        changed = [field for field, (value, origin) in facts.items()
-                   if value and self.observe_value(server, field, value, origin)]
+        # Publish the scan as one revision, leaving manual and confirmed overrides intact.
+        changed = []
+        now = self.clock()
         with self.lock:
             data = self._load()
             record = self._record(data, server)
-            record["observed_at"] = self.clock()
+            for field, (value, origin) in facts.items():
+                if not value:
+                    continue
+                try:
+                    value = validate_value(field, value)
+                except HardwareError:
+                    continue
+                previous = record["observed"].get(field, {})
+                if previous.get("value") != value or previous.get("source") != origin:
+                    record["observed"][field] = dict(value=value, source=origin, at=now_iso(now))
+                    changed.append(field)
+            if changed or (info and record.get("smbios") != info):
+                record["version"] += 1
+            if info:
+                record.update(smbios=info, smbios_at=now_iso(now))
+            warning = None
+            if result.get("smbios_error"):
+                warning = "Web inventory unavailable. Check the BMC web settings and retry."
+            elif result.get("error"):
+                warning = "Could not read the BMC hardware identity."
+            elif not info and not any(facts[key][0] for key in ("system_model", "chassis_model", "board_model")):
+                warning = "The BMC returned no hardware identity."
+            retry = OBSERVE_EVERY_S if not warning else (3600 if result.get("smbios_error") == "auth" else 300)
+            record.update(scan_warning=warning, scan_due=now + retry)
+            if not warning or info:
+                record["observed_at"] = now
             self._save(data)
         return {"read": {field: value for field, (value, _) in facts.items() if value},
-                "changed": changed, "error": result.get("error")}
+                "changed": changed, "error": warning}
 
     # The model's lookup
 
@@ -765,13 +837,13 @@ class HardwareProfiles:
         return result
 
     def after_check(self, server, snapshot=None):
-        """The fleet poller's hook: read the FRU now and then, record Redfish's bay count, then maybe look up."""
+        """Scan inventory on the first reachable check and refresh it periodically."""
         try:
             supplies = (snapshot or {}).get("power_supplies") or {}
             if supplies.get("expected_source") == "redfish" and supplies.get("expected"):
                 self.observe_value(server, "psu_expected", supplies["expected"], "redfish")
             record = self._record(self._load(), server)
-            if self.clock() - (record.get("observed_at") or 0) >= OBSERVE_EVERY_S:
+            if self.clock() >= record.get("scan_due", 0) and (snapshot or {}).get("state") != "unreachable":
                 self.observe(server)
             return self.maybe_auto_lookup(server)
         except Exception as error:  # a profile problem must not stop the fleet view

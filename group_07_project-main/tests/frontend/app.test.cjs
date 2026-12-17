@@ -731,7 +731,11 @@ test("the console shows the server the rack names, checks that server, and follo
   assert.equal(h.byId("bmc-server").value, "x9-lab");
   assert.equal(h.byId("bmc-server-label").hidden, false);
   assert.deepEqual(h.byId("bmc-server").options.map((option) => option.textContent),
-    ["IP-KVM console", "x10", "x9-lab (view only)"]);
+    ["Hub capture / default BMC", "x10", "x9-lab (view only)"]);
+  await h.document.fire("console:status", {detail: {observation: {hardware: {capture_device: false}}}});
+  assert.deepEqual(h.byId("bmc-server").options.map(option => option.textContent),
+    ["x10", "x9-lab (view only)"]);
+  assert.equal(h.byId("bmc-server").value, "x9-lab");
   bmcReport(h, "active");
   assert.match(h.byId("capture-status").textContent, /View only: keyboard and mouse do not reach x9-lab/);
   assert.equal(h.byId("connection-status").innerText, "BMC console · x9-lab");
@@ -755,6 +759,10 @@ test("two BMCs and no default: the page asks for one instead of calling BMC vide
   assert.equal(h.byId("stage-empty").hidden, true);
   assert.equal(h.byId("bmc-video").src || "", "");
   assert.equal(h.byId("bmc-server-label").hidden, false);
+  await h.document.fire("console:status", {detail: {observation: {hardware: {capture_device: false}}}});
+  assert.equal(h.byId("bmc-server").options[0].textContent, "Choose a server");
+  assert.equal(h.byId("bmc-server").options[0].disabled, true);
+  assert.equal(h.byId("stage-target").textContent, "No server selected");
   h.byId("bmc-server").value = "x10";
   await h.byId("bmc-server").fire("change");
   await h.settle();
@@ -845,7 +853,7 @@ test("with no capture device, the empty stage says so instead of staying black",
   await h.settle();
   await h.document.fire("console:status", { detail: { observation: { hardware: { capture_device: false } } } });
   assert.equal(h.byId("stage-empty").hidden, false);
-  assert.equal(h.byId("stage-target").textContent, "IP-KVM console's machine");
+  assert.equal(h.byId("stage-target").textContent, "No server selected");
   assert.equal(h.byId("stage-source").textContent, "BMC video · the bridge's default, Capture");
   assert.equal(h.byId("stage-capture").textContent, "No video capture device is detected on the hub");
   assert.match(h.byId("stage-check").textContent, /^Unavailable at .* \(HTTP 503\)$/);

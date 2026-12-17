@@ -43,7 +43,7 @@ function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
     if (!elements.has(id)) {
       const listeners = new Map();
       elements.set(id, {
-        id, textContent: "", hidden: id === "wake",
+        id, textContent: "", hidden: id === "wake" || id === "waiting",
         addEventListener(type, callback) { listeners.set(type, [...(listeners.get(type) || []), callback]); },
         click() { for (const callback of listeners.get("click") || []) callback({ type: "click" }); },
       });
@@ -160,18 +160,18 @@ test("a viewer taken over or turned away tells the dashboard the BMC is busy", (
   assert.deepEqual(page.states(), ["active", "busy", "busy"]);
 });
 
-test("a connection failure after a full frame returns the parent to capture", () => {
+test("a transient disconnect keeps the viewer until a fatal auth failure", () => {
   const page = loadPage();
   page.viewers[0].fire("disconnect", { code: 1006, clean: false });
   assert.deepEqual(page.states(), ["failed"]);
   page.runTimer();
   page.viewers[1].fire("videoframe", { full: true });
   page.viewers[1].fire("disconnect", { code: 1006, clean: false });
-  assert.deepEqual(page.states(), ["failed", "active", "failed"]);
+  assert.deepEqual(page.states(), ["failed", "active", "buffering"]);
   page.runTimer();
   page.viewers[2].fire("securityfailure", { status: 1 });
   page.viewers[2].fire("disconnect", { code: 1000, clean: true });
-  assert.deepEqual(page.states(), ["failed", "active", "failed", "failed"]);
+  assert.deepEqual(page.states(), ["failed", "active", "buffering", "failed"]);
 });
 
 test("a page opened on its own, outside the dashboard, posts nothing", () => {
@@ -243,4 +243,70 @@ test("a server value that is not a bmc-targets.ini name connects nowhere", () =>
     assert.equal(page.element("state").textContent, "Unknown BMC server");
     assert.deepEqual(page.states(), ["failed"]);
   }
+});
+
+test("a burst of frames is copied only on loss and input waits for a full frame", () => {
+  const page = loadPage();
+  const viewer = page.viewers[0];
+  let copies = 0;
+  const canvas = { width: 800, height: 600 };
+  page.element("screen").querySelector = () => canvas;
+  page.element("still").getContext = () => ({
+    drawImage(source) {
+      assert.equal(source, canvas);
+      copies++;
+    },
+  });
+  for (let i = 0; i < 500; i++) viewer.fire("videoframe", { full: true });
+  assert.equal(copies, 0);
+  viewer.fire("disconnect", { code: 1006 });
+  assert.equal(copies, 1);
+  assert.equal(page.element("waiting").hidden, false);
+  page.runTimer();
+  const next = page.viewers[1];
+  assert.equal(next.viewOnly, true);
+  next.fire("videoframe", { full: false });
+  assert.equal(page.element("waiting").hidden, false);
+  next.fire("videoframe", { full: true });
+  assert.equal(page.element("waiting").hidden, true);
+  assert.equal(next.viewOnly, false);
+  assert.deepEqual(page.states(), ["active", "buffering", "active"]);
+});
+
+test("repeated losses eventually release the dashboard", () => {
+  const page = loadPage();
+  page.viewers[0].fire("videoframe", { full: true });
+  for (let i = 0; i < 5; i++) {
+    page.viewers[i].fire("disconnect", { code: 1006 });
+    if (i < 4) page.runTimer();
+  }
+  assert.equal(page.states().at(-1), "failed");
+  assert.equal(page.element("waiting").hidden, true);
+});
+
+test("a takeover during a retry discards the frozen screen", () => {
+  const page = loadPage();
+  page.viewers[0].fire("videoframe", { full: true });
+  page.viewers[0].fire("disconnect", { code: 1006 });
+  page.runTimer();
+  page.viewers[1].fire("disconnect", { code: 4010 });
+  assert.equal(page.element("waiting").hidden, true);
+  assert.equal(page.element("still").width, 0);
+  assert.deepEqual(page.states(), ["active", "buffering", "busy"]);
+  assert.deepEqual(page.delays(), []);
+});
+
+test("a named read-only viewer stays read-only across a buffered reconnect", () => {
+  const page = loadPage({ search: "?server=x9-lab&view_only=1" });
+  page.viewers[0].fire("videoframe", {full: true});
+  assert.equal(page.viewers[0].viewOnly, true);
+  page.viewers[0].fire("disconnect", {code: 1006});
+  page.runTimer();
+  const next = page.viewers[1];
+  assert.equal(next.url, "wss://kvm.lab/bmc-vnc?server=x9-lab");
+  assert.equal(next.viewOnly, true);
+  next.fire("videoframe", {full: true});
+  assert.equal(next.viewOnly, true);
+  assert.equal(page.element("waiting").hidden, true);
+  assert.match(page.element("state").textContent, /view only/);
 });
