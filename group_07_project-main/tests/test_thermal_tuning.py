@@ -44,6 +44,39 @@ class Clock:
         return self.now
 
 
+# What two boards' BMCs report (mc guid, fru print 0): the X10 the hub manages and the X9 on the bench.
+X10 = {"bmc": {"manufacturer": "Supermicro", "guid": "a10a10a1-0000-4000-8000-000000000010"},
+       "fru": {"Board Mfg": "Supermicro", "Board Product": "X10DRU-i+", "Board Serial": "ZM15BS000222"}}
+X9 = {"bmc": {"manufacturer": "Supermicro", "guid": "a9a9a9a9-0000-4000-8000-000000000009"},
+      "fru": {"Board Mfg": "Supermicro", "Board Product": "X9DRi-LN4+", "Board Serial": "VM12AS000111",
+              "Product Serial": "0123456789"}}
+HOSTS = {"x10": "10.0.0.10", "x9": "10.0.0.9"}
+
+
+class InventoryClient:
+    """The sidecar's BMC client, reduced to the inventory section its /identity reads."""
+
+    def __init__(self, inventory):
+        self.inventory = inventory
+
+    def dump_sections(self):
+        return [("inventory", lambda: self.inventory)]
+
+
+def sidecar_cache(board="x10"):
+    """A sidecar cache whose BMC is `board`; point() moves it to the other board, as editing bmc.conf
+    and restarting kvm-bmc would."""
+    cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3, "prefer": "ipmi", "host": HOSTS[board]},
+                                       client_factory=lambda _config: InventoryClient({"x10": X10, "x9": X9}[board]))
+
+    def point(name):
+        cache.config["host"] = HOSTS[name]
+        cache.client.inventory = {"x10": X10, "x9": X9}[name]
+
+    cache.point = point
+    return cache
+
+
 def sensor(sensor_id, value, unit="Cel", status="ok", name=None, **extra):
     return {"id": sensor_id, "name": name or sensor_id, "value": value, "unit": unit, "status": status, **extra}
 
@@ -200,8 +233,8 @@ class ProposerTest(unittest.TestCase):
 
 
 class SidecarRouteTest(unittest.TestCase):
-    def serve(self, feed):
-        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3})
+    def serve(self, feed, cache=None):
+        cache = cache or sidecar_cache()
         server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, feed.controller))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -232,6 +265,33 @@ class SidecarRouteTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(self.get(base + "/thermal-tuning" + bad)[0], 400)
 
+    def test_identity_reports_the_bmc_address_and_the_boards_own_identity(self):
+        cache = sidecar_cache("x9")
+        base = self.serve(Feed(), cache)
+        status, body = self.get(base + "/identity")
+        self.assertEqual(status, 200)
+        self.assertEqual({key: body[key] for key in ("host", "board", "manufacturer", "serial", "guid")},
+                         {"host": "10.0.0.9", "board": "X9DRi-LN4+", "manufacturer": "Supermicro",
+                          "serial": "VM12AS000111", "guid": X9["bmc"]["guid"]})
+        cache.point("x10")      # read fresh every time
+        self.assertEqual(self.get(base + "/identity")[1]["board"], "X10DRU-i+")
+        self.assertEqual(self.get(base + "/identity?x=1")[0], 400)
+        # Redfish's inventory names the same things; placeholder serials name nothing.
+        self.assertEqual(sidecar_main.identity_from_inventory({
+            "service": {"UUID": "r-1"}, "system": {"Manufacturer": "Supermicro", "Model": "X10DRU-i+",
+                                                   "SerialNumber": "To be filled by O.E.M."},
+            "chassis": {"SerialNumber": "C123"}}),
+            {"board": "X10DRU-i+", "manufacturer": "Supermicro", "serial": "C123", "guid": "r-1"})
+
+        class Broken:
+            def dump_sections(self):
+                def fail():
+                    raise sidecar_main.ProbeError("no answer")
+                return [("inventory", fail)]
+        cache.client = Broken()
+        status, _ = self.get(base + "/identity")
+        self.assertEqual(status, 503)
+
     def test_auto_refused_for_an_unknown_duty_write_answers_409_with_the_reason(self):
         class Refusing(fans.DryRunBackend):
             def check_control(self):
@@ -260,13 +320,15 @@ class TunerCase(unittest.TestCase):
         self.dir = Path(temp.name)
         self.clock = Clock()
         self.feed = Feed(self.clock)
-        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3})
-        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, self.feed.controller))
+        self.cache = sidecar_cache("x10")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(self.cache, self.feed.controller))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.sidecar = thermal_tuning.Sidecar(f"http://127.0.0.1:{server.server_port}")
-        self.hub = mcp.Hub({"hub": {"audit_log": str(self.dir / "audit.jsonl")}, "targets": {}})
+        targets = {name: {"host": host, "access": "control", "driver": "auto", "description": ""}
+                   for name, host in HOSTS.items()}
+        self.hub = mcp.Hub({"hub": {"audit_log": str(self.dir / "audit.jsonl")}, "targets": targets})
         self.hub.console_audit = None
         self.config = hosted.AgentConfig(self.dir / "agent.conf", keys_path=self.dir / "keys.json")
         self.agents = hosted.AgentHost(self.hub, self.config, state_dir=self.dir / "agent")
@@ -318,6 +380,9 @@ class TunerTest(TunerCase):
         self.assertEqual(conversation.kind, "thermal")
         self.assertEqual((conversation.awaiting["name"], conversation.awaiting["level"]), ("apply_thermal_plan", "full"))
         text = conversation.events[1]["text"]
+        self.assertIn("Server: x10 (Supermicro X10DRU-i+, GUID a10a10a1-", text)
+        self.assertIn("(x10)", conversation.awaiting["title"])
+        self.assertEqual((plan["machine"]["target"], plan["machine"]["board"]), ("x10", "X10DRU-i+"))
         self.assertIn("CPU target: built-in -> 65 °C", text)
         self.assertIn("nightly build", text)
         self.assertIn("tightens cooling", text)
@@ -407,6 +472,120 @@ class TunerTest(TunerCase):
         self.assertIn("changed since the plan was made", fourth["detail"])
         self.assertEqual(self.policy()["targets"], {"cpu": 60})
 
+    def test_a_plan_applies_only_through_a_sidecar_on_the_server_it_was_made_for(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        for made_for, now in (("x10", "x9"), ("x9", "x10")):
+            with self.subTest(made_for=made_for, now=now):
+                self.cache.point(made_for)
+                plan = self.tuner.propose("agent")
+                self.assertEqual(plan["machine"]["target"], made_for)
+                self.cache.point(now)       # bmc.conf now names the other server
+                self.approve(plan)
+                plan = self.tuner.get(plan["id"])
+                self.assertEqual(plan["state"], "apply_failed")
+                self.assertIn(f"made for {made_for} (", plan["detail"])
+                self.assertIn(f"now on {now} (", plan["detail"])
+                self.assertEqual(self.policy()["targets"], {})
+                self.assertIn(f"was made for {made_for}", self.agents.get(plan["conversation"]).events[-1]["text"])
+                with self.assertRaises(IpmiError):      # nor through the tool directly
+                    self.tuner.apply(plan["id"])
+        # The same hardware still applies, even at a new BMC address.
+        self.cache.point("x9")
+        plan = self.tuner.propose("agent")
+        self.cache.config["host"] = "10.0.0.99"
+        self.approve(plan)
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "settling")
+        self.assertEqual(self.policy()["targets"], {"cpu": 65})
+
+    def test_same_machine_needs_a_shared_guid_or_serial_and_no_disagreement(self):
+        same = thermal_tuning.same_machine
+        x10 = {"board": "X10DRU-i+", "serial": "ZM1", "guid": "G10"}
+        self.assertTrue(same(x10, dict(x10, host="other")))
+        self.assertTrue(same(x10, {"board": "x10dru-i+", "guid": "g10"}))
+        self.assertFalse(same(x10, dict(x10, guid="G9")))
+        self.assertFalse(same(x10, dict(x10, board="X9DRi-LN4+")))
+        self.assertFalse(same({"board": "X10DRU-i+"}, {"board": "X10DRU-i+"}))     # a board model is not a machine
+        self.assertFalse(same(None, x10))
+
+    def test_a_named_server_must_be_the_sidecars(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=86)
+        self.cache.point("x9")
+        with self.assertRaises(thermal_tuning.TuningError) as caught:
+            self.tuner.propose("agent", server="x10")
+        self.assertEqual(caught.exception.status, 409)
+        self.assertIn("x9 (Supermicro X9DRi-LN4+", str(caught.exception))
+        with self.assertRaises(IpmiError) as caught:     # the agent's tools, with the console's selection
+            self.hub.call("suggest_thermal_tuning", {"server": "x10"}, caller={"name": "agent", "access": "read"})
+        self.assertIn("not x10", str(caught.exception))
+        with self.assertRaises(IpmiError):
+            self.hub.call("propose_thermal_tuning", {"server": "nope"}, caller={"name": "agent", "access": "read"})
+        self.assertEqual(self.tuner.status()["plans"], [])
+        result, _ = self.hub.call("suggest_thermal_tuning", {"server": "x9"}, caller={"name": "agent", "access": "read"})
+        self.assertEqual(result["machine"]["target"], "x9")
+        plan, _ = self.hub.call("propose_thermal_tuning", {"server": "x9"}, caller={"name": "agent", "access": "read"})
+        self.assertEqual((plan["state"], plan["machine"]["board"]), ("awaiting_approval", "X9DRi-LN4+"))
+        # Without a GUID or a serial number the server cannot be told: suggestions still read, plans are refused.
+        self.cache.client.inventory = {"fru": {"Board Product": "X9DRi-LN4+"}}
+        suggestion = self.tuner.suggest()
+        self.assertIsNone(suggestion["machine"])
+        self.assertIn("neither a system GUID nor a serial", suggestion["machine_error"])
+        with self.assertRaises(thermal_tuning.TuningError):
+            self.tuner.propose("agent")
+
+    def test_a_check_after_the_sidecar_moved_reverts_nothing_on_the_other_server(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=48)
+        plan = self.tuner.propose("bob")        # quiet profile: loosens, so a bad check would revert
+        self.approve(plan)
+        self.assertEqual(self.policy()["profile"], "quiet")
+        self.feed.run(1, cpu=86)
+        self.feed.run(20, cpu=70)
+        self.cache.point("x9")
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        plan = self.tuner.get(plan["id"])
+        self.assertEqual(plan["state"], "unverified")
+        self.assertIn("nothing reverted", plan["detail"])
+        self.assertEqual(self.policy()["profile"], "quiet")
+        with self.assertRaises(thermal_tuning.TuningError):
+            self.tuner.rollback(plan["id"], "bob")
+        # Back on the X10, the check runs and the loosening plan is reverted.
+        self.cache.point("x10")
+        self.assertEqual(self.tuner.verify(plan["id"], "bob")["state"], "reverted")
+        self.assertEqual(self.policy()["profile"], "balanced")
+
+    def test_a_check_waits_while_the_server_cannot_be_told(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=48)
+        plan = self.tuner.propose("bob")        # loosens: a bad check must still revert it
+        self.approve(plan)
+        self.feed.run(1, cpu=86)
+        self.feed.run(20, cpu=70)
+        # mc guid and fru print 0 both failed this once (ipmi.py reads them as optional).
+        self.cache.client.inventory = {"bmc": {"manufacturer": "Supermicro"}, "fru": {}}
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "settling")
+        self.assertEqual(self.policy()["profile"], "quiet")
+        self.cache.point("x10")
+        self.tuner.poll_once()
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "reverted")
+        self.assertEqual(self.policy()["profile"], "balanced")
+
+    def test_a_plan_saved_before_plans_recorded_their_server_is_checked_as_before(self):
+        self.tuner.set_mode(True, "alice")
+        self.feed.run(25, cpu=48)
+        plan = self.tuner.propose("bob")
+        self.approve(plan)
+        with self.tuner.lock:
+            del self.tuner._plan(plan["id"])["machine"]
+        self.feed.run(1, cpu=86)
+        self.feed.run(20, cpu=70)
+        self.cache.client.inventory = {}        # its check needs no identity
+        self.assertEqual(self.tuner.poll_once(), [plan["id"]])
+        self.assertEqual(self.tuner.get(plan["id"])["state"], "reverted")
+        self.assertEqual(self.policy()["profile"], "balanced")
+
     def test_a_restart_drops_waiting_plans(self):
         self.tuner.set_mode(True, "alice")
         self.feed.run(25, cpu=86)
@@ -463,7 +642,7 @@ class ThermalApiTest(GatewayCase if GatewayCase else unittest.TestCase):
     def test_roles_suggestion_and_a_proposal_through_the_api(self):
         clock = Clock()
         feed = Feed(clock)
-        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3})
+        cache = sidecar_cache()
         server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, feed.controller))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -477,6 +656,7 @@ class ThermalApiTest(GatewayCase if GatewayCase else unittest.TestCase):
         feed.run(25, cpu=86)
         status, body = self.json_request("GET", "/hub/api/thermal/suggest", headers=viewer)
         self.assertEqual((status, body["suggestion"]["changes"]), (200, {"targets": {"cpu": 65}}))
+        self.assertEqual(body["machine"]["board"], "X10DRU-i+")
         self.assertEqual(self.json_request("POST", "/hub/api/thermal/plans", {}, viewer)[0], 403)
         self.assertEqual(self.json_request("POST", "/hub/api/thermal/plans", {}, op)[0], 409)
         self.assertEqual(self.json_request("PUT", "/hub/api/thermal/mode", {"enabled": True}, op)[0], 403)

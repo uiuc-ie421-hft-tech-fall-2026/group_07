@@ -97,6 +97,28 @@ class SnapshotCache:
             self.updated_at = None  # the cached power state is out of date until the next poll
         return result
 
+    def identity(self):
+        """Which server this sidecar watches: the BMC address from bmc.conf and the hardware its BMC
+        reports (board, serial number, system GUID), from the same inventory read as a dump. Read fresh
+        each time, so a different board behind the same address shows. Raises ProbeError."""
+        sections = getattr(self.client, "dump_sections", None)
+        read = dict(sections()).get("inventory") if callable(sections) else None
+        if read is None:
+            raise ProbeError("this BMC client cannot read the inventory")
+        # The poller shares the BMC session; old BMCs answer one client at a time.
+        with self.client_lock:
+            try:
+                inventory = read()
+            except ProbeError:
+                raise
+            except Exception as error:  # the shared drivers raise IpmiError
+                raise ProbeError(f"inventory read failed ({getattr(error, 'kind', None) or type(error).__name__})") \
+                    from error
+        return {"host": self.config.get("host"),
+                "protocol": self.config.get("prefer", "redfish"),
+                "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                **identity_from_inventory(inventory)}
+
     def trends(self):
         """Recent numeric readings: one shared list of times and a value list per sensor."""
         with self.lock:
@@ -127,6 +149,41 @@ class SnapshotCache:
                 "firmwareVersion": data.get("firmwareVersion") if data else None,
                 "sensors": data.get("sensors", []) if data else [],
                 "events": data.get("events", []) if data else []}
+
+
+# Values boards ship in empty FRU and SMBIOS fields; they name no machine.
+PLACEHOLDERS = {"", "0", "none", "n/a", "na", "unknown", "not specified", "not available", "default string",
+                "to be filled by o.e.m.", "to be filled by oem", "0123456789", "1234567890", "system serial number",
+                "system product name", "00000000-0000-0000-0000-000000000000",
+                "ffffffff-ffff-ffff-ffff-ffffffffffff"}
+
+
+def identity_value(*values):
+    """The first value that names something, trimmed to 128 characters."""
+    for value in values:
+        if isinstance(value, str) and value.strip().lower() not in PLACEHOLDERS:
+            return value.strip()[:128]
+    return None
+
+
+def identity_from_inventory(inventory):
+    """Board, manufacturer, serial number and GUID from either client's inventory section: IPMI's
+    {"bmc", "fru"} (mc info, mc guid, fru print 0) or Redfish's {"service", "system", "chassis"}."""
+    inventory = inventory if isinstance(inventory, dict) else {}
+
+    def part(key):
+        value = inventory.get(key)
+        return value if isinstance(value, dict) else {}
+
+    bmc, fru, service, system, chassis = (part(key) for key in ("bmc", "fru", "service", "system", "chassis"))
+    return {"board": identity_value(fru.get("Board Product"), fru.get("Product Name"), system.get("Model"),
+                                    chassis.get("Model")),
+            "manufacturer": identity_value(fru.get("Board Mfg"), fru.get("Product Manufacturer"),
+                                           bmc.get("manufacturer"), system.get("Manufacturer"),
+                                           chassis.get("Manufacturer")),
+            "serial": identity_value(fru.get("Board Serial"), fru.get("Product Serial"), system.get("SerialNumber"),
+                                     chassis.get("SerialNumber")),
+            "guid": identity_value(bmc.get("guid"), service.get("UUID"))}
 
 
 DUMP_FORMAT = "kvm-bmc-dump/1"
@@ -261,6 +318,19 @@ def handler_for(cache, fans=None, dumper=None):
                     self.reply(503, {"error": "fans_unavailable"})
                 else:
                     self.reply(200, tuning.report(fans, int(since) if since is not None else None))
+                return
+            if parsed.path == "/identity":
+                # Which server this sidecar watches, for the hub's fan tuning plans (thermal_tuning.py).
+                if parsed.query:
+                    self.send_error(400)
+                elif not cache.config.get("enabled"):
+                    self.reply(503, {"error": "bmc_not_configured"})
+                else:
+                    try:
+                        self.reply(200, cache.identity())
+                    except (ProbeError, urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError,
+                            ValueError, TypeError) as error:
+                        self.reply(503, {"error": "identity_unavailable", "detail": str(error)[:200]})
                 return
             if parsed.path not in ("/health", "/sensors", "/events", "/history"):
                 self.send_error(404)

@@ -2,10 +2,16 @@
 sets `hub.thermal`; over stdio, without kvm-hub, the tools say so.
 
 The fan controller runs in the hub's BMC sidecar (services/kvm-bmc) for the one server in
-/etc/kvm/bmc.conf, so these tools take no server argument.
+/etc/kvm/bmc.conf. `server` is optional: naming one makes the tool refuse unless the sidecar watches
+that server. Each plan records the server it was made for (name, board, serial, system GUID) and is
+applied only while the sidecar still reports that hardware.
 """
 
 from ipmi import IpmiError
+
+SERVER = {"type": "string", "maxLength": 64,
+          "description": "The server you mean (list_servers). Refused unless the hub's fan controller runs for it; "
+                         "without it, the tools act on that server, named in the reply"}
 
 
 def tool_specs(tool):
@@ -15,8 +21,9 @@ def tool_specs(tool):
              "target; per zone: duty, time at the floor or at 100 %, fan speed) and its rule-based suggestion for "
              "the thermal policy: a lower target for a class that ran at its limit, a target lowered earlier back "
              "towards its default, or a quieter profile when everything sits far below target. Changes nothing. "
-             "Explain the suggestion's reasons and warnings to the person in plain words before proposing it.",
-             required=(), per_target=False),
+             "Explain the suggestion's reasons and warnings to the person in plain words before proposing it. "
+             "`machine` is the server the controller runs for; tell the person which one.",
+             {"server": SERVER}, required=(), per_target=False),
         tool("propose_thermal_tuning", "Propose a fan tuning change",
              "Put the current suggestion up for an admin's approval on the Hub page, with your explanation as "
              "`note`. Needs fan tuning mode, which an admin turns on. Changes nothing until an admin approves; "
@@ -24,11 +31,13 @@ def tool_specs(tool):
              "stayed under its limit, putting the previous policy back by itself if a slower-fan change did not. "
              "Never change fan settings any other way to tune them.",
              {"note": {"type": "string", "maxLength": 500,
-                       "description": "Why, in a sentence or two, for the person approving"}},
+                       "description": "Why, in a sentence or two, for the person approving"},
+              "server": SERVER},
              required=(), per_target=False, idempotent=False),
         tool("apply_thermal_plan", "Apply an approved fan tuning plan",
              "Apply an approved fan tuning plan to the fan controller's thermal policy. Refuses any plan an admin "
-             "has not approved on the Hub page.",
+             "has not approved on the Hub page, and any plan made for a server other than the one the controller "
+             "now runs for.",
              {"plan": {"type": "string", "maxLength": 40}}, required=("plan",), level="full", destructive=True,
              idempotent=False, per_target=False),
     ]
@@ -57,11 +66,11 @@ class ThermalTools:
                 raise IpmiError(str(error), "invalid") from error
             raise
 
-    def tool_suggest_thermal_tuning(self):
-        return self._thermal_call(self._thermal_tuner().suggest, "agent")
+    def tool_suggest_thermal_tuning(self, server=None):
+        return self._thermal_call(self._thermal_tuner().suggest, "agent", server)
 
-    def tool_propose_thermal_tuning(self, note=None):
-        return self._thermal_call(self._thermal_tuner().propose, "agent", note)
+    def tool_propose_thermal_tuning(self, note=None, server=None):
+        return self._thermal_call(self._thermal_tuner().propose, "agent", note, server)
 
     def tool_apply_thermal_plan(self, plan):
         return self._thermal_call(self._thermal_tuner().apply, plan)
