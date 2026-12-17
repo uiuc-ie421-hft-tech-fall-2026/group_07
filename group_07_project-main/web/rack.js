@@ -12,9 +12,10 @@ const RACK_CONSOLE_ID = "@console";
 const RACK_KINDS = { switch: "Switch", pdu: "PDU", "patch-panel": "Patch panel", blank: "Blank panel", other: "Other" };
 const RACK_LIMITS = { racks: 16, items: 240, min: 1, max: 60, name: 48 };
 
-function rackAlertEntries(fleet) {
+function rackAlertEntries(fleet, selected) {
   return (Array.isArray(fleet?.servers) ? fleet.servers : [])
     .filter((server) => server && (server.state === "attention" || server.state === "unreachable"))
+    .sort((a, b) => Number(b.name === selected) - Number(a.name === selected))
     .map((server) => {
       const tone = server.state === "unreachable" ||
         (Array.isArray(server.attention) ? server.attention : []).some((item) =>
@@ -867,6 +868,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
   function select3d(server) {
     selected3d = server;
     renderDetail();
+    renderRackAlerts();
     scene.dispatchEvent(new CustomEvent("rack:selected", { detail: { server } }));
   }
   scene.addEventListener("rack:select", (event) => select3d(event.detail?.server || RACK_CONSOLE_ID));
@@ -884,7 +886,11 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
       if (draft) { renderElevations(); } else refreshLayout();
     }
 
-    const entries = rackAlertEntries(status.fleet);
+    renderRackAlerts();
+  });
+
+  function renderRackAlerts() {
+    const entries = rackAlertEntries(status.fleet, selectedItem().item?.server);
     const alerts = JSON.stringify({ loaded: !!status.fleet, entries });
     if (alerts === alertSignature) return;
     alertSignature = alerts;
@@ -898,7 +904,7 @@ if (typeof document !== "undefined" && typeof document.getElementById === "funct
         el("span", { text: entry.name }), el("small", { text: entry.label + " ↗" }));
       list.append(el("li", { "data-tone": entry.tone }, link));
     }
-  });
+  }
 
   // "/" opens the home page chosen in Settings; a #rack or #console link opens that view.
   if (!location.hash && prefs.get("landing") === "servers") { location.replace("/servers.html"); return; }

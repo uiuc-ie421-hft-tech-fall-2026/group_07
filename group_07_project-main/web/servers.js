@@ -129,16 +129,30 @@
 
   // ---- console Overview: compact list -------------------------------------------------------
 
-  function renderCompact(data) {
+  function renderCompact(data, assigned) {
     const section = $("fleet-section");
     const list = $("fleet-list");
+    const focus = $("console-server");
+    // A named BMC console takes priority over the hub's physically cabled machine.
+    const match = /^#console=([^&]+)$/.exec(root.location?.hash || "");
+    let target = assigned;
+    if (match) {
+      try { target = decodeURIComponent(match[1]); } catch { target = null; }
+    }
+    const selected = focus && data.servers?.find(server => server.name === target);
+    if ($("console-alert-heading")) $("console-alert-heading").textContent = match ? "Hub alerts" : "Console alerts";
+    if ($("console-machine-heading")) $("console-machine-heading").textContent = match ? "Hub machine status" : "Machine status";
+    if (focus) {
+      focus.replaceChildren();
+      focus.hidden = !selected;
+    }
     section.hidden = !data.total;
-    if (!data.total) return;
+    if (!data.total) { list.replaceChildren(); return; }
     $("fleet-meta").textContent = countsLine(data.counts, data.total);
     const headline = data.summary && data.summary.status === "ok" ? data.summary.headline : "";
     $("fleet-headline").textContent = headline || "";
     $("fleet-headline").hidden = !headline;
-    list.textContent = "";
+    list.replaceChildren();
     data.servers.forEach((server) => {
       const item = el("li", { "data-tone": toneFor(server) });
       const title = el("a", { class: "record-title fleet-name", href: "/servers.html#server-" + server.name },
@@ -147,8 +161,14 @@
       head.appendChild(title);
       head.appendChild(el("span", { class: "status-badge", "data-tone": toneFor(server) }, stateLabel(server)));
       item.appendChild(head);
-      item.appendChild(el("span", { class: "fleet-line" }, compactLine(server, noteFor(data, server.name))));
-      list.appendChild(item);
+      // For the selected machine, show its live findings ahead of any generated summary.
+      const current = server === selected;
+      item.appendChild(el("span", { class: "fleet-line" }, compactLine(server, current ? null : noteFor(data, server.name))));
+      if (current && server.attention?.length) {
+        const facts = factsFor(server).map(([label, value]) => label + " " + value);
+        if (facts.length) item.appendChild(el("span", { class: "record-meta" }, facts.join(" · ")));
+      }
+      (current ? focus : list).appendChild(item);
     });
   }
 
@@ -157,6 +177,11 @@
     const note = $("fleet-stale");
     if (note) note.hidden = !stale;
     $("fleet-list").dataset.stale = stale ? "true" : "false";
+    const focus = $("console-server");
+    if (focus) {
+      focus.dataset.stale = String(stale);
+      focus.hidden = stale || !focus.children.length;
+    }
   }
 
   function startCompact() {
@@ -164,11 +189,29 @@
     // with "console:status": render from that rather than poll the same document a second time.
     if (typeof root.consoleFleetBmc === "function") {
       let shown = null;
+      let assigned = null;
+      function refocus() {
+        if (!shown) return;
+        renderCompact(shown, assigned);
+        markCompactStale($("fleet-list").dataset.stale === "true");
+      }
+      root.addEventListener?.("hashchange", refocus);
+      // Use the saved rack mapping only. The shared console has no target of its own.
+      const scene = document.querySelector(".rack-scene");
+      function readLayout(layout) {
+        const item = layout?.racks?.flatMap(rack => rack.items).find(entry => entry.console === true);
+        const next = item?.server || null;
+        if (next === assigned) return;
+        assigned = next;
+        refocus();
+      }
+      readLayout(scene?.rackLayout);
+      scene?.addEventListener("rack:layout", event => readLayout(event.detail));
       document.addEventListener("console:status", (event) => {
         const state = event.detail || {};
         if (state.fleet && state.fleet !== shown) {
           shown = state.fleet;
-          renderCompact(state.fleet);
+          renderCompact(state.fleet, assigned);
           markCompactStale(false);
         } else if (!state.fleet && state.failed && state.failed.fleet) {
           markCompactStale(true);
@@ -318,18 +361,25 @@
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
     renderSummary(data);
     const grid = $("server-grid");
-    const open = new Set(Array.from(grid.querySelectorAll("details[open]")).map((d) => d.closest("article").id));
-    grid.textContent = "";
+    const focus = $("selected-card");
+    const open = new Set(Array.from(document.querySelectorAll(".fleet-card details[open]")).map(d => d.closest("article").id));
+    grid.replaceChildren();
+    focus.replaceChildren();
+    const selected = data.servers.find(server => location.hash === "#server-" + encodeURIComponent(server.name));
+    $("selected-server").hidden = !selected;
     const attentionOnly = new URLSearchParams(location.search).get("filter") === "attention";
     $("filter-attention").setAttribute("aria-pressed", String(attentionOnly));
-    const shown = data.servers.filter((server) => !attentionOnly || server.state === "attention" || server.state === "unreachable");
-    shown.forEach((server) => {
+    const shown = data.servers.filter(server => server !== selected &&
+      (!attentionOnly || server.state === "attention" || server.state === "unreachable"));
+    function appendCard(parent, server) {
       const node = card(server, data);
       const details = node.querySelector("details");
       if (details && open.has(node.id)) details.open = true;
-      grid.appendChild(node);
-    });
-    $("fleet-empty").hidden = shown.length > 0;
+      parent.appendChild(node);
+    }
+    if (selected) appendCard(focus, selected);
+    shown.forEach(server => appendCard(grid, server));
+    $("fleet-empty").hidden = !!selected || shown.length > 0;
     if (!shown.length && data.total) $("fleet-empty").textContent = "No servers need attention.";
   }
 
@@ -380,6 +430,7 @@
       document.addEventListener("hardware:changed", () => load());
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
       if (typeof root.addEventListener === "function") {
+        root.addEventListener("hashchange", () => { if (page.data) renderPage(page.data); });
         root.addEventListener("kvm-ui-prefs", () => { if (!document.hidden) load(); });
       }
       load();

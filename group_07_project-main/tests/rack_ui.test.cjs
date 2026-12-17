@@ -8,6 +8,9 @@ test("rack shortcuts include only servers needing attention", () => {
   const source = fs.readFileSync(path.join(__dirname, "../web/rack.js"), "utf8");
   const context = vm.createContext({ document: { addEventListener() {} } });
   vm.runInContext(source, context);
+  const fleet = {servers: [{name: "x9", state: "attention"}, {name: "x10", state: "unreachable"}]};
+  assert.deepEqual(Array.from(context.rackAlertEntries(fleet, "x10"), row => row.name), ["x10", "x9"]);
+  assert.equal(fleet.servers[0].name, "x9");
   const entries = context.rackAlertEntries({ servers: [
     { name: "healthy", state: "ok" },
     { name: "x9-lab", state: "attention", attention: ["VBAT warning"] },

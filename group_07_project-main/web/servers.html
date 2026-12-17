@@ -9,8 +9,8 @@
     <script src="poll.js?v=perf1" defer></script>
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
-    <script src="hardware_ui.js?v=psu1" defer></script>
-    <script src="servers.js?v=psu1" defer></script>
+    <script src="hardware_ui.js?v=smbios1" defer></script>
+    <script src="servers.js?v=focus1" defer></script>
     <script src="routine.js?v=routine1" defer></script>
     <script src="vmedia.js?v=vmedia1" defer></script>
     <script src="screen_read.js?v=screen2" defer></script>
@@ -18,6 +18,9 @@
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
       .fleet-bar { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; justify-content: space-between; }
+      #selected-server h1 { font-size: 16px; }
+      #selected-card { margin-top: var(--space-2); }
+      #selected-card .fleet-facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
       .fleet-bar h1 { font-size: 18px; font-weight: 600; }
       .fleet-bar-meta { color: var(--text-dim); display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
       .fleet-note-faint { color: var(--text-faint); font-size: 12px; }
@@ -115,6 +118,13 @@
     </header>
 
     <main class="fleet-main">
+      <section id="selected-server" aria-label="Selected server" hidden>
+        <div class="summary-top">
+          <h1>Selected server</h1>
+          <a href="/servers.html" class="fleet-topbar-link">Show all servers</a>
+        </div>
+        <div id="selected-card" aria-live="polite"></div>
+      </section>
       <div class="fleet-bar">
         <h1 id="fleet-counts">Loading…</h1>
         <div class="fleet-bar-meta">
@@ -128,7 +138,7 @@
 
       <section id="summary-card" class="summary-card" data-state="empty" aria-labelledby="summary-title">
         <div class="summary-top">
-          <h2 id="summary-title">Agent summary</h2>
+          <h2 id="summary-title">Fleet summary</h2>
           <span id="summary-stale" class="summary-stale" hidden>A server changed since this was written</span>
         </div>
         <p id="summary-headline" class="summary-headline" aria-live="polite">Loading…</p>
