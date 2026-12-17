@@ -10,10 +10,10 @@
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
-    <script src="servers.js?v=focus1" defer></script>
-    <script src="routine.js?v=routine1" defer></script>
+    <script src="servers.js?v=focus2" defer></script>
+    <script src="routine.js?v=routine2" defer></script>
     <script src="vmedia.js?v=vmedia1" defer></script>
-    <script src="screen_read.js?v=screen2" defer></script>
+    <script src="screen_read.js?v=screen3" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -86,6 +86,7 @@
       .screen-text-box summary { cursor: pointer; color: var(--text-dim); font-size: 12px; }
       .screen-text { font-family: var(--font-mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere;
         background: var(--bg-elevated); border-radius: var(--radius); padding: var(--space-2) var(--space-3); max-height: 320px; overflow: auto; }
+      .screen-raw { margin: 0; max-height: 360px; border: 1px solid var(--border); }
       @media (max-width: 760px) { .screen-body { grid-template-columns: 1fr; } }
       [hidden] { display: none !important; }
       @media (max-width: 420px) { .server-grid { grid-template-columns: 1fr; } }
@@ -121,7 +122,7 @@
       <section id="selected-server" aria-label="Selected server" hidden>
         <div class="summary-top">
           <h1>Selected server</h1>
-          <a href="/servers.html" class="fleet-topbar-link">Show all servers</a>
+          <a id="show-all-servers" href="/servers.html" class="fleet-topbar-link">Show all servers</a>
         </div>
         <div id="selected-card" aria-live="polite"></div>
       </section>
@@ -149,6 +150,7 @@
         <div class="summary-actions">
           <button id="summary-rewrite" class="btn btn-primary" type="button" hidden>Rewrite summary</button>
           <a id="summary-open" class="btn" href="/hub.html" hidden>See how it got there</a>
+          <a id="summary-ask" class="btn" href="/hub.html" hidden>Ask the agent</a>
           <a id="summary-setup" class="btn" href="/hub.html#agent-title" hidden>Set up the hub agent</a>
         </div>
       </section>
@@ -197,6 +199,7 @@
         <div class="summary-actions">
           <label>Server <select id="screen-server"></select></label>
           <button id="screen-read" class="btn" type="button" hidden>Read screen</button>
+          <button id="screen-raw-toggle" class="btn" type="button" aria-expanded="false" aria-controls="screen-raw-box">Raw JSON</button>
         </div>
         <div class="screen-body">
           <img id="screen-frame" class="screen-frame" alt="" hidden />
@@ -209,6 +212,14 @@
               <pre id="screen-text" class="screen-text"></pre>
             </details>
           </div>
+        </div>
+        <div id="screen-raw-box" hidden>
+          <div class="summary-actions">
+            <span class="summary-meta">GET /hub/api/screen, this server only</span>
+            <button id="screen-raw-copy" class="btn" type="button">Copy</button>
+            <span id="screen-raw-copied" class="summary-meta" aria-live="polite"></span>
+          </div>
+          <pre id="screen-raw" class="screen-text screen-raw"></pre>
         </div>
         <p id="screen-settings" class="summary-meta"></p>
         <p id="screen-hint" class="summary-meta"></p>

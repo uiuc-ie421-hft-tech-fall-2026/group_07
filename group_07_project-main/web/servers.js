@@ -85,8 +85,41 @@
     return "/hub.html?" + new URLSearchParams(params).toString();
   }
 
+  // The server a #server-<name> link focuses on, if it is one of `names`; otherwise none (all servers).
+  function focusFrom(hash, names) {
+    const match = /^#server-(.+)$/.exec(hash || "");
+    if (!match) return null;
+    let name = match[1];
+    try { name = decodeURIComponent(name); } catch { /* keep it as typed */ }
+    return (names || []).find((known) => known === name || known === match[1]) || null;
+  }
+
+  // Whether a line of the summary names this server. The summary's steps are plain text with no server
+  // field, so this is a whole-name match: "x9" does not match "x9-lab", but does match "x9's".
+  function mentions(line, name) {
+    const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp("(^|[^A-Za-z0-9_-])" + escaped + "(?![A-Za-z0-9_-])", "i").test(String(line || ""));
+  }
+
+  // The fleet summary cut down to one server: its own line, and the steps and loose lines that name it
+  // or name no server at all ("Archive both servers' event logs"). Only lines that name other servers
+  // and not this one are left out.
+  function focusedSummary(summary, name, names) {
+    const s = summary || {};
+    const others = (names || []).filter((known) => known !== name);
+    const keep = (line) => mentions(line, name) || !others.some((known) => mentions(line, known));
+    const next = (s.next || []).filter(keep);
+    return { note: (s.servers || {})[name] || "", next, other: (s.other || []).filter(keep),
+      skipped: (s.next || []).length - next.length };
+  }
+
+  function summaryQuestion(name) {
+    return "Summarize " + name + " for me: its state, what needs attention and what I should do next.";
+  }
+
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink };
+    module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink,
+      focusFrom, mentions, focusedSummary, summaryQuestion };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -241,7 +274,7 @@
 
   // ---- Servers page ---------------------------------------------------------------------------
 
-  const page = { data: null, timer: null, role: null };
+  const page = { data: null, timer: null, role: null, focus: null };
 
   function showError(error) {
     const box = $("fleet-error");
@@ -249,12 +282,18 @@
     box.hidden = !error;
   }
 
-  function renderSummary(data) {
+  // `focus` is the server the page is focused on (#server-<name>), or null for the whole fleet.
+  function renderSummary(data, focus) {
     const summary = data.summary;
+    const written = summary && summary.status === "ok";
     const agentOn = data.agent && data.agent.provider !== "off";
+    const names = data.servers.map((server) => server.name);
+    const part = focus ? focusedSummary(summary, focus, names) : null;
     const card = $("summary-card");
-    card.dataset.state = data.summary_running ? "running" : summary && summary.status === "ok" ? "ok" : "empty";
-    $("summary-headline").textContent = summary && summary.status === "ok" ? summary.headline :
+    card.dataset.state = data.summary_running ? "running" : written ? "ok" : "empty";
+    $("summary-title").textContent = focus ? "Agent summary · " + focus : "Fleet summary";
+    $("summary-headline").textContent = written ? (focus ? part.note || "The last summary had no line for " + focus + "." :
+      summary.headline) :
       agentOn ? (data.summary_running ? "The agent is reading the latest checks…" : "No summary yet.") :
         "Turn on the hub agent to get a written summary of every server.";
     const meta = [];
@@ -264,15 +303,19 @@
         "asked by " + summary.requested_by);
     }
     if (data.summary_running) meta.push("rewriting now…");
+    if (focus && written) {
+      meta.push("from the fleet summary" + (part.skipped ? "; " + part.skipped + (part.skipped === 1 ? " step is" : " steps are") +
+        " about other servers" : ""));
+    }
     $("summary-meta").textContent = meta.join(" · ");
     $("summary-stale").hidden = !(summary && summary.stale && !data.summary_running && summary.status === "ok");
 
     const steps = $("summary-next");
-    steps.textContent = "";
-    ((summary && summary.next) || []).forEach((step) => steps.appendChild(el("li", {}, step)));
+    steps.replaceChildren();
+    ((focus ? part.next : summary && summary.next) || []).forEach((step) => steps.appendChild(el("li", {}, step)));
     steps.hidden = !steps.children.length;
     const other = $("summary-other");
-    other.textContent = ((summary && summary.other) || []).join("\n");
+    other.textContent = ((focus ? part.other : summary && summary.other) || []).join("\n");
     other.hidden = !other.textContent;
     const failed = summary && summary.error;
     $("summary-error").textContent = failed ? "Last attempt failed" + (summary.error_time ? " (" + summary.error_time + ")" : "") +
@@ -282,11 +325,40 @@
     const rewrite = $("summary-rewrite");
     rewrite.hidden = !agentOn;
     rewrite.disabled = !!data.summary_running;
-    rewrite.textContent = data.summary_running ? "Writing…" : summary ? "Rewrite summary" : "Write summary";
+    // Focused, the button still rewrites the whole fleet's summary (one model call, the same rate limit).
+    rewrite.textContent = data.summary_running ? "Writing…" : (summary ? "Rewrite " : "Write ") +
+      (focus ? "fleet summary" : "summary");
     const open = $("summary-open");
     open.hidden = !(summary && summary.conversation);
     if (summary && summary.conversation) open.href = hubLink({ conversation: summary.conversation });
     $("summary-setup").hidden = agentOn;
+    // A fresh summary of just this server is a chat question the person sends from the Hub page, never automatic.
+    const ask = $("summary-ask");
+    ask.hidden = !(focus && agentOn);
+    if (focus) {
+      ask.textContent = "Ask the agent about " + focus;
+      ask.href = hubLink({ ask: summaryQuestion(focus) });
+    }
+  }
+
+  // Tell routine.js (and anything else on the page) which server the page is focused on.
+  function publishFocus(name) {
+    if (page.focus === name) return;
+    page.focus = name;
+    root.kvmServerFocus = name;
+    if (typeof root.CustomEvent === "function") {
+      document.dispatchEvent(new root.CustomEvent("servers:focus", { detail: { server: name } }));
+    }
+  }
+
+  function showAll(event) {
+    // A modified or middle click opens the link in a new tab or window as usual.
+    if (event && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0)) return;
+    if (event) event.preventDefault();
+    const url = location.pathname + location.search;
+    if (root.history && typeof root.history.pushState === "function") root.history.pushState(null, "", url);
+    else location.hash = "";
+    if (page.data) renderPage(page.data);
   }
 
   function card(server, data) {
@@ -359,14 +431,17 @@
     $("fleet-hardware").hidden = !hardware;
     $("fleet-poll").textContent = data.total ? "Checked every " + Math.round(data.poll_seconds / 60 * 10) / 10 +
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
-    renderSummary(data);
+    const selectedName = focusFrom(location.hash, data.servers.map(server => server.name));
+    const selected = data.servers.find(server => server.name === selectedName);
+    renderSummary(data, selectedName);
     const grid = $("server-grid");
     const focus = $("selected-card");
     const open = new Set(Array.from(document.querySelectorAll(".fleet-card details[open]")).map(d => d.closest("article").id));
     grid.replaceChildren();
     focus.replaceChildren();
-    const selected = data.servers.find(server => location.hash === "#server-" + encodeURIComponent(server.name));
     $("selected-server").hidden = !selected;
+    $("show-all-servers").setAttribute("href", "/servers.html" + (location.search || ""));
+    publishFocus(selectedName);
     const attentionOnly = new URLSearchParams(location.search).get("filter") === "attention";
     $("filter-attention").setAttribute("aria-pressed", String(attentionOnly));
     const shown = data.servers.filter(server => server !== selected &&
@@ -427,10 +502,13 @@
       });
       $("refresh-all").addEventListener("click", () => refresh(null));
       $("summary-rewrite").addEventListener("click", rewrite);
+      $("show-all-servers").addEventListener("click", showAll);
       document.addEventListener("hardware:changed", () => load());
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
       if (typeof root.addEventListener === "function") {
         root.addEventListener("hashchange", () => { if (page.data) renderPage(page.data); });
+        // Back after "Show all servers" (a pushState entry) returns to the focused view.
+        root.addEventListener("popstate", () => { if (page.data) renderPage(page.data); });
         root.addEventListener("kvm-ui-prefs", () => { if (!document.hidden) load(); });
       }
       load();

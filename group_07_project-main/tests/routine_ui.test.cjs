@@ -36,7 +36,7 @@ test("findings and proposals read as sentences", () => {
 });
 
 test("the Servers page card shows the check and gives admins the switch", async () => {
-  const ids = ["routine-card", "routine-headline", "routine-findings", "routine-sessions", "routine-error", "routine-meta",
+  const ids = ["routine-card", "routine-title", "routine-headline", "routine-findings", "routine-sessions", "routine-error", "routine-meta",
     "routine-run", "routine-report", "routine-enabled-field", "routine-enabled",
     "routine-clear-grant-field", "routine-clear-grant"];
   const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
