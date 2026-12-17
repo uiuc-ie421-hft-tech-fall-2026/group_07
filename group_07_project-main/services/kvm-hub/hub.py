@@ -33,6 +33,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -199,6 +200,9 @@ class HubService:
         self.fleet.after_check.append(self.hardware.after_check)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
+        self.console_frame_lock = threading.Lock()
+        self.console_frame_generations = {}
+        self.console_frame_committed = {}
 
     def console_user(self, cookie, fresh=False):
         """Ask kvm-web who owns this session cookie; cached briefly unless `fresh`. None when kvm-web says
@@ -271,9 +275,32 @@ class HubService:
             raise ValueError("expected a JPEG or PNG frame")
         path = supermicro.console_frame_path(host, directory)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        # The upload carries no capture timestamp, so the hub's arrival order is the ordering.
+        # Allocate it before the slower file write; overlapping posts must not be reordered
+        # by their sizes or thread scheduling.
+        with self.console_frame_lock:
+            generation = self.console_frame_generations.get(host, 0) + 1
+            self.console_frame_generations[host] = generation
+        # A temporary file beside its target is on the same filesystem, so os.replace is atomic.
+        fd, tmpname = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+        tmp = Path(tmpname)
+        replaced = False
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            with self.console_frame_lock:
+                # Never move an older arrival over a newer one already in place. Its temporary
+                # file is removed below either way.
+                if generation > self.console_frame_committed.get(host, 0):
+                    os.replace(tmp, path)
+                    replaced = True
+                    self.console_frame_committed[host] = generation
+        finally:
+            if not replaced:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
         return {"host": host, "bytes": len(data)}
 
     def connect_info(self):

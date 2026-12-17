@@ -708,6 +708,74 @@ class HubApiTest(GatewayCase):
         self.assertEqual(sorted(path.name for path in frames.iterdir()), ["127.0.0.1.jpg", "192.0.2.10.jpg"])
         self.assertEqual((frames / "192.0.2.10.jpg").read_bytes(), tenth)
 
+    def test_overlapping_console_frames_keep_the_later_arrival(self):
+        frames = self.temp / "frames-overlap"
+        os.environ["KVM_CONSOLE_FRAMES"] = str(frames)
+        older = b"\xff\xd8\xff\xe0" + b"older" * 30
+        newer = b"\xff\xd8\xff\xe1" + b"newer" * 30
+        real_mkstemp = tempfile.mkstemp
+        first_created = threading.Event()
+        release_first = threading.Event()
+        temp_names = []
+
+        def mkstemp(*args, **kwargs):
+            fd, name = real_mkstemp(*args, **kwargs)
+            temp_names.append(name)
+            if len(temp_names) == 1:
+                first_created.set()
+                release_first.wait()
+            return fd, name
+
+        def post(data):
+            request = urllib.request.Request(self.base + "/hub/api/console/frame", data=data, method="POST",
+                                             headers={"Content-Type": "image/jpeg", **self.OPERATOR})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                response.read()
+                return response.status
+
+        errors = []
+        statuses = []
+
+        def post_older():
+            try:
+                statuses.append(post(older))
+            except Exception as error:  # a thread's failure is not reported to the test runner
+                errors.append(error)
+
+        # Hold the first upload at temporary-file creation until the later upload has finished.
+        with mock.patch.object(hub.tempfile, "mkstemp", side_effect=mkstemp):
+            thread = threading.Thread(target=post_older, daemon=True)
+            thread.start()
+            try:
+                self.assertTrue(first_created.wait(10), "the overlapping upload did not start")
+                self.assertEqual(post(newer), 200)
+            finally:
+                release_first.set()
+                thread.join(10)
+        self.assertFalse(thread.is_alive())
+        if errors:
+            raise errors[0]
+        self.assertEqual(statuses, [200])
+        self.assertEqual(len(temp_names), 2)
+        self.assertNotEqual(temp_names[0], temp_names[1])
+        # The first upload finished last. Its older bytes must not replace the later frame,
+        # and both same-directory temporary files must be gone.
+        self.assertEqual((frames / "127.0.0.1.jpg").read_bytes(), newer)
+        self.assertEqual([path.name for path in frames.iterdir()], ["127.0.0.1.jpg"])
+
+    def test_console_frame_replace_failure_cleans_its_temporary_file(self):
+        frames = self.temp / "frames-failure"
+        frames.mkdir()
+        final = frames / "127.0.0.1.jpg"
+        original = b"\xff\xd8\xff\xe0" + b"original" * 20
+        replacement = b"\xff\xd8\xff\xe1" + b"replacement" * 20
+        final.write_bytes(original)
+        with mock.patch.object(hub.os, "replace", side_effect=OSError("replace failed")):
+            with self.assertRaisesRegex(OSError, "replace failed"):
+                self.service.store_console_frame(replacement, directory=frames)
+        self.assertEqual(final.read_bytes(), original)
+        self.assertEqual([path.name for path in frames.iterdir()], [final.name])
+
     def test_console_bmc_readings_use_read_only_ipmi_tools(self):
         status, _ = self.json_request("GET", "/hub/api/bmc/x9-lab/sensors")
         self.assertEqual(status, 401)
