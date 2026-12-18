@@ -183,15 +183,26 @@ def message_length(data, offset):
     return -1
 
 
+# The console page's Wake button on a sleeping display: Left Shift (HID usage 0xE1) pressed, as
+# noVNC's atenKeyEvent sends it, and released. A view-only viewer's press asks the bridge to wake
+# the display, when the hub's admin setting allows it; the bridge then sends both itself.
+WAKE_PRESS = b"\x04\x00\x01\x00\x00\x00\x00\x00\xe1" + bytes(9)
+WAKE_RELEASE = b"\x04\x00\x00\x00\x00\x00\x00\x00\xe1" + bytes(9)
+# Seconds between a view-only server's wakes, whichever viewer asks: a press sooner is dropped.
+WAKE_INTERVAL_S = 5
+
+
 class ViewOnlyInput:
     """Takes the browser's messages to the BMC apart and keeps only VIEW_MESSAGES: keys, the
     mouse and clipboard text never reach a server the viewer may only watch. A message may
     span frames. A type of unknown length drops the rest of its frame; noVNC sends one
-    message per frame, so the next frame starts afresh."""
+    message per frame, so the next frame starts afresh. A Left Shift press exactly as
+    WAKE_PRESS is dropped too, but counted in wakes for the bridge to act on."""
 
     def __init__(self):
         self.pending = b""  # the start of a message whose rest is still to come
         self.skip = 0  # bytes still to come of a message being dropped
+        self.wakes = 0  # wake presses seen since take_wakes
 
     def filter(self, frame):
         data = self.pending + frame
@@ -204,15 +215,57 @@ class ViewOnlyInput:
             length = message_length(data, offset)
             if length == -1:
                 break
-            if length is None or (data[offset] in VIEW_MESSAGES and offset + length > len(data)):
+            # A key event (18 bytes) is held whole too, so a split wake press is still seen.
+            if length is None or ((data[offset] in VIEW_MESSAGES or data[offset] == 4)
+                                  and offset + length > len(data)):
                 self.pending = data[offset:]
                 break
             if data[offset] in VIEW_MESSAGES:
                 kept += data[offset:offset + length]
             else:
+                if data[offset:offset + length] == WAKE_PRESS:
+                    self.wakes += 1
                 self.skip = max(0, offset + length - len(data))
             offset += length
         return bytes(kept)
+
+    def take_wakes(self):
+        """The wake presses seen since the last call."""
+        wakes, self.wakes = self.wakes, 0
+        return wakes
+
+
+# kvm-hub, which keeps the admin setting that lets a view-only viewer wake a sleeping display
+# (Settings: "Let view-only consoles wake a sleeping display"), off by default.
+KVM_HUB_URL = os.environ.get("KVM_HUB_URL", "http://127.0.0.1:8003").rstrip("/")
+
+
+def view_only_wake_allowed():
+    """Whether the hub's setting lets view-only viewers wake a sleeping display. Asked each time
+    it matters, so an admin's change needs no restart; off when the hub does not answer."""
+    try:
+        with urllib.request.urlopen(KVM_HUB_URL + "/hub/bmc-video-settings", timeout=3) as response:
+            settings = json.loads(response.read(4096))
+    except (OSError, ValueError):
+        return False
+    return isinstance(settings, dict) and settings.get("view_only_wake") is True
+
+
+class WakeGate:
+    """A view-only server's wake requests: at most one every WAKE_INTERVAL_S, each allowed only
+    while the hub's setting is on. A request in the interval is dropped without asking the hub.
+    Each Console keeps one, so a viewer that reconnects (or takes over) gets no extra taps."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.last = None
+
+    async def allow(self):
+        now = self.clock()
+        if self.last is not None and now - self.last < WAKE_INTERVAL_S:
+            return False
+        self.last = now
+        return await asyncio.to_thread(view_only_wake_allowed)
 
 
 # The step a failed viewer stopped at, as the close code and reason the console page gets, so it
@@ -223,7 +276,7 @@ STAGE_CLOSE = {"login": (4011, "BMC web login failed"),
                "handshake": (4013, "BMC iKVM handshake failed")}
 
 
-async def bridge(websocket, target, view_only=False, progress=None):
+async def bridge(websocket, target, view_only=False, progress=None, wake=None):
     """Relay one viewer. progress, a dict, gets the step reached as "stage" (see STAGE_CLOSE)."""
     progress = {} if progress is None else progress
     host = target["host"]
@@ -269,6 +322,7 @@ async def bridge(websocket, target, view_only=False, progress=None):
         await asyncio.wait_for(writer.drain(), 10)
 
         view = ViewOnlyInput() if view_only else None
+        wake = (wake or WakeGate()) if view_only else None
 
         async def client_to_bmc():
             first = True
@@ -283,6 +337,12 @@ async def bridge(websocket, target, view_only=False, progress=None):
                 if frame:
                     writer.write(frame)
                     await writer.drain()
+                if view is not None and view.take_wakes() and await wake.allow():
+                    # The bridge's own press and release, in one write: the browser shapes no
+                    # bytes, and Shift is never left held.
+                    writer.write(WAKE_PRESS + WAKE_RELEASE)
+                    await writer.drain()
+                    print("View-only wake sent:", target.get("name", "?"), flush=True)
 
         async def bmc_to_client():
             while frame := await asyncio.wait_for(reader.read(65536), 30):
@@ -444,6 +504,7 @@ class Console:
         self.readiness = Readiness(target)
         self.admission = asyncio.Lock()
         self.active = None  # (task, websocket) of the viewer holding the session
+        self.wake = WakeGate()  # this server's view-only wake rate limit, across its viewers
 
 
 def choose(consoles, default, query):
@@ -460,10 +521,13 @@ def choose(consoles, default, query):
     return consoles[names[0]]
 
 
-def server_list(consoles, default):
-    """/bmc-video-servers: the servers the console page may pick from, and the default."""
+def server_list(consoles, default, view_only_wake=False):
+    """/bmc-video-servers: the servers the console page may pick from, and the default. wake says
+    whether the page may offer Wake on a sleeping display: always with control, and on a
+    view-only server only while the hub's setting (view_only_wake) is on."""
     return {"servers": [{"name": name, "access": console.target.get("access", "read"),
-                         "view_only": console.view_only}
+                         "view_only": console.view_only,
+                         "wake": not console.view_only or view_only_wake}
                         for name, console in sorted(consoles.items())],
             "default": default}
 
@@ -477,7 +541,9 @@ async def main():
         parts = urllib.parse.urlsplit(request.path)
         path = parts.path
         if path == "/bmc-video-servers":
-            return connection.respond(HTTPStatus.OK, json.dumps(server_list(consoles, default)))
+            wake = any(console.view_only for console in consoles.values()) and \
+                await asyncio.to_thread(view_only_wake_allowed)
+            return connection.respond(HTTPStatus.OK, json.dumps(server_list(consoles, default, wake)))
         if path not in ("/bmc-video-ready", "/bmc-vnc"):
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
         if path == "/bmc-vnc" and not origin_allowed(request.headers.get("Origin", ""),
@@ -521,7 +587,7 @@ async def main():
         watcher = asyncio.create_task(close_when_session_ends(websocket, cookie)) if cookie else None
         progress = {}
         try:
-            await bridge(websocket, console.target, console.view_only, progress)
+            await bridge(websocket, console.target, console.view_only, progress, console.wake)
         except asyncio.CancelledError:
             raise
         except Exception as error:

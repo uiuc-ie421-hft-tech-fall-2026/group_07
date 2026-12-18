@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createUiPrefs, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT } = require("../web/ui_prefs.js");
+const { createUiPrefs, setupHubSettings, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT, HUB_SETTINGS_URL } =
+  require("../web/ui_prefs.js");
 
 function memoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -97,4 +98,56 @@ test("a change made in another tab is picked up without writing it back", () => 
   assert.deepEqual(prefs.reload(), ["rackView"]);
   assert.equal(prefs.get("rackView"), "3d");
   assert.deepEqual(events, [["rackView"]]);
+});
+
+// The Settings panel's Hub section, with a stand-in fieldset and a fake hub.
+function hubSection(answers) {
+  const box = { checked: false, disabled: true, listeners: {}, addEventListener(type, callback) { this.listeners[type] = callback; } };
+  const status = { textContent: "" };
+  const section = { querySelector: (selector) => ({ '[name="hub-view_only_wake"]': box, "[data-hub-status]": status })[selector] };
+  const requests = [];
+  const fetch = async (url, options) => {
+    requests.push({ url, method: options.method || "GET", body: options.body });
+    const [status_, data] = answers.shift();
+    return { ok: status_ < 400, status: status_, json: async () => data };
+  };
+  return { box, status, requests, hub: setupHubSettings(section, fetch) };
+}
+
+test("the Hub section shows the hub's setting, off and read-only unless an admin", async () => {
+  const viewer = hubSection([[200, { view_only_wake: false, can_change: false }]]);
+  await viewer.hub.refresh();
+  assert.deepEqual(viewer.requests, [{ url: HUB_SETTINGS_URL, method: "GET", body: undefined }]);
+  assert.deepEqual([viewer.box.checked, viewer.box.disabled], [false, true]);
+  assert.equal(viewer.status.textContent, "Only an admin can change this.");
+  // A change event from a disabled box (or a forged one) sends nothing.
+  viewer.box.checked = true;
+  await viewer.box.listeners.change();
+  assert.equal(viewer.requests.length, 1);
+
+  const admin = hubSection([[200, { view_only_wake: false, can_change: true }]]);
+  await admin.hub.refresh();
+  assert.deepEqual([admin.box.checked, admin.box.disabled, admin.status.textContent], [false, false, ""]);
+});
+
+test("an admin's change is saved on the hub, and a refused one is undone", async () => {
+  const admin = hubSection([[200, { view_only_wake: false, can_change: true }],
+    [200, { view_only_wake: true, can_change: true }],
+    [403, { error: "admin role required" }]]);
+  await admin.hub.refresh();
+  admin.box.checked = true;
+  await admin.box.listeners.change();
+  assert.deepEqual(admin.requests[1], { url: HUB_SETTINGS_URL, method: "PUT", body: JSON.stringify({ view_only_wake: true }) });
+  assert.deepEqual([admin.box.checked, admin.box.disabled, admin.status.textContent], [true, false, "Saved on the hub."]);
+  admin.box.checked = false;
+  await admin.box.listeners.change();
+  assert.equal(admin.box.checked, true, "the hub kept it on");
+  assert.equal(admin.status.textContent, "Not saved: admin role required");
+});
+
+test("a hub that does not answer leaves the box disabled and says so", async () => {
+  const section = hubSection([[502, null]]);
+  await section.hub.refresh();
+  assert.equal(section.box.disabled, true);
+  assert.equal(section.status.textContent, "Could not read the hub's settings: HTTP 502");
 });

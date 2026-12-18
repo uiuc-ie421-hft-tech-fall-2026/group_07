@@ -22,6 +22,14 @@ The hub's front door for agents and other PCs; see `docs/HUB-NETWORK.md` for the
   viewer's console stops sharing after the first refusal.
   `?server=<name>` names the server the frame shows (kvm-bmc-video serves several); it must be one the
   bridge can show, and a blank or repeated name is refused. Without a name the frame is the one X9.
+  `/hub/api/console/settings` holds hub-wide console settings, shown in the Hub section of every
+  page's Settings menu (the gear): any signed-in role reads them, only an admin changes them
+  (`PUT {"view_only_wake": true}`, audited as `console_settings`), and they are kept in
+  `<state dir>/console-settings.json` (`console_settings.py`). `view_only_wake`, off by default, lets
+  a view-only BMC console wake a sleeping host display with one Left Shift tap; it is off by default
+  because waking can raise a server's power draw or change its fan curve by changing its power state.
+- `/hub/bmc-video-settings`: the same setting for kvm-bmc-video, which asks for it on loopback each
+  time it matters, so a change needs no restart. It needs no sign-in and Caddy does not proxy it.
 
 `agent.py` is the hub's own agent. Its model is Claude through the Anthropic API with the owner's key
 (official `anthropic` SDK, installed into `/var/lib/kvm/hub-venv` by `install.sh`; defaults to

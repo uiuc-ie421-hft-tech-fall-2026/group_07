@@ -8,12 +8,13 @@ checks the hub session before proxying it. One bridge serves every ATEN target i
 
 A target is served when its driver is `supermicro-x9`, `supermicro` or `auto` (the
 ATEN handshake then checks it) and its `web` is not `off`. `GET /bmc-video-servers`
-lists them, sorted, with each one's `access`, whether it is view only, and the
+lists them, sorted, with each one's `access`, whether it is view only, whether
+the console page may offer **Wake** on a sleeping display (see below), and the
 default:
 
 ```json
-{"servers": [{"name": "x10", "access": "control", "view_only": false},
-             {"name": "x9-lab", "access": "read", "view_only": true}],
+{"servers": [{"name": "x10", "access": "control", "view_only": false, "wake": true},
+             {"name": "x9-lab", "access": "read", "view_only": true, "wake": false}],
  "default": "x9-lab"}
 ```
 
@@ -35,8 +36,32 @@ start `37 07 07 80`, which the page sends once before its first update request)
 still pass. Without that video start a BMC may keep the session open and never
 draw. With
 `access = control` or `full` everything passes. The console page also turns its
-input and Wake button off for a view-only server, but the bridge enforces it
-whatever the page does.
+input off for a view-only server, but the bridge enforces it whatever the page
+does.
+
+### Waking a view-only server's display
+
+When a host's display sleeps, an X9 sends only "screen off" and the console page
+offers **Wake**, which sends one Left Shift press and release. On a view-only
+server this is off by default, because waking can raise the server's power draw
+or change its fan curve by changing its power state. An admin turns it on in
+Settings (the gear): **Let view-only consoles wake a sleeping display**. The hub
+keeps the setting (`services/kvm-hub/console_settings.py`), and the bridge asks
+kvm-hub for it on loopback (`GET /hub/bmc-video-settings` at `KVM_HUB_URL`,
+default `http://127.0.0.1:8003`) each time a view-only viewer asks to wake and
+each time the page lists the servers, so a change takes effect at once, with no
+restart; when the hub does not answer it counts as off. With it on, the bridge
+takes a view-only viewer's ATEN key event that is exactly a Left Shift press
+(`04 00 01 00 00 00 00 00 e1` and 9 zero bytes, noVNC's `atenKeyEvent` for HID
+usage 0xE1) as a request, drops it, and sends its own press and release in one
+write, so the browser shapes no bytes and Shift is never left held. It does so at
+most once every 5 s per server, across its viewers, so reconnecting gains
+nothing (`WAKE_INTERVAL_S`; a press sooner is dropped without asking the hub),
+and logs `View-only wake sent: <server>`. Every other key, the browser's own
+release, a Shift sent with another key, the mouse and the clipboard are still
+dropped. With it off the page shows the asleep state and
+"Waking is off for view-only consoles; an admin can turn it on in Settings", and
+the bridge drops the press as before.
 
 ## One viewer per server
 

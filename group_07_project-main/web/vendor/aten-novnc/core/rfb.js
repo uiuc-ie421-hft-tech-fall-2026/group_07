@@ -481,6 +481,15 @@ export default class RFB extends EventTargetMixin {
         this._xvpOp(1, 4);
     }
 
+    // ATEN only: Left Shift pressed and released, even in view-only mode, to wake
+    // a sleeping host display (bmc-console.html's Wake). kvm-bmc-video passes it
+    // to a view-only server only while the hub's admin setting allows it.
+    sendWakeKey() {
+        if (this._rfbConnectionState !== 'connected' || !this._rfbAtenIKVM) { return; }
+        RFB.messages.atenKeyEvent(this._sock, XK2HID[KeyTable.XK_Shift_L], true);
+        RFB.messages.atenKeyEvent(this._sock, XK2HID[KeyTable.XK_Shift_L], false);
+    }
+
     // Send a key press. If 'down' is not specified then send a down key
     // followed by an up key.
     sendKey(keysym, code, down) {
