@@ -18,6 +18,15 @@ class MemtestTest(GatewayCase):
                        REPORT + "\nErrors: 0", "Errors: 0\nDIMM: CPU0_A1"):
             self.assertIsNone(hub.mcp.memtest.analyze("host", report)["locator"])
 
+    def test_ambiguous_evidence_never_selects_a_slot(self):
+        for line in ("DIMM: P1 B1", "DIMM: P1_B1 (channel 2)", "DIMM locator:",
+                     "Second locator: B2", "Final Errors: 0.", "Errors: 0, passed",
+                     "Errors: unknown", "Errors: 1,000"):
+            with self.subTest(line=line):
+                result = hub.mcp.memtest.analyze("host", REPORT + "\n" + line)
+                self.assertIsNone(result["locator"])
+                self.assertIsNone(hub.mcp.memtest.draft(result, BOARD))
+
     def test_browser_draft(self):
         def post(machine="host", headers=None):
             return self.json_request("POST", "/hub/api/memtest", {"machine_id": machine, "transcript": REPORT},

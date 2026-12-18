@@ -447,6 +447,19 @@ test("only a full frame marks the console canvas as shareable", () => {
   assert.equal(canvas.kvmCompleteFrame, true);
 });
 
+test("resizing stops frame sharing before the next tile and until coverage is complete", () => {
+  const { canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: true });
+  viewer.fire("frameinvalidated");
+  assert.equal(canvas.kvmCompleteFrame, false);
+  viewer.fire("videoframe", { full: false });
+  assert.equal(canvas.kvmCompleteFrame, false);
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+  viewer.fire("videoframe", { full: false });
+  assert.equal(canvas.kvmCompleteFrame, false);
+});
+
 test("a sleeping display invalidates the shared frame until a new full frame is decoded", () => {
   const { canvas, viewer } = pageWithCanvas();
   viewer.fire("videoframe", { full: true });
