@@ -33,7 +33,7 @@ echo "Deploying $(git log -1 --format='%h %s' "$sha") to $HOST"
 incoming="kvm-releases/incoming-$name"
 # Archive from the repository root so root .gitattributes keeps shell scripts
 # LF-terminated even when Git runs on Windows. Strip the project prefix on the hub.
-git archive --format=tar "$sha" "$prefix" |
+git -C "$(git rev-parse --show-toplevel)" archive --format=tar "$sha" "$prefix" |
     $SSH "$HOST" "set -e; rm -rf ~/$incoming; mkdir -p ~/$incoming; tar -x --strip-components=$strip -C ~/$incoming"
 echo "Staged in ~/$incoming on the hub"
 [[ $STAGE_ONLY == 1 ]] && exit 0

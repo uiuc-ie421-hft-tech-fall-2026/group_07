@@ -704,5 +704,55 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertIn("* r4", self.run_script("--list").stdout)
 
 
+# ssh HOST COMMAND: the hub's shell runs COMMAND with the archive on stdin.
+FAKE_SSH = """#!/bin/bash
+if [[ "$1" == -t ]]; then shift; fi
+exec bash -c "$2"
+"""
+
+
+class DeployToHubTest(unittest.TestCase):
+    """scripts/deploy_to_hub.sh staging a monorepo subdirectory through a fake ssh."""
+
+    def test_archive_is_built_from_the_repository_root(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        repo = tmp / "repo"
+        project = repo / "group_07_project-main"
+        script = project / "scripts" / "deploy_to_hub.sh"
+        script.parent.mkdir(parents=True)
+        shutil.copy(ROOT / "scripts" / "deploy_to_hub.sh", script)
+        (project / "marker.txt").write_text("project file\n")
+        home = tmp / "home"
+        home.mkdir()
+        fake_ssh = tmp / "ssh"
+        fake_ssh.write_text(FAKE_SSH)
+        fake_ssh.chmod(0o755)
+
+        # Fixture repositories are independent of any outer one: without this the variables
+        # the pre-commit hook exports (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE) redirect
+        # every fixture command at the outer worktree.
+        clean_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(repo), *args], check=True,
+                                  capture_output=True, text=True, env=clean_env)
+
+        subprocess.run(["git", "init", str(repo)], check=True, capture_output=True, text=True, env=clean_env)
+        git("config", "user.email", "test@example.com")
+        git("config", "user.name", "Test User")
+        git("add", ".")
+        git("commit", "--no-gpg-sign", "-m", "initial")
+
+        env = dict(clean_env, HOME=str(home), SSH=str(fake_ssh))
+        result = subprocess.run(["bash", str(script), "--stage-only", "user@example"], env=env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        sha = git("rev-parse", "--short=12", "HEAD").stdout.strip()
+        incoming = home / "kvm-releases" / f"incoming-{sha}"
+        self.assertEqual((incoming / "marker.txt").read_text(), "project file\n")
+        self.assertEqual((incoming / "scripts" / "deploy_to_hub.sh").read_bytes(), script.read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()
