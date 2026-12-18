@@ -210,7 +210,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Console frame sharing to hub (agents see what the operator sees) | post-pivot growth | **Deployed** | Frame pipeline hardened 2026-12-17 (ordering, staleness). |
 | Screen snapshots feeding the dashboard | post-pivot growth | **Deployed** | The close-time copy + generation-ordered publication merged 2026-12-17. |
 | Orchestrated virtual-media boot (select ISO → mount → arm CD boot → power, with rollback) | user direction 2026-12-17 | **Built** | Merged 2026-12-18. Extensively fake-verified (ordering, rollback cases, gating, concurrency) — zero live evidence: ATEN CGI behavior, power timing and boot-device truth on a real BMC are exactly what fakes cannot prove. X10 live run pending (issue #4). |
-| Console-bridge eligibility unification (register #10) | issue register | in flight | Always-installed bridge idles gracefully with zero targets and reloads config without restart, incl. a security-model change (group-mediated direct read replacing frozen systemd credential copies). On branch `devin/10-bridge-eligibility` at snapshot time — Built at most, live behavior on the hub unproven. |
+| Console-bridge eligibility unification (register #10) | issue register | **Built** | Merged 2026-12-18 (bbb5278). Always-installed bridge idles gracefully with zero targets and reloads config without restart, incl. a security-model change (group-mediated direct read replacing frozen systemd credential copies). Fake-verified only — live reload behavior on the hub unproven. |
 
 ## The one-paragraph version
 
