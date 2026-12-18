@@ -67,6 +67,7 @@ function triageRecommend(observation) {
   const video = field("video_health");
   const memory = field("memory_finding");
   const bmc = field("bmc_health");
+  const screen = field("screen");
 
   // Sensor readings are only trusted while the BMC is answering with fresh data.
   const bmcLive = Boolean(bmc) && bmc.reachable === true && bmc.stale === false;
@@ -100,6 +101,13 @@ function triageRecommend(observation) {
     hypothesis = { cause: "dimm_ecc", evidence: ["recorded memory finding"],
                    uncertainty: "The finding is operator or tool supplied; verify raw counters or SEL." };
     first = bmc && bmc.reachable === true && bmc.stale === false ? "read_bmc_events" : "collect_edac";
+  } else if (bmcLive && power?.state === "on" && video?.ok === true &&
+             screen?.state === "error_screen" && (screen.stale === undefined || screen.stale === false) &&
+             Array.isArray(screen.text_lines) && screen.text_lines.slice(0, 40).some((line) =>
+               typeof line === "string" && ["no bootable device", "no bootable device found."].includes(line.trim().toLowerCase()))) {
+    hypothesis = { cause: "boot_device", evidence: ["firmware reports no bootable device"],
+                   uncertainty: "Check the event log before attributing this to boot order or storage." };
+    first = "read_bmc_events";
   } else {
     hypothesis = { cause: "unknown", evidence: [],
                    uncertainty: "Observations do not yet distinguish a fault." };

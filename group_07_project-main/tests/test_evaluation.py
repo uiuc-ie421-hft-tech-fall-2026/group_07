@@ -100,6 +100,8 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(summary["agent_first_test_correct_rate"], 0)
         self.assertEqual(summary["replay_agent_first_test_correct_rate"], 1)
         self.assertEqual(summary["replay_run_count"], 2)
+        self.assertEqual(summary["hardware_first_test_count"], 1)
+        self.assertEqual(summary["replay_first_test_count"], 1)
         self.assertFalse(summary["minimum_hardware_runs_recorded"])
 
     def test_wont_boot_replay_is_scorable_and_cannot_count_as_hardware(self):
@@ -119,12 +121,22 @@ class EvaluationTest(unittest.TestCase):
         import unittest.mock
         with unittest.mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
             import replay_boot
+            record = replay_boot.replay()["runs"][0]
+            self.assertEqual(record["triage"]["hypotheses"][0]["cause"], "boot_device")
+            self.assertEqual(record["agent_first_test"], "read_bmc_events")
+            without_screen = dict(record["observation"])
+            del without_screen["screen"]
+            fallback = replay_boot.triage.recommend(without_screen)
+            self.assertNotIn(fallback["next_test"]["id"], record["expected_first_tests"])
+            for invalid in ("false", "true", 0, 1, None):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "boolean"):
+                    replay_boot.replay([replay_boot.TRACE[0], ("2026-12-01T12:00:12Z", "login:", invalid)])
             for trace in (replay_boot.TRACE[:-1], replay_boot.TRACE[1:]):
                 report = evaluation.score(replay_boot.replay(trace))
                 self.assertEqual(report["summary"]["incomplete_run_count"], 1)
                 self.assertEqual(report["runs"], [])
             with unittest.mock.patch.object(replay_boot.triage, "recommend",
-                                            return_value={"next_test": {"id": "collect_edac"}}):
+                                            return_value=fallback):
                 report = evaluation.score(replay_boot.replay())
                 self.assertFalse(report["runs"][0]["first_test_correct"])
 

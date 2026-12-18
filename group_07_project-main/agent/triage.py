@@ -75,12 +75,15 @@ def recommend(observation):
     video = observation.get("video_health")
     memory = observation.get("memory_finding")
     bmc = observation.get("bmc_health")
+    screen = observation.get("screen")
     if power is not None and not isinstance(power, dict):
         raise TriageError("power must be an object or null")
     if video is not None and not isinstance(video, dict):
         raise TriageError("video_health must be an object or null")
     if memory is not None and not isinstance(memory, dict):
         raise TriageError("memory_finding must be an object or null")
+    if screen is not None and not isinstance(screen, dict):
+        raise TriageError("screen must be an object or null")
     if bmc is not None and not isinstance(bmc, dict):
         raise TriageError("bmc_health must be an object or null")
 
@@ -111,6 +114,14 @@ def recommend(observation):
         hypotheses.append({"cause": "dimm_ecc", "evidence": ["recorded memory finding"],
                            "uncertainty": "The finding is operator or tool supplied; verify raw counters or SEL."})
         first = "read_bmc_events" if bmc and bmc.get("reachable") is True and bmc.get("stale") is False else "collect_edac"
+    elif (bmc_live and power and power.get("state") == "on" and video and video.get("ok") is True
+          and screen and screen.get("state") == "error_screen" and screen.get("stale", False) is False
+          and isinstance(screen.get("text_lines"), list)
+          and any(isinstance(line, str) and line.strip().lower() in ("no bootable device", "no bootable device found.")
+                  for line in screen["text_lines"][:40])):
+        hypotheses.append({"cause": "boot_device", "evidence": ["firmware reports no bootable device"],
+                           "uncertainty": "Check the event log before attributing this to boot order or storage."})
+        first = "read_bmc_events"
     else:
         hypotheses.append({"cause": "unknown", "evidence": [],
                            "uncertainty": "Observations do not yet distinguish a fault."})

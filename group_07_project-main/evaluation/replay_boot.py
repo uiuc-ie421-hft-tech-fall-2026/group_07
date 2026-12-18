@@ -26,19 +26,22 @@ def replay(trace=TRACE):
     scenario = "wont-boot-replay"
     record = {"scenario_id": scenario, "mode": "replay", "fault": "wont_boot",
               "fault_injected_at": "2026-12-01T12:00:00Z",
-              "expected_first_tests": ["check_power_state"],
+              "expected_first_tests": ["read_bmc_events"],
               "recovery_criterion": "Simulated SSH login banner observed",
               "evidence": ["evaluation/replay_boot.py#TRACE"]}
     observations = []
     for at, screen, ssh_banner in trace:
+        if type(ssh_banner) is not bool:
+            raise ValueError("ssh_banner must be a boolean")
         observations.append({"at": at, "screen": screen, "ssh_banner": ssh_banner})
         if "detected_at" not in record:
             if screen != "No bootable device" or ssh_banner:
                 continue
             observation = {"power": {"state": "on"}, "video_health": {"ok": True},
-                           "bmc_health": {"reachable": True, "stale": False}}
+                           "bmc_health": {"reachable": True, "stale": False},
+                           "screen": {"state": "error_screen", "text_lines": [screen], "stale": False}}
             decision = triage.recommend(observation)
-            record.update(detected_at=at, observation=observation,
+            record.update(detected_at=at, observation=observation, triage=decision,
                           agent_first_test=decision["next_test"]["id"])
         elif ssh_banner:
             record.update(recovered_at=at, outcome="recovered")
