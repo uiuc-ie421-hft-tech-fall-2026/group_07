@@ -30,6 +30,10 @@
 // was stored like a choice, so a stored "2d" without "home" is read once as the dashboard.
 // Unreadable JSON falls back to the defaults.
 // These are conveniences only: nothing here changes what the server allows.
+//
+// The panel's Hub section is not a preference: it shows settings kept on the hub for every
+// console (GET/PUT /hub/api/console/settings), which only an admin may change. Today that is
+// view_only_wake, whether a view-only BMC console may wake a sleeping display (off by default).
 (function (root) {
   "use strict";
   const STORAGE_KEY = "kvm-ui-prefs";
@@ -156,7 +160,68 @@
       <select name="ui-landing">
         <option value="rack">Home view</option><option value="console">Console</option><option value="servers">Servers</option>
       </select></label>
-    <div class="ui-settings-actions"><button type="button" class="btn-text" data-reset>Reset to defaults</button></div>`;
+    <div class="ui-settings-actions"><button type="button" class="btn-text" data-reset>Reset to defaults</button></div>
+    <fieldset class="ui-settings-field" data-hub-settings><legend>Hub <small>saved on the hub for every console; an admin changes these</small></legend>
+      <label class="ui-settings-check"><input type="checkbox" name="hub-view_only_wake" disabled>
+        <span>Let view-only consoles wake a sleeping display <small>The console's Wake button sends one Shift tap. Off by default: waking can raise a server's power draw or change its fan curve by changing its power state.</small></span></label>
+      <small class="ui-settings-hint" data-hub-status role="status"></small>
+    </fieldset>`;
+
+  // --- hub settings: kept on the hub (services/kvm-hub/console_settings.py) for every console ---
+
+  const HUB_SETTINGS_URL = "/hub/api/console/settings";
+
+  // section: the panel's [data-hub-settings] fieldset; fetchFn: fetch. Any signed-in role sees the
+  // settings; only an admin's checkbox is enabled, and the hub refuses anyone else's change.
+  function setupHubSettings(section, fetchFn) {
+    const box = section.querySelector('[name="hub-view_only_wake"]');
+    const status = section.querySelector("[data-hub-status]");
+    let canChange = false;
+    let busy = false;
+    function show(values, note) {
+      box.checked = values.view_only_wake === true;
+      canChange = values.can_change === true;
+      box.disabled = !canChange;
+      status.textContent = note || (canChange ? "" : "Only an admin can change this.");
+    }
+    async function call(options) {
+      const response = await fetchFn(HUB_SETTINGS_URL, { credentials: "same-origin", ...options });
+      let data = null;
+      try { data = await response.json(); } catch (error) { data = null; }
+      if (!response.ok || !data || typeof data !== "object") {
+        throw new Error((data && data.error) || `HTTP ${response.status}`);
+      }
+      return data;
+    }
+    async function refresh() {
+      if (busy) return;
+      try {
+        show(await call({}));
+      } catch (error) {
+        box.disabled = true;
+        status.textContent = `Could not read the hub's settings: ${error.message}`;
+      }
+    }
+    async function change() {
+      if (busy || !canChange) return;
+      const wanted = box.checked;
+      busy = true;
+      box.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        show(await call({ method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ view_only_wake: wanted }) }), "Saved on the hub.");
+      } catch (error) {
+        box.checked = !wanted;
+        box.disabled = !canChange;
+        status.textContent = `Not saved: ${error.message}`;
+      } finally {
+        busy = false;
+      }
+    }
+    box.addEventListener("change", change);
+    return { refresh, change };
+  }
 
   function applyDocument(prefs, doc) {
     const html = doc.documentElement;
@@ -197,10 +262,14 @@
     });
     panel.querySelector("[data-reset]").addEventListener("click", () => prefs.reset());
     doc.addEventListener(EVENT, sync);
+    const fetchFn = typeof root.fetch === "function" ? root.fetch.bind(root) : null;
+    const hub = fetchFn ? setupHubSettings(panel.querySelector("[data-hub-settings]"), fetchFn) : null;
+    if (!hub) panel.querySelector("[data-hub-settings]").hidden = true;
 
     const focusable = () => [...panel.querySelectorAll("button, input, select")].filter((node) => !node.disabled);
     function open() {
       sync();
+      if (hub) hub.refresh();
       panel.hidden = false;
       button.setAttribute("aria-expanded", "true");
       (focusable()[1] || focusable()[0])?.focus();
@@ -228,7 +297,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { createUiPrefs, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT };
+    module.exports = { createUiPrefs, setupHubSettings, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT, HUB_SETTINGS_URL };
   }
   if (typeof document !== "undefined" && root && !root.uiPrefs) {
     let storage = null;

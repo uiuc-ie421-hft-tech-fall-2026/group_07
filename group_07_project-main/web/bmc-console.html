@@ -10,6 +10,8 @@
     #state { position:absolute; z-index:2; top:12px; left:12px; padding:6px 9px; background:#07120cdd; border:1px solid #497154; }
     #wake { position:absolute; z-index:2; top:44px; left:12px; padding:6px 12px; background:#163322; color:#d9f7e3; border:1px solid #6fae84; font:inherit; cursor:pointer; }
     #wake[hidden] { display:none; }
+    #wake-note { position:absolute; z-index:2; top:44px; left:12px; max-width:min(420px, calc(100% - 48px)); padding:6px 9px; background:#07120cdd; border:1px solid #497154; }
+    #wake-note[hidden] { display:none; }
     #waiting:not([hidden]) {position:absolute;inset:0;display:grid;place-items:center;background:#080d12;z-index:3}
     #waiting canvas {position:absolute;width:100%;height:100%;object-fit:contain;opacity:.35}
     #waiting span {position:relative;display:flex;align-items:center;padding:14px 20px;background:#08131bf2;border:1px solid #659586;border-radius:10px;font:16px system-ui}
@@ -21,12 +23,14 @@
 <body>
   <div id="state" role="status">Connecting to BMC video…</div>
   <button id="wake" type="button" hidden>Wake display (sends Shift)</button>
+  <div id="wake-note" hidden>Waking is off for view-only consoles; an admin can turn it on in Settings.</div>
   <div id="waiting" role="status" hidden><canvas id="still"></canvas><span>Reconnecting &middot; video paused</span></div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-screen-off";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-wake";
     const status = document.getElementById("state");
     const wake = document.getElementById("wake");
+    const wakeNote = document.getElementById("wake-note");
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     let retryTimer;
     let retryMs = 2000;
@@ -79,6 +83,24 @@
     const viewOnly = params.get("view_only") === "1";
     function say(text) {
       status.textContent = viewOnly ? `${text} · view only` : text;
+    }
+    // A view-only server's display may be woken only while the hub's admin setting allows it
+    // (Settings: "Let view-only consoles wake a sleeping display"). The bridge lists it as the
+    // server's "wake", asked fresh each time, and enforces it whatever this page does.
+    async function viewOnlyWake() {
+      try {
+        const response = await fetch("/bmc-video-servers", { credentials: "same-origin" });
+        const data = response.ok ? await response.json() : null;
+        const servers = data && Array.isArray(data.servers) ? data.servers : [];
+        const entry = servers.find((item) => item && item.name === (server || data.default));
+        return Boolean(entry && entry.wake === true);
+      } catch {
+        return false;
+      }
+    }
+    function hideWake() {
+      wake.hidden = true;
+      wakeNote.hidden = true;
     }
     function socketUrl(takeover) {
       const query = new URLSearchParams();
@@ -172,8 +194,16 @@
         say("Server display is asleep (no video signal)");
         clearPause();
         current.viewOnly = viewOnly;
+        hideWake();
         wake.hidden = viewOnly;
         report("asleep");
+        if (!viewOnly) return;
+        viewOnlyWake().then((allowed) => {
+          // Only while this viewer is still the one shown and the display still asleep.
+          if (viewer !== current || drew) return;
+          wake.hidden = !allowed;
+          wakeNote.hidden = allowed;
+        });
       });
       current.addEventListener("videoframe", (event) => {
         if (viewer !== current) return;
@@ -185,7 +215,7 @@
           }
         }
         // Avoid changing the DOM on each decoded tile.
-        if (drew && wake.hidden) return;
+        if (drew && wake.hidden && wakeNote.hidden) return;
         if (!event.detail.full) return;
         clearPause();
         current.viewOnly = viewOnly;
@@ -193,7 +223,7 @@
         retryMs = 2000;
         failures = 0;
         hadVideo = true;
-        wake.hidden = true;
+        hideWake();
         say("BMC video active");
         if (!drew) {
           drew = true;
@@ -211,7 +241,7 @@
         clearTimeout(handshakeTimer);
         clearTimeout(firstFrameTimer);
         viewer = null;
-        wake.hidden = true;
+        hideWake();
         if (event.detail.code === 4009 || event.detail.code === 4010) {
           say("BMC video in use elsewhere · reload to take over");
           clearPause();
@@ -238,10 +268,15 @@
       });
     }
     wake.addEventListener("click", () => {
-      if (!viewer || viewOnly) return;
-      viewer.sendKey(0xffe1, "ShiftLeft");  // XK_Shift_L, pressed and released
+      if (!viewer || wake.hidden) return;
+      if (viewOnly) {
+        // Left Shift pressed and released despite view only: the bridge lets only this through.
+        viewer.sendWakeKey();
+      } else {
+        viewer.sendKey(0xffe1, "ShiftLeft");  // XK_Shift_L, pressed and released
+        viewer.focus();
+      }
       say("Waking server display…");
-      viewer.focus();
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
