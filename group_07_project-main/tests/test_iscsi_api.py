@@ -38,6 +38,32 @@ class IscsiApiTest(unittest.TestCase):
         status, _, body = server.request(path, method, data)
         return status, json.loads(body) if body else None
 
+    def test_rescue_readiness_uses_the_selected_backend_and_requires_the_overlay(self):
+        bundle = self.root / "rescue"
+        (bundle / "repository/x86_64").mkdir(parents=True)
+        for name in ("boot.ipxe", "vmlinuz-lts", "initramfs-lts", "modloop-lts", "repository/x86_64/APKINDEX.tar.gz"):
+            (bundle / name).write_bytes(b"fixture")
+        meta = bundle / "meta.json"
+        meta.write_text(json.dumps({"persistence": "iscsi-work"}))
+        env = {**self.env, "NETBOOT_RESCUE_ROOT": str(bundle), "NETBOOT_NFS_EXPORTS_FILE": str(self.root / "missing")}
+        with ServerFixture(extra_env=env) as server:
+            def status():
+                return self.json_request(server, "/api/netdisk/status")[1]
+
+            self.assertEqual(status()["rescue"]["status"], "incomplete")
+            (bundle / "rescue.apkovl.tar.gz").write_bytes(b"overlay")
+            result = status()
+            self.assertFalse(result["nfs"]["bundlePresent"])
+            self.assertEqual(result["rescue"], {"backend": "iscsi", "status": "ready_for_validation",
+                             "bundlePresent": True, "storageConfigured": True,
+                             "targetMountVerified": False, "persistenceVerified": False})
+            meta.write_text("invalid")
+            self.assertEqual(status()["rescue"]["status"], "unknown")
+            meta.write_text(json.dumps({"persistence": "nfs-work"}))
+            self.assertEqual(status()["rescue"]["status"], "incomplete")
+            (self.root / "missing").write_text("export")
+            self.assertEqual(status()["rescue"]["status"], "ready_for_validation")
+
     def test_not_configured_lists_nothing_and_refuses_changes(self):
         with ServerFixture() as server:
             status, body = self.json_request(server, "/api/iscsi/luns")

@@ -15,7 +15,7 @@
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
     <script src="console_status.js?v=multibmc1" defer></script>
-    <script src="overview.js?v=multibmc1" defer></script>
+    <script src="overview.js?v=rescue2" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -505,7 +505,7 @@
                 <span id="rescue-status" class="status-badge" data-tone="unknown">Checking…</span>
               </div>
               <dl id="rescue-checks" class="status-table"></dl>
-              <p class="note">These are preparation checks on the Pi. A target mount and persistence across a reboot still have to be confirmed on real hardware.</p>
+              <p class="note">These checks cover the bundle and hub configuration. For iSCSI, verify the dedicated LUN separately. A target mount and persistence across a reboot still have to be confirmed on real hardware.</p>
             </section>
 
             <section class="panel-section" data-panel-tab="boot" hidden>

@@ -1313,6 +1313,25 @@ static bool regular_nonempty(const fs::path &path) {
     return lstat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
+// Legacy bundles predate the backend selector and use NFS. Never infer a
+// backend from the hub's enabled services when the manifest is unreadable.
+static std::string rescue_backend(const fs::path &root) {
+    const fs::path path = root / "meta.json";
+    struct stat st{};
+    if (lstat(path.c_str(), &st) != 0) return errno == ENOENT ? "nfs" : "unknown";
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 256 * 1024) return "unknown";
+    std::ifstream input(path, std::ios::binary);
+    std::string data(static_cast<size_t>(st.st_size), '\0');
+    if (!input.read(data.data(), st.st_size) || data.find('\0') != std::string::npos) return "unknown";
+    cJSON *meta = cJSON_ParseWithOpts(data.c_str(), nullptr, true);
+    if (!meta) return "unknown";
+    const std::string persistence = json_string(meta, "persistence");
+    cJSON_Delete(meta);
+    if (persistence == "iscsi-work") return "iscsi";
+    if (persistence == "nfs-work") return "nfs";
+    return "unknown";
+}
+
 static bool route_netdisk_status(struct mg_connection *c) {
     fs::path root = env_or("NETBOOT_RESCUE_ROOT", "/var/lib/kvm/rescue/alpine");
     fs::path exports = env_or("NETBOOT_NFS_EXPORTS_FILE", "/etc/exports.d/kvm-rescue.exports");
@@ -1323,14 +1342,28 @@ static bool route_netdisk_status(struct mg_connection *c) {
     cJSON *body = cJSON_CreateObject();
     cJSON *nfs = cJSON_CreateObject();
     cJSON *iscsi = cJSON_CreateObject();
-    cJSON_AddBoolToObject(nfs, "bundlePresent", bundle);
+    const std::string backend = rescue_backend(root);
+    const bool iscsi_enabled = iscsi_configured();
+    const bool nfs_bundle = bundle && backend == "nfs";
+    cJSON_AddBoolToObject(nfs, "bundlePresent", nfs_bundle);
     cJSON_AddBoolToObject(nfs, "exportConfigured", export_config);
     cJSON_AddBoolToObject(nfs, "targetMountVerified", false);
     cJSON_AddBoolToObject(nfs, "persistenceVerified", false);
-    add_string(nfs, "status", bundle && export_config ? "ready_for_validation" :
-                             bundle || export_config ? "incomplete" : "not_configured");
+    add_string(nfs, "status", nfs_bundle && export_config ? "ready_for_validation" :
+                             nfs_bundle || export_config ? "incomplete" : "not_configured");
     // Configured means the settings and tools are in place; a target booting from a LUN is not checked.
-    add_string(iscsi, "status", iscsi_configured() ? "ready_for_validation" : "not_configured");
+    add_string(iscsi, "status", iscsi_enabled ? "ready_for_validation" : "not_configured");
+    cJSON *rescue = cJSON_AddObjectToObject(body, "rescue");
+    const bool configured = backend == "iscsi" ? iscsi_enabled : backend == "nfs" && export_config;
+    const bool complete = bundle && regular_nonempty(root / "rescue.apkovl.tar.gz");
+    add_string(rescue, "backend", backend);
+    cJSON_AddBoolToObject(rescue, "bundlePresent", complete);
+    cJSON_AddBoolToObject(rescue, "storageConfigured", configured);
+    cJSON_AddBoolToObject(rescue, "targetMountVerified", false);
+    cJSON_AddBoolToObject(rescue, "persistenceVerified", false);
+    add_string(rescue, "status", backend == "unknown" ? "unknown" :
+               complete && configured ? "ready_for_validation" :
+               bundle || configured || backend == "iscsi" ? "incomplete" : "not_configured");
     cJSON_AddItemToObject(body, "nfs", nfs);
     cJSON_AddItemToObject(body, "iscsi", iscsi);
     reply_json(c, 200, print_json(body));

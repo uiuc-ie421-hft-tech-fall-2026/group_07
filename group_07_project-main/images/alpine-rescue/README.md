@@ -140,7 +140,7 @@ Hardware acceptance remains: BIOS/UEFI PXE, Alpine login, NIC/module discovery, 
 
 ## Integration status
 
-The authenticated boot catalog can register the bundle's `meta.json` boot URL and emits `chain` for it. The isolated `kvm-boot-http` listener serves the script, kernel, modloop, overlay, and package repository at port 8001 when the bundle is deployed to `NETBOOT_RESCUE_ROOT`. Registration is manual and reachability is marked unverified until an operator tests the target boot. `GET /api/netdisk/status` reports whether the required bundle files and `/etc/exports.d/kvm-rescue.exports` are present; `ready_for_validation` is not a live NFS or persistence claim. Automatic deployment, iSCSI, extra distributions, diagnostics and agent execution remain separate work.
+The authenticated boot catalog can register the bundle's `meta.json` boot URL and emits `chain` for it. The isolated `kvm-boot-http` listener serves the script, kernel, modloop, overlay, and package repository at port 8001 when the bundle is deployed to `NETBOOT_RESCUE_ROOT`. Registration is manual and reachability is marked unverified until an operator tests the target boot. `GET /api/netdisk/status` reports the selected backend in `rescue.backend` using the bundle’s `meta.json`. Legacy bundles without metadata use NFS. The rescue checks require a boot bundle with its overlay and either an NFS export configuration or a configured iSCSI service. Verify the actual export or dedicated LUN, mount and reboot persistence separately.
 
 ## Upstream references
 
