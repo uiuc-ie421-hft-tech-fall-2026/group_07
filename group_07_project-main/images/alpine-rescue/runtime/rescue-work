@@ -1,5 +1,5 @@
 #!/bin/sh
-# Manual NFS work-storage helper for the Alpine rescue image.
+# Manual NFS or iSCSI work-storage helper for the Alpine rescue image.
 set -eu
 set -f
 
@@ -76,6 +76,7 @@ if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
 fi
 
 [ -r "$CONFIG" ] || fail "Cannot read $CONFIG"
+ISCSI_IQN=
 NFS_SERVER=
 NFS_EXPORT=/srv/kvm-rescue
 TARGET_ID=
@@ -89,6 +90,7 @@ while IFS= read -r config_line || [ -n "$config_line" ]; do
     case "$seen" in *"|$config_key|"*) fail "Duplicate configuration key: $config_key" ;; esac
     seen=$seen$config_key'|'
     case "$config_key" in
+        ISCSI_IQN) ISCSI_IQN=$config_value ;;
         NFS_SERVER) NFS_SERVER=$config_value ;;
         NFS_EXPORT) NFS_EXPORT=$config_value ;;
         WORK_DIR) WORK_DIR=$config_value ;;
@@ -136,6 +138,25 @@ if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
     canonical_path "$WORK_DIR" || fail "Invalid test work directory"
 fi
 
+source_id=$NFS_SERVER:$NFS_EXPORT
+backend=NFSv4
+if [ -n "$ISCSI_IQN" ]; then
+    case "$ISCSI_IQN" in *[!a-z0-9.:-]*) fail "Invalid target IQN" ;; iqn.*:*) ;; *) fail "Invalid target IQN" ;; esac
+    backend=iSCSI
+    source_id=$NFS_SERVER:3260/$ISCSI_IQN/1
+    SYS=/sys
+    LOGIN=iscsistart
+    MODPROBE=modprobe
+    if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
+        SYS=${RESCUE_WORK_TEST_SYS:?Missing sysfs fixture}
+        LOGIN=${RESCUE_WORK_TEST_LOGIN:?Missing fake login}
+        MODPROBE=true
+        EXT4_MOUNT=$MOUNT_COMMAND
+    else
+        EXT4_MOUNT=/bin/mount
+    fi
+fi
+
 command=${1:-}
 case "$command" in
     mount | status | inventory | edac | clock) [ "$#" -eq 1 ] || usage ;;
@@ -156,6 +177,50 @@ decode_mount_field() {
     DECODED=${DECODED%_}
 }
 
+# Locate the export through the kernel's session and SCSI topology. Never select
+# a disk by enumeration order. tgt uses LUN 0 for its controller and 1 for data.
+iscsi_device() (
+    set +f
+    found=
+    for session in "$SYS"/class/iscsi_session/session*; do
+        [ -r "$session/targetname" ] || continue
+        [ "$(cat "$session/targetname")" = "$ISCSI_IQN" ] || continue
+        connection=$SYS/class/iscsi_connection/connection${session##*session}:0
+        [ "$(cat "$connection/address")" = "$NFS_SERVER" ] && [ "$(cat "$connection/port")" = 3260 ] || continue
+        for block in "$session"/device/target*/*:*:*:1/block/*; do
+            [ -d "$block" ] || continue
+            [ -z "$found" ] || return 2
+            found=/dev/${block##*/}
+        done
+    done
+    [ -n "$found" ] || return 1
+    printf '%s\n' "$found"
+)
+
+mount_iscsi() {
+    if device=$(iscsi_device); then
+        :
+    else
+        [ "$?" = 1 ] || fail "Ambiguous iSCSI device"
+        "$MODPROBE" iscsi_tcp || fail "Missing iscsi_tcp in the rescue kernel"
+        "$LOGIN" -i "iqn.2026-12.lan.kvm-rescue:$TARGET_ID" -t "$ISCSI_IQN" -g 1 -a "$NFS_SERVER" -p 3260 \
+            || fail "iSCSI login failed"
+        tries=0
+        until device=$(iscsi_device); do
+            tries=$((tries + 1))
+            [ "$tries" -lt 10 ] || fail "No unique LUN 1 for the configured portal and IQN"
+            sleep 1
+        done
+    fi
+    if [ "${RESCUE_WORK_TEST_MODE:-0}" != 1 ]; then
+        [ -b "$device" ] && [ ! -L "$device" ] || fail "Expected a whole block device"
+    fi
+    if awk -v dev="$device" '$1 == dev {busy=1} END {exit !busy}' "$MOUNTS"; then
+        fail "iSCSI disk is already mounted elsewhere"
+    fi
+    "$EXT4_MOUNT" -t ext4 -o rw,nodev,nosuid,noexec "$device" "$WORK_DIR" || fail "iSCSI ext4 mount failed"
+}
+
 # Return 1 only for an absent mount. All mismatches return 2, preventing mount
 # from stacking another filesystem over the wrong existing filesystem.
 verify_mount() {
@@ -169,6 +234,15 @@ verify_mount() {
         [ "$DECODED" = "$WORK_DIR" ] || continue
         mount_count=$((mount_count + 1))
         decode_mount_field "$mount_source"
+        if [ -n "$ISCSI_IQN" ]; then
+            expected=$(iscsi_device) || return 2
+            [ "$DECODED" = "$expected" ] && [ "$mount_type" = ext4 ] || return 2
+            for option in rw nodev nosuid noexec; do
+                case ",$mount_options," in *",$option,"*) ;; *) return 2 ;; esac
+            done
+            case ",$mount_options," in *,ro,*) return 2 ;; esac
+            continue
+        fi
         if [ "$DECODED" != "$NFS_SERVER:$NFS_EXPORT" ] || [ "$mount_type" != nfs4 ]; then
             printf 'rescue-work: Wrong filesystem or NFS source mounted at %s\n' "$WORK_DIR" >&2
             return 2
@@ -194,10 +268,14 @@ verify_mount() {
 require_mount() {
     check_no_symlinks "$WORK_DIR"
     [ -d "$WORK_DIR" ] || fail "Work mount directory does not exist"
-    verify_mount || fail "Verified NFS work storage is unavailable; no local fallback"
+    verify_mount || fail "Verified $backend work storage is unavailable; no local fallback"
 }
 
 marker_contents() {
+    if [ -n "$ISCSI_IQN" ]; then
+        printf 'rescue-iscsi-v1\niqn=%s\ntarget=%s\ntoken=%s\n' "$ISCSI_IQN" "$TARGET_ID" "$TOKEN"
+        return
+    fi
     printf 'rescue-work-v1\nserver=%s\nexport=%s\ntarget=%s\ntoken=%s\n' \
         "$NFS_SERVER" "$NFS_EXPORT" "$TARGET_ID" "$TOKEN"
 }
@@ -205,7 +283,7 @@ marker_contents() {
 if [ "$command" = mount ]; then
     check_no_symlinks "$WORK_DIR"
     if verify_mount; then
-        printf 'Already mounted: %s -> %s\n' "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR"
+        printf 'Already mounted: %s -> %s\n' "$source_id" "$WORK_DIR"
         exit 0
     else
         result=$?
@@ -213,6 +291,12 @@ if [ "$command" = mount ]; then
     fi
     if [ ! -d "$WORK_DIR" ]; then
         mkdir -m 0755 "$WORK_DIR" || fail "Cannot create mount directory"
+    fi
+    if [ -n "$ISCSI_IQN" ]; then
+        mount_iscsi
+        require_mount
+        printf 'Mounted: %s -> %s\n' "$source_id" "$WORK_DIR"
+        exit 0
     fi
     # The router, not the hub, may hand out this machine's address. Say so before the
     # server refuses the mount with a bare "access denied".
@@ -235,7 +319,7 @@ fi
 
 require_mount
 if [ "$command" = status ]; then
-    printf 'Verified NFSv4 work storage: %s -> %s/%s\n' "$NFS_SERVER:$NFS_EXPORT" "$WORK_DIR" "$TARGET_ID"
+    printf 'Verified %s work storage: %s -> %s/%s\n' "$backend" "$source_id" "$WORK_DIR" "$TARGET_ID"
     exit 0
 fi
 
@@ -289,6 +373,6 @@ if [ "$command" = probe-write ]; then
     printf 'Probe written: %s; reboot and run rescue-work probe-check %s\n' "$TOKEN" "$TOKEN"
 else
     [ -f marker ] && [ ! -L marker ] || fail "Missing or unsafe probe marker"
-    marker_contents | cmp -s - marker || fail "Probe contents do not match this target and NFS source"
-    printf 'Probe verified: %s on %s\n' "$TOKEN" "$NFS_SERVER:$NFS_EXPORT"
+    marker_contents | cmp -s - marker || fail "Probe contents do not match this target and storage source"
+    printf 'Probe verified: %s on %s\n' "$TOKEN" "$source_id"
 fi

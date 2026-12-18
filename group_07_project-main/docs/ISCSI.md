@@ -59,3 +59,7 @@ To turn iSCSI off again, set `ISCSI_ENABLE=0` and rerun `install.sh`: tgt stops.
 - tgtd's portal removal and rebinding on the hub's tgt version.
 - iPXE `sanboot` from tgt LUN 1 on the X9 target, on both BIOS and UEFI.
 - Throughput and SD card wear during an install, and an install onto a USB SSD.
+
+For a RAM rescue boot with a separate ext4 data disk, see the
+[Alpine iSCSI work disk procedure](../images/alpine-rescue/README.md#optional-iscsi-work-disk).
+The HTTP-loaded rescue system starts the initiator after boot. No SAN boot entry is needed.
