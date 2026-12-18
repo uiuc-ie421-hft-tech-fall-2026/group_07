@@ -50,56 +50,62 @@ else:
     spec.loader.exec_module(video)
 
 
+@contextlib.contextmanager
+def config_tree(selected=""):
+    """A temporary /etc/kvm for video.configuration(), with the secrets folder it constrains."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "secrets").mkdir()
+        with patch.object(video, "CONFIG_DIR", root), \
+             patch.object(video, "SECRETS_DIR", root / "secrets"), \
+             patch.dict(os.environ, {"KVM_BMC_VIDEO_TARGET": selected}):
+            yield root
+
+
+def write_targets(root, text):
+    config = root / "bmc-targets.ini"
+    config.write_text(text)
+    config.chmod(0o640)
+    return config
+
+
 class ConfigurationTest(unittest.TestCase):
     def test_password_file_auto_driver_and_https(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "secret").write_text("test-password\n")
-            config = root / "bmc-config"
-            config.write_text(
-                "[hub]\naudit_log = ignored\n"
-                "[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
-                "password_file = secret\ndriver = auto\n"
-                "web = https://127.0.0.1\nverify_tls = 1\n"
-                "web_cert_sha256 = " + "AB:" * 31 + "AB\n")
-            config.chmod(0o600)
-            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
-                                      "KVM_BMC_VIDEO_TARGET": ""}):
-                consoles, default = video.configuration()
-            self.assertEqual((list(consoles), default), (["x9-lab"], "x9-lab"))
-            target = consoles[default]
-            self.assertEqual(target["password"], "test-password")
-            self.assertEqual(target["driver"], "auto")
-            self.assertEqual(target["web"], "https://127.0.0.1")
-            self.assertTrue(target["verify_tls"])
-            self.assertEqual(target["web_cert_sha256"], "ab" * 32)
+        with config_tree() as root:
+            (root / "secrets" / "x9-lab").write_text("test-password\n")
+            write_targets(root,
+                          "[hub]\naudit_log = ignored\n"
+                          "[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
+                          "password_file = secrets/x9-lab\ndriver = auto\n"
+                          "web = https://127.0.0.1\nverify_tls = 1\n"
+                          "web_cert_sha256 = " + "AB:" * 31 + "AB\n")
+            consoles, default = video.configuration()
+        self.assertEqual((list(consoles), default), (["x9-lab"], "x9-lab"))
+        target = consoles[default]
+        self.assertEqual(target["password"], "test-password")
+        self.assertEqual(target["driver"], "auto")
+        self.assertEqual(target["web"], "https://127.0.0.1")
+        self.assertTrue(target["verify_tls"])
+        self.assertEqual(target["web_cert_sha256"], "ab" * 32)
 
     def test_named_target_among_multiple(self):
-        with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory) / "bmc-config"
-            config.write_text(
-                "[one]\nhost = 127.0.0.1\nuser = ADMIN\npassword = test\ndriver = auto\n"
+        text = ("[one]\nhost = 127.0.0.1\nuser = ADMIN\npassword = test\ndriver = auto\n"
                 "[two]\nhost = 127.0.0.2\nuser = ADMIN\npassword = test\ndriver = auto\n")
-            config.chmod(0o600)
-            # Both are served; a connection that names neither must choose (see choose()).
-            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
-                                      "KVM_BMC_VIDEO_TARGET": ""}):
-                consoles, default = video.configuration()
-            self.assertEqual((sorted(consoles), default), (["one", "two"], None))
-            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
-                                      "KVM_BMC_VIDEO_TARGET": "two"}):
-                consoles, default = video.configuration()
-            self.assertEqual((sorted(consoles), default), (["one", "two"], "two"))
-            self.assertEqual(consoles[default]["host"], "127.0.0.2")
+        # Both are served; a connection that names neither must choose (see choose()).
+        with config_tree() as root:
+            write_targets(root, text)
+            consoles, default = video.configuration()
+        self.assertEqual((sorted(consoles), default), (["one", "two"], None))
+        with config_tree("two") as root:
+            write_targets(root, text)
+            consoles, default = video.configuration()
+        self.assertEqual((sorted(consoles), default), (["one", "two"], "two"))
+        self.assertEqual(consoles[default]["host"], "127.0.0.2")
 
     def configure(self, text, selected=""):
-        with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory) / "bmc-config"
-            config.write_text(text)
-            config.chmod(0o600)
-            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
-                                      "KVM_BMC_VIDEO_TARGET": selected}):
-                return video.configuration()
+        with config_tree(selected) as root:
+            write_targets(root, text)
+            return video.configuration()
 
     def test_every_aten_target_is_served_and_the_only_x9_is_the_default(self):
         login = "user = ADMIN\npassword = test\n"
@@ -107,10 +113,11 @@ class ConfigurationTest(unittest.TestCase):
             f"[x9-lab]\nhost = 127.0.0.1\n{login}driver = supermicro-x9\naccess = read\n"
             f"[x10]\nhost = 127.0.0.2\n{login}driver = auto\naccess = control\n"
             f"[x11]\nhost = 127.0.0.3\n{login}driver = supermicro\n"
+            f"[plain]\nhost = 127.0.0.7\n{login}"  # driver and web both default to auto
             f"[dell]\nhost = 127.0.0.4\n{login}driver = dell\n"
             f"[quiet]\nhost = 127.0.0.5\n{login}driver = auto\nweb = off\n"
             f"[ipmi-only]\nhost = 127.0.0.6\n{login}driver = ipmi\n")
-        self.assertEqual(sorted(consoles), ["x10", "x11", "x9-lab"])
+        self.assertEqual(sorted(consoles), ["plain", "x10", "x11", "x9-lab"])
         self.assertEqual(default, "x9-lab")
         self.assertEqual(consoles["x10"]["access"], "control")
 
@@ -122,50 +129,73 @@ class ConfigurationTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not found"):
             self.configure(text, "nope")
 
-    def test_no_aten_target_at_all(self):
-        with self.assertRaisesRegex(RuntimeError, "No BMC target supports the ATEN web console"):
-            self.configure("[dell]\nhost = 127.0.0.4\nuser = ADMIN\npassword = test\ndriver = dell\n")
+    def test_no_aten_target_at_all_is_an_empty_bridge_not_an_error(self):
+        consoles, default = self.configure(
+            "[dell]\nhost = 127.0.0.4\nuser = ADMIN\npassword = test\ndriver = dell\n")
+        self.assertEqual((consoles, default), ({}, None))
+
+    def test_a_missing_or_empty_ini_is_an_empty_bridge_not_an_error(self):
+        with config_tree() as root:
+            self.assertEqual(video.configuration(), ({}, None))
+            write_targets(root, "")
+            self.assertEqual(video.configuration(), ({}, None))
+
+    def test_a_permission_error_checking_the_ini_is_not_an_empty_bridge(self):
+        with config_tree() as root:
+            write_targets(root, "[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\npassword = test\n")
+            with patch.object(video.os, "stat", side_effect=PermissionError(13, "Permission denied")):
+                with self.assertRaises(PermissionError):
+                    video.configuration()
+
+    def test_an_ini_changed_mid_read_fails_closed(self):
+        # The replacement is deliberately a different size, so even a coarse timestamp
+        # cannot hide it from the stat pair around the read.
+        initial = "[x9]\nhost = 127.0.0.1\nuser = ADMIN\npassword = test\n"
+        replacement = initial.replace("[x9]", "[x10]") + "; a longer non-atomic replacement\n"
+        with config_tree() as root:
+            config = write_targets(root, initial)
+            real_read_text = Path.read_text
+
+            def rewrite_during_read(path, *args, **kwargs):
+                if path == config:
+                    path.write_text(replacement)
+                return real_read_text(path, *args, **kwargs)
+
+            with patch.object(Path, "read_text", rewrite_during_read):
+                with self.assertRaisesRegex(video.targets.ConfigError, "changed while"):
+                    video.configuration()
 
 
-class CredentialPasswordFileTest(unittest.TestCase):
-    """Under systemd the service cannot open /etc/kvm: password files come from its credentials,
-    /etc/kvm/secrets as bmc-secrets_<path inside, with / as _>."""
+class PasswordFileTest(unittest.TestCase):
+    """The bridge reads password files directly, but only canonical paths inside its secrets folder."""
 
-    def configuration(self, password_file, credentials):
-        with tempfile.TemporaryDirectory() as directory:
-            for name, text in credentials.items():
-                Path(directory, name).write_text(text)
-            config = Path(directory) / "bmc-config"
-            config.write_text("[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
-                              f"password_file = {password_file.format(credentials=directory)}\n"
-                              "driver = supermicro-x9\n")
-            config.chmod(0o600)
-            with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": directory,
-                                      "KVM_BMC_VIDEO_TARGET": ""}):
-                consoles, default = video.configuration()
-                return consoles[default]
+    def configuration(self, password_file, secrets):
+        with config_tree() as root:
+            folder = root / "secrets"
+            for name, text in secrets.items():
+                path = folder / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            write_targets(root, "[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
+                                f"password_file = {password_file.format(secrets=folder)}\n"
+                                "driver = supermicro-x9\n")
+            consoles, default = video.configuration()
+            return consoles[default]
 
     def test_documented_relative_path(self):
         # Relative to /etc/kvm, where kvm-hub reads the same file.
-        target = self.configuration("secrets/x9-lab", {"bmc-secrets_x9-lab": "from-secrets\n"})
+        target = self.configuration("secrets/x9-lab", {"x9-lab": "from-secrets\n"})
         self.assertEqual(target["password"], "from-secrets")
 
     def test_absolute_path_in_secrets(self):
-        target = self.configuration("/etc/kvm/secrets/x9-lab", {"bmc-secrets_x9-lab": "from-secrets\n"})
+        target = self.configuration("{secrets}/x9-lab", {"x9-lab": "from-secrets\n"})
         self.assertEqual(target["password"], "from-secrets")
 
     def test_nested_path_in_secrets(self):
-        target = self.configuration("secrets/lab/x9", {"bmc-secrets_lab_x9": "nested\n"})
+        target = self.configuration("secrets/lab/x9", {"lab/x9": "nested\n"})
         self.assertEqual(target["password"], "nested")
 
-    def test_credential_a_drop_in_loads(self):
-        # By its name, as in test_password_file_auto_driver_and_https, or by its path.
-        for password_file in ("secret", "{credentials}/secret"):
-            with self.subTest(password_file=password_file):
-                target = self.configuration(password_file, {"secret": "drop-in\n"})
-                self.assertEqual(target["password"], "drop-in")
-
-    def test_file_in_secrets_without_its_copy(self):
+    def test_missing_file_in_secrets(self):
         with self.assertRaisesRegex(video.targets.ConfigError,
                                     r"^\[x9-lab\] cannot read password_file$"):
             self.configuration("secrets/x9-lab", {})
@@ -175,14 +205,46 @@ class CredentialPasswordFileTest(unittest.TestCase):
             outside = Path(elsewhere, "x9-password")
             outside.write_text("outside-password\n")
             for password_file in (str(outside), "x9-password", "../x9-password", "secrets/../auth.conf",
-                                  "/etc/kvm/secrets", "/etc/kvm/secrets-old/x9-lab"):
+                                  "{secrets}", "{secrets}-old/x9-lab"):
                 with self.subTest(password_file=password_file):
                     with self.assertRaises(video.targets.ConfigError) as caught:
-                        self.configuration(password_file,
-                                           {"bmc-secrets_x9-password": "outside-password\n"})
+                        self.configuration(password_file, {"x9-password": "outside-password\n"})
                     message = str(caught.exception)
-                    self.assertRegex(message, r"^\[x9-lab\] .*/etc/kvm/secrets")
+                    self.assertIn("secrets", message)
                     self.assertNotIn("outside-password", message)
+
+    @unittest.skipIf(os.name != "posix", "POSIX symlinks")
+    def test_a_symlink_in_secrets_cannot_escape(self):
+        with tempfile.TemporaryDirectory() as elsewhere:
+            outside = Path(elsewhere, "x9-password")
+            outside.write_text("outside-password\n")
+            with config_tree() as root:
+                os.symlink(outside, root / "secrets" / "linked")
+                write_targets(root, "[x9-lab]\nhost = 127.0.0.1\nuser = ADMIN\n"
+                                    "password_file = secrets/linked\n"
+                                    "driver = supermicro-x9\n")
+                with self.assertRaises(video.targets.ConfigError) as caught:
+                    video.configuration()
+            self.assertIn("secrets", str(caught.exception))
+            self.assertNotIn("outside-password", str(caught.exception))
+
+    def test_a_file_changed_mid_read_fails_closed(self):
+        # The replacement is deliberately a different size, so even a coarse timestamp
+        # cannot hide it from the stat pair around the read.
+        with config_tree() as root:
+            secret = root / "secrets" / "x9-lab"
+            secret.write_text("short\n")
+            resolved = secret.resolve()
+            real_read_text = Path.read_text
+
+            def rotate_during_read(path, *args, **kwargs):
+                if path == resolved:
+                    path.write_text("a much longer replacement password\n")
+                return real_read_text(path, *args, **kwargs)
+
+            with patch.object(Path, "read_text", rotate_during_read):
+                with self.assertRaisesRegex(video.targets.ConfigError, "changed while"):
+                    video.read_secret(secret, [])
 
 
 class SessionTest(unittest.TestCase):
@@ -847,7 +909,7 @@ class ViewersTest(BridgeCase):
             yield
 
         self.patch("serve", serve)
-        self.patch("configuration", lambda: SERVED)
+        self.patch("configuration", lambda observed_secrets=None: SERVED)
         self.launch(video.main())
         self.assertTrue(await until(lambda: served), "main() did not start serving")
         return served[0]
@@ -1341,6 +1403,12 @@ X9 = dict(TARGET, name="x9-lab", host="192.0.2.9", access="read")
 X10 = dict(TARGET, name="x10", host="192.0.2.10", driver="auto", access="control")
 
 
+def target_ini(name, host, access="control", driver=None):
+    """One target section; no driver line means the configured default, auto."""
+    return (f"[{name}]\nhost = {host}\nuser = ADMIN\npassword = test\naccess = {access}\n"
+            + (f"driver = {driver}\n" if driver is not None else ""))
+
+
 def request(path, **headers):
     return types.SimpleNamespace(path=path, headers={"Host": "kvm.lab", "Origin": "https://kvm.lab", **headers})
 
@@ -1356,7 +1424,7 @@ class MultiServerTest(BridgeCase):
             yield
 
         self.patch("serve", serve)
-        self.patch("configuration", lambda: ({"x9-lab": X9, "x10": X10}, default))
+        self.patch("configuration", lambda observed_secrets=None: ({"x9-lab": X9, "x10": X10}, default))
         self.launch(video.main())
         self.assertTrue(await until(lambda: served), "main() did not start serving")
         return served[0]
@@ -1533,6 +1601,201 @@ class MultiServerTest(BridgeCase):
         setting[0] = True
         status, text = await process_request(FakeConnection(), request("/bmc-video-servers"))
         self.assertEqual([server["wake"] for server in json.loads(text)["servers"]], [True, True])
+
+
+class ReloadTest(BridgeCase):
+    """main() with its real configuration loader against a temporary /etc/kvm."""
+
+    def write_ini(self, text):
+        self.config.write_text(text)
+        self.config.chmod(0o640)
+        self.config_ns += 1000000
+        os.utime(self.config, ns=(self.config_ns, self.config_ns))
+
+    def write_secret(self, name, text):
+        path = self.config.parent / "secrets" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.secret_ns += 1000000
+        os.utime(path, ns=(self.secret_ns, self.secret_ns))
+
+    async def serve_ini(self, text, selected="", secrets=None):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "secrets").mkdir()
+        self.config = root / "bmc-targets.ini"
+        self.config_ns = self.secret_ns = time.time_ns()
+        for name, secret in (secrets or {}).items():
+            self.write_secret(name, secret)
+        if text is not None:
+            self.write_ini(text)
+        self.patch("CONFIG_DIR", root)
+        self.patch("SECRETS_DIR", root / "secrets")
+        environ = patch.dict(os.environ, {"KVM_BMC_VIDEO_TARGET": selected})
+        environ.start()
+        self.addCleanup(environ.stop)
+        served = []
+
+        @contextlib.asynccontextmanager
+        async def serve(handler, *args, process_request=None, **kwargs):
+            served.append((handler, process_request))
+            yield
+
+        self.patch("serve", serve)
+        self.launch(video.main())
+        self.assertTrue(await until(lambda: served), "main() did not start serving")
+        return served[0]
+
+    async def servers(self, process_request):
+        status, text = await process_request(FakeConnection(), request("/bmc-video-servers"))
+        self.assertEqual(status, 200)
+        return json.loads(text)
+
+    async def test_zero_eligible_targets_idle_with_an_empty_list_and_http_refusals(self):
+        _, process_request = await self.serve_ini(target_ini("dell", "192.0.2.4", driver="dell"))
+        self.assertEqual(await self.servers(process_request), {"servers": [], "default": None})
+        for path in ("/bmc-video-ready", "/bmc-vnc", "/bmc-vnc?server=dell"):
+            with self.subTest(path=path):
+                self.assertEqual(await process_request(FakeConnection(), request(path)),
+                                 (404, "No BMC server supports the ATEN web console"))
+
+    async def test_a_target_added_after_startup_is_served_without_a_restart(self):
+        handler, process_request = await self.serve_ini(None)  # the INI is absent at first
+        self.assertEqual(await self.servers(process_request), {"servers": [], "default": None})
+        x10 = await FakeBmc().start(self, X10["host"])
+        self.write_ini(target_ini("x10", X10["host"]))  # no driver line: auto is eligible
+        listing = await self.servers(process_request)
+        self.assertEqual([server["name"] for server in listing["servers"]], ["x10"])
+        self.assertEqual(listing["default"], "x10")
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.launch(handler(browser))
+        self.assertTrue(await until(lambda: x10.ready(0)), "the added target was not reached")
+        self.assertEqual(self.logins[0]["host"], X10["host"])
+
+    async def test_a_same_size_atomic_ini_replacement_is_used_without_a_restart(self):
+        handler, process_request = await self.serve_ini(target_ini("x10", "192.0.2.10"))
+        old = await FakeBmc().start(self, "192.0.2.10")
+        new = await FakeBmc().start(self, "192.0.2.11")
+        await self.servers(process_request)
+        before = self.config.stat()
+        replacement = self.config.with_name(".bmc-targets.next")
+        replacement.write_text(target_ini("x10", "192.0.2.11"))  # the same length
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(replacement, self.config)  # same size and timestamp: only the inode changes
+        await self.servers(process_request)
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.launch(handler(browser))
+        self.assertTrue(await until(lambda: new.ready(0)), "the replacement target was not reached")
+        self.assertEqual(old.sessions, [])
+        self.assertEqual(self.logins[0]["host"], "192.0.2.11")
+
+    async def test_a_password_file_rotation_is_used_without_a_restart(self):
+        ini = target_ini("x10", X10["host"]) + "password_file = secrets/x10\n"
+        handler, process_request = await self.serve_ini(ini, secrets={"x10": "old-password\n"})
+        x10 = await FakeBmc().start(self, X10["host"])
+        self.assertEqual([server["name"] for server in (await self.servers(process_request))["servers"]],
+                         ["x10"])
+        self.write_secret("x10", "new-password\n")
+        await self.servers(process_request)  # the ini itself is unchanged; the secret's stamp is not
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.launch(handler(browser))
+        self.assertTrue(await until(lambda: x10.ready(0)), "the rotated password was not used")
+        self.assertEqual(self.logins[0]["password"], "new-password")
+
+    async def test_a_same_size_atomic_password_replacement_is_used_without_a_restart(self):
+        ini = target_ini("x10", X10["host"]) + "password_file = secrets/x10\n"
+        handler, process_request = await self.serve_ini(ini, secrets={"x10": "old-password\n"})
+        x10 = await FakeBmc().start(self, X10["host"])
+        await self.servers(process_request)
+        secret = self.config.parent / "secrets" / "x10"
+        before = secret.stat()
+        replacement = secret.with_name(".x10.next")
+        replacement.write_text("new-password\n")  # the same length as old-password
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(replacement, secret)  # same size and timestamp: only the inode changes
+        await self.servers(process_request)
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.launch(handler(browser))
+        self.assertTrue(await until(lambda: x10.ready(0)), "the replacement password was not used")
+        self.assertEqual(self.logins[0]["password"], "new-password")
+
+    @unittest.skipIf(os.name != "posix", "POSIX symlinks")
+    async def test_a_repointed_password_symlink_is_used_without_a_restart(self):
+        ini = target_ini("x10", X10["host"]) + "password_file = secrets/x10\n"
+        handler, process_request = await self.serve_ini(
+            ini, secrets={"x10": "old-password\n", "x10-new": "new-password\n"})
+        x10 = await FakeBmc().start(self, X10["host"])
+        await self.servers(process_request)  # the direct file's stamp is the last good one
+        link = self.config.parent / "secrets" / "x10"
+        link.unlink()
+        os.symlink(link.parent / "x10-new", link)
+        await self.servers(process_request)  # the configured path now resolves to the new file
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.launch(handler(browser))
+        self.assertTrue(await until(lambda: x10.ready(0)), "the repointed password was not used")
+        self.assertEqual(self.logins[0]["password"], "new-password")
+
+    async def test_an_edited_target_keeps_inflight_video_and_its_one_session_slot(self):
+        handler, process_request = await self.serve_ini(target_ini("x10", X10["host"]))
+        old = await FakeBmc().start(self, X10["host"])
+        new = await FakeBmc().start(self, "192.0.2.11")
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        active = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: old.ready(0)), "the first handshake did not finish")
+
+        self.write_ini("")  # removed entirely: new requests are refused, the viewer continues
+        self.assertEqual(await self.servers(process_request), {"servers": [], "default": None})
+        await self.relay(browser, old.sessions[0], b"after removal")
+
+        self.write_ini(target_ini("x10", "192.0.2.11"))
+        self.assertEqual([server["name"] for server in (await self.servers(process_request))["servers"]],
+                         ["x10"])
+        retry = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.assertTrue(await finished(self.launch(handler(retry))))
+        self.assertEqual(retry.closed_code, 4010)
+        self.assertEqual(new.sessions, [], "the rebuilt console missed the in-flight viewer")
+        await self.relay(browser, old.sessions[0], b"still old target")
+
+        # Only a deliberate, confirmed takeover moves the server's slot to the edited target.
+        self.patch("session_status", lambda cookie: 200)
+        takeover = FakeBrowser(path="/bmc-vnc?server=x10&takeover=1",
+                               headers={"Cookie": "kvm_session=op"})
+        self.launch(handler(takeover))
+        self.assertTrue(await until(lambda: new.ready(0)), "the edited target was not reached")
+        self.assertTrue(await finished(active))
+        self.assertEqual(browser.closed_code, 4009)
+        self.assertEqual([target["host"] for target in self.logins], [X10["host"], "192.0.2.11"])
+
+    async def test_a_bad_edit_keeps_the_last_good_config_and_logs_no_secret_line(self):
+        _, process_request = await self.serve_ini(target_ini("x10", X10["host"]))
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.write_ini("password = accidentally-first\n")  # no section header: malformed ini
+            listing = await self.servers(process_request)
+        self.assertEqual([server["name"] for server in listing["servers"]], ["x10"])
+        self.assertIn("ConfigError", log.getvalue())
+        self.assertNotIn("accidentally-first", log.getvalue())
+        self.write_ini("")
+        self.assertEqual(await self.servers(process_request), {"servers": [], "default": None})
+
+    async def test_a_permission_error_names_the_unreadable_file(self):
+        _, process_request = await self.serve_ini(target_ini("x10", X10["host"]))
+
+        def denied(observed_secrets=None):
+            try:
+                raise PermissionError(13, "Permission denied", str(self.config))
+            except PermissionError as cause:
+                raise video.targets.ConfigError("cannot parse the ini") from cause
+
+        self.patch("configuration", denied)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.write_ini("")
+            listing = await self.servers(process_request)
+        self.assertEqual([server["name"] for server in listing["servers"]], ["x10"])
+        self.assertIn("ConfigError", log.getvalue())
+        self.assertIn("permission denied reading " + str(self.config), log.getvalue())
+
+    relay = ViewersTest.relay
 
 
 class ViewOnlyWakeTest(BridgeCase):

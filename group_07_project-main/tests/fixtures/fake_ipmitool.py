@@ -11,6 +11,24 @@ import os
 import sys
 import time
 
+import tempfile
+
+def save_state_atomically(state_path, state):
+    """Concurrent fake invocations share the state file; a truncated rewrite can tear it.
+    Write a sibling and rename so readers only ever see complete JSON."""
+    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(state_path), prefix=".state-")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(state, handle)
+        os.replace(temporary, state_path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 MC_INFO = """Device ID                 : 32
 Device Revision           : 1
 Firmware Revision         : 3.48
@@ -139,8 +157,7 @@ def main():
     state.setdefault("calls", []).append({"argv": sys.argv[3:], "password_env": os.environ.get("IPMI_PASSWORD")})
 
     def save():
-        with open(state_path, "w") as handle:
-            json.dump(state, handle)
+        save_state_atomically(state_path, state)
 
     save()
     if os.environ.get("IPMI_PASSWORD") != state.get("password", "ADMIN"):
@@ -237,8 +254,7 @@ def main():
                     break
                 state = json.load(open(state_path))
                 state.setdefault("sol_input", []).append(data.decode("latin-1"))
-                with open(state_path, "w") as handle:
-                    json.dump(state, handle)
+                save_state_atomically(state_path, state)
                 if data == b"\x1b[B":
                     sys.stdout.write("\x1b[7;3H> Advanced selected")
                     sys.stdout.flush()
