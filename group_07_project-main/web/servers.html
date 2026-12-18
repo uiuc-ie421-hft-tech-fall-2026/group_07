@@ -11,7 +11,8 @@
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
     <script src="page_controls.js?v=layout1" defer></script>
-    <script src="servers.js?v=power1" defer></script>
+    <script src="servers.js?v=power-serial1" defer></script>
+    <script src="serial.js?v=1" defer></script>
     <script src="routine.js?v=layout1" defer></script>
     <script src="vmedia.js?v=vmedia1" defer></script>
     <script src="screen_read.js?v=raw2" defer></script>
@@ -22,6 +23,11 @@
       #selected-server h1 { font-size: 16px; }
       #selected-card { margin-top: var(--space-2); }
       #selected-card .fleet-facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+      #serial-panel { margin-top: var(--space-2); min-width: 0; }
+      #serial-panel summary { cursor: pointer; font-weight: 600; }
+      #serial-panel pre { overflow: auto; white-space: pre; max-height: 28em; color: var(--text);
+        background: var(--bg-elevated); font: 13px/1.4 var(--font-mono); padding: var(--space-2); }
+      #serial-panel .summary-actions { margin-top: var(--space-2); align-items: center; }
       .fleet-bar h1 { font-size: 18px; font-weight: 600; }
       .fleet-bar-meta { color: var(--text-dim); display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
       .fleet-note-faint { color: var(--text-faint); font-size: 12px; }
@@ -158,6 +164,26 @@
           <a id="show-all-servers" href="/servers.html" class="fleet-topbar-link">Show all servers</a>
         </div>
         <div id="selected-card" aria-live="polite"></div>
+        <details id="serial-panel" class="summary-card">
+          <summary>Serial over LAN</summary>
+          <p class="summary-meta">Each request opens a short IPMI session. Enable serial redirection in BIOS first.</p>
+          <div class="summary-actions">
+            <button class="btn" type="button" id="serial-read">Read screen</button>
+            <span id="serial-status" role="status"></span>
+          </div>
+          <div id="serial-controls" hidden>
+            <div class="summary-actions">
+              <select id="serial-key" aria-label="Serial key"></select>
+              <button class="btn" type="button" id="serial-send-key">Send key</button>
+              <input id="serial-input" maxlength="256" placeholder="Text without Enter" aria-label="Serial input"
+                     autocomplete="off" spellcheck="false" />
+              <button class="btn" type="button" id="serial-send-text">Send text</button>
+            </div>
+            <p class="summary-meta">The host may echo input. Keep passwords out of this field.</p>
+          </div>
+          <pre id="serial-screen" hidden></pre>
+          <details id="serial-history" hidden><summary>Scrolled text</summary><pre id="serial-log"></pre></details>
+        </details>
       </section>
       <div id="fleet-head" class="fleet-head">
         <div class="fleet-bar">

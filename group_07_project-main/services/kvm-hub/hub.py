@@ -207,6 +207,7 @@ class HubService:
         self.fleet.after_check.append(self.hardware.after_check)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
+        self.serial_locks = {server: threading.Lock() for server in hub.targets}
         self.console_frame_lock = threading.Lock()
         self.console_frame_generations = {}
         self.console_frame_committed = {}
@@ -530,6 +531,43 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(404, {"error": "not found"})
         return self.send_json(*answer)
 
+    def serial_api(self, server, user):
+        service = self.service
+        target = service.hub.targets.get(server)
+        if target is None:
+            return self.send_json(404, {"error": "Unknown server"})
+        if self.headers.get_content_type() != "application/json":
+            return self.send_json(415, {"error": "Expected JSON"})
+        body = self.read_json()
+        if set(body) - {"key", "text", "host"} or body.get("host") != target["host"]:
+            return self.send_json(400, {"error": "Check the selected server and input"})
+        args = {"server": server, "seconds": 2}
+        key, text = body.get("key"), body.get("text")
+        if "key" in body:
+            if "text" in body or not isinstance(key, str) or key not in mcp.sol.KEYS or key == "ctrl-alt-del":
+                return self.send_json(400, {"error": "Invalid serial key"})
+            args["keys"] = [key]
+        elif "text" in body:
+            if not isinstance(text, str) or not re.fullmatch(r"[ -~]{1,256}", text) or text.startswith("~"):
+                return self.send_json(400, {"error": "Use 1–256 printable ASCII characters, without a leading tilde"})
+            args["text"] = text
+        access = "control" if key or text else "read"
+        if access == "control" and ROLE_RANK[user["role"]] < ROLE_RANK["operator"]:
+            return self.send_json(403, {"error": "Operator role required"})
+        lock = service.serial_locks[server]
+        if not lock.acquire(blocking=False):
+            return self.send_json(409, {"error": "Serial console busy"})
+        try:
+            result, _ = service.hub.call("serial_console", args,
+                                         caller={"name": "console:" + user["user"], "access": access})
+            return self.send_json(200, result)
+        except (mcp.ToolError, IpmiError) as error:
+            status = {"denied": 403, "unsupported": 409, "busy": 409, "invalid": 400}.get(error.kind, 503)
+            message = "Another session owns the serial console" if error.kind == "busy" else str(error)
+            return self.send_json(status, {"error": message})
+        finally:
+            lock.release()
+
     def vmedia_api(self, method, server, name, need):
         """BMC virtual media from the Servers page: GET reads the drive, POST mounts or ejects
         (operators; the image must lie under the server's vmedia_sources, as for the agent)."""
@@ -618,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def console_api(self, method, path):
         try:
-            user = self.service.console_user(self.headers.get("Cookie", ""))
+            user = self.service.console_user(self.headers.get("Cookie", ""), fresh=path.endswith("/serial"))
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
                                   {"Retry-After": "5"})
@@ -652,6 +690,9 @@ class Handler(BaseHTTPRequestHandler):
                 headers = {"ETag": hardware_profile.etag(payload["version"])} \
                     if status == 200 and isinstance(payload.get("version"), int) else None
                 return self.send_json(status, payload, headers)
+            serial = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/serial", path)
+            if serial and method == "POST":
+                return self.serial_api(serial.group(1), user)
             if path == "connect" and method == "GET":
                 return self.send_json(200, service.connect_info())
             if path == "network" and method == "GET":
