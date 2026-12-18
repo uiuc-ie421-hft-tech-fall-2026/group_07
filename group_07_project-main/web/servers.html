@@ -11,10 +11,10 @@
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
     <script src="page_controls.js?v=layout1" defer></script>
-    <script src="servers.js?v=layout1" defer></script>
+    <script src="servers.js?v=power1" defer></script>
     <script src="routine.js?v=layout1" defer></script>
     <script src="vmedia.js?v=vmedia1" defer></script>
-    <script src="screen_read.js?v=layout1" defer></script>
+    <script src="screen_read.js?v=raw2" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -48,6 +48,10 @@
       .fleet-card-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
       .fleet-card-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
       .fleet-card-title h2 { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #selected-card .fleet-card-head, #selected-card .fleet-card-title { flex-wrap: wrap; }
+      .fleet-address { color: var(--text); font: 13px var(--font-mono); overflow-wrap: anywhere; }
+      .fleet-power { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+      .fleet-power span { flex-basis: 100%; }
       .fleet-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); flex: none; }
       .fleet-dot[data-tone="ok"] { background: var(--ok); }
       .fleet-dot[data-tone="warn"] { background: var(--warn); }
@@ -233,7 +237,6 @@
           <label>Server <select id="screen-server"></select></label>
           <button id="screen-read" class="btn" type="button" hidden>Read screen</button>
           <a id="screen-console" class="btn btn-stack" href="/#console" hidden><span class="btn-label is-current" data-label="control">Take control</span><span class="btn-label" data-label="view" aria-hidden="true">Open console (view only)</span></a>
-          <button id="screen-raw-toggle" class="btn btn-stack" type="button" aria-expanded="false" aria-controls="screen-raw-box"><span class="btn-label is-current" data-label="show">Show raw JSON</span><span class="btn-label" data-label="hide" aria-hidden="true">Hide raw JSON</span></button>
         </div>
         <div class="screen-body">
           <img id="screen-frame" class="screen-frame" alt="" hidden />
@@ -245,15 +248,16 @@
               <summary>Text on the screen</summary>
               <pre id="screen-text" class="screen-text"></pre>
             </details>
+            <details id="screen-raw-box" class="screen-text-box" hidden>
+              <summary id="screen-raw-toggle">Raw JSON</summary>
+              <div class="summary-actions">
+                <span class="summary-meta">GET /hub/api/screen, this server only</span>
+                <button id="screen-raw-copy" class="btn" type="button">Copy</button>
+                <span id="screen-raw-copied" class="summary-meta" aria-live="polite"></span>
+              </div>
+              <pre id="screen-raw" class="screen-text screen-raw"></pre>
+            </details>
           </div>
-        </div>
-        <div id="screen-raw-box" hidden>
-          <div class="summary-actions">
-            <span class="summary-meta">GET /hub/api/screen, this server only</span>
-            <button id="screen-raw-copy" class="btn" type="button">Copy</button>
-            <span id="screen-raw-copied" class="summary-meta" aria-live="polite"></span>
-          </div>
-          <pre id="screen-raw" class="screen-text screen-raw"></pre>
         </div>
         <p id="screen-settings" class="summary-meta"></p>
         <p id="screen-hint" class="summary-meta"></p>

@@ -143,10 +143,11 @@ test("one tile per server with its snapshot, state and console link; no IP-KVM c
   const img = find(x10, (node) => node.tag === "img");
   assert.equal(img.src, "/hub/api/snapshots/x10/image?v=a12379110b9fadf7");
   const shot = find(x10, (node) => node.className.startsWith("dash-shot") && node.tag === "a");
-  assert.equal(shot.href, "#console=x10");
+  assert.equal(shot.href, "/servers.html#server-x10");
+  assert.equal(shot.attributes["aria-label"], "Details for x10");
   const primary = find(x10, (node) => node.className === "btn btn-primary");
   assert.deepEqual([primary.href, primary.textContent], ["#console=x10", "Open console"]);
-  assert.equal(find(x10, (node) => node.className === "btn-text").href, "/servers.html#server-x10");
+  assert.equal(find(x10, (node) => node.textContent === "Details"), undefined);
   // No frame: a placeholder, and why.
   assert.equal(find(x9, (node) => node.tag === "img"), undefined);
   assert.match(text(x9), /No snapshot \| No snapshot: another iKVM session holds the console/);

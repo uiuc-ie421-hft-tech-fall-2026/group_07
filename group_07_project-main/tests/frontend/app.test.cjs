@@ -796,7 +796,12 @@ test("a server the IP-KVM is not cabled to gets no capture video or keyboard, an
   assert.equal(h.byId("stage-check").textContent, "Connecting to x10's BMC video…");
   h.byId("bmc-video").contentWindow = {};
   bmcReport(h, "connected");
-  assert.equal(h.byId("stage-check").textContent, "Connected, but no picture yet");
+  assert.equal(h.byId("stage-check").textContent, "Connected. Waiting up to 20 seconds for the first video frame…");
+  bmcReport(h, "partial");
+  assert.match(h.byId("stage-check").textContent, /Receiving partial updates/);
+  assert.equal(h.byId("stage-empty").hidden, false);
+  bmcReport(h, "no-frame", { detail: "only partial video updates arrived in 20 s" });
+  assert.match(h.byId("stage-check").textContent, /^Connected, but only partial video updates/);
   // Marked in the rack as the console's machine, the X10 gets capture and the keyboard back.
   await h.document.fire("rack:console-machine", { detail: { machine: "x10", loaded: true } });
   await h.settle();
@@ -823,7 +828,7 @@ test("a view-only server's console says how far it got in plain words, and why i
   const watchdogs = () => [...h.timers.entries()].filter(([, timer]) => timer.delay === 60000);
   bmcReport(h, "connecting");
   bmcReport(h, "connected");
-  assert.equal(h.byId("stage-check").textContent, "Connected, but no picture yet");
+  assert.equal(h.byId("stage-check").textContent, "Connected. Waiting up to 20 seconds for the first video frame…");
   assert.equal(watchdogs().length, 1);
   const [id, timer] = watchdogs()[0];
   h.timers.delete(id);

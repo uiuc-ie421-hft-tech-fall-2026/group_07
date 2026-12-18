@@ -27,7 +27,7 @@
   <div id="waiting" role="status" hidden><canvas id="still"></canvas><span>Reconnecting &middot; video paused</span></div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-wake";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-coverage1";
     const status = document.getElementById("state");
     const wake = document.getElementById("wake");
     const wakeNote = document.getElementById("wake-note");
@@ -145,6 +145,7 @@
       });
       viewer = current;
       let drew = false;
+      let partial = false;
       let firstFrameTimer = null;
       report("connecting");
       const handshakeTimer = setTimeout(() => {
@@ -173,7 +174,8 @@
           viewer = null;
           current.disconnect();
           say("BMC connected but sent no full video frame");
-          pause("no-frame", "it connected but sent no picture in 20 s");
+          pause("no-frame", partial ? "only partial video updates arrived in 20 s"
+            : "no video updates arrived in 20 s after connection");
           if (!document.hidden) {
             retryTimer = setTimeout(connect, retryMs);
             retryMs = Math.min(retryMs * 2, 30000);
@@ -187,6 +189,7 @@
         if (viewer !== current) return;
         clearTimeout(handshakeTimer);
         clearTimeout(firstFrameTimer);
+        firstFrameTimer = null;
         retryMs = 2000;
         drew = false;
         hadVideo = false;
@@ -216,7 +219,11 @@
         }
         // Avoid changing the DOM on each decoded tile.
         if (drew && wake.hidden && wakeNote.hidden) return;
-        if (!event.detail.full) return;
+        if (!event.detail.full) {
+          if (!partial && firstFrameTimer !== null && !drew) report("partial");
+          partial = true;
+          return;
+        }
         clearPause();
         current.viewOnly = viewOnly;
         liveCanvas = document.getElementById("screen").querySelector?.("canvas");

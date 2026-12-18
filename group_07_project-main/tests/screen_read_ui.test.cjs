@@ -170,12 +170,7 @@ test("Raw JSON shows and copies the selected server's API answer", async () => {
   ]);
   await document.ready();
   await settle();
-  assert.equal(nodes["screen-raw-box"].hidden, true);
-  assert.equal(nodes["screen-raw-toggle"].textContent, "");     // the page's own "Show raw JSON" until opened
-  nodes["screen-raw-toggle"].listeners.click();
   assert.equal(nodes["screen-raw-box"].hidden, false);
-  assert.equal(nodes["screen-raw-toggle"].getAttribute("aria-expanded"), "true");
-  assert.equal(nodes["screen-raw-toggle"].textContent, "Hide raw JSON");
   const shown = JSON.parse(nodes["screen-raw"].textContent);
   assert.deepEqual(shown.servers.map((entry) => entry.server), ["x10"]);
   assert.equal(shown.servers[0].reading.error, unusable.error);
@@ -189,9 +184,7 @@ test("Raw JSON shows and copies the selected server's API answer", async () => {
   nodes["screen-server"].listeners.change();
   assert.deepEqual(JSON.parse(nodes["screen-raw"].textContent).servers, [
     { server: "x9-lab", reading: null, has_frame: false, capture: false }]);
-  nodes["screen-raw-toggle"].listeners.click();
-  assert.equal(nodes["screen-raw-box"].hidden, true);
-  assert.equal(nodes["screen-raw-toggle"].textContent, "Show raw JSON");
+  assert.equal(nodes["screen-raw-copied"].textContent, "");
 });
 
 // The labels a stacked button holds, and the one it shows.
@@ -200,24 +193,6 @@ function labels(button) {
     current: button.children.filter((span) => /\bis-current\b/.test(span.className)).map((span) => span.textContent),
     hidden: button.children.filter((span) => span.attributes["aria-hidden"] === "true").map((span) => span.dataset.label) };
 }
-
-test("the raw JSON toggle says Show or Hide and keeps one width", async () => {
-  const { nodes, document } = page(true, [{ server: "x10", reading: BIOS, has_frame: true }], { controls: true });
-  await document.ready();
-  await settle();
-  const toggle = nodes["screen-raw-toggle"];
-  toggle.listeners.click();
-  // Both labels stay in the button, stacked in one cell (.btn-stack): only which one shows changes.
-  assert.match(toggle.className, /\bbtn-stack\b/);
-  assert.deepEqual(labels(toggle), { all: [["show", "Show raw JSON"], ["hide", "Hide raw JSON"]], current: ["Hide raw JSON"],
-    hidden: ["show"] });
-  assert.equal(toggle.getAttribute("aria-expanded"), "true");
-  toggle.listeners.click();
-  assert.deepEqual(labels(toggle), { all: [["show", "Show raw JSON"], ["hide", "Hide raw JSON"]], current: ["Show raw JSON"],
-    hidden: ["hide"] });
-  assert.equal(toggle.getAttribute("aria-expanded"), "false");
-  assert.equal(nodes["screen-raw-box"].hidden, true);
-});
 
 test("the console link opens the selected server's BMC console, view only where it must be", async () => {
   assert.deepEqual(consoleLink({ server: "x10", access: "control" }, true),
