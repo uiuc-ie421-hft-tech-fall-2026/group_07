@@ -14,6 +14,7 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 | [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) | Targets vs. what has been tested, a table of every software component and its gaps, a step-by-step hardware test for each untested path, and everything still missing |
 | [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md) | Every originally intended feature (MVP, platform, direction, stretch, research) mapped to its current degree of implementation |
 | [OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) | The original 13-feature outline scored criterion by criterion, plus goals added after the outline and their status |
+| [USB NCM compatibility](06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md) | Firmware and Linux evidence for X9 and X10, endpoint budget and boot acceptance |
 | [USER-TODO.md](USER-TODO.md) | What only a person can do next: passwords, X9 settings, network, parts and decisions, after the 2026-12-15 test pass |
 | **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Hub, capture node and Pico ports; port math; open hardware decisions |
 | [ADVERSARIAL-AUDIT.md](ADVERSARIAL-AUDIT.md) | Review findings + remediation status |
