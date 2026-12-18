@@ -10,6 +10,7 @@
 #include "iscsi.hpp"
 #include "memory_findings.hpp"
 #include "bmc_proxy.hpp"
+#include "thermal_camera.hpp"
 #include "inventory.hpp"
 #include "component_map.hpp"
 #include "hid_link.hpp"
@@ -776,6 +777,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         if (bmc_proxy_handle_vmedia(c, hm)) return;
         if (bmc_proxy_handle_post(c, hm, audit_user, have_session && auth_is_admin(session))) return;
         if (bmc_proxy_handle_http(c, hm)) return;
+        if (thermal_camera_handle_http(c, hm, audit_user)) return;
         if (component_map_handle_http(c, hm)) return;
         if (inventory_handle_http(c, hm, audit_user)) return;
         if (iscsi_handle_http(c, hm, have_session, session, audit_user)) return;
@@ -811,11 +813,12 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             mg_http_reply(c, 200, "Content-Type: application/json\r\n",
                           "{\"gpio\":%s,\"bmc\":%s,\"netboot\":%s,"
                           "\"iscsi\":%s,\"nfs\":false,\"usb_ncm\":false,"
-                          "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n",
+                          "\"thermal_camera\":%s,\"agent\":false,\"wireguard\":false}\n",
                           g_gpio.power_pin.configured() ? "true" : "false",
                           bmc_verified && std::strcmp(bmc_verified, "1") == 0 ? "true" : "false",
                           netboot_enabled() ? "true" : "false",
-                          iscsi_configured() ? "true" : "false");
+                          iscsi_configured() ? "true" : "false",
+                          thermal_camera_enabled() ? "true" : "false");
             return;
         }
 

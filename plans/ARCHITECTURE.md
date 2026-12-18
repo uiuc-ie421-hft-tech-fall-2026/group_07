@@ -73,6 +73,8 @@ Firmware on the isolated boot network has a separate read-only HTTP listener at 
 
 The optional `kvm-bmc` sidecar binds only `127.0.0.1:8002` and caches read-only Redfish observations. kvm-web asynchronously proxies authenticated `GET /api/bmc/health`, `/sensors`, and `/events` to that loopback listener with a bounded response and timeout. The browser never uses port 8002. BMC capability remains false until the target hardware and power path are verified. The same sidecar runs the fan controller (`docs/FANS.md`): it advises from the cached temperatures, and with `FAN_CONTROL=1` and an admin's go-ahead sets Supermicro fan zones over IPMI, handing control back to the BMC on stale telemetry, failure or shutdown.
 
+The optional `kvm-thermal-camera` sidecar (S4, `docs/THERMAL-CAMERA.md`) follows the same rule: it binds only `127.0.0.1:8005`, reads the USB thermal camera, and kvm-web relays authenticated `/api/thermal-camera/*` to it (viewers read; a snapshot needs an operator and is audited by kvm-web). It was made a sidecar rather than kvm-web code to keep camera capture and image encoding out of the process that drives the pins; it has no network access beyond loopback and never reaches a BMC.
+
 The rescue image prints a read-only DMI snapshot. An operator can review and submit it through session-authenticated `POST /api/inventory/manual`; kvm-web stores private snapshots and exposes the latest per machine through `GET /api/inventory`. This manual path does not change the planned boot-net bearer `POST /api/inventory/report`, which remains unimplemented. The maintenance report includes only recorded inventory, findings, and audit evidence.
 
 ```
