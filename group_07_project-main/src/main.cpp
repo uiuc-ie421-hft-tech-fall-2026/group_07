@@ -59,6 +59,46 @@ static const char *s_usb_lun_file = "/sys/kernel/config/usb_gadget/pikvm/functio
 // Present once kvm-usb has set the gadget up; it binds the gadget to the board's UDC.
 static const char *s_usb_udc_file = "/sys/kernel/config/usb_gadget/pikvm/UDC";
 
+// Capability flags describe configuration on this machine, not successful target-side probes.
+// Read on each request so profile and Hub settings changes do not need a web restart.
+static std::string capability_setting(const char *path, const char *key) {
+    std::ifstream file(path);
+    std::string line;
+    const std::string prefix = std::string(key) + "=";
+    while (std::getline(file, line)) {
+        const auto start = line.find_first_not_of(" \t");
+        if (start == std::string::npos || line[start] == '#') continue;
+        line.erase(0, start);
+        if (line.compare(0, prefix.size(), prefix) != 0) continue;
+        std::string value = line.substr(prefix.size());
+        const auto end = value.find_last_not_of(" \t\r");
+        return end == std::string::npos ? "" : value.substr(0, end + 1);
+    }
+    return "";
+}
+
+static bool usb_ncm_configured() {
+    const char *override = std::getenv("KVM_USB_GADGET_ROOT");
+    const std::string root = override ? override : "/sys/kernel/config/usb_gadget/pikvm";
+    struct stat st{};
+    if (lstat((root + "/configs/c.1/ncm.usb0").c_str(), &st) != 0 || !S_ISLNK(st.st_mode)) return false;
+    std::ifstream udc(root + "/UDC");
+    std::string binding;
+    return static_cast<bool>(udc >> binding);  // linked but unbound is not configured for use
+}
+
+static bool agent_configured() {
+    const char *override = std::getenv("KVM_AGENT_CONF");
+    const std::string provider = capability_setting(override ? override : "/etc/kvm/agent.conf", "PROVIDER");
+    return !provider.empty() && provider != "off";
+}
+
+static bool wireguard_configured() {
+    const char *override = std::getenv("KVM_UPLINK_CONF");
+    const char *path = override ? override : "/etc/kvm/uplink.conf";
+    return capability_setting(path, "ENABLE") == "1" && !capability_setting(path, "TARGET").empty();
+}
+
 static volatile std::sig_atomic_t s_running = 1;
 static void stop_server(int) { s_running = 0; }
 
@@ -810,12 +850,15 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             const char *bmc_verified = std::getenv("KVM_BMC_VERIFIED");
             mg_http_reply(c, 200, "Content-Type: application/json\r\n",
                           "{\"gpio\":%s,\"bmc\":%s,\"netboot\":%s,"
-                          "\"iscsi\":%s,\"nfs\":false,\"usb_ncm\":false,"
-                          "\"thermal_camera\":false,\"agent\":false,\"wireguard\":false}\n",
+                          "\"iscsi\":%s,\"nfs\":false,\"usb_ncm\":%s,"
+                          "\"thermal_camera\":false,\"agent\":%s,\"wireguard\":%s}\n",
                           g_gpio.power_pin.configured() ? "true" : "false",
                           bmc_verified && std::strcmp(bmc_verified, "1") == 0 ? "true" : "false",
                           netboot_enabled() ? "true" : "false",
-                          iscsi_configured() ? "true" : "false");
+                          iscsi_configured() ? "true" : "false",
+                          usb_ncm_configured() ? "true" : "false",
+                          agent_configured() ? "true" : "false",
+                          wireguard_configured() ? "true" : "false");
             return;
         }
 

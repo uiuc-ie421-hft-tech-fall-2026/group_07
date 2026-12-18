@@ -99,6 +99,9 @@ class ServerTests(unittest.TestCase):
             "KVM_SESSION_RECHECK_S": "1",
             "KVM_TEST_PIN_LOG": str(self.pin_log),
             "KVM_TEST_LED_STATE": str(self.led_file),
+            "KVM_USB_GADGET_ROOT": str(self.root / "gadget"),
+            "KVM_AGENT_CONF": str(self.root / "agent.conf"),
+            "KVM_UPLINK_CONF": str(self.root / "uplink.conf"),
             "LOG_LEVEL": "error",
         })
         env.update(self.SERVER_ENV.get(self._testMethodName, {}))
@@ -389,6 +392,30 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/auth/logout", cookie=cookie)[0], 200)
         self.assertEqual(self.request("GET", "/api/files", cookie=cookie)[0], 401)
         self.assertEqual(self.request("GET", "/api/auth/verify", cookie=cookie)[0], 401)
+
+    def test_optional_capabilities_follow_machine_configuration(self):
+        cookie = self.login()
+
+        def flags():
+            status, _, body = self.request("GET", "/api/capabilities", cookie=cookie)
+            self.assertEqual(status, 200)
+            return json.loads(body)
+
+        gadget = self.root / "gadget"
+        (gadget / "configs/c.1").mkdir(parents=True)
+        (gadget / "UDC").write_text("")
+        (gadget / "configs/c.1/ncm.usb0").symlink_to("../../functions/ncm.usb0")
+        (self.root / "agent.conf").write_text("# PROVIDER=off\nPROVIDER=openai\n")
+        (self.root / "uplink.conf").write_text("ENABLE=1\nTARGET=198.51.100.1\n")
+        self.assertEqual([flags()[name] for name in ("usb_ncm", "agent", "wireguard")],
+                         [False, True, True])
+
+        (gadget / "UDC").write_text("dummy_udc\n")
+        self.assertTrue(flags()["usb_ncm"])
+        (self.root / "agent.conf").write_text("PROVIDER=off\n")
+        (self.root / "uplink.conf").write_text("ENABLE=0\nTARGET=198.51.100.1\n")
+        self.assertEqual([flags()[name] for name in ("usb_ncm", "agent", "wireguard")],
+                         [True, False, False])
 
     def test_monitor_token_reads_status_and_nothing_else(self):
         token_file = self.root / "run/monitor.token"
