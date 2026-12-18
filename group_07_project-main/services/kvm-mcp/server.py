@@ -775,6 +775,8 @@ NO_DRIVER = ("detect_bmc", "hardware_profile", "lookup_hardware_profile")
 
 def audit_arguments(args):
     """A call's arguments for the audit log: an image URL loses any user name and password."""
+    if "text" in args:
+        args = {**args, "text": "(redacted)"}
     if isinstance(args.get("image"), str):
         args = {**args, "image": re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://|\\\\)[^/\\@]*@", r"\1(removed)@",
                                         args["image"])}

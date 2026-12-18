@@ -514,6 +514,7 @@
     $("selected-server").hidden = !selected;
     $("show-all-servers").setAttribute("href", "/servers.html" + (location.search || ""));
     publishFocus(selectedName);
+    root.serialPanel?.select(selected);
     const attentionOnly = new URLSearchParams(location.search).get("filter") === "attention";
     $("filter-attention").setAttribute("aria-pressed", String(attentionOnly));
     const shown = data.servers.filter(server => server !== selected &&
