@@ -206,7 +206,9 @@ def merge_and_score(paths, output, say=print):
     summary = report["summary"]
     say(f"{summary['hardware_run_count']} hardware runs, median time to recovery "
         f"{summary['hardware_median_time_to_recovery_s']} s, first test correct rate "
-        f"{summary['agent_first_test_correct_rate']}, {summary['incomplete_run_count']} incomplete; "
+        f"{summary['agent_first_test_correct_rate']}, {summary['replay_run_count']} replay runs, "
+        f"replay first test correct rate {summary['replay_agent_first_test_correct_rate']}, "
+        f"{summary['incomplete_run_count']} incomplete; "
         f"M8 needs two: {'yes' if summary['minimum_hardware_runs_recorded'] else 'not yet'}")
     if summary.get("unrecognized_test_ids"):
         say("unrecognized test IDs (typo?): " + ", ".join(summary["unrecognized_test_ids"]))

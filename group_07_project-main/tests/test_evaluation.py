@@ -83,6 +83,51 @@ class EvaluationTest(unittest.TestCase):
             with self.assertRaises(evaluation.EvaluationError):
                 evaluation.score({"runs": [record], "incomplete": [bad]})
 
+    def test_partial_stages_still_have_to_be_chronological(self):
+        record = run("boot", "2026-11-15T12:00:00Z", "2026-11-15T12:05:00Z", None)
+        record.update(detected_at="2026-11-15T12:02:00Z", action_at="2026-11-15T12:01:00Z")
+        with self.assertRaisesRegex(evaluation.EvaluationError, "action_at.*detected_at"):
+            evaluation.score_run(record)
+        record["action_at"] = record["detected_at"]
+        self.assertEqual(evaluation.score_run(record)["intervals_s"],
+                         {"detection_s": 120, "verification_s": 180})
+
+    def test_mixed_accuracy_excludes_missing_answers_and_keeps_modes_separate(self):
+        record = run("live", "2026-11-15T12:00:00Z", "2026-11-15T12:01:00Z", "check_power_state")
+        replay = dict(record, mode="replay", scenario_id="mock", agent_first_test="collect_edac")
+        missing = dict(replay, scenario_id="skip", agent_first_test=None)
+        summary = evaluation.score({"runs": [record, replay, missing]})["summary"]
+        self.assertEqual(summary["agent_first_test_correct_rate"], 0)
+        self.assertEqual(summary["replay_agent_first_test_correct_rate"], 1)
+        self.assertEqual(summary["replay_run_count"], 2)
+        self.assertFalse(summary["minimum_hardware_runs_recorded"])
+
+    def test_wont_boot_replay_is_scorable_and_cannot_count_as_hardware(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "replay.json"
+            command = [sys.executable, str(SCRIPT.with_name("replay_boot.py")), "--output", str(path)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=True)
+            report = json.loads(result.stdout)
+            self.assertEqual(report, evaluation.score(json.loads(path.read_text())))
+            self.assertEqual(report["summary"]["hardware_run_count"], 0)
+            self.assertIsNone(report["summary"]["agent_first_test_correct_rate"])
+            self.assertEqual(report["summary"]["replay_agent_first_test_correct_rate"], 1)
+            self.assertEqual(report["runs"][0]["time_to_recovery_s"], 90)
+            self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
+
+    def test_replay_requires_detection_then_an_os_banner(self):
+        import unittest.mock
+        with unittest.mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            import replay_boot
+            for trace in (replay_boot.TRACE[:-1], replay_boot.TRACE[1:]):
+                report = evaluation.score(replay_boot.replay(trace))
+                self.assertEqual(report["summary"]["incomplete_run_count"], 1)
+                self.assertEqual(report["runs"], [])
+            with unittest.mock.patch.object(replay_boot.triage, "recommend",
+                                            return_value={"next_test": {"id": "collect_edac"}}):
+                report = evaluation.score(replay_boot.replay())
+                self.assertFalse(report["runs"][0]["first_test_correct"])
+
     def test_cli_never_overwrites_existing_report(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

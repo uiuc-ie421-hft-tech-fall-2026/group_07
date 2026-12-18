@@ -17,3 +17,20 @@ Records may also carry the times of each stage (`detected_at`, `approved_at`, `a
 `make test-evaluation` runs fault 1 end to end against the real hub API and the fake X9, with a stand-in for the person who approves.
 
 `score.py` does not inject faults, verify recovery, or judge whether the expected tests were appropriate. An operator must record and review those facts on the actual target.
+
+## Rehearsing the second fault offline
+
+Run `python3 evaluation/replay_boot.py --output runs/boot-replay.json` to save a
+synthetic trace and print its score. Omit `--output` for a read-only rehearsal.
+The script feeds simulated power, video and BMC observations to the same
+`agent/triage.py` rules used for recorded observations. A mock firmware error
+starts triage. A later simulated SSH banner ends the run. Seeing a kernel
+screen alone is insufficient. The timestamps are fixture data. No server,
+credentials, model or boot commands are involved.
+
+`agent_first_test_correct_rate` now covers hardware only. Use
+`replay_agent_first_test_correct_rate` and `replay_run_count` for rehearsals.
+Each rate excludes missing first tests and is null if no test was recorded
+for that mode. Earlier reports pooled both modes, so rescore mixed input
+files before comparing results. Keep replay files separate from manual
+hardware records even though the scorer can combine them.
