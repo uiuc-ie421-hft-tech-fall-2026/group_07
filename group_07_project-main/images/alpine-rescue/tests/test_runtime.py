@@ -100,6 +100,41 @@ class RuntimeTests(unittest.TestCase):
     def marker(self, token="before-reboot"):
         return self.work / "target-01" / f".rescue-probe-{token}" / "marker"
 
+    def test_iscsi_work_storage_is_bound_to_portal_lun_and_iqn(self):
+        iqn = "iqn.2026-12.lan.kvm-hub:rescue"
+        self.write_config(ISCSI_IQN=iqn)
+        session = self.root / "class/iscsi_session/session3"
+        connection = self.root / "class/iscsi_connection/connection3:0"
+        connection.mkdir(parents=True)
+        (connection / "address").write_text("192.168.66.1\n")
+        (connection / "port").write_text("3260\n")
+        block = session / "device/target3:0:0/3:0:0:1/block"
+        (block / "sdb").mkdir(parents=True)
+        login = self.root / "login"
+        login.write_text('#!/bin/sh\necho "$@" > "$RESCUE_WORK_TEST_SYS/args"\n'
+                         'echo "$4" > "$RESCUE_WORK_TEST_SYS/class/iscsi_session/session3/targetname"\n')
+        login.chmod(0o700)
+        line = self.mount_line("/dev/sdb", "ext4", "rw,nodev,nosuid,noexec")
+        self.env.update(RESCUE_WORK_TEST_SYS=str(self.root), RESCUE_WORK_TEST_LOGIN=str(login), TEST_MOUNT_LINE=line)
+        self.run_cli("mount")
+        self.assertIn(f"-t {iqn} -g 1 -a 192.168.66.1 -p 3260", (self.root / "args").read_text())
+        self.assertIn("/dev/sdb", self.calls.read_text())
+        self.assertIn("iSCSI", self.run_cli("status").stdout)
+        self.run_cli("probe-write", "test")
+        self.run_cli("probe-check", "test")
+        for wrong in [line.replace("sdb", "sda"), line.replace("nodev,", ""), line.replace("ext4", "ext3")]:
+            self.mounts.write_text(wrong + "\n")
+            self.run_cli("inventory", ok=False)
+        self.mounts.write_text(line + "\n")
+        (block / "sdc").mkdir()
+        self.run_cli("status", ok=False)
+        (block / "sdc").rmdir()
+        (connection / "address").write_text("192.168.66.2")
+        self.run_cli("status", ok=False)
+        (connection / "address").write_text("192.168.66.1")
+        (session / "targetname").write_text(iqn + "-other")
+        self.run_cli("probe-check", "test", ok=False)
+
     def test_no_local_fallback_when_unmounted(self):
         self.run_cli("status", ok=False)
         self.run_cli("inventory", ok=False)

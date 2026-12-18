@@ -789,6 +789,20 @@ class HubApiTest(GatewayCase):
         self.assertEqual(status, 404)
         self.assertEqual(self.work.read_state()["power"], "on")
 
+    def test_revoked_operator_cannot_use_cached_fleet_role_for_power_or_serial(self):
+        for action in ("power", "serial"):
+            with self.subTest(action=action), mock.patch.dict(FakeConsole.USERS):
+                cookie = "session=temporary-" + action
+                FakeConsole.USERS[cookie] = {"user": "temporary", "role": "operator"}
+                headers = {"Cookie": cookie}
+                self.assertTrue(self.json_request("GET", "/hub/api/fleet", headers=headers)[1]["can_control"])
+                del FakeConsole.USERS[cookie]
+                body = {"host": "127.0.0.1", "key": "enter"} if action == "serial" else {
+                    "action": "soft", "confirm": {"server": "x9-lab", "host": "127.0.0.1", "action": "soft"}}
+                self.assertEqual(self.json_request("POST", "/hub/api/bmc/x9-lab/" + action, body, headers)[0], 401)
+        self.assertEqual(self.work.read_state()["power"], "on")
+        self.assertFalse(self.work.read_state().get("sol_input"))
+
     def test_server_power_checks_role_target_and_confirmation_before_audited_action(self):
         path = "/hub/api/bmc/x9-lab/power"
         confirm = {"server": "x9-lab", "host": "127.0.0.1", "action": "soft"}

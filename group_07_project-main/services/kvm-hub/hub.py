@@ -656,7 +656,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def console_api(self, method, path):
         try:
-            user = self.service.console_user(self.headers.get("Cookie", ""), fresh=path.endswith("/serial"))
+            # A revoked operator session must not outlive sign-out in the fleet cache.
+            fresh = path.endswith(("/serial", "/power"))
+            user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
                                   {"Retry-After": "5"})

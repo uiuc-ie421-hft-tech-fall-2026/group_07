@@ -148,3 +148,23 @@ The authenticated boot catalog can register the bundle's `meta.json` boot URL an
 - [Alpine initramfs implementation](https://git.alpinelinux.org/mkinitfs/plain/initramfs-init.in?h=3.14.1): `alpine_repo`, `apkovl`, default service setup and package installation.
 - [Alpine modloop service](https://git.alpinelinux.org/aports/plain/main/openrc/modloop.initd?h=3.24-stable): module image and signature handling.
 - [Debian NFS server configuration](https://manpages.debian.org/trixie/nfs-common/nfs.conf.5.en.html) and [export options](https://manpages.debian.org/unstable/nfs-kernel-server/exports.5.en.html).
+
+## Optional iSCSI work disk
+
+When the hub lacks NFSD, the Alpine RAM image can mount an existing whole-device ext4
+filesystem exported by tgt as LUN 1. Keep the root in RAM and use a dedicated LUN for
+one target only. An ordinary ext4 filesystem cannot be shared between live initiators.
+Use an isolated boot network and restrict the portal to that target. There is no CHAP.
+A newly created empty LUN needs separate provisioning. The helper never formats a disk.
+
+1. Use the Docker staging command above with `-e RESCUE_ISCSI=1` before the image name.
+   This includes open-iscsi and verifies iscsistart in the offline installation.
+2. Set `"iscsi_iqn": "iqn.2026-12.lan.kvm-hub:rescue"` in the target JSON, substituting the
+   exact exported IQN. Build the image normally. Omit the field to keep NFS.
+3. Boot Alpine over HTTP. Run `rescue-work mount` then `rescue-work status`. The helper
+   uses the boot server address, TCP 3260, portal group 1 and the exact IQN. It requires
+   iscsi_tcp, ext4 and one matching LUN 1 in sysfs. It does not guess a local device name.
+4. Write a unique marker with `rescue-work probe-write trial1`, run `sync`, and unmount
+   /work before a scheduled reboot. Mount again and run `rescue-work probe-check trial1`.
+   Retain both outputs and the target identity. A verified marker on the actual target
+   is still required for hardware acceptance.

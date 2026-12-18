@@ -122,6 +122,23 @@ class BuilderTests(unittest.TestCase):
                     result[name] = (archive.extractfile(member).read(), member)
         return result
 
+    def test_iscsi_requires_an_initiator_and_does_not_publish_nfs_exports(self):
+        self.config["iscsi_iqn"] = "iqn.2026-12.lan.kvm-hub:rescue"
+        self.save_inputs()
+        self.assert_build_rejected_cleanly()
+        package = self.packages / ARCH / "open-iscsi-2.1.13-r0.apk"
+        package.write_bytes(b"fixture")
+        self.packages_manifest["files"][f"{ARCH}/{package.name}"] = sha256(package)
+        self.save_inputs()
+        self.build()
+        overlay = self.overlay()
+        self.assertIn(b"open-iscsi", overlay["etc/apk/world"][0])
+        self.assertIn(b"ISCSI_IQN=iqn.2026-12.lan.kvm-hub:rescue", overlay["etc/kvm-rescue.conf"][0])
+        self.assertFalse((self.output / "nfs").exists())
+        self.assertEqual(json.loads((self.output / "meta.json").read_text())["persistence"], "iscsi-work")
+        with self.assertRaises(ValueError):
+            builder_module().configuration(dict(self.config, iscsi_iqn="bad\nWORK_DIR=/tmp"))
+
     def test_build_contains_verified_local_artifacts_and_repository(self):
         self.build()
         for name in ASSET_NAMES:
