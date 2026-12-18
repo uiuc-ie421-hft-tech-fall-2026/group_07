@@ -3,9 +3,11 @@ from test_hub_gateway import GatewayCase
 
 class SerialTest(GatewayCase):
     def test_roles_input_and_output(self):
+        endpoint = self.service.fleet.describe("x9-lab")["endpoint"]
+
         def send(role="op", **fields):
             return self.json_request("POST", "/hub/api/bmc/x9-lab/serial",
-                                     {"host": "127.0.0.1", **fields}, {"Cookie": "session=" + role})
+                                     {"host": "127.0.0.1", "endpoint": endpoint, **fields}, {"Cookie": "session=" + role})
 
         self.assertEqual(send("gone")[0], 401)
         self.assertEqual(send("view", key="down")[0], 403)

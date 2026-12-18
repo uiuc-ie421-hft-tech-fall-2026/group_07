@@ -539,8 +539,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return self.send_json(415, {"error": "Expected JSON"})
         body = self.read_json()
-        if set(body) - {"key", "text", "host"} or body.get("host") != target["host"]:
+        if set(body) - {"key", "text", "host", "endpoint"} or body.get("host") != target["host"]:
             return self.send_json(400, {"error": "Check the selected server and input"})
+        if body.get("endpoint") != target_config.control_endpoint(target):
+            return self.send_json(409, {"error": "Serial endpoint changed. Refresh the server page."})
         args = {"server": server, "seconds": 2}
         key, text = body.get("key"), body.get("text")
         if "key" in body:
@@ -849,7 +851,9 @@ class Handler(BaseHTTPRequestHandler):
                 if action not in ("on", "soft", "reset", "cycle", "off"):
                     return self.send_json(400, {"error": "unknown power action"})
                 # Bind the confirmation to the address the operator saw, even after a config change.
-                if body.get("confirm") != {"server": server, "host": target["host"], "action": action}:
+                expected = {"server": server, "host": target["host"], "action": action,
+                            "endpoint": target_config.control_endpoint(target)}
+                if body.get("confirm") != expected:
                     return self.send_json(409, {"error": "Check the server address and confirm the power action again."})
                 try:
                     result, _ = service.hub.call("power", {"server": server, "action": action},

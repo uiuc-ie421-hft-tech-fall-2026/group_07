@@ -430,16 +430,19 @@
   function powerControls(server) {
     const group = el("div", { class: "fleet-power", role: "group", "aria-label": "Power for " + server.name });
     const state = powerState.get(server.name);
+    const route = server.endpoint;
+    const destination = server.host + ", IPMI port " + route.ipmi_port +
+      (route.redfish !== "off" ? ", Redfish " + route.redfish : "");
     for (const [action, label, warning] of powerActions) {
       const button = el("button", { class: action === "off" ? "btn btn-danger-text" : "btn", type: "button" }, label);
       button.disabled = !!state?.busy;
       button.addEventListener("click", async () => {
         if (powerState.get(server.name)?.busy) return;
-        if (!root.confirm(label + " " + server.name + " (BMC " + server.host + ")?\n\n" + warning)) return;
+        if (!root.confirm(label + " " + server.name + " (BMC " + destination + ")?\n\n" + warning)) return;
         powerState.set(server.name, { busy: true, message: label + " requested…" });
         renderPage(page.data);
         try {
-          const confirm = { server: server.name, host: server.host, action };
+          const confirm = { server: server.name, host: server.host, endpoint: route, action };
           await api("bmc/" + encodeURIComponent(server.name) + "/power",
             { method: "POST", body: JSON.stringify({ action, confirm }) });
           powerState.set(server.name, { message: label + " sent. Check the power state after the server responds." });
@@ -488,7 +491,7 @@
     const sub = [server.description, selectable && server.host].filter(Boolean).join(" · ");
     if (sub) node.appendChild(el("p", { class: "fleet-sub" }, sub));
 
-    if (!selectable && data.can_control && server.host && ["control", "full"].includes(server.access)) {
+    if (!selectable && data.can_control && server.host && server.endpoint && ["control", "full"].includes(server.access)) {
       node.appendChild(powerControls(server));
     }
     const note = noteFor(data, server.name);

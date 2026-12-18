@@ -805,7 +805,17 @@ class HubApiTest(GatewayCase):
 
     def test_server_power_checks_role_target_and_confirmation_before_audited_action(self):
         path = "/hub/api/bmc/x9-lab/power"
-        confirm = {"server": "x9-lab", "host": "127.0.0.1", "action": "soft"}
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        confirm = {"server": "x9-lab", "host": "127.0.0.1", "action": "soft", "endpoint": endpoint}
+        target = self.service.hub.targets["x9-lab"]
+        for change in ({"ipmi_port": 6623}, {"redfish": "https://other.invalid:8443"}, {"driver": "redfish"}):
+            with mock.patch.dict(target, change):
+                request = {"action": "soft", "confirm": confirm}
+                self.assertEqual(self.json_request("POST", path, request, self.OPERATOR)[0], 409)
+                serial = {"host": confirm["host"], "endpoint": endpoint, "key": "enter"}
+                self.assertEqual(self.json_request("POST", path.replace("/power", "/serial"),
+                                                   serial, self.OPERATOR)[0], 409)
         body = {"action": "soft", "confirm": confirm}
         viewer = {"Cookie": "session=view"}
         self.assertFalse(self.json_request("GET", "/hub/api/fleet", headers=viewer)[1]["can_control"])

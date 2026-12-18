@@ -232,8 +232,14 @@ class ThermalTuner:
     def _names(self, host):
         """The hub's names for the server whose BMC is at `host` (kvm-mcp's targets)."""
         targets = getattr(self.hub, "targets", None) or {}
-        return sorted(name for name, target in targets.items()
-                      if host and isinstance(target, dict) and target.get("host") == host)
+        names = sorted(name for name, target in targets.items()
+                       if host and isinstance(target, dict) and target.get("host") == host)
+        # /identity supplies a host, not a port or a Redfish base URL. Two
+        # different routes on that host cannot be attributed to one board.
+        if len({(targets[n].get("ipmi_port", 623), targets[n].get("redfish", "auto"),
+                 targets[n].get("web", "auto")) for n in names}) > 1:
+            return []
+        return names
 
     def machine(self, server=None):
         """The server the sidecar's fan controller is on, as its BMC reports it now. With `server`, refuse

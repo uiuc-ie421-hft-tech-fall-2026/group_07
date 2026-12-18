@@ -121,7 +121,7 @@ The BMC reply acknowledges the command. Use **Check now** to verify the final st
 
 `POST /hub/api/bmc/<server>/power` takes JSON with `action` (on, soft, reset, cycle, off)
 and `confirm` containing the same action, server name as `server` and configured address as
-`host`. The hub checks the console role and passes the command through the audited MCP
+`host`, plus the fleet entry’s `endpoint` (IPMI port, Redfish base and driver). A changed route requires a fresh confirmation. The hub checks the console role and passes the command through the audited MCP
 power tool, which also enforces target access.
 
 Focused, the page reads top to bottom: the server's card, its agent summary and routine check side by
@@ -242,5 +242,5 @@ text after confirmation. Enter is a separate key. Avoid secrets because the host
 input. The audit records the actor and key or redacted text. A busy session has no takeover
 button. Wait for its owner to disconnect.
 
-The browser posts JSON to `/hub/api/bmc/<server>/serial` with the configured `host` and
+The browser posts JSON to `/hub/api/bmc/<server>/serial` with the fleet entry’s `host` and `endpoint`, plus
 optionally one of `key` or `text`. The hub uses the same bounded serial_console tool as MCP.

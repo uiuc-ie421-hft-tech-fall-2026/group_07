@@ -21,8 +21,10 @@
   }
 
   function select(server) {
-    if (target?.name === server?.name && target?.host === server?.host && target?.access === server?.access) return;
-    target = server ? { name: server.name, host: server.host, access: server.access } : null;
+    if (target?.name === server?.name && target?.host === server?.host && target?.access === server?.access &&
+        JSON.stringify(target?.endpoint) === JSON.stringify(server?.endpoint)) return;
+    target = server?.endpoint ? { name: server.name, host: server.host, access: server.access,
+      endpoint: server.endpoint } : null;
     el("serial-panel").open = false;
     input.value = "";
     key.value = "enter";
@@ -38,7 +40,7 @@
     const current = target;
     if (!current || buttons[0].disabled) return;
     if (Object.keys(body).length && (el("serial-controls").hidden ||
-        !root.confirm("Send " + (body.key || "text") + " to " + current.name + " (" + current.host + ")?"))) return;
+        !root.confirm("Send " + (body.key || "text") + " to " + current.name + " (" + current.host + ", IPMI port " + current.endpoint.ipmi_port + ")?"))) return;
     buttons.forEach(button => { button.disabled = true; });
     status.textContent = "Waiting for " + current.name + "…";
     el("serial-screen").hidden = el("serial-history").hidden = true;
@@ -46,7 +48,7 @@
     try {
       const response = await fetch("/hub/api/bmc/" + encodeURIComponent(current.name) + "/serial", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ host: current.host, ...body })
+        body: JSON.stringify({ host: current.host, endpoint: current.endpoint, ...body })
       });
       const data = await response.json();
       if (current !== target) return;

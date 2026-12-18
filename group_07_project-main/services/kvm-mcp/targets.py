@@ -276,6 +276,16 @@ def allows(target, level):
     return ACCESS_LEVELS.index(target["access"]) >= ACCESS_LEVELS.index(level)
 
 
+def control_endpoint(target):
+    """Public routing fields that must still match when a browser submits an action."""
+    redfish = target.get("redfish") or "auto"
+    if redfish == "auto":
+        web = target.get("web") or ""
+        redfish = web if web.startswith("https://") else "https://" + target["host"]
+    return {"ipmi_port": target.get("ipmi_port", 623), "redfish": redfish,
+            "driver": target.get("driver", "auto")}
+
+
 def public(target):
     """A target's settings without its credentials."""
     return {key: value for key, value in target.items() if key not in ("password",)}

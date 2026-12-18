@@ -124,7 +124,7 @@ async function openPage(hash, summary, canControl = false) {
   const pushed = [];
   const events = {};
   const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", host: "192.0.2.10", access: "control", state: "attention", attention: ["VBAT is non-recoverable"] },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" }, access: "control", state: "attention", attention: ["VBAT is non-recoverable"] },
       { name: "x9-lab", host: "192.0.2.9", access: "read", state: "attention", attention: ["FAN2 is warning"] }],
     summary: summary || { ...SUMMARY, servers: { ...SUMMARY.servers, x10: "<b>On</b>; VBAT is non-recoverable" } } };
   const context = vm.createContext({
@@ -398,7 +398,7 @@ test("power actions are for the selected writable BMC only and require confirmat
     return original(url, options);
   };
   context.confirm = message => {
-    assert.match(message, /Reboot x10 .*192.0.2.10/);
+    assert.match(message, /Reboot x10 .*192.0.2.10.*6623.*bmc:8443/);
     assert.match(message, /Unsaved data/);
     return false;
   };
@@ -410,7 +410,7 @@ test("power actions are for the selected writable BMC only and require confirmat
   await sent;
   await settle();
   assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
-    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10" } }],
+    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }],
     ["/hub/api/fleet/refresh", { server: "x10" }]]);
   assert.match(text(selected), /Reboot sent/);
   location.hash = "#server-x9-lab";

@@ -161,7 +161,7 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/hub/api/bmc/:server/power` | The selected server card calls kvm-hub with JSON `{action, confirm: {server, host, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
+| POST | `/hub/api/bmc/:server/power` | The selected server card calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
 | GET | `/api/bmc/health` | Loopback sidecar cache via authenticated kvm-web proxy; includes `configured`, `reachable`, `stale`, `observed_at`, power and firmware. |
 | GET | `/api/bmc/sensors` | `{reachable,stale,observed_at,sensors[]}`; values may be null. |
 | GET | `/api/bmc/events` | `{reachable,stale,observed_at,events[]}`; optional `?since=YYYY-MM-DDTHH:MM:SSZ`. |

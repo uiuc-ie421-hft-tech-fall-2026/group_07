@@ -176,11 +176,11 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
 
     process, fd = (spawn or default_spawn)(argv, env)
     output = bytearray()
-    # Set when the BMC refused because someone else's SOL payload is active: closing the
-    # payload then would end their session, which only takeover=true may do.
-    someone_elses = False
+    # A live ipmitool process alone is not proof of SOL ownership.
+    activated = False
+    banner = b"[SOL Session operational."
 
-    def pump(duration):
+    def pump(duration, until_active=False):
         end = time.monotonic() + duration
         while len(output) < max_bytes:
             remaining = end - time.monotonic()
@@ -196,16 +196,20 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
             if not data:
                 return
             output.extend(data)
+            if until_active and banner in output:
+                return
 
     try:
         pump(settle)
-        if process.poll() is not None:
+        if banner not in output and process.poll() is None:
+            pump(seconds, until_active=True)
+        if banner not in output or process.poll() is not None:
             text_out = output.decode("latin-1", "replace")
             kind, explanation = classify_stderr(text_out)
             if kind == "busy" and not takeover:
-                someone_elses = True
                 explanation += "; pass takeover=true to end it"
             raise IpmiError(f"SOL did not start: {explanation}", kind, text_out[-400:])
+        activated = True
         sent = 0
         for chunk in chunks:
             os.write(fd, chunk)
@@ -213,7 +217,8 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
             pump(0.4)
         pump(seconds)
     finally:
-        if process.poll() is None:
+        running = process.poll() is None
+        if running:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except (OSError, AttributeError):
@@ -226,7 +231,7 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
             os.close(fd)
         except OSError:
             pass
-        if not someone_elses:
+        if activated and running:
             try:
                 ipmitool.run("sol", "deactivate", timeout=10)
             except IpmiError:
