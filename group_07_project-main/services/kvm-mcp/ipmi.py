@@ -493,6 +493,12 @@ class IpmiDriver:
     def set_boot_device(self, device, persistent=False, efi=False):
         if device not in BOOT_DEVICES:
             raise IpmiError(f"boot device must be one of {', '.join(BOOT_DEVICES)}", "invalid")
+        if device == "none":
+            # `chassis bootdev none` leaves the boot-flags-valid bit (and with it perhaps a boot-mode
+            # override) set on some BMCs. Write boot flags with bit 7 clear instead: Set System Boot
+            # Options, parameter 5, five zero data bytes (IPMI Table 28-14).
+            self.ipmi.raw(0x00, 0x08, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, timeout=15)
+            return {"device": device, "persistent": False, "efi": False, "bmc_reply": "boot flags invalidated"}
         options = []
         if persistent:
             options.append("persistent")

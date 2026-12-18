@@ -358,6 +358,12 @@ class X9DriverTest(unittest.TestCase):
         self.assertEqual(self.driver.boot_device()["device"], "Force PXE")
         self.driver.set_boot_device("pxe", persistent=True, efi=True)
         self.assertEqual(self.work.read_state()["bootdev"], ["pxe", "options=persistent,efiboot"])
+        cleared = self.driver.set_boot_device("none", persistent=True, efi=True)
+        self.assertEqual((cleared["persistent"], cleared["efi"], cleared["bmc_reply"]),
+                         (False, False, "boot flags invalidated"))
+        self.assertEqual(self.work.read_state()["bootdev"], ["none", "flags-invalidated"])
+        self.assertEqual(self.work.read_state()["calls"][-1]["argv"][-9:],
+                         ["raw", "0x00", "0x08", "0x05", "0x00", "0x00", "0x00", "0x00", "0x00"])
         result = self.driver.power("soft")
         self.assertEqual(result["power_before"], "on")
         self.assertEqual(self.driver.power_state(), "off")

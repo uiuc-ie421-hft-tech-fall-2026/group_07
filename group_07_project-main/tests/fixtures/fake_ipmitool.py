@@ -245,7 +245,10 @@ def main():
         return
     elif command[:1] == ["raw"]:
         request = [int(value, 16) for value in command[1:]]
-        if request[:3] == [0x30, 0x45, 0x00]:
+        if request == [0x00, 0x08, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]:
+            state["bootdev"] = ["none", "flags-invalidated"]
+            out = "\n"
+        elif request[:3] == [0x30, 0x45, 0x00]:
             out = " %02x\n" % state.get("fan_mode", 0)
         elif request[:3] == [0x30, 0x45, 0x01]:
             state["fan_mode"] = request[3]

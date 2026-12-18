@@ -547,6 +547,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(self.hub_calls[-1][:3], ("POST", "/hub/api/vmedia/x9-lab", cookie))
         self.assertEqual(json.loads(self.hub_calls[-1][3]), payload)
+        boot = {"server": "x9-lab", "action": "boot", "image": "smb://hub/vmedia/rescue.iso",
+                "efi": True, "persistent": False}
+        status, _, body = self.request("POST", "/api/bmc/virtual-media", boot, headers={"Cookie": cookie})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.hub_calls[-1][:3], ("POST", "/hub/api/vmedia/x9-lab", cookie))
+        self.assertEqual(json.loads(self.hub_calls[-1][3]), boot)
 
         count = len(self.hub_calls)
         self.assertEqual(self.request("GET", "/api/bmc/virtual-media?server=../other")[0], 400)

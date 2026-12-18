@@ -240,6 +240,11 @@ class RedfishDriverTests(unittest.TestCase):
         self.driver.set_boot_device("pxe", efi=True)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
             "BootSourceOverrideTarget": "Pxe", "BootSourceOverrideEnabled": "Once", "BootSourceOverrideMode": "UEFI"}}))
+        cleared = self.driver.set_boot_device("none", persistent=True, efi=True)
+        self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
+            "BootSourceOverrideTarget": "None", "BootSourceOverrideEnabled": "Disabled"}}))
+        self.assertEqual((cleared["persistent"], cleared["efi"], cleared["bmc_reply"]),
+                         (False, False, "Boot override disabled"))
 
     def test_identify_uses_indicator_led_on_older_services(self):
         self.driver.identify(seconds=15)
