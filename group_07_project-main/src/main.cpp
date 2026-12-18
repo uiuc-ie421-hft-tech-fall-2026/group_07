@@ -64,17 +64,22 @@ static const char *s_usb_udc_file = "/sys/kernel/config/usb_gadget/pikvm/UDC";
 static std::string capability_setting(const char *path, const char *key) {
     std::ifstream file(path);
     std::string line;
-    const std::string prefix = std::string(key) + "=";
+    std::string found;
     while (std::getline(file, line)) {
         const auto start = line.find_first_not_of(" \t");
         if (start == std::string::npos || line[start] == '#') continue;
         line.erase(0, start);
-        if (line.compare(0, prefix.size(), prefix) != 0) continue;
-        std::string value = line.substr(prefix.size());
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        const auto key_end = line.find_last_not_of(" \t", equals - 1);
+        if (key_end == std::string::npos || line.substr(0, key_end + 1) != key) continue;
+        std::string value = line.substr(equals + 1);
+        const auto value_start = value.find_first_not_of(" \t");
+        value = value_start == std::string::npos ? "" : value.substr(value_start);
         const auto end = value.find_last_not_of(" \t\r");
-        return end == std::string::npos ? "" : value.substr(0, end + 1);
+        found = end == std::string::npos ? "" : value.substr(0, end + 1);
     }
-    return "";
+    return found;
 }
 
 static bool usb_ncm_configured() {

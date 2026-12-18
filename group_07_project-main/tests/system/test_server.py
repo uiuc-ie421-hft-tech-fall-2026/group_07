@@ -405,8 +405,8 @@ class ServerTests(unittest.TestCase):
         (gadget / "configs/c.1").mkdir(parents=True)
         (gadget / "UDC").write_text("")
         (gadget / "configs/c.1/ncm.usb0").symlink_to("../../functions/ncm.usb0")
-        (self.root / "agent.conf").write_text("# PROVIDER=off\nPROVIDER=openai\n")
-        (self.root / "uplink.conf").write_text("ENABLE=1\nTARGET=198.51.100.1\n")
+        (self.root / "agent.conf").write_text("# PROVIDER=off\nPROVIDER=off\n PROVIDER = openai \n")
+        (self.root / "uplink.conf").write_text("ENABLE=0\n ENABLE = 1\nTARGET=198.51.100.1\n")
         self.assertEqual([flags()[name] for name in ("usb_ncm", "agent", "wireguard")],
                          [False, True, True])
 
