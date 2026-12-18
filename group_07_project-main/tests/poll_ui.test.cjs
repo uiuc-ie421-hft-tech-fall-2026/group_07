@@ -76,6 +76,27 @@ test("every() runs on its interval and sets no timer while the tab is hidden", a
   assert.equal(runs, 5);
 });
 
+test("runNow() runs at once though not due, and a wake event after it does not put it off", async () => {
+  const h = harness();
+  let runs = 0;
+  const loop = h.poll.every(60000, () => { runs += 1; }, { immediate: true });
+  await h.advance(0);
+  assert.equal(runs, 1);
+  await h.advance(10000);
+  loop.runNow();
+  h.fire("visibilitychange");      // a kick re-times to the due time; runNow's stays
+  await h.advance(0);
+  assert.equal(runs, 2);
+  await h.advance(59999);
+  assert.equal(runs, 2, "the next run waits a whole interval");
+  await h.advance(1);
+  assert.equal(runs, 3);
+  h.doc.hidden = true;
+  loop.runNow();
+  await h.advance(0);
+  assert.equal(runs, 3, "a hidden tab does not run");
+});
+
 test("a panel-gated loop waits for its tab and its wake event", async () => {
   const section = { tab: "monitoring", hidden: true, closest: () => null };
   const h = harness({ sections: [section] });

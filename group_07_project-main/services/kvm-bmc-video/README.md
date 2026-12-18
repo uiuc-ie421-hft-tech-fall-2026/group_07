@@ -30,7 +30,10 @@ bridge never repeats or logs the name a browser sent.
 `access` in `bmc-targets.ini` decides what the console may do on that server. With
 `access = read` (the default) the bridge drops the browser's key, pointer and
 clipboard messages before they reach the BMC; the screen and the messages viewing
-needs (SetPixelFormat, SetEncodings, FramebufferUpdateRequest) still pass. With
+needs (SetPixelFormat, SetEncodings, FramebufferUpdateRequest, and ATEN's video
+start `37 07 07 80`, which the page sends once before its first update request)
+still pass. Without that video start a BMC may keep the session open and never
+draw. With
 `access = control` or `full` everything passes. The console page also turns its
 input and Wake button off for a view-only server, but the bridge enforces it
 whatever the page does.
@@ -44,6 +47,11 @@ a reload to take over again. Automatic reconnects do not take over: they are clo
 with 4010 `Viewer already open`. Viewers of different servers never wait for or
 displace each other, and each server has its own readiness check, since an X9
 allows few web sessions.
+
+A viewer that fails before video starts is closed with the step it stopped at, so
+the page can say why: 4011 the BMC's web login failed, 4012 its iKVM port did not
+answer, 4013 the iKVM handshake failed. The journal line names the step too
+(`iKVM connection ended: x9-lab login TimeoutError`).
 
 `/bmc-vnc` accepts a browser whose Origin is the Host Caddy passes on, or one
 of the names in `EXTRA_HOSTS` (from `/etc/kvm/hub-network.conf`) or
@@ -118,6 +126,11 @@ Capture video and the hub's own keyboard and mouse reach the machine the IP-KVM
 is cabled to. For a named server they are used only when the rack layout marks
 that server as the console's machine; otherwise they stay off and say why, so a
 picture or a keystroke never goes to a machine other than the one shown. While
-nothing is on screen the stage shows the server, the sources tried, the last
-readiness answer with its time, the capture state (for example "No video capture
-device is detected on the hub") and a **Retry** button.
+nothing is on screen the stage says so in plain words: the server, the sources
+tried, how far the BMC video got ("Connecting to x9-lab's BMC video…",
+"Connected, but no picture yet", or "Couldn't connect at <time>: <why>"), why
+the hub's capture is not used ("The hub's HDMI capture and keyboard are cabled to
+x10, not x9-lab"), and a **Retry** button. `bmc-console.html` reports each step
+("connecting", "connected") and the reason a viewer failed. It gives up on a BMC
+that does not finish the handshake in 45 s or draw in 20 s; the console gives up
+on a page that reports nothing for 60 s.

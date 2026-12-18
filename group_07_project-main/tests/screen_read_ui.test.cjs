@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, modelName, settingsLine, readHint, rawJson } =
-  require("../web/screen_read.js");
+const { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, modelName, settingsLine, readHint, rawJson,
+  consoleLink } = require("../web/screen_read.js");
 const { element, documentDouble, settle } = require("./dom_double.cjs");
 
 const NOW = Date.parse("2026-12-15T12:00:00Z");
@@ -76,10 +76,12 @@ test("raw JSON is the API's answer for one server, pretty-printed", () => {
   assert.equal(rawJson(null, settings, true), "");
 });
 
-function page(canRead, servers) {
+// `options.controls` loads page_controls.js first, as servers.html does; `options.focus` is the server
+// servers.js focused the page on.
+function page(canRead, servers, options = {}) {
   const ids = ["screen-card", "screen-server", "screen-read", "screen-state", "screen-meta", "screen-fields",
     "screen-text", "screen-text-box", "screen-frame", "screen-settings", "screen-hint", "screen-error",
-    "screen-raw-toggle", "screen-raw-box", "screen-raw", "screen-raw-copy", "screen-raw-copied"];
+    "screen-raw-toggle", "screen-raw-box", "screen-raw", "screen-raw-copy", "screen-raw-copied", "screen-console"];
   const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
   nodes["screen-card"].hidden = true;
   nodes["screen-raw-box"].hidden = true;
@@ -87,8 +89,8 @@ function page(canRead, servers) {
   const document = documentDouble(nodes);
   const requests = [];
   let reads = 0;   // the model calls the hub reports: one more after each screen read
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/screen_read.js"), "utf8"), {
-    document,
+  const context = vm.createContext({
+    document, kvmServerFocus: options.focus,
     navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
     fetch: async (url, options) => {
       const method = (options && options.method) || "GET";
@@ -103,7 +105,10 @@ function page(canRead, servers) {
       return { ok: true, status: 200, json: async () => ({ server: "x9", reading: BIOS }) };
     },
   });
-  return { nodes, document, requests, copied };
+  for (const name of options.controls ? ["page_controls.js", "screen_read.js"] : ["screen_read.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../web", name), "utf8"), context);
+  }
+  return { nodes, document, requests, copied, context };
 }
 
 test("operators read a screen and see the reading next to its frame", async () => {
@@ -166,7 +171,7 @@ test("Raw JSON shows and copies the selected server's API answer", async () => {
   await document.ready();
   await settle();
   assert.equal(nodes["screen-raw-box"].hidden, true);
-  assert.equal(nodes["screen-raw-toggle"].textContent, "");     // the page's own label until opened
+  assert.equal(nodes["screen-raw-toggle"].textContent, "");     // the page's own "Show raw JSON" until opened
   nodes["screen-raw-toggle"].listeners.click();
   assert.equal(nodes["screen-raw-box"].hidden, false);
   assert.equal(nodes["screen-raw-toggle"].getAttribute("aria-expanded"), "true");
@@ -186,5 +191,76 @@ test("Raw JSON shows and copies the selected server's API answer", async () => {
     { server: "x9-lab", reading: null, has_frame: false, capture: false }]);
   nodes["screen-raw-toggle"].listeners.click();
   assert.equal(nodes["screen-raw-box"].hidden, true);
-  assert.equal(nodes["screen-raw-toggle"].textContent, "Raw JSON");
+  assert.equal(nodes["screen-raw-toggle"].textContent, "Show raw JSON");
+});
+
+// The labels a stacked button holds, and the one it shows.
+function labels(button) {
+  return { all: button.children.map((span) => [span.dataset.label, span.textContent]),
+    current: button.children.filter((span) => /\bis-current\b/.test(span.className)).map((span) => span.textContent),
+    hidden: button.children.filter((span) => span.attributes["aria-hidden"] === "true").map((span) => span.dataset.label) };
+}
+
+test("the raw JSON toggle says Show or Hide and keeps one width", async () => {
+  const { nodes, document } = page(true, [{ server: "x10", reading: BIOS, has_frame: true }], { controls: true });
+  await document.ready();
+  await settle();
+  const toggle = nodes["screen-raw-toggle"];
+  toggle.listeners.click();
+  // Both labels stay in the button, stacked in one cell (.btn-stack): only which one shows changes.
+  assert.match(toggle.className, /\bbtn-stack\b/);
+  assert.deepEqual(labels(toggle), { all: [["show", "Show raw JSON"], ["hide", "Hide raw JSON"]], current: ["Hide raw JSON"],
+    hidden: ["show"] });
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  toggle.listeners.click();
+  assert.deepEqual(labels(toggle), { all: [["show", "Show raw JSON"], ["hide", "Hide raw JSON"]], current: ["Show raw JSON"],
+    hidden: ["hide"] });
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(nodes["screen-raw-box"].hidden, true);
+});
+
+test("the console link opens the selected server's BMC console, view only where it must be", async () => {
+  assert.deepEqual(consoleLink({ server: "x10", access: "control" }, true),
+    { href: "/#console=x10", viewOnly: false, key: "control", label: "Take control" });
+  assert.equal(consoleLink({ server: "x10", access: "full" }, true).label, "Take control");
+  assert.deepEqual(consoleLink({ server: "x9-lab", access: "read" }, true),
+    { href: "/#console=x9-lab", viewOnly: true, key: "view", label: "Open console (view only)" });
+  assert.equal(consoleLink({ server: "x10", access: "control" }, false).label, "Open console (view only)");  // a viewer
+  assert.equal(consoleLink({ server: "x10" }, true).label, "Take control");   // an older hub: the console decides
+  assert.equal(consoleLink({ server: "../x" }, true), null);                  // not a bmc-targets.ini name
+  assert.equal(consoleLink(null, true), null);
+
+  const { nodes, document } = page(true, [
+    { server: "x10", reading: BIOS, has_frame: true, access: "control" },
+    { server: "x9-lab", reading: null, has_frame: false, access: "read" },
+  ], { controls: true });
+  await document.ready();
+  await settle();
+  const open = nodes["screen-console"];
+  assert.equal(open.hidden, false);
+  assert.equal(open.attributes.href, "/#console=x10");
+  const both = [["control", "Take control"], ["view", "Open console (view only)"]];
+  assert.deepEqual(labels(open), { all: both, current: ["Take control"], hidden: ["view"] });
+  assert.match(open.className, /\bbtn-stack\b/);   // one width for both labels, so it does not change size between servers
+  nodes["screen-server"].value = "x9-lab";
+  nodes["screen-server"].listeners.change();
+  assert.equal(open.attributes.href, "/#console=x9-lab");
+  assert.deepEqual(labels(open), { all: both, current: ["Open console (view only)"], hidden: ["control"] });
+});
+
+test("viewers get a view-only console link, and the panel follows the page's focus", async () => {
+  const servers = [{ server: "x10", reading: BIOS, has_frame: true, access: "control" },
+    { server: "x9-lab", reading: null, has_frame: false, access: "control" }];
+  const { nodes, document } = page(false, servers, { focus: "x9-lab" });
+  await document.ready();
+  await settle();
+  assert.equal(nodes["screen-server"].value, "x9-lab");       // the focused server, not the first with a reading
+  assert.equal(nodes["screen-read"].hidden, true);
+  assert.equal(nodes["screen-console"].textContent, "Open console (view only)");
+  assert.equal(nodes["screen-console"].attributes.href, "/#console=x9-lab");
+  document.dispatchEvent({ type: "servers:focus", detail: { server: "x10" } });
+  assert.equal(nodes["screen-server"].value, "x10");
+  assert.equal(nodes["screen-console"].attributes.href, "/#console=x10");
+  document.dispatchEvent({ type: "servers:focus", detail: { server: "nope" } });  // not one of these: no change
+  assert.equal(nodes["screen-server"].value, "x10");
 });

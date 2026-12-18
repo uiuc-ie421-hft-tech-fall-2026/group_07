@@ -123,6 +123,24 @@
     return data;
   }
 
+  // Long findings are cut to two lines until clicked, and the run button keeps one width while it
+  // checks (page_controls.js, which the Servers page loads first).
+  function fillList(list, lines, options) {
+    if (root.kvmControls) return root.kvmControls.clampList(list, lines, options);
+    list.replaceChildren(...lines.map((line, index) => {
+      const item = el("li", {}, line);
+      if (options && options.decorate) options.decorate(item, index);
+      return item;
+    }));
+    list.hidden = !lines.length;
+    return list;
+  }
+
+  function setLabel(button, labels, current) {
+    if (root.kvmControls) root.kvmControls.setLabel(button, labels, current);
+    else button.textContent = labels[current];
+  }
+
   function showError(error) {
     $("routine-error").textContent = error ? String(error.message || error) : "";
     $("routine-error").hidden = !error;
@@ -141,12 +159,9 @@
     $("routine-headline").textContent = focus ? serverHeadline(status, focus) : headline(status);
     $("routine-meta").textContent = metaLine(status);
 
-    const list = $("routine-findings");
-    list.replaceChildren();
-    findings.slice(0, 20).forEach((finding) => {
-      list.appendChild(el("li", { "data-tone": findingTone(finding) }, findingLine(finding, focus)));
-    });
-    list.hidden = !findings.length;
+    const shown = findings.slice(0, 20);
+    fillList($("routine-findings"), shown.map((finding) => findingLine(finding, focus)), { key: "routine-findings",
+      decorate: (item, index) => item.setAttribute("data-tone", findingTone(shown[index])) });
 
     const actions = $("routine-sessions");
     actions.replaceChildren();
@@ -174,7 +189,8 @@
     const button = $("routine-run");
     button.hidden = !operator;
     button.disabled = !!status.running;
-    button.textContent = status.running ? "Checking…" : focus ? "Run the check now (all servers)" : "Run the check now";
+    setLabel(button, { idle: focus ? "Run the check now (all servers)" : "Run the check now", busy: "Checking…" },
+      status.running ? "busy" : "idle");
     const manual = status.last_manual;
     if (manual && manual.status && !["ok", "findings"].includes(manual.status)) {
       showError(new Error("The check run by " + manual.by + " did not finish: " + (manual.detail || manual.status)));

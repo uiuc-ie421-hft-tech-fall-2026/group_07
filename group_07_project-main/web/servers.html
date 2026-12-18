@@ -6,14 +6,15 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <script src="ui_prefs.js"></script>
     <link rel="stylesheet" href="styles.css?v=multibmc1" />
-    <script src="poll.js?v=perf1" defer></script>
+    <script src="poll.js?v=snap2" defer></script>
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
-    <script src="servers.js?v=focus2" defer></script>
-    <script src="routine.js?v=routine2" defer></script>
+    <script src="page_controls.js?v=layout1" defer></script>
+    <script src="servers.js?v=layout1" defer></script>
+    <script src="routine.js?v=layout1" defer></script>
     <script src="vmedia.js?v=vmedia1" defer></script>
-    <script src="screen_read.js?v=screen3" defer></script>
+    <script src="screen_read.js?v=layout1" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
       .fleet-main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
@@ -88,6 +89,34 @@
         background: var(--bg-elevated); border-radius: var(--radius); padding: var(--space-2) var(--space-3); max-height: 320px; overflow: auto; }
       .screen-raw { margin: 0; max-height: 360px; border: 1px solid var(--border); }
       @media (max-width: 760px) { .screen-body { grid-template-columns: 1fr; } }
+      /* Focused on one server, the fleet's header moves below the server's own cards (servers.js). */
+      .fleet-head { display: grid; gap: var(--space-2); }
+      .fleet-main[data-layout="focused"] .fleet-head { border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }
+      #selected-server h1:focus { outline: none; }
+      /* The agent summary and the routine check side by side; long lists scroll inside their card. */
+      .summary-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: stretch; }
+      .summary-pair > .summary-card { align-content: start; min-width: 0; }
+      .summary-pair .summary-next, .summary-pair .routine-list { max-height: 18em; overflow-y: auto; }
+      .summary-pair .summary-other { max-height: 12em; overflow-y: auto; }
+      .summary-pair .summary-headline { font-size: 15px; }
+      @media (max-width: 760px) { .summary-pair { grid-template-columns: 1fr; } }
+      /* Another server's card selects that server on a click anywhere but its own controls. */
+      .fleet-card[data-selectable="true"] { cursor: pointer; transition: box-shadow .12s; }
+      .fleet-card[data-selectable="true"]:hover { box-shadow: 0 0 0 1px var(--accent); }
+      .fleet-card-link { color: inherit; text-decoration: none; }
+      .fleet-card[data-selectable="true"]:hover .fleet-card-link, .fleet-card-link:focus-visible { text-decoration: underline; }
+      .fleet-card-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
+      /* A long list item is cut to two lines until clicked (page_controls.js). */
+      .clamp-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+      .clamp-text[role="button"] { cursor: pointer; border-radius: 3px; }
+      .clamp-text[role="button"]:hover { background: var(--bg-elevated); }
+      .clamp-text[aria-expanded="true"] { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+      .clamp-text:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+      /* A button whose label changes keeps the width of its longest label (page_controls.js setLabel). */
+      .btn.btn-stack { display: inline-grid; place-items: center; }
+      .btn-stack > .btn-label { grid-area: 1 / 1; white-space: nowrap; }
+      .btn-stack > .btn-label:not(.is-current) { visibility: hidden; }
+      .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
       [hidden] { display: none !important; }
       @media (max-width: 420px) { .server-grid { grid-template-columns: 1fr; } }
     </style>
@@ -118,25 +147,28 @@
       </div>
     </header>
 
-    <main class="fleet-main">
+    <main id="servers-main" class="fleet-main">
       <section id="selected-server" aria-label="Selected server" hidden>
         <div class="summary-top">
-          <h1>Selected server</h1>
+          <h1 id="selected-heading" tabindex="-1">Selected server</h1>
           <a id="show-all-servers" href="/servers.html" class="fleet-topbar-link">Show all servers</a>
         </div>
         <div id="selected-card" aria-live="polite"></div>
       </section>
-      <div class="fleet-bar">
-        <h1 id="fleet-counts">Loading…</h1>
-        <div class="fleet-bar-meta">
-          <button id="filter-attention" class="btn" type="button" aria-pressed="false">Needs attention only</button>
-          <span id="fleet-poll" class="fleet-note-faint"></span>
-          <button id="refresh-all" class="btn" type="button">Check all now</button>
+      <div id="fleet-head" class="fleet-head">
+        <div class="fleet-bar">
+          <h1 id="fleet-counts">Loading…</h1>
+          <div class="fleet-bar-meta">
+            <button id="filter-attention" class="btn" type="button" aria-pressed="false">Needs attention only</button>
+            <span id="fleet-poll" class="fleet-note-faint"></span>
+            <button id="refresh-all" class="btn" type="button">Check all now</button>
+          </div>
         </div>
+        <p id="fleet-hardware" class="fleet-note-faint" hidden></p>
       </div>
-      <p id="fleet-hardware" class="fleet-note-faint" hidden></p>
       <div id="fleet-error" class="fleet-error" role="alert" hidden></div>
 
+      <div id="summary-pair" class="summary-pair">
       <section id="summary-card" class="summary-card" data-state="empty" aria-labelledby="summary-title">
         <div class="summary-top">
           <h2 id="summary-title">Fleet summary</h2>
@@ -148,7 +180,7 @@
         <p id="summary-error" class="fleet-error" hidden></p>
         <p id="summary-meta" class="summary-meta"></p>
         <div class="summary-actions">
-          <button id="summary-rewrite" class="btn btn-primary" type="button" hidden>Rewrite summary</button>
+          <button id="summary-rewrite" class="btn btn-primary btn-stack" type="button" hidden>Rewrite summary</button>
           <a id="summary-open" class="btn" href="/hub.html" hidden>See how it got there</a>
           <a id="summary-ask" class="btn" href="/hub.html" hidden>Ask the agent</a>
           <a id="summary-setup" class="btn" href="/hub.html#agent-title" hidden>Set up the hub agent</a>
@@ -165,12 +197,13 @@
         <p id="routine-error" class="fleet-error" hidden></p>
         <p id="routine-meta" class="summary-meta"></p>
         <div class="summary-actions">
-          <button id="routine-run" class="btn" type="button" hidden>Run the check now</button>
+          <button id="routine-run" class="btn btn-stack" type="button" hidden>Run the check now</button>
           <a id="routine-report" class="btn" href="#" target="_blank" rel="noopener" hidden>Latest report</a>
           <label id="routine-enabled-field" class="routine-toggle" hidden><input id="routine-enabled" type="checkbox" /> Run every day</label>
           <label id="routine-clear-grant-field" class="routine-toggle" hidden><input id="routine-clear-grant" type="checkbox" /> Allow approved routine event-log clears without full chat access</label>
         </div>
       </section>
+      </div>
 
       <section id="vmedia-card" class="summary-card" aria-labelledby="vmedia-title" hidden>
         <div class="summary-top">
@@ -199,7 +232,8 @@
         <div class="summary-actions">
           <label>Server <select id="screen-server"></select></label>
           <button id="screen-read" class="btn" type="button" hidden>Read screen</button>
-          <button id="screen-raw-toggle" class="btn" type="button" aria-expanded="false" aria-controls="screen-raw-box">Raw JSON</button>
+          <a id="screen-console" class="btn btn-stack" href="/#console" hidden><span class="btn-label is-current" data-label="control">Take control</span><span class="btn-label" data-label="view" aria-hidden="true">Open console (view only)</span></a>
+          <button id="screen-raw-toggle" class="btn btn-stack" type="button" aria-expanded="false" aria-controls="screen-raw-box"><span class="btn-label is-current" data-label="show">Show raw JSON</span><span class="btn-label" data-label="hide" aria-hidden="true">Hide raw JSON</span></button>
         </div>
         <div class="screen-body">
           <img id="screen-frame" class="screen-frame" alt="" hidden />

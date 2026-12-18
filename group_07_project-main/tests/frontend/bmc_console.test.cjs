@@ -9,6 +9,8 @@ const html = fs.readFileSync(path.join(__dirname, "../../web/bmc-console.html"),
 const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace(/^\s*import RFB from [^\n]*\n/m, "");
 
+const PROGRESS = ["connecting", "connected"];
+
 // Runs the page's script, in a frame of the dashboard unless framed is false, loaded
 // with search as its query and hash as its URL fragment. viewers holds every RFB it made, in order; timers the
 // setTimeout calls still pending, by id; posted what it sent the dashboard.
@@ -73,7 +75,8 @@ function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
   return {
     viewers,
     posted,
-    states: () => posted.map((message) => message.data.state),
+    // What the page told the dashboard, without its progress reports ("connecting", "connected").
+    states: () => posted.map((message) => message.data.state).filter((state) => !PROGRESS.includes(state)),
     element,
     delays: () => [...timers.values()].map((timer) => timer.delay),
     runTimer() {
@@ -126,16 +129,48 @@ test("a tab shown again asks without taking over, and stays stopped when turned 
   assert.equal(page.viewers.length, 2);
 });
 
-test("the page tells the dashboard once a viewer draws, with its load number, to its own origin", () => {
+test("the page tells the dashboard each step, and once a viewer draws, with its load number, to its own origin", () => {
   const page = loadPage({ hash: "#7" });
+  const message = (state) => ({ data: { type: "bmc-video", state, load: "7" }, targetOrigin: "https://kvm.lab" });
+  assert.deepEqual(page.posted, [message("connecting")]);
   page.viewers[0].fire("connect");
-  assert.deepEqual(page.posted, []);
+  assert.deepEqual(page.posted, [message("connecting"), message("connected")]);
   page.viewers[0].fire("videoframe", { full: false });
-  assert.deepEqual(page.posted, []);
+  assert.equal(page.posted.length, 2);
   page.viewers[0].fire("videoframe", { full: true });
-  assert.deepEqual(page.posted, [
-    { data: { type: "bmc-video", state: "active", load: "7" }, targetOrigin: "https://kvm.lab" },
-  ]);
+  assert.deepEqual(page.posted, [message("connecting"), message("connected"), message("active")]);
+});
+
+test("a BMC that never answers the handshake is given up on, with the reason", () => {
+  // noVNC has no limit of its own before "connect": the bridge could hold the page for minutes.
+  const page = loadPage({ search: "?server=x9-lab&view_only=1" });
+  assert.deepEqual(page.delays(), [45000]);
+  page.runTimer();
+  assert.equal(page.viewers[0].disconnected, true);
+  assert.deepEqual(page.posted.at(-1).data, { type: "bmc-video", state: "failed", load: "1",
+    detail: "the BMC did not answer within 45 s" });
+  assert.match(page.element("state").textContent, /did not answer within 45 s/);
+  // A late event from the abandoned viewer changes nothing; the retry gets its own limit.
+  page.viewers[0].fire("disconnect", { code: 1006 });
+  assert.deepEqual(page.delays(), [2000]);
+  page.runTimer();
+  assert.deepEqual(page.delays(), [45000]);
+  page.viewers[1].fire("connect");
+  assert.deepEqual(page.delays(), [20000]);
+});
+
+test("the bridge's close code says which step failed", () => {
+  for (const [code, detail] of [[4011, "the BMC's web login failed"], [4012, "the BMC's iKVM port did not answer"],
+    [4013, "the BMC's iKVM handshake failed"]]) {
+    const page = loadPage();
+    page.viewers[0].fire("disconnect", { code, clean: true });
+    assert.deepEqual(page.posted.at(-1).data, { type: "bmc-video", state: "failed", load: "1", detail });
+    assert.match(page.element("state").textContent, new RegExp(detail));
+  }
+  const page = loadPage();
+  page.viewers[0].fire("connect");
+  page.runTimer();
+  assert.equal(page.posted.at(-1).data.detail, "it connected but sent no picture in 20 s");
 });
 
 test("a connected viewer that never draws a full frame releases the X9 slot", () => {

@@ -13,6 +13,13 @@ function element(tag = "div") {
     attributes: {},
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name]; },
+    removeAttribute(name) { delete this.attributes[name]; },
+    insertBefore(item, before) {
+      this.children = this.children.filter((child) => child !== item);
+      const at = this.children.indexOf(before);
+      this.children.splice(at < 0 ? this.children.length : at, 0, item);
+      return item;
+    },
     querySelector() { return null; },
     focus() { this.focused = true; },
   };
