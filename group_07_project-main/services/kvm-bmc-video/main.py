@@ -9,6 +9,7 @@ from http import HTTPStatus
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import sys
 import time
@@ -86,6 +87,15 @@ def configuration():
     return consoles, next(iter(consoles)) if len(consoles) == 1 else None
 
 
+def url_host(host):
+    """The host as a URL needs it: an IPv6 literal in brackets, without which its colons
+    read as port separators (https://2001:db8::1 is not a URL). A DNS name, an IPv4
+    literal and an already bracketed literal go as written."""
+    if ":" in host and not host.startswith("["):
+        return "[" + host + "]"
+    return host
+
+
 def new_session(target):
     """Get a fresh short-lived iKVM token from the BMC, never log it."""
     host, user, password = target["host"], target["user"], target["password"]
@@ -93,7 +103,7 @@ def new_session(target):
     cert_sha256 = target.get("web_cert_sha256", "")
     # Never send a login over clear text merely because the target was left on auto.
     # Legacy HTTP requires an explicit per-target URL on the isolated BMC network.
-    bases = [configured_web] if configured_web != "auto" else ["https://" + host]
+    bases = [configured_web] if configured_web != "auto" else ["https://" + url_host(host)]
     last_error = None
     for base in bases:
         try:
@@ -158,6 +168,12 @@ def padded(value):
 # FramebufferUpdateRequest (3), which viewing needs.
 VIEW_MESSAGES = (0, 2, 3)
 
+# The version reply is the one browser message written to the BMC before any filtering:
+# it must be exactly one 12-byte RFB version string, as noVNC answers with ("RFB
+# 003.008\n" and the like). Anything longer, shorter or otherwise shaped would write
+# the handshake out of step or slip bytes past the checks that follow it.
+RFB_VERSION_REPLY = re.compile(rb"RFB \d{3}\.\d{3}\n")
+
 
 def message_length(data, offset):
     """Length of the client message starting at data[offset], None while its header is not all
@@ -218,6 +234,8 @@ async def bridge(websocket, target, view_only=False):
     try:
         await websocket.send(await asyncio.wait_for(reader.readexactly(12), 10))
         version = await asyncio.wait_for(websocket.recv(), 10)
+        if not isinstance(version, bytes) or not RFB_VERSION_REPLY.fullmatch(version):
+            raise RuntimeError("Malformed RFB version")
         writer.write(version)
         await asyncio.wait_for(writer.drain(), 10)
         count = (await asyncio.wait_for(reader.readexactly(1), 10))[0]
@@ -232,9 +250,10 @@ async def bridge(websocket, target, view_only=False):
         await asyncio.wait_for(writer.drain(), 10)
         await websocket.send(await asyncio.wait_for(reader.readexactly(24), 10))
         # noVNC sends 48 placeholder bytes. Replace them before crossing to
-        # the BMC so session credentials never leave the Pi.
+        # the BMC so session credentials never leave the Pi. A text frame of the
+        # same length is not the placeholder: the bridge speaks binary only.
         placeholder = await asyncio.wait_for(websocket.recv(), 10)
-        if len(placeholder) != 48:
+        if not isinstance(placeholder, bytes) or len(placeholder) != 48:
             raise RuntimeError("Malformed iKVM handshake")
         writer.write(padded(token_user) + padded(token_password) + b"\x01")
         await asyncio.wait_for(writer.drain(), 10)
@@ -276,8 +295,10 @@ async def bridge(websocket, target, view_only=False):
 
         tasks = [asyncio.create_task(client_to_bmc()), asyncio.create_task(bmc_to_client())]
         heartbeat = asyncio.create_task(keep_alive())
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        heartbeat.cancel()
+        # The heartbeat waits with the relays and its failure ends the session like
+        # theirs: without it ATEN stops servicing input, so video running on would
+        # only look like a working console.
+        done, pending = await asyncio.wait([*tasks, heartbeat], return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
         await asyncio.gather(*tasks, heartbeat, return_exceptions=True)
@@ -473,9 +494,19 @@ async def main():
             if not ready:
                 return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "BMC iKVM unavailable")
             return connection.respond(HTTPStatus.OK, "BMC iKVM available")
-        # The console types and clicks on the server: a viewer may not open it.
+        # The console types and clicks on the server: a viewer may not open it, and
+        # neither may a request kvm-web says has no live session, nor one without a
+        # cookie to ask about. Only a failure to ask at all (a kvm-web restart or
+        # error) passes, as Caddy checked the session moments ago; the recheck closes
+        # such a viewer later if its role is wrong, and no connection displaces the
+        # active viewer without a confirmed role (see handler).
         cookie = request.headers.get("Cookie", "")
-        if cookie and await asyncio.to_thread(session_status, cookie) == 403:
+        if not cookie:
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "Session required")
+        status = await asyncio.to_thread(session_status, cookie)
+        if status == 401:
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "Session ended")
+        if status == 403:
             return connection.respond(HTTPStatus.FORBIDDEN, "Operator role required")
         return None
 
@@ -486,9 +517,18 @@ async def main():
             await websocket.close(code=1008, reason="Unknown BMC server")
             return
         current = asyncio.current_task()
+        cookie = getattr(websocket.request, "headers", {}).get("Cookie", "")
         async with console.admission:
             if console.active is not None:
                 if urllib.parse.parse_qs(query).get("takeover") != ["1"]:
+                    await websocket.close(code=4010, reason="Viewer already open")
+                    return
+                # Displacing the active viewer cannot be undone, so it needs a confirmed
+                # operator or admin right here: the session may have ended since
+                # process_request asked, or that answer may have been a transient failure.
+                # An established viewer's recheck may tolerate such a failure; a takeover
+                # may not, and the console stays with the viewer holding it.
+                if not cookie or await asyncio.to_thread(session_status, cookie) != 200:
                     await websocket.close(code=4010, reason="Viewer already open")
                     return
                 old_task, old_websocket = console.active
@@ -497,7 +537,6 @@ async def main():
                 await asyncio.gather(old_task, return_exceptions=True)
             console.active = (current, websocket)
         # Caddy let this viewer in with a console session cookie; keep checking it.
-        cookie = getattr(websocket.request, "headers", {}).get("Cookie", "")
         watcher = asyncio.create_task(close_when_session_ends(websocket, cookie)) if cookie else None
         try:
             await bridge(websocket, console.target, console.view_only)

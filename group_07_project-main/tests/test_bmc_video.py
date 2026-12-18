@@ -200,6 +200,20 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(video.new_session(target), ("user", "pass"))
         create.assert_called_once_with("https://127.0.0.1", "127.0.0.1", "ADMIN", "test", True)
 
+    def test_auto_brackets_only_an_ipv6_literal_in_the_url(self):
+        # https://2001:db8::1 is not a URL; the host itself keeps no brackets either
+        # way, as the descriptor check and the iKVM connection compare and dial it.
+        for host, base in (("2001:db8::1", "https://[2001:db8::1]"),
+                           ("[2001:db8::1]", "https://[2001:db8::1]"),
+                           ("192.0.2.9", "https://192.0.2.9"),
+                           ("bmc9.example.com", "https://bmc9.example.com")):
+            with self.subTest(host=host):
+                target = {"host": host, "user": "ADMIN", "password": "test",
+                          "web": "auto", "verify_tls": True}
+                with patch.object(video, "_new_session_at", return_value=("user", "pass")) as create:
+                    self.assertEqual(video.new_session(target), ("user", "pass"))
+                create.assert_called_once_with(base, host, "ADMIN", "test", True)
+
     def test_https_login_uses_kvm_mcp_tls_context(self):
         # web.ssl_context, as the X9 driver uses: without verify_tls it also takes TLS 1.0.
         class Stop(Exception):
@@ -679,6 +693,17 @@ class HandshakeTest(BridgeCase):
         self.assertEqual(browser.inbox[1], b"\x02\x02\x10")
         self.assertEqual(bmc.sessions[0].choice, b"\x10")
 
+    async def test_accepts_the_version_replies_novnc_may_send(self):
+        # noVNC answers 3.3, 3.7 or 3.8, each as "RFB 003.00x\n" (see
+        # web/vendor/aten-novnc/core/rfb.js _negotiateProtocolVersion).
+        for reply in (b"RFB 003.003\n", b"RFB 003.007\n", b"RFB 003.008\n"):
+            with self.subTest(reply=reply):
+                bmc = await FakeBmc().start(self)
+                browser = FakeBrowser([reply] + BROWSER_FRAMES[1:])
+                self.spawn(browser)
+                self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+                self.assertEqual(bmc.sessions[0].version, reply)
+
 
 class RelayTest(BridgeCase):
     async def test_relays_both_ways_until_the_browser_leaves(self):
@@ -723,6 +748,49 @@ class RelayTest(BridgeCase):
                         "no heartbeats reached the X9")
         self.assertEqual(session.input(), b"")  # whole heartbeats and nothing else
         self.assertEqual(set(self.aio.slept), {3})
+
+    async def test_a_failed_heartbeat_ends_the_bridge_while_frames_continue(self):
+        # The X9 connection is fine for everything but the heartbeat write, which
+        # fails once armed. Without the heartbeat ATEN services no input, so the
+        # session must end even though the screen keeps moving.
+        bmc = await FakeBmc().start(self)
+        dial = self.aio.open_connection
+
+        class HeartbeatFailingWriter:
+            def __init__(self, writer):
+                self.writer = writer
+                self.armed = False
+
+            def write(self, data):
+                if self.armed and data == HEARTBEAT:
+                    raise ConnectionError("heartbeat write failed")
+                self.writer.write(data)
+
+            def __getattr__(self, name):  # drain, close, wait_closed pass through
+                return getattr(self.writer, name)
+
+        async def open_connection(host, port):
+            reader, writer = await dial(host, port)
+            self.wrapped = HeartbeatFailingWriter(writer)
+            return reader, self.wrapped
+
+        self.aio.open_connection = open_connection
+        browser = FakeBrowser()
+        task = self.spawn(browser)
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        session = bmc.sessions[0]
+        # Input and screen both cross while the heartbeat still passes.
+        browser.outbox.put_nowait(b"<keys")
+        session.writer.write(b">screen")
+        self.assertTrue(await until(lambda: session.input() == b"<keys"),
+                        "input did not reach the X9")
+        self.assertTrue(await until(lambda: browser.screen() == b">screen"),
+                        "the screen did not reach the browser")
+        self.wrapped.armed = True
+        self.assertTrue(await finished(task), "the bridge outlived its heartbeat")
+        self.assertIsInstance(task.exception(), ConnectionError)
+        self.assertTrue(await until(session.ended.is_set), "the X9 connection was left open")
+        self.assertEqual(self.aio.expired, [])
 
 
 class ViewersTest(BridgeCase):
@@ -785,12 +853,14 @@ class ViewersTest(BridgeCase):
 
     async def test_retry_cannot_take_an_active_viewer_but_reload_can(self):
         # Through main()'s handler: an automatic retry must not steal the X9
-        # stream, while a deliberate page reload asks to take over.
+        # stream, while a deliberate page reload asks to take over. Caddy always
+        # tags a console session cookie along; here every one is an operator's.
+        self.patch("session_status", lambda cookie: 200)
         handler = await self.handler()
         bmc = await FakeBmc().start(self)
-        first = FakeBrowser()
-        retry = FakeBrowser()
-        takeover = FakeBrowser(path="/bmc-vnc?takeover=1")
+        first = FakeBrowser(headers={"Cookie": "kvm_session=op"})
+        retry = FakeBrowser(headers={"Cookie": "kvm_session=op"})
+        takeover = FakeBrowser(path="/bmc-vnc?takeover=1", headers={"Cookie": "kvm_session=op"})
         one = self.launch(handler(first))
         self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
         retry_task = self.launch(handler(retry))
@@ -877,6 +947,64 @@ class SessionEndTest(BridgeCase):
         self.assertIsNone(browser.closed_code)
 
 
+class TakeoverTest(BridgeCase):
+    """A takeover displaces the active viewer, which cannot be undone, so the handler
+    confirms the newcomer's operator or admin role with kvm-web right then: an ended
+    session, a viewer role, a kvm-web that cannot be asked or no cookie at all leaves
+    the console with the viewer holding it."""
+
+    handler = ViewersTest.handler
+    relay = ViewersTest.relay
+
+    STATUSES = {"kvm_session=op": 200, "kvm_session=view": 403,
+                "kvm_session=gone": 401, "kvm_session=busy": None}
+
+    async def test_an_unconfirmed_takeover_never_displaces_the_active_viewer(self):
+        # kvm-web answers each cookie as tagged: op is an operator, view may only
+        # watch, gone has ended, and busy times out, a transient failure.
+        self.patch("session_status", lambda cookie: self.STATUSES.get(cookie))
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        active = FakeBrowser(headers={"Cookie": "kvm_session=op"})
+        one = self.launch(handler(active))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the first handshake did not finish")
+        for cookie in ("kvm_session=view", "kvm_session=gone", "kvm_session=busy", None):
+            with self.subTest(cookie=cookie):
+                headers = {"Cookie": cookie} if cookie else {}
+                newcomer = FakeBrowser(path="/bmc-vnc?takeover=1", headers=headers)
+                task = self.launch(handler(newcomer))
+                self.assertTrue(await finished(task), "the unconfirmed takeover was left waiting")
+                self.assertEqual(newcomer.closed_code, 4010)
+                self.assertEqual((len(bmc.sessions), len(self.logins)), (1, 1),
+                                 "the unconfirmed viewer reached the X9")
+        # The active viewer never noticed any of them.
+        self.assertFalse(one.done())
+        self.assertIsNone(active.closed_code)
+        await self.relay(active, bmc.sessions[0], b"never displaced")
+        # ...until a confirmed operator asks: that one takes over as before.
+        confirmed = FakeBrowser(path="/bmc-vnc?takeover=1", headers={"Cookie": "kvm_session=op"})
+        two = self.launch(handler(confirmed))
+        self.assertTrue(await until(lambda: bmc.ready(1)), "the confirmed takeover did not happen")
+        self.assertTrue(await finished(one))
+        self.assertEqual(active.closed_code, 4009)
+        await self.relay(confirmed, bmc.sessions[1], b"took over")
+        self.assertFalse(two.done())
+        self.assertEqual(len(self.logins), 2)
+
+    async def test_a_transiently_unconfirmed_viewer_may_open_a_free_console(self):
+        # Nothing is displaced when the console is free: Caddy checked the session
+        # moments ago, so a kvm-web restart must not lock the console out. The recheck
+        # closes the viewer later if the session or role does not hold.
+        self.patch("session_status", lambda cookie: None)
+        handler = await self.handler()
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser(headers={"Cookie": "kvm_session=op"})
+        task = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: bmc.ready(0)), "the handshake did not finish")
+        await self.relay(browser, bmc.sessions[0], b"open despite the restart")
+        self.assertFalse(task.done())
+
+
 class RefusalTest(BridgeCase):
     async def assert_refused(self, bmc, browser, reason):
         """bridge() ends with RuntimeError(reason) and hangs up on the X9."""
@@ -901,6 +1029,19 @@ class RefusalTest(BridgeCase):
         self.assertEqual(browser.inbox, [VERSION, b"\x01\x10"])
         self.assertIsNone(bmc.sessions[0].choice)
 
+    async def test_a_version_reply_that_is_not_one_rfb_version_is_not_forwarded(self):
+        # The version is written to the X9 before any filtering: a truncated, padded,
+        # miscased or text one must never cross, however closely it is shaped.
+        bad_binary = (b"", b"RFB 003.008", b"RFB 003.008\nx", b"rfB 003.008\n",
+                      b"RFB 3.8\n", VERSION + b"\n", b"x" * 12)
+        for version in bad_binary + ("RFB 003.008\n",):
+            with self.subTest(version=version):
+                bmc = await FakeBmc().start(self)
+                browser = FakeBrowser([version] + BROWSER_FRAMES[1:])
+                await self.assert_refused(bmc, browser, "Malformed RFB version")
+                self.assertIsNone(bmc.sessions[0].version)
+                self.assertEqual(browser.inbox, [VERSION])
+
     async def test_a_placeholder_that_is_not_48_bytes(self):
         for placeholder in (PLACEHOLDER[:47], PLACEHOLDER + CLIENT_INIT):
             with self.subTest(len(placeholder)):
@@ -908,6 +1049,14 @@ class RefusalTest(BridgeCase):
                 browser = FakeBrowser([REPLY, b"\x10", placeholder])
                 await self.assert_refused(bmc, browser, "Malformed iKVM handshake")
                 self.assertIsNone(bmc.sessions[0].credentials)
+
+    async def test_a_placeholder_arriving_as_a_text_frame(self):
+        # 48 characters of text are not the 48 placeholder bytes: the bridge speaks
+        # a binary subprotocol, and the placeholder is never re-encoded.
+        bmc = await FakeBmc().start(self)
+        browser = FakeBrowser([REPLY, b"\x10", "placeholder".ljust(48)])
+        await self.assert_refused(bmc, browser, "Malformed iKVM handshake")
+        self.assertIsNone(bmc.sessions[0].credentials)
 
     async def test_a_bmc_rejecting_the_token(self):
         bmc = await FakeBmc(result=b"\0\0\0\1").start(self)
@@ -1144,6 +1293,7 @@ class MultiServerTest(BridgeCase):
         self.assertTrue(await until(lambda: nine.screen() == b"watch"))
 
     async def test_a_second_viewer_of_one_server_leaves_the_other_server_alone(self):
+        self.patch("session_status", lambda cookie: 200)
         handler, _ = await self.serve()
         x9, x10 = await self.bmcs()
         nine = FakeBrowser(path="/bmc-vnc?server=x9-lab")
@@ -1156,7 +1306,7 @@ class MultiServerTest(BridgeCase):
         self.assertTrue(await finished(self.launch(handler(retry))))
         self.assertEqual(retry.closed_code, 4010)
         # A reload takes the X10 over, and the X9's viewer never notices.
-        takeover = FakeBrowser(path="/bmc-vnc?server=x10&takeover=1")
+        takeover = FakeBrowser(path="/bmc-vnc?server=x10&takeover=1", headers={"Cookie": "kvm_session=op"})
         self.launch(handler(takeover))
         self.assertTrue(await until(lambda: x10.ready(1)), "reload did not take the X10 over")
         self.assertTrue(await finished(one))
@@ -1176,9 +1326,11 @@ class MultiServerTest(BridgeCase):
         self.assertEqual(self.logins, [X9, X10, X10, X9])
 
     async def test_without_a_name_the_default_server(self):
+        self.patch("session_status", lambda cookie: 200)
         handler, process_request = await self.serve(default="x10")
         x9, x10 = await self.bmcs()
-        self.assertIsNone(await process_request(FakeConnection(), request("/bmc-vnc?takeover=1")))
+        self.assertIsNone(await process_request(FakeConnection(),
+                                                request("/bmc-vnc?takeover=1", Cookie="kvm_session=op")))
         browser = FakeBrowser(path="/bmc-vnc?takeover=1")
         self.launch(handler(browser))
         self.assertTrue(await until(lambda: x10.ready(0)), "the default server was not reached")
@@ -1410,37 +1562,53 @@ class OriginTest(unittest.IsolatedAsyncioTestCase):
 
     async def opens(self, process_request, host, origin):
         answer = await process_request(FakeConnection(), types.SimpleNamespace(
-            path="/bmc-vnc", headers={"Host": host, "Origin": origin}))
+            path="/bmc-vnc", headers={"Host": host, "Origin": origin, "Cookie": "kvm_session=op"}))
         return answer is None
 
     async def test_a_tunnel_name_listed_in_extra_hosts_may_open_the_console(self):
         environ = {"EXTRA_HOSTS": "hub.example.com 192.0.2.7", "KVM_BMC_VIDEO_ORIGINS": "https://other.example:8443"}
-        process_request = await self.process_request(environ)
-        # Cloudflare's tunnel rewrites Host to the hub's own site name.
-        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
-        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://HUB.example.com"))
-        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://other.example:8443"))
-        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
-        for origin in ("https://evil.example", "https://hub.example.com.evil.example", "", "null"):
-            with self.subTest(origin=origin):
-                self.assertFalse(await self.opens(process_request, "kvm.lab", origin))
+        with patch.object(video, "session_status", lambda cookie: 200):
+            process_request = await self.process_request(environ)
+            # Cloudflare's tunnel rewrites Host to the hub's own site name.
+            self.assertTrue(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
+            self.assertTrue(await self.opens(process_request, "kvm.lab", "https://HUB.example.com"))
+            self.assertTrue(await self.opens(process_request, "kvm.lab", "https://other.example:8443"))
+            self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
+            for origin in ("https://evil.example", "https://hub.example.com.evil.example", "", "null"):
+                with self.subTest(origin=origin):
+                    self.assertFalse(await self.opens(process_request, "kvm.lab", origin))
 
     async def test_a_viewer_may_not_open_the_console(self):
-        roles = {"kvm_session=view": 403, "kvm_session=op": 200, "kvm_session=away": None}
+        # kvm-web's answer for the session cookie decides admission: an operator or admin
+        # (200) opens the console, a viewer (403) and a session that has ended (401) are
+        # refused, and so is a request without a cookie at all. Only a failure to ask
+        # (kvm-web restarting or erroring) passes, as Caddy checked the session moments
+        # ago; the recheck closes such a viewer later if its role is wrong.
+        roles = {"kvm_session=view": 403, "kvm_session=op": 200, "kvm_session=away": None,
+                 "kvm_session=gone": 401, "kvm_session=err": 500}
+        answers = {"kvm_session=view": (403, "Operator role required"),
+                   "kvm_session=op": None,
+                   "kvm_session=away": None,
+                   "kvm_session=gone": (401, "Session ended"),
+                   "kvm_session=err": None,
+                   "": (401, "Session required")}
         with patch.object(video, "session_status", roles.get):
             process_request = await self.process_request({"EXTRA_HOSTS": ""})
-            for cookie, refused in (("kvm_session=view", True), ("kvm_session=op", False),
-                                    ("kvm_session=away", False), ("", False)):
+            for cookie, expected in answers.items():
                 with self.subTest(cookie=cookie):
                     answer = await process_request(FakeConnection(), types.SimpleNamespace(
                         path="/bmc-vnc", headers={"Host": "kvm.lab", "Origin": "https://kvm.lab",
                                                   "Cookie": cookie}))
-                    self.assertEqual(answer, (403, "Operator role required") if refused else None)
+                    self.assertEqual(answer, expected)
+            answer = await process_request(FakeConnection(), types.SimpleNamespace(
+                path="/bmc-vnc", headers={"Host": "kvm.lab", "Origin": "https://kvm.lab"}))
+            self.assertEqual(answer, (401, "Session required"))
 
     async def test_without_extra_hosts_only_the_host_itself(self):
-        process_request = await self.process_request({"EXTRA_HOSTS": "", "KVM_BMC_VIDEO_ORIGINS": ""})
-        self.assertFalse(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
-        self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
+        with patch.object(video, "session_status", lambda cookie: 200):
+            process_request = await self.process_request({"EXTRA_HOSTS": "", "KVM_BMC_VIDEO_ORIGINS": ""})
+            self.assertFalse(await self.opens(process_request, "kvm.lab", "https://hub.example.com"))
+            self.assertTrue(await self.opens(process_request, "kvm.lab", "https://kvm.lab"))
 
 
 def ask_ready(port):
