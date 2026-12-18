@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="dashboard.css?v=dash2" />
     <script src="poll.js?v=snap2" defer></script>
     <script src="triage_rules.js" defer></script>
+    <script src="memtest.js" defer></script>
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
@@ -22,7 +23,7 @@
     <script src="video_health.js" defer></script>
     <script src="video_link.js" defer></script>
     <script src="panel_tabs.js" defer></script>
-    <script src="memory_findings_ui.js" defer></script>
+    <script src="memory_findings_ui.js?v=memtest1" defer></script>
     <script src="memory_sel_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
     <script src="bmc_vmedia.js" defer></script>
@@ -754,6 +755,17 @@
                 <ul id="component-map-list" class="record-list" aria-label="Reviewed FRU map"></ul>
               </details>
 
+              <details class="collapsible">
+                <summary>Review a memtest result</summary>
+                <form id="memtest-review" class="boot-source-form">
+                  <p>Paste one run with Errors: N or Failing Address: HEX. Include a DIMM: locator line only
+                    if confirmed by that machine’s diagnostic evidence. An address alone cannot identify a slot.</p>
+                  <label>Target ID <input class="text-input" name="machine_id" maxlength="64" required /></label>
+                  <label>Report <textarea class="text-input code-input" name="transcript" maxlength="16384" required></textarea></label>
+                  <button class="btn" type="submit">Check reviewed map</button>
+                  <p id="memtest-result" role="status"></p>
+                </form>
+              </details>
               <details class="collapsible" id="edac-import">
                 <summary>Draft from a rescue-edac snapshot</summary>
                 <form id="edac-draft-form" class="boot-source-form">

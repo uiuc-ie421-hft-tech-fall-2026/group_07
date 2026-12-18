@@ -197,7 +197,7 @@ test-agent-observation: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_agent_observation
 
 test-memory-findings: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_memory_findings test_edac_api test_clock_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_memtest test_memory_findings test_edac_api test_clock_api
 
 test-audit: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_audit_log

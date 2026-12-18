@@ -38,6 +38,7 @@ import detect  # noqa: E402
 import hub_network  # noqa: E402
 import psu  # noqa: E402
 from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
+import memtest  # noqa: E402
 import sol  # noqa: E402
 import targets as target_config  # noqa: E402
 import thermal  # noqa: E402
@@ -99,6 +100,13 @@ def tool(name, title, description, properties=None, required=("server",), level=
 
 
 TOOLS = [
+    tool("analyze_memtest", "Review memtest evidence",
+         "After an operator boots memtest, parse one serial transcript or screen reading. "
+         "Only use explicit locators from the same target. Never invent a slot from an address. "
+         "Review the result in Diagnose before recording a finding.",
+         {"machine_id": {"type": "string", "maxLength": 64},
+          "transcript": {"type": "string", "maxLength": 16384}},
+         required=("machine_id", "transcript"), per_target=False),
     tool("list_servers", "List managed servers",
          "Servers configured on this hub, their BMC addresses, access level and detected BMC type (if detected).",
          required=(), per_target=False),
@@ -448,6 +456,12 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
         return result if isinstance(result, tuple) else (result, [])
 
     # Tools
+
+    def tool_analyze_memtest(self, machine_id, transcript):
+        try:
+            return memtest.analyze(machine_id, transcript)
+        except ValueError as error:
+            raise ToolError(str(error)) from error
 
     def tool_list_servers(self):
         servers = []

@@ -157,6 +157,8 @@ document.addEventListener("DOMContentLoaded", () => {
       status.textContent = "Finding recorded as supplied evidence. Review it in the report.";
       status.dataset.tone = "ok";
       form.reset();
+      const mapTarget = document.getElementById("component-map-machine");
+      if (mapTarget && mapTarget.value === machine) document.getElementById("component-map-load")?.click();
       await loadFindings();
       document.dispatchEvent(new CustomEvent("console:refresh"));
     } catch (error) {
