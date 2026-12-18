@@ -1,0 +1,117 @@
+# AGENTS.md — operating contract for every agent in this repo
+
+You are one of several agents (Devin, Claude, Codex) working here on behalf of multiple users.
+Read this file fully before starting any task. It is the shared protocol; GitHub Issues is the
+shared ledger. Neither is optional.
+
+## Repository layout
+
+- `group_07_project-main/` — all application code, services, web UI, tests, scripts
+- `plans/` — design documents, issue registers, scope/status analyses; index in `plans/README.md`
+- `hardware/` — schematics, PCB, chassis documentation
+- Worktrees of this repo live under `.claude/worktrees/`; each agent works in its own
+
+## Coordination protocol (required)
+
+GitHub Issues on `ShadoHax/ie421fa26` is the single ledger of claimed and completed work.
+The repo is private; use `gh` (authenticated) for all issue operations.
+
+1. **Fetch first.** `git fetch origin` before anything. Someone — human or agent — may have
+   pushed since your session started. If your branch is behind, integrate before writing code.
+2. **Check the ledger before claiming.** `gh issue list --state open`. Read anything tagged
+   `agent-claimed` or already assigned — that work is taken. Pick disjoint work or integrate first.
+3. **Claim before writing code.** Assign the issue to yourself and add the `agent-claimed` label
+   with a comment stating your agent name, branch, and the files you expect to touch:
+   `gh issue edit N --add-assignee @me --add-label agent-claimed`
+   If no issue exists for the task, create it first, then claim it.
+4. **Branch per task.** `agent/<issue>-<slug>` e.g. `devin/10-bridge-eligibility`.
+   Never commit directly to `main` for task work (merge commits and protocol/docs updates excepted).
+5. **Small scopes, file-disjoint.** Claims overlapping another active claim's files need the
+   other owner's awareness — comment on their issue first.
+6. **Push early, push often.** Push your branch within the first hour and after every commit.
+   Unpushed work is invisible and uncoordinated work collides — this has already happened once.
+7. **Never force-push** any branch you did not create. Never rewrite shared history.
+8. **Release or renew claims.** When done or stopping: remove `agent-claimed`, comment status.
+   A claim with no commit activity for 48h is stale and may be reclaimed — comment first.
+9. **Semantic conflicts happen.** Textual merges can be clean while behavior conflicts.
+   When integrating another agent's overlapping work, read both sides' intent and verify the
+   composition with tests. Never resolve by picking one side wholesale.
+
+## Commit machinery (read carefully — this is nonstandard)
+
+`.githooks/pre-commit` runs the **full regression suite in WSL Ubuntu-22.04 against staged files**.
+Every commit takes minutes. Run commits in the background and meanwhile do other work.
+
+Required environment for `git commit` to work correctly with the hook (git-bash):
+
+```bash
+export MSYS_NO_PATHCONV=1
+export GIT_DIR=$(cygpath -m "$(git rev-parse --git-dir)") GIT_WORK_TREE=$(pwd -W)
+export CPATH=/root/.cache/kvm-dev/argon/root/usr/include \
+       LIBRARY_PATH=/root/.cache/kvm-dev/argon/root/usr/lib/x86_64-linux-gnu \
+       LD_LIBRARY_PATH=/root/.cache/kvm-dev/argon/root/usr/lib/x86_64-linux-gnu
+export WSLENV="GIT_DIR/p:GIT_WORK_TREE/p:GIT_INDEX_FILE/p:CPATH:LIBRARY_PATH:LD_LIBRARY_PATH"
+export MSYS2_ENV_CONV_EXCL="CPATH;LIBRARY_PATH;LD_LIBRARY_PATH"
+git commit --author="Beyond <alshjei@gmail.com>" -F ./.git-msg.txt   # relative or cygpath -m path, never bare /tmp/...
+```
+
+**CRITICAL — test isolation rule, learned the hard way:** the hook exports
+`GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` into the test environment. Any test that shells out
+to `git` (fixture repos, etc.) **must strip all `GIT_*` variables from the subprocess
+environment**. Otherwise the fixture's `git init`/`git config` run against the real repository —
+this actually happened and wrote `core.bare=true` plus a fake identity into the live config,
+breaking all worktree operations. See `tests/test_release_deploy.py` for the correct pattern.
+
+## Tests
+
+- **Python (authoritative — run in WSL):**
+  `MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu-22.04 -- bash -c "cd /mnt/c/Users/alans/Downloads/IE421FA26/.claude/worktrees/main/group_07_project-main && PYTHONPATH=tests python3 -m unittest -v test_NAME"`
+  (Windows-native Python has documented baseline noise; WSL results are the ones that matter.)
+- **Frontend (Windows is fine):**
+  `cd group_07_project-main && node --test tests/console_ui.test.cjs tests/frontend/bmc_console.test.cjs tests/frontend/app.test.cjs`
+
+## Deployment runbook
+
+Hub: `sshin@100.94.42.24` (Tailscale). Key auth is set up (`~/.ssh/id_ed25519` authorized,
+copied to both WSL distros as well). sudo on the hub is passwordless.
+
+**Deploy committed HEAD:**
+
+```bash
+bash group_07_project-main/scripts/deploy_to_hub.sh sshin@100.94.42.24
+```
+
+- Only **committed** files deploy — the archive is built from the git ref, never the working tree.
+  Uncommitted edits never reach the hub.
+- Activation restarts only services whose files changed. Expect console sessions and the web UI
+  to blip for a few seconds — warn the user before deploying.
+- `kvm-uplink` restarts only when its own files change (intended behavior, #15).
+- `--stage-only` copies without activating (useful when the user must activate manually).
+- **Rollback on the hub:** `sudo /opt/pikvm/scripts/activate_release.sh --rollback` —
+  the previous release stays on disk.
+
+**Post-deploy verification checklist:**
+
+```bash
+ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub kvm-bmc kvm-bmc-video kvm-fancontrol; systemctl list-units --failed --no-legend"
+curl -skI --resolve orangepi4pro.taild8fc1b.ts.net:443:100.94.42.24 https://orangepi4pro.taild8fc1b.ts.net/ | head -3
+```
+
+Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the resolve form above.
+
+## Live-system safety rules (hard constraints)
+
+- The hub is **production**. It runs real fan control and consoles for real servers.
+  No service restarts, config edits, or experiments outside a deploy without explicit user approval.
+- X9/X10 are **live servers**. Never issue power actions, reboots, or virtual-media state changes
+  without explicit user approval for that specific action. Read-only BMC inventory queries are fine.
+- Never commit secrets. Never log credentials. The hub sudoers change (blanket NOPASSWD) is a
+  deliberate user choice — do not "fix" it.
+
+## Documentation culture
+
+- Significant status/analysis documents go in `plans/` with a dated filename and an entry in
+  `plans/README.md`. Read `plans/SCOPE-VS-IMPLEMENTATION-2026-12-17.md` and
+  `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md` for the current feature-status picture.
+- Open design questions live in `plans/KVM-ISSUES-2026-12-16.md` (or its successor register) —
+  check before assuming something is unspecified.
