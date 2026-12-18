@@ -273,7 +273,7 @@ test-recovery:
 .PHONY: test-screen-read
 test: test-screen-read
 test-screen-read:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read test_screen_replay
 
 # The dashboard's screen snapshots (snapshots.py): rate limit, stored-frame fallback, routes, no model call.
 .PHONY: test-snapshots

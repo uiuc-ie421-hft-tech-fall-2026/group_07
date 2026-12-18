@@ -139,3 +139,42 @@ The last reading per server is kept in `/var/lib/kvm/agent/screen-readings.json`
 - The rate limit and cache live in memory, so a restart of kvm-hub resets them. The last readings are kept.
 - The model can misread a screen. The reading is evidence for a person or the agent, and nothing acts on it
   automatically.
+
+## Offline S6 evaluation
+
+From the project directory run `python3 evaluation/screen_replay.py`. The
+12 synthetic PNGs in `evaluation/screens/` cover every concrete reader state,
+including both a dark blank and a solid blue blank. The desktop example is
+a logged-in shell. The frames contain invented console text and no lab data.
+Each row of `labels.json` pins one PNG by SHA-256 and gives its expected state.
+Review the image and its label together when updating a fixture.
+
+With no replies supplied, the real screen reader runs with its model off.
+The baseline identifies two blank frames and abstains on the ten text screens.
+This measures local recognition only. The runner never contacts a provider,
+loads a live configuration or reads a server. All examples are synthetic.
+
+To score a model offline, keep that model's raw JSON replies for the PNGs
+alongside the SHA-256 of the exact bytes each reply was generated from. Use
+one JSON list per model and prompt version. Each item has this shape
+(the sample reply illustrates the format only).
+
+```json
+[{"sha256":"c9038109bad4bedba78d85d3e522fd52a82b45d11cfe435a7c22acaf6d2a66ed",
+  "reply":"{\"state\":\"bios_post\",\"summary\":\"Memory initialization\"}"}]
+```
+
+Run `python3 evaluation/screen_replay.py --replies replies.json --output report.json`.
+Use a new output path. The runner passes saved reply text through normal
+reader validation. Matching uses only the frame bytes. Duplicate and foreign
+digests fail the run. Local blank detection still takes precedence.
+
+- `summary` scores the whole pipeline. `model_stage` covers only frames passed
+  to the replay provider and excludes the locally recognized blanks.
+- `accuracy` divides correct predictions by all frames in that group. Missing,
+  malformed and unknown answers remain in the denominator as abstentions.
+- `coverage` is the fraction with a concrete prediction. Read it alongside
+  `accuracy_when_classified`, which is null if every case was an abstention.
+- `frames` shows expected and predicted states and the prediction source.
+  Scores from fabricated test replies only validate the replay code.
+  Hardware acceptance still needs real, independently labeled frames.
