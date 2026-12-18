@@ -6,12 +6,16 @@
   const INTERVAL_MS = 4000;
   const ENDPOINT = "/hub/api/console/frame";
 
+  // The console page (bmc-console.html) marks its canvas once a full frame is decoded and
+  // drops the mark when the display sleeps, the session drops or another viewer takes over.
+  // What stays painted then is the last pre-invalidation image: sharing it would keep the
+  // hub's frame looking fresh indefinitely, so only a marked canvas is shared at all.
   function consoleCanvas(doc) {
     const frame = doc.getElementById("bmc-video");
     if (!frame || frame.hidden) return null;
     try {
       const canvas = frame.contentDocument && frame.contentDocument.querySelector("#screen canvas");
-      return canvas && canvas.width >= 64 && canvas.height >= 64 ? canvas : null;
+      return canvas && canvas.width >= 64 && canvas.height >= 64 && canvas.kvmCompleteFrame ? canvas : null;
     } catch {
       return null;
     }
@@ -45,7 +49,9 @@
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
       const now = frameSource(document);
       // Another server or a reload while encoding: this frame may not be the named server's.
-      if (blob && now && now.server === source.server && now.src === source.src && shouldShare(document)) {
+      // And a sleep, drop or takeover in that time invalidates this very canvas: the encoded
+      // image is then a pre-invalidation frame, which must not be uploaded as a fresh one.
+      if (blob && canvas.kvmCompleteFrame && now && now.server === source.server && now.src === source.src && shouldShare(document)) {
         const response = await fetch(frameEndpoint(source.server), {
           method: "POST",
           credentials: "same-origin",

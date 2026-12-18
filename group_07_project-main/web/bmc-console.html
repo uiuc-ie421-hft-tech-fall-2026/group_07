@@ -37,6 +37,16 @@
     let liveCanvas = null;
     let hadVideo = false;
     let failures = 0;
+    // web/console_frames.js may share the canvas only while what it shows was decoded after
+    // the last invalidation: a sleeping display, a dropped session or a takeover leaves the
+    // last image painted, and re-uploading it would keep the hub's frame looking fresh when
+    // it is not. The mark is set by a full decoded frame and dropped on invalidation, so
+    // sharing stops until a new full frame arrives and the hub's copy ages out meanwhile.
+    let sharedFrameCanvas = null;
+    function invalidateSharedFrame() {
+      if (sharedFrameCanvas) sharedFrameCanvas.kvmCompleteFrame = false;
+      sharedFrameCanvas = null;
+    }
     function clearPause() {
       waiting.hidden = true;
       still.width = 0;
@@ -132,6 +142,7 @@
         retryMs = 2000;
         drew = false;
         hadVideo = false;
+        invalidateSharedFrame();
         say("Server display is asleep (no video signal)");
         clearPause();
         current.viewOnly = viewOnly;
@@ -140,6 +151,13 @@
       });
       current.addEventListener("videoframe", (event) => {
         if (viewer !== current) return;
+        if (event.detail.full) {
+          const canvas = document.getElementById("screen").querySelector?.("canvas");
+          if (canvas) {
+            canvas.kvmCompleteFrame = true;
+            sharedFrameCanvas = canvas;
+          }
+        }
         // Avoid changing the DOM on each decoded tile.
         if (drew && wake.hidden) return;
         if (!event.detail.full) return;
@@ -159,6 +177,10 @@
       });
       current.addEventListener("disconnect", (event) => {
         if (viewer !== current) return;
+        // noVNC has already dropped this viewer's canvas from #screen; the reference kept
+        // here is the only way the invalidation still reaches it (an upload encoding it
+        // right now in the console page must not go out).
+        invalidateSharedFrame();
         clearTimeout(firstFrameTimer);
         viewer = null;
         wake.hidden = true;
@@ -200,6 +222,8 @@
         if (viewer) {
           const current = viewer;
           viewer = null;
+          // This disconnect is not reported (viewer is already null), so invalidate here.
+          invalidateSharedFrame();
           current.disconnect();
         }
         say("BMC video paused while tab is hidden");

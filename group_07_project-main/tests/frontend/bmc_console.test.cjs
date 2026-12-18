@@ -310,3 +310,138 @@ test("a named read-only viewer stays read-only across a buffered reconnect", () 
   assert.equal(page.element("waiting").hidden, true);
   assert.match(page.element("state").textContent, /view only/);
 });
+
+// The canvas the viewer draws into carries kvmCompleteFrame once a full frame was decoded;
+// web/console_frames.js shares the canvas only while the mark is set.
+function pageWithCanvas() {
+  const page = loadPage();
+  const canvas = { width: 1024, height: 768 };
+  page.element("screen").querySelector = () => canvas;
+  page.element("still").getContext = () => ({ drawImage() {} });
+  return { page, canvas, viewer: page.viewers[0] };
+}
+
+test("only a full frame marks the console canvas as shareable", () => {
+  const { canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: false });
+  assert.equal(canvas.kvmCompleteFrame, undefined);
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+});
+
+test("a sleeping display invalidates the shared frame until a new full frame is decoded", () => {
+  const { canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+  // The image stays painted while the display sleeps, but it must no longer be shared.
+  viewer.fire("screenoff");
+  assert.equal(canvas.kvmCompleteFrame, false);
+  // Tiles alone do not re-arm it; the next complete frame after the wake does.
+  viewer.fire("videoframe", { full: false });
+  assert.equal(canvas.kvmCompleteFrame, false);
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+  // A second sleep invalidates it again.
+  viewer.fire("screenoff");
+  assert.equal(canvas.kvmCompleteFrame, false);
+});
+
+test("a dropped session invalidates the shared frame even though its canvas is gone", () => {
+  const { page, canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+  // noVNC drops the canvas from #screen before reporting the disconnect.
+  page.element("screen").querySelector = () => null;
+  viewer.fire("disconnect", { code: 1006, clean: false });
+  assert.equal(canvas.kvmCompleteFrame, false);
+  // The reconnect draws into a fresh canvas, which starts unmarked either way.
+  page.runTimer();
+  const next = page.viewers[1];
+  const fresh = { width: 1024, height: 768 };
+  page.element("screen").querySelector = () => fresh;
+  next.fire("videoframe", { full: false });
+  assert.equal(fresh.kvmCompleteFrame, undefined);
+  assert.equal(canvas.kvmCompleteFrame, false);
+  next.fire("videoframe", { full: true });
+  assert.equal(fresh.kvmCompleteFrame, true);
+});
+
+test("a takeover invalidates the shared frame", () => {
+  const { canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: true });
+  viewer.fire("disconnect", { code: 4009, clean: true });
+  assert.equal(canvas.kvmCompleteFrame, false);
+});
+
+test("hiding the tab invalidates the shared frame, and it stays invalid while hidden", () => {
+  const { page, canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+  page.setHidden(true);
+  assert.equal(canvas.kvmCompleteFrame, false);
+  // The late disconnect of the torn-down viewer changes nothing.
+  viewer.fire("disconnect", { code: 1006, clean: false });
+  assert.equal(canvas.kvmCompleteFrame, false);
+});
+
+// The console page and the dashboard's console_frames.js meet only at the canvas element:
+// the page marks it, the dashboard reads the mark. This drives both ends through one
+// canvas, the way the browser would.
+function sharedFrameHarness() {
+  const { page, canvas, viewer } = pageWithCanvas();
+  canvas.toBlob = (resolve) => resolve("jpeg");
+  const frame = { hidden: false, src: "https://kvm.lab/bmc-console.html#1",
+    getAttribute: () => null,
+    contentDocument: { querySelector: (sel) => (sel === "#screen canvas" ? canvas : null) } };
+  const posted = [];
+  const source = fs.readFileSync(path.join(__dirname, "../../web/console_frames.js"), "utf8");
+  const context = { module: { exports: {} }, Promise, encodeURIComponent, String,
+    document: { hidden: false, getElementById: (id) => (id === "bmc-video" ? frame : null) },
+    fetch: async (url, options) => { posted.push({ url, body: options.body }); return { status: 200 }; } };
+  vm.runInNewContext(source, context);
+  return { page, canvas, viewer, posted, share: context.module.exports.share };
+}
+
+test("active, asleep for 40 s, awake: the shared frame stops and resumes with the video", async () => {
+  const { viewer, posted, share } = sharedFrameHarness();
+  // Active console: every share() tick uploads a frame.
+  viewer.fire("connect");
+  viewer.fire("videoframe", { full: true });
+  await share();
+  assert.equal(posted.length, 1);
+  await share();
+  assert.equal(posted.length, 2);
+
+  // The display sleeps. The last image stays painted, but no tick may upload it anymore:
+  // nothing new reaches the hub, so its copy ages out of the freshness window by itself.
+  viewer.fire("screenoff");
+  for (let tick = 0; tick < 10; tick += 1) await share();  // 40 s of 4 s ticks
+  assert.equal(posted.length, 2);
+
+  // The display wakes. Tiles alone do not resume sharing; the next full frame does.
+  viewer.fire("videoframe", { full: false });
+  await share();
+  assert.equal(posted.length, 2);
+  viewer.fire("videoframe", { full: true });
+  await share();
+  assert.equal(posted.length, 3);
+  assert.equal(posted[2].url, "/hub/api/console/frame");
+});
+
+test("an upload encoding when the display fell asleep is dropped, not sent", async () => {
+  const { viewer, canvas, posted, share } = sharedFrameHarness();
+  viewer.fire("videoframe", { full: true });
+  let finish = null;
+  canvas.toBlob = (resolve) => { finish = resolve; };
+  const done = share();
+  // The display sleeps while the pre-sleep image is still being encoded.
+  viewer.fire("screenoff");
+  finish("jpeg");
+  await done;
+  assert.equal(posted.length, 0);
+  // The hub still gets the video once the display is awake and drawing again.
+  canvas.toBlob = (resolve) => resolve("jpeg");
+  viewer.fire("videoframe", { full: true });
+  await share();
+  assert.equal(posted.length, 1);
+});

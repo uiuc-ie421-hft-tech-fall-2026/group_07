@@ -629,7 +629,7 @@ test("an IPMI fleet target supplies power and a BMC warning without claiming rem
 
 test("the console shares frames only while its BMC canvas is showing", () => {
   const { consoleCanvas, shouldShare } = require("../web/console_frames.js");
-  const canvas = { width: 1024, height: 768 };
+  const canvas = { width: 1024, height: 768, kvmCompleteFrame: true };
   const frameDoc = { querySelector: (sel) => (sel === "#screen canvas" ? canvas : null) };
   const doc = (frame, hidden = false) => ({ hidden, getElementById: (id) => (id === "bmc-video" ? frame : null) });
   assert.equal(consoleCanvas(doc({ hidden: false, contentDocument: frameDoc })), canvas);
@@ -637,17 +637,37 @@ test("the console shares frames only while its BMC canvas is showing", () => {
   assert.equal(shouldShare(doc({ hidden: false, contentDocument: frameDoc }, true)), false);
   assert.equal(shouldShare(doc({ hidden: true, contentDocument: frameDoc })), false);
   assert.equal(shouldShare(doc(null)), false);
-  const tiny = { querySelector: () => ({ width: 0, height: 0 }) };
+  const tiny = { querySelector: () => ({ width: 0, height: 0, kvmCompleteFrame: true }) };
   assert.equal(shouldShare(doc({ hidden: false, contentDocument: tiny })), false);
 });
 
-test("a shared frame names its server, and is dropped if the server changed while encoding", async () => {
+test("a canvas without a complete-frame mark is never shared, however visible", () => {
+  const { consoleCanvas, shouldShare } = require("../web/console_frames.js");
+  // The console page dropped the mark (or never made it): the painted image may be a
+  // pre-sleep, pre-drop or pre-takeover leftover, or a screen not yet drawn at all.
+  for (const mark of [false, 0, undefined]) {
+    const canvas = { width: 1024, height: 768 };
+    if (mark !== undefined) canvas.kvmCompleteFrame = mark;
+    const frameDoc = { querySelector: (sel) => (sel === "#screen canvas" ? canvas : null) };
+    const frame = { hidden: false, contentDocument: frameDoc };
+    const doc = { hidden: false, getElementById: (id) => (id === "bmc-video" ? frame : null) };
+    assert.equal(consoleCanvas(doc), null, `mark ${mark}`);
+    assert.equal(shouldShare(doc), false, `mark ${mark}`);
+  }
+});
+
+// console_frames.js loaded with a document holding one iframe whose contentDocument shows
+// the harness canvas (or whatever shown is reseated to, as a reconnect would). share()
+// starts an encode; inside shareWith, change() runs while it is in flight and its end
+// finishes it, so the test controls exactly what the page did meanwhile.
+function framesHarness(canvas) {
   let encoded = null;
-  const canvas = { width: 1024, height: 768, toBlob: (resolve) => { encoded = resolve; } };
+  canvas.toBlob = (resolve) => { encoded = resolve; };
   const attributes = { "data-server": "x10" };
+  const seat = { shown: canvas };
   const frame = { hidden: false, src: "https://kvm.lab/bmc-console.html?server=x10#1",
     getAttribute: (name) => attributes[name] ?? null,
-    contentDocument: { querySelector: (sel) => (sel === "#screen canvas" ? canvas : null) } };
+    contentDocument: { querySelector: (sel) => (sel === "#screen canvas" ? seat.shown : null) } };
   const posted = [];
   const context = { module: { exports: {} }, Promise, encodeURIComponent, String,
     document: { hidden: false, getElementById: (id) => (id === "bmc-video" ? frame : null) },
@@ -660,6 +680,12 @@ test("a shared frame names its server, and is dropped if the server changed whil
     encoded("jpeg");
     await done;
   }
+  return { canvas, frame, attributes, posted, share, shareWith, seat };
+}
+
+test("a shared frame names its server, and is dropped if the server changed while encoding", async () => {
+  const h = framesHarness({ width: 1024, height: 768, kvmCompleteFrame: true });
+  const { frame, attributes, posted, shareWith } = h;
   await shareWith(() => {});
   assert.deepEqual(posted, [{ url: "/hub/api/console/frame?server=x10", body: "jpeg" }]);
   // The page switched to the X9 while the X10's frame was being encoded: nothing is sent.
@@ -677,6 +703,40 @@ test("a shared frame names its server, and is dropped if the server changed whil
   attributes["data-server"] = "";
   await shareWith(() => {});
   assert.equal(posted[2].url, "/hub/api/console/frame");
+});
+
+test("a frame invalidated while it was being encoded is never uploaded", async () => {
+  const h = framesHarness({ width: 1024, height: 768, kvmCompleteFrame: true });
+  const { canvas, posted, share, shareWith } = h;
+  // The encode was already in flight when the display went to sleep: nothing may be sent,
+  // even though the server and the console page are unchanged.
+  await shareWith(() => { canvas.kvmCompleteFrame = false; });
+  assert.equal(posted.length, 0);
+  // While the mark is gone (still asleep), share() does not even start an encode.
+  await share();
+  assert.equal(posted.length, 0);
+  // A new full frame after the wake re-marks the same canvas and sharing resumes.
+  canvas.kvmCompleteFrame = true;
+  await shareWith(() => {});
+  assert.deepEqual(posted, [{ url: "/hub/api/console/frame?server=x10", body: "jpeg" }]);
+  // The same holds when the encode raced a dropped session or a takeover instead.
+  await shareWith(() => { canvas.kvmCompleteFrame = false; });
+  assert.equal(posted.length, 1);
+});
+
+test("a fast reconnect during the encode does not lend the old frame the new canvas's mark", async () => {
+  const h = framesHarness({ width: 1024, height: 768, kvmCompleteFrame: true });
+  const { canvas, posted, shareWith, seat } = h;
+  // The session drops while the old canvas is being encoded, and the new session's canvas
+  // is already marked when the encode ends: the encoded image is still the old session's.
+  const replacement = { width: 1024, height: 768, kvmCompleteFrame: true, toBlob: (resolve) => resolve("jpeg") };
+  await shareWith(() => {
+    canvas.kvmCompleteFrame = false;
+    seat.shown = replacement;
+  });
+  assert.equal(posted.length, 0);
+  await shareWith(() => {});
+  assert.equal(posted.length, 1, "the replacement canvas itself shares fine");
 });
 
 test("a failed capabilities check is retried, and BMC health is polled once it answers", async () => {
