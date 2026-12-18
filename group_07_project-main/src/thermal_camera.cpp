@@ -208,13 +208,17 @@ bool thermal_camera_handle_http(mg_connection *c, mg_http_message *hm, const std
             return true;
         }
         if (hm->query.len) {
-            // Only the reading takes a query: grid=1 adds the temperature grid.
-            if (rest != "/reading" || mg_strcmp(hm->query, mg_str("grid=1")) != 0) {
+            // The browser changes the frame URL on each refresh. Consume its
+            // timestamp here so the sidecar still receives exactly /frame.png.
+            const std::string query(hm->query.buf, hm->query.len);
+            if (rest == "/reading" && query == "grid=1") {
+                relay->path += "?grid=1";
+            } else if (rest != "/frame.png" || query.size() < 3 || query.size() > 18 ||
+                       query.compare(0, 2, "t=") != 0 || query.find_first_not_of("0123456789", 2) != std::string::npos) {
                 delete relay;
                 reply_error(c, 400, "invalid_query");
                 return true;
             }
-            relay->path += "?grid=1";
         }
     } else {
         delete relay;

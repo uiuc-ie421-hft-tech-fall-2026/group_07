@@ -226,14 +226,21 @@ class ThermalCamera:
                 "regions": [region.public() for region in config["regions"]],
                 "snapshots": self.config["enabled"]}
 
-    def current(self, with_grid=False):
-        """The latest reading, or None before the first frame."""
+    def _sample(self):
+        """Pin one capture while the producer continues publishing new frames."""
         with self.lock:
             frame, result, observed, error = self.frame, self.reading, self.observed_epoch, self.error
+            updated = self.updated_at
+        if result is None:
+            return None, None
+        return frame, {**result, "observed_at": iso(observed), "stale": self.clock() - updated > self.config["stale_s"],
+                       "error": error, "source": self.config["source"], "server": self.config["server"] or None}
+
+    def current(self, with_grid=False):
+        """The latest reading, or None before the first frame."""
+        frame, result = self._sample()
         if result is None:
             return None
-        result = {**result, "observed_at": iso(observed), "stale": self.stale(), "error": error,
-                  "source": self.config["source"], "server": self.config["server"] or None}
         if with_grid:
             result["grid"] = frames.grid(frame)
         return result
@@ -256,10 +263,10 @@ class ThermalCamera:
             now = self.clock()
             if self.last_snapshot is not None and now - self.last_snapshot < SNAPSHOT_INTERVAL_S:
                 return 429, {"error": "too_many_snapshots"}
-            reading = self.current()
-            image = self.image()
-            if reading is None or image is None or reading["stale"]:
+            frame, reading = self._sample()
+            if reading is None or reading["stale"]:
                 return 503, {"error": "no_fresh_frame"}
+            image = frames.frame_png(frame, reading["scale"])
             folder = Path(self.config["snapshot_dir"])
             stamp = datetime.fromtimestamp(self.wall(), timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             snapshot_id = f"{stamp}-{secrets.token_hex(2)}"

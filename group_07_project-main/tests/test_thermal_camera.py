@@ -210,6 +210,33 @@ class SourceTest(unittest.TestCase):
         with self.assertRaisesRegex(sources.SourceError, "plugged in"):
             sources.UvcSource("/dev/no-such-camera", spawn=spawn).read(0)
 
+    def test_close_interrupts_a_stalled_uvc_read(self):
+        started, stopped = threading.Event(), threading.Event()
+        source = sources.UvcSource()
+        process = source.process = FakeProcess(b"")
+
+        def stalled(size):
+            started.set()
+            stopped.wait(3)
+            return b""
+
+        process.stdout = mock.Mock(read=stalled)
+        process.terminate = stopped.set
+        reader = threading.Thread(target=lambda: self.assertRaises(sources.SourceError, source.read, 0))
+        reader.start()
+        self.assertTrue(started.wait(1))
+        closer = threading.Thread(target=source.close)
+        closer.start()
+        try:
+            self.assertTrue(stopped.wait(1), "close must terminate ffmpeg before read returns")
+        finally:
+            stopped.set()
+            reader.join(2)
+            closer.join(2)
+        self.assertFalse(reader.is_alive() or closer.is_alive())
+        with self.assertRaisesRegex(sources.SourceError, "closed"):
+            source.read(1)
+
     def test_make_source_follows_the_config(self):
         config = sidecar.parse_config("ENABLED=1\nSOURCE=uvc\nUVC_DEVICE=/dev/video2\nUVC_WIDTH=160\nUVC_HEIGHT=120\n")
         source = sources.make_source(config)
@@ -301,6 +328,9 @@ class ProxyTest(unittest.TestCase):
         code, headers, body = request("/api/thermal-camera/frame.png")
         self.assertEqual((code, headers["Content-Type"]), (200, "image/png"))
         self.assertEqual(decode_png(body)[:2], (64, 48))
+        self.assertEqual(request("/api/thermal-camera/frame.png?t=1797612300123")[2], body)
+        for query in ("t=", "t=1&x=2", "t=12345678901234567", "t=bad", "grid=1"):
+            self.assertEqual(request("/api/thermal-camera/frame.png?" + query)[0], 400)
         for path, method, expected in (("/api/thermal-camera/reading?grid=2", "GET", 400),
                                        ("/api/thermal-camera/status?x=1", "GET", 400),
                                        ("/api/thermal-camera/reading", "POST", 405),
@@ -310,6 +340,25 @@ class ProxyTest(unittest.TestCase):
                                        ("/api/thermal-camera/snapshots/20261215T120000Z-zzzz.png", "GET", 404)):
             with self.subTest(path=path, method=method):
                 self.assertEqual(request(path, method, {} if method == "POST" else None)[0], expected)
+
+    def test_snapshot_uses_one_capture_even_if_the_camera_advances(self):
+        camera = self.camera.camera
+        initial = camera.current()
+        original_png = camera.image()
+        sample = camera._sample
+
+        def advance():
+            pair = sample()
+            camera.source.hotspot = (0.2, 0.7, 0.06, 125)
+            camera.capture_once()
+            return pair
+
+        with mock.patch.object(camera, "_sample", side_effect=advance):
+            code, saved = camera.snapshot()
+        self.assertEqual(code, 200)
+        self.assertNotEqual(initial["max_c"], camera.current()["max_c"])
+        self.assertEqual(saved["max_c"], initial["max_c"])
+        self.assertEqual((self.camera.folder / (saved["id"] + ".png")).read_bytes(), original_png)
 
     def test_a_snapshot_is_saved_listed_served_and_audited(self):
         request = self.server.request

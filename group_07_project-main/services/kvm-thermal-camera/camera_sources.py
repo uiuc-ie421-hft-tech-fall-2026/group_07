@@ -92,6 +92,7 @@ class UvcSource:
         self.spawn = spawn
         self.process = None
         self.lock = threading.Lock()
+        self.closed = False
 
     def command(self):
         return [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
@@ -109,16 +110,22 @@ class UvcSource:
 
     def read(self, now):
         with self.lock:
+            if self.closed:
+                raise SourceError("the camera is closed")
             if self.process is None or self.process.poll() is not None:
                 self._start()
-            size = self.width * self.height * 4
-            data = bytearray()
-            while len(data) < size:
-                chunk = self.process.stdout.read(size - len(data))
-                if not chunk:
-                    self._stop()
-                    raise SourceError("the camera stream ended")
-                data += chunk
+            process = self.process
+        # close() must be able to terminate ffmpeg even when no bytes arrive.
+        size = self.width * self.height * 4
+        data = bytearray()
+        while len(data) < size:
+            chunk = process.stdout.read(size - len(data))
+            if not chunk:
+                with self.lock:
+                    if self.process is process:
+                        self._stop()
+                raise SourceError("the camera stream ended")
+            data += chunk
         return parse_uvc_frame(bytes(data), self.width, self.height, self.units_per_kelvin)
 
     def _stop(self):
@@ -130,9 +137,11 @@ class UvcSource:
             process.wait(timeout=3)
         except (OSError, subprocess.TimeoutExpired):
             process.kill()
+            process.wait(timeout=3)
 
     def close(self):
         with self.lock:
+            self.closed = True
             self._stop()
 
 
