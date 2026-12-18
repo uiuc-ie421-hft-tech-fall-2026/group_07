@@ -62,6 +62,11 @@ environment**. Otherwise the fixture's `git init`/`git config` run against the r
 this actually happened and wrote `core.bare=true` plus a fake identity into the live config,
 breaking all worktree operations. See `tests/test_release_deploy.py` for the correct pattern.
 
+**Merge commits:** git fires `pre-merge-commit`, not `pre-commit`, for commits git merge creates
+internally. The shim in `.githooks/` covers this, but the safer habit is
+`git merge --no-commit --no-ff` followed by an explicit `git commit` through the dance above —
+same as any other commit, and the hook output is visible in the log.
+
 ## Tests
 
 - **Python (authoritative — run in WSL):**
