@@ -705,6 +705,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, dict(service.fleet.status(), can_control=rank >= ROLE_RANK["operator"]))
             if path == "racks":
                 return self.racks_api(method, name, rank, need)
+            if path == "memtest" and method == "POST":
+                body = self.read_json()
+                result = mcp.memtest.analyze(body.get("machine_id"), body.get("transcript"))
+                result["draft"] = None
+                if result["locator"]:
+                    request = urllib.request.Request(service.auth_url + "/api/component-map/" + result["machine_id"],
+                                                     headers={"Cookie": self.headers.get("Cookie", "")})
+                    try:
+                        with urllib.request.urlopen(request, timeout=5) as response:
+                            board = json.loads(response.read(65536))
+                    except urllib.error.HTTPError as error:
+                        if error.code != 404:
+                            return self.send_json(503, {"error": "Could not verify the component map"})
+                        board = {}
+                    except (OSError, ValueError):
+                        return self.send_json(503, {"error": "Could not read the component map"})
+                    result["draft"] = mcp.memtest.draft(result, board)
+                    result["next_step"] = ("Review the proposed slot and evidence before recording." if result["draft"]
+                                           else "No exact reviewed map match. Verify the target and locator.")
+                return self.send_json(200, result)
             if path == "diagnostic-run" and method == "GET":
                 return self.send_json(200, {"run": service.diagnostic_run.current()})
             if path == "diagnostic-run" and method == "POST":
