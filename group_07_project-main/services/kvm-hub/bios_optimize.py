@@ -40,6 +40,7 @@ import bios
 from ipmi import IpmiError
 import server as mcp  # services/kvm-mcp/server.py
 import targets as target_config
+from thermal_tuning import same_machine, TuningError
 
 STATE_FILE = "bios.json"
 APPROVAL_TTL_S = 4 * 3600
@@ -243,12 +244,40 @@ class BiosOptimizer:
         except Exception as error:  # a slow or absent BMC only costs the plan its warnings
             return None, str(error)[:200]
 
+    def _fan_policy(self, server, warn):
+        """Check the identity around the read. The sidecar controls only one machine."""
+        tuner = getattr(self.hub, "thermal", None)
+        if tuner is None:
+            return
+        try:
+            before = tuner.machine(server)
+            report = tuner.report()
+            if not same_machine(before, tuner.machine(server)):
+                raise ValueError("controller changed")
+            policy = report["policy"]
+            mode, profile = policy["mode"], policy["profile"]
+            if mode not in ("auto", "advise", "bmc") or not isinstance(profile, str) or not profile:
+                raise ValueError("unknown policy")
+            text = f"Fan policy for {server}: {mode}, {profile[:40]} profile."
+            cpu = next((c for c in policy["classes"] if c["class"] == "cpu"), None)
+            if cpu:
+                text += f" CPU target {cpu['effective_target']:g} °C, limit {cpu['limit']:g} °C."
+            if report.get("fault"):
+                warn("fan_policy", text + " Fan controller fault. Check cooling before approval.", "high")
+            elif mode == "auto" and (report.get("engaged") is not True or policy.get("control_enabled") is not True):
+                warn("fan_policy", text + " Automatic control is not confirmed active. Check cooling before approval.")
+            else:
+                warn("fan_policy", text, "info")
+        except (TuningError, KeyError, ValueError, TypeError, AttributeError, OSError):
+            warn("fan_policy", f"No verified fan policy for {server}. Check cooling on this machine.", "info")
+
     def _warnings(self, server, settings_list, items, source, info, record):
         warnings = []
 
         def warn(kind, text, severity="warning"):
             warnings.append({"kind": kind, "severity": severity, "text": text})
 
+        self._fan_policy(server, warn)
         overview, error = self._overview(server)
         battery = False
         if overview is None:
@@ -271,7 +300,7 @@ class BiosOptimizer:
             if isinstance(fan_mode, str):
                 if targets.get("power_profile") == "power_saving" and fan_mode == "full":
                     warn("fans", "The BMC runs the fans at full speed: they draw more than a low-power BIOS profile "
-                         "saves. Consider fan mode standard or optimal (docs/FANS.md).")
+                         "saves. Check the controller and thermal limits before changing fan mode (docs/FANS.md).")
                 turbo = next((i for i in items if i["id"] == "turbo" and i["status"] == "change"), None)
                 if turbo and turbo["target"] == "enabled" and fan_mode in ("standard", "optimal"):
                     warn("thermal", f"Turbo raises peak heat while the BMC fan mode is {fan_mode}; watch the CPU "

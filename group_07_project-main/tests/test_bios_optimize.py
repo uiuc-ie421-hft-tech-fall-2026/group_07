@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
@@ -457,6 +458,31 @@ class ChecklistPlanTest(OptimizerCase):
         self.assertIn("was not recorded", steps["ipv4_pxe"])
         self.assertIn("UEFI only", steps["pxe_oprom"])
         self.assertTrue(any(c.get("check_only") for c in plan["changes"]))
+
+    def test_policy_is_read_only_and_bound_to_this_machine(self):
+        tuner = self.hub.thermal = Mock()
+        tuner.machine.return_value = {"guid": "one"}
+        tuner.report.return_value = {"policy": {"mode": "auto", "profile": "cool", "control_enabled": True,
+                                      "classes": [{"class": "cpu", "effective_target": 62, "limit": 85}]},
+                                     "engaged": True, "fault": None}
+
+        def warning():
+            plan = self.optimizer.preview("x9", "low_power", "bob")
+            return next(w for w in plan["warnings"] if w["kind"] == "fan_policy")
+
+        self.assertIn("CPU target 62 °C, limit 85 °C", warning()["text"])
+        tuner.machine.assert_called_with("x9")
+        tuner.report.return_value["engaged"] = False
+        self.assertEqual(warning()["severity"], "warning")
+        tuner.report.return_value["fault"] = "sensor unavailable"
+        self.assertEqual(warning()["severity"], "high")
+        tuner.machine.side_effect = [{"guid": "one"}, {"guid": "two"}]
+        self.assertIn("No verified", warning()["text"])
+        tuner.machine.side_effect = bios_optimize.TuningError("different server")
+        tuner.report.reset_mock()
+        self.assertIn("No verified", warning()["text"])
+        tuner.report.assert_not_called()
+        tuner.propose.assert_not_called()
 
     def test_low_power_with_fans_at_full_is_warned_about(self):
         self.optimizer.record("x9", {"power_profile": "performance"}, "bob")
