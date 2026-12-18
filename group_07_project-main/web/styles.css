@@ -1815,6 +1815,8 @@ body.login-page {
 .ui-settings-check small, .ui-settings-select small, .ui-settings-field legend small { display: block; }
 .ui-settings-select select { margin-top: 4px; padding: 5px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); }
 .ui-settings-actions { display: flex; justify-content: flex-end; }
+.ui-settings [data-hub-settings] { padding-top: 12px; border-top: 1px solid var(--border); }
+.ui-settings-field .ui-settings-check { display: grid; align-items: start; }
 
 /* Performance mode and reduced motion: no animations or transitions anywhere. */
 html.perf-mode *, html.perf-mode *::before, html.perf-mode *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

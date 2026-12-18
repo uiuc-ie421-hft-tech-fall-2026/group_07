@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import socket
@@ -1186,6 +1187,43 @@ POINTER = b"\x05\x00\x01\x00\x10\x00\x20" + bytes(11)  # ATEN pointer event: a c
 CUT = b"\x06\x00\x00\x00" + struct.pack(">I", 5) + b"hello"  # ClientCutText
 VIDEO_START = b"\x37\x07\x07\x80"  # ATEN updateInfo and runImage, sent once before the first update
 VIEWING = PIXEL_FORMAT + ENCODINGS + UPDATE
+# The console page's Wake: Left Shift (HID 0xE1) pressed and released, as noVNC's atenKeyEvent sends it.
+WAKE_PRESS = b"\x04\x00\x01\x00\x00\x00\x00\x00\xe1" + bytes(9)
+WAKE_RELEASE = b"\x04\x00\x00\x00\x00\x00\x00\x00\xe1" + bytes(9)
+WAKE = WAKE_PRESS + WAKE_RELEASE
+# Shift-like keys that are not the page's wake press: Right GUI (0xE7), Left Shift with a
+# stray byte, and Left Shift held with A in the same message's padding.
+NOT_WAKE = [b"\x04\x00\x01\x00\x00\x00\x00\x00\xe7" + bytes(9),
+            b"\x04\x00\x01\x00\x00\x00\x00\x00\xe1" + bytes(8) + b"\x01",
+            b"\x04\x00\x01\x00\x00\x00\x00\x00\xe1\x04" + bytes(8)]
+# RFB's own 8-byte KeyEvent (Left Shift down, keysym 0xffe1) and 6-byte PointerEvent, which an
+# ATEN BMC would read as the start of 18-byte events.
+RFB_SHIFT = b"\x04\x01\x00\x00\x00\x00\xff\xe1"
+RFB_POINTER = b"\x05\x01\x00\x10\x00\x20"
+
+
+def aten_client_messages(data):
+    """data cut into client messages by ATEN's lengths, written apart from main.py's; fails on a
+    message cut short or of a type whose length is unknown."""
+    messages = []
+    offset = 0
+    while offset < len(data):
+        kind = data[offset]
+        if kind in (0, 3, 4, 5):
+            length = {0: 20, 3: 10, 4: 18, 5: 18}[kind]
+        elif kind == 2:
+            length = 4 + 4 * struct.unpack(">H", data[offset + 2:offset + 4])[0]
+        elif kind == 6:
+            length = 8 + abs(struct.unpack(">i", data[offset + 4:offset + 8])[0])
+        elif data[offset:offset + 4] == b"\x37\x07\x07\x80":
+            length = 4
+        else:
+            raise AssertionError(f"message of unknown length at {offset}: {data[offset:].hex()}")
+        if offset + length > len(data):
+            raise AssertionError(f"message cut short at {offset}: {data[offset:].hex()}")
+        messages.append(data[offset:offset + length])
+        offset += length
+    return messages
 
 
 class ViewOnlyInputTest(unittest.TestCase):
@@ -1239,6 +1277,62 @@ class ViewOnlyInputTest(unittest.TestCase):
         # Any other 0x37 message is of unknown length, as before.
         self.assertEqual(view.filter(b"\x37\x01" + KEY + UPDATE), b"")
         self.assertEqual(view.filter(UPDATE), UPDATE)
+
+    def test_a_wake_press_is_dropped_but_counted(self):
+        self.assertEqual((video.WAKE_PRESS, video.WAKE_RELEASE), (WAKE_PRESS, WAKE_RELEASE))
+        view = video.ViewOnlyInput()
+        self.assertEqual(view.filter(WAKE_PRESS + UPDATE + WAKE_RELEASE), UPDATE)
+        self.assertEqual(view.take_wakes(), 1)
+        self.assertEqual(view.take_wakes(), 0)
+        for message in [KEY, POINTER, CUT, WAKE_RELEASE] + NOT_WAKE:
+            self.assertEqual(view.filter(message), b"")
+        self.assertEqual(view.take_wakes(), 0)
+        # Split across frames, byte by byte, it is still one wake press.
+        self.assertEqual(b"".join(view.filter(WAKE_PRESS[i:i + 1]) for i in range(18)), b"")
+        self.assertEqual(view.take_wakes(), 1)
+        self.assertEqual((view.pending, view.skip), (b"", 0))
+
+    def test_a_wake_press_inside_another_message_is_not_a_wake(self):
+        view = video.ViewOnlyInput()
+        # Inside a SetPixelFormat or SetEncodings (passed on whole, as what they are), inside
+        # dropped clipboard text, and after RFB's 8-byte key event, which ATEN reads as 18 bytes.
+        hidden = [b"\x00" + WAKE_PRESS + b"\x00", b"\x02\x00\x00\x05" + WAKE_PRESS + b"\x00\x00"]
+        for message in hidden:
+            self.assertEqual(view.filter(message), message)
+        self.assertEqual(view.filter(b"\x06\x00\x00\x00" + struct.pack(">I", 18) + WAKE_PRESS), b"")
+        # ATEN takes RFB_SHIFT and 10 bytes of the press as one key event; the rest starts a
+        # SetPixelFormat, passed on whole as that.
+        self.assertEqual(view.filter(RFB_SHIFT + WAKE_PRESS + PIXEL_FORMAT[8:]), bytes(8) + PIXEL_FORMAT[8:])
+        self.assertEqual(view.take_wakes(), 0)
+
+    def test_hostile_streams_pass_only_whole_viewing_messages(self):
+        # Random mixes of every kind of message, junk and truncations, cut into random frames:
+        # what reaches the BMC parses (by ATEN's lengths) into whole viewing messages only, and
+        # no more wakes are counted than whole wake presses were sent.
+        rng = random.Random(4217)
+        pieces = [WAKE_PRESS, WAKE_RELEASE, KEY, POINTER, CUT, RFB_SHIFT, RFB_POINTER, PIXEL_FORMAT,
+                  ENCODINGS, UPDATE, VIDEO_START, b"\x37\x01\x02"] + NOT_WAKE
+        for _ in range(400):
+            parts = []
+            for _ in range(rng.randrange(1, 12)):
+                piece = rng.choice(pieces)
+                kind = rng.randrange(4)
+                if kind == 0:
+                    piece = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 40)))
+                elif kind == 1:
+                    piece = piece[:rng.randrange(len(piece) + 1)]
+                parts.append(piece)
+            stream = b"".join(parts)
+            cuts = sorted(rng.sample(range(len(stream) + 1), min(len(stream) + 1, rng.randrange(1, 6))))
+            frames = [stream[a:b] for a, b in zip([0] + cuts, cuts + [len(stream)])]
+            view = video.ViewOnlyInput()
+            sent = b"".join(view.filter(frame) for frame in frames)
+            with self.subTest(stream=stream.hex(), frames=len(frames)):
+                for message in aten_client_messages(sent):
+                    self.assertIn(message[0], (0, 2, 3, 0x37))
+                    if message[0] == 0x37:
+                        self.assertEqual(message, VIDEO_START)
+                self.assertLessEqual(view.take_wakes(), stream.count(WAKE_PRESS))
 
 
 # Two servers on one bridge: the X9 may only be watched, the X10 operated. Their hosts are
@@ -1425,13 +1519,177 @@ class MultiServerTest(BridgeCase):
         self.assertEqual(checked, ["x9-lab", "x10"])  # each server checked once, its answer kept
 
     async def test_the_server_list(self):
+        # wake: whether the page may offer Wake; on a view-only server only with the hub's setting.
+        setting = [False]
+        self.patch("view_only_wake_allowed", lambda: setting[0])
         _, process_request = await self.serve()
         status, text = await process_request(FakeConnection(), request("/bmc-video-servers"))
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(text), {
-            "servers": [{"name": "x10", "access": "control", "view_only": False},
-                        {"name": "x9-lab", "access": "read", "view_only": True}],
+            "servers": [{"name": "x10", "access": "control", "view_only": False, "wake": True},
+                        {"name": "x9-lab", "access": "read", "view_only": True, "wake": False}],
             "default": "x9-lab"})
+        # Asked for each listing: an admin's change shows at the next one, with no restart.
+        setting[0] = True
+        status, text = await process_request(FakeConnection(), request("/bmc-video-servers"))
+        self.assertEqual([server["wake"] for server in json.loads(text)["servers"]], [True, True])
+
+
+class ViewOnlyWakeTest(BridgeCase):
+    """A view-only viewer's Wake through main()'s handler, with the hub's setting stubbed."""
+
+    serve = MultiServerTest.serve
+    bmcs = MultiServerTest.bmcs
+    # A FramebufferUpdateRequest no other frame sends: once the BMC has it, every frame before
+    # it has been dealt with.
+    DONE = b"\x03\x00" + struct.pack(">HHHH", 1, 2, 3, 4)
+
+    def setting(self, *answers):
+        """The hub's answers, in turn (the last repeats); asked records each time it was asked."""
+        self.asked = 0
+
+        def allowed():
+            self.asked += 1
+            return answers[min(self.asked, len(answers)) - 1]
+
+        self.patch("view_only_wake_allowed", allowed)
+
+    async def viewer(self, frames, server="x9-lab"):
+        """What the server's BMC got from a viewer sending frames, and what the bridge logged."""
+        handler, _ = await self.serve()
+        x9, x10 = await self.bmcs()
+        bmc = x9 if server == "x9-lab" else x10
+        browser = FakeBrowser(BROWSER_FRAMES + frames + [self.DONE], path=f"/bmc-vnc?server={server}")
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.launch(handler(browser))
+            self.assertTrue(await until(lambda: bmc.ready(0) and bmc.sessions[0].input().endswith(self.DONE)),
+                            "the viewer's frames did not all arrive")
+        return bmc.sessions[0].input()[:-len(self.DONE)], log.getvalue()
+
+    async def test_with_the_setting_off_a_wake_is_dropped(self):
+        self.setting(False)
+        sent, log = await self.viewer([WAKE_PRESS, WAKE_RELEASE])
+        self.assertEqual(sent, b"")
+        self.assertEqual(self.asked, 1)
+        self.assertNotIn("wake", log)
+
+    async def test_with_the_setting_on_one_shift_tap_reaches_the_bmc(self):
+        self.setting(True)
+        sent, log = await self.viewer([WAKE_PRESS, WAKE_RELEASE])
+        self.assertEqual(sent, WAKE)
+        self.assertEqual(log.strip(), "View-only wake sent: x9-lab")
+
+    async def test_with_the_setting_on_nothing_else_passes(self):
+        self.setting(True)
+        # Other keys, Shift-like keys, the mouse, the clipboard, a lone release, then Shift and A
+        # in one frame and A's release: only the bridge's own Shift tap gets through.
+        sent, _ = await self.viewer([KEY, POINTER, CUT, WAKE_RELEASE] + NOT_WAKE +
+                                    [WAKE_PRESS + KEY + POINTER, b"\x04\x00\x00" + KEY[3:]])
+        self.assertEqual(sent, WAKE)
+        self.assertEqual(self.asked, 1)
+
+    async def test_a_press_without_its_release_never_leaves_shift_held(self):
+        self.setting(True)
+        sent, _ = await self.viewer([WAKE_PRESS[:7], WAKE_PRESS[7:]])
+        self.assertEqual(sent, WAKE)
+
+    async def test_one_wake_every_few_seconds(self):
+        self.setting(True)
+        sent, _ = await self.viewer([WAKE_PRESS, WAKE_RELEASE] * 3)
+        self.assertEqual(sent, WAKE)
+        self.assertEqual(self.asked, 1, "a press inside the interval does not even ask the hub")
+
+    async def test_a_change_of_setting_needs_no_restart(self):
+        self.setting(False, True)
+        self.patch("WAKE_INTERVAL_S", 0)
+        sent, _ = await self.viewer([WAKE_PRESS, WAKE_RELEASE, WAKE_PRESS, WAKE_RELEASE])
+        self.assertEqual(sent, WAKE)
+        self.assertEqual(self.asked, 2)
+
+    async def test_rfb_key_events_and_trailing_bytes_are_not_a_wake(self):
+        self.setting(True)
+        # RFB's 8-byte Shift press (padded to ATEN's 18), and a wake press inside clipboard text.
+        sent, log = await self.viewer([RFB_SHIFT + bytes(10), RFB_SHIFT + bytes(10) + RFB_SHIFT + bytes(10),
+                                       b"\x06\x00\x00\x00" + struct.pack(">I", 18) + WAKE_PRESS])
+        self.assertEqual((sent, self.asked, log), (b"", 0, ""))
+
+    async def test_a_wake_flood_gets_one_tap(self):
+        self.setting(True)
+        sent, _ = await self.viewer([WAKE_PRESS * 50] + [WAKE_PRESS] * 50)
+        self.assertEqual((sent, self.asked), (WAKE, 1))
+
+    async def test_a_reconnecting_viewer_gets_no_extra_tap(self):
+        # The interval is the server's: a viewer that takes over (or reconnects) does not reset it.
+        # A takeover needs a confirmed operator, so the newcomer brings one.
+        self.setting(True)
+        self.patch("session_status", lambda cookie: 200)
+        handler, _ = await self.serve()
+        x9, _ = await self.bmcs()
+        with contextlib.redirect_stdout(io.StringIO()):
+            for index in range(2):
+                browser = FakeBrowser(BROWSER_FRAMES + [WAKE_PRESS, self.DONE],
+                                      path="/bmc-vnc?server=x9-lab&takeover=1",
+                                      headers={"Cookie": "kvm_session=op"})
+                self.launch(handler(browser))
+                self.assertTrue(await until(lambda: x9.ready(index) and
+                                            x9.sessions[index].input().endswith(self.DONE)))
+        self.assertEqual([session.input() for session in x9.sessions], [WAKE + self.DONE, self.DONE])
+        self.assertEqual(self.asked, 1)
+
+    async def test_control_servers_are_unchanged(self):
+        self.setting(False)
+        frames = [WAKE_PRESS, WAKE_RELEASE, KEY, POINTER, CUT]
+        sent, log = await self.viewer(frames, server="x10")
+        self.assertEqual(sent, b"".join(frames))
+        self.assertEqual((self.asked, log), (0, ""))
+
+
+class HubSettingTest(unittest.TestCase):
+    """view_only_wake_allowed against a stand-in for kvm-hub's /hub/bmc-video-settings."""
+
+    def hub(self, status, body):
+        paths = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                data = body.encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        patcher = patch.object(video, "KVM_HUB_URL", f"http://127.0.0.1:{httpd.server_address[1]}")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return paths
+
+    def test_only_a_literal_true_turns_it_on(self):
+        for status, body, allowed in ((200, '{"view_only_wake": true}', True),
+                                      (200, '{"view_only_wake": false}', False),
+                                      (200, '{"view_only_wake": "true"}', False),
+                                      (200, '{"view_only_wake": 1}', False),
+                                      (200, '[true]', False),
+                                      (200, 'not json', False),
+                                      (500, '{"view_only_wake": true}', False)):
+            with self.subTest(status=status, body=body):
+                paths = self.hub(status, body)
+                self.assertIs(video.view_only_wake_allowed(), allowed)
+                self.assertEqual(paths, ["/hub/bmc-video-settings"])
+
+    def test_off_when_the_hub_does_not_answer(self):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        with patch.object(video, "KVM_HUB_URL", f"http://127.0.0.1:{port}"):
+            self.assertIs(video.view_only_wake_allowed(), False)
 
 
 class ReadinessTest(unittest.IsolatedAsyncioTestCase):

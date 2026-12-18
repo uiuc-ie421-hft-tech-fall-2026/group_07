@@ -11,8 +11,12 @@ Runs behind Caddy on 127.0.0.1:8003 and serves:
                 approvals, alerts); the fleet view (every server's latest
                 health and the agent's summary, fleet.py); screen readings
                 (screen_read.py); screen snapshots for the dashboard
-                (snapshots.py); and the rack layout (racks.py). Uses the
-                console's own sign-in.
+                (snapshots.py); the rack layout (racks.py); and the hub-wide
+                console settings (console_settings.py). Uses the console's own
+                sign-in.
+/hub/bmc-video-settings
+                the console settings kvm-bmc-video needs, for it on loopback
+                (Caddy does not proxy this path).
 
     hub.py serve [--listen 127.0.0.1:8003]
     hub.py token add NAME [--access read|control|full] [--host HOST]
@@ -62,6 +66,7 @@ from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
 import routine  # noqa: E402
 import racks as rack_layout  # noqa: E402
+from console_settings import ConsoleSettings  # noqa: E402
 from screen_read import ScreenReader  # noqa: E402
 from snapshots import Snapshots  # noqa: E402
 import hardware_profile  # noqa: E402
@@ -192,6 +197,8 @@ class HubService:
         self.snapshots = Snapshots(hub, self.screen)
         self.thermal = ThermalTuner(hub, agents, agents.state_dir)
         self.racks = rack_layout.RackStore(agents.state_dir)
+        # Hub-wide console settings from the Settings menu (console_settings.py).
+        self.console_settings = ConsoleSettings(agents.state_dir)
         # Hardware profiles and their questions (hardware_profile.py): the power supply count, the
         # Servers page's "info needed" marker, and the model's lookups after each fleet check.
         self.hardware = hardware_profile.HardwareProfiles(hub, agents, agents.state_dir)
@@ -433,6 +440,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ca()
             if path == "/hub/health":
                 return self.send_json(200, {"ok": True})
+            if path == "/hub/bmc-video-settings" and method == "GET":
+                # For kvm-bmc-video on loopback: Caddy proxies only /hub/api/* (and /ca.crt, /mcp).
+                settings = self.service.console_settings.load()
+                return self.send_json(200, {"view_only_wake": settings["view_only_wake"]})
             if path == "/hub/nbd-auth" and method == "GET":
                 header = self.headers.get("Authorization", "")
                 token = header[7:].strip() if header[:7].lower() == "bearer " else ""
@@ -804,6 +815,19 @@ class Handler(BaseHTTPRequestHandler):
                 service.hub.audit({"tool": "hub_token_remove", "actor": name, "ok": removed,
                                    "arguments": {"name": match.group(1)}})
                 return self.send_json(200 if removed else 404, {"removed": removed})
+            if path == "console/settings":
+                # Any signed-in role reads them (the Settings menu shows them); an admin changes them.
+                if method == "GET":
+                    return self.send_json(200, dict(service.console_settings.load(),
+                                                    can_change=rank >= ROLE_RANK["admin"]))
+                if method != "PUT":
+                    return self.send_json(405, {"error": "use GET or PUT"}, {"Allow": "GET, PUT"})
+                if not need("admin"):
+                    return
+                body = self.read_json()
+                record = service.console_settings.save(body, name)
+                service.hub.audit({"tool": "console_settings", "actor": name, "ok": True, "arguments": body})
+                return self.send_json(200, dict(record, can_change=True))
             if path == "console/frame" and method == "POST":
                 # Agents and MCP tokens take this frame as the X9 screen, so only someone who could
                 # operate the server may supply it; a viewer could otherwise show them a fake screen.

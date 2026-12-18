@@ -13,8 +13,10 @@ const PROGRESS = ["connecting", "connected"];
 
 // Runs the page's script, in a frame of the dashboard unless framed is false, loaded
 // with search as its query and hash as its URL fragment. viewers holds every RFB it made, in order; timers the
-// setTimeout calls still pending, by id; posted what it sent the dashboard.
-function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
+// setTimeout calls still pending, by id; posted what it sent the dashboard. listing, when given, is
+// what /bmc-video-servers answers (fetched records each URL asked); without it the page has no fetch.
+function loadPage({ framed = true, hash = "#1", search = "", listing } = {}) {
+  const fetched = [];
   const viewers = [];
   const posted = [];
   const timers = new Map();
@@ -27,6 +29,7 @@ function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
       this.listeners = new Map();
       this.disconnected = false;
       this.keys = [];
+      this.wakes = 0;
       viewers.push(this);
     }
     addEventListener(type, callback) {
@@ -37,6 +40,7 @@ function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
     }
     disconnect() { this.disconnected = true; }
     sendKey(keysym, code) { this.keys.push([keysym, code]); }
+    sendWakeKey() { this.wakes += 1; }
     focus() {}
   }
   // One element per id, so the page and the test see the same Wake button.
@@ -45,7 +49,7 @@ function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
     if (!elements.has(id)) {
       const listeners = new Map();
       elements.set(id, {
-        id, textContent: "", hidden: id === "wake" || id === "waiting",
+        id, textContent: "", hidden: id === "wake" || id === "wake-note" || id === "waiting",
         addEventListener(type, callback) { listeners.set(type, [...(listeners.get(type) || []), callback]); },
         click() { for (const callback of listeners.get("click") || []) callback({ type: "click" }); },
       });
@@ -69,12 +73,19 @@ function loadPage({ framed = true, hash = "#1", search = "" } = {}) {
     window,
     location: { protocol: "https:", host: "kvm.lab", origin: "https://kvm.lab", hash, search },
     URLSearchParams,
+    ...(listing === undefined ? {} : {
+      fetch: async (url) => {
+        fetched.push(url);
+        return { ok: true, json: async () => listing };
+      },
+    }),
     setTimeout: (callback, delay) => { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout: (id) => timers.delete(id),
   }, { filename: "web/bmc-console.html" });
   return {
     viewers,
     posted,
+    fetched,
     // What the page told the dashboard, without its progress reports ("connecting", "connected").
     states: () => posted.map((message) => message.data.state).filter((state) => !PROGRESS.includes(state)),
     element,
@@ -255,7 +266,7 @@ test("the page connects to the server web/app.js names, and only its first attem
   assert.doesNotMatch(page.element("state").textContent, /view only/);
 });
 
-test("a view-only server shows so, sends no input and offers no Wake key", () => {
+test("a view-only server shows so and sends no input; without the setting it offers no Wake key", () => {
   const page = loadPage({ search: "?server=x9-lab&view_only=1" });
   const viewer = page.viewers[0];
   const wake = page.element("wake");
@@ -269,6 +280,76 @@ test("a view-only server shows so, sends no input and offers no Wake key", () =>
   assert.deepEqual(viewer.keys, []);
   viewer.fire("videoframe", { full: true });
   assert.equal(page.element("state").textContent, "BMC video active · view only");
+});
+
+// The bridge's /bmc-video-servers with the hub's view-only wake setting off or on.
+const listing = (wake) => ({ servers: [{ name: "x10", access: "control", view_only: false, wake: true },
+  { name: "x9-lab", access: "read", view_only: true, wake }], default: "x9-lab" });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a view-only server offers Wake on a sleeping display when an admin has allowed it", async () => {
+  const page = loadPage({ search: "?server=x9-lab&view_only=1", listing: listing(true) });
+  const viewer = page.viewers[0];
+  const wake = page.element("wake");
+  viewer.fire("connect");
+  viewer.fire("screenoff");
+  assert.equal(wake.hidden, true, "not before the setting is known");
+  await settle();
+  assert.deepEqual(page.fetched, ["/bmc-video-servers"]);
+  assert.equal(wake.hidden, false);
+  assert.equal(page.element("wake-note").hidden, true);
+  assert.equal(viewer.viewOnly, true, "the rest of the input stays off");
+  wake.click();
+  // The view-only wake key, not a typed key: rfb.js sends it despite view only.
+  assert.equal(viewer.wakes, 1);
+  assert.deepEqual(viewer.keys, []);
+  assert.match(page.element("state").textContent, /Waking server display.* · view only$/);
+  viewer.fire("videoframe", { full: true });
+  assert.equal(wake.hidden, true);
+  assert.equal(page.element("state").textContent, "BMC video active · view only");
+});
+
+test("with waking off, a view-only server says so and offers no Wake", async () => {
+  const page = loadPage({ search: "?server=x9-lab&view_only=1", listing: listing(false) });
+  const viewer = page.viewers[0];
+  viewer.fire("screenoff");
+  await settle();
+  assert.equal(page.element("wake").hidden, true);
+  const note = page.element("wake-note");
+  assert.equal(note.hidden, false);
+  page.element("wake").click();
+  assert.deepEqual([viewer.wakes, viewer.keys], [0, []]);
+  viewer.fire("videoframe", { full: true });
+  assert.equal(note.hidden, true);
+});
+
+test("the bridge's default server's setting counts when the page names none", async () => {
+  const page = loadPage({ search: "?view_only=1", listing: listing(true) });
+  page.viewers[0].fire("screenoff");
+  await settle();
+  assert.equal(page.element("wake").hidden, false);
+});
+
+test("a picture or a disconnect before the setting arrives shows no Wake", async () => {
+  const page = loadPage({ search: "?server=x9-lab&view_only=1", listing: listing(true) });
+  page.viewers[0].fire("screenoff");
+  page.viewers[0].fire("videoframe", { full: true });
+  await settle();
+  assert.equal(page.element("wake").hidden, true);
+  page.viewers[0].fire("screenoff");
+  page.viewers[0].fire("disconnect", { code: 1006 });
+  await settle();
+  assert.equal(page.element("wake").hidden, true);
+  assert.equal(page.element("wake-note").hidden, true);
+});
+
+test("a control server's Wake does not ask for the setting", () => {
+  const page = loadPage({ search: "?server=x10", listing: listing(false) });
+  page.viewers[0].fire("screenoff");
+  assert.equal(page.element("wake").hidden, false);
+  page.element("wake").click();
+  assert.deepEqual(page.viewers[0].keys, [[0xffe1, "ShiftLeft"]]);
+  assert.deepEqual(page.fetched, []);
 });
 
 test("a server value that is not a bmc-targets.ini name connects nowhere", () => {
