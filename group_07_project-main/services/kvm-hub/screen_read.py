@@ -26,6 +26,7 @@ import collections
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -337,8 +338,14 @@ def validate_reading(data):
     while cleaned and not cleaned[-1]:
         cleaned.pop()
     confidence = data.get("confidence", 0.5)
-    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or confidence != confidence:
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
         return None, "confidence must be a number"
+    try:
+        confidence = float(confidence)
+    except OverflowError:
+        return None, "confidence is too large"
+    if not math.isfinite(confidence):
+        return None, "confidence must be finite"
     fields = data.get("fields", {})
     if fields is None:
         fields = {}
@@ -369,7 +376,7 @@ def validate_reading(data):
             if value:
                 kept[key] = value
     reading = {"state": state.strip().lower(), "summary": summary, "text_lines": cleaned, "fields": kept,
-               "confidence": round(min(1.0, max(0.0, float(confidence))), 2)}
+               "confidence": round(min(1.0, max(0.0, confidence)), 2)}
     if truncated:
         reading["truncated"] = True
     return reading, None
@@ -392,7 +399,7 @@ def parse_reply(text):
         body = body[start:end + 1]
     try:
         data = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, "the model's reply is not valid JSON"
     return validate_reading(data)
 

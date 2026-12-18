@@ -149,7 +149,20 @@ class RecordAndScoreTest(unittest.TestCase):
             self.assertEqual(report["summary"]["hardware_run_count"], 2)
             self.assertEqual(report["summary"]["hardware_median_time_to_recovery_s"], 315)
             self.assertTrue(report["summary"]["minimum_hardware_runs_recorded"])
-            self.assertIn("M8 needs two: yes", lines[0])
+            self.assertIn("hardware first tests recorded 2/2", lines[0])
+            self.assertIn("requires review", lines[-1])
+
+            missing = json.loads(manual.read_text())
+            missing["runs"][0]["agent_first_test"] = None
+            manual.write_text(json.dumps(missing))
+            lines.clear()
+            summary = fault_run.merge_and_score([hub_runs, manual], None, say=lines.append)["summary"]
+            self.assertTrue(summary["minimum_hardware_runs_recorded"])
+            self.assertFalse(summary["agent_first_tests_recorded_for_hardware"])
+            self.assertIn("hardware first tests recorded 1/2", lines[0])
+            self.assertIn("accuracy among recorded tests 100.0%", lines[0])
+            self.assertIn("replay first tests recorded 0/0", lines[1])
+            self.assertIn("Missing hardware first tests", lines[-1])
 
 
 if __name__ == "__main__":

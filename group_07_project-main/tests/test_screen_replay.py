@@ -51,6 +51,16 @@ class ScreenReplayTest(unittest.TestCase):
         self.assertEqual(report["model_stage"]["accuracy_when_classified"], 0.5)
         self.assertIsNone(replay.evaluate([])["model_stage"]["accuracy_when_classified"])
 
+    def test_confidence_overflow_is_an_abstention_and_next_frame_is_scored(self):
+        malformed = reply(self.labels[0], "bios_post")
+        malformed["reply"] = json.dumps({"state": "bios_post", "summary": "POST", "confidence": 10 ** 320})
+        report = replay.evaluate([malformed, reply(self.labels[1], "bios_setup")])
+        first, second = report["frames"][:2]
+        self.assertEqual((first["source"], first["predicted"]), ("invalid", "unknown"))
+        self.assertTrue(second["correct"])
+        self.assertEqual(report["model_stage"]["abstained"], 9)
+        self.assertEqual(report["model_stage"]["accuracy"], 1 / 10)
+
     def test_wrong_or_duplicate_frame_and_reply_digests_fail(self):
         entry = reply(self.labels[0], "bios_post")
         for records in ([entry, entry], [dict(entry, sha256="0" * 64)], [dict(entry, reply=42)], {}):

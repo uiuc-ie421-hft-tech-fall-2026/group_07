@@ -193,6 +193,7 @@ function overviewTriage(state) {
   }
   const causes = {
     power_path: "Target appears to be powered off",
+    boot_device: "Firmware reports no bootable device",
     no_signal_capture: "No fresh video from the target",
     dimm_ecc: "A recorded memory finding points at a DIMM",
     fan_failure: "The BMC flags a fan",

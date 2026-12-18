@@ -23,14 +23,18 @@ Records may also carry the times of each stage (`detected_at`, `approved_at`, `a
 Run `python3 evaluation/replay_boot.py --output runs/boot-replay.json` to save a
 synthetic trace and print its score. Omit `--output` for a read-only rehearsal.
 The script feeds simulated power, video and BMC observations to the same
-`agent/triage.py` rules used for recorded observations. A mock firmware error
-starts triage. A later simulated SSH banner ends the run. Seeing a kernel
+`agent/triage.py` rules used for recorded observations. With healthy video and a responsive BMC, the simulated
+firmware message "No bootable device" leads to a read-only event log check.
+Without that evidence, the default power check earns no credit. The SSH banner
+flag must be a JSON boolean. A later simulated SSH banner ends the run. Seeing a kernel
 screen alone is insufficient. The timestamps are fixture data. No server,
 credentials, model or boot commands are involved.
 
 `agent_first_test_correct_rate` now covers hardware only. Use
 `replay_agent_first_test_correct_rate` and `replay_run_count` for rehearsals.
-Each rate excludes missing first tests and is null if no test was recorded
+Compare `hardware_first_test_count` and `replay_first_test_count` with the
+corresponding run counts. The CLI displays both fractions. Each rate excludes
+missing first tests and is null if no test was recorded
 for that mode. Earlier reports pooled both modes, so rescore mixed input
 files before comparing results. Keep replay files separate from manual
 hardware records even though the scorer can combine them.
