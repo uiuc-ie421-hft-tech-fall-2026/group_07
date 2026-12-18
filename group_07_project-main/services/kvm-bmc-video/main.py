@@ -27,29 +27,37 @@ import targets  # noqa: E402
 import web  # noqa: E402
 
 CONFIG_DIR = Path("/etc/kvm")
-# The unit loads this folder with LoadCredential=bmc-secrets: each file in it arrives as
-# credential bmc-secrets_<its path inside, with / as _>.
 SECRETS_DIR = CONFIG_DIR / "secrets"
 
 
-def credential_reader(credentials):
-    """targets' read_file under systemd, where this dynamic user cannot open /etc/kvm. A
-    password_file in /etc/kvm/secrets is read from its bmc-secrets_ copy, and one that names
-    a credential the unit loads (password_file = secret, or its path) from that credential.
-    The path is mapped as written and never opened; any other one is refused."""
-    credentials = Path(os.path.normpath(credentials))
+def file_stamp(path):
+    """A cheap identity for a file as it is now; the inode catches a same-size atomic replace."""
+    stat = os.stat(path)
+    return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
 
-    def read(path):
-        path = Path(os.path.normpath(path))
-        if path != SECRETS_DIR and path.is_relative_to(SECRETS_DIR):
-            path = credentials / ("bmc-secrets_" + "_".join(path.relative_to(SECRETS_DIR).parts))
-        elif path.parent == CONFIG_DIR and (credentials / path.name).is_file():
-            path = credentials / path.name
-        elif path.parent != credentials:
-            raise targets.ConfigError(f"password_file must be in {SECRETS_DIR} "
-                                      "(or be one of kvm-bmc-video's credentials)")
+
+def read_secret(path, observed=None):
+    """targets' read_file: only inside SECRETS_DIR after symlinks resolve. The browser-facing
+    service must not let the ini redirect it to arbitrary files the host's root services use.
+    When observed is a list, record the configured path and stamp of what was read so a later
+    request can tell that the password file changed even when the ini did not. The configured
+    path is the one watched: os.stat follows it, so even repointing a symlink inside the folder
+    is a stamp change."""
+    configured_path = str(path)
+    path = Path(path).resolve()
+    secrets = SECRETS_DIR.resolve()
+    if path == secrets or not path.is_relative_to(secrets):
+        raise targets.ConfigError(f"password_file must be in {SECRETS_DIR}")
+    if observed is None:
         return path.read_text()
-    return read
+    before = file_stamp(path)
+    text = path.read_text()
+    if file_stamp(path) != before:
+        # Never let a rotation that crosses the read pair a new stamp with the old password:
+        # that pairing would keep the old password in use until some unrelated edit.
+        raise targets.ConfigError("password_file changed while reading")
+    observed.append((configured_path, before))
+    return text
 
 
 def aten_console(target):
@@ -58,19 +66,30 @@ def aten_console(target):
     return target["driver"] in ("supermicro-x9", "supermicro", "auto") and target["web"] != "off"
 
 
-def configuration():
+def configuration_path():
+    """The ini the bridge reads directly; the kvmconf group is the dynamic user's narrow grant."""
+    return str(CONFIG_DIR / "bmc-targets.ini")
+
+
+def configuration(observed_secrets=None):
     """(consoles, default): every target in bmc-targets.ini the bridge can show, by name, and
     the name a connection that names no server gets, or None when that is not clear.
     KVM_BMC_VIDEO_TARGET names the default; without it, the only supermicro-x9 target, else
-    the only target the bridge can show."""
-    path = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", "/etc/kvm"),
-                        "bmc-config" if "CREDENTIALS_DIRECTORY" in os.environ else "bmc-targets.ini")
-    hooks = {}
-    if "CREDENTIALS_DIRECTORY" in os.environ:
-        # A copy of /etc/kvm/bmc-targets.ini: password_file stays relative to /etc/kvm.
-        hooks = {"base_dir": CONFIG_DIR,
-                 "read_file": credential_reader(os.environ["CREDENTIALS_DIRECTORY"])}
-    configured = targets.load_ini(path, **hooks)["targets"]
+    the only target the bridge can show. No file and no eligible target both mean none.
+    observed_secrets, when a list, gets each password file's configured path and stamp."""
+    path = configuration_path()
+    hooks = {"base_dir": CONFIG_DIR,
+             "read_file": lambda secret: read_secret(secret, observed_secrets)}
+    try:
+        before = file_stamp(path)  # exists() would hide a permission error as an empty bridge
+    except FileNotFoundError:
+        before = None
+        configured = {}
+    else:
+        configured = targets.load_ini(path, **hooks)["targets"]
+    if config_stamp(path) != before:
+        # A non-atomic edit must not pair the old stamp with a torn parse; the next request retries.
+        raise targets.ConfigError(f"{path} changed while reading")
     consoles = {name: target for name, target in configured.items() if aten_console(target)}
     selected = os.environ.get("KVM_BMC_VIDEO_TARGET")
     if selected:
@@ -79,12 +98,32 @@ def configuration():
         if selected not in consoles:
             raise RuntimeError("BMC video target must support the ATEN web console")
         return consoles, selected
-    if not consoles:
-        raise RuntimeError("No BMC target supports the ATEN web console")
     x9 = [name for name, target in consoles.items() if target["driver"] == "supermicro-x9"]
     if len(x9) == 1:
         return consoles, x9[0]
     return consoles, next(iter(consoles)) if len(consoles) == 1 else None
+
+
+def config_stamp(path):
+    """file_stamp(path); None for absent, but a distinct error identity otherwise. Treating
+    permission-denied as absent would make an unreadable new ini look just like no ini at all."""
+    try:
+        return file_stamp(path)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        return "unreadable", error.errno
+
+
+def config_error_detail(error):
+    """Safe journal detail for a configuration load failure. Parser messages can quote a secret
+    line, but a permission error's path is metadata the operator needs."""
+    permission = error if isinstance(error, PermissionError) else error.__cause__
+    if not isinstance(permission, PermissionError):
+        return ""
+    if permission.filename:
+        return f" (permission denied reading {permission.filename})"
+    return " (permission denied)"
 
 
 def url_host(host):
@@ -512,26 +551,50 @@ class Readiness:
         return ready
 
 
+class ConsoleState:
+    """Per-server session state that survives a configuration reload: Console objects are rebuilt
+    when targets change, but an in-flight viewer still owns its server's one ATEN session."""
+
+    def __init__(self):
+        self.admission = {}
+        self.active = {}
+        self.wakes = {}
+
+
 class Console:
     """One BMC the bridge shows: its readiness check and the viewer holding its iKVM session.
     An ATEN BMC serves one console session, so each server has one viewer at a time; viewers
     of different servers never wait for or displace each other."""
 
-    def __init__(self, name, target):
+    def __init__(self, name, target, state=None):
         self.name = name
         self.target = target
         # access = read: the viewer watches; its keys and mouse never reach the server.
         self.view_only = target.get("access", "read") not in ("control", "full")
         self.readiness = Readiness(target)
-        self.admission = asyncio.Lock()
-        self.active = None  # (task, websocket) of the viewer holding the session
-        self.wake = WakeGate()  # this server's view-only wake rate limit, across its viewers
+        self.state = ConsoleState() if state is None else state
+        self.admission = self.state.admission.setdefault(name, asyncio.Lock())
+        self.wake = self.state.wakes.setdefault(name, WakeGate())  # rate limit across viewers
+
+    @property
+    def active(self):
+        """(task, websocket) of the viewer holding the session, or None."""
+        return self.state.active.get(self.name)
+
+    @active.setter
+    def active(self, value):
+        if value is None:
+            self.state.active.pop(self.name, None)
+        else:
+            self.state.active[self.name] = value
 
 
 def choose(consoles, default, query):
     """The Console a request's ?server= names (or the default when it names none), or
     (status, message) to refuse it with. Names in messages come from the configuration,
     never from the request."""
+    if not consoles:
+        return HTTPStatus.NOT_FOUND, "No BMC server supports the ATEN web console"
     names = urllib.parse.parse_qs(query, keep_blank_values=True).get("server")
     if names is None:
         if default is None:
@@ -554,23 +617,69 @@ def server_list(consoles, default, view_only_wake=False):
 
 
 async def main():
-    configured, default = configuration()
-    consoles = {name: Console(name, target) for name, target in configured.items()}
+    state = ConsoleState()
+    config_path = configuration_path()
+    configured = None  # the targets in consoles, as configuration() last parsed them
+    consoles = {}
+    default = None
+    stamp = object()
+    secret_files = []  # configured password-file paths read for the last good configuration
+    invalid = False
     extra = extra_origins()
+
+    def reload_configuration():
+        """Pick up an edited ini or password file. A bad edit keeps the last good configuration:
+        it is often written while an operator is still editing, and in-flight consoles must
+        not notice."""
+        nonlocal configured, consoles, default, stamp, secret_files, invalid
+        current_ini = config_stamp(config_path)
+        current = (current_ini, tuple((path, config_stamp(path)) for path in secret_files))
+        if not invalid and configured is not None and current == stamp:
+            return
+        try:
+            observed = []
+            loaded, selected = configuration(observed_secrets=observed)
+        except (OSError, RuntimeError, UnicodeError, targets.ConfigError) as error:
+            if not invalid:
+                # configparser can quote the offending line, which may be a password.
+                print("BMC video configuration not loaded:",
+                      type(error).__name__ + config_error_detail(error), flush=True)
+            invalid = True
+            return
+        invalid = False
+        stamp = (current_ini, tuple(observed))
+        secret_files = [path for path, _ in observed]
+        if loaded == configured and selected == default:
+            return
+        previous = consoles
+        consoles = {}
+        for name, target in loaded.items():
+            old = previous.get(name)
+            consoles[name] = (old if old is not None and old.target == target
+                              else Console(name, target, state))
+        configured = loaded
+        default = selected
+
+    reload_configuration()
 
     async def process_request(connection, request):
         parts = urllib.parse.urlsplit(request.path)
         path = parts.path
+        if path in ("/bmc-video-servers", "/bmc-video-ready", "/bmc-vnc"):
+            reload_configuration()
+        current_consoles = consoles
+        current_default = default
         if path == "/bmc-video-servers":
-            wake = any(console.view_only for console in consoles.values()) and \
+            wake = any(console.view_only for console in current_consoles.values()) and \
                 await asyncio.to_thread(view_only_wake_allowed)
-            return connection.respond(HTTPStatus.OK, json.dumps(server_list(consoles, default, wake)))
+            return connection.respond(HTTPStatus.OK,
+                                      json.dumps(server_list(current_consoles, current_default, wake)))
         if path not in ("/bmc-video-ready", "/bmc-vnc"):
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found")
         if path == "/bmc-vnc" and not origin_allowed(request.headers.get("Origin", ""),
                                                      request.headers.get("Host", ""), extra):
             return connection.respond(HTTPStatus.FORBIDDEN, "Origin mismatch")
-        console = choose(consoles, default, parts.query)
+        console = choose(current_consoles, current_default, parts.query)
         if not isinstance(console, Console):
             return connection.respond(*console)
         if path == "/bmc-video-ready":
@@ -597,6 +706,7 @@ async def main():
         return None
 
     async def handler(websocket):
+        reload_configuration()  # the opening handshake may have crossed an edit
         query = urllib.parse.urlsplit(websocket.request.path).query
         console = choose(consoles, default, query)
         if not isinstance(console, Console):  # process_request refused it already

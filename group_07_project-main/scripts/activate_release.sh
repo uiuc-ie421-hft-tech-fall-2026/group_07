@@ -19,6 +19,8 @@ UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
 TMPFILES_DIR=${TMPFILES_DIR:-/etc/tmpfiles.d}
 SYSTEMD_TMPFILES=${SYSTEMD_TMPFILES:-systemd-tmpfiles}
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
+GROUPADD=${GROUPADD:-groupadd}
+CHOWN=${CHOWN:-chown}
 MAKE=${MAKE:-make}
 KEEP=${KEEP_RELEASES:-5}
 CADDY_REFRESH=${CADDY_REFRESH:-1}
@@ -239,11 +241,25 @@ retire_units_missing_from() {
     if (( removed )); then "$SYSTEMCTL" daemon-reload; fi
 }
 
-# kvm-bmc-video gets the password files in $CONFIG/secrets as systemd credentials, and a unit
-# whose LoadCredential= folder is missing fails to start. Make it, root only, before any unit can
-# start; one already there is left as it is.
-make_secrets_dir() {
-    [[ -d "$CONFIG/secrets" ]] || (umask 077 && mkdir -p "$CONFIG/secrets")
+# kvm-bmc-video keeps its dynamic user but must re-read this configuration live. kvmconf is
+# its narrow read grant: $CONFIG itself is x-only to the group (0710), enough to reach fixed
+# paths without listing the other credentials there; bmc-targets.ini and files in the setgid
+# secrets folder are group-readable. Normalize every activation: this may be a host's first
+# install, or an operator may have created files since the last one.
+prepare_video_config() {
+    "$GROUPADD" --system kvmconf 2>/dev/null || true
+    install -d "$CONFIG" "$CONFIG/secrets"
+    "$CHOWN" root:kvmconf "$CONFIG" "$CONFIG/secrets"
+    chmod 0710 "$CONFIG"
+    chmod 2750 "$CONFIG/secrets"
+    if [[ -f "$CONFIG/bmc-targets.ini" && ! -L "$CONFIG/bmc-targets.ini" ]]; then
+        "$CHOWN" root:kvmconf "$CONFIG/bmc-targets.ini"
+        chmod 0640 "$CONFIG/bmc-targets.ini"
+    fi
+    find "$CONFIG/secrets" -type d -exec "$CHOWN" root:kvmconf {} +
+    find "$CONFIG/secrets" -type d -exec chmod 2750 {} +
+    find "$CONFIG/secrets" -type f -exec "$CHOWN" root:kvmconf {} +
+    find "$CONFIG/secrets" -type f -exec chmod 0640 {} +
     if [[ ! -e "$CONFIG/boot_token" ]]; then
         local temporary
         temporary=$(mktemp "$CONFIG/.boot-token.XXXXXXXX")
@@ -392,7 +408,7 @@ case "${1:-}" in
         [[ -d "$target" ]] || die "previous release $target is gone"
         old=$(current)
         echo "Rolling back: $old -> $target"
-        make_secrets_dir
+        prepare_video_config
         note_active
         switch_to "$target"
         printf '%s\n' "$old" > "$RELEASES/previous"
@@ -463,7 +479,7 @@ switch_back() {
 # Every activation, not only a first build: after --rollback to a checkout, kvm-web uploads there again.
 migrate_uploads "$OLD"
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
-make_secrets_dir
+prepare_video_config
 note_active
 PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
 trap switch_back EXIT

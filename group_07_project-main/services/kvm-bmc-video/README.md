@@ -20,11 +20,13 @@ default:
 
 A connection or readiness check without `?server=` gets the default:
 `KVM_BMC_VIDEO_TARGET` from `/etc/kvm/bmc-video.conf` when set (it must name a
-served target, or the service stops with an error), else the only `supermicro-x9`
-target, else the only served target. With no default the bridge answers 400 and
-lists the names to pick from. A name that is not served (unknown, blank, repeated,
-or not a `bmc-targets.ini` name) is refused with 404 `Unknown BMC server`; the
-bridge never repeats or logs the name a browser sent.
+served target: a configuration in which it does not is refused rather than
+silently falling back), else the only `supermicro-x9` target, else the only
+served target. With no default the bridge answers 400 and lists the names to
+pick from. A name that is not served (unknown, blank, repeated, or not a
+`bmc-targets.ini` name) is refused with 404 `Unknown BMC server`; the bridge
+never repeats or logs the name a browser sent. With no served target at all the
+list is empty and these requests are refused with 404.
 
 ## View only and control
 
@@ -85,27 +87,46 @@ Cloudflare Tunnel rewrites Host to `kvm.lab`, so list its public name there.
 
 ## Configuration
 
-The bridge reads `/etc/kvm/bmc-targets.ini` through systemd's `bmc-config`
-credential. It uses the shared target parser, including `password_file`,
-`driver`, `web`, `access` and `verify_tls`. `install.sh` enables the service when
-the file names a served driver.
+The bridge reads `/etc/kvm/bmc-targets.ini` directly. It uses the shared target
+parser, including `password_file`, `driver`, `web`, `access` and `verify_tls`.
+`install.sh` always enables the service; with no served target it idles with an
+empty list.
 
-The service runs with `DynamicUser=yes` and cannot open `/etc/kvm`, so the unit
-also loads `/etc/kvm/secrets` (root, 0700) as the systemd credential
-`bmc-secrets`: each file there arrives as
-`bmc-secrets_<its path inside, with / as _>`. A `password_file` is relative to
-`/etc/kvm`, as it is for kvm-hub, so keep password files in that folder;
-`password_file = secrets/x9-lab` works for both. A `password_file` that names a
-credential the unit loads, such as `secret` from a drop-in's
-`LoadCredential=secret:...`, is read from that credential. Any other
-`password_file` stops the service with an error naming `/etc/kvm/secrets`; an
-inline password in the protected INI file also works. The service reads these
-copies when it starts, so after changing the INI file or a password file run
-`sudo systemctl restart kvm-bmc-video`. `install.sh` and
-`scripts/activate_release.sh` create the folder; the unit does not start
-without it. The unit loads every file in the folder, so keep only BMC password
-files there: anything else in it becomes readable by this browser-facing
-service.
+The service runs with `DynamicUser=yes` because it parses hostile BMC traffic.
+It has no general access to `/etc/kvm`; its only grant is the supplementary
+group `kvmconf`. `install.sh` and `scripts/activate_release.sh` create that
+group and normalize this layout on every run:
+
+- `/etc/kvm` is `0710 root:kvmconf`. The bridge can traverse the fixed paths it
+  needs but cannot list the directory, so the other credentials there (which
+  keep their own `0600` modes) are not exposed to it.
+- `/etc/kvm/bmc-targets.ini` is `0640 root:kvmconf`.
+- `/etc/kvm/secrets` is `2750 root:kvmconf`. Its setgid bit makes files and
+  folders an operator creates there inherit group `kvmconf`; files in it are
+  normalized to `0640` and folders to `2750`.
+
+That group grant applies to every file in the folder, so keep only BMC password
+files there. A `password_file` is relative to `/etc/kvm`, as it is for kvm-hub;
+keep password files in that secrets folder, where `password_file = secrets/x9-lab`
+works for both. After symlinks resolve the path must stay inside the folder, so
+the INI cannot redirect this network-facing service to an arbitrary file. The
+setgid folder means no `chown` is needed for a new password file. With a
+restrictive umask, make it group-readable too (`chmod 0640` on the file); the
+next install or release activation also repairs it. An editor that replaces
+`/etc/kvm/bmc-targets.ini` rather than writing it in place can likewise drop
+its group; then restore `root:kvmconf` and mode `0640` or let the next install
+or activation do so. An inline password in the protected INI file also works.
+
+The bridge checks the INI and each password file it uses at a request or new
+connection, never per video frame. An edit therefore applies without a restart.
+A malformed or unreadable edit keeps the last good configuration; the journal
+names only the error type because parser errors can quote a secret line, but a
+permission error also names the file it could not read. An in-flight viewer
+keeps the target definition it opened with and still owns that server's one
+ATEN session, while edits apply to new connections. Restarting with
+`sudo systemctl restart kvm-bmc-video` remains a fallback after correcting
+permissions: with the layout above the service starts even without an INI and
+loads the correct configuration as it appears.
 
 The web login sends the target's BMC password. For `web = auto`, the bridge
 uses HTTPS only; it does not fall back to HTTP. An explicit URL uses only that transport:
