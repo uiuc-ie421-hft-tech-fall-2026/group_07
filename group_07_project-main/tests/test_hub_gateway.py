@@ -843,6 +843,233 @@ class HubApiTest(GatewayCase):
         audited = [entry["tool"] for entry in map(json.loads, hub.audit_path.read_text().splitlines())]
         self.assertIn("mount_virtual_media", audited)
 
+    def test_virtual_cd_insertion_checks_every_cd_device(self):
+        devices = [{"media_types": ["CD"], "inserted": False},
+                   {"media_types": ["DVD"], "inserted": True}]
+        self.assertTrue(hub.virtual_cd_inserted({"devices": devices}))
+        devices[1]["inserted"] = False
+        self.assertFalse(hub.virtual_cd_inserted({"devices": devices}))
+        self.assertTrue(hub.virtual_cd_inserted({"devices": [{"inserted": True}]}))
+        self.assertFalse(hub.virtual_cd_inserted({"devices": []}))
+
+    def test_booting_virtual_media_from_the_servers_page(self):
+        class FakeBootMedia:
+            family = "fake"
+            def __init__(self):
+                self.state = "on"
+                self.calls = []
+                self.caps = {"virtual_media": True, "boot_device": True, "power": True}
+                self.fail_boot = False
+                self.fail_power = False
+                self.fail_mount = False
+                self.mount_unconfirmed = False
+                self.state_after_mount = None
+                self.inserted = False
+            def capabilities(self):
+                return self.caps
+            def power_state(self):
+                self.calls.append(("power_state", self.state))
+                return self.state
+            def virtual_media_status(self):
+                self.calls.append(("media_status", self.inserted))
+                return {"method": "fake", "devices": [{"id": "cd", "media_types": ["CD"], "inserted": self.inserted}]}
+            def mount_virtual_media(self, image):
+                self.calls.append(("mount", image["url"]))
+                self.inserted = True
+                if self.fail_mount:
+                    raise mcp.IpmiError("mount reply lost")
+                if self.state_after_mount is not None:
+                    self.state = self.state_after_mount
+                return {"method": "fake", "image": image["url"], "inserted": not self.mount_unconfirmed}
+            def unmount_virtual_media(self):
+                self.calls.append(("unmount",))
+                self.inserted = False
+                return {"method": "fake", "inserted": False}
+            def set_boot_device(self, device, persistent=False, efi=False):
+                self.calls.append(("boot", device, persistent, efi))
+                if self.fail_boot:
+                    raise mcp.IpmiError("boot write failed")
+                return {"device": device, "persistent": persistent, "efi": efi, "bmc_reply": "ok"}
+            def power(self, action):
+                before = self.state
+                self.calls.append(("power", action, before))
+                if self.fail_power:
+                    raise mcp.IpmiError("power refused")
+                if action in ("on", "cycle", "reset"):
+                    self.state = "on"
+                elif action in ("soft", "off"):
+                    self.state = "off"
+                return {"action": action, "power_before": before, "bmc_reply": "ok"}
+        media = FakeBootMedia()
+        hub = self.service.hub
+        original_driver = hub.driver
+        hub.driver = lambda server: media
+        self.addCleanup(setattr, hub, "driver", original_driver)
+        target = hub.targets["x9-lab"]
+        self.addCleanup(target.__setitem__, "vmedia_sources", list(target.get("vmedia_sources") or []))
+        self.addCleanup(target.__setitem__, "access", target["access"])
+        target["vmedia_sources"] = ["smb://10.0.0.1/vmedia/"]
+        path = "/hub/api/vmedia/x9-lab"
+        image = "smb://10.0.0.1/vmedia/rescue.iso"
+        boot = {"action": "boot", "image": image}
+
+        self.assertEqual(self.json_request("POST", path, boot)[0], 401)
+        self.assertEqual(self.json_request("POST", path, boot, headers={"Cookie": "session=view"}),
+                         (403, {"error": "operator role required"}))
+        status, reply = self.json_request("POST", path, {"action": "boot", "image": "smb://10.0.0.1/other/x.iso"},
+                                          headers=self.OPERATOR)
+        self.assertEqual(status, 403)
+        self.assertIn("vmedia_sources", reply["error"])
+        target["access"] = "read"
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual((status, reply["error"].startswith("booting 'x9-lab'")), (403, True))
+        target["access"] = "control"
+        self.assertEqual(media.calls, [])
+
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["image"], image)
+        self.assertEqual(reply["power_before"], "on")
+        self.assertEqual(reply["boot_device"], {"server": "x9-lab", "device": "cdrom", "persistent": False,
+                                                "efi": False, "bmc_reply": "ok"})
+        self.assertEqual(reply["power"], {"server": "x9-lab", "action": "reset", "power_before": "on",
+                                          "bmc_reply": "ok"})
+        self.assertEqual(media.calls, [("power_state", "on"), ("media_status", False), ("mount", image),
+                                       ("boot", "cdrom", False, False), ("power_state", "on"),
+                                       ("power", "reset", "on")])
+        audited = [entry for entry in map(json.loads, hub.audit_path.read_text().splitlines())
+                   if entry["tool"] in ("mount_virtual_media", "set_boot_device", "power")]
+        self.assertEqual([entry["tool"] for entry in audited], ["mount_virtual_media", "set_boot_device", "power"])
+        self.assertEqual({entry["actor"] for entry in audited}, {"console:bob"})
+
+        media.state = "off"
+        media.inserted = False
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, {**boot, "efi": True, "persistent": True},
+                                          headers=self.OPERATOR)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["power"]["action"], "on")
+        self.assertEqual(media.calls, [("power_state", "off"), ("media_status", False), ("mount", image),
+                                       ("boot", "cdrom", True, True), ("power_state", "off"), ("power", "on", "off")])
+        media.inserted = False
+
+        media.fail_mount = True
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual((status, reply["step"]), (503, "mount"))
+        self.assertIn("the image was ejected again", reply["error"])
+        self.assertEqual(media.calls, [("power_state", "on"), ("media_status", False), ("mount", image),
+                                       ("unmount",)])
+
+        media.inserted = True
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual((status, reply["step"]), (503, "mount"))
+        self.assertIn("the previously inserted image remains in the virtual CD", reply["error"])
+        self.assertEqual(media.calls, [("power_state", "on"), ("media_status", True), ("mount", image)])
+        media.fail_mount = False
+        media.inserted = False
+
+        media.mount_unconfirmed = True
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual((status, reply["step"]), (503, "mount"))
+        self.assertIn("did not confirm insertion", reply["error"])
+        self.assertIn("the image was ejected again", reply["error"])
+        self.assertNotIn("boot", [call[0] for call in media.calls])
+        self.assertNotIn("power", [call[0] for call in media.calls])
+        media.mount_unconfirmed = False
+
+        media.fail_boot = True
+        media.calls.clear()
+        audit_before = len(hub.audit_path.read_text().splitlines())
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual(status, 503)
+        self.assertEqual(reply["step"], "boot_device")
+        self.assertEqual(reply["completed"]["mount"]["image"], image)
+        self.assertEqual(reply["rollback"]["ok"], False)
+        self.assertIn("clearing the CD boot override failed", reply["error"])
+        self.assertIn("the image was ejected again", reply["error"])
+        self.assertNotIn("power", [call[0] for call in media.calls])
+        self.assertEqual(media.calls[-2:], [("boot", "none", False, False), ("unmount",)])
+        audited = [json.loads(line) for line in hub.audit_path.read_text().splitlines()[audit_before:]]
+        self.assertEqual([entry["tool"] for entry in audited],
+                         ["mount_virtual_media", "set_boot_device", "set_boot_device", "unmount_virtual_media"])
+        self.assertEqual([entry["ok"] for entry in audited], [True, False, False, True])
+        self.assertEqual(audited[2]["arguments"]["device"], "none")
+        self.assertEqual({entry["actor"] for entry in audited}, {"console:bob"})
+        media.fail_boot = False
+
+        media.fail_power = True
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual(status, 503)
+        self.assertEqual((reply["step"], reply["rollback"]["ok"]), ("power", True))
+        self.assertIn("the CD boot override was cleared", reply["error"])
+        self.assertIn("the image remains inserted", reply["error"])
+        self.assertEqual(reply["rollback"]["actions"]["boot_override"]["result"]["device"], "none")
+        self.assertEqual(media.calls, [("power_state", "on"), ("media_status", False), ("mount", image),
+                                       ("boot", "cdrom", False, False), ("power_state", "on"), ("power", "reset", "on"),
+                                       ("boot", "none", False, False)])
+        media.fail_power = False
+        media.state = "on"
+        media.state_after_mount = "powering off"
+        media.inserted = True
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual(status, 503)
+        self.assertIn("the previously inserted image remains in the virtual CD", reply["error"])
+        self.assertNotIn(("unmount",), media.calls)
+        self.assertNotIn("power", [call[0] for call in media.calls])
+        self.assertEqual(media.calls[-1], ("boot", "none", False, False))
+        media.state_after_mount = None
+        media.inserted = False
+
+        media.state = "on"
+        media.state_after_mount = "powering off"
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual(status, 503)
+        self.assertEqual((reply["step"], reply["rollback"]["ok"]), ("power", True))
+        self.assertIn("powering off", reply["error"])
+        self.assertIn("the image was ejected again", reply["error"])
+        self.assertEqual(media.calls, [("power_state", "on"), ("media_status", False), ("mount", image),
+                                       ("boot", "cdrom", False, False), ("power_state", "powering off"),
+                                       ("boot", "none", False, False), ("unmount",)])
+        media.state_after_mount = None
+
+        media.calls.clear()
+        status, _ = self.json_request("POST", path, {**boot, "efi": "yes"}, headers=self.OPERATOR)
+        self.assertEqual(status, 400)
+        self.assertEqual(media.calls, [])
+        media.state = "powering off"
+        status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual(status, 503)
+        self.assertIn("powering off", reply["error"])
+        self.assertEqual(media.calls, [("power_state", "powering off")])
+        media.caps["power"] = False
+        status, _ = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        self.assertEqual(status, 409)
+        self.assertEqual(media.calls, [("power_state", "powering off")])
+
+        media.caps["power"] = True
+        media.calls.clear()
+        lock = hub.vmedia_boot_locks["x9-lab"]
+        lock.acquire()
+        try:
+            status, reply = self.json_request("POST", path, boot, headers=self.OPERATOR)
+        finally:
+            lock.release()
+        self.assertEqual(status, 409)
+        self.assertIn("already running", reply["error"])
+        self.assertEqual(media.calls, [])
+
+        media.state = "off"
+        media.inserted = False
+        media.calls.clear()
+        status, reply = self.json_request("POST", path, boot, headers=self.ADMIN)
+        self.assertEqual((status, reply["power"]["action"]), (200, "on"))
+
     def test_ca_download_and_connect_details(self):
         status, headers, raw = self.request("GET", "/ca.crt")
         self.assertEqual(status, 200)

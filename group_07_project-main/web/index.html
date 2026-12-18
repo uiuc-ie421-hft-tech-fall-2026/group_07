@@ -25,7 +25,7 @@
     <script src="memory_findings_ui.js" defer></script>
     <script src="memory_sel_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
-    <script src="bmc_vmedia.js" defer></script>
+    <script src="bmc_vmedia.js?v=boot1" defer></script>
     <script src="fan_control.js?v=thermalid1" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
@@ -654,7 +654,7 @@
               <p id="bmc-health" class="status-message" role="status" aria-live="polite">Checking BMC…</p>
               <div id="bmc-vmedia" class="fan-control">
                 <div class="section-header-row"><span class="section-subtitle">BMC virtual CD</span></div>
-                <p class="note">Insert an ISO from an allowed BMC image source. This does not reboot the server or change its boot order.</p>
+                <p class="note">Insert an ISO from an allowed BMC image source. Inserting alone does not reboot the server or change its boot order; booting does both after confirmation.</p>
                 <label for="bmc-vmedia-server">BMC target</label>
                 <select id="bmc-vmedia-server" class="text-input"></select>
                 <p id="bmc-vmedia-status" class="status-message" role="status" aria-live="polite">Checking virtual CD…</p>
@@ -665,6 +665,11 @@
                   <button id="bmc-vmedia-insert" class="btn" type="button">Insert ISO</button>
                   <button id="bmc-vmedia-eject" class="btn" type="button">Eject</button>
                   <button id="bmc-vmedia-refresh" class="btn" type="button">Refresh CD status</button>
+                </div>
+                <div class="fan-settings">
+                  <label class="fan-profile" title="Ask the BMC for a UEFI boot. Firmware may still boot the virtual CD in legacy mode."><input id="bmc-vmedia-efi" type="checkbox" /> UEFI</label>
+                  <label class="fan-profile" title="Normally the CD boot override applies to the next boot only."><input id="bmc-vmedia-persistent" type="checkbox" /> every boot</label>
+                  <button id="bmc-vmedia-boot" class="btn btn-danger" type="button">Boot from ISO now</button>
                 </div>
               </div>
               <div id="fan-control" class="fan-control" hidden>

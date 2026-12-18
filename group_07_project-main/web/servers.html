@@ -13,7 +13,7 @@
     <script src="page_controls.js?v=layout1" defer></script>
     <script src="servers.js?v=layout1" defer></script>
     <script src="routine.js?v=layout1" defer></script>
-    <script src="vmedia.js?v=vmedia1" defer></script>
+    <script src="vmedia.js?v=boot1" defer></script>
     <script src="screen_read.js?v=layout1" defer></script>
     <style>
       body.servers-page { overflow: auto; height: auto; min-height: 100vh; }
@@ -216,9 +216,12 @@
         </div>
         <p id="vmedia-status" class="summary-headline" aria-live="polite"></p>
         <div id="vmedia-form" class="summary-actions" hidden>
-          <label>Image <input id="vmedia-image" type="text" size="48" spellcheck="false" placeholder="smb://hub/vmedia/file.iso" /></label>
-          <button id="vmedia-mount" class="btn btn-primary" type="button">Insert</button>
+          <label>Image URL <input id="vmedia-image" type="text" size="48" spellcheck="false" placeholder="smb://hub/vmedia/file.iso" /></label>
+          <button id="vmedia-mount" class="btn" type="button">Insert</button>
           <button id="vmedia-eject" class="btn" type="button">Eject</button>
+          <label class="routine-toggle" title="Ask the BMC for a UEFI boot. Firmware may still boot the virtual CD in legacy mode."><input id="vmedia-efi" type="checkbox" /> UEFI</label>
+          <label class="routine-toggle" title="Normally the CD boot override applies to the next boot only."><input id="vmedia-persistent" type="checkbox" /> every boot</label>
+          <button id="vmedia-boot" class="btn btn-danger" type="button">Boot this image now</button>
         </div>
         <p id="vmedia-hint" class="summary-meta"></p>
         <p id="vmedia-error" class="fleet-error" hidden></p>

@@ -228,7 +228,11 @@ bool bmc_proxy_handle_vmedia(mg_connection *c, mg_http_message *hm) {
     request->cookie = cookie.empty() ? "" : "Cookie: " + cookie + "\r\n";
     request->relay = true;
     request->audit_kind.clear();  // Hub.call records and forwards the action audit.
-    request->timeout_ms = 45000;
+    char *action = change ? mg_json_get_str(hm->body, "$.action") : nullptr;
+    const bool boot = action && std::strcmp(action, "boot") == 0;
+    if (action) mg_free(action);
+    // A boot waits for the mount, boot override, power command and any rollback in one hub call.
+    request->timeout_ms = boot ? 150000 : 45000;
     char url[64];
     std::snprintf(url, sizeof(url), "http://127.0.0.1:%u", hub_port());
     if (!mg_http_connect(c->mgr, url, upstream_handler, request)) {
