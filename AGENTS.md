@@ -115,3 +115,11 @@ Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the r
   `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md` for the current feature-status picture.
 - Open design questions live in `plans/KVM-ISSUES-2026-12-16.md` (or its successor register) —
   check before assuming something is unspecified.
+- **Status vocabulary is strict.** *Live* means verified end-to-end on real hardware through
+  the product's own path, with a dated record. Running on the production hub is not Live.
+  Passing tests is not Live — the suites run against fakes. A manual or hand-driven success
+  is evidence of the machine's capability only, never of the product path. Never inflate
+  status in docs, issues, commits, or conversation — this project has been burned by it.
+- Do not copy operational details (IP addresses, hostnames, network topology, credential
+  paths) into GitHub issues, comments, or commit messages. Reference the repo docs instead —
+  the issues can travel further than the private repo does.

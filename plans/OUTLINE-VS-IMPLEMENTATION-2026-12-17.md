@@ -1,14 +1,19 @@
 # Original 13-feature outline vs. implementation — criterion by criterion
 
-Compiled 2026-12-17. Companion to [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md),
+Compiled 2026-12-17; vocabulary corrected and extended 2026-12-18 after a review of what
+"live" may honestly claim (strict legend below; one row downgraded for existence-not-evidence).
+Companion to [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md),
 which is organized by the MVP cut-line IDs (M/P/D/S/R). This document instead walks the
 **original 13-feature outline exactly as proposed** (`plans/README.md` at 31f64e6, 2026-10-16),
 scores every original success criterion, and then covers the goals added *after* that outline.
 
-Degree legend (same as the companion): **Live** — verified on real hardware · **Deployed** —
-running on the hub, end-to-end verification incomplete · **Built** — merged in `main`, tests
-pass, little or no live use · **Partial** — components exist, workflow incomplete · **Not
-built** — nothing exists.
+Degree legend, strict (same as the companion): **Live** — verified end-to-end on real
+hardware *through the product's own path*, with a dated record; running on the hub is not
+evidence, and manual/hand-driven proofs count as "manual proof only", never Live ·
+**Deployed** — running on the production hub, which says nothing about hardware correctness ·
+**Built** — merged in `main`, tests pass — but tests are fakes/mocks unless noted, and
+fake-passing is not hardware evidence · **Partial** — components exist, workflow
+incomplete · **Not built** — nothing exists.
 
 ## The inherited prototype baseline
 
@@ -46,7 +51,7 @@ rest of this document measures.
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
 | Serial-over-LAN available in UI | **Partial** | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool — but there is no UI surface for it. |
 | BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
-| Inventory record per machine | **Live** | Inventory API, hardware profiles, component maps. |
+| Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) |
 
 **Verdict: beyond-specification complete on Supermicro; the missing piece is a SOL UI surface. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
 
@@ -196,7 +201,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Daily routine checks with dated reports | post-pivot growth | **Built**, live on hub | D3 above. |
 | Hung-host recovery playbook | post-pivot growth | **Built** | Never run on a target. |
 | Rack elevation 2D + 3D datacenter walk | S8 stretch, over-delivered | **Built** | Not yet laid out for the real rack. |
-| X10DRU as second managed server | lab growth | **Partial** | vmedia path CGI-verified 2026-12-16; manual rescue boot done; hub-driven boot unproven; 0.9 V VBAT warning open. |
+| X10DRU as second managed server | lab growth | **Partial** | vmedia manual proof only 2026-12-16 (hand-driven CGI/scripts); rescue boot done manually; hub-driven boot **built but never run live** — orchestrated boot flow merged 2026-12-18, fake-verified only, X10 live run pending (issue #4); 0.9 V VBAT warning open. |
 | KVM16 16-port KVM appliance hardware line | hardware ambition | **Design only** | Carrier PCB not fabricable as routed (147 unrouted, rivet limit) — redesign-level blocker; USB selector worse; gadget power-profile mismatch identified. |
 | X10DRU 3U chassis line | hardware ambition | **Design only** | Rev C.5 committed 2026-12-17; fabrication release false pending ~21 measurement HOLDs. |
 | VGA switcher boards (3-in/4-in) | hardware ambition | **Design only** | Variant undecided; USB switching unimplemented; EDID unverified. |
@@ -204,6 +209,8 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Capture-node mediamtx relay architecture | pivot | **Partial** | Relay software exists; receiver unauthenticated warning open. |
 | Console frame sharing to hub (agents see what the operator sees) | post-pivot growth | **Deployed** | Frame pipeline hardened 2026-12-17 (ordering, staleness). |
 | Screen snapshots feeding the dashboard | post-pivot growth | **Deployed** | The close-time copy + generation-ordered publication merged 2026-12-17. |
+| Orchestrated virtual-media boot (select ISO → mount → arm CD boot → power, with rollback) | user direction 2026-12-17 | **Built** | Merged 2026-12-18. Extensively fake-verified (ordering, rollback cases, gating, concurrency) — zero live evidence: ATEN CGI behavior, power timing and boot-device truth on a real BMC are exactly what fakes cannot prove. X10 live run pending (issue #4). |
+| Console-bridge eligibility unification (register #10) | issue register | in flight | Always-installed bridge idles gracefully with zero targets and reloads config without restart, incl. a security-model change (group-mediated direct read replacing frozen systemd credential copies). On branch `devin/10-bridge-eligibility` at snapshot time — Built at most, live behavior on the hub unproven. |
 
 ## The one-paragraph version
 
