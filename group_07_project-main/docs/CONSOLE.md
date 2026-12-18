@@ -23,6 +23,7 @@ cabled to a different machine, it cannot serve as a fallback for this server.
 | Media | USB virtual media and USB passthrough. |
 | Inventory | Reviewed DMI snapshots with their identity fields; import form. |
 | BMC | Fan control (mode, profile, per-zone duty with the reason, unstable-fan warnings, recent decisions; `docs/FANS.md`), cached sensors with a one-hour trend line each, and events. Shown when `KVM_BMC_VERIFIED=1`. Otherwise it shows only when `/hub/api/fleet` lists exactly one named server, and then has that server's sensors and events from the hub, with no trend lines or fan control. |
+| Thermal | The thermal camera's false-colour preview (polled about once a second), its colour scale, named regions drawn over it with their temperatures and states, and Save snapshot for operators (`docs/THERMAL-CAMERA.md`). Shown only when the `kvm-thermal-camera` service is on. |
 | Diagnose | Memory findings (EDAC draft, record form, history with a Resolve action) and the maintenance report download. |
 | Activity | Audit history, and the hub monitor's recent raised and cleared alerts. |
 
@@ -35,7 +36,7 @@ cabled to a different machine, it cannot serve as a fallback for this server.
 | `triage_rules.js` | The console copy of `agent/triage.py`. Both are tested against `agent/triage-cases.json`. |
 | `power_controls.js` | Control tab actions and the shared confirmation dialog. |
 | `edac_finding.js` | Turns a pasted `rescue-edac` snapshot into a draft memory finding. |
-| `memory_findings_ui.js`, `inventory_ui.js`, `bmc_monitoring.js`, `audit.js`, `video_health.js`, `panel_tabs.js` | One view each. |
+| `memory_findings_ui.js`, `inventory_ui.js`, `bmc_monitoring.js`, `thermal_camera.js`, `audit.js`, `video_health.js`, `panel_tabs.js` | One view each. |
 | `app.js` | Video, HID capture, USB media and the boot catalog (the original KVM client). |
 
 ## Keeping it light

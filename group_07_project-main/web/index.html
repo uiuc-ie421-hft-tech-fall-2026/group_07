@@ -28,6 +28,7 @@
     <script src="bmc_monitoring.js" defer></script>
     <script src="bmc_vmedia.js" defer></script>
     <script src="fan_control.js?v=thermalid1" defer></script>
+    <script src="thermal_camera.js" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
     <script src="servers.js?v=power-serial1" defer></script>
@@ -248,6 +249,7 @@
             <button type="button" data-tab-button="media">Media</button>
             <button type="button" data-tab-button="inventory">Inventory</button>
             <button type="button" data-tab-button="monitoring" hidden>BMC</button>
+            <button type="button" data-tab-button="thermal-camera" hidden>Thermal</button>
             <button type="button" data-tab-button="diagnose">Diagnose</button>
             <button type="button" data-tab-button="activity">Activity</button>
           </nav>
@@ -713,6 +715,36 @@
                 <span class="section-subtitle">Recent events</span>
               </div>
               <ul id="bmc-events" class="record-list" aria-label="BMC events"></ul>
+            </section>
+
+            <!-- ================= Thermal camera (docs/THERMAL-CAMERA.md) ================= -->
+            <section class="panel-section" id="thermal-camera-section" data-panel-tab="thermal-camera" hidden>
+              <div class="section-title">
+                <h3>Thermal camera</h3>
+                <span id="thermal-camera-meta" class="section-meta">Checking…</span>
+              </div>
+              <p id="thermal-camera-source" class="note"></p>
+              <p id="thermal-camera-note" class="note" hidden>This camera backend has not been checked against a real camera yet: compare its readings with a reference thermometer before trusting them.</p>
+              <div id="thermal-camera-stage" class="thermal-camera-stage">
+                <img id="thermal-camera-image" alt="False-colour thermal image of the server" />
+                <div id="thermal-camera-boxes" class="thermal-camera-boxes"></div>
+                <span id="thermal-camera-hottest" class="thermal-camera-hottest" hidden></span>
+              </div>
+              <div class="thermal-camera-scale" aria-label="Colour scale">
+                <span id="thermal-camera-scale-min">–</span>
+                <span class="thermal-camera-scale-bar"></span>
+                <span id="thermal-camera-scale-max">–</span>
+              </div>
+              <p id="thermal-camera-summary" class="status-message" role="status" aria-live="polite">Waiting for a frame…</p>
+              <ul id="thermal-camera-regions" class="record-list" aria-label="Thermal camera regions"></ul>
+              <div class="hub-row">
+                <button class="btn" id="thermal-camera-snapshot" type="button" disabled>Save snapshot</button>
+              </div>
+              <p id="thermal-camera-snapshot-status" class="note" role="status"></p>
+              <details>
+                <summary>Recent snapshots</summary>
+                <ul id="thermal-camera-snapshots" class="record-list" aria-label="Saved thermal snapshots"></ul>
+              </details>
             </section>
 
             <!-- ================= Diagnose ================= -->

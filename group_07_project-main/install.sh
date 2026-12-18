@@ -31,7 +31,7 @@ make BUILD_DIR=build-new
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
-sudo install -d -m 700 /etc/kvm /etc/kvm/secrets /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory /var/lib/kvm/alerts /var/lib/kvm/fans
+sudo install -d -m 700 /etc/kvm /etc/kvm/secrets /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory /var/lib/kvm/alerts /var/lib/kvm/fans /var/lib/kvm/thermal-camera
 if ! sudo test -f /etc/kvm/boot_token; then
     sudo install -m 0600 /dev/null /etc/kvm/boot_token
     openssl rand -hex 32 | sudo tee /etc/kvm/boot_token >/dev/null
@@ -181,6 +181,14 @@ if sudo grep -Eq '^[[:space:]]*driver[[:space:]]*=[[:space:]]*(supermicro-x9|sup
     sudo systemctl restart kvm-bmc-video
 else
     sudo systemctl disable --now kvm-bmc-video 2>/dev/null || true
+fi
+# The thermal camera is off until /etc/kvm/thermal-camera.conf exists with ENABLED=1
+# (config/thermal-camera.conf.example, docs/THERMAL-CAMERA.md); install.sh never writes that file.
+if sudo grep -Eq '^ENABLED=1$' /etc/kvm/thermal-camera.conf 2>/dev/null; then
+    sudo systemctl enable kvm-thermal-camera
+    sudo systemctl restart kvm-thermal-camera
+else
+    sudo systemctl disable --now kvm-thermal-camera 2>/dev/null || true
 fi
 for service in kvm-hub-net kvm-hub-lan kvm-hub avahi-daemon; do
     sudo systemctl enable "$service"

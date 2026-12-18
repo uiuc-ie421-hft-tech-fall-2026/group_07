@@ -196,12 +196,19 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 
 ---
 
-## Thermal (Feature 9)
+## Thermal camera (Feature 9)
+
+Renamed from `/api/thermal/*` (2026-12-15): "thermal" already names the fan-tuning routes (`/hub/api/thermal/...`, `/api/bmc/thermal-policy`), so everything about the camera is `thermal-camera`. The planned MJPEG stream became a polled PNG: the hub has no JPEG encoder in the standard library, kvm-web relays one answer per request, and the camera runs at 1 to 5 frames a second anyway. kvm-web relays these to the loopback `kvm-thermal-camera` sidecar (`127.0.0.1:8005`), like `/api/bmc/*`. See `docs/THERMAL-CAMERA.md`.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/thermal/stream` | MJPEG (auth cookie) |
-| POST | `/api/thermal/snapshot` | saved under audit store |
+| GET | `/api/thermal-camera/status` | `{configured,source,verified,server,fps,width,height,observed_at,stale,error,regions[]}` (**exists**) |
+| GET | `/api/thermal-camera/reading` | `{min_c,max_c,mean_c,hottest,scale,regions[{name,…,max_c,state}],alerts[],stale,observed_at}`; `?grid=1` adds a ≤80×60 grid. Also readable with the monitor token. (**exists**) |
+| GET | `/api/thermal-camera/frame.png` | latest false-colour frame, polled (replaces `/api/thermal/stream`) (**exists**) |
+| POST | `/api/thermal-camera/snapshot` | operator or admin; saves PNG + reading under `/var/lib/kvm/thermal-camera`; audited `thermal_camera_snapshot` (replaces `/api/thermal/snapshot`) (**exists**) |
+| GET | `/api/thermal-camera/snapshots`, `/api/thermal-camera/snapshots/<id>.png\|.json` | saved snapshots (**exists**) |
+
+`/api/capabilities.thermal_camera` is true when `/etc/kvm/thermal-camera.conf` has `ENABLED=1`.
 
 ---
 
