@@ -1,0 +1,217 @@
+# Original 13-feature outline vs. implementation — criterion by criterion
+
+Compiled 2026-12-17. Companion to [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md),
+which is organized by the MVP cut-line IDs (M/P/D/S/R). This document instead walks the
+**original 13-feature outline exactly as proposed** (`plans/README.md` at 31f64e6, 2026-10-16),
+scores every original success criterion, and then covers the goals added *after* that outline.
+
+Degree legend (same as the companion): **Live** — verified on real hardware · **Deployed** —
+running on the hub, end-to-end verification incomplete · **Built** — merged in `main`, tests
+pass, little or no live use · **Partial** — components exist, workflow incomplete · **Not
+built** — nothing exists.
+
+## The inherited prototype baseline
+
+Everything the project started from (fall-2025 group-05 PiKVM prototype) is still working
+and tested: HDMI→WHEP video (prototype — but note: no capture hardware on the current
+platform, so this path is presently dark, see P2 in the companion doc), HID over `/control`,
+USB media files, NBD client drives, GPIO power pulse. The two baseline rows the original
+outline listed as **Missing** — auth/TLS/audit and the netboot catalog — are both **Live**
+today. The original baseline is fully delivered; what the prototype never had is what the
+rest of this document measures.
+
+---
+
+## Core features
+
+### 1. Network Boot — *"Serve RAM-resident distro and utility images over the target's NIC, with iSCSI for persistent storage."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| PXE/UEFI-HTTP boot into Alpine diskless, Debian Live, memtest86+, Clonezilla | **Partial**, partially live | Alpine rescue RAM bundle live-booted on the X9 (T8d); internet Debian installer and Ubuntu 26.04 installer booted live (T8b/T8c). memtest86+ and Clonezilla not yet live-booted. |
+| Images run from RAM, no residual dependency | **Live** | For the rescue bundle (T8d). |
+| Pick image via `/api/boot-images` + Boot tab | **Live** | Catalog used in the live December boots. |
+| Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt built, off by default, untested live; NFS blocked — vendor kernel has no NFSD. |
+| Boot select audit-logged | **Built** | Mutating-API audit coverage. |
+| `GET\|PATCH /api/netboot` without colliding with `/api/files` | **Live** | In the baseline table, proxy-mode live boots used it. |
+
+**Verdict: the boot-and-catalog core is live; the persistence half is blocked on the kernel decision (M4 in the companion).**
+
+### 2. BMC Management — *"Connect a second isolated link to the BMC for power, telemetry, event logs, serial/virtual console, inventory."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). |
+| Sensors into the dashboard | **Live** | X9 temperatures/fans/voltages in the Monitoring panel. |
+| BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
+| Serial-over-LAN available in UI | **Partial** | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool — but there is no UI surface for it. |
+| BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
+| Inventory record per machine | **Live** | Inventory API, hardware profiles, component maps. |
+
+**Verdict: beyond-specification complete on Supermicro; the missing piece is a SOL UI surface. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
+
+### 3. BIOS-Level GPIO — *"Opto-isolated GPIO for power, reset, CMOS-clear; power-LED read; software interlock."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Remote reset pulse | **Partial** | Software complete; never wired to a target. |
+| CMOS clear interlock (only when off) | **Partial** | Software interlock written; no physical pins to enforce against. |
+| Power state from LED as `GET /api/power/state` | **Partial** | Backend written, untested on hardware. |
+| Opto-isolated wiring documented in pin map | **Built** | `config/gpio_pinout.conf` + `docs/GPIO.md` exist; pins ship disabled. |
+| Actions audit-logged | **Built** | Same audit path as everything else. |
+
+**Verdict: software done, hardware acceptance zero — pure wiring-and-testing work remains (T5). Nothing here is a software problem.**
+
+### 4. Security & Uplink — *"5G fallback + WireGuard; authenticated TLS everywhere; audit every control action; redesigned dashboard."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| HTTPS only, HTTP redirects | **Live** | Caddy TLS fronting everything. |
+| Unauthenticated clients cannot actuate | **Live** | No-cookie sweep and viewer-role 403 sweep passed live. |
+| Every mutation audit-recorded | **Live** | Including interrupted-upload audits and actor attribution. |
+| Site failure → 5G + WireGuard still reaches dashboard | **Partial** | kvm-uplink software built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
+| Dashboard composition (video+power+boot+history) | **Deployed** | Exists and exceeds the sketch (fleet grid, rack views, per-server focus). |
+
+**Verdict: security half fully live; uplink half is untested software waiting on a modem/VPS decision.**
+
+### 5. Agentic Maintenance — *"An agent using the same interfaces as a remote engineer to diagnose and run routine remediation under supervision."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits — fake-tested only, never a live frame. |
+| Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. |
+| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. |
+| Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS gate untested only because GPIO is unwired. |
+| All agent actions audit-logged with rationale | **Built** | |
+| Measurable: accuracy, resolution rate, TTR | **Not built** | M8 — no evaluation has run. |
+
+**Verdict: the machinery exists end-to-end in software; the two-playbook live proof and all measurement are unearned.**
+
+---
+
+## Extended features
+
+### 6. USB gadget extensions — *"Emulate a USB NIC for cable-free PXE; research JTAG and other gadget functions."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Research note: which boards enumerate USB-net in firmware | **Not built** | Probe software exists; no board has been probed, no table written. |
+| iPXE over CDC-NCM without target RJ45 | **Not built** | Profile-switch software exists but is off; no target has ever enumerated the NCM function. |
+| Composite descriptor/bandwidth limits documented | **Partial** | Risk noted in the feature README/BOM; no measured analysis. |
+| Clear fallback to physical NIC | **Done** | Physical NIC is and remains the primary path. |
+
+**Verdict: essentially unstarted beyond the software switch — the enumeration research is the cheap first step.**
+
+### 7. Diskless NFS/iSCSI + NVMe — *"Small kernel, then root or data from the Pi; persistent writes survive reboot."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| PXE small kernel then mounts root/data from Pi | **Partial** | The rescue bundle is designed for NFSv4 work-data persistence, but the hub kernel cannot serve NFS (no NFSD; Ganesha failed the same way). |
+| No re-copying multi-GB into RAM per boot | **Not built** | Blocked with the row above. |
+| Persistent writes survive reboot | **Not built** | Kernel-blocked. |
+| NVMe (not microSD) backing | **Partial** | NVMe recommended in BOM and present in chassis planning; unused for netdisk. |
+| Measured boot time and link utilization per mode | **Not built** | |
+
+**Verdict: the one feature that is truly blocked on a platform decision (kernel replacement), not on effort.**
+
+### 8. Memory diagnostics — *"Localize the bad DIMM/slot from memtest; research chip sparing; slot→inventory→UI pipeline."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Documented memtest→physical-slot method | **Partial** | EDAC/SEL/locator pipeline into Diagnose exists, but physical-slot proof needs a reviewed board map — none installed. |
+| Research note: page-offline vs DIMM vs chip sparing | **Built** | Research notes exist (R1 stays notes-only, correctly). |
+| Agent playbook: memtest → parse → highlight slot | **Not built** | No such playbook exists. |
+| Honesty about impossibility without MCA logs | **Done** | Documented in the feature docs and UI empty states. |
+
+**Verdict: pipeline built, proof chain incomplete — needs a reviewed X9 slot map and the memtest playbook.**
+
+### 9. Telemetry / thermal / CAD — *"Per-DIMM temps; CAD highlight; USB thermal camera preview."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Dashboard per-DIMM temps when exposed | **Built** | Panel exists with correct empty state — the X9 exposes no per-DIMM sensor, so it has never shown real data. |
+| SVG/CAD highlights failing slot | **Built** | Map API + SVG renderer + exact-match highlighting; never displayed a real board (no reviewed map). |
+| Thermal camera preview in UI | **Built**, unmerged | `claude/s4-thermal-camera` (pushed 2026-12-17): service, C++ capture, UI, tests. Not merged to `main`; no camera verified live. |
+| Android-emulator stretch path researched | **Partial** | Notes only. |
+
+**Verdict: software ready on all three rows; each awaits one physical artifact (sensor-equipped target, reviewed map, actual camera).**
+
+### 10. BMC deep dive / fans — *"ipmitool/Redfish probes; dump tooling; documented safe fan policy."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Scripted probes producing normalized JSON | **Built** | Sidecar probe pipeline. |
+| One-click BMC inventory/schema dump | **Built** | Dump route added 2026-12-15 (67081a9). |
+| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17. Never run on the X10; X9 refuses duty writes. |
+| Agent suggests but never silently disables protection | **Built** | Approval flow with 30-min recheck and revert-on-limit. |
+
+**Verdict: built end-to-end; the X10DRU live fan test is the single most valuable next step here.**
+
+### 11. Triage-first + BIOS optimize — *"Ranked hypotheses before remediation; opt-in BIOS optimization with snapshots and approval."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Ranked hypotheses + next test on incident start | **Built**, partially live | Ran live in supervised read-only mode. |
+| Quick-test catalog wired to tools | **Built** | LED/sensors/memtest/PXE/SEL test wiring exists. |
+| Opt-in optimization mode with snapshots + per-batch approval | **Built** | The one criterion the feature README itself checks off (2026-12-15, fakes only). |
+| Fan/thermal awareness integrated in both modes | **Partial** | Optimize mode warns about fan mode; the controller's policy is not read back yet. |
+
+**Verdict: the most complete agent feature; remaining work is integration polish and first live runs.**
+
+### 12. Datacenter science — *"Primer + citations grounding the proposal claims."*
+
+**Done** — primer, bibliography, and feature cross-links written (the only feature with zero open items).
+
+### 13. Frontend / GUI — *"Full IA/design system for all operator-facing UI; KVM session UX; sensor charts; CAD FRU; thermal overlay; site map stretch."*
+
+| Original criterion | Degree | Evidence / gap |
+|---|---|---|
+| Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. |
+| Panels appear/hide by capability flags | **Partial** | The mechanism exists but the flags themselves are hardcoded false (register issue #17) — panels can't trust them yet. |
+| Auth session required for mutating UI | **Live** | |
+| CAD highlight + audit + triage in one machine view | **Deployed** | Servers/machine view composition exists. |
+| Site-map stretch stub | **Built** | Far beyond a stub: versioned 2D scale elevation + 3D aisle walk. Never laid out for the real rack. |
+
+**Verdict: exceeds the original ask in composition; the capability-flag honesty bug is the one real defect.**
+
+---
+
+## Goals added after the original outline — and their status
+
+The outline above is frozen at 2026-10-16. Everything below entered scope later, mostly
+with the 2026-11-16 pivot from single-target recovery KVM to fleet management hub.
+
+| Later goal | Origin | Degree | Notes |
+|---|---|---|---|
+| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | Production hub. |
+| Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
+| Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. |
+| Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. |
+| D1 BMC-as-preferred-control-path | direction item | **Built**, partially live | See feature 2 — power live, console deployed, vmedia live on X9. |
+| D2 hub-side monitor + notifications | direction item | **Live** | kvm-monitor webhook/email passed live. |
+| D3 unattended routine reversible tasks | direction item | **Built**, partially live | Daily sweep live on the hub (produced the X9 VBAT finding); approval flows fake-tested. |
+| D4 fan policy/tuning over BMC | direction item | **Built**, fakes only | See feature 10. |
+| Multi-server fleet orientation: dashboard grid with live screen snapshots, per-server focus pages, fleet summary | post-pivot growth | **Deployed** | In daily use; snapshots freshness work merged 2026-12-17. |
+| Multi-BMC console: several targets, per-target access tiers, takeover semantics, viewer admission | post-pivot growth | **Deployed** | Hardened 2026-12-17 (the register's #1–#4 console issues closed). |
+| Daily routine checks with dated reports | post-pivot growth | **Built**, live on hub | D3 above. |
+| Hung-host recovery playbook | post-pivot growth | **Built** | Never run on a target. |
+| Rack elevation 2D + 3D datacenter walk | S8 stretch, over-delivered | **Built** | Not yet laid out for the real rack. |
+| X10DRU as second managed server | lab growth | **Partial** | vmedia path CGI-verified 2026-12-16; manual rescue boot done; hub-driven boot unproven; 0.9 V VBAT warning open. |
+| KVM16 16-port KVM appliance hardware line | hardware ambition | **Design only** | Carrier PCB not fabricable as routed (147 unrouted, rivet limit) — redesign-level blocker; USB selector worse; gadget power-profile mismatch identified. |
+| X10DRU 3U chassis line | hardware ambition | **Design only** | Rev C.5 committed 2026-12-17; fabrication release false pending ~21 measurement HOLDs. |
+| VGA switcher boards (3-in/4-in) | hardware ambition | **Design only** | Variant undecided; USB switching unimplemented; EDID unverified. |
+| kvm-monitor unattended alerting daemon | D2 implementation | **Live** | Duplicate row of D2 for visibility. |
+| Capture-node mediamtx relay architecture | pivot | **Partial** | Relay software exists; receiver unauthenticated warning open. |
+| Console frame sharing to hub (agents see what the operator sees) | post-pivot growth | **Deployed** | Frame pipeline hardened 2026-12-17 (ordering, staleness). |
+| Screen snapshots feeding the dashboard | post-pivot growth | **Deployed** | The close-time copy + generation-ordered publication merged 2026-12-17. |
+
+## The one-paragraph version
+
+Of the original 13 features: one is fully done (12), six are built-and-awaiting-hardware
+or live-acceptance (2, 3, 9, 10, 11, 13 in part), four are partial with specific named
+blockers (1 persistence/kernel, 5 evaluation, 7 kernel, 8 slot-map), one is nearly
+unstarted (6 USB-NCM). The original contract is roughly 70% delivered in software and
+perhaps 40% in verified end-to-end reality — the gap between those numbers is the
+project's single story: **physical acceptance, not code**. The later-added fleet-management
+scope is paradoxically further along in daily use than some original items, because it is
+pure software.

@@ -1,0 +1,144 @@
+# Original scope vs. implementation — where every intended feature stands
+
+Compiled 2026-12-17 from [SEMESTER-MVP.md](SEMESTER-MVP.md) (the binding cut line), the
+per-feature proposal goals in `plans/01-…13-*`, the hardware intent docs, and the current
+codebase. This is a consolidated snapshot; [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md)
+remains the dated running log, and [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) §5 the
+hardware-acceptance gap list. The companion
+[OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) scores the
+same reality criterion-by-criterion against the original 13-feature outline.
+
+**Degree legend** (strongest first):
+
+- **Live** — verified working on real hardware/the deployed hub
+- **Deployed** — running on the hub, end-to-end verification incomplete
+- **Built** — merged in `main`, passing tests (often fakes only), never or barely run live
+- **Partial** — some components exist; the workflow does not complete
+- **Design only** — documents/EDA, nothing runnable
+- **Not built** — nothing exists
+
+The recurring caveat across nearly every row: software passes the host suite and fake-hardware
+integration tests, but acceptance on physical targets is the project's persistent bottleneck
+(see USER-TODO.md for what only a person can do).
+
+## The inherited prototype baseline (pre-outline)
+
+The project started from the fall-2025 group-05 PiKVM prototype. Its baseline capabilities
+all still work and are tested: HDMI→WHEP video, HID over `/control`, USB media files, NBD
+client drives, GPIO power pulse — with the caveat that HDMI capture has no hardware on the
+current platform (P2 below), so that path is dark until capture exists. The two baseline
+rows the original outline listed as missing — auth/TLS/audit and the netboot catalog — are
+both **Live** today.
+
+## MVP — the binding cut line
+
+| ID | Original deliverable | Degree | What stands between now and done |
+|---|---|---|---|
+| M1 | TLS + login + audit on mutating APIs | **Live** | Passed the live no-cookie sweep and a temporary-viewer 403 sweep (2026-12-15). Only a manual browser-visibility check remains (USER-TODO 4). |
+| M2 | GPIO reset + power LED + CMOS clear with interlock | **Partial** | Software complete incl. interlock and the Orange Pi chardev backend — but the optocoupler board is unwired and untested (T5); pins ship disabled. Blocked on physical wiring, nothing else. |
+| M3 | PXE/iPXE + HTTP boot catalog on one interface | **Live** (proxy mode) | Proxy-DHCP netboot passed live on the X9 four ways 2026-12-15: empty menu, internet Debian installer, Ubuntu 26.04 installer from the Pi, Alpine rescue in RAM. Isolated mode untested — needs the dedicated boot adapter (P5). |
+| M4 | RAM rescue image + persistent netdisk | **Partial** | The Alpine RAM rescue bundle boots live (T8d) with EDAC/DMI/PTP collectors. Persistence is blocked: the vendor kernel has no NFSD and the Ganesha fallback failed for the same reason — needs a compatible kernel. iSCSI (tgt) exists as the alternate path, built but off and untested live. |
+| M5 | GUI overhaul with video+HID parity | **Deployed** | The full tabbed UI exists and is in daily use (dashboard, rack 2D/3D, Control/Boot/Media/Inventory/Diagnose/Activity). "Video+HID parity" is unmet: video depends on the missing capture path (P2) or the BMC console fallback (now hardened, see D1), and HID has never driven a real target (P3/P4). |
+| M6 | BMC power + sensors + SEL where present | **Live** (X9) | Power timing, SOL (GRUB/BIOS setup), sensors, events all live on the X9 since 2026-12-15. Exceeds spec: X9 virtual-media insert/eject passed live; the X10's vmedia path was CGI-verified 2026-12-16. Open: X9 refuses fan-duty writes; no non-Supermicro vendor seen live. |
+| M7 | Agent observe → triage → one playbook + CMOS approval gate | **Built**, partially live | Triage, supervised playbooks, one-use approvals and the audit trail exist and ran read-only steps live on the hub. Not yet closed: screen interpretation of a live frame (T11), the hung-host recovery playbook's first real run (T12), CMOS gate on real pins (blocked with M2). |
+| M8 | Evaluation: TTR for 2 injected faults + triage first-test correctness | **Not built** | Neither fault-injection run has happened; both need the capture/HID/GPIO hardware paths above. This is the semester deliverable most at risk. |
+
+**MVP verdict: the software side is essentially complete except M8; the binding gaps are physical — capture hardware, HID-to-target, opto GPIO wiring, and a kernel that can export NFS.**
+
+## Platform bring-up (post-pivot prerequisites)
+
+| ID | Deliverable | Degree | Notes |
+|---|---|---|---|
+| P1 | Hub services on the Orange Pi 4 Pro | **Live** | The production hub; releases deploy and activate cleanly (latest 2026-12-17). |
+| P2 | Capture node publishing video to hub | **Partial** | Pi 3B+ node software and mediamtx relay exist; receiver is unauthenticated by design-for-now; capture hardware absent — this is the single most blocking hardware gap (gates M5/M7/M8). |
+| P3 | Pico UART HID transport | **Partial** | Firmware 1.1 with status frames + absolute pointer written and host-tested; never run on a Pico; needs GP0 wired to hub RX. T1 (hub's own USB device mode) may obsolete it. |
+| P4 | Motherboard pins with release-on-silence | **Partial** | Backend written, untested on the hub. |
+| P5 | Dedicated BMC/boot/capture interfaces | **Partial** | kvm-hub-lan guard built and merged; boot and capture adapters not yet installed. |
+
+## Direction beyond the MVP
+
+| ID | Deliverable | Degree | Notes |
+|---|---|---|---|
+| D1 | BMC as preferred control path: power, console, virtual media | **Built**, partially live | Power live (M6); the ATEN browser console is deployed and was substantially hardened 2026-12-17 (staleness invalidation, confirmed-role takeover, handshake validation, multi-server correctness); vmedia live on X9, CGI-verified on X10. Console is ATEN-protocol only — Dell/HP have management drivers but no console dialect. |
+| D2 | Hub-side monitor and notifications | **Live** | kvm-monitor with webhook/Slack/Discord/ntfy/email passed live 2026-12-15. Pointing it at a phone is a user choice, not engineering. |
+| D3 | Agent does routine reversible tasks unattended | **Built**, partially live | Daily read-only routine sweep runs on the hub and already produced a real finding (X9 VBAT). SEL-save-and-propose-clear approval flow tested on fakes only. |
+| D4 | Fan policy/tuning over BMC, thermal protection preserved | **Built**, fakes only | Adaptive per-zone control, advise-only default, hand-back failsafes — plus the 2026-12-17 recovery-persistence hardening. Never run on the X10; X9 refuses duty writes, so the X10DRU is the only realistic live test. |
+
+## Stretch
+
+| ID | Deliverable | Degree | Notes |
+|---|---|---|---|
+| S1 | USB-NCM cable-free PXE | **Partial** | Profile-switch software exists and is off; no target has ever enumerated the NCM function. |
+| S2 | Redfish dump + fan thermal policy | **Partial** | Thermal policy built (D4); the Redfish probe has never run on a real Redfish BMC (the X9 has none). |
+| S3 | CAD SVG + memory-finding highlight | **Built** | Map API + SVG rendering + exact-match highlighting done; no reviewed X9 board map installed, so it has never displayed a real board. |
+| S4 | USB thermal camera preview | **Built**, unmerged | Implemented on `claude/s4-thermal-camera` (service, `src/thermal_camera.cpp`, UI, tests — committed 2026-12-17, pushed). Not yet merged to `main`; no live camera verification. |
+| S5 | 5G + WireGuard failover | **Partial** | kvm-uplink + API + docs built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
+| S6 | Agent remote VLM | **Built** | `read_screen` (blank detection, cache, rate limits) integrated into recovery/diagnostics/Servers page. Fake-tested only — never run on a real X9 screenshot. |
+| S7 | BIOS optimize mode | **Built** | Profiles, comparison, change plans, admin-only approval. Off by default, untested on hardware. |
+| S8 | `/site` rack map | **Built** | 2D scale elevation + 3D aisle walk with live state/power, versioned admin editing. Never laid out for the real rack. |
+| S9 | Dual LUN / ACM gadget extras | **Not built** | |
+
+## Research-only
+
+| ID | Topic | Degree |
+|---|---|---|
+| R1 | Chip sparing / PPR map-out | Notes only — correctly so for research |
+| R2 | JTAG-as-gadget | Feasibility doc + probe script only; deferral expected |
+| R3 | Android IR emulator | Notes only |
+| R4 | Datacenter-science primer | **Done** — written and cross-linked from every feature README |
+
+## The 13 original features
+
+Scored criterion-by-criterion in the companion
+[OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md). The
+one-paragraph version: of the original 13, one is fully done (12 datacenter science), six
+are built-and-awaiting-hardware or live acceptance (2, 3, 9, 10, 11, 13 in part), four are
+partial with specific named blockers (1 persistence/kernel, 5 evaluation, 7 kernel, 8
+slot-map), one is nearly unstarted (6 USB-NCM). Gaps visible only at criterion level and
+worth not losing: serial-over-LAN has no UI surface though it works through IPMI and MCP
+(feature 2); the UI's panel-visibility mechanism cannot be trusted until the capabilities
+flags stop hardcoding false (feature 13; issue register #17); memtest86+ and Clonezilla
+have never been live-booted though Alpine and installers have (feature 1); and no
+memtest-to-slot agent playbook exists though the diagnostic pipeline around it is built
+(feature 8).
+
+## Hardware branch — nothing fabricated
+
+Every custom hardware design has passed design checks only; none has a build or bring-up
+record. Current state per artifact:
+
+- **X10DRU 3U chassis** — Rev C.5 design committed 2026-12-17 (NVMe clamp-duct, thermal
+  analysis). Fabrication release still `false`: ~21 measurement HOLDs gate cutting
+  (M02 hole map, M09 riser, M22 NVMe bracket).
+- **KVM16 16-port appliance** — carrier PCB **not fabricable as routed**: 147 unrouted
+  connections, isolated pour, all trials exceed the 50-rivet shop limit; R4/R7 sense
+  isolation unresolved. This is a redesign-level blocker, not a finishing task. USB
+  selector: 425 unconnected, 32 courtyard overlaps (Nov 5 report, may be stale).
+  Additionally the usb_gadget advertises bus-powered 250 mA while the 16-input selector
+  wiring spec needs self-powered — a separate KVM16 gadget profile is owed.
+- **VGA switchers (3-in/4-in)** — design-checked only; the 4-input variant choice for
+  fabrication is unconfirmed; USB switching unimplemented, EDID unverified.
+
+## Scope evolution since the original proposal
+
+The original scope was a single-target OOB recovery KVM on one Raspberry Pi. What exists
+now is broader in ways the original documents did not ask for: a **fleet-oriented
+management hub** — multi-server dashboard with live screen snapshots, per-server focus
+pages, multi-BMC console with per-target access control and takeover semantics, fleet
+summary, routine checks, rack elevation + 3D datacenter walk, screen reading by vision
+model, and a designed-but-unbuilt 16-port KVM appliance line. The semester MVP rows above
+measure the original contract; this paragraph is the reminder that the implementation
+effort has already gone well past it in breadth while the original acceptance gap —
+physical hardware verification — remains the same shape.
+
+## What this means for prioritization
+
+1. **M8 evaluation is the only binding MVP row with zero progress**, and it depends on
+   capture + HID + GPIO hardware, not more software.
+2. The highest-leverage single hardware item is the **capture path** (P2): it gates M5
+   parity, M7 live screen interpretation, S6 verification, and both M8 fault runs.
+3. Software-only items that could close without physical access: X10DRU fan-control and
+   vmedia live tests (remote, but they touch a live server), S6 screen-read on a real X9
+   screenshot (remote, read-only), merging the thermal camera branch (S4).
+4. NFS persistence (M4) is blocked on a kernel replacement decision, which is a
+   platform risk item worth deciding explicitly rather than rediscovering.
