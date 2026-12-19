@@ -1,5 +1,6 @@
 """Loopback BMC sidecar cache and endpoint contracts without hardware."""
 
+import copy
 import http.client
 import importlib.util
 from http.server import ThreadingHTTPServer
@@ -11,6 +12,8 @@ import unittest
 import urllib.error
 import urllib.request
 
+import bmc_dump_fixture
+
 
 SERVICE = Path(__file__).resolve().parents[1] / "services/kvm-bmc"
 sys.path.insert(0, str(SERVICE))
@@ -18,6 +21,7 @@ spec = importlib.util.spec_from_file_location("bmc_sidecar", SERVICE / "main.py"
 sidecar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sidecar)
 import fans  # noqa: E402
+import probe  # noqa: E402
 
 
 class BmcSidecarTest(unittest.TestCase):
@@ -354,6 +358,101 @@ class BmcDumpTest(unittest.TestCase):
         self.assertEqual(sections["power"](), {"state": "on", "source": "bmc"})
         self.assertEqual(sections["sel"](), {"events": []})
         self.assertNotIn("secret", json.dumps(inventory))
+
+
+class BmcDumpProductTest(unittest.TestCase):
+    """The redacted fixture through the dumper: what the product response actually carries."""
+
+    def make_cache(self, resources, calls, redirecting=()):
+        def factory(_config):
+            return bmc_dump_fixture.redfish_client(probe, resources, calls, redirecting)
+        return sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3}, client_factory=factory)
+
+    def test_product_dump_matches_sections_with_per_section_origins_and_no_sentinels(self):
+        resources = copy.deepcopy(bmc_dump_fixture.redfish_resources())
+        calls = []
+        cache = self.make_cache(resources, calls)
+        dump = sidecar.Dumper(cache, interval_s=0).run()
+        self.assertEqual(dump["format"], "kvm-bmc-dump/1")
+        self.assertEqual(dump["protocol"], "redfish")
+        self.assertEqual(sorted(dump["sections"]), ["inventory", "power", "sel", "sensors"])
+        self.assertEqual(dump["errors"], {})
+        # The origins say where every section came from: the inventory is its own shallow
+        # chain, the telemetry sections share one read whose resources appear under power.
+        origins = dump["origins"]
+        self.assertEqual(sorted(origins), ["inventory", "power", "sel", "sensors"])
+        self.assertEqual(origins["inventory"]["reads"], [
+            "/redfish/v1/", "/redfish/v1/Systems", "/redfish/v1/Systems/1",
+            "/redfish/v1/Chassis", "/redfish/v1/Chassis/1", "/redfish/v1/Managers",
+            "/redfish/v1/Managers/1"])
+        self.assertIn("/redfish/v1/Chassis/1/Thermal", origins["power"]["reads"])
+        self.assertEqual((origins["sensors"]["reads"], origins["sel"]["reads"]), ([], []))
+        # The union of the sections' origin reads in execution order is exactly what the
+        # transport was asked for (sensors and sel contribute no further reads).
+        self.assertEqual(origins["inventory"]["reads"] + origins["power"]["reads"] +
+                         origins["sensors"]["reads"] + origins["sel"]["reads"], calls)
+        # Vendor identity and the allowed model sentinel survive; sensitive metadata does not.
+        inventory = dump["sections"]["inventory"]
+        self.assertEqual(inventory["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+        self.assertEqual(inventory["service"]["Vendor"], "FixtureOEM")
+        body = json.dumps(dump)
+        self.assertIn(bmc_dump_fixture.MODEL_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_USER, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_PASSWORD, body)
+        self.assertLessEqual(len(body), sidecar.DUMP_MAX_BYTES)
+
+    def test_section_errors_carry_kinds_and_partial_origins_but_never_error_messages(self):
+        resources = copy.deepcopy(bmc_dump_fixture.redfish_resources())
+        calls = []
+        cache = self.make_cache(resources, calls, redirecting=("/redfish/v1/",))
+        dump = sidecar.Dumper(cache, interval_s=0).run()
+        # A redirecting service root costs every section; the kind is named per section
+        # and the failed read still shows in the section's origin.
+        self.assertEqual(dump["errors"], {name: "redirected" for name in
+                                          ("inventory", "power", "sensors", "sel")})
+        self.assertEqual(dump["sections"], {})
+        self.assertEqual(dump["origins"]["inventory"]["reads"], ["/redfish/v1/"])
+
+        # A section failure whose message carries sensitive detail is still just its kind.
+        resources = copy.deepcopy(bmc_dump_fixture.redfish_resources())
+        calls = []
+
+        class LeakyClient:
+            def __init__(self, _config):
+                pass
+
+            def snapshot(self):
+                return {"power": {"state": "on"}, "sensors": [], "events": []}
+
+            def dump_sections(self):
+                def failing():
+                    raise RuntimeError(f"detail {bmc_dump_fixture.PRIVATE_SENTINEL} detail")
+                return [("power", lambda: "on"), ("chassis", failing)]
+
+        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3}, client_factory=LeakyClient)
+        dump = sidecar.Dumper(cache, interval_s=0).run()
+        self.assertEqual(dump["errors"], {"chassis": "RuntimeError"})
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, json.dumps(dump))
+        # A client whose sections predate origin tracking simply has no origins entries.
+        self.assertEqual(dump["origins"], {})
+
+    def test_product_dump_missing_collection_keeps_safe_sections_and_names_no_error(self):
+        resources = copy.deepcopy(bmc_dump_fixture.redfish_resources())
+        del resources["/redfish/v1/Managers/1/LogServices/SEL/Entries"]
+        calls = []
+        cache = self.make_cache(resources, calls)
+        dump = sidecar.Dumper(cache, interval_s=0).run()
+        self.assertEqual(dump["errors"], {})
+        self.assertEqual(dump["sections"]["sel"], {"events": []})
+        self.assertEqual(dump["sections"]["power"], {"state": "on", "source": "bmc"})
+        self.assertEqual(len(dump["sections"]["sensors"]), 6)
+        self.assertEqual(dump["sections"]["inventory"]["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+        # The missing collection was attempted and nothing below it was read.
+        self.assertIn("/redfish/v1/Managers/1/LogServices/SEL/Entries",
+                      dump["origins"]["power"]["reads"])
+        self.assertNotIn("/redfish/v1/Managers/1/LogServices/SEL/Entries/1",
+                         dump["origins"]["power"]["reads"])
 
 
 if __name__ == "__main__":

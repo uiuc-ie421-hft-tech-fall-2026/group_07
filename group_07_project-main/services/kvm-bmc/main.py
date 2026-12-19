@@ -252,7 +252,7 @@ class Dumper:
                   "protocol": snapshot["protocol"],
                   "cache": {key: snapshot[key] for key in (
                       "reachable", "stale", "observed_at", "power", "firmwareVersion")},
-                  "sections": {}, "errors": {}, "skipped": [], "truncated": False}
+                  "sections": {}, "errors": {}, "origins": {}, "skipped": [], "truncated": False}
         sections = getattr(cache.client, "dump_sections", None)
         # The poller shares the BMC session; old BMCs answer one client at a time.
         with cache.client_lock:
@@ -265,6 +265,12 @@ class Dumper:
                 except Exception as error:  # one section failing must not lose the rest
                     kind = getattr(error, "kind", None)
                     result["errors"][name] = kind if isinstance(kind, str) else type(error).__name__
+                # Where the section's data came from, including the partial reads of a
+                # section that failed halfway. Bounded here; the reads themselves are
+                # already bounded by the section limits.
+                reads = getattr(read, "reads", None)
+                if isinstance(reads, list):
+                    result["origins"][name] = {"reads": [str(item)[:160] for item in reads[:64]]}
         result["duration_s"] = round(self.clock() - started, 1)
         return self.shrink(result)
 

@@ -1,4 +1,5 @@
 """Read-only Redfish discovery with synthetic BMC resources."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -6,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import bmc_dump_fixture
 
 
 PROBE = Path(__file__).resolve().parents[1] / "services/kvm-bmc/probe.py"
@@ -163,6 +166,192 @@ class BmcProbeTest(unittest.TestCase):
         self.config.chmod(0o644)
         with self.assertRaises(probe.ProbeError):
             probe.read_config(self.config)
+
+
+class BmcDumpFixtureTest(unittest.TestCase):
+    """The redacted fixture: a Redfish-capable generation with a thermal collection.
+
+    The allowed model sentinel must survive normalization end to end; the private
+    sentinel, planted in sensitive metadata, must never come back out.
+    """
+
+    def make(self, mutate=None, redirecting=()):
+        resources = copy.deepcopy(bmc_dump_fixture.redfish_resources())
+        if mutate is not None:
+            mutate(resources)
+        calls = []
+        client = bmc_dump_fixture.redfish_client(probe, resources, calls, redirecting)
+        return client, calls
+
+    def sections(self, client):
+        return {name: read for name, read in client.dump_sections()}
+
+    def test_inventory_carries_vendor_identity_and_model_sentinel_without_private_metadata(self):
+        client, _calls = self.make()
+        inventory = self.sections(client)["inventory"]()
+        self.assertEqual(inventory["service"],
+                         {"RedfishVersion": "1.6.0", "UUID": "31373034-3834-4530-3942-314643383945",
+                          "Vendor": "FixtureOEM", "Product": "FixtureBMC"})
+        self.assertEqual(inventory["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+        self.assertEqual(inventory["system"]["Manufacturer"], "FixtureOEM")
+        self.assertEqual(inventory["chassis"]["Model"], "CSE-FIXTURE-825")
+        self.assertEqual(inventory["manager"]["FirmwareVersion"], "4.61-fixture")
+        # Boot override and the OEM block are not inventory fields.
+        self.assertNotIn("Boot", inventory["system"])
+        self.assertNotIn("Oem", inventory["system"])
+        self.assertNotIn("degraded", inventory)
+        body = json.dumps(inventory)
+        self.assertIn(bmc_dump_fixture.MODEL_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_USER, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_PASSWORD, body)
+
+    def test_sections_normalize_sensor_units_and_match_their_origin_reads(self):
+        client, calls = self.make()
+        sections = self.sections(client)
+        results = {name: read() for name, read in sections.items()}
+        sensors = results["sensors"]
+        by_name = {sensor["name"]: sensor for sensor in sensors}
+        self.assertEqual((by_name["Inlet Temp"]["value"], by_name["Inlet Temp"]["unit"]), (24.5, "Cel"))
+        self.assertEqual((by_name["CPU1 Temp"]["upper_critical"], by_name["CPU1 Temp"]["status"]), (85, "ok"))
+        self.assertEqual(by_name["PCH Temp"]["status"], "warn")
+        self.assertEqual((by_name["FAN1"]["value"], by_name["FAN1"]["unit"]), (4200, "RPM"))
+        # A fan the BMC reports in percent keeps its unit rather than borrowing RPM.
+        self.assertEqual(by_name["FAN3"]["unit"], "Percent")
+        self.assertEqual(results["power"], {"state": "on", "source": "bmc"})
+        self.assertEqual([event["severity"] for event in results["sel"]["events"]], ["warn", "ok"])
+        # Every transport read is accounted for by exactly one section's origin, and the
+        # inventory's reads are the shallow service root and first-member chain.
+        origin_reads = [path for read in sections.values() for path in read.reads]
+        self.assertEqual(origin_reads, calls)
+        self.assertEqual(sections["inventory"].reads, [
+            "/redfish/v1/", "/redfish/v1/Systems", "/redfish/v1/Systems/1",
+            "/redfish/v1/Chassis", "/redfish/v1/Chassis/1", "/redfish/v1/Managers",
+            "/redfish/v1/Managers/1"])
+        # power, sensors and sel share one normalized telemetry read; its reads appear on
+        # the section that ran first and the other two read nothing more.
+        self.assertIn("/redfish/v1/Chassis/1/Thermal", sections["power"].reads)
+        self.assertEqual((sections["sensors"].reads, sections["sel"].reads), ([], []))
+
+    def test_discovery_is_shallower_than_a_dump_and_neither_reads_disallowed_resources(self):
+        discovery_client, discovery_calls = self.make()
+        result = discovery_client.probe()
+        self.assertTrue(result["reachable"])
+        self.assertEqual(sorted(set(discovery_calls)), sorted(discovery_calls))
+        self.assertEqual(len(discovery_calls), 7)
+        # Discovery stops at the first System, Chassis and Manager: no thermal readings,
+        # no log entries, nothing outside the shallow capability chain.
+        self.assertFalse(any("Thermal" in path or "LogServices" in path or "Sensors" in path
+                             for path in discovery_calls))
+
+        dump_client, dump_calls = self.make()
+        for _name, read in dump_client.dump_sections():
+            read()
+        self.assertGreater(len(dump_calls), len(discovery_calls))
+        for calls in (discovery_calls, dump_calls):
+            for path in bmc_dump_fixture.NEVER_READ:
+                self.assertNotIn(path, calls)
+            self.assertFalse(any("VirtualMedia" in path or "AccountService" in path or
+                                 "SessionService" in path or "NetworkProtocol" in path or
+                                 "EthernetInterfaces" in path or "Bios" in path for path in calls))
+
+    def test_media_paths_are_never_read_and_their_absence_changes_nothing(self):
+        # The fixture's manager advertises virtual media; the dump never follows it.
+        client, calls = self.make()
+        baseline = {name: read() for name, read in self.sections(client).items()}
+        self.assertFalse(any("VirtualMedia" in path for path in calls))
+        self.assertNotIn("private.iso", json.dumps(baseline))
+
+        # A generation with no media paths at all produces the same sections without errors.
+        def strip_media(resources):
+            for key in ("/redfish/v1/Managers/1/VirtualMedia", "/redfish/v1/Managers/1/VirtualMedia/CD"):
+                del resources[key]
+            del resources["/redfish/v1/Managers/1"]["VirtualMedia"]
+        bare, bare_calls = self.make(mutate=strip_media)
+        results = {name: read() for name, read in self.sections(bare).items()}
+        self.assertEqual(results, baseline)
+        self.assertFalse(any("VirtualMedia" in path for path in bare_calls))
+
+    def test_missing_collection_degrades_but_safe_fields_remain_usable(self):
+        def remove_entries(resources):
+            del resources["/redfish/v1/Managers/1/LogServices/SEL/Entries"]
+        client, _calls = self.make(mutate=remove_entries)
+        results = {name: read() for name, read in self.sections(client).items()}
+        # The SEL contributes nothing, but power, sensors and the whole inventory survive.
+        self.assertEqual(results["sel"], {"events": []})
+        self.assertEqual(results["power"], {"state": "on", "source": "bmc"})
+        self.assertEqual(len(results["sensors"]), 6)
+        self.assertEqual(results["inventory"]["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+        self.assertNotIn("degraded", results["inventory"])
+
+        def remove_managers(resources):
+            del resources["/redfish/v1/Managers"]
+        bare, _bare_calls = self.make(mutate=remove_managers)
+        sections = self.sections(bare)
+        inventory = sections["inventory"]()
+        self.assertIsNone(inventory["manager"])
+        self.assertEqual(inventory["degraded"], {"manager": "http_error"})
+        # The system and chassis inventory — the safe fields — are still there.
+        self.assertEqual(inventory["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+        self.assertEqual(inventory["chassis"]["SerialNumber"], "CFIXTURE000001")
+        for name, read in sections.items():
+            if name != "inventory":
+                read()  # no section raises for one missing collection
+
+    def test_non_local_reference_is_never_read_and_safe_fields_remain_usable(self):
+        def point_away(resources):
+            resources["/redfish/v1/Systems"]["Members"][0]["@odata.id"] = \
+                "https://bmc.fixture.invalid/redfish/v1/Systems/1"
+        client, calls = self.make(mutate=point_away)
+        results = {name: read() for name, read in self.sections(client).items()}
+        # The reference outside the local tree is rejected before any transport use.
+        self.assertFalse(any("bmc.fixture.invalid" in path for path in calls))
+        inventory = results["inventory"]
+        self.assertIsNone(inventory["system"])
+        self.assertEqual(inventory["degraded"], {"system": "unsafe_link"})
+        # Chassis and manager inventory, sensors and events — the safe fields — remain usable.
+        self.assertEqual(inventory["chassis"]["Model"], "CSE-FIXTURE-825")
+        self.assertEqual(inventory["manager"]["FirmwareVersion"], "4.61-fixture")
+        self.assertEqual(len(results["sensors"]), 6)
+        self.assertEqual(len(results["sel"]["events"]), 2)
+        # Without the system resource the power state is honestly unknown.
+        self.assertEqual(results["power"], {"state": "unknown", "source": "bmc"})
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, json.dumps(results))
+
+    def test_redirected_inventory_is_named_and_costs_only_that_branch(self):
+        client, _calls = self.make(redirecting=("/redfish/v1/Systems",))
+        inventory = self.sections(client)["inventory"]()
+        self.assertIsNone(inventory["system"])
+        self.assertEqual(inventory["degraded"], {"system": "redirected"})
+        self.assertEqual(inventory["chassis"]["Model"], "CSE-FIXTURE-825")
+        self.assertEqual(inventory["manager"]["FirmwareVersion"], "4.61-fixture")
+
+    def test_dropped_sensor_field_keeps_the_sensor_and_everything_else_usable(self):
+        def drop_field(resources):
+            del resources["/redfish/v1/Chassis/1/Thermal"]["Temperatures"][1]["ReadingCelsius"]
+        client, _calls = self.make(mutate=drop_field)
+        results = {name: read() for name, read in self.sections(client).items()}
+        cpu = next(sensor for sensor in results["sensors"] if sensor["name"] == "CPU1 Temp")
+        self.assertIsNone(cpu["value"])
+        self.assertEqual((cpu["unit"], cpu["status"], cpu["upper_critical"]), ("Cel", "ok", 85))
+        others = [sensor for sensor in results["sensors"] if sensor["name"] != "CPU1 Temp"]
+        self.assertTrue(all(sensor["value"] is not None for sensor in others))
+        self.assertEqual(results["inventory"]["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+
+    def test_no_credentials_or_sensitive_sentinels_in_any_section_or_error(self):
+        client, _calls = self.make()
+        sections = self.sections(client)
+        results = {}
+        for name, read in sections.items():
+            try:
+                results[name] = read()
+            except Exception as error:  # the dumper records only the kind, never the message
+                results[name] = getattr(error, "kind", None) or type(error).__name__
+        body = json.dumps(results)
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_USER, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_PASSWORD, body)
+        self.assertIn(bmc_dump_fixture.MODEL_SENTINEL, body)
 
 
 if __name__ == "__main__":
