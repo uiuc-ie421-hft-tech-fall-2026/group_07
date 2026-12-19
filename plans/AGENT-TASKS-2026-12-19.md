@@ -858,10 +858,11 @@
 
 <a id="ag05"></a>
 
-- [ ] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
+- [x] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
   - **Implement** — Use `services/kvm-hub/recovery.py` and `tests/test_recovery.py`. Model failed versus unknown OS probes, incomplete audit window, other hosts down, target identity drift and an operator action between suggestion and approval. Preserve the fresh recheck before dispatch.
   - **Verify** — `make test-recovery test-hub-gateway`. Assert no proposal or reset for insufficient evidence, no repeat on ambiguous outcome, one approved fake dispatch and postcondition from the OS check.
   - **Write up** — Timeline for blocked, declined, failed and recovered cases.
+  - **Result · 2026-12-19** — [Issue #66](https://github.com/ShadoHax/ie421fa26/issues/66) binds target route and access through approval and requires a fresh healthy peer check when multiple OS checks exist. Offline [timeline](RECOVERY-EVIDENCE-2026-12-19.md); R13 live evidence remains open.
   - [Specific instructions for AG05](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag05)
 
 <a id="ag06"></a>
