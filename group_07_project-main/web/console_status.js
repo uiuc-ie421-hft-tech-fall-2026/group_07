@@ -207,33 +207,271 @@ function consoleAlerts(state) {
   return alerts.sort((a, b) => (a.severity === "fault" ? 0 : 1) - (b.severity === "fault" ? 0 : 1));
 }
 
-// Whether the hub monitor is running and who it will tell. Stale state means
-// the service stopped: it rewrites its state file on every poll.
+// Whether the hub monitor is running, whether collection works, and how much is
+// known about notification delivery. Collection, destination configuration,
+// delivery attempts and endpoint acceptance are separate facts: none of them
+// proves that a person received a notification.
+function monitorFinite(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function monitorAgeS(timed, nowMs) {
+  if (!timed || typeof timed !== "object") return null;
+  if (monitorFinite(timed.age_s) && timed.age_s >= 0) return timed.age_s;
+  if (monitorFinite(timed.at_unix_ms)) return (nowMs - timed.at_unix_ms) / 1000;
+  if (typeof timed.at === "string") {
+    const parsed = Date.parse(timed.at);
+    if (monitorFinite(parsed)) return (nowMs - parsed) / 1000;
+  }
+  return null;
+}
+
+function monitorFormatAge(ageS) {
+  if (!monitorFinite(ageS)) return "at an unknown time";
+  if (ageS < 0) return "at a future time";
+  const age = ageS;
+  if (age < 60) return `${Math.round(age)} s ago`;
+  if (age < 90 * 60) return `${Math.round(age / 60)} min ago`;
+  return `${Math.round(age / 3600)} h ago`;
+}
+
+// Never echo a channel string from the state file. A malformed or old file may
+// contain an endpoint URL; the UI needs only the type of destination.
+function monitorChannelLabels(channels) {
+  const labels = [];
+  for (const channel of Array.isArray(channels) ? channels : []) {
+    let label = "configured channel";
+    if (channel === "email") label = "email";
+    else if (channel === "webhook") label = "webhook";
+    else if (typeof channel === "string") {
+      const match = channel.match(/^webhook:(json|slack|discord|ntfy)$/);
+      if (match) label = match[1] === "json" ? "webhook" : match[1];
+    }
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}
+
+function monitorResultChannelLabel(name) {
+  if (name === "webhook") return "webhook";
+  if (name === "email") return "email";
+  if (name === "send") return "delivery";
+  return "configured channel";
+}
+
+function monitorFailedChannels(results, channels) {
+  const labels = [];
+  const valid = results && typeof results === "object" && !Array.isArray(results);
+  for (const [name, result] of valid ? Object.entries(results) : []) {
+    if (result === "ok") continue;
+    const label = monitorResultChannelLabel(name);
+    if (!labels.includes(label)) labels.push(label);
+  }
+  for (const key of monitorExpectedResultChannels(channels)) {
+    if (valid && Object.prototype.hasOwnProperty.call(results, key)) continue;
+    const label = monitorResultChannelLabel(key);
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}
+
+function monitorFailureClasses(results, channels) {
+  const classes = [];
+  const add = (name) => {
+    if (!classes.includes(name)) classes.push(name);
+  };
+  const valid = results && typeof results === "object" && !Array.isArray(results);
+  for (const [, result] of valid ? Object.entries(results) : []) {
+    if (result === "ok") continue;
+    const match = typeof result === "string" ? result.match(/^failed:\s*([A-Za-z][A-Za-z0-9_]{0,63})$/) : null;
+    add(match ? match[1] : "DeliveryError");
+  }
+  for (const key of monitorExpectedResultChannels(channels)) {
+    if (!valid || !Object.prototype.hasOwnProperty.call(results, key)) add("NoResult");
+  }
+  return classes;
+}
+
+function monitorRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+
+function monitorExpectedResultChannels(channels) {
+  const expected = [];
+  for (const channel of Array.isArray(channels) ? channels : []) {
+    const webhook = typeof channel === "string" &&
+      (channel === "webhook" || /^webhook:(json|slack|discord|ntfy)$/.test(channel));
+    const key = channel === "email" ? "email" : webhook ? "webhook" : null;
+    if (key && !expected.includes(key)) expected.push(key);
+  }
+  return expected;
+}
+
+function monitorAttemptOutcome(attempt, channels) {
+  if (!monitorRecord(attempt)) return "none";
+  const results = attempt.results;
+  if (!results || typeof results !== "object" || Array.isArray(results)) return attempt.ok === false ? "failed" : "unknown";
+  const entries = Object.entries(results);
+  if (!entries.length) return attempt.ok === false ? "failed" : "unknown";
+  const missing = monitorExpectedResultChannels(channels)
+    .some((key) => !Object.prototype.hasOwnProperty.call(results, key));
+  if (missing || attempt.ok === false) return "failed";
+  return entries.every(([, result]) => result === "ok") ? "ok" : "failed";
+}
+
+function monitorBatchText(count) {
+  return `${count} notification batch${count === 1 ? "" : "es"}`;
+}
+
 function consoleMonitorStatus(alertsState, nowMs) {
-  if (!alertsState || alertsState.running !== true || typeof alertsState.updated_at_unix_ms !== "number") {
-    return { running: false, tone: "warn", label: "Not running",
-             detail: "Problems are only seen while someone has this console open." };
+  const incomplete = {
+    running: false,
+    enabled: alertsState && typeof alertsState === "object" && alertsState.enabled === false ? false : null,
+    stale: false,
+    collection: "unknown",
+    destination: "unknown",
+    delivery: "unknown",
+    tone: "warn",
+    label: "Not running",
+    detail: "Problems are only seen while someone has this console open.",
+  };
+  if (!alertsState || typeof alertsState !== "object" || !monitorFinite(alertsState.updated_at_unix_ms)) {
+    return incomplete;
   }
-  const poll = typeof alertsState.poll_s === "number" ? alertsState.poll_s : 15;
+
+  const poll = monitorFinite(alertsState.poll_s) && alertsState.poll_s > 0
+    ? Math.min(Math.max(alertsState.poll_s, 5), 3600) : 15;
   const ageS = (nowMs - alertsState.updated_at_unix_ms) / 1000;
-  if (ageS > poll * 3 + 30) {
-    return { running: false, tone: "warn", label: "Stopped",
-             detail: `Last check ${Math.round(ageS / 60)} min ago. Problems are only seen while this console is open.` };
+  const stale = ageS > poll * 3 + 30 || ageS < -30;
+  const deliveryState = alertsState.delivery && typeof alertsState.delivery === "object" && !Array.isArray(alertsState.delivery)
+    ? alertsState.delivery : {};
+  const rawChannels = Array.isArray(deliveryState.channels) ? deliveryState.channels : alertsState.channels;
+  const channelLabels = monitorChannelLabels(rawChannels);
+  const configured = channelLabels.length > 0 && deliveryState.configured !== false;
+  const hasDeliveryKey = (key) => Object.prototype.hasOwnProperty.call(deliveryState, key);
+  const legacyAttempt = monitorRecord(alertsState.last_delivery);
+  const lastAttempt = hasDeliveryKey("last_attempt") ? monitorRecord(deliveryState.last_attempt) : legacyAttempt;
+  const attemptOutcome = monitorAttemptOutcome(lastAttempt, rawChannels);
+  // Explicit nulls are evidence that there is no such record. Only a missing
+  // nested field (an old version-1 payload) falls back to the legacy record.
+  const recordedSuccess = hasDeliveryKey("last_success") ? monitorRecord(deliveryState.last_success)
+    : attemptOutcome === "ok" ? lastAttempt : null;
+  // A success record must itself account for every configured standard channel;
+  // otherwise it is history shaped like success, not delivery evidence.
+  const lastSuccess = recordedSuccess && monitorAttemptOutcome(recordedSuccess, rawChannels) === "ok" ? recordedSuccess : null;
+  const lastFailure = hasDeliveryKey("last_failure") ? monitorRecord(deliveryState.last_failure)
+    : attemptOutcome === "failed" ? lastAttempt : null;
+  const undelivered = monitorFinite(deliveryState.undelivered_batches)
+    ? deliveryState.undelivered_batches
+    : monitorFinite(alertsState.undelivered_batches) ? alertsState.undelivered_batches : 0;
+  const exhausted = monitorFinite(deliveryState.retry_exhausted_batches) ? deliveryState.retry_exhausted_batches : 0;
+  const lastRetryExhausted = monitorRecord(deliveryState.last_retry_exhausted);
+  const collection = alertsState.last_check_ok === true ? "ok" : alertsState.last_check_ok === false ? "failing" : "unknown";
+
+  let delivery = "unknown";
+  if (!configured) delivery = "unconfigured";
+  else if (attemptOutcome === "failed") delivery = "failing";
+  else if (lastSuccess) delivery = lastFailure && attemptOutcome === "ok" ? "recovered" : "accepted";
+  else if (attemptOutcome === "none" || attemptOutcome === "unknown") delivery = "unproven";
+
+  const base = {
+    running: alertsState.running === true,
+    enabled: alertsState.enabled === false ? false : alertsState.enabled === true ? true : null,
+    stale,
+    collection,
+    destination: configured ? "configured" : "unset",
+    delivery,
+    undeliveredBatches: undelivered,
+    retryExhaustedBatches: exhausted,
+    externalReceipt: "unconfirmed",
+  };
+
+  if (alertsState.enabled === false) {
+    let detail = "The monitor is disabled in its configuration. It is not polling and no notification destination is active.";
+    if (stale) {
+      const when = ageS < -30 ? "has a future timestamp" : `was written ${monitorFormatAge(ageS)}`;
+      detail += ` This disabled record ${when}; if the configuration changed, the current daemon state is unknown.`;
+    }
+    return { ...base, running: false, tone: "unknown", label: "Disabled", detail };
   }
-  const channels = Array.isArray(alertsState.channels) ? alertsState.channels : [];
-  const delivery = alertsState.last_delivery?.results;
-  const failed = delivery && typeof delivery === "object"
-    ? Object.entries(delivery).filter(([, result]) => result !== "ok").map(([name]) => name) : [];
-  if (!channels.length) {
-    return { running: true, tone: "warn", label: "Watching, no one notified",
-             detail: "No webhook or email is configured, so alerts are recorded but not sent." };
+  if (alertsState.running !== true) return { ...base, ...incomplete, enabled: base.enabled };
+  if (stale) {
+    const when = ageS < -30 ? "has a future timestamp" : `was written ${monitorFormatAge(ageS)}`;
+    return { ...base, running: false, tone: "warn", label: "Stopped",
+             detail: `The monitor state ${when}. An old healthy state file does not prove the daemon is still running or that any notification was received.` };
   }
-  if (failed.length) {
-    return { running: true, tone: "fault", label: "Notifications failing",
-             detail: `The last delivery failed for ${failed.join(", ")}.` };
+
+  const details = [];
+  const pollAge = monitorAgeS(alertsState.last_successful_poll, nowMs);
+  if (collection === "failing") {
+    details.push(`The latest poll failed; last successful poll ${monitorFormatAge(pollAge)}.`);
+  } else if (collection === "ok") {
+    details.push(`Last successful poll ${monitorFormatAge(pollAge)}.`);
+  } else {
+    details.push("Poll success is unknown.");
   }
-  return { running: true, tone: "ok", label: "Watching",
-           detail: `Notifies via ${channels.map((channel) => channel.replace("webhook:", "")).join(", ")}; checks every ${poll} s.` };
+  if (channelLabels.length) {
+    details.push(`Notifies via ${channelLabels.join(", ")}; checks every ${poll} s.`);
+  }
+
+  const attemptAge = monitorAgeS(lastAttempt, nowMs);
+  const successAge = monitorAgeS(lastSuccess, nowMs);
+  const failureAge = monitorAgeS(lastFailure, nowMs);
+  const exhaustedAge = monitorAgeS(lastRetryExhausted, nowMs);
+  const exhaustedText = `${monitorBatchText(exhausted)} dropped after retry exhaustion` +
+    `${lastRetryExhausted ? `; latest drop ${monitorFormatAge(exhaustedAge)}` : ""}`;
+  if (delivery === "failing") {
+    const failed = monitorFailedChannels(lastAttempt?.results, rawChannels);
+    const classes = monitorFailureClasses(lastAttempt?.results, rawChannels);
+    const reason = classes.length ? ` (${classes.join(", ")})` : "";
+    details.push(`The most recent delivery attempt failed${failed.length ? ` for ${failed.join(", ")}` : ""} ${monitorFormatAge(attemptAge)}${reason}.`);
+    details.push(lastSuccess ? `Last channel acceptance ${monitorFormatAge(successAge)}.`
+                             : "No notification batch has been accepted yet.");
+    if (exhausted > 0) details.push(`${exhaustedText}.`);
+  } else if (delivery === "unproven" && configured) {
+    details.push("No notification batch has been accepted yet. Healthy polling only proves collection and cannot confirm the destination or external receipt.");
+  } else if ((delivery === "accepted" || delivery === "recovered") && lastSuccess) {
+    details.push(`${delivery === "recovered" ? "Delivery recovered; last" : "Last"} channel acceptance ${monitorFormatAge(successAge)}.`);
+    if (delivery === "recovered" && lastFailure) details.push(`Last delivery failure ${monitorFormatAge(failureAge)}.`);
+    if (exhausted > 0) details.push(`${exhaustedText} before recovery.`);
+  }
+  if (undelivered > 0) details.push(`${monitorBatchText(undelivered)} waiting for retry.`);
+
+  let label = "Watching";
+  let tone = "unknown";
+  const checksFailing = collection === "failing";
+  const deliveryFailing = delivery === "failing";
+  if (checksFailing && deliveryFailing) {
+    label = "Checks and notifications failing";
+    tone = "fault";
+  } else if (checksFailing) {
+    label = "Checks failing";
+    tone = "fault";
+  } else if (deliveryFailing) {
+    label = "Notifications failing";
+    tone = "fault";
+  } else if (!configured) {
+    label = "Watching, no destination";
+    tone = "warn";
+    details.push("No webhook or email destination is configured, so alerts are recorded locally but cannot be sent.");
+  } else if (delivery === "unproven") {
+    label = "Watching, delivery unproven";
+    tone = "unknown";
+  } else if (undelivered > 0 && (delivery === "accepted" || delivery === "recovered")) {
+    label = "Watching, retrying notifications";
+    tone = "warn";
+  } else if (exhausted > 0) {
+    label = "Watching, delivery recovered";
+    tone = "warn";
+  } else if (delivery === "accepted" || delivery === "recovered") {
+    label = "Watching";
+    tone = "ok";
+  }
+
+  if (configured) {
+    details.push("Channel acceptance means only that the webhook or mail server accepted the message; external receipt is unconfirmed.");
+  }
+  return { ...base, running: true, tone, label, detail: details.join(" ") };
 }
 
 function consoleMachineTitle(state) {
