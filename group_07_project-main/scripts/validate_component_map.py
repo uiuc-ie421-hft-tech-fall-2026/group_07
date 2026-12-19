@@ -31,6 +31,14 @@ class DuplicateKeyError(ValueError):
         super().__init__(f"duplicate JSON object key {key!r}")
 
 
+class InvalidConstantError(ValueError):
+    pass
+
+
+def reject_json_constant(value):
+    raise InvalidConstantError(f"non-standard JSON constant {value}")
+
+
 def object_without_duplicates(pairs):
     result = {}
     for key, value in pairs:
@@ -38,6 +46,22 @@ def object_without_duplicates(pairs):
             raise DuplicateKeyError(key)
         result[key] = value
     return result
+
+
+def has_unpaired_surrogate(value):
+    """Find text Python accepts but the runtime cJSON parser rejects."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+                return True
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+    return False
 
 
 def diagnostic(field, code, message):
@@ -159,7 +183,7 @@ def track_identifier(raw, exact, normalized_seen, grouped, entry, field, kind, d
 
 
 def conflict_diagnostics(grouped, group_kind, diagnostics):
-    """Explain when one normalized identifier is given incompatible labels."""
+    """Explain when one normalized identifier is given incompatible text."""
     for norm, entries in grouped.items():
         if len(entries) < 2:
             continue
@@ -168,13 +192,13 @@ def conflict_diagnostics(grouped, group_kind, diagnostics):
             if first["slot_norm"] and entry["slot_norm"] and first["slot_norm"] != entry["slot_norm"]:
                 diagnostics.append(diagnostic(
                     f"frus[{entry['index']}].slot_label", "conflicting_slot_label",
-                    f"normalized {group_kind} {norm!r} is labeled {entry['slot_norm']!r} here but "
-                    f"{first['slot_norm']!r} at frus[{first['index']}]"))
+                    f"normalized {group_kind} {norm!r} is labeled {entry['slot']!r} here but "
+                    f"{first['slot']!r} at frus[{first['index']}]"))
             if first["locator_norm"] and entry["locator_norm"] and first["locator_norm"] != entry["locator_norm"]:
                 diagnostics.append(diagnostic(
                     f"frus[{entry['index']}].source_locator", "conflicting_source_locator",
-                    f"normalized {group_kind} {norm!r} uses source locator {entry['locator_norm']!r} here but "
-                    f"{first['locator_norm']!r} at frus[{first['index']}]"))
+                    f"normalized {group_kind} {norm!r} uses source locator {entry['locator']!r} here but "
+                    f"{first['locator']!r} at frus[{first['index']}]"))
             if first["label_norm"] and entry["label_norm"] and first["label_norm"] != entry["label_norm"]:
                 diagnostics.append(diagnostic(
                     f"frus[{entry['index']}].label", "conflicting_label",
@@ -346,14 +370,20 @@ def validate_file(path, machine_id=None, model=None):
     if diagnostics:
         return make_result(path, machine_id, model, diagnostics, io_status)
     try:
-        parsed = json.loads(data.decode("utf-8-sig"), object_pairs_hook=object_without_duplicates)
+        parsed = json.loads(data.decode("utf-8-sig"), object_pairs_hook=object_without_duplicates,
+                            parse_constant=reject_json_constant)
     except DuplicateKeyError as exc:
         return make_result(path, machine_id, model,
                            [diagnostic("map", "duplicate_key",
                                        f"{exc}; the runtime reader and validator must not diverge")])
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except (InvalidConstantError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         return make_result(path, machine_id, model,
                            [diagnostic("map", "invalid_json", f"map is not valid JSON: {exc}")])
+    if has_unpaired_surrogate(parsed):
+        return make_result(path, machine_id, model,
+                           [diagnostic("map", "invalid_unicode",
+                                       "map contains an unpaired UTF-16 surrogate, which the "
+                                       "runtime cJSON parser rejects")])
     return make_result(path, machine_id, model, validate_data(parsed, machine_id, model))
 
 

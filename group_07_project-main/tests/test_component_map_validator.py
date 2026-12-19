@@ -149,6 +149,29 @@ class ComponentMapValidatorTest(unittest.TestCase):
         self.assertEqual(self.codes(result), ["duplicate_key"])
         self.assertIn("model", result["diagnostics"][0]["message"])
 
+    def test_trailing_nonstandard_and_unpaired_json_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"{self.machine}.json"
+            text = json.dumps(self.payload)
+            constant = text.replace('"reviewed_source":', '"extension": NaN, "reviewed_source":', 1)
+            path.write_text(constant)
+            constant_result = module.validate_file(path, self.machine, self.model)
+
+            surrogate = text.replace('"reviewed_source":',
+                                     '"extension": "\\ud800", "reviewed_source":', 1)
+            path.write_text(surrogate)
+            surrogate_result = module.validate_file(path, self.machine, self.model)
+
+            path.write_text(text + "\n garbage")
+            trailing_result = module.validate_file(path, self.machine, self.model)
+
+        self.assertEqual(self.codes(constant_result), ["invalid_json"])
+        self.assertIn("NaN", constant_result["diagnostics"][0]["message"])
+        self.assertEqual(self.codes(surrogate_result), ["invalid_unicode"])
+        self.assertIn("cJSON", surrogate_result["diagnostics"][0]["message"])
+        self.assertEqual(self.codes(trailing_result), ["invalid_json"])
+        self.assertIn("Extra data", trailing_result["diagnostics"][0]["message"])
+
     def test_symlink_is_rejected_before_reading(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

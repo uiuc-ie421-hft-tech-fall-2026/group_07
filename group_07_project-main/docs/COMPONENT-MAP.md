@@ -42,10 +42,11 @@ remain separate human decisions.
 The validator mirrors the runtime reader's bounds and then adds pre-install
 checks:
 
-- the path exists, is a bounded regular file of at most 16 KiB, and is not a
-  symlink;
-- the JSON object contains no duplicate keys, so the runtime reader and the
-  offline validator cannot interpret different copies of a field;
+- the path exists, is a nonempty regular file of at most 16 KiB, and is not
+  a symlink;
+- the JSON object contains no duplicate keys, trailing content, nonstandard
+  `NaN`/`Infinity` constants, or unpaired UTF-16 surrogates, so the runtime
+  reader and the offline validator cannot interpret different text;
 - the top-level object has a slug `machine_id` matching `--machine` and a
   bounded `model` exactly matching `--model`;
 - `reviewed_source` is present, bounded, and not a placeholder such as
@@ -61,9 +62,9 @@ checks:
   Slashes, underscores, hyphens, and other punctuation remain significant
   because the runtime lookup is an exact source-string match;
 - when rows collide after normalization but give the same physical identifier
-  different slot, display, or source labels, the diagnostics name the
-  conflicting fields instead of hiding the cause behind the runtime reader's
-  generic 422.
+  different slot labels, display labels, or source locators, the diagnostics
+  name the conflicting fields instead of hiding the cause behind the runtime
+  reader's generic 422.
 
 Diagnostics contain `field`, `code`, and `message`, for example
 `frus[0].region.width [region_exceeds_canvas]`. A nonexistent candidate is
@@ -74,14 +75,15 @@ reported as `missing`, while a present but malformed or unsafe candidate is
 serves it as no reviewed map; the offline validator names `symlink_rejected`
 before anything is installed.
 
-The only checked-in example map is the synthetic fixture
+The only checked-in machine-readable fixture map is
 `tests/fixtures/synthetic_component_map.json`. It is not an X9, X10, or any
 other real board map, and its coordinates must not be reused for a real target.
 The regression tests validate that fixture offline, load it through the
 existing reader, and exercise swapped models, missing or placeholder
 provenance, corners outside the canvas, duplicate normalized locators with
 alternate spacing, conflicting labels, duplicate IDs, duplicate JSON keys,
-symlinks, and the missing-versus-invalid messages.
+trailing content, nonstandard constants, unpaired surrogates, symlinks, and
+the missing-versus-invalid messages.
 
 Create a map only after checking the board model and physical labels against
 the target and an authoritative service document. `source_locator` is an
@@ -106,7 +108,7 @@ instead.
 
 | Real map | Information still needed |
 |---|---|
-| X9SPU-F | Exact board model **and revision** from a readable board marking, manual cover/revision, or other authoritative evidence (the X9 FRU alone does not identify the board); the target's confirmed `machine_id`/inventory association; DIMM bank lettering, orientation and populated slots; exact locator strings produced by that machine's memtest, EDAC, or BMC evidence rather than generic sensor names; visible fan-header labels; riser arrangement; drive and PSU bay labels if those FRUs will be mapped; a reference scale and enough photographs to measure top-down regions; which labels or areas are inaccessible; reviewer, date, and document/photo identifiers for `reviewed_source`. |
+| X9SPU-F | Exact board model **and revision** from a readable board marking, manual cover/revision, or other authoritative evidence (the currently recorded software evidence identifies the X9 model but not its physical revision); the target's confirmed `machine_id`/inventory association; DIMM bank lettering, orientation and populated slots; exact locator strings produced by that machine's memtest, EDAC, or BMC evidence rather than generic sensor names; visible fan-header labels; riser arrangement; drive and PSU bay labels if those FRUs will be mapped; a reference scale and enough photographs to measure top-down regions; which labels or areas are inaccessible; reviewer, date, and document/photo identifiers for `reviewed_source`. |
 | X10DRU-XLL | The same identity, provenance, DIMM, locator, fan, drive, region-scale, orientation, accessibility and reviewer evidence for this board. In addition, record the actual riser/NIC arrangement and the chassis PSU bay labels/count rather than inferring them from the motherboard model; the current software evidence does not establish those physical details. |
 
 Locator strings are not physically visible on the board. After W09, correlate
