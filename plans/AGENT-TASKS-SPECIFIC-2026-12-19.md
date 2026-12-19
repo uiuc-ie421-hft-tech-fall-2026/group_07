@@ -248,7 +248,7 @@
 
 <a id="ui03"></a>
 
-- [ ] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
+- [x] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
   - **Open** — [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `usb_ncm_configured` · [`web/console_status.js`](../group_07_project-main/web/console_status.js) → `refreshFast` · [Short card](AGENT-TASKS-2026-12-19.md#ui03)
   - **Baseline** — `node --test tests/console_ui.test.cjs`
   - **Implement** — Follow `src/main.cpp` into `web/console_status.js`, `web/bmc_monitoring.js`, `web/thermal_camera.js` and Hub settings. Inventory each flag and consumer in `docs/CAPABILITIES.md`. Distinguish status indicators from settings that must stay reachable when off.
@@ -256,6 +256,7 @@
   - **Check the result** — Feed a missing key, false, true with a disconnected device and true with fresh telemetry. Compare the visible explanation and enabled controls for each. A true configuration alone must never paint a connected device.
   - **Verify** — Search for actual readers of `usb_ncm`, `agent`, `wireguard`, `iscsi` and `bmc`. Add frontend fixtures for missing, false, true and contradictory live health. `make test-frontend`.
   - **Write up** — Flag-to-panel table and a list of observed omissions.
+  - **Result · 2026-12-19** — [Issue #69](https://github.com/ShadoHax/ie421fa26/issues/69) records the nine backend predicates, direct readers and seven omissions in [`docs/CAPABILITIES.md`](../group_07_project-main/docs/CAPABILITIES.md). Browser fixtures cover missing, false, true without observed health and true with fresh health. UI04 and R03 remain open.
 
 <a id="ui04"></a>
 

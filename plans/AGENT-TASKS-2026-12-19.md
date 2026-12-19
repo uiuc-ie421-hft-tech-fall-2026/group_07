@@ -186,10 +186,11 @@
 
 <a id="ui03"></a>
 
-- [ ] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
+- [x] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
   - **Implement** — Follow `src/main.cpp` into `web/console_status.js`, `web/bmc_monitoring.js`, `web/thermal_camera.js` and Hub settings. Inventory each flag and consumer in `docs/CAPABILITIES.md`. Distinguish status indicators from settings that must stay reachable when off.
   - **Verify** — Search for actual readers of `usb_ncm`, `agent`, `wireguard`, `iscsi` and `bmc`. Add frontend fixtures for missing, false, true and contradictory live health. `make test-frontend`.
   - **Write up** — Flag-to-panel table and a list of observed omissions.
+  - **Result · 2026-12-19** — [Issue #69](https://github.com/ShadoHax/ie421fa26/issues/69) maps all nine flags in [`docs/CAPABILITIES.md`](../group_07_project-main/docs/CAPABILITIES.md). Seven have no direct browser flag reader. Explicit GPIO true is now required for pin controls, and configured GPIO alone no longer marks an active IP-KVM path. UI04 owns refresh and additional consumers; R03 remains open.
   - [Specific instructions for UI03](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui03)
 
 <a id="ui04"></a>
