@@ -46,6 +46,18 @@ check_no_symlinks() {
     done
 }
 
+valid_utc_seconds() {
+    printf '%s\n' "$1" | LC_ALL=C grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+}
+
+snapshot_observed_at() {
+    value=$(sed -n 's/.*"observed_at":"\([^"]*\)".*/\1/p' "$1" | head -n 1)
+    if ! valid_utc_seconds "$value"; then
+        return 1
+    fi
+    printf '%s\n' "$value"
+}
+
 [ "$#" -eq 3 ] || usage
 WORK_DIR=$1
 TARGET_ID=$2
@@ -103,6 +115,9 @@ else
 fi
 
 entries=
+inventory_observed=
+edac_observed=
+clock_observed=
 for kind in inventory edac clock; do
     size=$(wc -c < "$tmp/$kind.json" | tr -d '[:space:]')
     if [ "$digest_command" = sha256sum ]; then
@@ -111,6 +126,12 @@ for kind in inventory edac clock; do
         digest=$(openssl dgst -sha256 -r "$tmp/$kind.json" | awk '{print $1}')
     fi
     printf '%s\n' "$digest" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || fail "Cannot digest $kind.json"
+    observed=$(snapshot_observed_at "$tmp/$kind.json") || fail "$kind.json lacks a bounded UTC observed_at"
+    case "$kind" in
+        inventory) inventory_observed=$observed ;;
+        edac) edac_observed=$observed ;;
+        clock) clock_observed=$observed ;;
+    esac
     entry=$(printf '{"kind":"%s","path":"%s.json","size":%s,"sha256":"%s"}' \
         "$kind" "$kind" "$size" "$digest")
     if [ -z "$entries" ]; then
@@ -120,7 +141,10 @@ for kind in inventory edac clock; do
     fi
 done
 
-observed_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+# The three payloads are collected in one deliberate quiescent interval. ISO UTC seconds
+# sort chronologically, so the bundle observation time is the newest component observation.
+observed_at=$(printf '%s\n' "$inventory_observed" "$edac_observed" "$clock_observed" | LC_ALL=C sort | tail -n 1)
+valid_utc_seconds "$observed_at" || fail "Cannot derive the bundle observation time"
 {
     printf '{"format":"kvm-rescue-report/v1","target_alias":"%s","observed_at":"%s","files":[' \
         "$TARGET_ID" "$observed_at"

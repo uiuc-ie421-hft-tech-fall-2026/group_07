@@ -258,6 +258,9 @@ def validate_transfer(archive_path, now=None):
     for kind, record in records.items():
         if record["observed_at"] > limit:
             raise ArchiveError(f"{kind} observed_at is more than a day ahead of this hub's clock")
+    newest_observation = max(record["observed_at"] for record in records.values())
+    if manifest["observed_at"] != newest_observation:
+        raise ArchiveError("manifest observed_at does not match the newest payload observation")
 
     return {"target_alias": target, "manifest": manifest, "manifest_bytes": manifest_bytes,
             "payloads": payloads, "records": records,

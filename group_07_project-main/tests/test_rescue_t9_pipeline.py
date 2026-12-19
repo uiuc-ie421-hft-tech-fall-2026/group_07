@@ -240,6 +240,9 @@ class T9Pipeline(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in target_dir.iterdir()),
                          ["clock.json", "edac.json", "inventory.json"])
         payloads, observed_at = self.payload_set()
+        with tarfile.open(archive, "r:") as packed:
+            packed_manifest = json.load(packed.extractfile("manifest.json"))
+        self.assertEqual(packed_manifest["observed_at"], observed_at)
         for kind in SNAPSHOT_KINDS:
             self.assertEqual((target_dir / f"{kind}.json").read_bytes(), payloads[kind])
         intake = json.loads((first["run_dir"] / "intake.json").read_text())
@@ -291,6 +294,10 @@ class T9Pipeline(unittest.TestCase):
         self.reject_archive("wrong-digest", self.archive_entries(payloads, observed_at, manifest=wrong_digest),
                             "digest does not match")
 
+        wrong_time = self.manifest_bytes(payloads, "2000-01-01T00:00:00Z")
+        self.reject_archive("wrong-time", self.archive_entries(payloads, observed_at, manifest=wrong_time),
+                            "newest payload observation")
+
         mixed = dict(payloads)
         edac = json.loads(mixed["edac"])
         edac["machine_id"] = "other-target"
@@ -315,7 +322,20 @@ class T9Pipeline(unittest.TestCase):
         self.assertIn("outside the work storage tree", result.stderr)
         self.assertFalse(inside.exists())
 
-        (target / "clock.json").unlink()
+        clock_path = target / "clock.json"
+        original_clock = clock_path.read_bytes()
+        clock_payload = json.loads(original_clock)
+        clock_payload["observed_at"] = "not-a-utc-time"
+        clock_path.write_text(json.dumps(clock_payload, separators=(",", ":")) + "\n")
+        bad_time = self.handoff / "bad-time-export.tar"
+        result = subprocess.run(["sh", str(EXPORTER), str(self.export), "x9-lab", str(bad_time)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lacks a bounded UTC observed_at", result.stderr)
+        self.assertFalse(bad_time.exists())
+        clock_path.write_bytes(original_clock)
+
+        clock_path.unlink()
         outside = self.handoff / "partial-export.tar"
         result = subprocess.run(["sh", str(EXPORTER), str(self.export), "x9-lab", str(outside)],
                                 capture_output=True, text=True, timeout=10)

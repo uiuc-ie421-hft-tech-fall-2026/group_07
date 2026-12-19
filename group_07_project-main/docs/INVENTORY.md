@@ -96,7 +96,7 @@ The archive contains exactly `manifest.json` plus the three listed payload membe
 }
 ```
 
-`observed_at` is the UTC time when the complete triple was sealed. The `observed_at` inside each payload remains the observation time used for history. A payload path is a relative archive member name of at most four ASCII-safe components; it is only a lookup key, never a destination. Each payload is 1–8192 bytes. The intake rejects extra or missing members, duplicate names, directory/link/device members, sparse or traversal paths, malformed JSON with duplicate object keys, wrong sizes or digests, oversized entries, unsupported manifest versions, mixed target IDs, and timestamps more than a day ahead of the hub. It validates the complete manifest and all three payloads with the same validators used by the NFS importers before publishing anything.
+`observed_at` must equal the newest of the three payload observation times. The `observed_at` inside each payload remains the exact component observation time used for history. A payload path is a relative archive member name of at most four ASCII-safe components; it is only a lookup key, never a destination. Each payload is 1–8192 bytes. The intake rejects extra or missing members, duplicate names, directory/link/device members, sparse or traversal paths, malformed JSON with duplicate object keys, wrong sizes or digests, mismatched manifest observation times, oversized entries, unsupported manifest versions, mixed target IDs, and timestamps more than a day ahead of the hub. It validates the complete manifest and all three payloads with the same validators used by the NFS importers before publishing anything.
 
 On the hub, copy only the archive into a reviewed handoff location and run, for example,
 
