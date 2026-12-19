@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <iostream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <termios.h>
@@ -216,6 +217,12 @@ const char *link_state_locked(const HidEmulatorStatus *status) {
 }
 
 const char *boolean(bool value) { return value ? "true" : "false"; }
+
+// Evidence fields are tri-state where the hardware cannot answer. Null means
+// unknown; false is only used for a measured or structurally certain negative.
+std::string nullable_boolean(bool known, bool value) {
+    return known ? boolean(value) : "null";
+}
 }  // namespace
 
 std::vector<uint8_t> hid_frame(uint8_t type, const uint8_t *payload, size_t length) {
@@ -288,21 +295,58 @@ std::string hid_uart_observation_json() {
     HidEmulatorStatus status;
     const bool have = status_locked(status);
     const char *state = link_state_locked(have ? &status : nullptr);
-    std::string json = std::string("{\"transport\":\"uart\",\"ready\":") +
-                       boolean(std::strcmp(state, "ready") == 0) + ",\"state\":\"" + state +
-                       "\",\"emulator\":";
-    if (!have) return json + "null}";
-    char emulator[512];
-    std::snprintf(emulator, sizeof(emulator),
-                  "{\"firmware\":\"%u.%u\",\"status_age_s\":%.3f,\"sequence\":%u,"
-                  "\"usb_configured\":%s,\"hears_hub\":%s,\"send_failed\":%s,\"absolute_pointer\":%s,"
-                  "\"rx_errors\":%u,\"leds\":{\"num_lock\":%s,\"caps_lock\":%s,\"scroll_lock\":%s}}}",
-                  status.version_major, status.version_minor, status.age_s, status.sequence,
-                  boolean(status.flags & HID_STATUS_USB_CONFIGURED), boolean(status.flags & HID_STATUS_HUB_HEARD),
-                  boolean(status.flags & HID_STATUS_SEND_FAILED), boolean(status.flags & HID_STATUS_ABSOLUTE),
-                  status.rx_errors, boolean(status.leds & 0x01), boolean(status.leds & 0x02),
-                  boolean(status.leds & 0x04));
-    return json + emulator;
+    const bool ready = std::strcmp(state, "ready") == 0;
+    const bool closed = std::strcmp(state, "closed") == 0;
+    const bool fresh = have && status.age_s * 1000 <= HID_STATUS_STALE_MS;
+    const bool usb_configured = fresh && (status.flags & HID_STATUS_USB_CONFIGURED) != 0;
+
+    // The last valid frame stays visible after it goes stale, but only a fresh
+    // frame says anything about the target's current USB state. In particular,
+    // usb_configured=false is an enumeration report, not proof that no cable is
+    // attached, so host attachment is unknown unless enumeration is positive.
+    const char *host_state = !fresh ? "unknown" : usb_configured ? "configured" : "not configured";
+    const std::string host_attached = nullable_boolean(fresh && usb_configured, true);
+    const std::string host_configured = nullable_boolean(fresh, usb_configured);
+    const std::string host_suspended = "null";  // the firmware status has no suspend bit
+
+    // transport_ready is end-to-end transport readiness only. It is never an
+    // observed keystroke or pointer movement on the target. No fresh emulator
+    // status makes readiness unknown rather than evidence of failure.
+    std::string transport_ready;
+    if (closed) transport_ready = "false";
+    else if (ready) transport_ready = "true";
+    else if (!fresh) transport_ready = "null";
+    else transport_ready = "false";
+
+    std::string emulator_json = "null";
+    if (have) {
+        char emulator[512];
+        std::snprintf(emulator, sizeof(emulator),
+                      "{\"firmware\":\"%u.%u\",\"status_age_s\":%.3f,\"sequence\":%u,"
+                      "\"usb_configured\":%s,\"hears_hub\":%s,\"send_failed\":%s,\"absolute_pointer\":%s,"
+                      "\"rx_errors\":%u,\"leds\":{\"num_lock\":%s,\"caps_lock\":%s,\"scroll_lock\":%s}}",
+                      status.version_major, status.version_minor, status.age_s, status.sequence,
+                      boolean(status.flags & HID_STATUS_USB_CONFIGURED), boolean(status.flags & HID_STATUS_HUB_HEARD),
+                      boolean(status.flags & HID_STATUS_SEND_FAILED), boolean(status.flags & HID_STATUS_ABSOLUTE),
+                      status.rx_errors, boolean(status.leds & 0x01), boolean(status.leds & 0x02),
+                      boolean(status.leds & 0x04));
+        emulator_json = emulator;
+    }
+
+    std::ostringstream json;
+    json << "{\"transport\":\"uart\",\"ready\":" << boolean(ready)
+         << ",\"state\":\"" << state << "\",\"emulator\":" << emulator_json
+         << ",\"evidence\":{"
+         << "\"transport\":\"uart\","
+         << "\"configured_binding\":{\"state\":\"selected\",\"controller_available\":null},"
+         << "\"host_attachment\":{\"state\":\"" << host_state << "\",\"attached\":" << host_attached
+         << ",\"configured\":" << host_configured << ",\"suspended\":" << host_suspended << "},"
+         << "\"local_transport\":{\"open\":" << boolean(!closed) << "},"
+         << "\"transport_ready\":" << transport_ready << ","
+         << "\"last_valid_emulator_report\":" << emulator_json << ","
+         << "\"target_effect\":{\"keystroke\":\"unobserved\",\"evidence\":null}"
+         << "}}";
+    return json.str();
 }
 
 bool hid_uart_keyboard(uint8_t modifiers, const uint8_t keys[6]) {

@@ -19,6 +19,7 @@
 #include "vendor/cJSON.h"
 
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -590,11 +591,215 @@ static void hid_release_all() {
     send_mouse_report(0, 0, 0, 0);
 }
 
-static bool hid_output_ready() {
-    if (hid_uart_enabled()) return hid_uart_ready();
+struct HidEndpointState {
+    bool keyboard_open = false;
+    bool mouse_open = false;
+    bool open = false;
+};
+
+static HidEndpointState hid_endpoint_state() {
     std::lock_guard<std::mutex> lock(s_hid_fd_mutex);
     hid_reopen_lost_locked();
-    return g_kybd_fd >= 0 && g_mouse_fd >= 0;
+    HidEndpointState state;
+    state.keyboard_open = g_kybd_fd >= 0;
+    state.mouse_open = g_mouse_fd >= 0;
+    state.open = state.keyboard_open && state.mouse_open;
+    return state;
+}
+
+static bool hid_output_ready() {
+    if (hid_uart_enabled()) return hid_uart_ready();
+    return hid_endpoint_state().open;
+}
+
+// --- USB gadget input evidence ---
+// These facts form a chain, and each is reported separately: the gadget has a
+// configured binding, a USB host is attached/configured, the local transport is
+// ready, and an input effect on the target is attested. The last is currently
+// always unobserved: enumeration or an open /dev/hidg endpoint is not proof
+// that the target's firmware or OS accepted a keystroke.
+enum class TriState { unknown, false_value, true_value };
+
+static const char *tri_json(TriState value) {
+    return value == TriState::true_value ? "true" : value == TriState::false_value ? "false" : "null";
+}
+
+static TriState tri_bool(bool value) {
+    return value ? TriState::true_value : TriState::false_value;
+}
+
+static std::string trim_copy(const std::string &value) {
+    const size_t first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return "";
+    const size_t last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
+
+static std::string canonical_udc_state(std::string value) {
+    value = trim_copy(value);
+    std::string result;
+    bool space = false;
+    for (unsigned char ch : value) {
+        if (ch == '-' || ch == '_') ch = ' ';
+        if (std::isspace(ch)) {
+            if (!result.empty() && !space) result.push_back(' ');
+            space = true;
+        } else {
+            result.push_back(static_cast<char>(std::tolower(ch)));
+            space = false;
+        }
+    }
+    return result;
+}
+
+static std::string usb_gadget_root() {
+    const char *override = std::getenv("KVM_USB_GADGET_ROOT");
+    return override && *override ? override : "/sys/kernel/config/usb_gadget/pikvm";
+}
+
+static std::string usb_udc_root() {
+    // Tests point this at a fixture. The production default is the kernel's
+    // USB device-controller class; no path in /sys is ever written here.
+    const char *override = std::getenv("KVM_UDC_ROOT");
+    return override && *override ? override : "/sys/class/udc";
+}
+
+struct UsbGadgetEvidence {
+    bool gadget_configured = false;  // configfs UDC binding file exists
+    bool bound = false;              // that file names a controller
+    bool controller_available = false;
+    bool controller_state_known = false;
+    std::string binding;
+    std::string controller_state;    // canonical kernel state, when readable
+};
+
+static UsbGadgetEvidence read_usb_gadget_evidence() {
+    UsbGadgetEvidence evidence;
+    const std::string gadget_root = usb_gadget_root();
+    std::ifstream binding_file(gadget_root + "/UDC");
+    if (binding_file.good()) {
+        evidence.gadget_configured = true;
+        std::string token;
+        if (binding_file >> token) {
+            evidence.binding = trim_copy(token);
+            evidence.bound = !evidence.binding.empty();
+        }
+    }
+
+    const std::string udc_root = usb_udc_root();
+    std::string first_controller;
+    if (DIR *udcs = opendir(udc_root.c_str())) {
+        while (dirent *entry = readdir(udcs)) {
+            if (entry->d_name[0] == '.') continue;
+            evidence.controller_available = true;
+            if (first_controller.empty()) first_controller = entry->d_name;
+        }
+        closedir(udcs);
+    }
+
+    // When bound, only the bound controller can say whether this gadget is
+    // attached to a host. Without a binding, the first controller state is
+    // still useful for the legacy hardware summary, but the input evidence
+    // below treats the gadget itself as not attached.
+    const std::string controller = evidence.bound ? evidence.binding : first_controller;
+    if (!controller.empty()) {
+        std::ifstream state_file(udc_root + "/" + controller + "/state");
+        std::string state;
+        if (std::getline(state_file, state)) {
+            state = canonical_udc_state(state);
+            if (!state.empty()) {
+                evidence.controller_state_known = true;
+                evidence.controller_state = state;
+            }
+        }
+    }
+    return evidence;
+}
+
+static bool udc_state_is_attached(const std::string &state) {
+    // These are the Linux USB device states exposed through the UDC sysfs ABI.
+    // There is no distinct "resumed" state: after a suspend, the controller
+    // returns to the state it resumed into (configured when input can flow).
+    return state == "attached" || state == "powered" || state == "reconnecting" ||
+           state == "unauthenticated" || state == "default" || state == "addressed" ||
+           state == "configured" || state == "suspended";
+}
+
+static std::string usb_udc_state_summary() {
+    const UsbGadgetEvidence usb = read_usb_gadget_evidence();
+    if (!usb.controller_available) return "unavailable";
+    return usb.controller_state_known ? usb.controller_state : "unknown";
+}
+
+static std::string usb_gadget_input_observation_json() {
+    const UsbGadgetEvidence usb = read_usb_gadget_evidence();
+    const HidEndpointState endpoints = hid_endpoint_state();
+
+    const std::string binding_state = !usb.gadget_configured ? "unconfigured"
+                                      : usb.bound ? "bound" : "unbound";
+    std::string host_state = "unknown";
+    TriState host_attached = TriState::unknown;
+    TriState host_configured = TriState::unknown;
+    TriState host_suspended = TriState::unknown;
+
+    if (!usb.controller_available) {
+        // No controller means no USB host attachment through this input path;
+        // it still says nothing about whether a cable happens to be present.
+        host_state = "unavailable";
+        host_attached = TriState::false_value;
+        host_configured = TriState::false_value;
+        host_suspended = TriState::false_value;
+    } else if (!usb.bound) {
+        host_state = "not attached";
+        host_attached = TriState::false_value;
+        host_configured = TriState::false_value;
+        host_suspended = TriState::false_value;
+    } else if (!usb.controller_state_known) {
+        host_state = "unknown";
+    } else if (usb.controller_state == "not attached") {
+        host_state = usb.controller_state;
+        host_attached = TriState::false_value;
+        host_configured = TriState::false_value;
+        host_suspended = TriState::false_value;
+    } else if (udc_state_is_attached(usb.controller_state)) {
+        host_state = usb.controller_state;
+        host_attached = TriState::true_value;
+        host_suspended = tri_bool(usb.controller_state == "suspended");
+        host_configured = usb.controller_state == "configured" ? TriState::true_value
+                          : TriState::false_value;
+    } else {
+        // Preserve an unfamiliar kernel string as data, but do not guess its bits.
+        host_state = usb.controller_state;
+    }
+
+    TriState transport_ready = TriState::unknown;
+    if (!usb.gadget_configured || !usb.bound || !usb.controller_available || !endpoints.open) {
+        transport_ready = TriState::false_value;
+    } else if (host_configured == TriState::true_value) {
+        transport_ready = TriState::true_value;
+    } else if (host_configured == TriState::false_value) {
+        transport_ready = TriState::false_value;
+    }
+    const bool ready = transport_ready == TriState::true_value;
+
+    std::ostringstream json;
+    json << "{\"transport\":\"gadget\",\"ready\":" << (ready ? "true" : "false")
+         << ",\"evidence\":{"
+         << "\"transport\":\"gadget\","
+         << "\"configured_binding\":{\"state\":\"" << binding_state
+         << "\",\"controller_available\":" << (usb.controller_available ? "true" : "false") << "},"
+         << "\"host_attachment\":{\"state\":" << json_string(host_state)
+         << ",\"attached\":" << tri_json(host_attached)
+         << ",\"configured\":" << tri_json(host_configured)
+         << ",\"suspended\":" << tri_json(host_suspended) << "},"
+         << "\"local_transport\":{\"open\":" << (endpoints.open ? "true" : "false")
+         << ",\"keyboard_open\":" << (endpoints.keyboard_open ? "true" : "false")
+         << ",\"mouse_open\":" << (endpoints.mouse_open ? "true" : "false") << "},"
+         << "\"transport_ready\":" << tri_json(transport_ready) << ","
+         << "\"last_valid_emulator_report\":null,"
+         << "\"target_effect\":{\"keystroke\":\"unobserved\",\"evidence\":null}"
+         << "}}";
+    return json.str();
 }
 
 // The reply to an image switch that did not complete. The message is built from
@@ -904,10 +1109,11 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 std::snprintf(video, sizeof(video),
                               "\"video_health\":{\"ok\":false,\"last_frame_age_s\":null},");
             }
-            // Over UART, ready needs a recent status from the emulator, not just an open port.
+            // Input readiness is transport evidence only. The nested evidence
+            // keeps binding, host attachment and target-side effect separate.
             const std::string input = hid_uart_enabled()
                 ? hid_uart_observation_json()
-                : std::string("{\"transport\":\"gadget\",\"ready\":") + (hid_output_ready() ? "true" : "false") + "}";
+                : usb_gadget_input_observation_json();
             std::string body = std::string(head) + video +
                                "\"input\":" + input + "," +
                                "\"hardware\":" + []() {
@@ -922,15 +1128,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                                        }
                                        closedir(devices);
                                    }
-                                   std::string udc_state = "unavailable";
-                                   if (DIR *udcs = opendir("/sys/class/udc")) {
-                                       while (dirent *entry = readdir(udcs)) {
-                                           if (entry->d_name[0] == '.') continue;
-                                           std::ifstream state(std::string("/sys/class/udc/") + entry->d_name + "/state");
-                                           if (std::getline(state, udc_state)) break;
-                                       }
-                                       closedir(udcs);
-                                   }
+                                   const std::string udc_state = usb_udc_state_summary();
                                    std::string iface;
                                    std::ifstream config("/etc/pikvm/netboot.conf");
                                    for (std::string line; std::getline(config, line); ) {

@@ -260,7 +260,8 @@ class RescueNfsTestScript(unittest.TestCase):
         self.assertEqual(meta["boot"]["url"], "http://100.69.0.121:8001/rescue/alpine/boot.ipxe")
         self.assertIn("NFS_SERVER=100.69.0.121\n", self.overlay_config())
         self.assertIn("host=100.69.0.121\n", (self.root / "etc/nfs.conf.d/kvm-rescue.conf").read_text())
-        self.assertTrue(any("register the new one in the Boot tab" in line for line in self.warnings()))
+        self.assertTrue(any("register the new one in the Boot tab" in line and "follow later leases" in line
+                            for line in self.warnings()))
 
     def test_undo_restores_everything_and_keeps_the_data(self):
         conf = self.root / "etc/kvm/rescue-inventory.conf"
