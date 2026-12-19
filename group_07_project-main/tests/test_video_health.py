@@ -43,7 +43,7 @@ class VideoHealthTest(unittest.TestCase):
             self.assertEqual(fresh["capture_mode_state"], "configured")
             self.assertEqual(fresh["frame_freshness"], "fresh")
 
-            capture_conf.write_text("KVM_CAPTURE_MODE=remote\n")
+            capture_conf.write_text("KVM_CAPTURE_MODE=\"remote\"\n")
             old = time.time() - 10
             os.utime(heartbeat, (old, old))
             stale = health()

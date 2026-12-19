@@ -650,6 +650,12 @@ static CaptureModeObservation capture_mode_observation() {
         const char *override = std::getenv("KVM_CAPTURE_HUB_ENV");
         value = capability_setting(override && *override ? override : "/etc/kvm/capture-hub.env",
                                    "KVM_CAPTURE_MODE");
+        // systemd removes one pair of quotes when loading EnvironmentFile; match that syntax here.
+        if (value.size() >= 2 &&
+            ((value.front() == '"' && value.back() == '"') ||
+             (value.front() == '\'' && value.back() == '\''))) {
+            value = value.substr(1, value.size() - 2);
+        }
     }
     if (value.empty()) return {"unknown", "missing"};
     if (value == "local" || value == "remote" || value == "webcam") return {value, "configured"};
