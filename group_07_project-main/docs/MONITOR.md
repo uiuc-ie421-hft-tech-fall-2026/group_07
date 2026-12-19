@@ -48,7 +48,7 @@ The Python rules and `consoleAlerts()` in `web/console_status.js` are both teste
 - **Reminder:** every `REMIND_S` seconds (default one hour) while a fault stays open. Warnings are not repeated.
 - **Cleared:** after `CLEAR_AFTER` checks without it (default 2), unless `NOTIFY_CLEARED=0`.
 
-Events from one check go out as one message. A failed delivery is retried on the next checks, up to five attempts.
+Events from one check go out as one message on each configured channel. A channel that has not accepted it is retried on later checks, up to five attempts; a channel that already accepted it is not sent a copy again.
 
 ## Channels
 

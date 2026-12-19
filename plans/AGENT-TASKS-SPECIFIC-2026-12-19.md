@@ -896,7 +896,7 @@
 
 <a id="ops02"></a>
 
-- [ ] **OPS02 · Test alert delivery across restarts** · P1 · After [OPS01](#ops01)
+- [x] **OPS02 · Test alert delivery across restarts** · P1 · After [OPS01](#ops01)
   - **Open** — [`services/kvm-monitor/monitor.py`](../group_07_project-main/services/kvm-monitor/monitor.py) → `Tracker` · [`tests/test_monitor.py`](../group_07_project-main/tests/test_monitor.py) → `MonitorServiceTest` · [Short card](AGENT-TASKS-2026-12-19.md#ops02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_monitor.MonitorServiceTest`
   - **Implement** — Use `services/kvm-monitor/alert-cases.json` and `tests/test_monitor.py` with local webhook and mail doubles. Include debounce, escalation, repeated battery warning, loss of hub, destination failure and recovery after restart.

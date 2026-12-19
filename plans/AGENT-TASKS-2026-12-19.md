@@ -672,7 +672,7 @@
 
 <a id="ops02"></a>
 
-- [ ] **OPS02 · Test alert delivery across restarts** · P1 · After [OPS01](#ops01)
+- [x] **OPS02 · Test alert delivery across restarts** · P1 · After [OPS01](#ops01)
   - **Implement** — Use `services/kvm-monitor/alert-cases.json` and `tests/test_monitor.py` with local webhook and mail doubles. Include debounce, escalation, repeated battery warning, loss of hub, destination failure and recovery after restart.
   - **Verify** — `make test-monitor`. Assert one raise, bounded retries and one clear per incident. Verify no duplicate burst and no credential in the stored error.
   - **Write up** — Timestamped delivery log by channel and R11 receipt gap.
