@@ -83,7 +83,7 @@ both **Live** today.
 | S5 | 5G + WireGuard failover | **Partial** | kvm-uplink + API + docs built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
 | S6 | Agent remote VLM | **Built** | `read_screen` (blank detection, cache, rate limits) integrated into recovery/diagnostics/Servers page, with an offline labeled synthetic-frame replay harness. Never run on a real X9 screenshot. |
 | S7 | BIOS optimize mode | **Built**, core loop missing | Profiles, comparison, change plans, admin-only approval — but the design's step 4 (supervised experiment loop measuring batch effects) was never built, so "optimization" has no evidence mechanism. Experiment loop (plans/EXPERIMENT-LOOP-2026-12-19.md, issue #49): EXP01 model/comparison, EXP02 bench runner/report ingestion, EXP03 run orchestration and EXP04 experiment UI landed 2026-12-19, all offline-tested only; the loop exists end to end against fakes but is off by default, lacks the production netboot-write grant, and has never driven hardware. |
-| S8 | `/site` rack map | **Built** | 2D scale elevation + 3D aisle walk with live state/power, versioned admin editing. Never laid out for the real rack. |
+| S8 | `/site` rack map | **Built** | 2D scale elevation + 3D aisle walk with live state/power, versioned admin editing. INV07 offline fixtures round-trip two BMCs, peripherals and legacy `@console`, reject stale/simultaneous overwrites and preserve explicit 2D/3D navigation targets. Never laid out for the real rack. |
 | S9 | Dual LUN / ACM gadget extras | **Not built** | |
 
 ## Research-only

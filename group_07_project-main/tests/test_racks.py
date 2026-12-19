@@ -1,20 +1,25 @@
 """The rack layout (services/kvm-hub/racks.py, docs/RACK.md): validation, storage and the hub's routes."""
 
+import copy
 import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
 sys.path.insert(0, str(ROOT / "services/kvm-hub"))
 
 import racks  # noqa: E402
+import targets as target_config  # noqa: E402
 from test_hub_gateway import GatewayCase  # noqa: E402
 
 # The hub passes the bmc-targets.ini names only: @console is a connection, not a machine.
 KNOWN = ["x9-lab", "x10-db"]
+ROUNDTRIP = json.loads((ROOT / "tests/fixtures/rack_layout_roundtrip.json").read_text())
 
 
 def layout(*rack_list):
@@ -23,6 +28,11 @@ def layout(*rack_list):
 
 def rack(name="Rack A", height=42, items=(), **extra):
     return {"name": name, "height": height, "items": list(items), **extra}
+
+
+def roundtrip_layout():
+    """The shared realistic fixture: two BMC machines, peripherals and a legacy @console entry."""
+    return copy.deepcopy(ROUNDTRIP)
 
 
 class ValidateTest(unittest.TestCase):
@@ -131,6 +141,56 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(view["missing"], ["x9-lab"])
         self.assertEqual(view["racks"][0]["items"][0]["server"], "x9-lab")
 
+    def test_simultaneous_saves_keep_exactly_one_editors_layout(self):
+        self.store.save(roundtrip_layout(), 0, KNOWN, "carol")
+        labels = ("PDU editor A", "PDU editor B")
+
+        def edited(label):
+            data = roundtrip_layout()
+            pdu = next(item for rack in data["racks"] for item in rack["items"] if item.get("kind") == "pdu")
+            pdu["label"] = label
+            return data
+
+        # Hold both editors inside validation until both are ready. They then race for the
+        # store lock with the same expected version, which is the simultaneous-save case.
+        barrier = threading.Barrier(2)
+        real_validate = racks.validate
+
+        def gated_validate(data, known):
+            pdu = next((item for rack in data.get("racks", []) for item in rack.get("items", [])
+                        if item.get("kind") == "pdu"), {})
+            if pdu.get("label") in labels:
+                barrier.wait(5)
+            return real_validate(data, known)
+
+        outcomes = []
+
+        def editor(label):
+            try:
+                record, _ = self.store.save(edited(label), 1, KNOWN, label)
+                outcomes.append(("saved", label, record["version"]))
+            except racks.RackConflict:
+                outcomes.append(("conflict", label, None))
+            except Exception as error:  # reported below; an exception in a thread is otherwise easy to miss
+                outcomes.append(("error", label, repr(error)))
+
+        with mock.patch.object(racks, "validate", side_effect=gated_validate):
+            threads = [threading.Thread(target=editor, args=(label,)) for label in labels]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+        self.assertEqual([thread.is_alive() for thread in threads], [False, False])
+        self.assertEqual(sorted(kind for kind, _, _ in outcomes), ["conflict", "saved"], outcomes)
+        self.assertEqual(next(version for kind, _, version in outcomes if kind == "saved"), 2)
+        winner = next(label for kind, label, _ in outcomes if kind == "saved")
+        loser = next(label for kind, label, _ in outcomes if kind == "conflict")
+        stored = json.loads((self.dir / "racks.json").read_text())
+        self.assertEqual((stored["version"], stored["updated_by"]), (2, winner))
+        stored_text = json.dumps(stored)
+        self.assertIn(winner, stored_text)
+        self.assertNotIn(loser, stored_text)
+
     def test_only_machines_are_counted_and_the_console_is_a_connection(self):
         machines = ["x10", "x9-lab"]
         # Empty layout: two servers, both unplaced; @console is not a third.
@@ -171,6 +231,49 @@ class RackApiTest(GatewayCase):
     LAYOUT = layout(rack(items=[{"server": "x9-lab", "bottom": 3, "height": 2, "console": True},
                                 {"kind": "switch", "label": "ToR", "bottom": 42, "height": 1}]))
 
+    def use_two_bmcs(self):
+        """Give the running hub the fixture's second target without changing the shared GatewayCase."""
+        config = self.temp / "targets.ini"
+        text = config.read_text()
+        if "[x10-db]" not in text:
+            config.write_text(text + "\n[x10-db]\nhost = 127.0.0.1\nuser = ADMIN\npassword = ADMIN\n"
+                              "access = control\ndriver = supermicro-x9\nweb = off\n")
+            config.chmod(0o600)
+        self.service.hub.targets = target_config.load(str(config))["targets"]
+
+    def test_two_bmc_peripheral_and_legacy_console_layout_round_trips(self):
+        self.use_two_bmcs()
+        status, before = self.json_request("GET", "/hub/api/racks", headers=self.ADMIN)
+        self.assertEqual((status, before["servers"], before["unplaced"], before["missing"]),
+                         (200, ["x10-db", "x9-lab"], ["x10-db", "x9-lab"], []))
+        self.assertEqual(before["console"], {"id": "@console", "machine": None})
+
+        fixture = roundtrip_layout()
+        status, saved = self.json_request("PUT", "/hub/api/racks", dict(fixture, version=0), self.ADMIN)
+        self.assertEqual((status, saved["version"], saved["notes"]), (200, 1, []))
+        self.assertEqual(saved["racks"], fixture["racks"])
+        self.assertEqual((saved["servers"], saved["unplaced"], saved["missing"]),
+                         (["x10-db", "x9-lab"], [], []))
+        self.assertEqual(saved["console"], {"id": "@console", "machine": "@console"})
+        self.assertEqual(len(saved["servers"]), 2)  # @console is a connection, never a third server.
+
+        # A viewer reload sees the same physical layout and counts but not edit permission.
+        status, reloaded = self.json_request("GET", "/hub/api/racks", headers=self.VIEWER)
+        self.assertEqual((status, reloaded["version"], reloaded["can_edit"]), (200, 1, False))
+        self.assertEqual(reloaded["racks"], fixture["racks"])
+        self.assertEqual((reloaded["servers"], reloaded["unplaced"], reloaded["missing"]),
+                         (["x10-db", "x9-lab"], [], []))
+        self.assertEqual(reloaded["console"]["machine"], "@console")
+
+        # The reloaded representation is itself a valid editor payload: a no-change round trip
+        # is accepted against its own version and preserves every identity, U range and peripheral.
+        status, again = self.json_request("PUT", "/hub/api/racks",
+                                          {"version": 1, "racks": reloaded["racks"]}, self.ADMIN)
+        self.assertEqual((status, again["version"], again["notes"]), (200, 2, []))
+        self.assertEqual(again["racks"], reloaded["racks"])
+        self.assertEqual((again["servers"], again["unplaced"], again["missing"]),
+                         (["x10-db", "x9-lab"], [], []))
+
     def test_every_role_reads_and_only_an_admin_writes(self):
         self.assertEqual(self.json_request("GET", "/hub/api/racks")[0], 401)
         for headers, can_edit in ((self.VIEWER, False), (self.OPERATOR, False), (self.ADMIN, True)):
@@ -183,6 +286,18 @@ class RackApiTest(GatewayCase):
             self.assertEqual((status, reply), (403, {"error": "admin role required"}))
         self.assertFalse((self.temp / "agent" / "racks.json").exists())
         self.assertEqual(self.json_request("POST", "/hub/api/racks", {}, self.ADMIN)[0], 405)
+
+        # The refusal is enforced after a layout exists too, not just before the first save.
+        status, saved = self.json_request("PUT", "/hub/api/racks", dict(self.LAYOUT, version=0), self.ADMIN)
+        self.assertEqual((status, saved["version"]), (200, 1))
+        before = copy.deepcopy(saved["racks"])
+        changed = copy.deepcopy(self.LAYOUT)
+        changed["racks"][0]["items"][1]["label"] = "Viewer overwrite"
+        for headers in (self.VIEWER, self.OPERATOR):
+            status, reply = self.json_request("PUT", "/hub/api/racks", dict(changed, version=1), headers)
+            self.assertEqual((status, reply), (403, {"error": "admin role required"}))
+        status, after = self.json_request("GET", "/hub/api/racks", headers=self.ADMIN)
+        self.assertEqual((status, after["version"], after["racks"]), (200, 1, before))
 
     def test_save_with_a_version_audits_and_returns_the_new_etag(self):
         status, headers, _ = self.request("GET", "/hub/api/racks", headers=self.ADMIN)
@@ -198,13 +313,18 @@ class RackApiTest(GatewayCase):
         self.assertEqual((audit[-1]["tool"], audit[-1]["actor"], audit[-1]["arguments"]),
                          ("rack_layout_save", "alice", {"version": 1, "racks": 1, "items": 2,
                                                         "servers": ["x9-lab"]}))
-        # A second editor still on version 0 is refused and sees the current layout.
+        # A second editor still on version 0 is refused and sees the current layout. Its empty
+        # layout would have erased the first editor's work if the conflict were not respected.
+        winner_racks = copy.deepcopy(view["racks"])
+        audit_lines = self.work.audit.read_text().splitlines()
         status, reply = self.json_request("PUT", "/hub/api/racks", dict(layout(), version=0), self.ADMIN)
         self.assertEqual(status, 409)
         self.assertIn("changed", reply["error"])
-        self.assertEqual(reply["current"]["version"], 1)
+        self.assertEqual((reply["current"]["version"], reply["current"]["racks"]), (1, winner_racks))
         status, view = self.json_request("GET", "/hub/api/racks", headers=self.VIEWER)
-        self.assertEqual((view["version"], view["updated_by"], len(view["racks"][0]["items"])), (1, "alice", 2))
+        self.assertEqual((view["version"], view["updated_by"], view["racks"]), (1, "alice", winner_racks))
+        self.assertEqual(len(view["racks"][0]["items"]), 2)
+        self.assertEqual(self.work.audit.read_text().splitlines(), audit_lines)  # a refused overwrite is not audited as a save
 
     def test_invalid_layouts_list_their_problems(self):
         bad = layout(rack(height=12, items=[{"server": "x9-lab", "bottom": 1, "height": 2},
