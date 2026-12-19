@@ -138,11 +138,20 @@ bash group_07_project-main/scripts/deploy_to_hub.sh sshin@100.94.42.24
 **Post-deploy verification checklist:**
 
 ```bash
-ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub kvm-bmc kvm-bmc-video; systemctl list-units --failed --no-legend"
+ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub; systemctl list-units --failed --no-legend; python3 /opt/pikvm/scripts/startup_state_report.py"
 curl -skI --resolve orangepi4pro.taild8fc1b.ts.net:443:100.94.42.24 https://orangepi4pro.taild8fc1b.ts.net/ | head -3
+# Only when the BMC sidecar is configured and expected on this installation:
+ssh sshin@100.94.42.24 "curl -fsS --max-time 3 http://127.0.0.1:8002/fans"
 ```
 
-Fan control runs inside `kvm-bmc`; current releases have no separate `kvm-fancontrol` unit.
+Treat `kvm-web`, `kvm-hub` and the HTTPS response as core readiness. In the startup report,
+review `summary.missing_required_units`, `failed_units` and `restart_risks` before calling a
+release healthy. Check optional services against this installation's configuration: an absent
+camera or disabled optional timer is not a failed core service. An `active_disabled` sidecar
+is running now but will not return after restart; resolve that startup risk with the operator.
+Fan control runs inside `kvm-bmc`, not a standalone `kvm-fancontrol` unit. When the sidecar is
+expected, inspect its `/fans` result (`mode`, `engaged`, `fault`, `observed_at`) for fan-control
+intent and freshness; a running unit alone does not confirm safe ownership or hand-back.
 Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the resolve form above.
 
 ## Live-system safety rules (hard constraints)

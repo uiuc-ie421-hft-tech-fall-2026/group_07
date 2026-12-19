@@ -381,6 +381,25 @@ class StartupStateReportTest(unittest.TestCase):
         self.assertIn("kvm-storage.service", calls)
         self.assertNotIn(self.SENTINEL, json.dumps(report))
 
+    def test_missing_web_is_core_failure_while_optional_fan_unit_is_not(self):
+        for unit in ("kvm-web.service", "kvm-hub.service", "kvm-thermal-camera.service"):
+            (self.release / "system" / unit).write_text("[Service]\nType=simple\n")
+        records = self.fixture_records()
+        records["kvm-web.service"] = self.systemctl_text(unit_file="enabled", active="active")
+        records["kvm-hub.service"] = self.systemctl_text(unit_file="enabled", active="active")
+        healthy = self.collect_fixture(show=self.fake_show(records=records))
+        self.assertNotIn("kvm-web.service", healthy["summary"]["missing_required_units"])
+        self.assertNotIn("kvm-hub.service", healthy["summary"]["missing_required_units"])
+        self.assertIn("kvm-fancontrol.service", healthy["summary"]["missing_optional_dependencies"])
+        self.assertIn("kvm-thermal-camera.service", healthy["summary"]["missing_optional_dependencies"])
+        self.assertIn("kvm-bmc.service", healthy["summary"]["restart_risks"])
+
+        del records["kvm-web.service"]
+        missing_web = self.collect_fixture(show=self.fake_show(records=records))
+        self.assertIn("kvm-web.service", missing_web["summary"]["missing_required_units"])
+        self.assertIn("kvm-fancontrol.service", missing_web["summary"]["missing_optional_dependencies"])
+        self.assertIn("kvm-thermal-camera.service", missing_web["summary"]["missing_optional_dependencies"])
+
     def test_stream_heartbeat_reports_missing_stale_and_fresh_without_contents(self):
         missing = self.collect_fixture()
         self.assertFalse(missing["heartbeat"]["present"])

@@ -114,6 +114,7 @@
   - **Implement** — In `../AGENTS.md` propose a minimal replacement of the blanket fan-unit check with core service readiness, expected optional units and fan ownership from the sidecar. Separate disabled-at-start from failed. Retain production restrictions. Coordinate protocol edits with the owner.
   - **Verify** — Walk the revised commands against saved REL06 fixtures and a missing core unit. A missing optional camera must not mask a failed web service.
   - **Write up** — Redacted expected output and owner-reviewed protocol diff.
+  - **Offline result · 2026-12-19** — [Issue #71](https://github.com/ShadoHax/ie421fa26/issues/71) proposes core, optional and startup checks in `AGENTS.md`; [fixture comparison](REL09-HEALTH-CHECK-2026-12-19.md) covers missing web, absent optional camera and active-but-disabled sidecar. Owner review and R02 live check remain open.
   - [Specific instructions for REL09](AGENT-TASKS-SPECIFIC-2026-12-19.md#rel09)
 
 <a id="net"></a>
