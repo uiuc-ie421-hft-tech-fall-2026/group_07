@@ -62,7 +62,7 @@ from agent_memory import NoteError  # noqa: E402
 from bios_optimize import BiosOptimizer  # noqa: E402
 from thermal_tuning import ThermalTuner  # noqa: E402
 from experiment_orchestrator import ExperimentOrchestrator  # noqa: E402
-from playbook import Playbook  # noqa: E402
+from playbook import Playbook, PlaybookError  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
 import routine  # noqa: E402
@@ -1399,41 +1399,71 @@ class Handler(BaseHTTPRequestHandler):
             if path == "agent/playbook" and method == "GET":
                 return self.send_json(200, {"session": service.playbook.current()})
             if path == "agent/playbook/preview" and method == "GET":
-                return self.send_json(200, service.playbook.preview(self.headers.get("Cookie", ""), name))
+                names = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query,
+                                              keep_blank_values=True).get("server")
+                if names is not None and (len(names) != 1 or not names[0].strip()):
+                    return self.send_json(400, {"error": "name one server for playbook preview"})
+                preview_args = {"server": names[0]} if names else {}
+                return self.send_json(200, service.playbook.preview(self.headers.get("Cookie", ""), name,
+                                                                    **preview_args))
             if path == "agent/playbook" and method == "POST":
                 if not need("operator"):
                     return
+                body = self.read_json()
+                target_args = {key: body[key] for key in ("server", "endpoint_revision")
+                               if key in body and body[key] is not None}
                 session = service.playbook.start(self.headers.get("Cookie", ""), name,
-                                                 self.read_json().get("expected_test"))
+                                                 body.get("expected_test"), **target_args)
+                audit_args = {"test": session["test"]["id"], "state": session["state"]}
+                if isinstance(session.get("target"), dict) and session["target"].get("server"):
+                    audit_args["server"] = session["target"]["server"]
                 service.hub.audit({"tool": "playbook_first_test", "actor": name, "ok": True,
-                                   "arguments": {"test": session["test"]["id"], "state": session["state"]}})
+                                   "arguments": audit_args})
                 return self.send_json(200, {"session": session})
             if path == "agent/playbook/continue" and method == "POST":
                 if not need("operator"):
                     return
                 body = self.read_json()
+                target_args = {key: body[key] for key in ("server", "endpoint_revision")
+                               if key in body and body[key] is not None}
                 session = service.playbook.continue_test(body.get("id"), body.get("expected_test"),
-                                                        self.headers.get("Cookie", ""), name)
+                                                        self.headers.get("Cookie", ""), name,
+                                                        **target_args)
+                audit_args = {"test": session["test"]["id"], "state": session["state"]}
+                if isinstance(session.get("target"), dict) and session["target"].get("server"):
+                    audit_args["server"] = session["target"]["server"]
                 service.hub.audit({"tool": "playbook_followup_test", "actor": name, "ok": True,
-                                   "arguments": {"test": session["test"]["id"], "state": session["state"]}})
+                                   "arguments": audit_args})
                 return self.send_json(200, {"session": session})
             if path == "agent/playbook/verify" and method == "POST":
                 if not need("operator"):
                     return
-                session = service.playbook.verify_outcome(self.read_json().get("id"),
-                                                          self.headers.get("Cookie", ""), name)
+                body = self.read_json()
+                target_args = {key: body[key] for key in ("server", "endpoint_revision")
+                               if key in body and body[key] is not None}
+                session = service.playbook.verify_outcome(body.get("id"),
+                                                          self.headers.get("Cookie", ""), name,
+                                                          **target_args)
+                audit_args = {"session": session["id"], "status": session["outcome"]["status"]}
+                if isinstance(session.get("target"), dict) and session["target"].get("server"):
+                    audit_args["server"] = session["target"]["server"]
                 service.hub.audit({"tool": "playbook_outcome_check", "actor": name, "ok": True,
-                                   "arguments": {"session": session["id"],
-                                                 "status": session["outcome"]["status"]}})
+                                   "arguments": audit_args})
                 return self.send_json(200, {"session": session})
             if path == "agent/playbook/inspect-image" and method == "POST":
                 if not need("operator"):
                     return
-                session = service.playbook.inspect_image(self.read_json().get("id"),
-                                                          self.headers.get("Cookie", ""), name)
+                body = self.read_json()
+                target_args = {key: body[key] for key in ("server", "endpoint_revision")
+                               if key in body and body[key] is not None}
+                session = service.playbook.inspect_image(body.get("id"),
+                                                          self.headers.get("Cookie", ""), name,
+                                                          **target_args)
+                audit_args = {"session": session["id"], "status": session["image_inspection"]["status"]}
+                if isinstance(session.get("target"), dict) and session["target"].get("server"):
+                    audit_args["server"] = session["target"]["server"]
                 service.hub.audit({"tool": "playbook_image_inspection", "actor": name, "ok": True,
-                                   "arguments": {"session": session["id"],
-                                                 "status": session["image_inspection"]["status"]}})
+                                   "arguments": audit_args})
                 return self.send_json(200, {"session": session})
             if path == "agent/playbook/takeover" and method == "POST":
                 if not need("operator"):
@@ -1500,6 +1530,8 @@ class Handler(BaseHTTPRequestHandler):
             if match and method == "GET":
                 return self.send_json(200, service.agents.get(match.group(1)).public())
             return self.send_json(404, {"error": "not found"})
+        except PlaybookError as error:
+            return self.send_json(error.status, {"error": error.code, "detail": error.detail})
         except hosted.AgentConflict as error:
             return self.send_json(409, {"error": str(error)})
         except (TokenError, hosted.AgentError, NoteError, KeyStoreError, ValueError) as error:
