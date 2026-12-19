@@ -10,6 +10,7 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 | [Project progress](PROJECT-PROGRESS-2026-12-19.md) | Human summary of the semester goals, actual Pi release, open issues and first assignments |
 | [Software and feature assignments](AGENT-TASKS-2026-12-19.md) | 138 scoped task briefs grouped by functionality, with dependencies, verification and handoffs |
 | [Specific agent instructions](AGENT-TASKS-SPECIFIC-2026-12-19.md) | The same 138 IDs with code entry points, a small first change, concrete fixtures and expected results. Open the matching card before implementation. |
+| [AG01 playbook target contract](AG01-PLAYBOOK-TARGET-CONTRACT-2026-12-19.md) | Proposed additive server binding, endpoint drift behavior and synthetic request/response cases; handler implementation remains AG02. |
 | [Feature map](FEATURE-MAP-2026-12-19.md) | Trace the original 13 features, later targets and issue registers to assignments and acceptance checks |
 | [Hardware branch backlog](HARDWARE-CHECKLIST-2026-12-19.md) | Secondary CAD, PCB, selector and fabrication work, including all 22 chassis measurement holds |
 
