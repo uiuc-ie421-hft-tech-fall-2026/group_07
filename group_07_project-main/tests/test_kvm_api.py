@@ -644,6 +644,13 @@ class GpioChardevTest(unittest.TestCase):
                          (503, {"error": "not_configured", "message": "RESET_PIN not set"}))
         self.assertEqual(self.events(), [])
 
+    def test_a_missing_numeric_line_rejects_everything_before_any_output(self):
+        self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:99\n")
+        self.assertEqual(self.post("/api/power")[0], 503)
+        self.assertEqual(self.post("/api/reset"),
+                         (503, {"error": "not_configured", "message": "RESET_PIN not set"}))
+        self.assertEqual(self.events(), [])
+
     def test_a_failed_release_requests_the_line_again_and_reports_an_error(self):
         self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:3\n", fail="set gpiochip0:3 1")
         self.events(clear=True)

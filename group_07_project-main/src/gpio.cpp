@@ -288,6 +288,27 @@ bool chardev_find(const std::string &name, std::string *chip_out, int *line_out)
   return false;
 }
 
+// Numeric forms still have to identify a line that exists. Line-info lookup is
+// read-only: unlike an output request, it cannot arm or drive anything while the
+// rest of the mapping is still being validated.
+bool chardev_line_exists(const std::string &chip, int line) {
+  int chip_fd = open(chip.c_str(), O_RDWR | O_CLOEXEC);
+  if (chip_fd < 0) {
+    std::cerr << "gpio: cannot open " << chip << ": " << std::strerror(errno) << std::endl;
+    return false;
+  }
+  struct gpio_v2_line_info info;
+  std::memset(&info, 0, sizeof info);
+  info.offset = static_cast<__u32>(line);
+  bool exists = ioctl(chip_fd, GPIO_V2_GET_LINEINFO_IOCTL, &info) == 0;
+  int saved = errno;
+  close(chip_fd);
+  if (!exists)
+    std::cerr << "gpio: " << chip << " line " << line << " does not exist: "
+              << std::strerror(saved) << std::endl;
+  return exists;
+}
+
 #else  // kernel headers without the GPIO v2 interface (before Linux 5.10)
 
 int chardev_request(const std::string &chip, int line, bool) {
@@ -299,6 +320,11 @@ bool chardev_set(int, int) { return false; }
 int chardev_get(int) { return -1; }
 bool chardev_find(const std::string &name, std::string *, int *) {
   std::cerr << "gpio: built without GPIO v2 kernel headers; cannot look up " << name << std::endl;
+  return false;
+}
+bool chardev_line_exists(const std::string &chip, int line) {
+  std::cerr << "gpio: built without GPIO v2 kernel headers; cannot validate " << chip
+            << " line " << line << std::endl;
   return false;
 }
 
@@ -586,6 +612,17 @@ void gpio_init_pins(GpioConfig &cfg) {
     return;
   }
   if (!valid_gpio_mapping(cfg)) {
+    reject_mapping();
+    return;
+  }
+
+  bool lines_exist = true;
+  for (const GpioPin *pin : {&cfg.power_pin, &cfg.reset_pin, &cfg.cmos_pin, &cfg.power_led_pin}) {
+    if (pin->configured() && !chardev_line_exists(chardev_chip(cfg, *pin), pin->line))
+      lines_exist = false;
+  }
+  if (!lines_exist) {
+    std::cerr << "GPIO config error: a numbered line was missing" << std::endl;
     reject_mapping();
     return;
   }

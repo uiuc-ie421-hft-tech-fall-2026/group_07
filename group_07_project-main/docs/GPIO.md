@@ -36,7 +36,7 @@ A pin is written one of three ways:
 | Chip and line | `gpiochip1:12` | Line 12 of `/dev/gpiochip1` (`chardev` only) |
 | Line name | `PH9` | The line the kernel names `PH9`, on whichever chip has it (`chardev` only). The name must appear exactly once. |
 
-The complete chosen file is parsed before any output is requested. Unknown keys, duplicate keys, empty or truncated values, malformed numbers, an unknown backend, a malformed chip reference, duplicate use of one electrical line, a named line that is missing or ambiguous, and pin forms incompatible with the selected backend all reject the mapping. Rejection disables every GPIO control and sense input; the HTTP actions return `not_configured` and no example or fallback line is pulsed. This fail-closed behavior is deliberate: never "correct" a bad pinout by substituting another line.
+The complete chosen file is parsed before any output is requested. Unknown keys, duplicate keys, empty or truncated values, malformed numbers, an unknown backend, a malformed chip reference, duplicate use of one electrical line, a named line that is missing or ambiguous, a numbered chip line that does not exist, and pin forms incompatible with the selected backend all reject the mapping. Rejection disables every GPIO control and sense input; the HTTP actions return `not_configured` and no example or fallback line is pulsed. This fail-closed behavior is deliberate: never "correct" a bad pinout by substituting another line.
 
 ### Migrating an existing site pinout
 
