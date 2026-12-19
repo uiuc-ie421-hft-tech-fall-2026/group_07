@@ -37,7 +37,7 @@ rest of this document measures.
 | Images run from RAM, no residual dependency | **Live** | For the rescue bundle (T8d). |
 | Pick image via `/api/boot-images` + Boot tab | **Live** | Catalog used in the live December boots. |
 | Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live; NFS blocked — vendor kernel has no NFSD. |
-| Boot select audit-logged | **Built** | Mutating-API audit coverage. |
+| Boot select audit-logged | **Built** | Mutating-API audit coverage. [BOOT01 #58](https://github.com/ShadoHax/ie421fa26/issues/58) offline fixtures show `netboot_request`/`submitted` is a receipt rather than an outcome; anonymous firmware fetches carry no user identity. |
 | `GET\|PATCH /api/netboot` without colliding with `/api/files` | **Live** | In the baseline table, proxy-mode live boots used it. |
 
 **Verdict: the boot-and-catalog core is live; the persistence half is blocked on the kernel decision (M4 in the companion).**

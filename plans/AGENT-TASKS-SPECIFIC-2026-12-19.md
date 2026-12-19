@@ -502,8 +502,8 @@
 
 <a id="boot01"></a>
 
-- [ ] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
-  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
+- [x] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
+  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [`tests/test_netboot_toggle_api.py`](../group_07_project-main/tests/test_netboot_toggle_api.py) → `NetbootToggleApiTest` · [`tests/test_boot_asset_server.py`](../group_07_project-main/tests/test_boot_asset_server.py) → `BootAssetServerTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_netboot_api.NetbootApiTest`
   - **Implement** — In `src/netboot.cpp` and `tests/test_netboot_api.py` trace catalog mutations, default selection and actual firmware fetch separately. Document which identity is observable at each stage. Never attribute an anonymous firmware GET to the last signed-in user.
   - **First step** — Use a fixture with two distinct catalog IDs. Record the events produced by adding an entry, choosing a default and serving the generated menu. Inspect the asset server separately for visibility of the eventual client fetch.

@@ -377,7 +377,7 @@
 
 <a id="boot01"></a>
 
-- [ ] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
+- [x] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
   - **Implement** — In `src/netboot.cpp` and `tests/test_netboot_api.py` trace catalog mutations, default selection and actual firmware fetch separately. Document which identity is observable at each stage. Never attribute an anonymous firmware GET to the last signed-in user.
   - **Verify** — `make test-netboot test-netboot-toggle test-audit`. Change default, fail validation, disable, restore and fetch a fixture menu. Check actor/result and no collision with USB files.
   - **Write up** — Event examples for change, boot request and unknown client.
