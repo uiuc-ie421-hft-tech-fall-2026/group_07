@@ -53,6 +53,7 @@ check_no_symlinks() {
 # The overrides exist only for host tests. Never set TEST_MODE in an image.
 CONFIG=/etc/kvm-rescue.conf
 MOUNTS=/proc/mounts
+MOUNTINFO=/proc/self/mountinfo
 CMDLINE=/proc/cmdline
 # nfs-utils' helper, not busybox mount: busybox passes only the filesystem options to the
 # mount.nfs4 helper it falls back to, so nodev, nosuid and noexec would be dropped.
@@ -66,6 +67,7 @@ WORK_DIR=/work
 if [ "${RESCUE_WORK_TEST_MODE:-0}" = 1 ]; then
     CONFIG=${RESCUE_WORK_TEST_CONFIG:?Missing test config}
     MOUNTS=${RESCUE_WORK_TEST_MOUNTS:?Missing test mounts fixture}
+    MOUNTINFO=${RESCUE_WORK_TEST_MOUNTINFO:-/dev/null}
     CMDLINE=${RESCUE_WORK_TEST_CMDLINE:-/dev/null}
     MOUNT_COMMAND=${RESCUE_WORK_TEST_MOUNT:?Missing fake mount command}
     SYNC_COMMAND=${RESCUE_WORK_TEST_SYNC:?Missing fake sync command}
@@ -179,43 +181,188 @@ decode_mount_field() {
 
 # Locate the export through the kernel's session and SCSI topology. Never select
 # a disk by enumeration order. tgt uses LUN 0 for its controller and 1 for data.
+# Print the whole-device name and kernel major:minor pair only when exactly one
+# session matches both the configured portal and IQN, and that session exposes
+# exactly one readable LUN 1 block device. Status 1 means absent/incomplete;
+# status 2 means ambiguous or inconsistent.
 iscsi_device() (
     set +f
     found=
+    found_devnum=
+    matching_sessions=0
     for session in "$SYS"/class/iscsi_session/session*; do
         [ -r "$session/targetname" ] || continue
         [ "$(cat "$session/targetname")" = "$ISCSI_IQN" ] || continue
         connection=$SYS/class/iscsi_connection/connection${session##*session}:0
+        [ -r "$connection/address" ] && [ -r "$connection/port" ] || return 2
         [ "$(cat "$connection/address")" = "$NFS_SERVER" ] && [ "$(cat "$connection/port")" = 3260 ] || continue
+        matching_sessions=$((matching_sessions + 1))
         for block in "$session"/device/target*/*:*:*:1/block/*; do
             [ -d "$block" ] || continue
+            [ -r "$block/dev" ] || continue
+            devnum=$(cat "$block/dev") || return 2
+            case "$devnum" in
+                *[!0-9:]* | :* | *: | *:*:*) return 2 ;;
+                *:*) ;;
+                *) return 2 ;;
+            esac
             [ -z "$found" ] || return 2
             found=/dev/${block##*/}
+            found_devnum=$devnum
         done
     done
+    [ "$matching_sessions" -le 1 ] || return 2
+    [ "$matching_sessions" -eq 1 ] || return 1
     [ -n "$found" ] || return 1
-    printf '%s\n' "$found"
+    printf '%s %s\n' "$found" "$found_devnum"
 )
 
-mount_iscsi() {
-    if device=$(iscsi_device); then
+split_iscsi_identity() {
+    set -- $1
+    [ "$#" -eq 2 ] || return 1
+    ISCSI_DEVICE=$1
+    ISCSI_DEVNUM=$2
+    case "$ISCSI_DEVICE" in
+        /dev/*) ;;
+        *) return 1 ;;
+    esac
+    case "${ISCSI_DEVICE#/dev/}" in
+        '' | */*) return 1 ;;
+    esac
+    case "$ISCSI_DEVNUM" in
+        *[!0-9:]* | :* | *: | *:*:*) return 1 ;;
+        *:*) ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+# mountinfo carries the kernel major:minor pair that /proc/mounts lacks. Its
+# optional fields vary, so find the separator instead of counting them.
+parse_mountinfo_line() {
+    set -- $1
+    [ "$#" -ge 10 ] || return 1
+    MI_DEVNUM=$3
+    MI_ROOT=$4
+    MI_POINT=$5
+    MI_OPTIONS=$6
+    shift 6
+    while [ "$#" -gt 0 ] && [ "$1" != "-" ]; do
+        shift
+    done
+    [ "$#" -ge 4 ] || return 1
+    shift
+    MI_TYPE=$1
+    MI_SOURCE=$2
+    MI_SUPER_OPTIONS=$3
+    return 0
+}
+
+# Return 1 only for an absent mount. All mismatches return 2. In addition to
+# the name and filesystem type, the one accepted mount must be the filesystem
+# root on the same major:minor pair currently exposed by the verified session,
+# portal, IQN and LUN 1 topology.
+verify_iscsi_mount() {
+    [ -r "$MOUNTINFO" ] || { printf 'rescue-work: Cannot read kernel mount information\n' >&2; return 2; }
+    # Count first. An absent mount is the normal pre-login state and must not
+    # prevent mount_iscsi from creating the one intended session.
+    mount_count=0
+    while IFS= read -r info_line || [ -n "$info_line" ]; do
+        [ -n "$info_line" ] || continue
+        parse_mountinfo_line "$info_line" || { printf 'rescue-work: Malformed kernel mount information\n' >&2; return 2; }
+        decode_mount_field "$MI_POINT"
+        info_point=$DECODED
+        case "$info_point" in
+            "$WORK_DIR"/*) printf 'rescue-work: Nested mounts beneath work storage are not allowed\n' >&2; return 2 ;;
+        esac
+        [ "$info_point" = "$WORK_DIR" ] || continue
+        mount_count=$((mount_count + 1))
+    done < "$MOUNTINFO"
+    [ "$mount_count" -ne 0 ] || return 1
+    [ "$mount_count" -eq 1 ] || { printf 'rescue-work: Ambiguous stacked mounts\n' >&2; return 2; }
+    if identity=$(iscsi_device); then
         :
     else
-        [ "$?" = 1 ] || fail "Ambiguous iSCSI device"
+        printf 'rescue-work: No unique configured iSCSI portal/IQN/LUN 1 device\n' >&2
+        return 2
+    fi
+    split_iscsi_identity "$identity" || { printf 'rescue-work: Invalid iSCSI device identity\n' >&2; return 2; }
+    expected_device=$ISCSI_DEVICE
+    expected_devnum=$ISCSI_DEVNUM
+    # Validate in a second pass now that the expected topology is known. This
+    # keeps the absent pre-login state distinct from an unverifiable existing mount.
+    mount_count=0
+    while IFS= read -r info_line || [ -n "$info_line" ]; do
+        [ -n "$info_line" ] || continue
+        parse_mountinfo_line "$info_line" || { printf 'rescue-work: Malformed kernel mount information\n' >&2; return 2; }
+        decode_mount_field "$MI_POINT"
+        info_point=$DECODED
+        case "$info_point" in
+            "$WORK_DIR"/*) printf 'rescue-work: Nested mounts beneath work storage are not allowed\n' >&2; return 2 ;;
+        esac
+        [ "$info_point" = "$WORK_DIR" ] || continue
+        mount_count=$((mount_count + 1))
+        if [ "$MI_DEVNUM" != "$expected_devnum" ]; then
+            printf 'rescue-work: Mounted device number does not match the verified iSCSI LUN\n' >&2
+            return 2
+        fi
+        decode_mount_field "$MI_ROOT"
+        [ "$DECODED" = / ] || { printf 'rescue-work: iSCSI work storage must be the whole-device filesystem root\n' >&2; return 2; }
+        decode_mount_field "$MI_SOURCE"
+        [ "$DECODED" = "$expected_device" ] || { printf 'rescue-work: Mounted source does not match the verified iSCSI device\n' >&2; return 2; }
+        [ "$MI_TYPE" = ext4 ] || { printf 'rescue-work: iSCSI work storage must be ext4\n' >&2; return 2; }
+        for option in rw nodev nosuid noexec; do
+            case ",$MI_OPTIONS," in
+                *",$option,"*) ;;
+                *) printf 'rescue-work: Required mount option missing: %s\n' "$option" >&2; return 2 ;;
+            esac
+        done
+        case ",$MI_OPTIONS," in
+            *,ro,*) printf 'rescue-work: Read-only iSCSI work storage\n' >&2; return 2 ;;
+        esac
+        case ",$MI_SUPER_OPTIONS," in
+            *,ro,*) printf 'rescue-work: Read-only iSCSI filesystem\n' >&2; return 2 ;;
+        esac
+    done < "$MOUNTINFO"
+    [ "$mount_count" -ne 0 ] || return 1
+    [ "$mount_count" -eq 1 ] || { printf 'rescue-work: Ambiguous stacked mounts\n' >&2; return 2; }
+    return 0
+}
+
+mount_iscsi() {
+    if identity=$(iscsi_device); then
+        :
+    else
+        result=$?
+        [ "$result" = 1 ] || fail "Ambiguous iSCSI device"
         "$MODPROBE" iscsi_tcp || fail "Missing iscsi_tcp in the rescue kernel"
         "$LOGIN" -i "iqn.2026-12.lan.kvm-rescue:$TARGET_ID" -t "$ISCSI_IQN" -g 1 -a "$NFS_SERVER" -p 3260 \
             || fail "iSCSI login failed"
         tries=0
-        until device=$(iscsi_device); do
+        while :; do
+            if identity=$(iscsi_device); then
+                break
+            else
+                result=$?
+            fi
+            [ "$result" = 1 ] || fail "Ambiguous iSCSI device"
             tries=$((tries + 1))
             [ "$tries" -lt 10 ] || fail "No unique LUN 1 for the configured portal and IQN"
             sleep 1
         done
     fi
+    split_iscsi_identity "$identity" || fail "Invalid iSCSI device identity"
+    device=$ISCSI_DEVICE
+    device_devnum=$ISCSI_DEVNUM
+    if recheck=$(iscsi_device); then
+        [ "$recheck" = "$identity" ] || fail "iSCSI device identity changed before mount"
+    else
+        fail "Configured iSCSI LUN is unavailable or ambiguous"
+    fi
     if [ "${RESCUE_WORK_TEST_MODE:-0}" != 1 ]; then
         [ -b "$device" ] && [ ! -L "$device" ] || fail "Expected a whole block device"
     fi
-    if awk -v dev="$device" '$1 == dev {busy=1} END {exit !busy}' "$MOUNTS"; then
+    if awk -v dev="$device_devnum" '$3 == dev {busy=1} END {exit !busy}' "$MOUNTINFO"; then
         fail "iSCSI disk is already mounted elsewhere"
     fi
     "$EXT4_MOUNT" -t ext4 -o rw,nodev,nosuid,noexec "$device" "$WORK_DIR" || fail "iSCSI ext4 mount failed"
@@ -224,6 +371,14 @@ mount_iscsi() {
 # Return 1 only for an absent mount. All mismatches return 2, preventing mount
 # from stacking another filesystem over the wrong existing filesystem.
 verify_mount() {
+    if [ -n "$ISCSI_IQN" ]; then
+        if verify_iscsi_mount; then
+            return 0
+        else
+            result=$?
+            return "$result"
+        fi
+    fi
     [ -r "$MOUNTS" ] || { printf 'rescue-work: Cannot read mount table\n' >&2; return 2; }
     mount_count=0
     while IFS=' ' read -r mount_source mount_point mount_type mount_options mount_rest; do
@@ -234,15 +389,6 @@ verify_mount() {
         [ "$DECODED" = "$WORK_DIR" ] || continue
         mount_count=$((mount_count + 1))
         decode_mount_field "$mount_source"
-        if [ -n "$ISCSI_IQN" ]; then
-            expected=$(iscsi_device) || return 2
-            [ "$DECODED" = "$expected" ] && [ "$mount_type" = ext4 ] || return 2
-            for option in rw nodev nosuid noexec; do
-                case ",$mount_options," in *",$option,"*) ;; *) return 2 ;; esac
-            done
-            case ",$mount_options," in *,ro,*) return 2 ;; esac
-            continue
-        fi
         if [ "$DECODED" != "$NFS_SERVER:$NFS_EXPORT" ] || [ "$mount_type" != nfs4 ]; then
             printf 'rescue-work: Wrong filesystem or NFS source mounted at %s\n' "$WORK_DIR" >&2
             return 2
@@ -329,6 +475,7 @@ target_dir=$WORK_DIR/$TARGET_ID
 check_no_symlinks "$target_dir"
 cd -P "$WORK_DIR" || fail "Cannot enter work mount"
 if { [ "$command" = probe-write ] || [ "$command" = inventory ] || [ "$command" = edac ] || [ "$command" = clock ]; } && [ ! -d "$TARGET_ID" ]; then
+    require_mount
     mkdir -m 0700 "$TARGET_ID" || fail "Cannot create target directory"
 fi
 [ -d "$TARGET_ID" ] && [ ! -L "$TARGET_ID" ] || fail "Missing or unsafe target directory"
@@ -346,6 +493,7 @@ if [ "$command" = inventory ] || [ "$command" = edac ] || [ "$command" = clock ]
         collector=$CLOCK_COMMAND
     fi
     [ ! -L "$output" ] || fail "Refusing symlink $output snapshot"
+    require_mount
     snapshot=$(mktemp ".${command}.XXXXXXXX") || fail "Cannot stage $command snapshot"
     trap 'rm -f -- "$snapshot"' EXIT HUP INT TERM
     if ! "$collector" > "$snapshot"; then fail "$command collection failed"; fi
@@ -353,6 +501,7 @@ if [ "$command" = inventory ] || [ "$command" = edac ] || [ "$command" = clock ]
     [ "$(wc -c < "$snapshot")" -le 8192 ] || fail "$command snapshot exceeds 8192 bytes"
     require_mount
     "$SYNC_COMMAND" || fail "Could not flush staged $command snapshot"
+    require_mount
     mv -f -- "$snapshot" "$output" || fail "Cannot publish $command snapshot"
     trap - EXIT HUP INT TERM
     "$SYNC_COMMAND" || fail "Could not flush published $command snapshot"
@@ -361,6 +510,7 @@ if [ "$command" = inventory ] || [ "$command" = edac ] || [ "$command" = clock ]
 fi
 probe_dir=.rescue-probe-$TOKEN
 if [ "$command" = probe-write ]; then
+    require_mount
     mkdir -m 0700 "$probe_dir" || fail "Probe already exists or cannot be created; choose a new token"
 fi
 [ -d "$probe_dir" ] && [ ! -L "$probe_dir" ] || fail "Missing or unsafe probe directory"
