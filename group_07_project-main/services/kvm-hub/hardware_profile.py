@@ -834,7 +834,7 @@ class HardwareProfiles:
         add("board_model", clean_text(fru.get("Board Product")) or clean_text(fru.get("Board Part Number")),
             source, **read_now)
         add("chassis_model", clean_text(fru.get("Chassis Part Number")), source, **read_now)
-        add("system_model", clean_text(fru.get("Product Part Number")) or clean_text(fru.get("Product Name")),
+        add("system_model", clean_text(fru.get("Product Name")) or clean_text(fru.get("Product Part Number")),
             source, **read_now)
         if info.get("psu_expected"):
             add("psu_expected", info["psu_expected"], "smbios", **read_now)

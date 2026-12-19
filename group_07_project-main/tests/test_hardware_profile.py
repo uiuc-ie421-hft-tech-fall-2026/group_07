@@ -153,7 +153,8 @@ class InventoryTest(ProfileCase):
         def call(name, arguments, caller=None):
             self.assertEqual(name, "get_inventory")
             return {"server": "x9", "source": "redfish",
-                    "fru": {"Product Manufacturer": "Dell Inc.", "Product Name": "PowerEdge R730xd"}}, []
+                    "fru": {"Product Manufacturer": "Dell Inc.", "Product Name": "PowerEdge R730xd",
+                            "Product Part Number": "0TEST"}}, []
 
         self.hub.call = call
         self.hub.drivers["x9"] = types.SimpleNamespace(family="dell")
