@@ -11,7 +11,7 @@
     <script src="ai_banner.js?v=psu1" defer></script>
     <script src="hardware_ui.js?v=smbios1" defer></script>
     <script src="page_controls.js?v=layout1" defer></script>
-    <script src="servers.js?v=power-serial2" defer></script>
+    <script src="servers.js?v=power-state1" defer></script>
     <script src="serial.js?v=2" defer></script>
     <script src="routine.js?v=layout1" defer></script>
     <script src="vmedia.js?v=boot1" defer></script>
@@ -58,6 +58,8 @@
       .fleet-address { color: var(--text); font: 13px var(--font-mono); overflow-wrap: anywhere; }
       .fleet-power { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
       .fleet-power span { flex-basis: 100%; }
+      .fleet-power .fleet-power-state { flex-basis: auto; }
+      .fleet-power .fleet-power-note, .fleet-power .fleet-power-result { flex-basis: 100%; }
       .fleet-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); flex: none; }
       .fleet-dot[data-tone="ok"] { background: var(--ok); }
       .fleet-dot[data-tone="warn"] { background: var(--warn); }

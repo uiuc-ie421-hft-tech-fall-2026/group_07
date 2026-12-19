@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { focusFrom, mentions, focusedSummary, selectsCard } = require("../web/servers.js");
+const { focusFrom, mentions, focusedSummary, selectsCard, bmcPowerAvailability, powerUnavailableReason } = require("../web/servers.js");
 const { serverHeadline, forServer, findingLine } = require("../web/routine.js");
 const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
 
@@ -113,7 +113,7 @@ function label(button) {
 }
 
 // The page with its scripts in one window, as servers.html loads them.
-async function openPage(hash, summary, canControl = false) {
+async function openPage(hash, summary, canControl = false, power = "on") {
   const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
@@ -124,8 +124,8 @@ async function openPage(hash, summary, canControl = false) {
   const pushed = [];
   const events = {};
   const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" }, access: "control", state: "attention", attention: ["VBAT is non-recoverable"] },
-      { name: "x9-lab", host: "192.0.2.9", access: "read", state: "attention", attention: ["FAN2 is warning"] }],
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" }, access: "control", state: "attention", power, attention: ["VBAT is non-recoverable"] },
+      { name: "x9-lab", host: "192.0.2.9", access: "read", state: "attention", power: "off", attention: ["FAN2 is warning"] }],
     summary: summary || { ...SUMMARY, servers: { ...SUMMARY.servers, x10: "<b>On</b>; VBAT is non-recoverable" } } };
   const context = vm.createContext({
     document, location, URLSearchParams, CustomEvent: CustomEventDouble, setTimeout() {}, clearTimeout() {},
@@ -382,39 +382,83 @@ test("a stacked button keeps every label and shows one", () => {
   assert.equal(button.className, "btn btn-stack");
 });
 
+function powerControls(nodes) {
+  const group = nodes["selected-card"].children[0].children.find(child => child.className === "fleet-power");
+  return { group, buttons: group ? group.children.filter(child => child.tag === "button") : [] };
+}
+
+test("BMC power availability follows the reported power state", () => {
+  assert.deepEqual(bmcPowerAvailability("on"), { on: false, soft: true, reset: true, cycle: true, off: true });
+  assert.deepEqual(bmcPowerAvailability("off"), { on: true, soft: false, reset: false, cycle: false, off: false });
+  for (const power of [null, undefined, "", "unknown", "powering-on"]) {
+    assert.deepEqual(bmcPowerAvailability(power), { on: false, soft: false, reset: false, cycle: false, off: false });
+  }
+  assert.equal(powerUnavailableReason("on", "on"), "The server is already on.");
+  assert.equal(powerUnavailableReason("cycle", "off"), "The server is already off.");
+  assert.equal(powerUnavailableReason("on", null), "The BMC has not reported whether the server is on or off.");
+});
+
+test("power buttons show the reported state and disable inapplicable actions", async () => {
+  const on = await openPage("#server-x10", null, true, "on");
+  let shown = powerControls(on.nodes);
+  assert.equal(shown.group.children[0].textContent, "Power: on");
+  assert.deepEqual(shown.buttons.map(button => button.textContent),
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false]);
+  assert.equal(shown.buttons[0].title, "The server is already on.");
+  assert.match(text(shown.group), /Hard reset keeps power applied; power cycle removes power first/);
+
+  const off = await openPage("#server-x10", null, true, "off");
+  shown = powerControls(off.nodes);
+  assert.equal(shown.group.children[0].textContent, "Power: off");
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true]);
+  assert.equal(shown.buttons[1].title, "The server is already off.");
+  assert.match(text(shown.group), /Only Power on is available while the server is off/);
+
+  const unknown = await openPage("#server-x10", null, true, null);
+  shown = powerControls(unknown.nodes);
+  assert.equal(shown.group.children[0].textContent, "Power: unknown");
+  assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true]);
+  assert.equal(shown.buttons[0].title, "The BMC has not reported whether the server is on or off.");
+  assert.match(text(shown.group), /until the BMC reports whether the server is on or off/);
+});
+
 test("power actions are for the selected writable BMC only and require confirmation", async () => {
   const viewer = await openPage("#server-x10");
   assert.doesNotMatch(text(viewer.nodes["selected-card"]), /Force off/);
   const { nodes, context, location, events } = await openPage("#server-x10", null, true);
   const selected = nodes["selected-card"];
-  const controls = () => selected.children[0].children.find(child => child.className === "fleet-power");
+  const controls = () => powerControls(nodes).group;
+  const buttons = () => powerControls(nodes).buttons;
+  const hardReset = () => buttons().find(button => button.textContent === "Hard reset");
   assert.match(text(selected), /BMC · 192.0.2.10/);
-  assert.deepEqual(controls().children.map(item => item.textContent),
-    ["Power on", "Shut down", "Reboot", "Power cycle", "Force off"]);
+  assert.deepEqual(buttons().map(item => item.textContent),
+    ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
   const requests = [];
   const original = context.fetch;
   context.fetch = async (url, options) => {
-    if (options.method === "POST") requests.push([url, JSON.parse(options.body)]);
+    if (options?.method === "POST") requests.push([url, JSON.parse(options.body)]);
     return original(url, options);
   };
   context.confirm = message => {
-    assert.match(message, /Reboot x10 .*192.0.2.10.*6623.*bmc:8443/);
+    assert.match(message, /Hard reset x10 .*192.0.2.10.*6623.*bmc:8443/);
+    assert.match(message, /without cutting power/);
     assert.match(message, /Unsaved data/);
     return false;
   };
-  await controls().children[2].listeners.click();
+  await hardReset().listeners.click();
   assert.equal(requests.length, 0);
   context.confirm = () => true;
-  const sent = controls().children[2].listeners.click();
-  assert.ok(controls().children[2].disabled);
+  const sent = hardReset().listeners.click();
+  assert.ok(hardReset().disabled);
   await sent;
   await settle();
   assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
     { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" } } }],
     ["/hub/api/fleet/refresh", { server: "x10" }]]);
-  assert.match(text(selected), /Reboot sent/);
+  assert.match(text(selected), /Hard reset sent/);
   location.hash = "#server-x9-lab";
   events.hashchange();
   assert.equal(controls(), undefined);
-  assert.doesNotMatch(text(selected), /Reboot sent/);
+  assert.doesNotMatch(text(selected), /Hard reset sent/);
 });
