@@ -9,10 +9,11 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 | [12-hour apartment checklist](MANUAL-CHECKLIST-2026-12-19.md) | Prioritized in-person work, what likely fits, off-site rehearsal, deferred checks and manual approvals |
 | [Project progress](PROJECT-PROGRESS-2026-12-19.md) | Human summary of the semester goals, actual Pi release, open issues and first assignments |
 | [Software and feature assignments](AGENT-TASKS-2026-12-19.md) | 138 scoped task briefs grouped by functionality, with dependencies, verification and handoffs |
+| [Specific agent instructions](AGENT-TASKS-SPECIFIC-2026-12-19.md) | The same 138 IDs with code entry points, a small first change, concrete fixtures and expected results. Open the matching card before implementation. |
 | [Feature map](FEATURE-MAP-2026-12-19.md) | Trace the original 13 features, later targets and issue registers to assignments and acceptance checks |
 | [Hardware branch backlog](HARDWARE-CHECKLIST-2026-12-19.md) | Secondary CAD, PCB, selector and fabrication work, including all 22 chassis measurement holds |
 
-These are dated planning documents. Keep using the two consolidated status ledgers below and check current GitHub claims before taking a task.
+Read and maintain the affected entries alongside both consolidated status ledgers under [AGENTS.md](../AGENTS.md#reading-and-maintaining-the-plans). GitHub Issues records ownership. The short and detailed task lists describe one backlog.
 
 ## Read first (contracts)
 

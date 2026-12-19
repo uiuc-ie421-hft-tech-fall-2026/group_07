@@ -23,7 +23,8 @@ The repo is private; use `gh` (authenticated) for all issue operations.
    Also read both consolidated status documents (`plans/SCOPE-VS-IMPLEMENTATION-2026-12-17.md` and
    `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md`, or their successors per `plans/README.md`)
    before choosing work: they carry the current feature-status picture, including what is already
-   built, deployed, or live-verified. Work that contradicts them usually means a stale read.
+   built, deployed, or live-verified. Also follow the [planning review](#reading-and-maintaining-the-plans)
+   below before picking a task. Work that contradicts the evidence usually means a stale read.
 3. **Claim before writing code.** Assign the issue to yourself and add the `agent-claimed` label
    with a comment stating your agent name, branch, and the files you expect to touch:
    `gh issue edit N --add-assignee @me --add-label agent-claimed`
@@ -42,12 +43,39 @@ The repo is private; use `gh` (authenticated) for all issue operations.
    files in the repository, so minimal diffs, no wholesale restructuring, no rewriting other rows,
    and if a concurrent agent landed first, fetch and reapply rather than merging blind. If no row
    covers your work, add one in the existing style. A status word may only move when the strict
-   vocabulary below is honestly met; when in doubt, leave it low.
+   vocabulary below is honestly met. When in doubt, leave it low. In the same pass,
+   maintain the affected planning entries using the rules below.
 9. **Release or renew claims.** When done or stopping: remove `agent-claimed`, comment status.
    A claim with no commit activity for 48h is stale and may be reclaimed — comment first.
 10. **Semantic conflicts happen.** Textual merges can be clean while behavior conflicts.
    When integrating another agent's overlapping work, read both sides' intent and verify the
    composition with tests. Never resolve by picking one side wholesale.
+
+## Reading and maintaining the plans
+
+Before claiming, check the current set in [plans/README.md](plans/README.md). Read the
+progress report and the relevant rows of **each** linked guide alongside both consolidated
+status documents. Start with the target, follow its task IDs and dependencies, then check
+the applicable manual steps. Check GitHub again for ownership. An unchecked box is a
+proposal and a checked box records a result. Neither reserves work.
+
+| Read | Maintain when something changes |
+|---|---|
+| [Project progress](plans/PROJECT-PROGRESS-2026-12-19.md) | Add a dated change for a milestone, release, blocker or shift in what to do next. Preserve the original observation and its date. |
+| [Feature map](plans/FEATURE-MAP-2026-12-19.md) | Link each new or changed target to its brief, manual proof and issue. Update the remaining acceptance boundary when evidence lands. |
+| [Agent tasks](plans/AGENT-TASKS-2026-12-19.md) and [specific instructions](plans/AGENT-TASKS-SPECIFIC-2026-12-19.md) | Read both versions of the card. Keep IDs, anchors, titles, priorities, prerequisites, checkboxes, shared instructions and handoff requirements aligned. Update detailed entry points, fixture steps and assertions when the code changes. |
+| [Manual checklist](plans/MANUAL-CHECKLIST-2026-12-19.md) | Update W steps for physical prerequisites and R steps for operator acceptance. Record who verified what, when and on which release using a redacted evidence link. Leave skipped steps open. |
+| [Hardware checklist](plans/HARDWARE-CHECKLIST-2026-12-19.md) | Track hardware-branch CAD, PCB, switch, fit and fabrication holds here. Keep software tied to real devices in the two task lists. Coordinate cross-branch evidence with the owner of the affected branch. |
+
+When handing off, apply step 8 to the affected entries only. Cite the issue, tested ref,
+observed result, skips and remaining gate. Check off a card in both lists only when its
+stated deliverable and verification are complete. A completed offline card can leave
+manual acceptance open. Never infer Live from its checkbox. Use the existing ID when
+splitting work into follow-ups, give new cards unique IDs, and update group counts,
+cross-links and the feature map together. Keep old links usable when a plan is superseded.
+Check both directions of each changed link, run `git diff --check` and `make test-repo`
+from the application directory, then report the affected IDs when releasing the claim.
+Do not rewrite unrelated rows or copy private operational records into these plans.
 
 ## Commit machinery (read carefully — this is nonstandard)
 
