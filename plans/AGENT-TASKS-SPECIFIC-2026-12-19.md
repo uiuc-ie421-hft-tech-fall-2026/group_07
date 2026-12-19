@@ -353,7 +353,7 @@
 
 <a id="con05"></a>
 
-- [ ] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
+- [x] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
   - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `serial_api` · [`tests/test_serial_api.py`](../group_07_project-main/tests/test_serial_api.py) → `SerialTest` · [Short card](AGENT-TASKS-2026-12-19.md#con05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_serial_api.SerialTest`
   - **Implement** — Trace `services/kvm-mcp/sol.py`, `services/kvm-hub/hub.py` and `web/serial.js`. Add stale selection, endpoint replacement, revoked role after panel open, truncation, busy and timeout tests. Retain explicit one-shot input confirmation and no takeover.
