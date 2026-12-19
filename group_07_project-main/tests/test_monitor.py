@@ -1,6 +1,7 @@
 """Hub monitor: alert rules, debouncing, notifications and an end-to-end run against kvm-web."""
 
 import contextlib
+import copy
 import http.client
 import importlib.util
 import io
@@ -8,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import smtplib
 import socket
 import ssl
 import subprocess
@@ -40,16 +42,68 @@ class Response(io.BytesIO):
 class Opener:
     """Records requests instead of sending them."""
 
-    def __init__(self, status=200, fail=False):
+    def __init__(self, status=200, fail=False, failure_text="unreachable"):
         self.requests = []
         self.status = status
         self.fail = fail
+        self.failure_text = failure_text
 
     def open(self, request, timeout):
         self.requests.append(request)
         if self.fail:
-            raise urllib.error.URLError("unreachable")
+            raise urllib.error.URLError(self.failure_text)
         return Response(self.status)
+
+
+def webhook_batches(opener):
+    """Decoded JSON webhook batches, in the order the local webhook double received them."""
+    return [json.loads(request.data)["events"] for request in opener.requests]
+
+
+def webhook_log(opener):
+    """A compact timestamped webhook delivery log: (id, event, at) for every event."""
+    return [(event["id"], event["event"], event["at"])
+            for batch in webhook_batches(opener) for event in batch]
+
+
+class SmtpSession:
+    def __init__(self, harness, host, port, timeout):
+        self.harness = harness
+        harness.connects.append((host, port, timeout))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def starttls(self, context=None):
+        self.harness.starttls += 1
+
+    def login(self, user, password):
+        self.harness.logins.append((user, password))
+
+    def send_message(self, message):
+        self.harness.send_calls.append(message)
+        if self.harness.fail:
+            raise smtplib.SMTPException(self.harness.failure_text)
+        self.harness.messages.append(message)
+
+
+class SmtpDouble:
+    """A local mail double recording every message the monitor tries to hand it."""
+
+    def __init__(self, fail=False, failure_text="mail rejected"):
+        self.fail = fail
+        self.failure_text = failure_text
+        self.connects = []
+        self.starttls = 0
+        self.logins = []
+        self.send_calls = []
+        self.messages = []
+
+    def factory(self, host, port, timeout):
+        return SmtpSession(self, host, port, timeout)
 
 
 class AlertRuleTest(unittest.TestCase):
@@ -299,6 +353,38 @@ class MonitorServiceTest(unittest.TestCase):
         self.config = {"state_path": str(self.root / "alerts.json"), "history_path": str(self.root / "h/history.jsonl"),
                        "poll_s": 15, "raise_after": 1, "clear_after": 1, "remind_s": 0, "hub_name": "rack-a"}
 
+    def alert_case_state(self, name):
+        cases = json.loads((SERVICE / "alert-cases.json").read_text())["cases"]
+        for case in cases:
+            if case["name"] == name:
+                return copy.deepcopy(case["state"])
+        self.fail(f"alert case not found: {name}")
+
+    def delivery_config(self, **overrides):
+        config = {**self.config, "tracking_path": str(self.root / "lib/tracking.json"),
+                  "webhook_url": "https://hooks.test/ops02-local-double", "webhook_format": "json",
+                  "smtp_host": "mail.test", "smtp_port": 2525, "smtp_starttls": False,
+                  "smtp_user": "hub-local", "smtp_password": "local-test-password",
+                  "smtp_from": "hub@mail.test", "smtp_to": "operations@mail.test"}
+        config.update(overrides)
+        return config
+
+    def delivery_notifier(self, opener, smtp, **overrides):
+        config = self.delivery_config(**overrides)
+        return config, monitor.Notifier(config, opener, smtp_factory=smtp.factory)
+
+    def battery_state(self, status="warning", value=2.9):
+        state = self.alert_case_state("CMOS battery warning from the BMC")
+        sensor = state["bmcSensors"]["sensors"][0]
+        sensor["status"] = status
+        sensor["value"] = value
+        state["observation"] = {"power": {"state": "on"}}
+        return state
+
+    @staticmethod
+    def healthy_state():
+        return {"observation": {"power": {"state": "on"}}}
+
     def test_poll_writes_state_and_history_and_retries_delivery(self):
         client, notifier = FakeClient(), FakeNotifier(ok=False)
         ticks = [1000.0]
@@ -363,6 +449,8 @@ class MonitorServiceTest(unittest.TestCase):
 
     def test_unexpected_channel_errors_are_retried_a_bounded_number_of_times(self):
         class Smtp:
+            password_attempts = 0
+
             def __init__(self, host, port, timeout):
                 pass
 
@@ -376,6 +464,7 @@ class MonitorServiceTest(unittest.TestCase):
                 pass
 
             def login(self, user, password):
+                type(self).password_attempts += 1
                 password.encode("ascii")    # smtplib's AUTH fails like this on a non-ASCII password
 
             def send_message(self, message):
@@ -386,7 +475,7 @@ class MonitorServiceTest(unittest.TestCase):
                 self.requests.append(request)
                 raise http.client.BadStatusLine("garbage")
 
-        for opener, channel in ((Opener(), "email"), (BadStatusOpener(), "webhook")):
+        for opener, channel, webhook_attempts in ((Opener(), "email", 1), (BadStatusOpener(), "webhook", 5)):
             with self.subTest(channel):
                 (self.root / "alerts.json").unlink(missing_ok=True)
                 config = {**self.config, "notify_cleared": False, "webhook_url": "https://hooks.example/x",
@@ -396,14 +485,18 @@ class MonitorServiceTest(unittest.TestCase):
                 client = FakeClient()
                 client.state = {"observation": None}
                 service = monitor.Monitor(config, client, notifier, clock=lambda: 0.0)
+                Smtp.password_attempts = 0
                 for _ in range(8):
                     service.poll_once()
-                # The webhook goes first; it gets the one batch at most five times, not on every poll.
-                self.assertEqual(len(opener.requests), 5)
+                # A channel is tried at most five times. When the webhook succeeded at
+                # once, the failing mail channel retried alone instead of repeating it.
+                self.assertEqual(len(opener.requests), webhook_attempts)
+                self.assertEqual(Smtp.password_attempts, 5)
                 self.assertEqual(service.outbox, [])
                 state = json.loads((self.root / "alerts.json").read_text())
                 self.assertEqual([item["id"] for item in state["active"]], ["hub_status"])
                 self.assertEqual(state["undelivered_batches"], 0)
+                self.assertEqual(state["delivery"]["retry_exhausted_batches"], 1)
                 self.assertTrue(state["last_delivery"]["results"][channel].startswith("failed: "))
 
         class Exploding(FakeNotifier):
@@ -460,6 +553,195 @@ class MonitorServiceTest(unittest.TestCase):
                                  ({}, {}, [], []))
                 fresh.poll_once()
                 self.assertEqual(json.loads((self.root / "lib/tracking.json").read_text())["active"], {})
+
+    def test_battery_warning_debounces_escalates_restarts_and_clears_once_per_channel(self):
+        opener, smtp = Opener(), SmtpDouble()
+        config, notifier = self.delivery_notifier(opener, smtp, raise_after=2, clear_after=2)
+        wall, monotonic = [1000.0], [50.0]
+        client = FakeClient()
+        client.state = self.battery_state()
+        service = monitor.Monitor(config, client, notifier, clock=lambda: wall[0],
+                                  monotonic_clock=lambda: monotonic[0])
+
+        # The first warning is debounced; the second consecutive observation raises it once.
+        self.assertEqual(service.poll_once(), [])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls)), (0, 0))
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual([event["event"] for event in service.poll_once()], ["raised"])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls)), (1, 1))
+
+        # Repeating the same VBAT warning is the same incident, not a new burst.
+        for _ in range(2):
+            wall[0] += 15
+            monotonic[0] += 15
+            self.assertEqual(service.poll_once(), [])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls)), (1, 1))
+
+        # Warning to critical escalates the same alert id once on each channel.
+        client.state = self.battery_state("critical", 2.4)
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual([event["event"] for event in service.poll_once()], ["escalated"])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls)), (2, 2))
+
+        # A restart while the fault is raised restores the tracker and does not re-raise it.
+        restarted = monitor.Monitor(config, client, notifier, clock=lambda: wall[0],
+                                    monotonic_clock=lambda: monotonic[0])
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(restarted.poll_once(), [])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls)), (2, 2))
+
+        # Clearing also debounces, then sends exactly one clear to each channel.
+        client.state = self.healthy_state()
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(restarted.poll_once(), [])
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual([event["event"] for event in restarted.poll_once()], ["cleared"])
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(restarted.poll_once(), [])
+
+        self.assertEqual(webhook_log(opener), [
+            ("sensor:vbat", "raised", "1970-01-01T00:16:55Z"),
+            ("sensor:vbat", "escalated", "1970-01-01T00:17:40Z"),
+            ("sensor:vbat", "cleared", "1970-01-01T00:18:25Z"),
+        ])
+        self.assertEqual((len(smtp.send_calls), len(smtp.messages)), (3, 3))
+        mail = [message.get_content() for message in smtp.messages]
+        self.assertRegex(mail[0], r"WARN\s+VBAT warning")
+        self.assertRegex(mail[1], r"FAULT\s+now VBAT critical")
+        self.assertRegex(mail[2], r"OK\s+cleared: VBAT critical")
+
+    def test_failed_channel_retries_after_restart_without_repeating_healthy_channel(self):
+        opener, smtp = Opener(), SmtpDouble(fail=True)
+        config, notifier = self.delivery_notifier(opener, smtp)
+        wall, monotonic = [1000.0], [50.0]
+        client = FakeClient()
+        client.state = self.battery_state()
+        first = monitor.Monitor(config, client, notifier, clock=lambda: wall[0],
+                                monotonic_clock=lambda: monotonic[0])
+        self.assertEqual([event["event"] for event in first.poll_once()], ["raised"])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls), len(smtp.messages)), (1, 1, 0))
+
+        # The webhook's acceptance is journaled with the batch; only mail remains pending.
+        saved = json.loads((self.root / "lib/tracking.json").read_text())
+        self.assertEqual(list(saved["outbox_channels"][0]["channels"]), ["email"])
+        self.assertEqual(saved["outbox_channels"][0]["results"]["webhook"], "ok")
+
+        restarted = monitor.Monitor(config, client, notifier, clock=lambda: wall[0],
+                                    monotonic_clock=lambda: monotonic[0])
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(restarted.poll_once(), [])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls), len(smtp.messages)), (1, 2, 0))
+
+        # When mail recovers, the old raise completes without another webhook copy.
+        smtp.fail = False
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(restarted.poll_once(), [])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls), len(smtp.messages)), (1, 3, 1))
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual(state["delivery"]["last_success"]["results"], {"webhook": "ok", "email": "ok"})
+        self.assertEqual(state["undelivered_batches"], 0)
+
+        # The subsequent clear is a separate incident event and goes once to each channel.
+        client.state = self.healthy_state()
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual([event["event"] for event in restarted.poll_once()], ["cleared"])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls), len(smtp.messages)), (2, 4, 2))
+        self.assertEqual([(item[0], item[1]) for item in webhook_log(opener)],
+                         [("sensor:vbat", "raised"), ("sensor:vbat", "cleared")])
+        self.assertRegex(smtp.messages[0].get_content(), r"WARN\s+VBAT warning")
+        self.assertRegex(smtp.messages[1].get_content(), r"OK\s+cleared: VBAT warning")
+
+    def test_loss_of_hub_alert_and_clear_debounce_survive_restarts(self):
+        opener, smtp = Opener(), SmtpDouble()
+        config, notifier = self.delivery_notifier(opener, smtp, clear_after=2)
+        wall, monotonic = [1000.0], [50.0]
+        client = FakeClient()
+        client.state = self.alert_case_state("hub did not answer")
+        first = monitor.Monitor(config, client, notifier, clock=lambda: wall[0],
+                                monotonic_clock=lambda: monotonic[0])
+        self.assertEqual([(event["event"], event["id"]) for event in first.poll_once()],
+                         [("raised", "hub_status")])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls)), (1, 1))
+
+        # Restarting while kvm-web status is still unavailable does not raise it again.
+        second = monitor.Monitor(config, client, notifier, clock=lambda: wall[0],
+                                 monotonic_clock=lambda: monotonic[0])
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(second.poll_once(), [])
+        self.assertEqual((len(opener.requests), len(smtp.send_calls)), (1, 1))
+
+        # Even the clear debounce count survives a restart; the clear itself is sent once.
+        client.state = self.healthy_state()
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(second.poll_once(), [])
+        third = monitor.Monitor(config, client, notifier, clock=lambda: wall[0],
+                                monotonic_clock=lambda: monotonic[0])
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual([(event["event"], event["id"]) for event in third.poll_once()],
+                         [("cleared", "hub_status")])
+        wall[0] += 15
+        monotonic[0] += 15
+        self.assertEqual(third.poll_once(), [])
+        self.assertEqual([(item[0], item[1]) for item in webhook_log(opener)],
+                         [("hub_status", "raised"), ("hub_status", "cleared")])
+        self.assertEqual((len(smtp.send_calls), len(smtp.messages)), (2, 2))
+
+    def test_delivery_errors_in_state_and_tracking_are_credential_free(self):
+        endpoint = "https://hooks.test/token=ops02-webhook-secret"
+        password = "ops02-smtp-secret"
+        recipient = "private-operations@mail.test"
+        opener = Opener(fail=True, failure_text=f"could not post to {endpoint}")
+        smtp = SmtpDouble(fail=True, failure_text=f"535 {password} rejected for {recipient}")
+        config, notifier = self.delivery_notifier(opener, smtp, webhook_url=endpoint,
+                                                  smtp_password=password, smtp_to=recipient)
+        client = FakeClient()
+        client.state = self.battery_state()
+        service = monitor.Monitor(config, client, notifier, clock=lambda: 1000.0,
+                                  monotonic_clock=lambda: 50.0)
+        service.poll_once()
+
+        state_text = (self.root / "alerts.json").read_text()
+        tracking_text = (self.root / "lib/tracking.json").read_text()
+        history_text = (self.root / "h/history.jsonl").read_text()
+        for secret in (endpoint, password, recipient):
+            self.assertNotIn(secret, state_text + tracking_text + history_text)
+        expected = {"webhook": "failed: URLError", "email": "failed: SMTPException"}
+        state = json.loads(state_text)
+        self.assertEqual(state["delivery"]["last_attempt"]["results"], expected)
+        tracking = json.loads(tracking_text)
+        self.assertEqual(tracking["outbox_channels"][0]["results"], expected)
+
+    def test_version_two_outbox_entries_remain_deliverable_and_become_channel_aware(self):
+        tracking = self.root / "lib/tracking.json"
+        tracking.parent.mkdir(parents=True)
+        tracking.write_text(json.dumps({"version": 2, "outbox": [[[EVENT], 0]], "recent": []}))
+        opener, smtp = Opener(), SmtpDouble(fail=True)
+        config, notifier = self.delivery_notifier(opener, smtp)
+        client = FakeClient()
+        client.state = self.healthy_state()
+        first = monitor.Monitor(config, client, notifier, clock=lambda: 1000.0,
+                                monotonic_clock=lambda: 50.0)
+        first.poll_once()
+        self.assertEqual((len(opener.requests), len(smtp.send_calls), len(smtp.messages)), (1, 1, 0))
+
+        restarted = monitor.Monitor(config, client, notifier, clock=lambda: 1015.0,
+                                    monotonic_clock=lambda: 65.0)
+        smtp.fail = False
+        restarted.poll_once()
+        self.assertEqual((len(opener.requests), len(smtp.send_calls), len(smtp.messages)), (1, 2, 1))
+        self.assertEqual([event["id"] for batch in webhook_batches(opener) for event in batch], ["sensor:fan4"])
 
     def test_a_poll_exception_still_writes_a_fresh_failed_check(self):
         class BrokenClient:

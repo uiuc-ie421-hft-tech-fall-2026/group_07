@@ -16,13 +16,22 @@ function pure(...names) {
 }
 
 test("console triage rules agree with the shared agent cases", () => {
-  const { triageRecommend } = pure("triage_rules.js");
-  const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, "../agent/triage-cases.json"), "utf8"));
-  assert.ok(cases.length >= 8);
+  const context = pure("triage_rules.js");
+  const { triageRecommend } = context;
+  const { cases, catalog } = JSON.parse(fs.readFileSync(path.join(__dirname, "../agent/triage-cases.json"), "utf8"));
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(vm.runInContext("TRIAGE_TESTS", context)), catalog);
+  assert.deepEqual([...new Set(cases.map(item => item.next_test))].sort(), Object.keys(catalog).sort());
   for (const item of cases) {
     const result = triageRecommend(item.observation);
-    assert.equal(result.hypotheses[0].cause, item.cause, item.name);
-    assert.equal(result.next_test.id, item.next_test, item.name);
+    assert.deepEqual(Array.from(result.hypotheses, h => h.cause), item.causes, item.name);
+    const evidence = result.hypotheses[0].evidence;
+    if (item.evidence_prefix === null) assert.equal(evidence.length, 0, item.name);
+    else assert.ok(evidence[0].startsWith(item.evidence_prefix), item.name);
+    assert.ok(Object.hasOwn(catalog, item.next_test), item.name);
+    assert.deepEqual(plain(result.next_test), {
+      id: item.next_test, ...catalog[item.next_test], approval_required: false,
+    }, item.name);
     assert.equal(result.automatic_actions.length, 0, item.name);
     assert.equal(result.destructive_actions_enabled, false, item.name);
     assert.equal(result.next_test.approval_required, false, item.name);
