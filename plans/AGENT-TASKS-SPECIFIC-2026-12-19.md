@@ -679,7 +679,7 @@
 
 <a id="usb02"></a>
 
-- [ ] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
+- [x] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
   - **Open** — [`firmware/pico-hid/code.py`](../group_07_project-main/firmware/pico-hid/code.py) · [`src/hid_link.cpp`](../group_07_project-main/src/hid_link.cpp) → `hid_uart_release_all` · [`tests/test_pico_hid_protocol.py`](../group_07_project-main/tests/test_pico_hid_protocol.py) → `EmulatorTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_pico_hid_protocol.EmulatorTest`
   - **Implement** — Use `firmware/pico-hid/code.py`, `src/hid_link.cpp` and `tests/test_pico_hid_protocol.py`. Exercise held modifiers and buttons through silence, UART corruption, close, reconnect and concurrent slow HTTP actions. Cover firmware 1.1 status and absolute pointer.

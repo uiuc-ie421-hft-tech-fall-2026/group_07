@@ -509,7 +509,7 @@
 
 <a id="usb02"></a>
 
-- [ ] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
+- [x] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
   - **Implement** — Use `firmware/pico-hid/code.py`, `src/hid_link.cpp` and `tests/test_pico_hid_protocol.py`. Exercise held modifiers and buttons through silence, UART corruption, close, reconnect and concurrent slow HTTP actions. Cover firmware 1.1 status and absolute pointer.
   - **Verify** — `make test-pico-hid test-kvm-api test-system`. Verify all-up before the next client can act, stale status clears and no stale pointer move survives. Measure simulated release latency separately.
   - **Write up** — Host test traces and on-device W07 criteria.
