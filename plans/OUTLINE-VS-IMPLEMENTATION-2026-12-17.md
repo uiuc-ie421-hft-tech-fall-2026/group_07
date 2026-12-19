@@ -172,12 +172,12 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. |
-| Panels appear/hide by capability flags | **Partial** | The mechanism exists but the flags themselves are hardcoded false (register issue #17) — panels can't trust them yet. |
+| Panels appear/hide by capability flags | **Built** | Flags now report configured truth recomputed per request (merged 2026-12-18, docs/CAPABILITIES.md — a true flag is configuration, not target-side proof) — the hardcoded-false defect is closed. Undeployed at snapshot time; panels trusting them end-to-end unverified. |
 | Auth session required for mutating UI | **Live** | |
 | CAD highlight + audit + triage in one machine view | **Deployed** | Servers/machine view composition exists. |
 | Site-map stretch stub | **Built** | Far beyond a stub: versioned 2D scale elevation + 3D aisle walk. Never laid out for the real rack. |
 
-**Verdict: exceeds the original ask in composition; the capability-flag honesty bug is the one real defect.**
+**Verdict: exceeds the original ask in composition; the capability-flag honesty defect is closed in main (2026-12-18) — what remains is deploying it and proving panels act on honest flags.**
 
 ---
 
@@ -201,7 +201,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Daily routine checks with dated reports | post-pivot growth | **Built**, live on hub | D3 above. |
 | Hung-host recovery playbook | post-pivot growth | **Built** | Never run on a target. |
 | Rack elevation 2D + 3D datacenter walk | S8 stretch, over-delivered | **Built** | Not yet laid out for the real rack. |
-| X10DRU as second managed server | lab growth | **Partial** | vmedia manual proof only 2026-12-16 (hand-driven CGI/scripts); rescue boot done manually; hub-driven boot **built but never run live** — orchestrated boot flow merged 2026-12-18, fake-verified only, X10 live run pending (issue #4); 0.9 V VBAT warning open. |
+| X10DRU as second managed server | lab growth | **Partial** | Read-only product-path verification passed live 2026-12-18 (plans/X10-LIVE-VERIFICATION-2026-12-18.md): fan mode/duty reads, vmedia status, console screenshot, bridge readiness, boot-flag reads — all through the deployed product. Mutations remain unproven: no fan write, no hub-driven mount/eject, no opened console session with input, no image boot (issue #4). vmedia before that was manual proof only; rescue boot done manually; 0.9 V VBAT warning open. |
 | KVM16 16-port KVM appliance hardware line | hardware ambition | **Design only** | Carrier PCB not fabricable as routed (147 unrouted, rivet limit) — redesign-level blocker; USB selector worse; gadget power-profile mismatch identified. |
 | X10DRU 3U chassis line | hardware ambition | **Design only** | Rev C.5 committed 2026-12-17; fabrication release false pending ~21 measurement HOLDs. |
 | VGA switcher boards (3-in/4-in) | hardware ambition | **Design only** | Variant undecided; USB switching unimplemented; EDID unverified. |
