@@ -52,6 +52,11 @@ bool auth_consume_confirm_token(const std::string &token, const std::string &use
 // which kvm-web writes to KVM_AUDIT_TOKEN_PATH at startup. A session never counts.
 bool auth_internal_token_valid(const struct mg_http_message *hm);
 
+// True if the request carries the netboot service token (X-KVM-Netboot-Token), which
+// kvm-web writes to KVM_NETBOOT_TOKEN_PATH at startup. The token authorizes exactly the
+// netboot menu writes (select and clear) and nothing else; a session never counts.
+bool auth_netboot_token_valid(const struct mg_http_message *hm);
+
 // True if role is admin (case-sensitive per catalog: "admin").
 bool auth_is_admin(const AuthUser &u);
 

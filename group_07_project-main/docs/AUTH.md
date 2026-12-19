@@ -41,6 +41,10 @@ Local services append records to the audit log with `POST /api/audit/internal`. 
 
 `source` (a service name such as `kvm-hub`), `action` (lower-case, up to 64 characters of letters, digits, `_`, `.`, `-`) and `result` (lower-case word, up to 32) are required; `user` (up to 64 characters, defaults to `source`), `target` (up to 256) and `meta` (a JSON object, at most 4096 bytes once written) are optional, and no other field is accepted. Control characters are refused. kvm-web sets `ts`, `request_id` and `via` itself (`via` is always `internal`, and `meta.source` is always the `source` given), appends the record like its own, and answers `{"status":"ok","request_id":…}`. The body may be at most 8 KiB (`413` otherwise); an invalid one gets `400 invalid_record` and writes nothing. The log stays append-only: there is no route to change or remove a record.
 
+### The netboot write grant
+
+Local services arm and restore the netboot menu with `POST /api/boot/select` and `POST /api/boot/clear`. kvm-web writes a fresh random token to `/run/kvm/netboot.token` (mode 0600; `KVM_NETBOOT_TOKEN_PATH`, or `off` to disable the grant) every time it starts, beside the monitor token. A service request must carry it in `X-KVM-Netboot-Token`, come from a loopback address, and carry no `X-Forwarded-For`, `X-Forwarded-Host` or `Forwarded` header — the same discipline as the internal audit token, because a session-bypassing write credential must not work through anything Caddy forwards. The token authorizes exactly those two writes and nothing else: it is not a read credential and it opens no other write. A bad token on the two writes is rejected outright rather than falling through to session auth — an explicit bad credential must surface, not silently degrade. Sessions keep full access to both routes either way, and the audit log names service writes `netboot-service` rather than anonymous. kvm-hub's experiment orchestrator is the consumer: arming the bench image before a measured run and clearing back to the local disk afterwards.
+
 ## Password management
 
 To replace the single admin record manually:
@@ -101,6 +105,7 @@ Cookie: `kvm_session`; HttpOnly, SameSite=Strict, and Secure for the installed s
 | `KVM_SESSION_RECHECK_S` | `30` | how often open keyboard/mouse and BMC console sockets recheck their session |
 | `KVM_MONITOR_TOKEN_PATH` | `/run/kvm/monitor.token` | read-only token for the hub monitor (`docs/MONITOR.md`); `off` disables it |
 | `KVM_AUDIT_TOKEN_PATH` | `audit.token` beside the monitor token | token for `POST /api/audit/internal`; `off` disables the route |
+| `KVM_NETBOOT_TOKEN_PATH` | `netboot.token` beside the monitor token | token for the two netboot menu writes; `off` disables the grant |
 | `KVM_AUTH_DISABLED` | unset; installed service sets `0` | `1` disables auth for lab bring-up |
 | `KVM_COOKIE_SECURE` | unset; installed service sets `1` | force Secure cookie |
 | `LISTEN_ADDR` | `127.0.0.1` | bind address; an IPv6 one works too (`::` or `[::]` takes IPv4 as well, as `::ffff:a.b.c.d`, which still counts as loopback for `127.0.0.1`) |

@@ -39,6 +39,7 @@ int g_session_ttl = kDefaultTtlSec;
 bool g_auth_disabled = false;
 std::string g_monitor_token;  // empty: the monitor token is disabled
 std::string g_internal_token;  // empty: POST /api/audit/internal is disabled
+std::string g_netboot_token;   // empty: the netboot write grant is disabled
 
 // Short-lived WHEP tokens from GET /api/video/token, for players that cannot send
 // the session cookie. Each is bound to the session that asked for it and ends with
@@ -616,6 +617,14 @@ void auth_init() {
   const std::string internal_path = env_or("KVM_AUDIT_TOKEN_PATH", internal_default.c_str());
   g_internal_token = internal_path != "off" ? write_service_token(internal_path, "audit") : "";
 
+  // Likewise a token for local services that arm and restore the netboot menu through
+  // POST /api/boot/select and POST /api/boot/clear -- exactly those two writes and
+  // nothing else. By default it sits beside the monitor token.
+  const std::string netboot_default = monitor_path != "off" && monitor_slash != std::string::npos
+      ? monitor_path.substr(0, monitor_slash + 1) + "netboot.token" : "/run/kvm/netboot.token";
+  const std::string netboot_path = env_or("KVM_NETBOOT_TOKEN_PATH", netboot_default.c_str());
+  g_netboot_token = netboot_path != "off" ? write_service_token(netboot_path, "netboot") : "";
+
   std::cout << "Auth: conf=" << g_auth_conf
             << " sessions=" << g_session_dir
             << " disabled=" << (g_auth_disabled ? "yes" : "no") << std::endl;
@@ -930,6 +939,11 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
 bool auth_internal_token_valid(const struct mg_http_message *hm) {
   return token_matches(mg_http_get_header((struct mg_http_message *)hm, "X-KVM-Internal-Token"),
                        g_internal_token);
+}
+
+bool auth_netboot_token_valid(const struct mg_http_message *hm) {
+  return token_matches(mg_http_get_header((struct mg_http_message *)hm, "X-KVM-Netboot-Token"),
+                       g_netboot_token);
 }
 
 bool auth_is_admin(const AuthUser &u) { return u.role == "admin"; }

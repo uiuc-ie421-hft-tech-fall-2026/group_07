@@ -515,6 +515,7 @@ class NetbootApiTest(unittest.TestCase):
             self.assertEqual(json.loads(self.request("/api/boot-images")[2])["catalogStatus"], "degraded")
             for path, method, data in (
                 ("/api/boot/select", "POST", {"id": local["id"]}),
+                ("/api/boot/clear", "POST", {}),
                 ("/api/boot-images/import", "POST", {"source": "local", "filename": "local.img", "name": "Again"}),
                 ("/api/boot-images/upload/start", "POST", {"filename": "new.img", "size": 6}),
                 (f"/api/boot-images/{local['id']}", "DELETE", None),
@@ -879,3 +880,153 @@ class NetbootApiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetbootServiceGrantTest(unittest.TestCase):
+    """The netboot-write service grant (#76): X-KVM-Netboot-Token authorizes exactly
+    POST /api/boot/select and POST /api/boot/clear, nothing else, and a bad token on those
+    paths never falls through to session auth."""
+
+    def setUp(self):
+        password = "grant-test-password"
+        salt = b"grant-test-salt"
+        digest = hashlib.sha256(salt + password.encode()).hexdigest()
+        encoded = f"sha256${salt.hex()}${digest}"
+        self.temp = tempfile.TemporaryDirectory(prefix="netboot-grant-")
+        self.addCleanup(self.temp.cleanup)
+        conf = Path(self.temp.name) / "auth.conf"
+        conf.write_text(f"operator:{encoded}:operator\n")
+        conf.chmod(0o600)
+        env = {"KVM_AUTH_DISABLED": "0", "KVM_AUTH_CONF": str(conf), "KVM_COOKIE_SECURE": "0"}
+        self.server = ServerFixture(extra_env=env)
+        self.addCleanup(self.server.stop)
+        self.server.start()
+        status, headers, body = self.server.request("/api/auth/login", "POST", {
+            "username": "operator", "password": password
+        })
+        self.assertEqual(status, 200, body)
+        self.session = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+        (self.server.images / "bench.img").write_bytes(b"bench image" * 32)
+        status, _, body = self.server.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "bench.img", "name": "Bench"
+        }, self.session)
+        self.assertEqual(status, 201, body)
+        self.image = json.loads(body)["image"]
+
+    def token(self):
+        path = self.server.root / "run" / "netboot.token"
+        self.assertTrue(path.exists(), "kvm-web did not write the netboot service token")
+        return path.read_text().strip()
+
+    def select(self, image_id, headers):
+        return self.server.request("/api/boot/select", "POST", {"id": image_id}, headers)
+
+    def clear(self, headers):
+        return self.server.request("/api/boot/clear", "POST", {}, headers)
+
+    def current_id(self):
+        status, _, body = self.server.request("/api/netboot", headers=self.session)
+        self.assertEqual(status, 200)
+        current = json.loads(body).get("current")
+        return current.get("id") if isinstance(current, dict) else None
+
+    def test_the_token_is_written_mode_0600_and_selects_without_a_session(self):
+        token = self.token()
+        path = self.server.root / "run" / "netboot.token"
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+        grant = {"X-KVM-Netboot-Token": token}
+        status, _, body = self.select(self.image["id"], grant)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.current_id(), self.image["id"])
+        # The audit names the credential, not "anonymous".
+        audit = (self.server.root / "audit.jsonl").read_text()
+        service_events = [json.loads(line) for line in audit.splitlines()
+                          if "netboot_request" in line and "/api/boot/select" in line]
+        self.assertTrue(any(event.get("user") == "netboot-service" for event in service_events),
+                        service_events)
+
+    def test_clear_restores_the_local_disk_default_without_a_session(self):
+        grant = {"X-KVM-Netboot-Token": self.token()}
+        status, _, _ = self.select(self.image["id"], grant)
+        self.assertEqual(status, 200)
+        _, _, menu = self.server.request("/boot/menu.ipxe", headers=self.session)
+        self.assertIn(f"choose --default {self.image['id']} ".encode(), menu)
+        status, _, body = self.clear(grant)
+        self.assertEqual(status, 200, body)
+        self.assertIsNone(self.current_id())
+        _, _, menu = self.server.request("/boot/menu.ipxe", headers=self.session)
+        self.assertIn(b"choose --default boot_local ", menu)
+        # Clearing again is idempotent, not an error.
+        status, _, _ = self.clear(grant)
+        self.assertEqual(status, 200)
+
+    def test_a_bad_token_is_rejected_and_never_falls_through_to_a_session(self):
+        bad = {"X-KVM-Netboot-Token": "0" * 64}
+        status, _, _ = self.select(self.image["id"], bad)
+        self.assertEqual(status, 401)
+        self.assertIsNone(self.current_id())
+        # Even with a valid session cookie present, the explicit bad credential wins:
+        # silently degrading to the session would hide a misconfigured service.
+        both = {"X-KVM-Netboot-Token": "0" * 64, "Cookie": self.session["Cookie"]}
+        status, _, _ = self.select(self.image["id"], both)
+        self.assertEqual(status, 401)
+        self.assertIsNone(self.current_id())
+        # And on the clear path likewise.
+        status, _, _ = self.clear(bad)
+        self.assertEqual(status, 401)
+
+    def test_forwarded_requests_are_refused_even_with_a_valid_token(self):
+        """A session-bypassing write credential must not work through anything Caddy forwards:
+        the forwarding headers themselves disqualify the request, token or not."""
+        grant = {"X-KVM-Netboot-Token": self.token(), "X-Forwarded-For": "203.0.113.9"}
+        status, _, _ = self.select(self.image["id"], grant)
+        self.assertEqual(status, 401)
+        self.assertIsNone(self.current_id())
+        grant = {"X-KVM-Netboot-Token": self.token(), "Forwarded": "for=203.0.113.9"}
+        status, _, _ = self.clear(grant)
+        self.assertEqual(status, 401)
+
+    def test_the_token_grants_nothing_else(self):
+        grant = {"X-KVM-Netboot-Token": self.token()}
+        # Not a read: GETs need a real credential.
+        status, _, _ = self.server.request("/api/netboot", headers=grant)
+        self.assertEqual(status, 401)
+        # Not another write: imports still need a session.
+        status, _, _ = self.server.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "bench.img", "name": "Other"
+        }, grant)
+        self.assertEqual(status, 401)
+        # Not even a GET on the scoped paths themselves (they are POST-only anyway).
+        status, _, _ = self.server.request("/api/boot/select", "GET", None, grant)
+        self.assertEqual(status, 401)
+
+    def test_sessions_keep_full_access_without_the_token(self):
+        status, _, _ = self.select(self.image["id"], self.session)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.current_id(), self.image["id"])
+        status, _, _ = self.clear(self.session)
+        self.assertEqual(status, 200)
+        self.assertIsNone(self.current_id())
+
+    def test_a_wrong_token_file_disables_the_grant_but_not_sessions(self):
+        # KVM_NETBOOT_TOKEN_PATH=off means no grant exists at all: only sessions write.
+        env = {"KVM_AUTH_DISABLED": "0", "KVM_AUTH_CONF": str(Path(self.temp.name) / "auth.conf"),
+               "KVM_COOKIE_SECURE": "0", "KVM_NETBOOT_TOKEN_PATH": "off"}
+        with ServerFixture(extra_env=env) as server:
+            status, headers, body = server.request("/api/auth/login", "POST", {
+                "username": "operator", "password": "grant-test-password"
+            })
+            self.assertEqual(status, 200, body)
+            session = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+            (server.images / "bench.img").write_bytes(b"bench image" * 32)
+            status, _, body = server.request("/api/boot-images/import", "POST", {
+                "source": "local", "filename": "bench.img", "name": "Bench"
+            }, session)
+            self.assertEqual(status, 201, body)
+            image = json.loads(body)["image"]
+            self.assertFalse((server.root / "run" / "netboot.token").exists())
+            status, _, _ = server.request("/api/boot/select", "POST", {"id": image["id"]},
+                                          {"X-KVM-Netboot-Token": "0" * 64})
+            self.assertEqual(status, 401)
+            status, _, _ = server.request("/api/boot/select", "POST", {"id": image["id"]}, session)
+            self.assertEqual(status, 200)

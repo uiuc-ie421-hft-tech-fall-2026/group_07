@@ -90,6 +90,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bootRefreshBtn = document.getElementById("refresh-boot-images");
   const netbootToggleBtn = document.getElementById("netboot-toggle");
   const bootCurrentImage = document.getElementById("boot-current-image");
+  const bootClearSelectionBtn = document.getElementById("boot-clear-selection");
   const netbootServiceStatus = document.getElementById("netboot-service-status");
   const netbootServiceDetails = document.getElementById("netboot-service-details");
   const usbProfileStatus = document.getElementById("usb-profile-status");
@@ -1210,7 +1211,28 @@ document.addEventListener("DOMContentLoaded", async () => {
       const label = image.name || image.filename || "Image selected";
       bootCurrentImage.textContent = image.source ? `${label} · ${sourceLabel(image.source)}` : label;
     }
+    if (bootClearSelectionBtn) bootClearSelectionBtn.hidden = !selectedBootImageId;
     renderBootImages();
+  }
+
+  async function clearBootImageSelection(button) {
+    if (button) button.disabled = true;
+    setBootSourceStatus("Restoring local-disk boot…");
+    try {
+      await requestBootJson("/api/boot/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      renderCurrentBootImage(null);
+      setBootSourceStatus("Next PXE boot uses the local disk.", "success");
+      await Promise.allSettled([loadBootCatalog(), loadNetbootStatus()]);
+    } catch (error) {
+      setBootSourceStatus(`Could not restore local-disk boot: ${error.message}`, "error");
+      console.error("Could not clear the network boot selection:", error);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   async function loadCurrentBootImage() {
@@ -1569,6 +1591,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   if (bootRefreshBtn) bootRefreshBtn.addEventListener("click", refreshBootData);
   if (netbootToggleBtn) netbootToggleBtn.addEventListener("click", toggleNetboot);
+  if (bootClearSelectionBtn) bootClearSelectionBtn.addEventListener("click", () => clearBootImageSelection(bootClearSelectionBtn));
 
   // ==========================================
   // 5. HID / WEBSOCKET Logic (RESTORED OLD LOGIC)

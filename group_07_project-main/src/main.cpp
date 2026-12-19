@@ -669,6 +669,13 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         }
 
         // Gate APIs, WebSockets, and static files (except the login allowlist).
+        // The netboot service credential is scoped to exactly the two menu writes; a bad
+        // one on those paths is rejected outright, a valid one passes both gates below.
+        const int netboot_service = netboot_service_auth(c, hm);
+        if (netboot_service < 0) {
+            reply_unauthorized(c);
+            return;
+        }
         if (!auth_is_public(hm)) {
             AuthUser user;
             const struct mg_str *nbd_header = mg_http_get_header(hm, "X-KVM-NBD-Authorized");
@@ -677,7 +684,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             const bool nbd_client = mg_match(hm->uri, mg_str("/ws/client"), NULL) &&
                 std::strcmp(peer_ip, "127.0.0.1") == 0 && nbd_header &&
                 mg_strcmp(*nbd_header, mg_str("yes")) == 0;
-            if (!nbd_client && !auth_check(hm, &user)) {
+            if (!nbd_client && netboot_service != 1 && !auth_check(hm, &user)) {
                 if ((mg_strcasecmp(hm->method, mg_str("GET")) == 0 ||
                      mg_strcasecmp(hm->method, mg_str("HEAD")) == 0) &&
                     (mg_match(hm->uri, mg_str("/"), NULL) ||
@@ -695,7 +702,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                                 mg_strcasecmp(hm->method, mg_str("OPTIONS")) == 0) &&
                                !mg_match(hm->uri, mg_str("/control"), NULL) &&
                                !mg_match(hm->uri, mg_str("/ws/client"), NULL);
-            if (!nbd_client && !reads && !auth_can_control(user)) {
+            if (!nbd_client && netboot_service != 1 && !reads && !auth_can_control(user)) {
                 reply_json_error(c, 403, "forbidden", "operator role required");
                 return;
             }
@@ -703,7 +710,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
 
         AuthUser session;
         bool have_session = auth_check(hm, &session);
-        const std::string audit_user = have_session ? session.user : "anonymous";
+        // A service write is not anonymous: the audit names the credential that authorized it.
+        const std::string audit_user = have_session ? session.user
+            : netboot_service == 1 ? "netboot-service" : "anonymous";
 
         if (audit_handle_http(c, hm)) return;
         if (memory_findings_handle_http(c, hm, audit_user)) return;
