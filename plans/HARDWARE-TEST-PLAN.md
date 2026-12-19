@@ -161,21 +161,14 @@ Needs: a hub token with `nbd` scope, the `/ca.crt` file, and a **spare** USB sti
 
 ### T5. Motherboard pins (the operator must be present)
 
-0. **Set the pins.** On the hub, `apt install gpiod` and run `gpioinfo`. Pick header lines from the board pinout and write them in `config/gpio_pinout.conf` by line name (for example `POWER_PIN=PH9`) or as `gpiochipN:line` (`docs/GPIO.md`). Restart kvm-web. Its log shows each pin as held, and `gpioinfo` lists those lines as used by `"kvm-web"`.
-1. **Bench first, target unplugged.** Put an LED or a multimeter on each opto output.
-   - At idle all outputs are released.
-   - `POST /api/reset` gives one pulse of `RESET_PULSE_MS`.
-   - Restart kvm-web, then reboot the hub. No output pulses or sticks.
-   - Pull the hub's power mid-pulse. Note what the opto does.
-2. Wire the opto outputs in parallel with the case buttons on the X9 front-panel header. Wire LED sense to the power-LED pins.
-3. Power LED: with the target on and off, `/api/power/state` reports `on`/`off`. If it's inverted, flip `POWER_LED_ACTIVE_HIGH`.
-4. With the target off: power `on` boots it. With the OS up: `off` shuts down gracefully. `reset` restarts. `cycle` goes off and on. A second action while one runs gets 409.
-5. **CMOS:** photograph every BIOS page first.
-   - Target on: `cmos-clear` returns 409 and nothing pulses.
-   - Target off: get a confirm token, clear, and boot. The BIOS shows defaults.
-   - Restore the settings from the photos.
+**December 19 correction for X9SPU-F and X10DRU-XLL.** Use [W08 for the board manuals, wiring, dummy-load checks and return to a safe state](MANUAL-CHECKLIST-2026-12-19.md#gpio). The earlier procedure assumed that a host reporting off was sufficient to clear CMOS. Both manuals require AC removal. The X10 also requires battery removal.
 
-**Pass:** steps 3–5, and step 1 showed no stray pulse. This closes **M2** and **P4**.
+1. Keep the target physically disconnected. Confirm the 40-pin orientation, kernel offset, optically isolated normally open outputs and controller-side electrical levels. Use a dummy circuit to observe individual pulses and release. Test supply loss and stuck input on a separate bench fixture. Do not pull power on the production hub.
+2. On a verified passive front-panel breakout, install one qualified isolated contact in parallel with the corresponding case switch. Follow W08 for isolation and service sequencing. Check the original button, then each separately authorized product action, with an observer and a known return to normal boot. Never assume the server picker reroutes a physical cable.
+3. Compare LED sense with actual known on and off states. If ambiguous leave the input disabled. Never connect a front-panel LED rail directly to the hub. Keep concurrent-operation, busy refusal and failure-path tests on fakes.
+4. Leave JBT1 disconnected and `CMOS_CLEAR_PIN=-1`. Exercise on, unknown, stale state, expired confirmation and release on the hardware shim. Keep actual CMOS recovery in the board-specific local service procedure.
+
+**Record each result separately.** A working power switch does not close reset, LED, release-on-loss or the CMOS requirement. Keep M2 partial until the remaining scope is resolved.
 
 ### T6. VGA video through the capture node (needs 3.2 written and the capture parts)
 
