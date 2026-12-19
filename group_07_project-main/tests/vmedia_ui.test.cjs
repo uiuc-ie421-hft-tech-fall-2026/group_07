@@ -17,6 +17,10 @@ test("the status line says what the virtual CD holds", () => {
   assert.equal(statusLine({ devices: [{ media_types: ["CD"], inserted: false },
     { media_types: ["DVD"], inserted: true, image: "smb://a/v/c.iso" }] }),
     "The virtual CD holds smb://a/v/c.iso.");
+  assert.equal(statusLine({ devices: [{ media_types: ["CD"], inserted: null, state: "unavailable",
+    state_reason: "the member read redirected to a missing resource" }] }),
+    "The virtual CD state is unavailable: the member read redirected to a missing resource.");
+  assert.equal(statusLine({ devices: [{ media_types: ["CD"] }] }), "The virtual CD state is uncertain.");
 });
 
 test("the form starts at the first source and explains why it is hidden", () => {

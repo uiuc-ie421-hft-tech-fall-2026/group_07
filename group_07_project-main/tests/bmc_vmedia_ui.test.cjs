@@ -17,6 +17,7 @@ test("the BMC tab sends confirmed virtual CD actions through kvm-web", async () 
   const document = documentDouble(nodes);
   const requests = [];
   const confirmations = [];
+  let statusReads = 0;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/bmc_vmedia.js"), "utf8"), {
     document,
     Option: function (label, value) { return { label, value }; },
@@ -26,8 +27,12 @@ test("the BMC tab sends confirmed virtual CD actions through kvm-web", async () 
       requests.push([url, method, options && options.body]);
       let body;
       if (url === "/hub/api/vmedia") body = { can_mount: true, servers: [{ server: "x9", sources: ["smb://hub/vmedia/"] }] };
-      else if (method === "GET") body = { devices: [{ media_types: ["CD"], inserted: false }] };
-      else {
+      else if (method === "GET") {
+        statusReads += 1;
+        body = statusReads === 1 ? { devices: [{ media_types: ["CD"], inserted: null, state: "contradictory",
+          state_reason: "Inserted is false while an image is still reported" }] } :
+          { devices: [{ media_types: ["CD"], inserted: false }] };
+      } else {
         const payload = JSON.parse(options.body);
         body = payload.action === "boot" ? { image: payload.image,
           mount: { image: payload.image, inserted: true },
@@ -42,6 +47,8 @@ test("the BMC tab sends confirmed virtual CD actions through kvm-web", async () 
   assert.equal(nodes["bmc-vmedia-server"].value, "x9");
   assert.equal(nodes["bmc-vmedia-image"].value, "smb://hub/vmedia/");
   assert.ok(requests.some(([url]) => url === "/api/bmc/virtual-media?server=x9"));
+  assert.equal(nodes["bmc-vmedia-status"].textContent,
+    "The virtual CD state is contradictory: Inserted is false while an image is still reported.");
 
   nodes["bmc-vmedia-image"].value = "smb://hub/vmedia/rescue.iso";
   await nodes["bmc-vmedia-insert"].listeners.click();

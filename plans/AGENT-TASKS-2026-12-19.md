@@ -356,7 +356,7 @@
 
 <a id="med03"></a>
 
-- [ ] **MED03 · Test generation-specific media reporting** · P1 · No preceding task
+- [x] **MED03 · Test generation-specific media reporting** · P1 · No preceding task
   - **Implement** — In `services/kvm-mcp/aten_web.py` and `vmedia.py` within that directory, add redacted fixtures for X9 device numbering, X10 redirected reads, absent OEM resources and a valid Redfish path. Keep source allowlisting and method labels.
   - **Verify** — `make test-bmc-mcp`. Check inserted, empty, contradictory or unavailable state and disallowed share. Never report a CGI acknowledgement alone as OS boot.
   - **Write up** — Per-generation detection and fallback matrix.

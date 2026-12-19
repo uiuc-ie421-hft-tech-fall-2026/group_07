@@ -16,6 +16,11 @@
   function statusLine(status) {
     const cd = cdDevice(status);
     if (!cd) return "This BMC reports no virtual CD drive.";
+    if (cd.inserted !== true && cd.inserted !== false) {
+      const state = typeof cd.state === "string" && cd.state ? cd.state : "uncertain";
+      const reason = typeof cd.state_reason === "string" && cd.state_reason ? ": " + cd.state_reason : "";
+      return "The virtual CD state is " + state + reason + ".";
+    }
     if (!cd.inserted) return "The virtual CD is empty.";
     const image = cd.image || (status.share && status.share.image);
     return "The virtual CD holds " + (image || "an image") + ".";
