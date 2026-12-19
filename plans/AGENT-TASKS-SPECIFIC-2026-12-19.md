@@ -960,7 +960,7 @@
 
 <a id="fan02"></a>
 
-- [ ] **FAN02 · Distinguish attempted restore from confirmed hand-back** · P0 · After [FAN01](#fan01)
+- [x] **FAN02 · Distinguish attempted restore from confirmed hand-back** · P0 · After [FAN01](#fan01)
   - **Open** — [`services/kvm-bmc/fans.py`](../group_07_project-main/services/kvm-bmc/fans.py) → `release` · [`web/fan_control.js`](../group_07_project-main/web/fan_control.js) · [`tests/test_bmc_fans.py`](../group_07_project-main/tests/test_bmc_fans.py) → `SidecarFanApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_fans.SidecarFanApiTest`
   - **Implement** — In `services/kvm-bmc/main.py` and `web/fan_control.js` make the selected sidecar identity, last good sample, controller owner, restore pending and last confirmed mode visible. Do not conflate raw MCP duty with closed-loop control.

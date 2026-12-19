@@ -52,11 +52,14 @@ class BmcSidecarTest(unittest.TestCase):
         health = get("/health")
         self.assertTrue(health["reachable"])
         self.assertEqual(health["power"]["state"], "on")
+        self.assertEqual(cache.snapshot()["sample_age_s"], 0.0)
+        self.assertEqual(cache.snapshot()["last_good_sample_at"], cache.snapshot()["observed_at"])
         self.assertEqual(get("/sensors")["sensors"][0]["value"], 24.1)
         self.assertEqual(get("/events")["events"][0]["message"], "Fan low")
         self.assertEqual(get("/events?since=2026-11-15T13:00:00Z")["events"], [])
         ticks[0] += 7
         self.assertTrue(get("/health")["stale"])
+        self.assertEqual(cache.snapshot()["sample_age_s"], 7.0)
         FakeClient.fail = True
         cache.poll_once()
         error = get("/health")

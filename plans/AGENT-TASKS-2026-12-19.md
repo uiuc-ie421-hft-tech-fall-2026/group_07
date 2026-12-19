@@ -721,7 +721,7 @@
 
 <a id="fan02"></a>
 
-- [ ] **FAN02 · Distinguish attempted restore from confirmed hand-back** · P0 · After [FAN01](#fan01)
+- [x] **FAN02 · Distinguish attempted restore from confirmed hand-back** · P0 · After [FAN01](#fan01)
   - **Implement** — In `services/kvm-bmc/main.py` and `web/fan_control.js` make the selected sidecar identity, last good sample, controller owner, restore pending and last confirmed mode visible. Do not conflate raw MCP duty with closed-loop control.
   - **Verify** — `make test-bmc-sidecar test-bmc-fans` and `node --test tests/fan_control_ui.test.cjs`. Inject three stale samples, write refusal, target swap and interrupted restore. Suppress control while identity is uncertain.
   - **Write up** — Operator messages, sidecar limitations and independent cooling fallback.
