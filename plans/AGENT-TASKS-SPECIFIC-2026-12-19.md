@@ -1125,7 +1125,7 @@
 
 <a id="ag02"></a>
 
-- [ ] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
+- [x] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
   - **Open** — [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `continue_test` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — Implement the selected context in `services/kvm-hub/playbook.py` and `hub.py`. Preserve the existing expected-test check. Store the verified target in the session and refuse a changed target at follow-up, image inspection and verification. Do not infer a new host from the current list.
@@ -1133,6 +1133,7 @@
   - **Check the result** — Pause a read of A, replace its endpoint, select B and finish the old read. No result may be appended to B. Check counters for zero calls to B and zero follow-up calls to the replacement. A valid unchanged session should continue.
   - **Verify** — `make test-playbook test-hub-gateway`. Use two BMCs, no explicit server, rename, replacement, local-only observation, takeover during a pending read and a valid second step. Count per-server calls.
   - **Write up** — Session trace showing preflight, first test, verification and stop reasons.
+  - **Result · 2026-12-19** — [Issue #77](https://github.com/ShadoHax/ie421fa26/issues/77) persists validated `target` (`server`, `inventory_id`, non-secret `endpoint_revision`) in `Playbook` sessions and re-verifies it before preview, start, follow-up, image inspection and outcome verification. `PlaybookTest` (22/22) and `PlaybookTargetBindingApiTest` (`test-hub-gateway` 180/180) cover zero/one/two targets, missing alias, drift, in-place replacement, unlinked local LEDs, legacy targetless sessions, paused-read replacement with takeover/switch to B, and per-server call counts. AG03 UI binding and R10 live acceptance remain open.
 
 <a id="ag03"></a>
 
