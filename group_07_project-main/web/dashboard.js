@@ -16,19 +16,21 @@
 const DASH_CONSOLE_ID = "@console";
 const DASH_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;  // bmc-targets.ini names
 const DASH_REFRESH_MS = 60000;
-const DASH_LABELS = { unreachable: "Unreachable", attention: "Needs attention", off: "Powered off", ok: "Healthy",
+const DASH_LABELS = { unreachable: "Unreachable", off: "Powered off", ok: "Healthy",
   unknown: "Not checked yet" };
 const DASH_SOURCES = { "bmc preview": "BMC preview", "hub browser console": "browser console", capture: "hub capture" };
 
 // --- pure helpers (exported for tests) ---------------------------------------------------------
 
 // The same states and tones as the Servers page (servers.js toneFor and stateLabel).
+function dashCriticalAttention(server) {
+  return (server?.attention || []).some((item) => /critical|fault|non-recoverable/i.test(item));
+}
+
 function dashTone(server) {
   if (!server) return "unknown";
   if (server.state === "unreachable") return "fault";
-  if (server.state === "attention") {
-    return (server.attention || []).some((item) => /critical|fault|non-recoverable/i.test(item)) ? "fault" : "warn";
-  }
+  if (server.state === "attention") return dashCriticalAttention(server) ? "fault" : "warn";
   if (server.state === "ok") return "ok";
   if (server.state === "off") return "off";
   return "unknown";
@@ -37,7 +39,15 @@ function dashTone(server) {
 function dashStateLabel(server) {
   if (!server) return DASH_LABELS.unknown;
   if (server.checking && !server.checked) return "Checking…";
+  if (server.state === "attention") return (dashCriticalAttention(server) ? "CRITICAL" : "WARNING") + " - needs attention";
   return DASH_LABELS[server.state] || server.state || "Unknown";
+}
+
+// The tile dot is a power indicator, like the fleet dot on the Servers page.
+function dashPowerIndicator(power) {
+  const value = String(power || "").toLowerCase();
+  const state = value === "on" || value === "off" ? value : "unknown";
+  return { state, label: state === "unknown" ? "Power unknown" : "Power " + state };
 }
 
 function dashAge(seconds) {
@@ -115,6 +125,7 @@ function dashTileModel(name, server, snap, elapsed = 0, loading = false) {
     tone: dashTone(server),
     label: dashStateLabel(server),
     power: server?.power || null,
+    powerIndicator: dashPowerIndicator(server?.power),
     hottest: dashHottest(server),
     attention: attention.shown,
     more: attention.more,
@@ -192,16 +203,18 @@ function createDashboard(env) {
       href: model.details.href,
       "aria-label": model.details.label },
       model.image ? img : el("span", { class: "dash-noshot", text: model.loading ? "Taking a snapshot…" : "No snapshot" }));
-    const facts = [model.power ? `Power ${model.power}` : "Power unknown", model.hottest ? `Hottest ${model.hottest}` : null]
-      .filter(Boolean);
+    // Power is the dot (and the note next to it when unknown), not text in the facts line.
+    const facts = [model.hottest ? `Hottest ${model.hottest}` : null].filter(Boolean);
     const node = el("article", { class: "dash-tile", "data-tone": model.tone, "data-server": model.name },
       shot,
       el("p", { class: "dash-shot-meta", text: model.shotLine }),
       el("header", { class: "dash-tile-head" },
-        el("span", { class: "dash-dot", "data-tone": model.tone, "aria-hidden": "true" }),
+        el("span", { class: "dash-dot", "data-power": model.powerIndicator.state, role: "img",
+          "aria-label": model.powerIndicator.label, title: model.powerIndicator.label }),
         el("h3", { text: model.name }),
+        model.powerIndicator.state === "unknown" ? el("span", { class: "dash-dot-note", text: model.powerIndicator.label }) : null,
         el("span", { class: "status-badge", "data-tone": model.tone, text: model.label })),
-      el("p", { class: "dash-facts", text: facts.join(" · ") }),
+      facts.length ? el("p", { class: "dash-facts", text: facts.join(" · ") }) : null,
       model.attention.length ? el("ul", { class: "dash-attention", "aria-label": `${model.name} needs attention` },
         ...model.attention.map((line) => el("li", { text: line })),
         model.more ? el("li", { class: "dash-more", text: `and ${model.more} more` }) : null) : null,
@@ -309,7 +322,7 @@ function createDashboard(env) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { dashTone, dashStateLabel, dashAge, dashServerNames, dashHottest, dashAttention, dashSnapshotLine,
+  module.exports = { dashTone, dashStateLabel, dashPowerIndicator, dashAge, dashServerNames, dashHottest, dashAttention, dashSnapshotLine,
     dashDue, dashImageUrl, dashTileModel, dashCountsLine, createDashboard, DASH_CONSOLE_ID, DASH_REFRESH_MS };
 }
 
