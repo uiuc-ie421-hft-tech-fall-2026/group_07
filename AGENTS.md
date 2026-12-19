@@ -138,10 +138,11 @@ bash group_07_project-main/scripts/deploy_to_hub.sh sshin@100.94.42.24
 **Post-deploy verification checklist:**
 
 ```bash
-ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub kvm-bmc kvm-bmc-video kvm-fancontrol; systemctl list-units --failed --no-legend"
+ssh sshin@100.94.42.24 "readlink /opt/pikvm; systemctl is-active kvm-web kvm-hub kvm-bmc kvm-bmc-video; systemctl list-units --failed --no-legend"
 curl -skI --resolve orangepi4pro.taild8fc1b.ts.net:443:100.94.42.24 https://orangepi4pro.taild8fc1b.ts.net/ | head -3
 ```
 
+Fan control runs inside `kvm-bmc`; current releases have no separate `kvm-fancontrol` unit.
 Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the resolve form above.
 
 ## Live-system safety rules (hard constraints)
