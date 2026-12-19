@@ -248,6 +248,57 @@ class DetectionTest(RecoveryCase):
 
 
 class ApprovalTest(RecoveryCase):
+    def test_changed_target_or_access_blocks_an_old_approval(self):
+        for change in ({"host": "10.0.0.10"}, {"access": "read"},
+                       {"os_check": {"kind": "ssh", "host": "10.0.0.21", "port": 22}},
+                       None):
+            with self.subTest(change=change):
+                self.recovery = self.make()
+                self.healthy = True
+                self.recovery.poll_once()
+                self.hub.calls.clear()
+                _, conversation = self.hang()
+                if change is None:
+                    del self.hub.targets["x9"]
+                else:
+                    self.hub.targets["x9"].update(change)
+                self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+                session = self.recovery.status()["sessions"][0]
+                self.assertEqual(session["outcome"], "not_run")
+                self.assertIn("target configuration changed", session["detail"])
+                self.assertNotIn("power", self.hub.tools())
+                self.hub.targets["x9"] = FakeHub.target("x9")
+
+    def test_other_hosts_down_before_approval_blocks_reset(self):
+        self.hub.targets["x9b"] = FakeHub.target("x9b", "ssh:10.0.1.20")
+        other_ok = True
+        own = self.check
+        def checker(check):
+            if check["host"] == "10.0.1.20":
+                return {"ok": other_ok, "detail": "other host"}
+            return own(check)
+        self.recovery.checker = checker
+        _, conversation = self.hang()
+        other_ok = False
+        self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+        session = self.recovery.status()["sessions"][0]
+        self.assertEqual(session["outcome"], "not_run")
+        self.assertIn("other configured OS checks", session["detail"])
+        self.assertNotIn("power", self.hub.tools())
+
+        self.recovery = self.make()
+        self.recovery.checker = checker
+        self.hub.calls.clear()
+        other_ok = True
+        self.healthy = True
+        self.recovery.poll_once()
+        self.healthy = False
+        _, conversation = self.hang()
+        other_ok = None
+        self.agents.decide(conversation.id, True, user="bob", wait=True, role="operator")
+        self.assertEqual(self.recovery.status()["sessions"][0]["outcome"], "not_run")
+        self.assertNotIn("power", self.hub.tools())
+
     def test_the_proposal_waits_for_a_person_and_a_refusal_changes_nothing(self):
         session, conversation = self.hang()
         self.assertEqual(conversation.kind, "recovery")
