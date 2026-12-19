@@ -139,3 +139,71 @@ is the piece most prone to subtle statistical dishonesty, so it gets the heavies
 - Not unattended optimization. The agent may propose and explain; persons approve every mutation.
 - Not a replacement for the fan controller's protections. Limits, full-speed-first and hand-back
   are untouched; experiment aborts defer to them.
+
+## As implemented — EXP01–EXP03, 19 December 2026
+
+The first three slices are built and offline-verified. Nothing here has run on hardware; EXP06 is
+the first slice that touches a machine, coordinated per its card.
+
+### The state machine as implemented
+
+```
+proposed ──(boot proposal approved, each run)──> collecting-baseline ──(arm complete)──>
+awaiting-change ──(change confirmed in effect)──> collecting-batch ──(arm complete)──>
+comparing ──(comparison computed)──> awaiting-decision ──(person decides)──> kept | reverted | inconclusive
+                                                     abandoned — reachable from every non-final state
+```
+
+Within each arm the same run cycle repeats `runs_per_arm` times:
+
+1. **Boot proposal opened** — one `open_proposal` (kind `experiment`) whose digest is the exact
+   `experiment_boot` tool call. The proposal text spells out the whole composite: netboot menu
+   arming (hub-wide exposure warning included), one-time network boot, power action, and the fact
+   that a person still starts the runner at the console. Telemetry must be fresh before a boot is
+   even proposed; if it is not, the experiment waits and says why.
+2. **Approval** — a person approves or declines on the Hub page. Decline, expiry (4 h) and any
+   boot failure park the experiment (`awaiting_person`): nothing re-asks or re-boots on its own;
+   only the person's explicit retry un-parks it.
+3. **The boot composite** — arming records the previous netboot selection; the power action is
+   never guessed from a transitional state; every step's outcome is recorded, and a part-way
+   failure rolls back what can be rolled back and says exactly how far it got. The menu is
+   restored when the report arrives, the boot window passes, or the run is aborted — whichever
+   comes first — and a failed restore raises a hub alert rather than pretending.
+4. **In flight** — the run waits for its bench report with a deadline (boot window + workload
+   duration + slack). A missed deadline or telemetry going stale mid-run aborts the run with the
+   reason recorded; aborted runs never enter comparisons but stay in the attempts list, evidence
+   attached.
+5. **Assembly** — the report (matched by machine-id slug, workload and receive window; consumed
+   exactly once) is assembled with the fan controller's telemetry over monotonic-anchored phase
+   windows. Freshly booted targets can have wrong clocks, so windows are rebuilt in monotonic
+   space anchored at the store's `recorded_at` and the clock offset is recorded as evidence.
+   `experiment.validate_run` decides whether the run is a measurement; only completed valid runs
+   enter the arm.
+6. **Comparing** — `experiment.compare_experiment` produces per-metric verdicts with their
+   numbers; the summary and any validation problems are attached to the experiment, and the
+   person's keep/revert/inconclusive decision is recorded as exactly that — a record, never
+   itself a mutation. A "reverted" decision explicitly says the rollback belongs to the change's
+   own machinery.
+
+### What still requires a person, every time
+
+- approving every boot (each run its own approval) and the change confirmation;
+- applying the change itself (or approving it in the BIOS / fan-tuning plan machinery);
+- starting the runner on the booted machine (no automated launcher in the rescue image yet);
+- the keep/revert/inconclusive decision and any rollback;
+- retrying or abandoning after anything fails.
+
+### Integration gaps, honestly
+
+- **The netboot write is refused in production today.** kvm-web's monitor token is read-only by
+  design and there is no service-write grant for `/api/boot/select`; the refusal aborts the boot
+  attempt with the exact reason recorded. Closing it is a small authz addition (the service-token
+  mechanism already exists) and an EXP06 prerequisite.
+- **The selection cannot be cleared back to local-disk boot through the API.** When the menu had
+  no selection before arming, restore can only reselect another image; the alert says so plainly.
+- **Experiments bind to the one server the hub's fan controller watches** (the telemetry source),
+  identified by BMC-reported board/serial/GUID — the same binding as fan tuning. Multi-server
+  experiments need per-server telemetry first.
+- The approval, deadline, staleness, assembly and comparison machinery is exercised end to end
+  against fakes in `tests/test_experiment_orchestrator.py` (20 tests); the state machine itself
+  has never driven real hardware.

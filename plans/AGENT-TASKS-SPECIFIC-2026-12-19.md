@@ -1036,14 +1036,14 @@
 
 <a id="exp03"></a>
 
-- [ ] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
+- [x] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
   - **Open** — [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) states section · [`services/kvm-hub/experiment.py`](../group_07_project-main/services/kvm-hub/experiment.py) → `validate_run` · [`services/kvm-hub/bios_optimize.py`](../group_07_project-main/services/kvm-hub/bios_optimize.py) for the approval/apply/verify machinery to reuse · [Short card](AGENT-TASKS-2026-12-19.md#exp03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_experiment test_experiment_report_api`
-  - **Implement** — New orchestration module in `services/kvm-hub`. Drive the states proposed → collecting-baseline → awaiting-change → collecting-batch → comparing → awaiting-decision → kept/reverted/inconclusive/abandoned. Provision the KEY=VALUE spec from the catalog, capture telemetry windows from the sidecar history or `get_sensors` polls, assemble run records from `reports.jsonl` plus telemetry, enforce the report deadline and abort paths. Every boot/power/change step is a proposal in the existing machinery.
-  - **First step** — The run-record assembler with fake inputs: one `reports.jsonl` line plus a synthetic telemetry series in, validated run record out — including the clock cross-check (`monotonic` versus `recorded_at`) for a target whose clock was wrong.
-  - **Check the result** — A run whose report never arrives aborts with the reason recorded. A run whose telemetry goes stale mid-load aborts. No state transition ever actuates anything itself.
-  - **Verify** — Fake end-to-end registered in `make test-experiment`.
-  - **Write up** — State machine diagram as implemented, including every path that still requires a person.
+  - **Implement** — Done: `services/kvm-hub/experiment_orchestrator.py` drives the full state machine; the KEY=VALUE spec is provisioned from the catalog; telemetry comes from the fan controller's tuning history via the new `/thermal-samples` sidecar endpoint; reports correlate by machine-id slug + workload + receive window and are consumed exactly once. Every boot/change step is a proposal in the existing machinery (kind `experiment`).
+  - **First step** — Done: `assemble_run` rebuilds monotonic-anchored phase windows, records the target's clock offset as evidence and validates with `experiment.validate_run` before anything enters an arm.
+  - **Check the result** — Done in fakes: a missed report deadline aborts with the reason recorded; stale telemetry mid-run aborts; no state transition actuates anything; a failure parks the experiment until the person's explicit retry.
+  - **Verify** — `test_experiment_orchestrator` (20 tests) registered in `make test-experiment`.
+  - **Write up** — As-implemented section in [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md): diagram, person-required paths, integration gaps (netboot write grant, local-boot restore, single-server binding).
 
 <a id="exp04"></a>
 

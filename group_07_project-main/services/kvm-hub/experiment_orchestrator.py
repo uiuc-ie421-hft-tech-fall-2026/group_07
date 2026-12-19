@@ -891,7 +891,9 @@ class ExperimentOrchestrator:
                     self._save()
             self.agents.record_alert(
                 f"Experiment {experiment_id}: the netboot menu still defaults to the bench image "
-                f"{netboot['image']} ({record['error']}); clear the selection in the console's boot page.")
+                f"{netboot['image']} ({record['error']}); anything netbooting gets the bench until a "
+                "different image is selected in the console — there is no API to restore the "
+                "local-disk default (deleting the bench image also clears it).")
         return record
 
     def _fail_boot(self, experiment_id, arm, index, outcome, reason, approval=None, boot=None):
