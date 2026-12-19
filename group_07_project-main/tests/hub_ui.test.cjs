@@ -326,3 +326,12 @@ test("a settings save names the revision it was loaded from", async () => {
   const [, , body] = page.sent.find(([url, verb]) => url === "/hub/api/agent" && verb === "PUT");
   assert.equal(body.REVISION, "rev-1");
 });
+
+test("the Hub camera button opens the authenticated reader on demand", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../web/hub.html"), "utf8");
+  const link = html.match(/<a\b[^>]*\bid="hub-camera-view"[^>]*>View camera<\/a>/);
+  assert.ok(link, "Hub camera link is present");
+  assert.match(link[0], /\bhref="\/whep\/hdmi\/"/);
+  assert.match(link[0], /\btarget="_blank"/);
+  assert.match(link[0], /\brel="noopener"/);
+});
