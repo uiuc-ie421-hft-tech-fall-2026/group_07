@@ -28,16 +28,20 @@
     return label;
   }
 
+  function hasDesired(ps) {
+    return ps && ps.desired !== undefined && ps.desired !== null;
+  }
+
   function psuDesired(ps) {
-    return ps && ps.desired !== undefined ? ps.desired : ps && ps.expected;
+    return hasDesired(ps) ? ps.desired : ps && ps.expected;
   }
 
   function psuDesiredSource(ps) {
-    return ps && ps.desired !== undefined ? ps.desired_source : ps && ps.expected_source;
+    return hasDesired(ps) ? ps.desired_source : ps && ps.expected_source;
   }
 
   function psuDesiredConfirmed(ps) {
-    return ps && ps.desired !== undefined ? ps.desired_confirmed : ps && ps.expected_confirmed;
+    return hasDesired(ps) ? ps.desired_confirmed : ps && ps.expected_confirmed;
   }
 
   // "Power supplies: 1 of 2 intended supplies present · 1 OK, 1 not detected", with where the

@@ -16,6 +16,7 @@ test("power supply lines say present against intended, and where the count came 
   assert.equal(psuTone({ expected: 2, detected: 2, ok: 1, fault: 1 }), "fault");
   assert.equal(psuTone({ expected: null, detected: 1, ok: 1, fault: 0 }), "ok");
   assert.equal(psuTone({ desired: 2, detected: 1, ok: 1, fault: 0 }), "warn");
+  assert.equal(psuTone({ desired: null, expected: 2, detected: 1, ok: 1, fault: 0 }), "warn");
   const single = { expected: 1, detected: 1, ok: 1, fault: 0, assessment: "intentional_single",
     text: "1 of 1 intended supply present · 1 OK, 1 not detected" };
   assert.equal(psuText(single), "Power supplies: 1 of 1 intended supply present · 1 OK, 1 not detected (intentional single supply)");
