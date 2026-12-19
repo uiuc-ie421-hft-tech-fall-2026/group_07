@@ -34,6 +34,10 @@ class ScreenReplayTest(unittest.TestCase):
         self.assertEqual(report["summary"]["correct"], 2)
         self.assertEqual(report["summary"]["abstained"], 10)
         self.assertEqual(report["summary"]["accuracy"], 2 / 12)
+        self.assertEqual(report["summary"]["classified"], 2)
+        self.assertEqual(report["summary"]["by_source"]["local"]["correct"], 2)
+        self.assertEqual(report["summary"]["by_source"]["model_off"]["abstained"], 10)
+        self.assertEqual(report["summary"]["by_state"]["blank_or_asleep"]["coverage"], 1)
 
     def test_actual_reader_validates_replies_by_digest_and_keeps_missing_cases(self):
         records = [reply(self.labels[2], "not_a_state"), reply(self.labels[1], "kernel_panic"),
@@ -50,6 +54,29 @@ class ScreenReplayTest(unittest.TestCase):
         self.assertEqual(report["model_stage"]["coverage"], 2 / 10)
         self.assertEqual(report["model_stage"]["accuracy_when_classified"], 0.5)
         self.assertIsNone(replay.evaluate([])["model_stage"]["accuracy_when_classified"])
+        self.assertEqual(report["model_stage"]["attempted"], 3)
+        self.assertEqual(report["model_stage"]["by_source"]["invalid"]["classified"], 0)
+        self.assertEqual(report["model_stage"]["by_source"]["saved_reply"]["classified"], 2)
+
+    def test_coverage_and_accuracy_keep_their_own_denominators_by_state_and_source(self):
+        rows = [
+            {"expected": "bios_post", "predicted": "bios_post", "source": "local", "correct": True},
+            {"expected": "bios_post", "predicted": "unknown", "source": "missing", "correct": False},
+            {"expected": "login_prompt", "predicted": "bios_post", "source": "saved_reply", "correct": False},
+            {"expected": "login_prompt", "predicted": "unknown", "source": "invalid", "correct": False},
+        ]
+        summary = replay.metrics(rows)
+        self.assertEqual((summary["total"], summary["attempted"], summary["classified"],
+                          summary["correct"]), (4, 3, 2, 1))
+        self.assertEqual((summary["coverage"], summary["accuracy"],
+                          summary["accuracy_when_classified"]), (0.5, 0.25, 0.5))
+        self.assertEqual(summary["by_state"]["bios_post"]["correct"], 1)
+        self.assertEqual(summary["by_state"]["login_prompt"]["coverage"], 0.5)
+        self.assertEqual(summary["by_source"]["saved_reply"]["accuracy_when_classified"], 0)
+        self.assertIsNone(summary["by_source"]["invalid"]["accuracy_when_classified"])
+        abstained = replay.metrics(rows[1:2] + rows[3:])
+        self.assertEqual(abstained["coverage"], 0)
+        self.assertIsNone(abstained["accuracy_when_classified"])
 
     def test_confidence_overflow_is_an_abstention_and_next_frame_is_scored(self):
         malformed = reply(self.labels[0], "bios_post")
@@ -75,6 +102,15 @@ class ScreenReplayTest(unittest.TestCase):
                 (folder / "labels.json").write_text(json.dumps(labels))
                 with self.assertRaises(ValueError):
                     replay.evaluate(folder=folder)
+
+    def test_swapped_valid_replies_score_against_their_own_frame(self):
+        first, second = self.labels[:2]
+        records = [reply(first, second["expected"]), reply(second, first["expected"])]
+        report = replay.evaluate(records)
+        self.assertEqual([row["source"] for row in report["frames"][:2]],
+                         ["saved_reply", "saved_reply"])
+        self.assertEqual([row["correct"] for row in report["frames"][:2]], [False, False])
+        self.assertEqual(report["model_stage"]["by_source"]["saved_reply"]["correct"], 0)
 
     def test_cli_never_replaces_an_existing_report(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -436,7 +436,15 @@ test("absolute pointer is offered by the input emulator and places the cursor on
   assert.equal(h.byId("capture-area").classList.contains("capturing"), false);
   assert.deepEqual(socket.sent.at(-1), { type: "keyboard", modifiers: 0, keys: [0, 0, 0, 0, 0, 0] });
 
-  // Without the emulator's absolute pointer the option goes away and relative mode returns.
+  // A stale emulator status still carries the old flag, but it is not current
+  // capability evidence: the option goes away before a pointer can rely on it.
+  status({ transport: "uart", ready: false, state: "stale", emulator: { absolute_pointer: true,
+           leds: { num_lock: true, caps_lock: false, scroll_lock: true } } });
+  assert.equal(checkbox.disabled, true);
+  assert.equal(checkbox.checked, false);
+  assert.equal(h.byId("capture-area").classList.contains("absolute"), false);
+
+  // Without the emulator's absolute pointer the option stays away and relative mode returns.
   status({ transport: "gadget", ready: true });
   assert.equal(checkbox.disabled, true);
   assert.equal(checkbox.checked, false);
