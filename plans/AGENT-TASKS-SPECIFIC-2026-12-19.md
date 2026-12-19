@@ -1,10 +1,10 @@
 # Specific agent instructions · 19 December 2026 UTC
 
-[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 138 cards. Each card is one assignment, including when it appears in several rows of the feature map.
+[Choose a task in the short list](AGENT-TASKS-2026-12-19.md). This guide expands the same 145 cards. Each card is one assignment, including when it appears in several rows of the feature map.
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**138 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**145 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -43,6 +43,7 @@
 | [INV · Inventory, memory localization and rack views](#inv) | 8 | W09, R09 |
 | [OPS · Notifications, routine maintenance and evidence retention](#ops) | 5 | W09, R11 |
 | [FAN · Fan control, Redfish and BIOS changes](#fan) | 6 | W01, W04, R12 |
+| [EXP · Experiment loop and measured validation](#exp) | 7 | R12 |
 | [AG · Supervised diagnosis and recovery](#ag) | 8 | R10, R13 |
 | [EV · M8 evaluation and reproducible evidence](#ev) | 6 | W10, R13 |
 | [DEL · Optional delegation beyond supervised workflows](#del) | 4 | Owner opt-in only, R14 |
@@ -1008,6 +1009,84 @@
   - **Check the result** — Expect fresh review on drift, no blind retry on conflict and no applied claim for pending values. A checklist-only board must produce instructions and zero Redfish writes. Record current and pending values side by side.
   - **Verify** — `make test-bios-optimize` and `node --test tests/bios_ui.test.cjs`. Reject changed or stale batch, do not reboot on apply, verify actual values only on fresh post-boot evidence.
   - **Write up** — Before/pending/verified table and exact manual reboot gate.
+
+<a id="exp"></a>
+
+## EXP · Experiment loop and measured validation
+
+*The design and slice breakdown live in [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md); read it before claiming any card in this group. Live x9-lab use is coordinated in umbrella issue #49. Nothing is automatic: every boot, power action and change application is a separately approved proposal.*
+
+<a id="exp01"></a>
+
+- [x] **EXP01 · Experiment domain model and noise-aware comparison** · P1 · No preceding task
+  - **Open** — [`services/kvm-hub/experiment.py`](../group_07_project-main/services/kvm-hub/experiment.py) · [`tests/test_experiment.py`](../group_07_project-main/tests/test_experiment.py) · [Short card](AGENT-TASKS-2026-12-19.md#exp01)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_experiment`
+  - **Implement** — Done: catalog, validation, extraction, comparison, verdicts.
+  - **Verify** — `make test-experiment` — 33 tests passing at merge, honesty cases first.
+  - **Write up** — Merged 2026-12-19 in `9e25c79`, issue #50. No live component.
+
+<a id="exp02"></a>
+
+- [x] **EXP02 · rescue-bench workload runner and hub report ingestion** · P1 · After [EXP01](#exp01)
+  - **Open** — [`images/alpine-rescue/runtime/rescue-bench`](../group_07_project-main/images/alpine-rescue/runtime/rescue-bench) · [`images/alpine-rescue/runtime/BENCH.md`](../group_07_project-main/images/alpine-rescue/runtime/BENCH.md) · [`src/experiment_report.cpp`](../group_07_project-main/src/experiment_report.cpp) · [Short card](AGENT-TASKS-2026-12-19.md#exp02)
+  - **Baseline** — `python3 -m unittest discover -s images/alpine-rescue/tests -v` and `PYTHONPATH=tests python3 -m unittest -v test_experiment_report_api`
+  - **Implement** — Done: runner, poster, overlay wiring, endpoint, shared boot-ingress module.
+  - **Verify** — `make test-experiment test-rescue` — includes the real-runner-against-real-endpoint cross test.
+  - **Write up** — Merged 2026-12-19, issue #57. No live component; the runner has never executed on a target.
+
+<a id="exp03"></a>
+
+- [ ] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
+  - **Open** — [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) states section · [`services/kvm-hub/experiment.py`](../group_07_project-main/services/kvm-hub/experiment.py) → `validate_run` · [`services/kvm-hub/bios_optimize.py`](../group_07_project-main/services/kvm-hub/bios_optimize.py) for the approval/apply/verify machinery to reuse · [Short card](AGENT-TASKS-2026-12-19.md#exp03)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_experiment test_experiment_report_api`
+  - **Implement** — New orchestration module in `services/kvm-hub`. Drive the states proposed → collecting-baseline → awaiting-change → collecting-batch → comparing → awaiting-decision → kept/reverted/inconclusive/abandoned. Provision the KEY=VALUE spec from the catalog, capture telemetry windows from the sidecar history or `get_sensors` polls, assemble run records from `reports.jsonl` plus telemetry, enforce the report deadline and abort paths. Every boot/power/change step is a proposal in the existing machinery.
+  - **First step** — The run-record assembler with fake inputs: one `reports.jsonl` line plus a synthetic telemetry series in, validated run record out — including the clock cross-check (`monotonic` versus `recorded_at`) for a target whose clock was wrong.
+  - **Check the result** — A run whose report never arrives aborts with the reason recorded. A run whose telemetry goes stale mid-load aborts. No state transition ever actuates anything itself.
+  - **Verify** — Fake end-to-end registered in `make test-experiment`.
+  - **Write up** — State machine diagram as implemented, including every path that still requires a person.
+
+<a id="exp04"></a>
+
+- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Open** — [`web/servers.js`](../group_07_project-main/web/servers.js) for the per-server surface conventions · [`tests/servers_ui.test.cjs`](../group_07_project-main/tests/servers_ui.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#exp04)
+  - **Baseline** — `node --test tests/servers_ui.test.cjs`
+  - **Implement** — Propose-watch-decide flow with per-metric verdicts and their numbers; inconclusive presented as an outcome, never a failure.
+  - **First step** — Fixture-driven rendering of one experiment in each state before any wiring.
+  - **Check the result** — Viewer/operator/admin role gating; the keep/revert decision reuses the approval machinery rather than a parallel one.
+  - **Verify** — `make test-frontend` plus hub gateway tests.
+  - **Write up** — Operator flow notes.
+
+<a id="exp05"></a>
+
+- [ ] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
+  - **Open** — [`services/kvm-hub/thermal_tuning.py`](../group_07_project-main/services/kvm-hub/thermal_tuning.py) · [`tests/test_thermal_tuning.py`](../group_07_project-main/tests/test_thermal_tuning.py) · [Short card](AGENT-TASKS-2026-12-19.md#exp05)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_thermal_tuning`
+  - **Implement** — Tuning suggestions validated by measurement; the tuning plan becomes the experiment's change-set.
+  - **First step** — One rule-based suggestion end to end as an experiment proposal in fakes.
+  - **Check the result** — A suggestion measurement-refuted is withdrawn with the evidence attached, never applied.
+  - **Verify** — `make test-experiment` plus thermal tuning tests, offline.
+  - **Write up** — Which rule-based suggestions measurement replaced, and which it did not.
+
+<a id="exp06"></a>
+
+- [ ] **EXP06 · x9-lab live validation** · P1 · After [EXP03](#exp03)
+  - **Open** — [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) safety rules · umbrella issue #49 for the coordination protocol · [Short card](AGENT-TASKS-2026-12-19.md#exp06)
+  - **Baseline** — Announce the session in issue #49 before touching the machine; check no other use is in progress.
+  - **Implement** — No-op batches first (measurement variance study), then real change batches. Validate the catalog durations against observed thermal time constants.
+  - **First step** — One no-op experiment end to end through the product path with the owner watching.
+  - **Check the result** — Run-to-run spread of identical arms measured and recorded; the noise floors in `experiment.py` revisited against it.
+  - **Verify** — Dated acceptance record: no-op experiment, then one real change with per-metric verdicts.
+  - **Write up** — The variance study and the dated acceptance record.
+
+<a id="exp07"></a>
+
+- [ ] **EXP07 · POST-failure auto-revert and SOL checklist automation** · P2 · After [EXP06](#exp06)
+  - **Open** — [`services/kvm-hub/screen_read.py`](../group_07_project-main/services/kvm-hub/screen_read.py) for boot-failure detection input · [`services/kvm-hub/bios_optimize.py`](../group_07_project-main/services/kvm-hub/bios_optimize.py) for the rollback machinery · [Short card](AGENT-TASKS-2026-12-19.md#exp07)
+  - **Implement** — Boot-failure detection gates automatic rollback; SOL automation of the X9 recorded-checklist path.
+  - **First step** — Offline failure injection: a change batch followed by a simulated POST failure must end in rollback, not in a bricked experiment.
+  - **Check the result** — Detection uncertainty never triggers a revert on its own; live only with explicit per-action owner approval.
+  - **Verify** — Offline simulation first.
+  - **Write up** — Failure-injection matrix and the exact moments a person is still required.
 
 <a id="ag"></a>
 

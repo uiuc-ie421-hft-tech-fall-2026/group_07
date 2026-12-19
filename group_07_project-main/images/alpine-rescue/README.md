@@ -14,6 +14,7 @@ This branch builds the feature independently. It does not change the application
 - A read-only `rescue-edac` collector that emits a JSON snapshot of kernel EDAC controller and DIMM counters when exposed by the target hardware; missing counters are `null` and absent EDAC support is `unavailable`.
 - A read-only `rescue-inventory` collector that emits bounded DMI system, board, and BIOS identity fields when exposed by the target firmware; absent or unsafe values are `null`.
 - A read-only `rescue-clock` capability probe that lists PTP clock devices exposed by the rescue kernel; it does not measure synchronization, offset, or drift.
+- A `rescue-bench` workload runner that executes a provisioned phase spec (settle/load/recovery) with busybox-only RAM-only load and emits the run's in-band report as JSON, plus `rescue-bench-report` posting it to `/api/experiment/report` over verified HTTPS like the inventory report. Aborts (SIGTERM/SIGINT) still report partial measurements honestly. See [runtime/BENCH.md](runtime/BENCH.md); it is a meter, not a knob — nothing is tuned, rebooted, or written to target disks.
 
 The root filesystem remains in RAM. This is **NFS work-data persistence**, not an NFS root, an overlay root, or a persistent operating-system installation. No target disk is automatically mounted or modified. The stock Alpine console login behavior is retained; no SSH server or remote shell is enabled by this recipe.
 
