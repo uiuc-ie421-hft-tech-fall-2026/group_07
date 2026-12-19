@@ -96,7 +96,7 @@ test("the page's sections are in the order the scripts expect", () => {
   assert.match(HTML, /\.summary-pair \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(HTML, /@media \(max-width: 760px\) \{ \.summary-pair \{ grid-template-columns: 1fr; \} \}/);
   // Buttons whose label changes hold every label, stacked, from the start.
-  assert.match(HTML, /id="screen-raw-toggle" class="btn btn-stack"[^>]*><span class="btn-label is-current" data-label="show">Show raw JSON<\/span><span class="btn-label" data-label="hide" aria-hidden="true">Hide raw JSON<\/span>/);
+  assert.match(HTML, /Text on the screen[\s\S]*?<\/details>\s*<details id="screen-raw-box"[^>]*>\s*<summary id="screen-raw-toggle">Raw JSON<\/summary>/);
   assert.match(HTML, /id="screen-console" class="btn btn-stack"[^>]*><span class="btn-label is-current" data-label="control">Take control<\/span><span class="btn-label" data-label="view" aria-hidden="true">Open console \(view only\)<\/span>/);
   assert.match(HTML, /\.btn-stack > \.btn-label \{ grid-area: 1 \/ 1;/);
 });
@@ -113,7 +113,7 @@ function label(button) {
 }
 
 // The page with its scripts in one window, as servers.html loads them.
-async function openPage(hash, summary) {
+async function openPage(hash, summary, canControl = false) {
   const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
   for (const [id, node] of Object.entries(nodes)) node.id = id;
   nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
@@ -123,9 +123,9 @@ async function openPage(hash, summary) {
   const location = { hash, search: "", pathname: "/servers.html" };
   const pushed = [];
   const events = {};
-  const fleet = { total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
-    servers: [{ name: "x10", state: "attention", attention: ["VBAT is non-recoverable"] },
-      { name: "x9-lab", state: "attention", attention: ["FAN2 is warning"] }],
+  const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
+    servers: [{ name: "x10", host: "192.0.2.10", access: "control", state: "attention", attention: ["VBAT is non-recoverable"] },
+      { name: "x9-lab", host: "192.0.2.9", access: "read", state: "attention", attention: ["FAN2 is warning"] }],
     summary: summary || { ...SUMMARY, servers: { ...SUMMARY.servers, x10: "<b>On</b>; VBAT is non-recoverable" } } };
   const context = vm.createContext({
     document, location, URLSearchParams, CustomEvent: CustomEventDouble, setTimeout() {}, clearTimeout() {},
@@ -380,4 +380,41 @@ test("a stacked button keeps every label and shows one", () => {
   assert.equal(button.children, spans);                    // the same spans, relabelled
   assert.equal(api.currentLabel(button), "Rewrite fleet summary");
   assert.equal(button.className, "btn btn-stack");
+});
+
+test("power actions are for the selected writable BMC only and require confirmation", async () => {
+  const viewer = await openPage("#server-x10");
+  assert.doesNotMatch(text(viewer.nodes["selected-card"]), /Force off/);
+  const { nodes, context, location, events } = await openPage("#server-x10", null, true);
+  const selected = nodes["selected-card"];
+  const controls = () => selected.children[0].children.find(child => child.className === "fleet-power");
+  assert.match(text(selected), /BMC · 192.0.2.10/);
+  assert.deepEqual(controls().children.map(item => item.textContent),
+    ["Power on", "Shut down", "Reboot", "Power cycle", "Force off"]);
+  const requests = [];
+  const original = context.fetch;
+  context.fetch = async (url, options) => {
+    if (options.method === "POST") requests.push([url, JSON.parse(options.body)]);
+    return original(url, options);
+  };
+  context.confirm = message => {
+    assert.match(message, /Reboot x10 .*192.0.2.10/);
+    assert.match(message, /Unsaved data/);
+    return false;
+  };
+  await controls().children[2].listeners.click();
+  assert.equal(requests.length, 0);
+  context.confirm = () => true;
+  const sent = controls().children[2].listeners.click();
+  assert.ok(controls().children[2].disabled);
+  await sent;
+  await settle();
+  assert.deepEqual(requests, [["/hub/api/bmc/x10/power",
+    { action: "reset", confirm: { action: "reset", server: "x10", host: "192.0.2.10" } }],
+    ["/hub/api/fleet/refresh", { server: "x10" }]]);
+  assert.match(text(selected), /Reboot sent/);
+  location.hash = "#server-x9-lab";
+  events.hashchange();
+  assert.equal(controls(), undefined);
+  assert.doesNotMatch(text(selected), /Reboot sent/);
 });

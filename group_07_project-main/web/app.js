@@ -287,7 +287,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const bmcCheckRunning = new Map();  // BMC server -> its readiness request in flight
   let bmcRecheckTimer = null;
   let bmcFrameServer = null;   // the server the loaded console page shows ("" for the default)
-  let bmcProgress = "";        // how far the loaded console page got: "connecting" or "connected"
+  let bmcProgress = "";        // how far the loaded console page got before the first full frame
   let bmcWatchdog = null;
   let rackMachine = window.rackConsoleMachine;  // {machine, loaded} from rack.js, until then undefined
   let captureDevice = null;    // the hub's capture_device from console:status (null: not known)
@@ -511,7 +511,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const plan = consolePlan();
     const why = detail || (reason === "busy" ? "someone else has this BMC's console open" :
       reason === "no-frame" ? "it connected but sent no picture" : "the connection dropped");
-    if (bmcFrameServer !== null) bmcChecks.set(bmcFrameServer, { state: "unavailable", detail: why, at: new Date() });
+    if (bmcFrameServer !== null) bmcChecks.set(bmcFrameServer, { state: "unavailable", reason, detail: why, at: new Date() });
     unloadBmcVideo();
     bmcNote(`BMC video unavailable: ${why}${plan.capture ? "; capture selected." : "."}`);
     document.getElementById("video-health-status")?.removeAttribute("hidden");
@@ -532,7 +532,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       bmcWatchdog = null;
       showBmcVideo();
     } else if (["busy", "failed", "no-frame"].includes(data.state)) backToCapture(data.state, detail);
-    else if (["connecting", "connected"].includes(data.state)) {
+    else if (["connecting", "connected", "partial"].includes(data.state)) {
       bmcProgress = data.state;
       watchBmcFrame();
       renderStage();
@@ -629,9 +629,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       : plan.bmc === null ? capital(plan.bmcWhy)
       : !check ? `Checking that ${whose} BMC video is reachable…`
       : check.state === "checking" ? `Still waiting for ${whose} BMC to answer…`
+      : check.reason === "no-frame" ? `Connected, but ${check.detail}. Try again.`
       : check.state !== "available" ? `Couldn't connect at ${check.at ? check.at.toLocaleTimeString() : "?"}: ${check.detail || "no answer"}`
       : bmcFrameServer !== plan.bmc ? `${lead(whose)} BMC video is reachable`
-      : bmcProgress === "connected" ? "Connected, but no picture yet"
+      : bmcProgress === "partial" ? "Receiving partial updates. Waiting for a complete frame…"
+      : bmcProgress === "connected" ? "Connected. Waiting up to 20 seconds for the first video frame…"
       : `Connecting to ${whose} BMC video…`);
     set("stage-capture", !plan.capture ? plan.captureWhy
       : captureDevice === false ? "No video capture device is detected on the hub"

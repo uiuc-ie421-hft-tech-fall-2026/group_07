@@ -112,7 +112,6 @@
 
   const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;  // bmc-targets.ini names, as rack.js and dashboard.js
   const CONSOLE_LABELS = { control: "Take control", view: "Open console (view only)" };
-  const RAW_LABELS = { show: "Show raw JSON", hide: "Hide raw JSON" };
 
   // The server's BMC console on the home page (#console=<name>, as the rack view and the dashboard open
   // it). View only when its access in bmc-targets.ini is read (kvm-bmc-video passes no input then) or
@@ -127,7 +126,7 @@
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { stateLabel, stateTone, headline, ago, metaLine, fieldLines, frameUrl, modelName, settingsLine,
-      readHint, rawJson, consoleLink, CONSOLE_LABELS, RAW_LABELS };
+      readHint, rawJson, consoleLink, CONSOLE_LABELS };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -180,8 +179,10 @@
       frame.alt = "The screen of " + server.server + " when it was last read";
     }
     $("screen-settings").textContent = settingsLine(state.settings, reading);
-    $("screen-raw").textContent = rawJson(server, state.settings, state.canRead);
-    $("screen-raw-toggle").disabled = !server;
+    const raw = rawJson(server, state.settings, state.canRead);
+    if ($("screen-raw").textContent !== raw) $("screen-raw-copied").textContent = "";
+    $("screen-raw").textContent = raw;
+    $("screen-raw-box").hidden = !server;
     $("screen-hint").textContent = readHint(state.canRead);
     $("screen-read").hidden = !state.canRead;
     $("screen-read").disabled = state.busy || !server;
@@ -193,14 +194,6 @@
       setLabel(open, CONSOLE_LABELS, link.key);
       open.title = (link.viewOnly ? "Watch " : "Use the keyboard and mouse of ") + server.server + " in its BMC console";
     }
-  }
-
-  function toggleRaw() {
-    const box = $("screen-raw-box");
-    box.hidden = !box.hidden;
-    $("screen-raw-toggle").setAttribute("aria-expanded", String(!box.hidden));
-    setLabel($("screen-raw-toggle"), RAW_LABELS, box.hidden ? "show" : "hide");
-    $("screen-raw-copied").textContent = "";
   }
 
   async function copyRaw() {
@@ -275,7 +268,7 @@
     if (!$("screen-card")) return;
     $("screen-server").addEventListener("change", render);
     $("screen-read").addEventListener("click", readNow);
-    $("screen-raw-toggle").addEventListener("click", toggleRaw);
+    $("screen-raw-box").addEventListener("toggle", () => { $("screen-raw-copied").textContent = ""; });
     $("screen-raw-copy").addEventListener("click", copyRaw);
     document.addEventListener("servers:focus", follow);
     load();

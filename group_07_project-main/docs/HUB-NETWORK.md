@@ -113,13 +113,24 @@ report still cover every server; **Ask the agent about x10** opens the Hub chat 
 so a summary of one server never costs a model call on its own. **Show all servers** clears the focus,
 and a name that is not a configured server shows the whole fleet.
 
+The selected card shows the configured BMC address next to the name. Operators and admins
+can send power commands to targets with control or full access. Check the name and address
+in the confirmation before proceeding. **Shut down** requests an orderly OS shutdown.
+**Reboot** resets immediately. **Power cycle** and **Force off** cut power.
+The BMC reply acknowledges the command. Use **Check now** to verify the final state.
+
+`POST /hub/api/bmc/<server>/power` takes JSON with `action` (on, soft, reset, cycle, off)
+and `confirm` containing the same action, server name as `server` and configured address as
+`host`. The hub checks the console role and passes the command through the audited MCP
+power tool, which also enforces target access.
+
 Focused, the page reads top to bottom: the server's card, its agent summary and routine check side by
 side (one column on narrow screens), Virtual media, Screen, and at the bottom the fleet's counts line
 with **Needs attention only** and **Check all now**, then the other servers' cards. Clicking anywhere on
 another server's card that is not one of its own controls (or its name, a link) focuses the page on it.
 A summary step, routine finding or attention line longer than two lines ends in an ellipsis; a click,
 Enter or Space shows it in full, and again cuts it back (`web/page_controls.js`). Buttons whose label
-changes (**Show raw JSON** / **Hide raw JSON**, **Rewrite summary** / **Writing…**, **Take control** /
+changes (**Rewrite summary** / **Writing…**, **Take control** /
 **Open console (view only)**) keep the width of their longest label. The Screen card follows the focused
 server, and its **Take control** button opens that server's BMC console on the home page
 (`/#console=x10`); it reads **Open console (view only)** for a server with `access = read` in

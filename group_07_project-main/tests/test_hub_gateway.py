@@ -800,6 +800,32 @@ class HubApiTest(GatewayCase):
         self.assertEqual(status, 404)
         self.assertEqual(self.work.read_state()["power"], "on")
 
+    def test_server_power_checks_role_target_and_confirmation_before_audited_action(self):
+        path = "/hub/api/bmc/x9-lab/power"
+        confirm = {"server": "x9-lab", "host": "127.0.0.1", "action": "soft"}
+        body = {"action": "soft", "confirm": confirm}
+        viewer = {"Cookie": "session=view"}
+        self.assertFalse(self.json_request("GET", "/hub/api/fleet", headers=viewer)[1]["can_control"])
+        self.assertTrue(self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]["can_control"])
+        self.assertEqual(self.json_request("POST", path, body)[0], 401)
+        self.assertEqual(self.json_request("POST", path, body, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", path.replace("x9-lab", "missing"), body, self.OPERATOR)[0], 404)
+        self.assertEqual(self.json_request("POST", path, body, {**self.ADMIN, "Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(self.json_request("POST", path, {"action": "diag"}, self.ADMIN)[0], 400)
+        for wrong in (None, dict(confirm, host="127.0.0.2"), dict(confirm, server="x10"), dict(confirm, action="off")):
+            self.assertEqual(self.json_request("POST", path, dict(body, confirm=wrong), self.OPERATOR)[0], 409)
+        target = self.service.hub.targets["x9-lab"]
+        target["access"] = "read"
+        self.assertEqual(self.json_request("POST", path, body, self.ADMIN)[0], 403)
+        self.assertEqual(self.work.read_state()["power"], "on")
+        target["access"] = "control"
+        status, result = self.json_request("POST", path, body, self.OPERATOR)
+        self.assertEqual((status, result["action"], result["power_before"]), (200, "soft", "on"))
+        self.assertEqual(self.work.read_state()["power"], "off")
+        record = json.loads(self.work.audit.read_text().splitlines()[-1])
+        self.assertEqual((record["tool"], record["ok"]), ("power", True))
+        self.assertTrue(record["actor"].startswith("console:"))
+
     def test_virtual_media_from_the_servers_page(self):
         class FakeMedia:
             family = "fake"

@@ -1,6 +1,6 @@
 // The home page's dashboard (docs/RACK.md): one tile per server with its latest screen snapshot,
-// its state, power, hottest sensor and what needs attention. Clicking a tile opens that server's
-// BMC console (#console=<name>); "Details" opens its card on the Servers page.
+// its state, power, hottest sensor and what needs attention. The tile opens the server card.
+// Only Open console goes straight to the BMC console (#console=<name>).
 //
 // Server state comes from console_status.js ("console:status", /hub/api/fleet). Snapshots come from
 // kvm-hub (snapshots.py): GET /hub/api/snapshots lists the newest frame the hub holds for each server
@@ -124,7 +124,7 @@ function dashTileModel(name, server, snap, elapsed = 0, loading = false) {
     // An old picture, or one kept because the last try failed, is dimmed so it is not read as live.
     shotStale: !!snap?.has_frame && (age > 600 || !!snap.error),
     console: { href: `#console=${encodeURIComponent(name)}`, label: "Open console" },
-    details: { href: `/servers.html#server-${encodeURIComponent(name)}`, label: "Details" },
+    details: { href: `/servers.html#server-${encodeURIComponent(name)}`, label: "Details for " + name },
   };
 }
 
@@ -189,8 +189,8 @@ function createDashboard(env) {
       img = el("img", { src: model.image, alt: `${model.name}'s screen`, loading: "lazy", decoding: "async" });
     }
     const shot = el("a", { class: `dash-shot${model.shotStale ? " stale" : ""}${model.loading ? " loading" : ""}`,
-      href: model.console.href,
-      "aria-label": `Open ${model.name}'s BMC console` },
+      href: model.details.href,
+      "aria-label": model.details.label },
       model.image ? img : el("span", { class: "dash-noshot", text: model.loading ? "Taking a snapshot…" : "No snapshot" }));
     const facts = [model.power ? `Power ${model.power}` : "Power unknown", model.hottest ? `Hottest ${model.hottest}` : null]
       .filter(Boolean);
@@ -206,8 +206,7 @@ function createDashboard(env) {
         ...model.attention.map((line) => el("li", { text: line })),
         model.more ? el("li", { class: "dash-more", text: `and ${model.more} more` }) : null) : null,
       el("div", { class: "dash-actions" },
-        el("a", { class: "btn btn-primary", href: model.console.href, text: model.console.label }),
-        el("a", { class: "btn-text", href: model.details.href, text: model.details.label })));
+        el("a", { class: "btn btn-primary", href: model.console.href, text: model.console.label })));
     tiles.set(model.name, { node, img, src: model.image });
     return node;
   }
