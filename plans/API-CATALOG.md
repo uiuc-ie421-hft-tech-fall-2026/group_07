@@ -227,15 +227,17 @@ Renamed from `/api/thermal/*` (2026-12-15): "thermal" already names the fan-tuni
 
 The live read-only playbook is served by the hub at `/hub/api/agent/playbook` (`GET` current session, `POST` start), with `/preview` (`GET`) and `/continue`, `/verify`, `/inspect-image`, `/takeover`, `/action` (`POST`). The web service separately serves `GET /api/agent/observation` and `GET /api/agent/snapshot`. The routes in the table below are proposed future API routes, not the live playbook API.
 
-**Proposed AG01 addition to the live playbook routes:** [one-server target
+**AG01/AG02 one-server target binding on the live playbook routes:** [one-server target
 contract](AG01-PLAYBOOK-TARGET-CONTRACT-2026-12-19.md) and its
 [request/response cases](AG01-PLAYBOOK-TARGET-CASES-2026-12-19.json). Preview
 accepts an optional `server`; start echoes that server, an opaque
 `endpoint_revision` and `expected_test`. A one-target legacy request may omit
 the new fields, but zero or multiple eligible targets cannot silently select
-a BMC. Continue and verify stay bound to the session's original target. Hub
-power/LED observations remain unlinked until a physical mapping is verified.
-These fields and error states are a design for AG02, not current handler behavior.
+a BMC. Continue, image inspection and verify stay bound to the session's original target. Hub
+power/LED observations remain unlinked until a physical mapping is verified; automated
+power evidence comes only from the selected BMC. A memory finding is used only when its
+machine ID matches the target's linked inventory ID.
+Implemented in `services/kvm-hub/playbook.py` and `services/kvm-hub/hub.py` with offline tests ([#77](https://github.com/ShadoHax/ie421fa26/issues/77)); UI wiring (AG03) and live acceptance (R10) remain open.
 
 | Method | Path | Notes |
 |---|---|---|

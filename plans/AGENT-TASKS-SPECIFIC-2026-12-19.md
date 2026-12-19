@@ -149,7 +149,7 @@
 
 <a id="rel09"></a>
 
-- [ ] **REL09 · Fix the runbook health checklist** · P0 · After [REL06](#rel06)
+- [x] **REL09 · Fix the runbook health checklist** · P0 · After [REL06](#rel06)
   - **Open** — [`../AGENTS.md`](../AGENTS.md) · [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `web_answers` · [Short card](AGENT-TASKS-2026-12-19.md#rel09)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`
   - **Implement** — In `../AGENTS.md` propose a minimal replacement of the blanket fan-unit check with core service readiness, expected optional units and fan ownership from the sidecar. Separate disabled-at-start from failed. Retain production restrictions. Coordinate protocol edits with the owner.
@@ -157,7 +157,7 @@
   - **Check the result** — Replay one missing web unit with an absent optional camera, then a healthy core with no standalone fan unit. Only the first fails core readiness. A running but disabled sidecar still prints a restart warning.
   - **Verify** — Walk the revised commands against saved REL06 fixtures and a missing core unit. A missing optional camera must not mask a failed web service.
   - **Write up** — Redacted expected output and owner-reviewed protocol diff.
-  - **Offline result · 2026-12-19** — [Issue #71](https://github.com/ShadoHax/ie421fa26/issues/71) adds a proposed `AGENTS.md` runbook diff and a `StartupStateReportTest` fixture for missing web, absent optional camera and active-but-disabled BMC sidecar. See the [redacted comparison](REL09-HEALTH-CHECK-2026-12-19.md). Await owner review and R02.
+  - **Offline result · 2026-12-19** — [Issue #71](https://github.com/ShadoHax/ie421fa26/issues/71) adds a proposed `AGENTS.md` runbook diff and a `StartupStateReportTest` fixture for missing web, absent optional camera and active-but-disabled BMC sidecar. See the [redacted comparison](REL09-HEALTH-CHECK-2026-12-19.md). The owner approved the merged runbook/`AGENTS.md` diff in [PR #95](https://github.com/ShadoHax/ie421fa26/pull/95); R02 remains open.
 
 <a id="net"></a>
 
@@ -1125,7 +1125,7 @@
 
 <a id="ag02"></a>
 
-- [ ] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
+- [x] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
   - **Open** — [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `continue_test` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — Implement the selected context in `services/kvm-hub/playbook.py` and `hub.py`. Preserve the existing expected-test check. Store the verified target in the session and refuse a changed target at follow-up, image inspection and verification. Do not infer a new host from the current list.
@@ -1133,6 +1133,7 @@
   - **Check the result** — Pause a read of A, replace its endpoint, select B and finish the old read. No result may be appended to B. Check counters for zero calls to B and zero follow-up calls to the replacement. A valid unchanged session should continue.
   - **Verify** — `make test-playbook test-hub-gateway`. Use two BMCs, no explicit server, rename, replacement, local-only observation, takeover during a pending read and a valid second step. Count per-server calls.
   - **Write up** — Session trace showing preflight, first test, verification and stop reasons.
+  - **Result · 2026-12-19** — [Issue #77](https://github.com/ShadoHax/ie421fa26/issues/77) persists validated `target` (`server`, `inventory_id`, non-secret `endpoint_revision`) in `Playbook` sessions and re-verifies it before preview, start, follow-up, image inspection and outcome verification. `PlaybookTest` (22/22) and `PlaybookTargetBindingApiTest` (`test-hub-gateway` 180/180) cover zero/one/two targets, missing alias, drift, in-place replacement, unlinked local LEDs, legacy targetless sessions, paused-read replacement with takeover/switch to B, and per-server call counts. AG03 UI binding and R10 live acceptance remain open.
 
 <a id="ag03"></a>
 
