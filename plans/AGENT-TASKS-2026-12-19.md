@@ -439,7 +439,7 @@
 
 <a id="disk03"></a>
 
-- [ ] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
+- [x] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
   - **Implement** — In `scripts/iscsi_luns.py` propose an opt-in expected mount identity for external backing. Verify before create/restore, report unavailable through `src/iscsi.cpp` and keep existing small lab setups compatible. Never initialize the volume.
   - **Verify** — `make test-iscsi` with expected mount, missing mount directory on root, changed identity, symlink, active session and insufficient space. Assert no LUN created on fallback storage.
   - **Write up** — Setting semantics and recovery behavior.

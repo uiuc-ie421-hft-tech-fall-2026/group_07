@@ -14,6 +14,12 @@ PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / "scripts/iscsi_luns.py"
 FAKE_TGTADM = PROJECT / "tests/fake_tgtadm.py"
 IQN = "iqn.2026-12.lan.kvm-test"
+EXPECTED_UUID = "5f2c9f4d-9814-4f3b-9b5a-9f9a24c7a001"
+REPLACEMENT_UUID = "7d21df65-84f4-4c62-9f5e-2f17f2c72002"
+ROOT_UUID = "11111111-2222-4333-8444-555555555555"
+ROOT_SOURCE = "/dev/mmcblk0p2"
+EXTERNAL_SOURCE = "/dev/test-external1"
+REPLACEMENT_SOURCE = "/dev/test-external2"
 
 
 def write_fake_tgtadm(directory):
@@ -33,6 +39,9 @@ class IscsiLunsTest(unittest.TestCase):
         self.state = self.root / "tgt.json"
         self.log = self.root / "tgtadm.log"
         self.config = self.root / "netboot.conf"
+        self.mounts = self.root / "mounts"
+        self.uuid_dir = self.root / "by-uuid"
+        self.uuid_dir.mkdir()
         self.values = {"ENABLE": "1", "ADDR": "192.168.66.1/24", "ISCSI_ENABLE": "1",
                        "ISCSI_ROOT": str(self.luns), "ISCSI_IQN_BASE": IQN,
                        "ISCSI_MAX_LUN_BYTES": str(1024 * 1024 * 1024),
@@ -43,7 +52,8 @@ class IscsiLunsTest(unittest.TestCase):
         self.config.write_text("".join(f"{key}={value}\n" for key, value in self.values.items()))
         self.config.chmod(0o600)
         env = {**os.environ, "ISCSI_LUNS_TEST_MODE": "1", "ISCSI_LUNS_TEST_CONFIG": str(self.config),
-               "ISCSI_LUNS_TEST_TGTADM": str(self.tgtadm), "FAKE_TGTADM_STATE": str(self.state),
+               "ISCSI_LUNS_TEST_TGTADM": str(self.tgtadm), "ISCSI_LUNS_TEST_MOUNTS": str(self.mounts),
+               "ISCSI_LUNS_TEST_UUID_DIR": str(self.uuid_dir), "FAKE_TGTADM_STATE": str(self.state),
                "FAKE_TGTADM_LOG": str(self.log)}
         result = subprocess.run([sys.executable, str(SCRIPT), *args], env=env, text=True,
                                 capture_output=True, timeout=20)
@@ -56,6 +66,33 @@ class IscsiLunsTest(unittest.TestCase):
         state = self.tgt() if self.state.exists() else {}
         state.update(changes)
         self.state.write_text(json.dumps(state))
+
+    def tgt_calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def write_mount_table(self, rows=()):
+        """Inject a mount table: (source, mountpoint, fstype, filesystem UUID) rows."""
+        for child in self.uuid_dir.iterdir():
+            child.unlink()
+        rows = [(ROOT_SOURCE, "/", "ext4", ROOT_UUID), *rows]
+        lines = []
+        for source, mountpoint, fstype, uuid in rows:
+            if uuid:
+                (self.uuid_dir / uuid).symlink_to(source)
+            lines.append(f"{source} {mountpoint} {fstype} rw,relatime 0 0\n")
+        self.mounts.write_text("".join(lines))
+
+    def configure_expected_mount(self, uuid=EXPECTED_UUID, mounted=True,
+                                 source=EXTERNAL_SOURCE, fstype="ext4"):
+        """Use an ordinary fixture directory as the injected external mountpoint."""
+        external = self.root / "external"
+        external.mkdir(exist_ok=True)
+        self.luns = external / "iscsi"
+        self.values["ISCSI_ROOT"] = str(self.luns)
+        self.values["ISCSI_EXPECTED_MOUNT"] = f"UUID={uuid} {external} {fstype}"
+        rows = [(source, str(external), fstype, uuid)] if mounted else []
+        self.write_mount_table(rows)
+        return external
 
     def test_create_exports_a_sparse_file_to_the_allowed_addresses_on_the_boot_address(self):
         code, lun = self.run_helper("create", "rescue-disk", "64")
@@ -118,6 +155,168 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertEqual(code, 6)
         self.assertIn("not enough free space", reply["error"])
         self.assertFalse(self.luns.joinpath("huge.img").exists())
+
+    def test_expected_mount_allows_create_and_restore_only_while_identity_matches(self):
+        external = self.configure_expected_mount()
+        # netboot.conf is also a systemd EnvironmentFile, so document and accept the quoted form.
+        self.values["ISCSI_EXPECTED_MOUNT"] = f'"{self.values["ISCSI_EXPECTED_MOUNT"]}"'
+        code, lun = self.run_helper("create", "rescue-disk", "64")
+        self.assertEqual(code, 0, lun)
+        self.assertTrue((self.luns / "rescue-disk.img").exists())
+
+        # tgtd restarted. First the same mountpoint is occupied by a different filesystem.
+        self.state.write_text(json.dumps({}))
+        self.write_mount_table([(REPLACEMENT_SOURCE, str(external), "ext4", REPLACEMENT_UUID)])
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "replacement", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("not expected", reply["error"])
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 5)
+        self.assertIn("not expected", reply["error"])
+        self.assertEqual(len(self.tgt_calls()), before)
+        self.assertFalse((self.luns / "replacement.img").exists())
+        self.assertEqual(self.tgt().get("targets", {}), {})
+
+        # Then the mount is missing entirely; the path is only a directory on the root filesystem.
+        self.write_mount_table([])
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "missing", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("not mounted", reply["error"])
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 5)
+        self.assertIn("not mounted", reply["error"])
+        self.assertEqual(len(self.tgt_calls()), before)
+        self.assertFalse((self.luns / "missing.img").exists())
+        self.assertEqual(self.tgt().get("targets", {}), {})
+
+        # Bringing the originally expected filesystem back permits a clean startup export.
+        self.write_mount_table([(EXTERNAL_SOURCE, str(external), "ext4", EXPECTED_UUID)])
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(reply["exported"], ["rescue-disk"])
+        self.assertEqual(self.tgt()["targets"]["1"]["luns"]["1"], str(self.luns / "rescue-disk.img"))
+
+    def test_missing_expected_mount_leaves_a_plain_root_filesystem_directory_untouched(self):
+        external = self.configure_expected_mount(mounted=False)
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("not mounted", reply["error"])
+        self.assertFalse(self.luns.exists())
+        self.assertEqual(len(self.tgt_calls()), before)
+
+        # Even a stray NAME.img in the unmounted directory is not inventory and is not exported.
+        self.luns.mkdir()
+        stray = self.luns / "stray.img"
+        stray.write_bytes(b"not a verified backing file")
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("restore")
+        self.assertEqual(code, 5)
+        self.assertIn("not mounted", reply["error"])
+        self.assertEqual(len(self.tgt_calls()), before)
+        self.assertEqual(stray.read_bytes(), b"not a verified backing file")
+        self.assertFalse((self.luns / ".iscsi-luns.lock").exists())
+        self.assertFalse(self.state.exists() and self.tgt().get("targets", {}))
+
+        before = len(self.tgt_calls())
+        code, listing = self.run_helper("list")
+        self.assertEqual(code, 0)
+        self.assertIn("not mounted", listing["problem"])
+        self.assertEqual(listing["luns"], [])
+        self.assertEqual(len(self.tgt_calls()), before)
+        self.assertTrue(external.exists())
+
+    def test_expected_mount_refuses_symlink_components_in_the_root_path(self):
+        external = self.configure_expected_mount()
+        real = external / "real"
+        real.mkdir()
+        linked = external / "linked"
+        linked.symlink_to(real, target_is_directory=True)
+        self.luns = linked / "iscsi"
+        self.values["ISCSI_ROOT"] = str(self.luns)
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("symbolic link", reply["error"])
+        self.assertFalse((real / "iscsi").exists())
+        self.assertEqual(len(self.tgt_calls()), before)
+
+    def test_expected_mount_refuses_a_covering_mount(self):
+        external = self.configure_expected_mount()
+        covering = "/dev/test-covering"
+        self.write_mount_table([
+            (EXTERNAL_SOURCE, str(external), "ext4", EXPECTED_UUID),
+            (covering, str(self.luns), "ext4", REPLACEMENT_UUID),
+        ])
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("covered by another mount", reply["error"])
+        self.assertFalse((self.luns / "disk.img").exists())
+        self.assertEqual(len(self.tgt_calls()), before)
+
+    def test_expected_mount_preserves_active_session_and_space_refusals(self):
+        self.configure_expected_mount()
+        self.values["ISCSI_MAX_LUN_BYTES"] = str(1 << 60)
+        code, reply = self.run_helper("create", "huge", str((1 << 60) // (1024 * 1024)))
+        self.assertEqual(code, 6)
+        self.assertIn("not enough free space", reply["error"])
+        self.assertFalse((self.luns / "huge.img").exists())
+        self.assertFalse([line for line in self.tgt_calls() if "--op new" in line])
+
+        self.values["ISCSI_MAX_LUN_BYTES"] = str(1024 * 1024 * 1024)
+        self.assertEqual(self.run_helper("create", "disk", "64")[0], 0)
+        state = self.tgt()
+        state["targets"]["1"]["sessions"] = 1
+        self.state.write_text(json.dumps(state))
+        code, reply = self.run_helper("delete", "disk")
+        self.assertEqual(code, 3)
+        self.assertIn("open session", reply["error"])
+        self.assertTrue((self.luns / "disk.img").exists())
+
+    def test_expected_mount_must_be_valid_and_unconfigured_lab_behavior_still_works(self):
+        mountpoint = self.root / "external"
+        self.values["ISCSI_EXPECTED_MOUNT"] = "not-a-mount-identity"
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("ISCSI_EXPECTED_MOUNT is invalid", reply["error"])
+        self.assertFalse((self.luns / "disk.img").exists())
+        self.assertEqual(len(self.tgt_calls()), before)
+
+        self.values["ISCSI_EXPECTED_MOUNT"] = f"UUID={EXPECTED_UUID} {mountpoint} ext4"
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("directory beneath it", reply["error"])
+
+        # The small lab/SD-card setup remains explicitly opt-out: no identity, no mount-table gate.
+        self.values["ISCSI_EXPECTED_MOUNT"] = ""
+        self.write_mount_table([])
+        code, lun = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 0, lun)
+        self.assertTrue((self.luns / "disk.img").exists())
+
+    def test_expected_mount_accepts_a_persistent_by_uuid_source_name(self):
+        external = self.configure_expected_mount()
+        persistent = self.uuid_dir / EXPECTED_UUID
+        self.write_mount_table([(str(persistent), str(external), "ext4", None)])
+        persistent.symlink_to(EXTERNAL_SOURCE)
+        code, lun = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 0, lun)
+        self.assertTrue((self.luns / "disk.img").exists())
+
+    def test_expected_mount_refuses_a_source_whose_uuid_cannot_be_proven(self):
+        self.configure_expected_mount()
+        external = Path(self.values["ISCSI_EXPECTED_MOUNT"].split()[1])
+        self.write_mount_table([(EXTERNAL_SOURCE, str(external), "ext4", None)])
+        before = len(self.tgt_calls())
+        code, reply = self.run_helper("create", "disk", "16")
+        self.assertEqual(code, 5)
+        self.assertIn("could not verify", reply["error"])
+        self.assertFalse((self.luns / "disk.img").exists())
+        self.assertEqual(len(self.tgt_calls()), before)
 
     def test_failed_export_removes_the_file_and_the_half_made_target(self):
         self.set_tgt(fail="--initiator-address 192.168.66.21")

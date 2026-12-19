@@ -585,7 +585,7 @@
 
 <a id="disk03"></a>
 
-- [ ] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
+- [x] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
   - **Open** — [`scripts/iscsi_luns.py`](../group_07_project-main/scripts/iscsi_luns.py) → `prepare_root` · [`tests/test_iscsi_luns.py`](../group_07_project-main/tests/test_iscsi_luns.py) → `IscsiLunsTest` · [Short card](AGENT-TASKS-2026-12-19.md#disk03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_iscsi_luns.IscsiLunsTest`
   - **Implement** — In `scripts/iscsi_luns.py` propose an opt-in expected mount identity for external backing. Verify before create/restore, report unavailable through `src/iscsi.cpp` and keep existing small lab setups compatible. Never initialize the volume.

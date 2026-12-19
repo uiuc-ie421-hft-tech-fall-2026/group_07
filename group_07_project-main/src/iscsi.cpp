@@ -179,7 +179,10 @@ bool route_list(struct mg_connection *c) {
             reply_error(conn, status, code, message);
             return;
         }
-        cJSON_AddBoolToObject(body, "configured", true);
+        const cJSON *problem = cJSON_GetObjectItemCaseSensitive(body, "problem");
+        const bool usable = !cJSON_IsString(problem) || !problem->valuestring || !problem->valuestring[0];
+        cJSON_AddBoolToObject(body, "configured", usable);
+        if (!usable) cJSON_AddStringToObject(body, "reason", problem->valuestring);
         reply(conn, 200, body);
     });
     return true;
