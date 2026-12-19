@@ -1068,14 +1068,14 @@
 
 <a id="exp05"></a>
 
-- [ ] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
+- [x] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
   - **Open** — [`services/kvm-hub/thermal_tuning.py`](../group_07_project-main/services/kvm-hub/thermal_tuning.py) · [`tests/test_thermal_tuning.py`](../group_07_project-main/tests/test_thermal_tuning.py) · [Short card](AGENT-TASKS-2026-12-19.md#exp05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_thermal_tuning`
-  - **Implement** — Tuning suggestions validated by measurement; the tuning plan becomes the experiment's change-set.
-  - **First step** — One rule-based suggestion end to end as an experiment proposal in fakes.
-  - **Check the result** — A suggestion measurement-refuted is withdrawn with the evidence attached, never applied.
-  - **Verify** — `make test-experiment` plus thermal tuning tests, offline.
-  - **Write up** — Which rule-based suggestions measurement replaced, and which it did not.
+  - **Implement** — Done: `validate()` stores the suggestion as a preview plan and creates the experiment with the plan as its change-set; the reconciliation opens the plan's application approval only at the experiment's change gate and ends the validation from the recorded decision, evidence attached.
+  - **First step** — Done: `test_a_rule_based_suggestion_becomes_an_experiment_end_to_end` drives one rule-based suggestion end to end as an experiment proposal in fakes.
+  - **Check the result** — Done: `test_measurement_refuted_validation_is_withdrawn_with_evidence_and_never_stands` — refuted carries the comparison as evidence, the rollback is proposed (approval-gated), and the pre-experiment policy is what stands. Never-retained is the honest reading of never-applied: the batch arm necessarily measured the change in effect.
+  - **Verify** — Done offline: `tests/test_thermal_experiment.py` (10 tests) wired into `make test-thermal-tuning`; `test_thermal_tuning` and the experiment suites green.
+  - **Write up** — Done in [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md): measurement replaced the loosening bets (undo, quieter), not the safety corrections.
 
 <a id="exp06"></a>
 

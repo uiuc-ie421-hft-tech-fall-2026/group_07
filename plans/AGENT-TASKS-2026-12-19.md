@@ -807,10 +807,10 @@
 
 <a id="exp05"></a>
 
-- [ ] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
-  - **Implement** — `services/kvm-hub/thermal_tuning.py` suggestions validated by measurement through the experiment loop instead of rules alone; the tuning plan becomes the experiment's change-set.
-  - **Verify** — `make test-experiment` plus thermal tuning tests, offline.
-  - **Write up** — Which rule-based suggestions measurement replaced, and which it did not.
+- [x] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
+  - **Implement** — `services/kvm-hub/thermal_tuning.py` `validate()` plus the poll-loop reconciliation: the suggestion is stored as a preview plan and becomes the experiment's change-set (`thermal-plan`, linked both ways); the plan's application approval surfaces only when the baseline is measured, never before; the decision ends the validation validated/refuted/inconclusive/incomplete with the comparison attached as evidence. `POST /hub/api/thermal/validate` and the `validate_thermal_tuning` MCP tool are the entry points.
+  - **Verify** — 10 integration tests in `tests/test_thermal_experiment.py` (one fake world: real sidecar handler, controller, clock and approval machinery feeding both the tuner and the orchestrator): the end-to-end proposal, the refuted end state with the approval-gated rollback restoring the pre-experiment policy, noise-driven inconclusive, and the never-applied honesty cases; `test_thermal_tuning` and the experiment suites green offline.
+  - **Write up** — [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md): which rule-based suggestions measurement replaced (the loosening bets — undo and quieter) and which it did not (the safety corrections), plus the honest reading of "never applied" as never-retained.
   - [Specific instructions for EXP05](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp05)
 
 <a id="exp06"></a>

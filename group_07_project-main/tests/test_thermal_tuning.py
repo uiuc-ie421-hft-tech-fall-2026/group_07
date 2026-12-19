@@ -605,7 +605,7 @@ class TunerTest(TunerCase):
     def test_tool_levels_and_the_hosted_agent(self):
         reader = mcp.McpServer(self.hub, output=None, caller={"name": "token:r", "access": "read"})
         names = {tool["name"] for tool in reader.dispatch("tools/list", {})["tools"]}
-        self.assertTrue({"suggest_thermal_tuning", "propose_thermal_tuning"} <= names)
+        self.assertTrue({"suggest_thermal_tuning", "propose_thermal_tuning", "validate_thermal_tuning"} <= names)
         self.assertNotIn("apply_thermal_plan", names)
         self.assertFalse(mcp.TOOLS_BY_NAME["propose_thermal_tuning"]["annotations"]["readOnlyHint"])
         self.assertTrue(mcp.is_destructive("apply_thermal_plan", {}))
