@@ -131,6 +131,31 @@ class RunValidationTest(unittest.TestCase):
         del run["phases"]["recovery"]
         self.assertTrue(any("missing windows" in problem for problem in experiment.validate_run(run)))
 
+    def test_a_load_kind_echo_contradicting_the_catalog_invalidates(self):
+        run = make_run()
+        run["report"]["phases"]["load"]["load_kind"] = "memory"
+        problems = experiment.validate_run(run)
+        self.assertTrue(any("load kind" in problem for problem in problems), problems)
+
+    def test_a_matching_load_kind_echo_passes(self):
+        run = make_run()
+        run["report"]["phases"]["load"]["load_kind"] = "cpu"
+        self.assertEqual(experiment.validate_run(run), [])
+
+    def test_a_memory_size_echo_contradicting_the_catalog_invalidates(self):
+        run = make_run(workload="mem-burn/1")
+        run["report"]["phases"]["load"]["load_kind"] = "memory"
+        run["report"]["phases"]["load"]["size_mib"] = 512
+        problems = experiment.validate_run(run)
+        self.assertTrue(any("memory size" in problem for problem in problems), problems)
+
+    def test_an_absent_echo_is_tolerated(self):
+        # The echo is a cross-check against provisioning bugs, not a new requirement:
+        # reports from runners without it stay as valid as they were.
+        run = make_run()
+        self.assertNotIn("load_kind", run["report"]["phases"]["load"])
+        self.assertEqual(experiment.validate_run(run), [])
+
 
 class CoverageTest(unittest.TestCase):
     def test_edges_count(self):

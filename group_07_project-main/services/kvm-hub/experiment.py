@@ -184,8 +184,25 @@ def validate_run(run, workload_catalog=WORKLOADS):
     # is a legitimate record of partial evidence — often aborted because telemetry went missing —
     # and never enters a comparison either way.
     if outcome == "completed":
-        if not isinstance(run.get("report"), dict):
+        report = run.get("report")
+        if not isinstance(report, dict):
             problems.append("a completed run needs its in-band report")
+        elif definition and definition.get("load"):
+            # The runner echoes the load parameters it actually used. When the echo
+            # contradicts the catalog definition the run measured something other than
+            # what its workload label claims — the classic benchmark-pool poisoning.
+            echo = ((report.get("phases") or {}).get("load") or {})
+            if not isinstance(echo, dict):
+                echo = {}
+            expected = definition["load"]
+            kind_echo = echo.get("load_kind")
+            if kind_echo is not None and expected.get("kind") and kind_echo != expected["kind"]:
+                problems.append(f"the report's load kind {kind_echo!r} does not match "
+                                f"{name}'s {expected['kind']!r}")
+            size_echo = echo.get("size_mib")
+            if size_echo is not None and expected.get("size_mib") is not None and size_echo != expected["size_mib"]:
+                problems.append(f"the report's memory size {size_echo!r} does not match "
+                                f"{name}'s {expected['size_mib']!r}")
         for kind, window in windows.items():
             gap = coverage_gaps(telemetry, window)
             if gap > MAX_COVERAGE_GAP_S:

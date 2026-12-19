@@ -12,6 +12,7 @@
 #include "bmc_proxy.hpp"
 #include "thermal_camera.hpp"
 #include "inventory.hpp"
+#include "experiment_report.hpp"
 #include "component_map.hpp"
 #include "hid_link.hpp"
 #include "deferred.hpp"
@@ -657,6 +658,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         struct mg_http_message *hm = (struct mg_http_message *) ev_data;
 
         if (inventory_handle_boot_report(c, hm)) return;
+        if (experiment_handle_boot_report(c, hm)) return;
         // Local services append audit records with their own token, never a session.
         if (audit_handle_internal(c, hm)) return;
 

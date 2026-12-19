@@ -220,24 +220,24 @@ class NamespaceTopology:
                      "dev", self.hub_interfaces["uplink"], "metric", "100"])
         self.wait_ipv6_ready()
 
-    def wait_ipv6_ready(self, timeout=4):
-        """Wait out link-local duplicate-address detection before the first IPv6 probe."""
+    def wait_ipv6_ready(self, timeout=8):
+        """Wait for veth carrier/address finalization before the first IPv6 probe."""
         if not self.ipv6:
             return
         deadline = time.monotonic() + timeout
         while True:
-            tentative = []
-            for name in self.namespaces.values():
-                shown = self.run_ns(name, "ip", "-6", "addr", "show", check=False)
-                if shown.returncode != 0:
-                    raise FixtureError(f"cannot inspect IPv6 addresses in {name}: {shown.stderr or shown.stdout}")
-                if " tentative" in shown.stdout:
-                    tentative.append(name)
-            if not tentative:
+            failures = {}
+            for role in ROLE_ORDER:
+                target = ROLE_NETWORKS[role]["ipv6"]["client"]
+                result = self.ping(self.hub, target, "ipv6")
+                if result.returncode != 0:
+                    failures[role] = (result.stdout + result.stderr).strip().splitlines()[-1:]
+            if not failures:
                 return
             if time.monotonic() >= deadline:
-                raise FixtureError("IPv6 addresses are still tentative in " + ",".join(tentative))
-            time.sleep(0.05)
+                detail = "; ".join(f"{role}: {' '.join(lines)}" for role, lines in failures.items())
+                raise FixtureError("IPv6 fixture links did not become ready: " + detail)
+            time.sleep(0.1)
 
     def _link_role(self, role):
         client = self.client_ns(role)
@@ -542,10 +542,11 @@ def parse_dhcp(frame, xid):
     message_type = one(53)
     lease = one(51)
     boot_file = payload[108:236].split(b"\0", 1)[0].decode(errors="replace")
+    valued_codes = sorted(code for code, values in options.items() if any(values))
     return {"message_type": message_type[0] if message_type else None,
             "yiaddr": ipv4_text(payload[16:20]), "siaddr": ipv4_text(payload[20:24]),
             "server_id": ipv4_text(one(54)), "lease_time": struct.unpack("!I", lease)[0] if len(lease) == 4 else None,
-            "boot_file": boot_file}
+            "boot_file": boot_file, "valued_option_codes": valued_codes}
 
 
 def probe_dhcp(interface, timeout):
@@ -660,6 +661,8 @@ class NamespaceFixtureTest(unittest.TestCase):
         self.assertTrue(acks(result), result)
         for message in result["messages"]:
             self.assertEqual(message["server_id"], server, message)
+            self.assertNotIn(3, message["valued_option_codes"], "isolated DHCP must not offer a router")
+            self.assertNotIn(6, message["valued_option_codes"], "isolated DHCP must not offer a DNS server")
             offered = ipaddress.IPv4Address(message["yiaddr"])
             self.assertLessEqual(pool_first, offered, message)
             self.assertLessEqual(offered, pool_last, message)

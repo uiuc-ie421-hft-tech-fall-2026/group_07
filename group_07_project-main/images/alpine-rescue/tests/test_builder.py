@@ -277,6 +277,12 @@ class BuilderTests(unittest.TestCase):
         report, report_member = contents["usr/local/sbin/rescue-inventory-report"]
         self.assertTrue(report_member.mode & 0o111)
         self.assertTrue(report.startswith(b"#!/bin/sh\n"))
+        bench, bench_member = contents["usr/local/sbin/rescue-bench"]
+        self.assertTrue(bench_member.mode & 0o111, "rescue-bench must be executable")
+        self.assertTrue(bench.startswith(b"#!/bin/sh\n"), "rescue-bench needs an executable LF shebang")
+        bench_report, bench_report_member = contents["usr/local/sbin/rescue-bench-report"]
+        self.assertTrue(bench_report_member.mode & 0o111)
+        self.assertTrue(bench_report.startswith(b"#!/bin/sh\n"))
         clock, clock_member = contents["usr/local/sbin/rescue-clock"]
         self.assertTrue(clock_member.mode & 0o111, "rescue-clock must be executable")
         self.assertTrue(clock.startswith(b"#!/bin/sh\n"), "rescue-clock needs an executable LF shebang")

@@ -61,7 +61,7 @@ both **Live** today.
 | P2 | Capture node publishing video to hub | **Partial** | Pi 3B+ node software and mediamtx relay exist; receiver is unauthenticated by design-for-now; capture hardware absent — this is the single most blocking hardware gap (gates M5/M7/M8). |
 | P3 | Pico UART HID transport | **Partial** | Firmware 1.1 with status frames + absolute pointer written and host-tested; never run on a Pico; needs GP0 wired to hub RX. T1 (hub's own USB device mode) may obsolete it. |
 | P4 | Motherboard pins with release-on-silence | **Partial** | Backend written, untested on the hub. |
-| P5 | Dedicated BMC/boot/capture interfaces | **Partial** | kvm-hub-lan guard built and merged; boot and capture adapters not yet installed. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity; packet reachability remains NET02. |
+| P5 | Dedicated BMC/boot/capture interfaces | **Partial** | kvm-hub-lan guard built and merged; boot and capture adapters not yet installed. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) covers read-only IPv4/IPv6 forwarding-policy evidence; NET02 adds disposable-namespace packet, DHCP-confinement, LAN-guard and teardown evidence. This is offline fixture evidence only: production policy, physical wiring and renumbering recovery remain open. |
 
 ## Direction beyond the MVP
 
@@ -82,7 +82,7 @@ both **Live** today.
 | S4 | USB thermal camera preview | **Built** | Merged in `main`: opt-in loopback sidecar, kvm-web relay, Thermal tab, monitor alerts, agent tool and tests. It has run only against the simulated camera; the USB backend and temperature accuracy are unverified on a real camera. |
 | S5 | 5G + WireGuard failover | **Partial** | kvm-uplink + API + docs built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
 | S6 | Agent remote VLM | **Built** | `read_screen` (blank detection, cache, rate limits) integrated into recovery/diagnostics/Servers page, with an offline labeled synthetic-frame replay harness. Never run on a real X9 screenshot. |
-| S7 | BIOS optimize mode | **Built**, core loop missing | Profiles, comparison, change plans, admin-only approval — but the design's step 4 (supervised experiment loop measuring batch effects) was never built, so "optimization" has no evidence mechanism. Experiment loop under construction (plans/EXPERIMENT-LOOP-2026-12-19.md, issue #49); domain model + comparison engine landed 2026-12-19, offline-tested only. Off by default, untested on hardware. |
+| S7 | BIOS optimize mode | **Built**, core loop missing | Profiles, comparison, change plans, admin-only approval — but the design's step 4 (supervised experiment loop measuring batch effects) was never built, so "optimization" has no evidence mechanism. Experiment loop under construction (plans/EXPERIMENT-LOOP-2026-12-19.md, issue #49): EXP01 model/comparison + EXP02 bench runner/report ingestion landed 2026-12-19, offline-tested only. Off by default, untested on hardware. |
 | S8 | `/site` rack map | **Built** | 2D scale elevation + 3D aisle walk with live state/power, versioned admin editing. Never laid out for the real rack. |
 | S9 | Dual LUN / ACM gadget extras | **Not built** | |
 
