@@ -25,6 +25,21 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 PLACEHOLDER_PROVENANCE = {"", "unknown", "unreviewed", "tbd", "todo", "none", "n/a", "placeholder"}
 
 
+class DuplicateKeyError(ValueError):
+    def __init__(self, key):
+        self.key = key
+        super().__init__(f"duplicate JSON object key {key!r}")
+
+
+def object_without_duplicates(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise DuplicateKeyError(key)
+        result[key] = value
+    return result
+
+
 def diagnostic(field, code, message):
     return {"field": field, "code": code, "message": message}
 
@@ -154,12 +169,17 @@ def conflict_diagnostics(grouped, group_kind, diagnostics):
                 diagnostics.append(diagnostic(
                     f"frus[{entry['index']}].slot_label", "conflicting_slot_label",
                     f"normalized {group_kind} {norm!r} is labeled {entry['slot_norm']!r} here but "
-                    f"{first['slot_norm']!r} at frus[{first['index']}]" ))
+                    f"{first['slot_norm']!r} at frus[{first['index']}]"))
+            if first["locator_norm"] and entry["locator_norm"] and first["locator_norm"] != entry["locator_norm"]:
+                diagnostics.append(diagnostic(
+                    f"frus[{entry['index']}].source_locator", "conflicting_source_locator",
+                    f"normalized {group_kind} {norm!r} uses source locator {entry['locator_norm']!r} here but "
+                    f"{first['locator_norm']!r} at frus[{first['index']}]"))
             if first["label_norm"] and entry["label_norm"] and first["label_norm"] != entry["label_norm"]:
                 diagnostics.append(diagnostic(
                     f"frus[{entry['index']}].label", "conflicting_label",
                     f"normalized {group_kind} {norm!r} has display label {entry['label']!r} here but "
-                    f"{first['label']!r} at frus[{first['index']}]" ))
+                    f"{first['label']!r} at frus[{first['index']}]"))
 
 
 def validate_data(data, machine_id, model):
@@ -326,7 +346,11 @@ def validate_file(path, machine_id=None, model=None):
     if diagnostics:
         return make_result(path, machine_id, model, diagnostics, io_status)
     try:
-        parsed = json.loads(data.decode("utf-8"))
+        parsed = json.loads(data.decode("utf-8-sig"), object_pairs_hook=object_without_duplicates)
+    except DuplicateKeyError as exc:
+        return make_result(path, machine_id, model,
+                           [diagnostic("map", "duplicate_key",
+                                       f"{exc}; the runtime reader and validator must not diverge")])
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         return make_result(path, machine_id, model,
                            [diagnostic("map", "invalid_json", f"map is not valid JSON: {exc}")])

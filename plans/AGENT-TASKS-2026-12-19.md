@@ -602,7 +602,7 @@
 
 <a id="inv02"></a>
 
-- [ ] **INV02 · Validate a reviewed board map before installation** · P1 · No preceding task
+- [x] **INV02 · Validate a reviewed board map before installation** · P1 · No preceding task
   - **Implement** — Create an offline validator following `docs/COMPONENT-MAP.md` and `src/component_map.cpp`. Check machine/model, review source, bounded regions, unique IDs, duplicate normalized locators and conflicting labels. Provide a synthetic example only.
   - **Verify** — `make test-inventory` plus `PYTHONPATH=tests python3 -m unittest -v test_component_map_api`. Test swapped model, missing provenance, out-of-range geometry and symlink. Verify missing versus invalid map messages.
   - **Write up** — Validation results and W09 information still needed for each real map.

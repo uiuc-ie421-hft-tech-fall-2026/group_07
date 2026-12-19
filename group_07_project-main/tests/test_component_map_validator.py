@@ -106,6 +106,24 @@ class ComponentMapValidatorTest(unittest.TestCase):
         self.assertEqual(duplicate["field"], "frus[2].source_locator")
         self.assertIn("cpu0 dimm a2", duplicate["message"])
 
+    def test_duplicate_normalized_slot_with_alternate_spacing_conflicts(self):
+        payload = copy.deepcopy(self.payload)
+        payload["frus"].append({
+            "id": "dimm-copy",
+            "label": "Confusing synthetic DIMM",
+            "slot_label": " a2  ",
+            "source_locator": "CPU0 DIMM COPY",
+        })
+        result = self.validate_payload(payload)
+        self.assertFalse(result["valid"])
+        codes = self.codes(result)
+        self.assertIn("duplicate_normalized_slot_label", codes)
+        self.assertIn("conflicting_source_locator", codes)
+        self.assertIn("conflicting_label", codes)
+        duplicate = next(item for item in result["diagnostics"]
+                         if item["code"] == "duplicate_normalized_slot_label")
+        self.assertEqual(duplicate["field"], "frus[2].slot_label")
+
     def test_duplicate_fru_id_is_reported_separately(self):
         payload = copy.deepcopy(self.payload)
         payload["frus"].append({
@@ -118,6 +136,18 @@ class ComponentMapValidatorTest(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertEqual(self.codes(result), ["duplicate_id"])
         self.assertEqual(result["diagnostics"][0]["field"], "frus[2].id")
+
+    def test_duplicate_json_keys_are_rejected_before_reader_divergence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"{self.machine}.json"
+            text = json.dumps(self.payload)
+            duplicate = text.replace('"model": "Synthetic ExampleBoard 1000"',
+                                     '"model": "Synthetic ExampleBoard 1000", "model": "Synthetic OtherBoard 2000"')
+            path.write_text(duplicate)
+            result = module.validate_file(path, self.machine, self.model)
+        self.assertFalse(result["valid"])
+        self.assertEqual(self.codes(result), ["duplicate_key"])
+        self.assertIn("model", result["diagnostics"][0]["message"])
 
     def test_symlink_is_rejected_before_reading(self):
         with tempfile.TemporaryDirectory() as directory:

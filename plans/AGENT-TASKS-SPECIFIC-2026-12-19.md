@@ -802,8 +802,8 @@
 
 <a id="inv02"></a>
 
-- [ ] **INV02 · Validate a reviewed board map before installation** · P1 · No preceding task
-  - **Open** — [`src/component_map.cpp`](../group_07_project-main/src/component_map.cpp) · [`tests/test_component_map_api.py`](../group_07_project-main/tests/test_component_map_api.py) → `ComponentMapApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#inv02)
+- [x] **INV02 · Validate a reviewed board map before installation** · P1 · No preceding task
+  - **Open** — [`scripts/validate_component_map.py`](../group_07_project-main/scripts/validate_component_map.py) · [`tests/test_component_map_validator.py`](../group_07_project-main/tests/test_component_map_validator.py) → `ComponentMapValidatorTest` · [`tests/fixtures/synthetic_component_map.json`](../group_07_project-main/tests/fixtures/synthetic_component_map.json) · [`src/component_map.cpp`](../group_07_project-main/src/component_map.cpp) · [`tests/test_component_map_api.py`](../group_07_project-main/tests/test_component_map_api.py) → `ComponentMapApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#inv02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_component_map_api.ComponentMapApiTest`
   - **Implement** — Create an offline validator following `docs/COMPONENT-MAP.md` and `src/component_map.cpp`. Check machine/model, review source, bounded regions, unique IDs, duplicate normalized locators and conflicting labels. Provide a synthetic example only.
   - **First step** — Translate the runtime reader's schema and normalization into offline fixture checks. Begin with one accepted synthetic board and a known rectangle inside its coordinate bounds. Produce field-specific diagnostics before any install step.
