@@ -180,7 +180,7 @@ test-install-scripts:
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy
 
-test-netboot-control:
+test-netboot-control: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_control
 
 test-netboot-toggle: $(BUILD_DIR)/kvm-web-test

@@ -61,7 +61,7 @@ both **Live** today.
 | P2 | Capture node publishing video to hub | **Partial** | Pi 3B+ node software and mediamtx relay exist; receiver is unauthenticated by design-for-now; capture hardware absent — this is the single most blocking hardware gap (gates M5/M7/M8). |
 | P3 | Pico UART HID transport | **Partial** | Firmware 1.1 with status frames + absolute pointer written and host-tested; never run on a Pico; needs GP0 wired to hub RX. T1 (hub's own USB device mode) may obsolete it. |
 | P4 | Motherboard pins with release-on-silence | **Partial** | Backend written, untested on the hub. |
-| P5 | Dedicated BMC/boot/capture interfaces | **Partial** | kvm-hub-lan guard built and merged; boot and capture adapters not yet installed. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity; packet reachability remains NET02. |
+| P5 | Dedicated BMC/boot/capture interfaces | **Partial** | kvm-hub-lan guard built and merged; boot and capture adapters not yet installed. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity; packet reachability remains NET02. [NET04](AGENT-TASKS-2026-12-19.md#net04) offline fixtures cover boot-lease loss/renewal across the menu, boot HTTP, iSCSI portal and rescue NFS configuration; no physical adapter, DHCP server, PXE client or nfsd proof yet. |
 
 ## Direction beyond the MVP
 

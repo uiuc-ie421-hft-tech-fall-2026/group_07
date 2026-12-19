@@ -148,7 +148,7 @@
 
 <a id="net04"></a>
 
-- [ ] **NET04 · Track a changed boot address across consumers** · P1 · No preceding task
+- [x] **NET04 · Track a changed boot address across consumers** · P1 · No preceding task
   - **Implement** — Use `scripts/netboot_control.py`, `scripts/iscsi_luns.py` and `tests/test_netboot_control.py`. Model two leases and renewal during startup. Identify any stale menu, portal or rescue server selection, changing only the failing layer.
   - **Verify** — `make test-netboot-control test-iscsi test-rescue`. Check old/new addresses, delayed first lease and lost lease. No stale address advertised as healthy.
   - **Write up** — Per-consumer timeline and remaining NFS-only limitations.

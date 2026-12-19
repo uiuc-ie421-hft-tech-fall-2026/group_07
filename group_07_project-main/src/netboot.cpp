@@ -76,6 +76,11 @@ static bool g_initialized = false;
 // restarts, neither that file nor the boot menu is rewritten, and catalog changes are refused.
 static std::string g_catalog_error;
 
+// Catalog entries for scripts the hub itself serves use this single-label authority. It is a
+// stable alias in the catalog only; build_menu substitutes the current boot host:port, so a
+// rescue entry does not freeze the lease it was registered with. This mirrors iscsi:hub.
+static constexpr char kHubScriptPrefix[] = "http://hub/";
+
 struct UploadSession {
     int fd = -1;
     std::string id;
@@ -412,6 +417,39 @@ static std::string effective_http_host(std::string *error) {
     return host;
 }
 
+static bool is_hub_script_url(const std::string &url) {
+    return url.compare(0, sizeof(kHubScriptPrefix) - 1, kHubScriptPrefix) == 0;
+}
+
+// The URL as the menu uses it. http://hub/ is catalog shorthand for the hub's current boot
+// listener; the iPXE variable carries host and port together.
+static std::string menu_script_url(const std::string &url) {
+    if (!is_hub_script_url(url)) return url;
+    return "http://${boot-server}/" + url.substr(sizeof(kHubScriptPrefix) - 1);
+}
+
+// With ADDR=auto a copied URL whose authority is the currently published boot listener refers to
+// the hub itself, not to that lease. Store the hub alias so later menu generations can substitute
+// the then-current lease. Other HTTP(S) URLs stay literal.
+static std::string catalog_script_url(const std::string &url) {
+    if (!g_http_host_auto || is_hub_script_url(url)) return url;
+    std::string host = effective_http_host(nullptr);
+    if (host.empty()) return url;
+    const std::string prefix = "http://" + host + "/";
+    if (url.compare(0, prefix.size(), prefix) == 0)
+        return std::string(kHubScriptPrefix) + url.substr(prefix.size());
+    // Operators normally copy the rescue URL as it is printed: unlike the publication file,
+    // that form omits the default port. Accept exactly that spelling too, never a different port.
+    constexpr char default_port[] = ":80";
+    constexpr size_t default_port_size = sizeof(default_port) - 1;
+    if (host.size() > default_port_size && host.compare(host.size() - default_port_size, default_port_size, default_port) == 0) {
+        const std::string default_prefix = "http://" + host.substr(0, host.size() - default_port_size) + "/";
+        if (url.compare(0, default_prefix.size(), default_prefix) == 0)
+            return std::string(kHubScriptPrefix) + url.substr(default_prefix.size());
+    }
+    return url;
+}
+
 static std::string build_menu(const std::string &host) {
     std::ostringstream out;
     out << "#!ipxe\n";
@@ -448,7 +486,7 @@ static std::string build_menu(const std::string &host) {
                     out << "sanboot " << image.iscsi_target << " || goto failed\n";
                 }
             } else if (image.source == "ipxe") {
-                out << "chain " << image.source_url << " || goto failed\n";
+                out << "chain " << menu_script_url(image.source_url) << " || goto failed\n";
             } else {
                 out << "sanboot http://${boot-server}/boot-images/" << url_encode_path(image.filename) << " || goto failed\n";
             }
@@ -676,7 +714,9 @@ enum class CatalogLoad { missing, loaded, damaged };
 // Parse into temporary state and publish it only when every record is usable. A missing
 // file is a first start. Any other failure leaves the file and the in-memory catalog alone.
 // A selection whose image is unknown or unavailable is dropped, and *selection_dropped says so.
-static CatalogLoad read_catalog(std::string *error, bool *selection_dropped) {
+// A legacy ipxe URL that exactly names the currently published hub is normalized in memory, with
+// *hub_aliases asking startup to save that one-time migration.
+static CatalogLoad read_catalog(std::string *error, bool *selection_dropped, bool *hub_aliases) {
     int fd = open(g_catalog_path.c_str(), O_RDONLY | O_CLOEXEC);
     int read_errno = fd < 0 ? errno : 0;
     if (read_errno == ENOENT) return CatalogLoad::missing;
@@ -731,6 +771,13 @@ static CatalogLoad read_catalog(std::string *error, bool *selection_dropped) {
             cJSON_Delete(root);
             *error = "image record " + std::to_string(index) + (valid ? " repeats an earlier id" : " is not a valid boot image");
             return CatalogLoad::damaged;
+        }
+        if (image.source == "ipxe") {
+            std::string catalog_url = catalog_script_url(image.source_url);
+            if (catalog_url != image.source_url) {
+                image.source_url = catalog_url;
+                *hub_aliases = true;
+            }
         }
         images.push_back(image);
     }
@@ -1162,7 +1209,7 @@ static bool route_import(struct mg_connection *c, struct mg_http_message *hm) {
         image.iscsi_target = target;
     } else if (source == "ipxe") {
         if (!valid_ipxe_script_url(url)) { reply_error(c, 400, "iPXE script URL must be a plain HTTP(S) .ipxe URL without credentials or command characters"); return true; }
-        image.source_url = url;
+        image.source_url = catalog_script_url(url);
     } else {
         reply_error(c, 400, "source must be url, local, iscsi, or ipxe");
         return true;
@@ -1438,10 +1485,12 @@ bool netboot_init() {
     g_catalog_error.clear();
     std::string catalog_error;
     bool selection_dropped = false;
-    CatalogLoad load = read_catalog(&catalog_error, &selection_dropped);
-    // Startup writes the catalog only to create it, or to save that it dropped a selection whose
-    // image is gone. A catalog it loaded is otherwise left exactly as it was.
-    if ((load == CatalogLoad::missing || selection_dropped) && !persist_catalog())
+    bool hub_aliases = false;
+    CatalogLoad load = read_catalog(&catalog_error, &selection_dropped, &hub_aliases);
+    // Startup writes the catalog only to create it, to save that it dropped a selection whose
+    // image is gone, or to save a legacy hub URL once while that URL still identifies the current
+    // listener. A catalog it loaded is otherwise left exactly as it was.
+    if ((load == CatalogLoad::missing || selection_dropped || hub_aliases) && !persist_catalog())
         std::fprintf(stderr, "Netboot: warning: could not persist initial catalog\n");
     // A catalog that did not load keeps the menu it last produced, so PXE clients still get the
     // previous menu and default while an operator repairs it. Only a missing or empty menu is

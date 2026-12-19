@@ -198,12 +198,12 @@
 
 <a id="net04"></a>
 
-- [ ] **NET04 · Track a changed boot address across consumers** · P1 · No preceding task
-  - **Open** — [`scripts/iscsi_luns.py`](../group_07_project-main/scripts/iscsi_luns.py) → `published_boot_address` · [`tests/test_netboot_control.py`](../group_07_project-main/tests/test_netboot_control.py) → `NetbootControlTest` · [Short card](AGENT-TASKS-2026-12-19.md#net04)
+- [x] **NET04 · Track a changed boot address across consumers** · P1 · No preceding task
+  - **Open** — [`scripts/iscsi_luns.py`](../group_07_project-main/scripts/iscsi_luns.py) → `live_portals`, `cmd_list` · [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `menu_script_url` · [`tests/test_netboot_control.py`](../group_07_project-main/tests/test_netboot_control.py) → `NetbootLeaseRefreshTest` · [Short card](AGENT-TASKS-2026-12-19.md#net04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_netboot_control.NetbootControlTest`
   - **Implement** — Use `scripts/netboot_control.py`, `scripts/iscsi_luns.py` and `tests/test_netboot_control.py`. Model two leases and renewal during startup. Identify any stale menu, portal or rescue server selection, changing only the failing layer.
-  - **First step** — Trace the boot address published by the netboot helper into `wait_for_published_address` and the generated portal URI. Replace its fake lease A with B between two reads. Compare menu, HTTP and storage endpoints for the same generation.
-  - **Check the result** — Start with an empty lease, publish A, withdraw it and publish B. Require bounded waiting at startup, an unavailable state during loss and B in every newly generated endpoint after refresh.
+  - **First step** — Run the loopback lease fixture from no publication through lease A, withdrawal and lease B. Compare the publication file, kvm-web status and menu, boot-HTTP configuration, exact tgt portals and the managed rescue nfsd restart generation by generation.
+  - **Check the result** — Require bounded waiting at startup, an unavailable state during loss and generation B after refresh. `iscsi:hub` and hub-served `.ipxe` catalog entries expand through the current boot host; a live portal mismatch is a problem, never a healthy endpoint; rescue reports use the menu-carried `kvm_rescue_server` rather than a stale bundle address.
   - **Verify** — `make test-netboot-control test-iscsi test-rescue`. Check old/new addresses, delayed first lease and lost lease. No stale address advertised as healthy.
   - **Write up** — Per-consumer timeline and remaining NFS-only limitations.
 
