@@ -60,3 +60,21 @@ no boot override is armed.
   itself is in scope beyond the now-live API path.
 - Clarify whether “reboot persistence” means the verified media attachment across this
   reset, the one-time flag clearing, or a second reboot with a persistent override.
+
+## Browser observation and UI correction, later 2026-12-18
+
+The signed-in Hub session showed the X10 RAM-disk screen in the standalone BMC console.
+The on-screen `alive` counters advanced during observation, proving moving browser video.
+The main Hub console still said it was connected without a picture, and the standalone
+page said it was waiting for a frame even while the screen visibly changed. No visible
+host reaction to the benign input was established. The Servers page showed X10's
+virtual-media controls and the original ISO, but its boot button was not clicked.
+
+Code review found that the ATEN decoder emits `videoframe` for painted subrect updates,
+while the console page only marked the session active on a raw full-frame update. Commit
+`51da94f` makes painted updates activate a fresh console. It keeps a buffered image and
+the dashboard's shareable-frame mark gated on a complete frame after reconnect. The
+focused frontend suite passed 106/106 tests. This code change is not yet deployed or
+verified on the live Hub. The Hub remained on release `cd20610101f7`; all checked
+services were active. No media, power, fan, or production configuration was changed in
+this pass.
