@@ -7,10 +7,33 @@ function rescueStatus(netdisk) {
   const rescue = netdisk?.rescue || netdisk?.nfs;
   if (!rescue) return null;
   const backend = rescue.backend || "nfs";
-  const label = backend === "iscsi" ? "iSCSI service" : backend === "nfs" ? "NFS export" : "Storage type";
-  const pending = backend === "iscsi" ? "Check the iSCSI service and dedicated LUN on the hub"
-    : backend === "nfs" ? "Run the NFS work-storage setup on the Pi" : "Check the rescue bundle’s meta.json";
-  return { ...rescue, label, pending, configured: rescue.storageConfigured ?? rescue.exportConfigured };
+  const label = backend === "iscsi" ? "iSCSI configuration" : backend === "nfs" ? "NFS export" : "Storage type";
+  const next = {
+    metadata: "Check the rescue bundle’s meta.json for invalid or conflicting storage settings",
+    bundle: "Deploy the complete rescue bundle including its overlay",
+    nfs_export: "Check the NFS export configuration",
+    initiator_package: rescue.initiatorPackage === "missing" ? "The bundle is missing the open-iscsi package"
+      : "No open-iscsi package evidence in the bundle manifest",
+    configuration: "Check iSCSI configuration, tools and allowed initiator",
+    backing: "Check the dedicated backing volume and its mount identity",
+    inventory: "The hub could not read the iSCSI inventory",
+    service: "The iSCSI service did not answer",
+    portal: "Check that the only portal matches the current boot address",
+    lun: "Check the bundle’s target IQN, LUN 1 and backing file",
+    initiator: "Check the single allowed client against the rescue target",
+    session: "Waiting for one matching rescue session on LUN 1",
+    target_mount: "Confirm the work mount on the booted target",
+  };
+  const kind = rescue.metadata === "legacy" ? "Legacy NFS (no manifest)"
+    : rescue.metadata === "missing" ? "No manifest" : backend === "iscsi" ? "iSCSI"
+    : backend === "nfs" ? "NFS" : "Invalid manifest";
+  const pending = next[rescue.prerequisite] || (backend === "iscsi" ? "Check the iSCSI service and dedicated LUN"
+    : backend === "nfs" ? "Check the NFS export" : next.metadata);
+  const configured = rescue.storageConfigured ?? rescue.exportConfigured;
+  // Older servers only know that the service is configured.
+  const status = backend === "iscsi" && rescue.status === "ready_for_validation" && rescue.sessionConfirmed !== true
+    ? "incomplete" : rescue.status;
+  return { ...rescue, backend, label, kind, pending, configured, status };
 }
 
 // The lock keys the target has switched on, from the emulator's keyboard LEDs.
@@ -137,7 +160,8 @@ function overviewRows(state) {
     value: rescueState === "ready_for_validation" ? "Prepared, not yet validated"
       : rescueState === "incomplete" ? "Partly prepared" : rescueState === "not_configured" ? "Not configured" : "Unknown",
     detail: !rescue ? "Rescue storage status unavailable"
-      : rescue.backend === "unknown" ? rescue.pending
+      : rescue.prerequisite ? `${rescue.kind} · ${rescue.pending}`
+      : rescue.backend === "iscsi" ? `iSCSI service ${rescue.configured ? "configured" : "missing"} · Session unconfirmed`
       : `Bundle ${rescue.bundlePresent ? "present" : "missing"} · ${rescue.label} ${rescue.configured ? "configured" : "missing"}`,
   });
 
@@ -353,14 +377,31 @@ if (typeof document !== "undefined") {
         rescueBadge.dataset.tone = status === "ready_for_validation" ? "ok" : status === "incomplete" ? "warn" : "unknown";
         rescueBadge.textContent = status === "ready_for_validation" ? "Ready to validate"
           : status === "incomplete" ? "Incomplete" : status === "not_configured" ? "Not configured" : "Unavailable";
-        const check = (label, done, pending) =>
-          row(label, done ? "Yes" : "No", done ? "" : pending, done ? "ok" : "unknown");
-        rescueChecks.replaceChildren(...(rescue ? [
-          check("Bundle", rescue.bundlePresent === true, "Deploy the Alpine rescue bundle to the Pi"),
-          check(rescue.label, rescue.configured === true, rescue.pending),
-          check("Target mount", rescue.targetMountVerified === true, "Not confirmed from a booted target"),
-          check("Persistence", rescue.persistenceVerified === true, "No marker verified after a reboot"),
-        ] : [row("Status", "Unavailable", "The server did not report rescue storage status", "unknown")]));
+        const check = (label, done, pending = "") =>
+          row(label, done === true ? "Yes" : done === false ? "No" : "Unknown",
+            done === true ? "" : pending, done === true ? "ok" : "unknown");
+        const checks = [];
+        if (rescue) {
+          if (rescue.prerequisite) {
+            checks.push(row("Next check", rescue.kind, rescue.pending, "unknown"));
+          }
+          checks.push(check("Bundle", rescue.bundlePresent));
+          if (rescue.backend !== "unknown") checks.push(check(rescue.label, rescue.configured));
+          if (rescue.backend === "iscsi") {
+            const pkg = rescue.initiatorPackage;
+            checks.push(check("open-iscsi package", pkg === "present" ? true : pkg === "missing" ? false : null),
+              check("iSCSI service responding", rescue.daemonRunning),
+              check("Boot portal matches", rescue.portalMatched),
+              check("Matching LUN 1 exported", rescue.lunExported),
+              check("Single allowed client", rescue.initiatorMatched),
+              check("Rescue session confirmed", rescue.sessionConfirmed));
+          }
+          checks.push(check("Target mount", rescue.targetMountVerified, "Not confirmed from a booted target"),
+            check("Persistence", rescue.persistenceVerified, "No marker verified after a reboot"));
+        } else {
+          checks.push(row("Status", "Unavailable", "The server did not report rescue storage status", "unknown"));
+        }
+        rescueChecks.replaceChildren(...checks);
       }
     });
   });

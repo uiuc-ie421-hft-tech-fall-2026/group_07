@@ -48,8 +48,10 @@ def main(argv):
             print("    System information:\n        Driver: iscsi\n        State: ready")
             print("    I_T nexus information:")
             for nexus in range(item.get("sessions", 0)):
-                print(f"        I_T nexus: {nexus + 1}\n            Initiator: iqn.2010-04.org.ipxe:test alias: none")
-                print("            Connection: 0\n                IP Address: 192.168.66.20")
+                client = item.get("client", "iqn.2010-04.org.ipxe:test")
+                peer = item.get("peer", "192.168.66.20")
+                print(f"        I_T nexus: {nexus + 1}\n            Initiator: {client} alias: none")
+                print(f"            Connection: 0\n                IP Address: {peer}")
             print("    LUN information:\n        LUN: 0\n            Type: controller")
             print("            Backing store type: null\n            Backing store path: None")
             for lun, path in sorted(item["luns"].items()):
