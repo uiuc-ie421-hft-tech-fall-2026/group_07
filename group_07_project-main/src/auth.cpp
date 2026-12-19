@@ -184,6 +184,11 @@ struct ConfirmToken {
 std::mutex g_confirm_mu;
 std::map<std::string, ConfirmToken> g_confirm_tokens;
 
+bool confirm_token_matches(const ConfirmToken &entry, const std::string &user,
+                           const std::string &action, time_t now) {
+  return entry.expires > now && entry.user == user && entry.action == action;
+}
+
 bool action_allowed_for_confirm(const std::string &action) {
   return action == "cmos_clear" || action == "sanitize_drive" || action == "reinstall_os" ||
          action == "iscsi_lun_delete";
@@ -935,14 +940,22 @@ bool auth_role_known(const std::string &role) {
 
 bool auth_can_control(const AuthUser &u) { return u.role == "admin" || u.role == "operator"; }
 
+bool auth_confirm_token_valid(const std::string &token, const std::string &user,
+                              const std::string &action) {
+  if (token.empty()) return false;
+  std::lock_guard<std::mutex> lock(g_confirm_mu);
+  auto it = g_confirm_tokens.find(token);
+  return it != g_confirm_tokens.end() &&
+         confirm_token_matches(it->second, user, action, std::time(nullptr));
+}
+
 bool auth_consume_confirm_token(const std::string &token, const std::string &user,
                                 const std::string &action) {
   if (token.empty()) return false;
   std::lock_guard<std::mutex> lock(g_confirm_mu);
   auto it = g_confirm_tokens.find(token);
-  if (it == g_confirm_tokens.end()) return false;
-  time_t now = std::time(nullptr);
-  if (it->second.expires <= now || it->second.user != user || it->second.action != action) {
+  if (it == g_confirm_tokens.end() ||
+      !confirm_token_matches(it->second, user, action, std::time(nullptr))) {
     return false;
   }
   g_confirm_tokens.erase(it);

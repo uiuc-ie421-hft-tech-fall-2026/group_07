@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from server_fixture import PROJECT, ServerFixture
-from test_iscsi_luns import IQN, write_fake_tgtadm
+from test_iscsi_luns import EXPECTED_UUID, EXTERNAL_SOURCE, IQN, ROOT_SOURCE, ROOT_UUID, write_fake_tgtadm
 
 TARGET = f"iscsi:192.168.66.1:::1:{IQN}:disk"
 
@@ -19,20 +19,23 @@ class IscsiApiTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.state = self.root / "tgt.json"
-        config = self.root / "netboot.conf"
-        settings = {"ADDR": "192.168.66.1/24", "ISCSI_ENABLE": "1", "ISCSI_ROOT": str(self.root / "luns"),
-                    "ISCSI_IQN_BASE": IQN, "ISCSI_MAX_LUN_BYTES": str(256 * 1024 * 1024),
-                    "ISCSI_ALLOWED_INITIATORS": "192.168.66.20"}
-        config.write_text("".join(f"{key}={value}\n" for key, value in settings.items()))
-        config.chmod(0o600)
+        self.config = self.root / "netboot.conf"
+        self.settings = {"ADDR": "192.168.66.1/24", "ISCSI_ENABLE": "1", "ISCSI_ROOT": str(self.root / "luns"),
+                         "ISCSI_IQN_BASE": IQN, "ISCSI_MAX_LUN_BYTES": str(256 * 1024 * 1024),
+                         "ISCSI_ALLOWED_INITIATORS": "192.168.66.20"}
+        self.write_config()
         tgtadm = write_fake_tgtadm(self.root)
         helper = self.root / "iscsi_luns"
         helper.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{PROJECT / 'scripts/iscsi_luns.py'}' \"$@\"\n")
         helper.chmod(0o755)
-        self.env = {**settings, "KVM_ISCSI_HELPER": str(helper), "KVM_ISCSI_TGTADM": str(tgtadm),
-                    "ISCSI_LUNS_TEST_MODE": "1", "ISCSI_LUNS_TEST_CONFIG": str(config),
+        self.env = {**self.settings, "KVM_ISCSI_HELPER": str(helper), "KVM_ISCSI_TGTADM": str(tgtadm),
+                    "ISCSI_LUNS_TEST_MODE": "1", "ISCSI_LUNS_TEST_CONFIG": str(self.config),
                     "ISCSI_LUNS_TEST_TGTADM": str(tgtadm), "FAKE_TGTADM_STATE": str(self.state),
                     "FAKE_TGTADM_LOG": str(self.root / "tgtadm.log")}
+
+    def write_config(self):
+        self.config.write_text("".join(f"{key}={value}\n" for key, value in self.settings.items()))
+        self.config.chmod(0o600)
 
     def json_request(self, server, path, method="GET", data=None):
         status, _, body = server.request(path, method, data)
@@ -145,6 +148,59 @@ class IscsiApiTest(unittest.TestCase):
             self.assertIn(("iscsi_lun_delete", "denied_token"), results)
             self.assertIn(("iscsi_lun_delete", "denied_in_use"), results)
             self.assertIn(("iscsi_lun_delete", "ok"), results)
+
+    def test_backing_identity_failure_is_unavailable_and_recovery_permits_create(self):
+        external = self.root / "external"
+        external.mkdir()
+        luns = external / "luns"
+        uuid_dir = self.root / "by-uuid"
+        uuid_dir.mkdir()
+        (uuid_dir / ROOT_UUID).symlink_to(ROOT_SOURCE)
+        (uuid_dir / EXPECTED_UUID).symlink_to(EXTERNAL_SOURCE)
+        mounts = self.root / "mounts"
+
+        def write_mounts(rows):
+            lines = [f"{ROOT_SOURCE} / ext4 rw,relatime 0 0\n"]
+            lines.extend(f"{source} {mountpoint} {fstype} rw,relatime 0 0\n"
+                         for source, mountpoint, fstype in rows)
+            mounts.write_text("".join(lines))
+
+        expected = f"UUID={EXPECTED_UUID} {external} ext4"
+        write_mounts([(EXTERNAL_SOURCE, str(external), "ext4")])
+        self.settings["ISCSI_ROOT"] = str(luns)
+        self.settings["ISCSI_EXPECTED_MOUNT"] = expected
+        self.write_config()
+        self.env.update({"ISCSI_ROOT": str(luns), "ISCSI_EXPECTED_MOUNT": expected,
+                         "ISCSI_LUNS_TEST_MOUNTS": str(mounts), "ISCSI_LUNS_TEST_UUID_DIR": str(uuid_dir)})
+        log = self.root / "tgtadm.log"
+
+        with ServerFixture(extra_env=self.env) as server:
+            # The same path without the expected mounted filesystem is unavailable, not usable fallback.
+            write_mounts([])
+            before = len(log.read_text().splitlines()) if log.exists() else 0
+            status, body = self.json_request(server, "/api/iscsi/luns", "POST",
+                                             {"name": "disk", "sizeMiB": 64, "bootEntry": True})
+            self.assertEqual(status, 503)
+            self.assertEqual(body["error"], "iscsi_unavailable")
+            self.assertIn("not mounted", body["message"])
+            self.assertFalse((luns / "disk.img").exists())
+            calls = log.read_text().splitlines() if log.exists() else []
+            self.assertEqual(len(calls), before)
+            self.assertEqual(self.json_request(server, "/api/boot-images")[1]["images"], [])
+
+            status, body = self.json_request(server, "/api/iscsi/luns")
+            self.assertEqual(status, 200)
+            self.assertFalse(body["configured"])
+            self.assertIn("not mounted", body["reason"])
+            self.assertEqual(body["luns"], [])
+
+            # Restoring that exact filesystem identity permits the normal product path again.
+            write_mounts([(EXTERNAL_SOURCE, str(external), "ext4")])
+            status, body = self.json_request(server, "/api/iscsi/luns", "POST",
+                                             {"name": "disk", "sizeMiB": 64, "bootEntry": True})
+            self.assertEqual(status, 201, body)
+            self.assertTrue((luns / "disk.img").exists())
+            self.assertIn("image", body)
 
     def test_tgt_down_is_a_503_and_nothing_is_registered(self):
         self.state.write_text(json.dumps({"down": True}))

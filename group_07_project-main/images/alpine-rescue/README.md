@@ -135,7 +135,7 @@ python3 -m unittest discover -s tests -v
 
 Tests use synthetic boot files, temporary directories, fake mount tables, and fake mount/sync commands. They cover checksums, malformed configuration, safe tar handling, interrupted publication, wrong/unmounted/read-only filesystems, unsafe paths, marker integrity and fresh-process readback. They never mount NFS or modify host network/services.
 
-[The rescue workflow](../../../.github/workflows/rescue.yml) additionally stages real signed packages in Alpine, installs the dependency set offline into a temporary root, verifies the real netboot archive, and builds a complete bundle. That is build verification, not a demonstrated kernel boot or hardware NFS test.
+[The rescue workflow](../../../.github/workflows/rescue.yml) additionally builds the default NFS variant and the opt-in iSCSI variant as separate jobs. Each job stages real signed packages into its own package directory with its own manifest, installs the dependency set offline into a temporary root, verifies the real netboot archive, checks the variant metadata and runtime package selection, and uploads a distinctly named artifact. The iSCSI job uses the reserved `.invalid` fixture IQN `iqn.2026-12.invalid.kvm-rescue:ci-fixture`; the default package cache and runtime must not contain `open-iscsi`, while the opt-in offline root must contain `iscsistart`. That is build verification, not a demonstrated kernel boot or hardware persistence test.
 
 Hardware acceptance remains: BIOS/UEFI PXE, Alpine login, NIC/module discovery, NFS mount/permissions, marker verification after reboot, boot time/RAM usage, server/link loss, and retained diagnostic output. Record evidence and target details before declaring this workflow complete.
 

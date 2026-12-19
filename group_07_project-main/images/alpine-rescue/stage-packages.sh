@@ -116,6 +116,13 @@ in_series "$release" || fail "offline root has Alpine $release, not $series.x"
 if [ -n "$extra" ]; then
     [ -x "$verify_root/sbin/iscsistart" ] || [ -x "$verify_root/usr/sbin/iscsistart" ] \
         || fail 'offline root lacks iscsistart'
+else
+    if [ -x "$verify_root/sbin/iscsistart" ] || [ -x "$verify_root/usr/sbin/iscsistart" ]; then
+        fail 'default offline root unexpectedly includes iscsistart'
+    fi
+    for package in "$payload/$arch/open-iscsi-"*.apk; do
+        [ ! -e "$package" ] || fail 'default package cache unexpectedly includes open-iscsi'
+    done
 fi
 
 index_sha=$(sha256sum "$payload/$arch/APKINDEX.tar.gz")
@@ -147,3 +154,8 @@ mv -T -n -- "$payload" "$output"
 [ ! -e "$payload" ] || fail 'output appeared during staging; existing output was preserved'
 printf 'Staged %s signed APK packages (Alpine %s) in %s\n' "$count" "$release" "$output"
 printf 'Offline dependency installation and package signatures verified.\n'
+if [ -n "$extra" ]; then
+    printf 'Opt-in offline root includes iscsistart.\n'
+else
+    printf 'Default offline root excludes iscsistart and open-iscsi cache entries.\n'
+fi

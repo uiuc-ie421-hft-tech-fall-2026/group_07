@@ -93,7 +93,7 @@
 
 <a id="rel04"></a>
 
-- [ ] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
+- [x] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
   - **Open** — [`scripts/build_usb_clients.sh`](../group_07_project-main/scripts/build_usb_clients.sh) · [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [Short card](AGENT-TASKS-2026-12-19.md#rel04)
   - **Baseline** — `make test-usb-client`
   - **Implement** — Compare `client/clientside_usb.cpp` at `719a3df` against the last `web/usb_client` and `web/usb_client.exe` updates. Rebuild with `scripts/build_usb_clients.sh` on x86-64 Linux plus MinGW. Use an isolated `USB_CLIENT_OUT_DIR` before updating both artifacts together.
@@ -115,7 +115,7 @@
 
 <a id="rel06"></a>
 
-- [ ] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
+- [x] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
   - **Open** — [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `verify_running` · [`tests/test_system_units.py`](../group_07_project-main/tests/test_system_units.py) → `StartCommandTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_system_units.StartCommandTest`
   - **Implement** — Add a read-only local report in `scripts/` and tests using injected systemctl output. Return release, service active/enabled/substate, timer trigger/result, presence of an expected heartbeat and missing optional dependencies. Never echo environment, command lines or secrets.
@@ -165,7 +165,7 @@
 
 <a id="net01"></a>
 
-- [ ] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
+- [x] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
   - **Open** — [`services/kvm-mcp/hub_network.py`](../group_07_project-main/services/kvm-mcp/hub_network.py) → `ip_forwarding` · [`tests/test_hub_lan_guard.py`](../group_07_project-main/tests/test_hub_lan_guard.py) → `LanGuardTest` · [Short card](AGENT-TASKS-2026-12-19.md#net01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard.LanGuardTest`
   - **Implement** — Extend the reporting path in `services/kvm-mcp/hub_network.py` to report IPv4 and IPv6 forwarding, interface role and whether isolation is established, unknown or contradicted. Treat missing permissions and firewall data as unknown. Do not modify host routing.
@@ -586,7 +586,7 @@
 
 <a id="disk03"></a>
 
-- [ ] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
+- [x] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
   - **Open** — [`scripts/iscsi_luns.py`](../group_07_project-main/scripts/iscsi_luns.py) → `prepare_root` · [`tests/test_iscsi_luns.py`](../group_07_project-main/tests/test_iscsi_luns.py) → `IscsiLunsTest` · [Short card](AGENT-TASKS-2026-12-19.md#disk03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_iscsi_luns.IscsiLunsTest`
   - **Implement** — In `scripts/iscsi_luns.py` propose an opt-in expected mount identity for external backing. Verify before create/restore, report unavailable through `src/iscsi.cpp` and keep existing small lab setups compatible. Never initialize the volume.
@@ -885,7 +885,7 @@
 
 <a id="ops01"></a>
 
-- [ ] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
+- [x] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
   - **Open** — [`services/kvm-monitor/monitor.py`](../group_07_project-main/services/kvm-monitor/monitor.py) → `poll_once` · [`web/console_status.js`](../group_07_project-main/web/console_status.js) → `consoleMonitorStatus` · [Short card](AGENT-TASKS-2026-12-19.md#ops01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_monitor.MonitorServiceTest`
   - **Implement** — Trace `services/kvm-monitor/monitor.py` health publication and `web/console_status.js`. Expose last successful poll, last delivery, disabled, unset destination, stale and failed delivery distinctly. Never render endpoint secrets.

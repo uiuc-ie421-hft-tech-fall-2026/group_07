@@ -16,28 +16,137 @@ permissions:
 
 jobs:
   test-and-build:
+    name: test-and-build (${{ matrix.variant }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: nfs
+            rescue_iscsi: "0"
+            package_dir: packages-nfs
+            output_dir: rescue-bundle-nfs
+            artifact_name: alpine-rescue-nfs
+            fixture_iqn: ""
+          - variant: iscsi
+            rescue_iscsi: "1"
+            package_dir: packages-iscsi
+            output_dir: rescue-bundle-iscsi
+            artifact_name: alpine-rescue-iscsi
+            fixture_iqn: "iqn.2026-12.invalid.kvm-rescue:ci-fixture"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Run isolated builder and persistence tests
         run: python3 -m unittest discover -s group_07_project-main/images/alpine-rescue/tests -v
+      - name: Render the variant configuration
+        working-directory: group_07_project-main/images/alpine-rescue
+        env:
+          RESCUE_ISCSI: ${{ matrix.rescue_iscsi }}
+          FIXTURE_IQN: ${{ matrix.fixture_iqn }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          config = json.loads(Path("example.json").read_text())
+          if os.environ["RESCUE_ISCSI"] == "1":
+              config["iscsi_iqn"] = os.environ["FIXTURE_IQN"]
+          output = Path(os.environ["RUNNER_TEMP"]) / "rescue-config.json"
+          output.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+          PY
       - name: Stage signed Alpine packages and prove offline dependency closure
         run: |
-          mkdir -p "$RUNNER_TEMP/rescue-packages"
+          mkdir -p "$RUNNER_TEMP/rescue-package-staging"
           docker run --rm --platform linux/amd64 \
+            -e "RESCUE_ISCSI=${{ matrix.rescue_iscsi }}" \
             -v "$GITHUB_WORKSPACE:/source:ro" \
-            -v "$RUNNER_TEMP/rescue-packages:/output" \
-            alpine:3.24 sh /source/group_07_project-main/images/alpine-rescue/stage-packages.sh /output/packages
-      - name: Verify official boot assets and build the real bundle
+            -v "$RUNNER_TEMP/rescue-package-staging:/output" \
+            alpine:3.24 sh /source/group_07_project-main/images/alpine-rescue/stage-packages.sh "/output/${{ matrix.package_dir }}"
+      - name: Verify official boot assets and build the variant bundle
         working-directory: group_07_project-main/images/alpine-rescue
         run: |
-          python3 rescue.py fetch --output "$RUNNER_TEMP/rescue-assets"
-          python3 rescue.py build --assets "$RUNNER_TEMP/rescue-assets" \
-            --packages "$RUNNER_TEMP/rescue-packages/packages" \
-            --config example.json --output "$RUNNER_TEMP/rescue-bundle"
-          sh -n "$RUNNER_TEMP/rescue-bundle/nfs/prepare-storage.sh"
+          python3 rescue.py fetch --output "$RUNNER_TEMP/rescue-assets-${{ matrix.variant }}"
+          python3 rescue.py build --assets "$RUNNER_TEMP/rescue-assets-${{ matrix.variant }}" \
+            --packages "$RUNNER_TEMP/rescue-package-staging/${{ matrix.package_dir }}" \
+            --config "$RUNNER_TEMP/rescue-config.json" --output "$RUNNER_TEMP/${{ matrix.output_dir }}"
+          if [ -f "$RUNNER_TEMP/${{ matrix.output_dir }}/nfs/prepare-storage.sh" ]; then
+            sh -n "$RUNNER_TEMP/${{ matrix.output_dir }}/nfs/prepare-storage.sh"
+          fi
           sh -n runtime/rescue-work
-          tar -tzf "$RUNNER_TEMP/rescue-bundle/rescue.apkovl.tar.gz"
+          tar -tzf "$RUNNER_TEMP/${{ matrix.output_dir }}/rescue.apkovl.tar.gz" >/dev/null
+      - name: Inspect the variant runtime, package manifest, and bundle metadata
+        env:
+          RESCUE_ISCSI: ${{ matrix.rescue_iscsi }}
+          FIXTURE_IQN: ${{ matrix.fixture_iqn }}
+          PACKAGE_DIR: ${{ matrix.package_dir }}
+          OUTPUT_DIR: ${{ matrix.output_dir }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import tarfile
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(f"variant validation failed: {message}")
+
+          iscsi = os.environ["RESCUE_ISCSI"] == "1"
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          bundle = runner_temp / os.environ["OUTPUT_DIR"]
+          packages = runner_temp / "rescue-package-staging" / os.environ["PACKAGE_DIR"]
+          metadata = json.loads((bundle / "meta.json").read_text())
+          package_manifest = json.loads((packages / "packages.json").read_text())
+          package_files = package_manifest.get("files", {})
+          initiator = [name for name in package_files
+                       if re.fullmatch(r"x86_64/open-iscsi-[0-9].*\.apk", name)]
+          with tarfile.open(bundle / "rescue.apkovl.tar.gz", "r:gz") as archive:
+              world = archive.extractfile("etc/apk/world").read().decode().splitlines()
+              rescue_conf = archive.extractfile("etc/kvm-rescue.conf").read().decode()
+
+          require(metadata.get("sources", {}).get("packages", {}).get("files") == package_files,
+                  "bundle metadata does not record the staged package manifest")
+          if iscsi:
+              require(initiator, "opt-in package cache lacks the open-iscsi initiator")
+              require("open-iscsi" in world, "opt-in runtime world lacks open-iscsi")
+              require(metadata.get("persistence") == "iscsi-work", "opt-in persistence is not iscsi-work")
+              require(metadata.get("config", {}).get("iscsi_iqn") == os.environ["FIXTURE_IQN"],
+                      "opt-in bundle does not record the fixture IQN")
+              require(f"ISCSI_IQN={os.environ['FIXTURE_IQN']}" in rescue_conf,
+                      "opt-in runtime lacks the fixture IQN")
+              require(not (bundle / "nfs").exists(), "opt-in bundle unexpectedly contains NFS server files")
+          else:
+              require(not initiator, "default package cache unexpectedly contains open-iscsi")
+              require("open-iscsi" not in world, "default runtime world unexpectedly contains open-iscsi")
+              require("ISCSI_IQN" not in rescue_conf, "default runtime unexpectedly configures iSCSI")
+              require(metadata.get("persistence") == "nfs-work", "default persistence is not nfs-work")
+              require("iscsi_iqn" not in metadata.get("config", {}),
+                      "default bundle metadata unexpectedly records an IQN")
+              require((bundle / "nfs" / "kvm-rescue.exports").is_file(),
+                      "default bundle lacks its NFS export configuration")
+          meta_digest = hashlib.sha256((bundle / "meta.json").read_bytes()).hexdigest()
+          packages_digest = hashlib.sha256((packages / "packages.json").read_bytes()).hexdigest()
+          print(f"validated {metadata['persistence']} bundle with {len(package_files)} manifest entries")
+          print(f"meta.json sha256={meta_digest}")
+          print(f"packages.json sha256={packages_digest}")
+          PY
+      - name: Stage the verified artifact for upload
+        run: |
+          artifact="$GITHUB_WORKSPACE/ci-artifacts/${{ matrix.artifact_name }}"
+          mkdir -p "$artifact/bundle" "$artifact/package-repository"
+          cp -a "$RUNNER_TEMP/${{ matrix.output_dir }}/." "$artifact/bundle/"
+          cp -a "$RUNNER_TEMP/rescue-package-staging/${{ matrix.package_dir }}/packages.json" \
+            "$artifact/package-repository/packages.json"
+      - name: Upload the verified variant artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ci-artifacts/${{ matrix.artifact_name }}
+          if-no-files-found: error
+          retention-days: 14

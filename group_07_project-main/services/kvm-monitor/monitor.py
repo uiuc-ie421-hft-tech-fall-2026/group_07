@@ -383,6 +383,113 @@ def iso(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# ------------------------------------------------------------- redacted state
+# /api/alerts serves the monitor's state file. Everything written there must be
+# safe to render: channel types and exception class names only, never endpoint
+# URLs, mail addresses, credentials or free-form error text.
+
+def public_channel_name(value):
+    """Return the safe public name for one configured channel, or None."""
+    if value == "email":
+        return "email"
+    if isinstance(value, str) and (value == "webhook" or
+                                   re.fullmatch(r"webhook:(json|slack|discord|ntfy)", value)):
+        return value
+    if isinstance(value, str) and value:
+        return "channel"
+    return None
+
+
+def public_channels(values):
+    """Channel types safe for the state file, deduplicated and never endpoint text."""
+    channels = []
+    for value in values if isinstance(values, (list, tuple)) else []:
+        name = public_channel_name(value)
+        if name and name not in channels:
+            channels.append(name)
+    return channels
+
+
+def public_result_channel(name, used):
+    """A result key that cannot carry an endpoint. Unknown custom names become channel-N."""
+    base = name if name in ("webhook", "email", "send") else "channel"
+    candidate = base
+    number = 2
+    while candidate in used:
+        candidate = f"{base}-{number}"
+        number += 1
+    used.add(candidate)
+    return candidate
+
+
+def public_result_text(value):
+    """Delivery results are outcome classes only; details can contain endpoints or credentials."""
+    if value == "ok":
+        return "ok"
+    if isinstance(value, str):
+        match = re.fullmatch(r"failed:\s*([A-Za-z][A-Za-z0-9_]{0,63})", value)
+        if match:
+            return f"failed: {match.group(1)}"
+    return "failed: DeliveryError"
+
+
+def public_delivery_results(results):
+    clean = {}
+    used = set()
+    if not isinstance(results, dict):
+        return clean
+    for name, result in results.items():
+        clean[public_result_channel(name, used)] = public_result_text(result)
+    return clean
+
+
+def expected_result_channels(channels):
+    """The result keys the configured channel types must account for."""
+    expected = []
+    for channel in channels if isinstance(channels, (list, tuple)) else []:
+        webhook = isinstance(channel, str) and (channel == "webhook" or
+                                                re.fullmatch(r"webhook:(json|slack|discord|ntfy)", channel))
+        key = "email" if channel == "email" else "webhook" if webhook else None
+        if key and key not in expected:
+            expected.append(key)
+    return expected
+
+
+def timed_record(wall_now, mono_now, **fields):
+    """One wall-clock timestamp paired with the monotonic time used only for ages."""
+    return {"at": iso(wall_now), "at_unix_ms": int(wall_now * 1000), "monotonic": mono_now, **fields}
+
+
+def valid_timed_record(value, delivery=False):
+    if not isinstance(value, dict) or not isinstance(value.get("at"), str) \
+            or not is_finite(value.get("at_unix_ms")) or not is_finite(value.get("monotonic")):
+        return False
+    if delivery:
+        return isinstance(value.get("results"), dict) and isinstance(value.get("ok"), bool)
+    return isinstance(value.get("ok"), bool)
+
+
+def public_timed(record, mono_now):
+    """Public copy of a timed record: no monotonic clock value, just the age derived from it."""
+    if not valid_timed_record(record):
+        return None
+    age = mono_now - record["monotonic"] if is_finite(mono_now) else None
+    if not is_finite(age) or age < 0:
+        age = None
+    public = {"at": record["at"], "at_unix_ms": record["at_unix_ms"],
+              "age_s": round(age, 3) if age is not None else None,
+              "ok": record["ok"] is True}
+    return public
+
+
+def public_delivery_record(record, mono_now):
+    public = public_timed(record, mono_now)
+    if public is None or not valid_timed_record(record, delivery=True):
+        return None
+    public["results"] = public_delivery_results(record["results"])
+    return public
+
+
 # ---------------------------------------------------------------- notifications
 
 def summarize(hub, events):
@@ -440,7 +547,8 @@ class Notifier:
         except (OSError, urllib.error.URLError, ValueError, smtplib.SMTPException) as error:
             return f"failed: {error.__class__.__name__}"
         except Exception as error:
-            print(f"monitor: {channel} delivery failed: {error.__class__.__name__}: {error}", file=sys.stderr)
+            # Even unexpected exception text may quote a private endpoint or credential.
+            print(f"monitor: {channel} delivery failed: {error.__class__.__name__}", file=sys.stderr)
             return f"failed: {error.__class__.__name__}"
 
     def _webhook(self, subject, body, events):
@@ -526,17 +634,25 @@ class HubClient:
 
 class Monitor:
     RECENT = 50
+    MAX_DELIVERY_ATTEMPTS = 5
 
-    def __init__(self, config, client, notifier, clock=time.time):
+    def __init__(self, config, client, notifier, clock=time.time, monotonic_clock=time.monotonic):
         self.config = config
         self.client = client
         self.notifier = notifier
         self.clock = clock
+        self.monotonic_clock = monotonic_clock
         self.tracker = Tracker(config.get("raise_after", 2), config.get("clear_after", 2), config.get("remind_s", 3600))
         self.recent = []
         self.outbox = []   # batches waiting for delivery: [events, attempts]
-        self.last_delivery = None
+        self.last_delivery = None            # most recent attempt, successful or not
+        self.last_delivery_success = None    # most recent batch every configured channel accepted
+        self.last_delivery_failure = None
+        self.last_retry_exhausted = None
+        self.retry_exhausted_batches = 0
         self.last_check_ok = None
+        self.last_poll = None
+        self.last_successful_poll = None
         self.last_fleet = None   # the last fleet snapshot that could be read
         # Open alerts and undelivered batches survive a restart, so an ongoing fault is not
         # announced again and one that cleared meanwhile still gets its "cleared".
@@ -561,14 +677,32 @@ class Monitor:
         self.outbox = [[batch[0], batch[1]] for batch in outbox[-20:]
                        if isinstance(batch, list) and len(batch) == 2 and isinstance(batch[0], list) and batch[0]
                        and all(is_event(event) for event in batch[0])
-                       and isinstance(batch[1], int) and not isinstance(batch[1], bool) and 0 <= batch[1] < 5]
+                       and isinstance(batch[1], int) and not isinstance(batch[1], bool)
+                       and 0 <= batch[1] < self.MAX_DELIVERY_ATTEMPTS]
         recent = data.get("recent") if isinstance(data.get("recent"), list) else []
         self.recent = [event for event in recent if is_event(event)][-self.RECENT:]
+        delivery = data.get("delivery") if isinstance(data.get("delivery"), dict) else {}
+        for key, attribute in (("last_attempt", "last_delivery"),
+                               ("last_success", "last_delivery_success"),
+                               ("last_failure", "last_delivery_failure"),
+                               ("last_retry_exhausted", "last_retry_exhausted")):
+            record = delivery.get(key)
+            if valid_timed_record(record, delivery=True):
+                clean = dict(record)
+                clean["results"] = public_delivery_results(record["results"])
+                setattr(self, attribute, clean)
+        exhausted = delivery.get("retry_exhausted_batches")
+        if isinstance(exhausted, int) and not isinstance(exhausted, bool) and 0 <= exhausted < 1000000:
+            self.retry_exhausted_batches = exhausted
 
     def _save_tracking(self):
         if not self.tracking_path:
             return
-        text = json.dumps({"version": 1, **self.tracker.dump(), "outbox": self.outbox, "recent": self.recent},
+        delivery = {"last_attempt": self.last_delivery, "last_success": self.last_delivery_success,
+                    "last_failure": self.last_delivery_failure, "last_retry_exhausted": self.last_retry_exhausted,
+                    "retry_exhausted_batches": self.retry_exhausted_batches}
+        text = json.dumps({"version": 2, **self.tracker.dump(), "outbox": self.outbox, "recent": self.recent,
+                           "delivery": delivery},
                           sort_keys=True, separators=(",", ":"))
         if text == self.saved_tracking:
             return      # unchanged: spare the SD card
@@ -598,50 +732,88 @@ class Monitor:
 
     def poll_once(self):
         now = self.clock()
-        state = self.client.collect()
-        state["capture_node_expected"] = self.config.get("capture_node", False)
-        self.last_check_ok = isinstance(state.get("observation"), dict)
-        alerts = evaluate(state) + evaluate_thermal_camera(state)
-        if self.config.get("fleet_path"):
-            fleet = read_fleet(self.config["fleet_path"])
-            # A damaged file keeps the last good alerts instead of clearing them all; if it stays
-            # damaged, that snapshot ages and raises fleet:stale.
-            if fleet is UNREADABLE:
-                fleet = self.last_fleet
-            self.last_fleet = fleet
-            alerts += evaluate_fleet(fleet, now)
-        if self.config.get("routine_path"):
-            alerts += evaluate_routine(read_fleet(self.config["routine_path"]), now)
-        events = self.tracker.update(alerts, now)
-        if not self.config.get("notify_cleared", True):
-            notify = [event for event in events if event["event"] != "cleared"]
-        else:
-            notify = events
-        for event in events:
-            self.recent.append(event)
-            self._history(event)
-        self.recent = self.recent[-self.RECENT:]
-        if notify and self.notifier.channels():
-            self.outbox.append([notify, 0])
+        mono_now = self.monotonic_clock()
+        # Write a fresh failed check even when collection itself raises. Otherwise a live
+        # daemon with a broken read is indistinguishable from a stopped one: both leave
+        # only an aging state file behind.
+        self.last_check_ok = False
+        self.last_poll = timed_record(now, mono_now, ok=False)
         try:
-            self._deliver(now)
+            state = self.client.collect()
+            state["capture_node_expected"] = self.config.get("capture_node", False)
+            self.last_check_ok = isinstance(state.get("observation"), dict)
+            self.last_poll["ok"] = self.last_check_ok
+            if self.last_check_ok:
+                self.last_successful_poll = self.last_poll
+            alerts = evaluate(state) + evaluate_thermal_camera(state)
+            if self.config.get("fleet_path"):
+                fleet = read_fleet(self.config["fleet_path"])
+                # A damaged file keeps the last good alerts instead of clearing them all; if it stays
+                # damaged, that snapshot ages and raises fleet:stale.
+                if fleet is UNREADABLE:
+                    fleet = self.last_fleet
+                self.last_fleet = fleet
+                alerts += evaluate_fleet(fleet, now)
+            if self.config.get("routine_path"):
+                alerts += evaluate_routine(read_fleet(self.config["routine_path"]), now)
+            events = self.tracker.update(alerts, now)
+            if not self.config.get("notify_cleared", True):
+                notify = [event for event in events if event["event"] != "cleared"]
+            else:
+                notify = events
+            for event in events:
+                self.recent.append(event)
+                self._history(event)
+            self.recent = self.recent[-self.RECENT:]
+            if notify and self.notifier.channels():
+                self.outbox.append([notify, 0])
+            self._deliver(now, mono_now)
+            return events
+        except Exception:
+            # A poll that cannot finish is not a successful check, whatever step failed.
+            self.last_check_ok = False
+            self.last_poll["ok"] = False
+            raise
         finally:
-            self._write_state(now)
+            self._write_state(now, mono_now)
             self._save_tracking()
-        return events
 
-    def _deliver(self, now):
+    def _deliver(self, now, mono_now):
         remaining = []
+        expected = expected_result_channels(self.notifier.channels())
         for batch in self.outbox[-20:]:
             events, attempts = batch
             try:
                 results = self.notifier.send(events)
             except Exception as error:  # count it as a failed attempt so the cap still applies
                 results = {"send": f"failed: {error.__class__.__name__}"}
+            if not isinstance(results, dict):
+                results = {"send": "failed: DeliveryError"}
+            elif not results:
+                # Empty is never success. With configured channels it means none returned a
+                # result; without any it means the destination went away after queuing.
+                results = ({channel: "failed: NoResult" for channel in expected} if expected
+                           else {"send": "failed: NoDestination"})
+            else:
+                # A missing answer is not acceptance: one quiet channel must not be
+                # carried to success by its peer's "ok".
+                results = dict(results)
+                for channel in expected:
+                    if channel not in results:
+                        results[channel] = "failed: NoResult"
             delivered = all(result == "ok" for result in results.values())
-            self.last_delivery = {"at": iso(now), "results": results}
-            if not delivered and attempts + 1 < 5:
-                remaining.append([events, attempts + 1])
+            record = timed_record(now, mono_now, results=public_delivery_results(results), ok=delivered)
+            self.last_delivery = record
+            if delivered:
+                self.last_delivery_success = record
+            else:
+                self.last_delivery_failure = record
+            if not delivered:
+                if attempts + 1 < self.MAX_DELIVERY_ATTEMPTS:
+                    remaining.append([events, attempts + 1])
+                else:
+                    self.retry_exhausted_batches += 1
+                    self.last_retry_exhausted = record
         self.outbox = remaining
 
     def _history(self, event):
@@ -658,18 +830,42 @@ class Monitor:
         except OSError:
             pass
 
-    def _write_state(self, now):
+    def _write_state(self, now, mono_now, running=True, enabled=None, include_activity=True):
         path = Path(self.config.get("state_path", "/run/kvm/alerts.json"))
+        channels = public_channels(self.notifier.channels())
+        last_attempt = public_delivery_record(self.last_delivery, mono_now)
+        delivery = {
+            "configured": bool(channels),
+            "channels": channels,
+            "last_attempt": last_attempt,
+            "last_success": public_delivery_record(self.last_delivery_success, mono_now),
+            "last_failure": public_delivery_record(self.last_delivery_failure, mono_now),
+            "undelivered_batches": len(self.outbox),
+            "retry_exhausted_batches": self.retry_exhausted_batches,
+            "last_retry_exhausted": public_delivery_record(self.last_retry_exhausted, mono_now),
+            # A webhook 2xx or SMTP acceptance is not a human receipt. It is only the
+            # strongest evidence this daemon can observe without an external witness.
+            "external_receipt": "unconfirmed",
+            "receipt_note": "Channel acceptance means the webhook or mail server accepted a message; "
+                            "it cannot prove a person received it.",
+        }
+        enabled = self.config.get("enabled", True) if enabled is None else enabled
         state = {
-            "running": True,
+            "version": 2,
+            "running": running,
+            "enabled": enabled is True,
+            "stopped_reason": None if running else "disabled",
             "updated_at_unix_ms": int(now * 1000),
             "poll_s": self.config.get("poll_s", 15),
             "hub": self.config.get("hub_name", "hub"),
-            "channels": self.notifier.channels(),
-            "last_check_ok": self.last_check_ok,
-            "active": self.tracker.snapshot(),
-            "recent": list(reversed(self.recent)),
-            "last_delivery": self.last_delivery,
+            "channels": channels,
+            "last_check_ok": self.last_check_ok if include_activity else None,
+            "last_poll": public_timed(self.last_poll, mono_now) if include_activity else None,
+            "last_successful_poll": public_timed(self.last_successful_poll, mono_now) if include_activity else None,
+            "active": self.tracker.snapshot() if include_activity else [],
+            "recent": list(reversed(self.recent)) if include_activity else [],
+            "last_delivery": last_attempt,
+            "delivery": delivery,
             "undelivered_batches": len(self.outbox),
         }
         try:
@@ -679,6 +875,11 @@ class Monitor:
             os.replace(temporary, path)
         except OSError as error:
             print(f"monitor: cannot write {path}: {error}", file=sys.stderr)
+
+    def write_disabled_state(self):
+        """Leave an explicit, redacted disabled record before the configured-off process exits."""
+        now = self.clock()
+        self._write_state(now, self.monotonic_clock(), running=False, enabled=False, include_activity=False)
 
 
 def read_config(path):
@@ -756,6 +957,10 @@ def main(argv=None):
         print(json.dumps(alerts, indent=2))
         return 0
     if not config["enabled"]:
+        # A silently absent state file otherwise looks the same as a crashed daemon. Write
+        # one explicit disabled record, then exit as before; it is honest about being the
+        # last known configuration rather than a live heartbeat.
+        Monitor(config, client, notifier).write_disabled_state()
         print("monitor: ENABLED=0 in the config; nothing to do", file=sys.stderr)
         return 0
     monitor = Monitor(config, client, notifier)

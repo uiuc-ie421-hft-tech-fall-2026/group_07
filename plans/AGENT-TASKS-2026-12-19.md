@@ -70,7 +70,7 @@
 
 <a id="rel04"></a>
 
-- [ ] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
+- [x] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
   - **Implement** — Compare `client/clientside_usb.cpp` at `719a3df` against the last `web/usb_client` and `web/usb_client.exe` updates. Rebuild with `scripts/build_usb_clients.sh` on x86-64 Linux plus MinGW. Use an isolated `USB_CLIENT_OUT_DIR` before updating both artifacts together.
   - **Verify** — `make test-usb-client` plus native Linux and Windows disposable-drive smoke tests. Only offered drives may be served. Verify WSS, unmount and interrupted client cleanup. Flag unavailable OS coverage.
   - **Write up** — Source revision, compiler versions, both hashes and both test results.
@@ -86,7 +86,7 @@
 
 <a id="rel06"></a>
 
-- [ ] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
+- [x] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
   - **Implement** — Add a read-only local report in `scripts/` and tests using injected systemctl output. Return release, service active/enabled/substate, timer trigger/result, presence of an expected heartbeat and missing optional dependencies. Never echo environment, command lines or secrets.
   - **Verify** — Feed active-disabled BMC, successful exited USB, inactive timer job, missing standalone fan unit, disabled optional monitor, failed timer and running stream without heartbeat. Report each distinctly.
   - **Write up** — Sanitized fixture report and restart-risk list.
@@ -124,7 +124,7 @@
 
 <a id="net01"></a>
 
-- [ ] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
+- [x] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
   - **Implement** — Extend the reporting path in `services/kvm-mcp/hub_network.py` to report IPv4 and IPv6 forwarding, interface role and whether isolation is established, unknown or contradicted. Treat missing permissions and firewall data as unknown. Do not modify host routing.
   - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard` with enabled forwarding, explicit isolation, unreadable settings and VPN overlap. Reproduce both flags on without claiming packet reachability.
   - **Write up** — Decision table, including what needs an isolated packet test.
@@ -440,7 +440,7 @@
 
 <a id="disk03"></a>
 
-- [ ] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
+- [x] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
   - **Implement** — In `scripts/iscsi_luns.py` propose an opt-in expected mount identity for external backing. Verify before create/restore, report unavailable through `src/iscsi.cpp` and keep existing small lab setups compatible. Never initialize the volume.
   - **Verify** — `make test-iscsi` with expected mount, missing mount directory on root, changed identity, symlink, active session and insufficient space. Assert no LUN created on fallback storage.
   - **Write up** — Setting semantics and recovery behavior.
@@ -664,7 +664,7 @@
 
 <a id="ops01"></a>
 
-- [ ] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
+- [x] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
   - **Implement** — Trace `services/kvm-monitor/monitor.py` health publication and `web/console_status.js`. Expose last successful poll, last delivery, disabled, unset destination, stale and failed delivery distinctly. Never render endpoint secrets.
   - **Verify** — `make test-monitor test-frontend` with stopped daemon, old healthy state file, retry exhaustion, success and recovery. Healthy polling must not imply received notifications.
   - **Write up** — Displayed state and what still requires external receipt.
