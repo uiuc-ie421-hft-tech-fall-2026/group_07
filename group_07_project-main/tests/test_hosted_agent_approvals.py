@@ -445,5 +445,208 @@ class MemoryConsentTest(ApprovalCase):
         self.assertEqual([n["note"] for n in self.service.agents.memory.list()], ["x9-lab is the build farm"])
 
 
+class CombinedWorkflowTest(ApprovalCase):
+    """AG06: approval invariants exercised together across one job and a restart."""
+
+    OPERATOR = {"Cookie": "session=op"}
+    ADMIN = {"Cookie": "session=admin"}
+
+    def decide(self, body, headers=None):
+        return self.json_request("POST", "/hub/api/agent/decide", body, headers or self.OPERATOR)
+
+    def card(self, conversation_id):
+        return self.json_request("GET", f"/hub/api/agent/conversations/{conversation_id}", headers=self.OPERATOR)[1][
+            "awaiting"]
+
+    def test_single_workflow_enforces_binding_budget_policy_decline_and_memory(self):
+        self.configure(ACCESS="control", CONFIRM="control", MAX_STEPS="1")
+        calls = self.recorded_calls()
+        agents = self.service.agents
+
+        # Unattended background runs never write memory, even if the model calls remember.
+        self.anthropic.replies = [message(call("w1", "remember", note="unattended-note"), stop="tool_use"),
+                                  message(block("text", text="OK all healthy"))]
+        agents.watch_once()
+        self.assertEqual(agents.memory.list(), [])
+        watch = agents.get(agents.list()[0]["id"])
+        watch_tool = next(event for event in watch.events if event["type"] == "tool")
+        self.assertIn("only in a chat with a person", watch_tool["summary"])
+
+        # Turn 1: duplicate provider call IDs with distinct arguments run nothing and ask nothing.
+        requests_before_chat = len(self.anthropic.requests)
+        self.anthropic.replies = [message(call("dup", "identify_led", server="x9-lab", seconds=5),
+                                          call("dup", "identify_led", server="x9-lab", force=True), stop="tool_use")]
+        status, first_turn = self.json_request("POST", "/hub/api/agent/chat",
+                                               {"message": "Blink, then force the LED on"}, self.OPERATOR)
+        self.assertEqual(status, 200)
+        conversation_id = first_turn["id"]
+        self.wait_for(lambda: not agents.get(conversation_id).busy)
+        self.assertIsNone(agents.get(conversation_id).awaiting)
+        self.assertEqual(calls, [])
+        dup_tools = [event for event in agents.get(conversation_id).events if event["type"] == "tool"]
+        self.assertEqual(len(dup_tools), 2)
+        self.assertTrue(all(not event["ok"] and "same id" in event["summary"] for event in dup_tools))
+
+        # Turn 2: two distinct LED calls plus a trailing remember call on a one-turn budget.
+        self.anthropic.replies = [message(call("c1", "identify_led", server="x9-lab", seconds=5),
+                                          call("c2", "identify_led", server="x9-lab", force=True),
+                                          call("m1", "remember", note="should-not-save"), stop="tool_use")]
+        status, _ = self.json_request("POST", "/hub/api/agent/chat",
+                                      {"message": "Blink, force, then remember", "conversation": conversation_id},
+                                      self.OPERATOR)
+        self.assertEqual(status, 200)
+        first = self.wait_for(lambda: self.card(conversation_id))
+        conversation = agents.get(conversation_id)
+        job = conversation.job
+        self.assertEqual((job["turns"], job["tool_calls"]), (0, hosted.TOOL_CALLS_PER_TURN))
+        banked = job["used"]
+        self.assertGreater(banked, 0)
+        self.assertIsNone(job["since"])
+
+        # Literal boolean checks and outdated digest are refused without running anything.
+        first_body = {"conversation": conversation_id, "proposal": first["id"], "digest": first["digest"],
+                      "approve": True}
+        for bad_approve in ("true", "yes", 1):
+            status, reply = self.decide(dict(first_body, approve=bad_approve))
+            self.assertEqual(status, 400, bad_approve)
+            self.assertIn("error", reply)
+        with self.assertRaisesRegex(hosted.AgentError, "true or false"):
+            agents.decide(conversation_id, "true", user="bob", wait=True,
+                          proposal=first["id"], digest=first["digest"])
+        status, _ = self.decide(dict(first_body, digest="0" * 32))
+        self.assertEqual(status, 409)
+        self.assertEqual(self.card(conversation_id)["id"], first["id"])
+        self.assertEqual(calls, [])
+
+        # Widening saved settings while paused does not widen the resumed job or skip approval on card 2.
+        agents.config.update({"ACCESS": "full", "CONFIRM": "never"})
+        self.assertEqual(self.decide(first_body)[0], 200)
+        second = self.wait_for(lambda: (c := self.card(conversation_id)) and c["id"] != first["id"] and c)
+        self.assertEqual(calls, [("identify_led", {"server": "x9-lab", "seconds": 5})])
+        self.assertEqual(job["turns"], 0)
+        self.assertEqual(job["tool_calls"], hosted.TOOL_CALLS_PER_TURN - 1)
+        self.assertGreaterEqual(job["used"], banked)
+        self.assertIsNone(job["since"])
+        self.assertEqual((job["values"]["ACCESS"], job["values"]["CONFIRM"]), ("control", "control"))
+
+        # Replaying card 1's decision or its digest against card 2 is refused.
+        self.assertEqual(self.decide(first_body)[0], 409)
+        self.assertEqual(self.decide({"conversation": conversation_id, "proposal": second["id"],
+                                      "digest": first["digest"], "approve": True})[0], 409)
+        self.assertEqual(len(calls), 1)
+
+        # Declining card 2 stays terminal even though CONFIRM is now "never"; remember still asks.
+        second_body = {"conversation": conversation_id, "proposal": second["id"], "digest": second["digest"],
+                       "approve": False}
+        self.assertEqual(self.decide(second_body)[0], 200)
+        third = self.wait_for(lambda: (c := self.card(conversation_id)) and c["name"] == "remember" and c)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(agents.memory.list(), [])
+        self.assertEqual(self.decide(dict(second_body, approve=True))[0], 409)
+        self.assertEqual(job["tool_calls"], hosted.TOOL_CALLS_PER_TURN - 1)
+
+        # Revoking the requester's session stops the trailing memory write even if an admin approves it.
+        with mock.patch.dict(FakeConsole.USERS):
+            del FakeConsole.USERS["session=op"]
+            status, _ = self.decide({"conversation": conversation_id, "proposal": third["id"],
+                                     "digest": third["digest"], "approve": True}, headers=self.ADMIN)
+            self.assertEqual(status, 200)
+            self.wait_for(lambda: not conversation.busy)
+
+        self.assertEqual(calls, [("identify_led", {"server": "x9-lab", "seconds": 5})])
+        self.assertEqual(agents.memory.list(), [])
+        self.assertEqual((job["turns"], job["tool_calls"]), (0, hosted.TOOL_CALLS_PER_TURN - 1))
+        self.assertEqual(len(self.anthropic.requests) - requests_before_chat, 2)
+        self.assertEqual(conversation.events[-1]["text"], "stopped after 1 model turns (MAX_STEPS)")
+        tool_events = [event for event in conversation.events if event["type"] == "tool"]
+        self.assertIn("declined", tool_events[-2]["summary"])
+        self.assertIn("session", tool_events[-1]["summary"])
+        for stale in (first_body, second_body, {"conversation": conversation_id, "proposal": third["id"],
+                                                "digest": third["digest"], "approve": True}):
+            self.assertEqual(self.decide(stale, headers=self.ADMIN)[0], 409)
+        self.assertEqual(self.work.read_state()["power"], "on")
+
+    def test_delayed_reply_policy_tightening_restart_and_role_narrowing(self):
+        self.configure(ACCESS="control", CONFIRM="never", MAX_STEPS="2")
+        self.anthropic.replies = [message(call("p1", "power", server="x9-lab", action="soft"),
+                                          call("p2", "identify_led", server="x9-lab", seconds=5), stop="tool_use"),
+                                  message(block("text", text="Done."))]
+        entered, release = threading.Event(), threading.Event()
+        stream = self.anthropic.stream
+
+        def delayed(**params):
+            if not entered.is_set():
+                entered.set()
+                release.wait(20)
+            return stream(**params)
+
+        self.anthropic.beta.messages.stream = delayed
+        status, started = self.json_request("POST", "/hub/api/agent/chat",
+                                            {"message": "Shut down x9-lab and blink LED"}, self.OPERATOR)
+        self.assertEqual(status, 200)
+        conversation_id = started["id"]
+        self.assertTrue(entered.wait(20))
+
+        # Tightening CONFIRM during inference forces approval before power runs.
+        self.service.agents.config.update({"CONFIRM": "control"})
+        release.set()
+        first = self.wait_for(lambda: self.card(conversation_id))
+        self.assertEqual(first["name"], "power")
+        self.assertEqual(self.work.read_state()["power"], "on")
+
+        # Simulate a hub restart while awaiting approval: the pending card is dropped and replay returns 409.
+        old = self.service.agents
+        restarted = hosted.AgentHost(old.hub, old.config, state_dir=self.temp / "agent",
+                                     provider_factory=old.provider_factory)
+        self.service.agents = restarted
+        self.addCleanup(setattr, self.service, "agents", old)
+        restored = restarted.get(conversation_id)
+        self.assertFalse(restored.busy)
+        self.assertIsNone(restored.awaiting)
+        self.assertIsNone(restored.pending)
+        self.assertIn("restarted", restored.events[-1]["text"])
+        stale_body = {"conversation": conversation_id, "proposal": first["id"], "digest": first["digest"],
+                      "approve": True}
+        status, reply = self.decide(stale_body, headers=self.ADMIN)
+        self.assertEqual(status, 409)
+        self.assertIn("nothing is waiting", reply["error"])
+        self.assertEqual(self.work.read_state()["power"], "on")
+        self.assertEqual(restarted.memory.list(), [])
+
+        # Continue the restored chat, then narrow the requester's role while the new card waits.
+        self.anthropic.replies = [message(call("r1", "power", server="x9-lab", action="soft"),
+                                          call("r2", "identify_led", server="x9-lab", seconds=5), stop="tool_use"),
+                                  message(block("text", text="Stopped."))]
+        status, _ = self.json_request("POST", "/hub/api/agent/chat",
+                                      {"message": "Try again after restart", "conversation": conversation_id},
+                                      self.OPERATOR)
+        self.assertEqual(status, 200)
+        pending = self.wait_for(lambda: self.card(conversation_id))
+        job = restored.job
+        remaining_turns = job["turns"]
+        remaining_calls = job["tool_calls"]
+        banked = job["used"]
+        self.assertEqual(remaining_turns, 1)
+
+        with mock.patch.dict(FakeConsole.USERS, {"session=op": {"user": "bob", "role": "viewer"}}):
+            pending_body = {"conversation": conversation_id, "proposal": pending["id"], "digest": pending["digest"],
+                            "approve": True}
+            # Note: hub.py only sets fresh=True on /serial and /power, so a demoted operator's cached cookie
+            # is not re-checked at POST /hub/api/agent/decide within the 15s TTL (reported separately).
+            # Even when an admin approves, _actor_role re-reads the requester's role fresh and stops both calls.
+            self.assertEqual(self.decide(pending_body, headers=self.ADMIN)[0], 200)
+            self.wait_for(lambda: not restored.busy)
+
+        recent_tools = [event for event in restored.events if event["type"] == "tool"]
+        self.assertEqual(len(recent_tools), 2)
+        self.assertTrue(all(not event["ok"] and "viewer role" in event["summary"] for event in recent_tools))
+        self.assertEqual(job["turns"], remaining_turns - 1)
+        self.assertEqual(job["tool_calls"], remaining_calls)
+        self.assertGreaterEqual(job["used"], banked)
+        self.assertEqual(self.work.read_state()["power"], "on")
+        self.assertEqual(restarted.memory.list(), [])
+        self.assertEqual(restored.events[-1]["text"], "Stopped.")
+
+
 if __name__ == "__main__":
     unittest.main()

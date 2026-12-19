@@ -11,7 +11,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +42,49 @@ def write_json(path, value):
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def eval_ipxe_script(script, menu_vars=None):
+    """Evaluate the generated boot.ipxe directives against optional menu variables."""
+    env = dict(menu_vars or {})
+    kernel = None
+    initrd = None
+    booted = False
+
+    def expand(text):
+        def replace(match):
+            name = match.group(1)
+            if name not in env:
+                raise ValueError(f"unresolved iPXE variable: {name}")
+            return env[name]
+
+        expanded = re.sub(r"\$\{([A-Za-z0-9_-]+)\}", replace, text)
+        if "${" in expanded:
+            raise ValueError(f"unparsed iPXE variable expression: {expanded}")
+        return expanded
+
+    lines = [line.strip() for line in script.splitlines() if line.strip()]
+    if not lines or lines[0] != "#!ipxe":
+        raise ValueError("boot.ipxe must start with #!ipxe")
+    for line in lines[1:]:
+        if match := re.fullmatch(r"isset \$\{([A-Za-z0-9_-]+)\} \|\| set ([A-Za-z0-9_-]+) (.+)", line):
+            checked, target, value = match.groups()
+            if checked != target:
+                raise ValueError(f"mismatched isset/set target: {line}")
+            if target not in env:
+                env[target] = expand(value)
+        elif match := re.fullmatch(r"set ([A-Za-z0-9_-]+) (.+)", line):
+            target, value = match.groups()
+            env[target] = expand(value)
+        elif line.startswith("kernel "):
+            kernel = expand(line[len("kernel "):]).split()
+        elif line.startswith("initrd "):
+            initrd = expand(line[len("initrd "):]).split()
+        elif line == "boot":
+            booted = True
+        else:
+            raise ValueError(f"unexpected iPXE directive: {line}")
+    return {"env": env, "kernel": kernel, "initrd": initrd, "boot": booted}
 
 
 class BuilderTests(unittest.TestCase):
@@ -235,6 +280,142 @@ class BuilderTests(unittest.TestCase):
         for bad in ("ttyS1", "ttyS9,115200", "ttyS1,115201", "ttyS1,115200 init=/bin/sh", "/dev/ttyS1,9600"):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "serial_console"):
                 builder_module().configuration({**self.config, "serial_console": bad})
+
+    def test_serial_console_diff_in_same_minimal_bundle_only_adds_console_and_login(self):
+        module = builder_module()
+        self.assertIsNone(module.serial_parts(self.config))
+        plain_output = self.output
+        self.build()
+        plain_script = eval_ipxe_script((plain_output / "boot.ipxe").read_text())
+        plain_overlay = self.overlay()
+        plain_exports = (plain_output / "nfs" / "kvm-rescue.exports").read_bytes()
+
+        self.config["serial_console"] = "ttyS1,115200"
+        self.assertEqual(module.serial_parts(self.config), ("ttyS1", "115200"))
+        self.save_inputs()
+        serial_output = self.root / "bundle-serial"
+        self.output = serial_output
+        self.build()
+        serial_script = eval_ipxe_script((serial_output / "boot.ipxe").read_text())
+        serial_overlay = self.overlay()
+
+        # Kernel URL, initrd line, boot directive, and all other kernel arguments stay identical;
+        # only console=tty0 console=ttyS1,115200 is inserted right after kvm_rescue_server.
+        self.assertEqual(plain_script["kernel"][0], serial_script["kernel"][0])
+        self.assertEqual(plain_script["initrd"], serial_script["initrd"])
+        self.assertTrue(plain_script["boot"] and serial_script["boot"])
+        plain_args = plain_script["kernel"][1:]
+        serial_args = serial_script["kernel"][1:]
+        insert_at = plain_args.index("kvm_rescue_server=192.168.66.1") + 1
+        self.assertEqual(
+            serial_args,
+            plain_args[:insert_at] + ["console=tty0", "console=ttyS1,115200"] + plain_args[insert_at:],
+        )
+        self.assertEqual(set(serial_overlay) - set(plain_overlay), {"etc/inittab", "etc/securetty"})
+        self.assertEqual(set(plain_overlay) - set(serial_overlay), set())
+        for name in plain_overlay:
+            self.assertEqual(serial_overlay[name][0], plain_overlay[name][0], name)
+        self.assertEqual((serial_output / "nfs" / "kvm-rescue.exports").read_bytes(), plain_exports)
+        for name in ASSET_NAMES:
+            self.assertEqual((serial_output / name).read_bytes(), (plain_output / name).read_bytes())
+
+    def test_kvm_rescue_server_prefers_menu_value_and_keeps_builtin_default(self):
+        self.config["boot_port"] = "8001"
+        self.save_inputs()
+        self.build()
+        raw_script = (self.output / "boot.ipxe").read_text()
+
+        # Omitted menu variables keep the built-in address and port.
+        omitted = eval_ipxe_script(raw_script)
+        self.assertEqual(omitted["env"]["boot-server"], "192.168.66.1:8001")
+        self.assertEqual(omitted["env"]["boot-host"], "192.168.66.1")
+        self.assertIn("kvm_rescue_server=192.168.66.1", omitted["kernel"])
+        self.assertIn("alpine_repo=http://192.168.66.1:8001/rescue/alpine/repository", omitted["kernel"])
+        self.assertIn("modloop=http://192.168.66.1:8001/rescue/alpine/modloop-lts", omitted["kernel"])
+        self.assertIn("apkovl=http://192.168.66.1:8001/rescue/alpine/rescue.apkovl.tar.gz", omitted["kernel"])
+
+        # Distinct menu-provided values override both variables without altering the built overlay.
+        menu = eval_ipxe_script(raw_script, {"boot-server": "192.168.66.9:8001", "boot-host": "192.168.66.9"})
+        self.assertIn("kvm_rescue_server=192.168.66.9", menu["kernel"])
+        self.assertIn("alpine_repo=http://192.168.66.9:8001/rescue/alpine/repository", menu["kernel"])
+        self.assertIn("modloop=http://192.168.66.9:8001/rescue/alpine/modloop-lts", menu["kernel"])
+        self.assertIn("apkovl=http://192.168.66.9:8001/rescue/alpine/rescue.apkovl.tar.gz", menu["kernel"])
+        self.assertEqual(menu["kernel"][0], "http://192.168.66.9:8001/rescue/alpine/vmlinuz-lts")
+        self.assertEqual(menu["initrd"][-1], "http://192.168.66.9:8001/rescue/alpine/initramfs-lts")
+
+        # Each variable falls back independently when only one is supplied by the menu.
+        only_host = eval_ipxe_script(raw_script, {"boot-host": "192.168.66.9"})
+        self.assertEqual(only_host["env"]["boot-server"], "192.168.66.1:8001")
+        self.assertIn("kvm_rescue_server=192.168.66.9", only_host["kernel"])
+        only_server = eval_ipxe_script(raw_script, {"boot-server": "192.168.66.9:8001"})
+        self.assertEqual(only_server["env"]["boot-host"], "192.168.66.1")
+        self.assertIn("kvm_rescue_server=192.168.66.1", only_server["kernel"])
+
+        # Exercise the packaged rescue-work helper against the built config and rendered cmdline.
+        contents = self.overlay()
+        config_bytes = contents["etc/kvm-rescue.conf"][0]
+        self.assertIn(b"NFS_SERVER=192.168.66.1\n", config_bytes)
+        runtime_dir = self.root / "runtime-check"
+        runtime_dir.mkdir()
+        work_dir = (runtime_dir / "work").resolve()
+        work_dir.mkdir()
+        rescue_work = runtime_dir / "rescue-work"
+        rescue_work.write_bytes(contents["usr/local/sbin/rescue-work"][0])
+        rescue_work.chmod(0o755)
+        conf_file = runtime_dir / "kvm-rescue.conf"
+        conf_file.write_bytes(config_bytes)
+        mounts_file = runtime_dir / "mounts"
+        cmdline_file = runtime_dir / "cmdline"
+        fake_noop = runtime_dir / "noop"
+        fake_noop.write_text("#!/bin/sh\nexit 0\n")
+        fake_noop.chmod(0o755)
+        env = os.environ.copy()
+        env.update({
+            "RESCUE_WORK_TEST_MODE": "1",
+            "RESCUE_WORK_TEST_CONFIG": str(conf_file),
+            "RESCUE_WORK_TEST_MOUNTS": str(mounts_file),
+            "RESCUE_WORK_TEST_CMDLINE": str(cmdline_file),
+            "RESCUE_WORK_TEST_MOUNT": str(fake_noop),
+            "RESCUE_WORK_TEST_SYNC": str(fake_noop),
+            "RESCUE_WORK_TEST_WORK_DIR": str(work_dir),
+        })
+        cases = (
+            ("menu-override", " ".join(menu["kernel"][1:]), "192.168.66.9"),
+            ("menu-omitted", " ".join(omitted["kernel"][1:]), "192.168.66.1"),
+            ("no-cmdline-param", "initrd=initramfs-lts ip=dhcp", "192.168.66.1"),
+            ("malformed-ignored", "ip=dhcp kvm_rescue_server=192.168.66.9;bad kvm_rescue_server=01.2.3.4", "192.168.66.1"),
+        )
+        mount_opts = "rw,hard,vers=4.2,sec=sys,nodev,nosuid,noexec"
+        for label, cmdline_text, expected_server in cases:
+            with self.subTest(case=label):
+                cmdline_file.write_text(cmdline_text + "\n")
+                mounts_file.write_text(f"{expected_server}:/srv/kvm-rescue {work_dir} nfs4 {mount_opts} 0 0\n")
+                result = subprocess.run(["sh", str(rescue_work), "status"], env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"Verified NFSv4 work storage: {expected_server}:/srv/kvm-rescue -> {work_dir}/lab-target-01",
+                              result.stdout)
+
+    def test_malformed_serial_console_fails_cli_build_cleanly(self):
+        for bad in ("", "ttyS1", "ttyS9,115200", "ttyS1,115201", "ttyS1,115200 init=/bin/sh",
+                    "/dev/ttyS1,9600", "ttyS1,115200\n"):
+            with self.subTest(bad=bad):
+                self.config["serial_console"] = bad
+                self.save_inputs()
+                rejection = self.assert_build_rejected_cleanly()
+                self.assertIn("serial_console", rejection.stderr)
+
+    def test_bundle_preserves_http_overlay_warning_trigger_and_unvalidated_status(self):
+        # Alpine mkinitfs 3.14.1 emits two non-fatal console lines when apkovl is fetched over
+        # HTTP and the overlay leaves etc/fstab untouched (a reproduction target, not a boot failure).
+        # Producing a bundle or serving HTTP bytes without an observed login prompt stays incomplete.
+        self.build()
+        rendered = eval_ipxe_script((self.output / "boot.ipxe").read_text())
+        self.assertIn("apkovl=http://192.168.66.1/rescue/alpine/rescue.apkovl.tar.gz", rendered["kernel"])
+        self.assertNotIn("etc/fstab", self.overlay())
+        metadata = json.loads((self.output / "meta.json").read_text())
+        self.assertIs(metadata["hardware_validated"], False)
+        self.assertEqual(metadata["catalog_integration"], "manual-registration")
 
     def test_a_lan_in_shared_address_space_is_accepted(self):
         # Proxy-mode netboot boots targets on a LAN numbered from 100.64.0.0/10.

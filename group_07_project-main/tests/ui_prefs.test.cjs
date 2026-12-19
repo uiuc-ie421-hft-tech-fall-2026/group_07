@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createUiPrefs, setupHubSettings, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT, HUB_SETTINGS_URL } =
-  require("../web/ui_prefs.js");
+const { createUiPrefs, setupHubSettings, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT,
+  HUB_SETTINGS_URL, AGENT_SETTINGS_URL, SCREEN_SETTINGS_EVENT } = require("../web/ui_prefs.js");
 
 function memoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -150,4 +150,100 @@ test("a hub that does not answer leaves the box disabled and says so", async () 
   await section.hub.refresh();
   assert.equal(section.box.disabled, true);
   assert.equal(section.status.textContent, "Could not read the hub's settings: HTTP 502");
+});
+
+function fullHubSection(routes) {
+  const control = () => ({ checked: false, value: "", disabled: true, hidden: false, listeners: {},
+    addEventListener(type, callback) { this.listeners[type] = callback; } });
+  const box = control();
+  const status = { textContent: "" };
+  const maxHour = control();
+  const minInterval = control();
+  const saveBtn = control();
+  saveBtn.hidden = true;
+  const screenStatus = { textContent: "" };
+  const map = {
+    '[name="hub-view_only_wake"]': box,
+    "[data-hub-status]": status,
+    '[name="hub-screen_max_per_hour"]': maxHour,
+    '[name="hub-screen_min_interval_s"]': minInterval,
+    "[data-hub-screen-save]": saveBtn,
+    "[data-hub-screen-status]": screenStatus,
+  };
+  const section = { querySelector: (selector) => map[selector] };
+  const requests = [];
+  const events = [];
+  const target = new EventTarget();
+  target.addEventListener(SCREEN_SETTINGS_EVENT, (event) => events.push(event.detail));
+  const fetch = async (url, options = {}) => {
+    const method = options.method || "GET";
+    requests.push({ url, method, body: options.body });
+    const [status_, data] = routes.shift();
+    return { ok: status_ < 400, status: status_, json: async () => data };
+  };
+  return { box, status, maxHour, minInterval, saveBtn, screenStatus, requests, events,
+    hub: setupHubSettings(section, fetch, target) };
+}
+
+test("screen rate limits in Settings are read-only for viewers and operators", async () => {
+  for (const role of ["viewer", "operator"]) {
+    const panel = fullHubSection([
+      [200, { view_only_wake: false, can_change: false }],
+      [200, { role, config: { SCREEN_MAX_PER_HOUR: "18", SCREEN_MIN_INTERVAL_S: "10", REVISION: "r1" } }],
+    ]);
+    await panel.hub.refresh();
+    assert.deepEqual([panel.maxHour.value, panel.minInterval.value], ["18", "10"]);
+    assert.deepEqual([panel.maxHour.disabled, panel.minInterval.disabled, panel.saveBtn.hidden, panel.saveBtn.disabled],
+      [true, true, true, true]);
+    assert.equal(panel.screenStatus.textContent, "Only an admin can change screen limits.");
+    panel.maxHour.value = "5";
+    await panel.saveBtn.listeners.click();
+    assert.equal(panel.requests.length, 2);
+  }
+});
+
+test("an admin validates, saves, reloads on 409, and restores on failure for screen rate limits", async () => {
+  const panel = fullHubSection([
+    [200, { view_only_wake: false, can_change: true }],
+    [200, { role: "admin", config: { SCREEN_MAX_PER_HOUR: "30", SCREEN_MIN_INTERVAL_S: "20", REVISION: "r1" } }],
+    [200, { config: { SCREEN_MAX_PER_HOUR: "12", SCREEN_MIN_INTERVAL_S: "5", REVISION: "r2" } }],
+    [409, { error: "settings changed elsewhere" }],
+    [200, { role: "admin", config: { SCREEN_MAX_PER_HOUR: "45", SCREEN_MIN_INTERVAL_S: "15", REVISION: "r3" } }],
+    [400, { error: "SCREEN_MAX_PER_HOUR must be a whole number from 0 to 600" }],
+  ]);
+  await panel.hub.refresh();
+  assert.deepEqual([panel.maxHour.disabled, panel.minInterval.disabled, panel.saveBtn.hidden, panel.saveBtn.disabled],
+    [false, false, false, false]);
+
+  for (const [badHour, badInterval] of [["-1", "20"], ["601", "20"], ["1.5", "20"], ["", "20"], ["10", "3601"], ["10", "x"]]) {
+    panel.maxHour.value = badHour;
+    panel.minInterval.value = badInterval;
+    await panel.saveBtn.listeners.click();
+    assert.match(panel.screenStatus.textContent, /Enter whole numbers/);
+  }
+  assert.equal(panel.requests.length, 2);
+
+  panel.maxHour.value = "012";
+  panel.minInterval.value = "5";
+  await panel.saveBtn.listeners.click();
+  assert.deepEqual(panel.requests[2], {
+    url: AGENT_SETTINGS_URL,
+    method: "PUT",
+    body: JSON.stringify({ SCREEN_MAX_PER_HOUR: "12", SCREEN_MIN_INTERVAL_S: "5", REVISION: "r1" }),
+  });
+  assert.deepEqual([panel.maxHour.value, panel.minInterval.value, panel.screenStatus.textContent],
+    ["12", "5", "Screen limits saved."]);
+  assert.deepEqual(panel.events, [{ max_per_hour: 12, min_interval_s: 5 }]);
+
+  panel.maxHour.value = "20";
+  await panel.saveBtn.listeners.click();
+  assert.equal(panel.requests[4].url, AGENT_SETTINGS_URL);
+  assert.equal(panel.requests[4].method, "GET");
+  assert.deepEqual([panel.maxHour.value, panel.minInterval.value], ["45", "15"]);
+  assert.match(panel.screenStatus.textContent, /changed elsewhere; reloaded latest values/);
+
+  panel.maxHour.value = "50";
+  await panel.saveBtn.listeners.click();
+  assert.deepEqual([panel.maxHour.value, panel.minInterval.value], ["45", "15"]);
+  assert.equal(panel.screenStatus.textContent, "Not saved: SCREEN_MAX_PER_HOUR must be a whole number from 0 to 600");
 });
