@@ -11,7 +11,8 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 | **[SEMESTER-MVP.md](SEMESTER-MVP.md)** | What must ship vs stretch/research |
 | [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) | Current branch inventory, missing MVP features, and integration order |
 | [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md) | Live Orange Pi checks and Feature 1–13 acceptance gaps |
-| [X10-LIVE-VERIFICATION-2026-12-18.md](X10-LIVE-VERIFICATION-2026-12-18.md) | Dated read-only X10 fan, media, screenshot, console readiness, and boot evidence; remaining live checks for issue #4 |
+| [X10-LIVE-VERIFICATION-2026-12-18.md](X10-LIVE-VERIFICATION-2026-12-18.md) | Dated X10 fan, media, screenshot, console transport, and image-boot evidence, including the approved live acceptance pass and remaining checks for issue #4 |
+| [IPMI-CONSOLE-PARITY-2026-12-18.md](IPMI-CONSOLE-PARITY-2026-12-18.md) | Supermicro ATEN console capability/endpoint inventory, product coverage matrix, first backend parity slice, and remaining slices for issue #18 |
 | [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) | Targets vs. what has been tested, a table of every software component and its gaps, a step-by-step hardware test for each untested path, and everything still missing |
 | [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md) | Every originally intended feature (MVP, platform, direction, stretch, research) mapped to its current degree of implementation |
 | [OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) | The original 13-feature outline scored criterion by criterion, plus goals added after the outline and their status |

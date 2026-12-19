@@ -95,8 +95,9 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `get_event_log` | read | newest SEL entries and fill level |
 | `get_pcie_devices` | read | PCIe devices, link state, card temperatures and power, logged bus errors |
 | `get_inventory` | read | BMC firmware, FRU (board, serials) |
-| `get_bmc_network` | read | BMC LAN settings, IPMI users, dedicated/shared mode |
-| `get_boot_device` | read | pending boot override |
+| `get_bmc_network` | read | structured BMC LAN settings, IPMI users, dedicated/shared mode |
+| `get_bmc_users` | read | IPMI users on a LAN channel (never passwords) |
+| `get_boot_device` | read | pending boot override in `set_boot_device` names, valid/persistent/EFI flags |
 | `get_fan_status` | read | fan mode, zone duties, fan speeds |
 | `console_screenshot` | read | the host's VGA screen as an image (Supermicro X9 and X10) |
 | `virtual_media_status` | read | whether the BMC's virtual CD holds an image, and which (X9 web CGI, Redfish VirtualMedia, or the X10's web CGI) |

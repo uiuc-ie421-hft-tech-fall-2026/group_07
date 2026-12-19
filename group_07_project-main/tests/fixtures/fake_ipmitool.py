@@ -113,20 +113,77 @@ Auth Type Support       : NONE MD2 MD5 PASSWORD
 Auth Type Enable        : Callback : MD2 MD5 PASSWORD
                         : User     : MD2 MD5 PASSWORD
                         : Operator : MD2 MD5 PASSWORD
+                        : Admin    : MD2 MD5 PASSWORD
 IP Address Source       : Static Address
 IP Address              : 192.168.67.10
 Subnet Mask             : 255.255.255.0
 MAC Address             : 00:25:90:4c:1a:2b
+SNMP Community String   : public
+IP Header               : TTL=0x40 Flags=0x40 Precedence=0x00 TOS=0x10
+BMC ARP Control         : ARP Responses Enabled, Gratuitous ARP Disabled
+Gratituous ARP Intrvl   : 2.0 seconds
 Default Gateway IP      : 192.168.67.1
+Default Gateway MAC     : 00:00:00:00:00:00
+Backup Gateway IP       : 0.0.0.0
+Backup Gateway MAC      : 00:00:00:00:00:00
 802.1q VLAN ID          : Disabled
+802.1q VLAN Priority    : 0
 RMCP+ Cipher Suites     : 1,2,3,6,7,8,11,12
 Cipher Suite Priv Max   : aaaaXXaaaXXaaXX
+                        :     X=Cipher Suite Unused
+                        :     c=CALLBACK
+                        :     u=USER
+                        :     o=OPERATOR
+                        :     a=ADMIN
+                        :     O=OEM
+Bad Password Threshold  : 3
+Invalid password disable: yes
+Attempt Count Reset Int.: 300
+User Lockout Time       : 300
 """
 
 USERS = """ID  Name	     Callin  Link Auth	IPMI Msg   Channel Priv Limit
 1                    true    false      false      Unknown (0x00)
 2   ADMIN            false   false      true       ADMINISTRATOR
 """
+
+BOOT_LABELS = {
+    "none": "No override",
+    "pxe": "Force PXE",
+    "disk": "Force Boot from default Hard-Drive",
+    "safe": "Force Boot from default Hard-Drive, request Safe Mode",
+    "diag": "Force Boot from Diagnostic Partition",
+    "cdrom": "Force Boot from CD/DVD",
+    "bios": "Force Boot into BIOS Setup",
+    "floppy": "Force Boot from Floppy/primary removable media",
+}
+
+
+def boot_flags(state):
+    """The X9's bootparam 5 report for the stateful fake.
+
+    `chassis bootdev DEVICE options=...` updates the report. The driver's raw clear marks
+    `flags-invalidated`, which is what a BMC reports after boot flag valid bit is off."""
+    bootdev = state.get("bootdev") or ["pxe"]
+    device = bootdev[0]
+    options = ",".join(str(item) for item in bootdev[1:])
+    persistent = "persistent" in options
+    efi = "efiboot" in options
+    invalidated = "flags-invalidated" in bootdev[1:]
+    return "\n".join((
+        "Boot parameter version: 1",
+        "Boot parameter 5 is valid/unlocked",
+        "Boot parameter data: 8004000000",
+        " Boot Flags :",
+        "   - Boot Flag Invalid" if invalidated else "   - Boot Flag Valid",
+        "   - Options apply to all future boots" if persistent else "   - Options apply to only next boot",
+        "   - BIOS EFI boot" if efi else "   - BIOS PC Compatible (legacy) boot",
+        f"   - Boot Device Selector : {BOOT_LABELS.get(device, BOOT_LABELS['none'])}",
+        "   - Console Redirection control : System Default",
+        "   - BIOS verbosity : Console redirection occurs per BIOS configuration setting (default)",
+        "   - BIOS Mux Control Override : BIOS uses recommended setting of the mux at the end of POST",
+        "",
+    ))
 
 
 def fail(message, code=1):
@@ -225,9 +282,7 @@ def main():
         state["bootdev"] = command[2:]
         out = f"Set Boot Device to {command[2]}\n"
     elif words == "chassis bootparam get 5":
-        out = ("Boot parameter version: 1\nBoot parameter 5 is valid/unlocked\nBoot parameter data: 8004000000\n"
-               " Boot Flags :\n   - Boot Flag Valid\n   - Options apply to only next boot\n   - BIOS PC Compatible (legacy) boot \n"
-               "   - Boot Device Selector : Force PXE\n")
+        out = boot_flags(state)
     elif command[:2] == ["chassis", "identify"]:
         out = "Chassis identify interval: %s\n" % command[2]
     elif command[:2] == ["mc", "reset"]:

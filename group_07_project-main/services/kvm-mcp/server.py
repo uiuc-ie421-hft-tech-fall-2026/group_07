@@ -151,7 +151,14 @@ TOOLS = [
     tool("get_bmc_network", "Read BMC network settings",
          "The BMC's LAN settings, IPMI users on channel 1, and (Supermicro) dedicated/shared LAN mode.",
          capability="lan_config"),
-    tool("get_boot_device", "Read next boot device", "The boot device override the BMC will apply.",
+    tool("get_bmc_users", "List IPMI users",
+         "IPMI users on one LAN channel: id, name, callin/link-auth/IPMI-messaging flags and channel privilege. "
+         "Read-only; it never shows or changes passwords.",
+         {"channel": {"type": "integer", "minimum": 1, "maximum": 15, "default": 1}},
+         capability="users"),
+    tool("get_boot_device", "Read next boot device",
+         "The boot override in the same device names set_boot_device takes, with valid, persistent "
+         "and EFI/legacy flags.",
          capability="boot_device"),
     tool("power", "Power control",
          "Change host power. on; soft = ACPI shutdown request; off = hard off; cycle = off then on; "
@@ -591,6 +598,10 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
             except IpmiError as error:
                 result["interface_mode"] = {"error": str(error)}
         return result
+
+    def tool_get_bmc_users(self, driver, server, channel):
+        users = driver.users(channel)
+        return {"server": server, "channel": channel, "count": len(users), "users": users}
 
     def tool_get_boot_device(self, driver, server):
         return {"server": server, **driver.boot_device()}

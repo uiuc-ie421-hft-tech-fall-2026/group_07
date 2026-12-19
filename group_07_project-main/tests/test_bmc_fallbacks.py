@@ -236,6 +236,20 @@ class RedfishDriverTests(unittest.TestCase):
         self.assertEqual(caught.exception.kind, "unsupported")
         self.assertEqual(self.client.session.writes, [])
 
+    def test_boot_override_readback_uses_the_setter_names(self):
+        initial = self.driver.boot_device()
+        self.assertEqual((initial["device"], initial["device_label"]), ("none", "None"))
+        self.assertEqual((initial["valid"], initial["persistent"], initial["efi"], initial["boot_mode"]),
+                         (False, False, False, None))
+        tree = resources()
+        tree["/redfish/v1/Systems/1"]["Boot"] = {"BootSourceOverrideTarget": "Cd",
+                                                 "BootSourceOverrideEnabled": "Continuous",
+                                                 "BootSourceOverrideMode": "UEFI"}
+        armed = redfish.RedfishDriver(TARGET, client=client(tree)).boot_device()
+        self.assertEqual((armed["device"], armed["valid"], armed["persistent"], armed["efi"], armed["boot_mode"]),
+                         ("cdrom", True, True, True, "efi"))
+        self.assertEqual(armed["settings"]["BootSourceOverrideEnabled"], "Continuous")
+
     def test_boot_override_is_a_patch(self):
         self.driver.set_boot_device("pxe", efi=True)
         self.assertEqual(self.client.session.writes[-1], ("PATCH", "/redfish/v1/Systems/1", {"Boot": {
@@ -350,6 +364,16 @@ class MalformedRedfishTest(unittest.TestCase):
         sensors = driver.sensors()
         self.assertEqual([(s["name"], s["value"]) for s in sensors if s["kind"] == "temperature"], [("?", None)])
         self.assertEqual(driver.chassis_status()["health"], "unknown")
+
+    def test_boot_override_ignores_wrong_field_types(self):
+        tree = self.broken()
+        tree["/redfish/v1/Systems/1"]["Boot"] = {"BootSourceOverrideTarget": ["Pxe"],
+                                                 "BootSourceOverrideEnabled": {"x": 1},
+                                                 "BootSourceOverrideMode": True}
+        boot = redfish.RedfishDriver(TARGET, client=client(tree)).boot_device()
+        self.assertEqual((boot["device"], boot["device_label"]), (None, None))
+        self.assertEqual((boot["valid"], boot["persistent"], boot["efi"], boot["flags"]),
+                         (False, False, False, []))
 
     def test_power_ignores_junk_allowable_values(self):
         rf = client(self.broken())
