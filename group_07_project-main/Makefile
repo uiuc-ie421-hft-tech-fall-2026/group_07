@@ -49,7 +49,7 @@ OBJS_CPP := $(SRCS_CPP:%.cpp=$(BUILD_DIR)/%.o)
 OBJS_C   := $(SRCS_C:%.c=$(BUILD_DIR)/%.o)
 OBJS     := $(OBJS_CPP) $(OBJS_C)
 
-.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-routine test-jtag-probe test-pico-hid test-frontend test-scripts
+.PHONY: all clean directories test test-upload test-integration test-system test-kvm-api test-monitor test-storage-status test-netboot test-netboot-control test-netboot-toggle test-iscsi test-rescue test-bmc test-bmc-sidecar test-bmc-fans test-bmc-mcp test-bmc-video test-hub-gateway test-release-deploy test-bmc-proxy test-video-health test-video-snapshot test-agent-observation test-memory-findings test-inventory test-audit test-evaluation test-triage test-playbook test-diagnostic-run test-recovery test-routine test-jtag-probe test-pico-hid test-frontend test-scripts test-route-coverage
 
 all: directories $(BUILD_DIR)/$(TARGET_BIN)
 
@@ -167,6 +167,13 @@ test-bmc-video:
 test-hub-gateway:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings
 
+# Role/route coverage: the static matrix diff and its negative controls are platform-independent;
+# the runtime probes reuse the hub gateway fixture and need the test binary for kvm-web.
+.PHONY: test-route-coverage
+test: test-route-coverage
+test-route-coverage: $(BUILD_DIR)/kvm-web-test
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_route_coverage
+
 test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy
 
@@ -180,7 +187,7 @@ test-install-scripts:
 test-bmc-proxy: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_proxy
 
-test-netboot-control:
+test-netboot-control: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_netboot_control
 
 test-netboot-toggle: $(BUILD_DIR)/kvm-web-test
@@ -213,7 +220,7 @@ test-audit: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_audit_log
 
 test-inventory: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import test_component_map_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import test_component_map_api test_component_map_validator
 
 test-evaluation:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run
@@ -310,10 +317,11 @@ test: test-experiment
 test-experiment: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api
 
-# Uplink failover (S5): the rule with fake commands; as root, a real switch-over between network namespaces.
+# Uplink failover (S5) and NET02 role separation: rules with fake commands plus, as root,
+# real traffic between disposable network namespaces.
 .PHONY: test-uplink
 test-uplink:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_uplink_failover
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_uplink_failover test_network_separation
 
 # The daily routine sweep and its approved event-log clear, unit and end to end on the fake X9.
 test-routine:

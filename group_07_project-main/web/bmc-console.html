@@ -226,7 +226,9 @@
         if (!event.detail.full) {
           if (!partial && firstFrameTimer !== null && !drew) report("partial");
           partial = true;
-          return;
+          // A fresh viewer can paint subrects without ever sending a raw full frame.
+          // Keep a buffered previous picture and its input lock until the replacement is complete.
+          if (!waiting.hidden) return;
         }
         clearPause();
         current.viewOnly = viewOnly;

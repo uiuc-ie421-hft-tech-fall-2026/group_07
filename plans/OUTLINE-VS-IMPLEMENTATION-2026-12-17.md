@@ -74,7 +74,7 @@ rest of this document measures.
 | HTTPS only, HTTP redirects | **Live** | Caddy TLS fronting everything. |
 | Unauthenticated clients cannot actuate | **Live** | No-cookie sweep and viewer-role 403 sweep passed live. |
 | Every mutation audit-recorded | **Live** | Including interrupted-upload audits and actor attribution. |
-| Site failure → 5G + WireGuard still reaches dashboard | **Partial** | kvm-uplink software built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
+| Site failure → 5G + WireGuard still reaches dashboard | **Partial** | kvm-uplink software built; stale-evidence replay and service-path namespace tests pass offline; never tested with a real modem, VPS, WireGuard handshake or dashboard path. |
 | Dashboard composition (video+power+boot+history) | **Deployed** | Exists and exceeds the sketch (fleet grid, rack views, per-server focus). |
 
 **Verdict: security half fully live; uplink half is untested software waiting on a modem/VPS decision.**
@@ -85,7 +85,7 @@ rest of this document measures.
 |---|---|---|
 | Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness. VID05 ([#40](https://github.com/ShadoHax/ie421fa26/issues/40)) reports coverage and conditional accuracy by state and source; live-frame acceptance remains open. |
 | Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. |
-| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. AG01 ([#48](https://github.com/ShadoHax/ie421fa26/issues/48)) specifies one-server binding; AG02 implementation remains open. |
+| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. AG01 ([#48](https://github.com/ShadoHax/ie421fa26/issues/48)) specifies one-server binding; AG02 implementation remains open. AG05 ([#66](https://github.com/ShadoHax/ie421fa26/issues/66)) tests refusal on approval-time target or peer-evidence drift offline. |
 | Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS hardware proof remains blocked by the service requirements in W08. |
 | All agent actions audit-logged with rationale | **Built** | |
 | Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. |
@@ -100,7 +100,7 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Research note: which boards enumerate USB-net in firmware | **Not built** | Read-only probe tooling and a dated empty compatibility matrix exist; no board has been probed, so there are no evidence rows. |
+| Research note: which boards enumerate USB-net in firmware | **Not built** | Read-only probe tooling, a redacted intake template and a dated evidence-empty compatibility matrix exist; no board has been probed, so there are no evidence rows. |
 | iPXE over CDC-NCM without target RJ45 | **Not built** | Profile-switch software exists but is off; no target has ever enumerated the NCM function. |
 | Composite descriptor/bandwidth limits documented | **Done** | A dated endpoint budget is documented from upstream Linux 6.6 driver assumptions; the vendor kernel and descriptors still need verification. |
 | Clear fallback to physical NIC | **Done** | Physical NIC is and remains the primary path. |
@@ -123,8 +123,8 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Documented memtest→physical-slot method | **Partial** | EDAC/SEL/locator pipeline into Diagnose exists, but physical-slot proof needs a reviewed board map — none installed. |
-| Research note: page-offline vs DIMM vs chip sparing | **Built** | Research notes exist (R1 stays notes-only, correctly). |
+| Documented memtest→physical-slot method | **Partial** | EDAC/SEL/locator pipeline into Diagnose exists, and a synthetic-only offline validator now checks reviewed-map candidates before installation. Physical-slot proof still needs a reviewed real board map — none installed. |
+| Research note: page-offline vs DIMM vs chip sparing | **Built** | Research notes exist (R1 stays notes-only, correctly; [OPT04 #78](https://github.com/ShadoHax/ie421fa26/issues/78) added the evidence ladder, boundary examples, and revisit criteria in [02-chip-sparing-mapout.md](08-memory-diagnostics/02-chip-sparing-mapout.md)). |
 | Agent playbook: memtest → parse → highlight slot | **Partial** | `analyze_memtest` and the Diagnose review form can parse one transcript and draft a finding only for an exact reviewed-map locator, but no playbook boots/runs memtest or closes parse→highlight end-to-end. |
 | Honesty about impossibility without MCA logs | **Done** | Documented in the feature docs and UI empty states. |
 
@@ -172,7 +172,7 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. |
+| Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. [#94](https://github.com/ShadoHax/ie421fa26/issues/94) adds a direct link to the existing authenticated camera reader on the Hub page, deployed December 19 at 18:04 UTC on `27f15c3`. Fresh local USB webcam frames and refusal of unauthenticated reader access were observed after activation; the owner reported those frames also appeared briefly in the BMC console fallback. The #94 follow-up uses a dedicated webcam mode and keeps signed HDMI links and server screen files on the console path. Separated browser playback remains open. |
 | Panels appear/hide by capability flags | **Built** | The configured flags from `docs/CAPABILITIES.md` are included in [release `a19176d14592`](PROJECT-PROGRESS-2026-12-19.md) as of 2026-12-19 UTC. Browser response to changed flags and target-side operation still require separate evidence. |
 | Auth session required for mutating UI | **Live** | |
 | CAD highlight + audit + triage in one machine view | **Deployed** | Servers/machine view composition exists. |
@@ -191,8 +191,8 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 |---|---|---|---|
 | Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592`, then `807646bb02c2` at 07:22 UTC. The active BMC sidecar remained disabled at startup. REL01/REL08 improve CI diagnosis and release-text checks; REL02 requires a real WebSocket test, with hosted execution pending [R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01). |
 | Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
-| Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. USB02 `0c556ec` adds host-only release and capability-loss evidence; W07 remains the hardware gate. |
-| Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity; packet reachability remains NET02. |
+| Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. USB01 #73 adds host-only observation evidence separating transport readiness from target input effect. USB02 `0c556ec` adds host-only release and capability-loss evidence; W07 remains the hardware gate. |
+| Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity. NET02 adds disposable-namespace packet, DHCP-confinement, LAN-guard and teardown evidence. [NET04](AGENT-TASKS-2026-12-19.md#net04) offline fixtures cover boot-lease loss/renewal across the menu, boot HTTP, iSCSI portal and rescue NFS configuration. Physical installation, production policy, real DHCP/PXE/nfsd behavior and operator acceptance remain open. |
 | D1 BMC-as-preferred-control-path | direction item | **Built**, partially live | See feature 2 — power live, console deployed, vmedia live on X9. |
 | D2 hub-side monitor + notifications | direction item | **Live** (local webhook) | Local raise/clear on 2026-12-15. The monitor was inactive and disabled on 2026-12-19 UTC. Delivery to an external recipient still needs verification. |
 | D3 unattended routine reversible tasks | direction item | **Built**, partially live | Daily sweep live on the hub (produced the X9 VBAT finding); approval flows fake-tested. |
@@ -202,7 +202,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Daily routine checks with dated reports | post-pivot growth | **Built**, live on hub | D3 above. |
 | Hung-host recovery playbook | post-pivot growth | **Built** | Never run on a target. |
 | Rack elevation 2D + 3D datacenter walk | S8 stretch, over-delivered | **Built** | Not yet laid out for the real rack. |
-| X10DRU as second managed server | lab growth | **Partial**, live-verified in part | Approved acceptance pass 2026-12-18 (plans/X10-LIVE-VERIFICATION-2026-12-18.md): fan-mode/duty writes with restoration, console RFB transport with input, and hub-driven eject/mount/arm/reset booting a RAM-disk image — all live through the product. Remaining unearned: human-observed moving video, physical UI button clicks, persistent boot overrides, lower fan duty. Rescue boot before that was manual; 0.9 V VBAT warning open. |
+| X10DRU as second managed server | lab growth | **Partial**, live-verified in part | Approved acceptance pass 2026-12-18 (plans/X10-LIVE-VERIFICATION-2026-12-18.md): fan-mode/duty writes with restoration, console RFB transport with input, hub-driven eject/mount/arm/reset booting a RAM-disk image, and later moving video in the standalone browser. CON01 reconciles fresh painted video and complete-frame sharing offline. Remaining acceptance: embedded moving video, visible input/Wake, physical UI button clicks, persistent boot overrides, lower fan duty. Rescue boot before that was manual; 0.9 V VBAT warning open. |
 | KVM16 16-port KVM appliance hardware line | hardware ambition | **Design only** | Carrier PCB not fabricable as routed (147 unrouted, rivet limit) — redesign-level blocker; USB selector worse; gadget power-profile mismatch identified. |
 | X10DRU 3U chassis line | hardware ambition | **Design only** | Rev C.5 committed 2026-12-17; fabrication release false pending ~21 measurement HOLDs. |
 | VGA switcher boards (3-in/4-in) | hardware ambition | **Design only** | Variant undecided; USB switching unimplemented; EDID unverified. |

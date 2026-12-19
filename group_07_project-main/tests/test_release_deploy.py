@@ -157,6 +157,7 @@ class ActivateReleaseTest(unittest.TestCase):
             "bin/mediamtx": "mediamtx",
             "config/mediamtx.yml": "paths: {}\n",
             "config/mediamtx-remote.yml": "paths: {}\n",
+            "config/mediamtx-webcam.yml": "paths: {}\n",
             "config/edid.txt": "edid",
             "system/kvm-stream.service": "[Service]\n",
         }
@@ -377,7 +378,8 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(self.stream_tree("a"), "a")
         self.run_script(self.stream_tree("b"), "b")
         self.assertEqual(self.restarted(), [], "nothing kvm-stream loads changed")
-        for rel in ("bin/mediamtx", "config/mediamtx.yml", "config/mediamtx-remote.yml", "config/edid.txt"):
+        for rel in ("bin/mediamtx", "config/mediamtx.yml", "config/mediamtx-remote.yml",
+                    "config/mediamtx-webcam.yml", "config/edid.txt"):
             name = rel.replace("/", "-")
             self.run_script(self.stream_tree(name, **{rel: "changed"}), name)
             self.assertEqual(self.restarted(), ["kvm-stream"], rel)

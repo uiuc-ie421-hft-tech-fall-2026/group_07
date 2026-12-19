@@ -4,10 +4,29 @@ Keep wired PXE as the lab default. Neither server has a recorded USB network
 boot or Linux NCM enumeration. The Orange Pi's kernel and controller checks
 only cover the gadget end of the cable.
 
-| Lab target | USB network option in firmware | Linux NCM netdev | DHCP / loader over USB | Alpine with host RJ45 disconnected |
-|---|---|---|---|---|
-| x10 (Supermicro X10DRU) | Unknown | Untested | Untested | Untested |
-| x9-lab (record exact model at test time) | Unknown | Untested | Untested | Untested |
+`Unknown` means there is no admissible redacted capture for that stage. It is
+not a negative result and must not be read as support. Do not replace it from
+memory, a manual command or a probe artifact whose physical port is unverified.
+
+| Lab target alias | Exact board | Revision | Firmware version | Boot mode | Physical target port | Cable label | Gadget composition |
+|---|---|---|---|---|---|---|---|
+| x10 | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown |
+| x9-lab | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown |
+
+| Lab target alias | USB tree match | Linux driver | Linux lease source | Firmware entry | Firmware DHCP | Loader outcome | Alpine rescue network | Wired fallback excluded |
+|---|---|---|---|---|---|---|---|---|
+| x10 | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown |
+| x9-lab | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown | Unknown |
+
+The redacted intake schema is emitted by
+`python3 scripts/probe_usb_ncm.py --intake-template` and checked with
+`--validate-intake`. Its matrix-safe view requires a complete capture, exact
+board/firmware/port identity, a verified physical port and a known gadget
+composition containing NCM. Otherwise the rows above remain `Unknown` even if
+a loose note claims a partial observation. A complete Alpine row counts only
+when wired fallback was excluded; if fallback was possible or unknown, the USB
+boot result is inconclusive. Collect observations only under the authorized
+W07/R08 procedure; this matrix does not request or approve device work.
 
 ## Why the boot loader matters
 

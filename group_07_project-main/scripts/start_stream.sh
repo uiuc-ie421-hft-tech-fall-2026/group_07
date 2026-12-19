@@ -66,8 +66,20 @@ if [[ "${KVM_CAPTURE_MODE:-local}" == "remote" ]]; then
     exec "$PROJECT_ROOT/bin/mediamtx" "$PROJECT_ROOT/config/mediamtx-remote.yml"
 fi
 
+if [[ "${KVM_CAPTURE_MODE:-local}" == "webcam" ]]; then
+    echo "Webcam mode: starting the separate hub camera stream"
+    # A physical webcam may show the room. Retire any old console frames and
+    # keep its new frames out of the server-console and agent snapshot APIs.
+    rm -f -- "${KVM_FRAME_HEARTBEAT:-/run/kvm/last_frame}" \
+        "${KVM_FRAME_SNAPSHOT:-/run/kvm/last_frame.jpg}"
+    export KVM_FRAME_HEARTBEAT=/run/kvm/webcam_frame
+    export KVM_FRAME_SNAPSHOT=/run/kvm/webcam_frame.jpg
+    export KVM_RTSP_PUBLISH_URL=rtsp://127.0.0.1:8554/webcam
+    exec "$PROJECT_ROOT/bin/mediamtx" "$PROJECT_ROOT/config/mediamtx-webcam.yml"
+fi
+
 if [[ "${KVM_CAPTURE_MODE:-local}" != "local" ]]; then
-    echo "KVM_CAPTURE_MODE must be local or remote" >&2
+    echo "KVM_CAPTURE_MODE must be local, remote or webcam" >&2
     exit 1
 fi
 echo "Starting HDMI-CSI Bridge & Streaming Setup"

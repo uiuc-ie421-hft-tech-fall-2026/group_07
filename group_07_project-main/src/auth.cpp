@@ -42,7 +42,7 @@ std::string g_internal_token;  // empty: POST /api/audit/internal is disabled
 
 // Short-lived WHEP tokens from GET /api/video/token, for players that cannot send
 // the session cookie. Each is bound to the session that asked for it and ends with
-// it; /api/auth/verify accepts one only for a /whep/ request (see video_token_allows).
+// it; /api/auth/verify accepts one only for an HDMI WHEP request (see video_token_allows).
 struct VideoToken {
   std::string session;  // "" with auth disabled
   std::string user;
@@ -482,12 +482,12 @@ bool token_matches(const struct mg_str *given, const std::string &expected) {
   return difference == 0;
 }
 
-// Whether a forwarded URI names a WHEP resource, and nothing else: "/whep/" then
+// Whether a forwarded URI names the HDMI WHEP offer or its resource, and nothing else: "/whep/" then
 // path segments of letters, digits, '-', '_' and '.', with no empty, "." or ".."
 // segment and no escapes. Caddy routes such a path to MediaMTX exactly as written,
 // so a token cannot be stretched to another route by a path that cleans differently.
 bool whep_path(const std::string &path) {
-  if (path.compare(0, 6, "/whep/") != 0 || path.size() > 256) return false;
+  if (path.size() > 256 || (path != "/whep/hdmi/whep" && path.rfind("/whep/hdmi/whep/", 0) != 0)) return false;
   size_t start = 6;
   while (start <= path.size()) {
     size_t end = path.find('/', start);
@@ -838,7 +838,7 @@ bool auth_handle_http(struct mg_connection *c, struct mg_http_message *hm) {
 
   if (mg_match(hm->uri, mg_str("/api/auth/verify"), NULL)) {
     // Caddy forward_auth: 204 if valid, 401 otherwise. No body. A video token
-    // counts only for the WHEP request Caddy is asking about, never as a session.
+    // counts only for the HDMI WHEP request Caddy is asking about, never as a session.
     if (auth_check(hm, nullptr) || video_token_allows(hm)) {
       mg_http_reply(c, 204, "", "");
     } else {

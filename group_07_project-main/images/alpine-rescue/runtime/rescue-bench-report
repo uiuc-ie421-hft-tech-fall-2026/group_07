@@ -5,27 +5,55 @@
 #   rescue-bench-report /work/target-01/last-report.json     # retry after a post failure
 # A bench run takes minutes; keeping the file means a failed post never loses it.
 set -eu
+set -f
 umask 077
 
 CONFIG=/etc/kvm-rescue.conf
 TOKEN=/run/kvm/boot_token
 CA=/etc/kvm-hub-ca.crt
+CMDLINE=/proc/cmdline
 if [ "${RESCUE_REPORT_TEST_MODE:-0}" = 1 ]; then
     CONFIG=${RESCUE_REPORT_TEST_CONFIG:?}
     TOKEN=${RESCUE_REPORT_TEST_TOKEN:?}
     CA=${RESCUE_REPORT_TEST_CA:?}
+    CMDLINE=${RESCUE_REPORT_TEST_CMDLINE:-/dev/null}
 fi
 [ -r "$CONFIG" ] && [ -r "$TOKEN" ] && [ -r "$CA" ] || {
     echo 'rescue-bench-report: config, boot token, or trusted hub CA is missing' >&2
     exit 1
 }
+canonical_ipv4() {
+    printf '%s\n' "$1" | awk '
+    BEGIN { valid = 0 }
+    NF == 1 {
+        if (split($0, octets, ".") != 4) exit 1
+        for (i = 1; i <= 4; i++) {
+            if (octets[i] !~ /^[0-9]+$/ || length(octets[i]) > 3 ||
+                octets[i] + 0 > 255 || (length(octets[i]) > 1 && substr(octets[i], 1, 1) == "0")) exit 1
+        }
+        valid = 1
+    }
+    END { if (!valid) exit 1 }
+'
+}
+
 server=
 while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in NFS_SERVER=*) server=${line#NFS_SERVER=} ;; esac
 done < "$CONFIG"
-case "$server" in
-    ''|*[!0-9.]*) echo 'rescue-bench-report: invalid boot server' >&2; exit 1 ;;
-esac
+# The menu that booted this target knows the lease it actually used. Use its hub address for the
+# report too; NFS_SERVER in the bundle can still name the previous lease.
+for cmdline_word in $(cat "$CMDLINE" 2>/dev/null); do
+    case "$cmdline_word" in
+        kvm_rescue_server=*)
+            cmdline_server=${cmdline_word#kvm_rescue_server=}
+            if canonical_ipv4 "$cmdline_server"; then server=$cmdline_server; fi ;;
+    esac
+done
+canonical_ipv4 "$server" || {
+    echo 'rescue-bench-report: invalid boot server' >&2
+    exit 1
+}
 token=$(cat "$TOKEN")
 case "$token" in
     ''|*[!a-fA-F0-9]*) echo 'rescue-bench-report: invalid token' >&2; exit 1 ;;

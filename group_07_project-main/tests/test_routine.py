@@ -204,6 +204,8 @@ class SweepTest(RoutineCase):
         archive = json.loads(Path(candidate["archive"]["path"]).read_text())
         self.assertEqual((len(archive["events"]), archive["complete"]), (430, True))
         self.assertEqual(candidate["archive"]["sha256"], routine.file_sha256(candidate["archive"]["path"]))
+        self.assertEqual(candidate["archive"]["log_fingerprint"],
+                         routine.log_fingerprint(archive["events"], archive["entries"]))
         self.assertIn("archived on the hub", self.state()["findings"]["x9:sel-full"]["text"])
         self.assertEqual(run["summary"]["candidates"], 1)
         self.assertNotIn("clear_event_log", self.hub.tools())   # the sweep never changes anything
@@ -272,6 +274,9 @@ class ActionTest(RoutineCase):
 
     def test_the_clear_waits_for_an_admin_and_a_refusal_changes_nothing(self):
         session, conversation = self.full_log()
+        # The approval is bound to the exact target, the archive's digest and the log's generation.
+        self.assertEqual(session["evidence"]["target"], routine.target_fingerprint(self.hub.targets["x9"]))
+        self.assertTrue(session["evidence"]["archive"]["log_fingerprint"])
         self.assertEqual(conversation.awaiting["name"], "clear_event_log")
         self.assertEqual(conversation.awaiting["arguments"], {"server": "x9"})
         self.assertEqual(conversation.awaiting["level"], "full")
@@ -297,7 +302,6 @@ class ActionTest(RoutineCase):
         self.sweep(days=0.25)   # score.py takes runs that recover within a day of the injection
         self.assertEqual(self.actions.poll_once(), {"x9": "awaiting_approval"})
         conversation = self.agents.get(self.actions.status()["sessions"][0]["conversation"])
-        self.hub.events.append(event(431))   # one more entry since the sweep's archive
         self.clock.sleep(600)
         self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
         clears = [call for call in self.hub.calls if call[0] == "clear_event_log"]
@@ -305,8 +309,15 @@ class ActionTest(RoutineCase):
                                    {"name": "routine:hosted-agent (approved by alice)", "access": "full"})])
         session = self.actions.status()["sessions"][0]
         self.assertEqual((session["state"], session["outcome"]), ("done", "done"))
-        self.assertEqual(len(json.loads(Path(session["pre_clear_archive"]["path"]).read_text())["events"]), 431)
+        self.assertEqual(len(json.loads(Path(session["pre_clear_archive"]["path"]).read_text())["events"]), 430)
         self.assertEqual(session["verify"]["percent_used"], 0)
+        # The evidence the approval was bound to is preserved: both archives on disk, matching their
+        # recorded digests, and the pre-clear archive is the same generation of the log as the sweep's.
+        archived = session["evidence"]["archive"]
+        self.assertEqual(routine.file_sha256(archived["path"]), archived["sha256"])
+        pre_clear = session["pre_clear_archive"]
+        self.assertEqual(routine.file_sha256(pre_clear["path"]), pre_clear["sha256"])
+        self.assertEqual(pre_clear["log_fingerprint"], archived["log_fingerprint"])
         self.assertIn("Done:", conversation.log[-1])
         self.assertEqual([entry["action"] for entry in self.console], ["routine_sweep"] * 2 + ["routine_action"])
         report = self.actions.evaluation()
@@ -326,6 +337,158 @@ class ActionTest(RoutineCase):
         self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
         self.assertEqual(self.actions.status()["sessions"][0]["outcome"], "not_needed")
         self.assertNotIn("clear_event_log", self.hub.tools())
+
+    def clears(self):
+        return [call for call in self.hub.calls if call[0] == "clear_event_log"]
+
+    def test_a_new_event_after_the_proposal_voids_the_approval(self):
+        _, conversation = self.full_log()
+        self.hub.events.append(event(431))   # arrives between the proposal and the approval
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("not_run", "not_run"))
+        self.assertIn("event log changed since the archive", session["detail"])
+        self.assertEqual(self.clears(), [])   # no clear on drift: the fake log is preserved
+        self.assertEqual(len(self.hub.events), 431)
+        # The changed log was still archived whole before the refusal, so no evidence is lost.
+        pre_clear = sorted((self.dir / "agent" / "routine" / "sel" / "x9").glob("*-pre-clear.json"))
+        self.assertEqual(len(pre_clear), 1)
+        archived = json.loads(pre_clear[0].read_text())
+        self.assertEqual((len(archived["events"]), archived["entries"]), (431, 431))
+        self.assertIn(str(pre_clear[0]), session["detail"])
+        # The sweep's archive is untouched and still matches the digest the approval was bound to.
+        original = session["evidence"]["archive"]
+        self.assertEqual(routine.file_sha256(original["path"]), original["sha256"])
+
+    def test_a_replaced_archive_voids_the_approval(self):
+        session, conversation = self.full_log()
+        path = Path(session["evidence"]["archive"]["path"])
+        original = path.read_bytes()
+        path.write_bytes(original + b" ")   # the archived bytes are replaced before the approval
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("not_run", "not_run"))
+        self.assertIn("has changed on disk", session["detail"])
+        self.assertEqual(self.clears(), [])
+        self.assertEqual(len(self.hub.events), 430)   # the fake log is preserved
+
+    def test_a_missing_archive_voids_the_approval(self):
+        session, conversation = self.full_log()
+        Path(session["evidence"]["archive"]["path"]).unlink()
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("not_run", "not_run"))
+        self.assertIn("is missing", session["detail"])
+        self.assertEqual(self.clears(), [])
+        self.assertEqual(len(self.hub.events), 430)
+
+    def test_a_changed_server_identity_voids_the_approval(self):
+        _, conversation = self.full_log()
+        self.hub.targets["x9"] = dict(self.hub.targets["x9"], host="10.0.0.99")   # the name points elsewhere now
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("not_run", "not_run"))
+        self.assertIn("bmc-targets.ini changed", session["detail"])
+        self.assertEqual(self.clears(), [])
+        self.assertEqual(len(self.hub.events), 430)
+
+    def test_an_identity_changed_before_the_proposal_is_still_void(self):
+        # The binding names the machine the archive came from, so editing the target even before
+        # the proposal does not attach the approval to the replacement machine.
+        self.sweep()
+        self.fill(430)
+        self.sweep()
+        self.hub.targets["x9"] = dict(self.hub.targets["x9"], host="10.0.0.99")
+        self.assertEqual(self.actions.poll_once(), {"x9": "awaiting_approval"})
+        session = self.actions.status()["sessions"][0]
+        conversation = self.agents.get(session["conversation"])
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("not_run", "not_run"))
+        self.assertIn("bmc-targets.ini changed", session["detail"])
+        self.assertEqual(self.clears(), [])
+        self.assertEqual(len(self.hub.events), 430)
+
+    def test_the_same_identity_rebuilt_or_a_rotated_password_keeps_the_approval(self):
+        _, conversation = self.full_log()
+        # A hub reload rebuilds the target objects from the same settings: another object, the same
+        # server. A rotated password is still the same machine, so neither voids the approval.
+        self.hub.targets["x9"] = targets.make_target("x9", {"host": "10.0.0.9", "user": "ADMIN",
+                                                            "password": "ROTATED", "access": "full",
+                                                            "driver": "supermicro-x9"})
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        self.assertEqual(len(self.clears()), 1)
+        self.assertEqual(self.actions.status()["sessions"][0]["outcome"], "done")
+
+    def test_a_non_admin_approval_is_refused_and_the_proposal_survives(self):
+        _, conversation = self.full_log()
+        # Alice was an admin when she read the card; her role was revoked before she decided.
+        with self.assertRaisesRegex(hosted.AgentError, "only an admin"):
+            self.agents.decide(conversation.id, True, user="alice", wait=True, role="operator")
+        self.assertEqual(self.clears(), [])
+        self.assertIsNotNone(conversation.awaiting)   # the refused approval decided nothing
+        self.assertEqual(self.actions.status()["sessions"][0]["state"], "awaiting_approval")
+        # A genuine admin can still decide the same card, and the clear runs exactly once.
+        self.agents.decide(conversation.id, True, user="carol", wait=True, role="admin")
+        self.assertEqual(len(self.clears()), 1)
+        self.assertEqual(self.actions.status()["sessions"][0]["outcome"], "done")
+
+    def test_a_repeated_or_stale_approval_never_clears_twice(self):
+        _, conversation = self.full_log()
+        card = dict(conversation.awaiting)
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin",
+                           proposal=card["id"], digest=card["digest"])
+        self.assertEqual(len(self.clears()), 1)
+        # The same decision again — the card is spent.
+        with self.assertRaises(hosted.AgentConflict):
+            self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin",
+                               proposal=card["id"], digest=card["digest"])
+        self.assertEqual(len(self.clears()), 1)
+        # The archived evidence of the one clear is preserved.
+        session = self.actions.status()["sessions"][0]
+        pre_clear = session["pre_clear_archive"]
+        self.assertEqual(routine.file_sha256(pre_clear["path"]), pre_clear["sha256"])
+        self.assertEqual(len(json.loads(Path(pre_clear["path"]).read_text())["events"]), 430)
+
+    def test_a_stale_digest_is_refused_before_anything_happens(self):
+        _, conversation = self.full_log()
+        card = dict(conversation.awaiting)
+        with self.assertRaises(hosted.AgentConflict):
+            self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin",
+                               proposal=card["id"], digest="0" * 32)
+        self.assertEqual(self.clears(), [])
+        self.assertIsNotNone(conversation.awaiting)
+
+    def test_a_failed_pre_clear_archive_never_clears(self):
+        _, conversation = self.full_log()
+        original = routine.Sweep._archive
+
+        def broken(sweep, name, sel, when, label=""):
+            if label == "-pre-clear":
+                return {"error": "the archive disk is full", "events": 0, "complete": False}
+            return original(sweep, name, sel, when, label=label)
+
+        routine.Sweep._archive = broken
+        self.addCleanup(setattr, routine.Sweep, "_archive", original)
+        self.agents.decide(conversation.id, True, user="alice", wait=True, role="admin")
+        session = self.actions.status()["sessions"][0]
+        self.assertEqual((session["state"], session["outcome"]), ("not_run", "not_run"))
+        self.assertIn("could not be archived whole", session["detail"])
+        self.assertEqual(self.clears(), [])
+        self.assertEqual(len(self.hub.events), 430)   # the fake log is preserved
+
+    def test_a_changed_archive_is_blocked_before_a_proposal_reaches_anyone(self):
+        self.sweep()
+        self.fill(430)
+        self.sweep()
+        candidate = self.state()["candidates"][0]
+        path = Path(candidate["archive"]["path"])
+        path.write_bytes(path.read_bytes() + b" ")   # replaced between the sweep and the proposal
+        self.assertEqual(self.actions.poll_once(), {"x9": "blocked"})
+        session = self.actions.status()["sessions"][0]
+        self.assertIn("has changed since it was written", session["detail"])
+        self.assertEqual(self.agents.conversations, {})   # nobody is asked
+        self.assertEqual(self.clears(), [])
 
     def test_without_full_access_it_is_blocked_and_says_why(self):
         self.agent_config.update({"ACCESS": "control"})
@@ -537,6 +700,32 @@ class RoutineIntegrationTest(GatewayCase):
         self.assertEqual(third["summary"]["candidates"], 0)
         self.assertNotIn("x9-lab:sel-full", [f["id"] for f in self.json_request("GET", "/hub/api/routine",
                                                                                  headers=viewer)[1]["findings"]])
+
+    def test_an_event_after_the_proposal_voids_the_approval_end_to_end(self):
+        admin, viewer = {"Cookie": "session=admin"}, {"Cookie": "session=view"}
+        self.timer_run()   # day 1: a healthy log
+        self.fill_sel(85)
+        self.timer_run()   # day 2: the sweep archives the 86-entry log and files the candidate
+        self.assertEqual(self.service.routine.poll_once(), {"x9-lab": "awaiting_approval"})
+        session = self.json_request("GET", "/hub/api/routine", headers=viewer)[1]["sessions"][0]
+        conversation = self.json_request("GET", f"/hub/api/agent/conversations/{session['conversation']}",
+                                         headers=viewer)[1]
+        self.fill_sel(1)   # one more entry arrives before anyone decides
+        decide = {"conversation": session["conversation"], "approve": True,
+                  "proposal": conversation["awaiting"]["id"], "digest": conversation["awaiting"]["digest"]}
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, admin)[0], 200)
+        session = self.wait_for(lambda: next((s for s in self.json_request("GET", "/hub/api/routine",
+                                                                           headers=viewer)[1]["sessions"]
+                                              if s["state"] not in ("awaiting_approval", "acting")), None))
+        self.assertEqual(session["outcome"], "not_run", session.get("detail"))
+        self.assertIn("changed since the archive", session["detail"])
+        state = self.work.read_state()
+        self.assertEqual(state.get("sel_clears", 0), 0)   # no clear on drift
+        self.assertEqual(len(state["sel"]), 87)           # the log is preserved, the new entry with it
+        # The changed log was still archived whole at the decision boundary: no evidence is lost.
+        pre_clear = sorted((self.temp / "agent" / "routine" / "sel" / "x9-lab").glob("*-pre-clear.json"))
+        self.assertEqual(len(pre_clear), 1)
+        self.assertEqual(len(json.loads(pre_clear[0].read_text())["events"]), 87)
 
     def test_settings_and_a_manual_sweep_from_the_servers_page(self):
         admin, op = {"Cookie": "session=admin"}, {"Cookie": "session=op"}
