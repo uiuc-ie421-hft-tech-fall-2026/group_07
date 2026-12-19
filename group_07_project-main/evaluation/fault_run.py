@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import ssl
@@ -304,23 +305,59 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
 
 # Fault 2 and anything else timed by hand --------------------------------------------------------
 
+STOP_REASONS = {
+    "declined": "operator declined intervention",
+    "aborted": "trial aborted before confirmed recovery",
+    "unobserved": "recovery was not observed",
+}
+
+
+def evidence_refs(items):
+    # Keep references only. Never copy their contents or echo rejected text.
+    if not 1 <= len(items) <= 32 or any(
+            len(item) > 256 or not re.fullmatch(r"(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)*", item)
+            for item in items):
+        raise RunError("use short redacted relative evidence references")
+    return items
+
+
 def record(args, say=print, clock=time.time):
     path = Path(args.runs)
     plan, plan_id = reviewed_plan(args, path.parent)
-    injected = utc(clock()) if args.injected == "now" else args.injected
-    recovered = utc(clock()) if args.recovered == "now" else args.recovered
-    if score.timestamp(injected, "injected") < score.timestamp(plan["reviewed_at"], "reviewed_at"):
-        raise RunError("injection predates plan review")
-    entry = {"scenario_id": args.scenario, "mode": "hardware", "fault": plan["fault"],
-             "server": args.server, "plan_id": plan_id,
-             "fault_injected_at": injected, "recovered_at": recovered,
-             "expected_first_tests": plan["expected_first_tests"], "agent_first_test": args.first_test,
-             "recovery_criterion": plan["recovery_criterion"], "outcome": "recovered", "evidence": args.evidence}
-    score.score_run(entry)   # the scorer's own checks, before anything is written
     if any(item.name != "reviewed-plan.json" for item in path.parent.iterdir()):
         raise RunError(f"{path.parent} already has a run named {args.scenario} or other evidence")
-    write_new(path, {"runs": [entry]})
-    say(f"recorded {args.scenario} in {path}: {int(score.score_run(entry)['time_to_recovery_s'])} s to recovery")
+    complete = args.outcome == "recovered"
+    if complete and (not args.injected or not args.recovered or args.stopped is not None):
+        raise RunError("recovered runs need injection and recovery times without a stop time")
+    if not complete and args.recovered is not None:
+        raise RunError("unfinished attempts cannot have a recovery time")
+    if args.first_test is not None and args.first_test not in (score.known_test_ids() or []):
+        raise RunError("use a catalog ID for the observed first test")
+    entry = {"scenario_id": args.scenario, "mode": "hardware", "fault": plan["fault"],
+             "server": args.server, "plan_id": plan_id, "outcome": args.outcome,
+             "expected_first_tests": plan["expected_first_tests"], "agent_first_test": args.first_test,
+             "evidence": evidence_refs(args.evidence)}
+    previous = score.timestamp(plan["reviewed_at"], "reviewed_at")
+    for field, value in (("fault_injected_at", args.injected), ("stopped_at", args.stopped),
+                         ("recovered_at", args.recovered)):
+        if value is not None:
+            entry[field] = utc(clock()) if value == "now" else value
+            when = score.timestamp(entry[field], field)
+            if when < previous:
+                raise RunError(f"{field} is earlier than the previous event")
+            previous = when
+    if complete:
+        entry["recovery_criterion"] = plan["recovery_criterion"]
+        duration = score.score_run(entry)["time_to_recovery_s"]
+        document = {"runs": [entry]}
+        detail = f"{int(duration)} s to recovery"
+    else:
+        detail = STOP_REASONS[args.outcome]
+        unfinished = {"scenario_id": args.scenario, "reasons": [detail], "record": entry}
+        score.incomplete_run(unfinished)
+        document = {"runs": [], "incomplete": [unfinished]}
+    write_new(path, document)
+    say(f"recorded {args.scenario} in {path}: {detail}")
 
 
 def merge_and_score(paths, output, say=print):
@@ -379,13 +416,15 @@ def main(argv=None, hub_factory=Hub, **hooks):
     two.add_argument("--runs", required=True, help="new JSON file beside the frozen plan")
     two.add_argument("--scenario", required=True, help="unique ID, e.g. wont-boot-1")
     two.add_argument("--fault", default="wont_boot")
-    two.add_argument("--injected", required=True, help="YYYY-MM-DDTHH:MM:SSZ, or now")
-    two.add_argument("--recovered", required=True, help="YYYY-MM-DDTHH:MM:SSZ, or now")
+    two.add_argument("--outcome", choices=["recovered", *STOP_REASONS], default="recovered")
+    two.add_argument("--stopped", help="UTC end of observation for an unfinished attempt, or now")
+    two.add_argument("--injected", help="YYYY-MM-DDTHH:MM:SSZ, or now")
+    two.add_argument("--recovered", help="YYYY-MM-DDTHH:MM:SSZ, or now")
     two.add_argument("--server", required=True, help="observed target alias")
     two.add_argument("--first-test", help="the agent's first suggested test, if the agent was used")
     for command in (freeze, one, two):
         command.add_argument("--plan", required=True, help="reviewed plan JSON (evaluation/plan.schema.json)")
-    two.add_argument("--evidence", action="append", required=True, help="a log, snapshot or note (repeat)")
+    two.add_argument("--evidence", action="append", required=True, help="redacted relative reference (repeat)")
     three = commands.add_parser("score", help="merge run files and score them")
     three.add_argument("runs", nargs="+")
     three.add_argument("--output", help="new report file (never overwritten)")

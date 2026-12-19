@@ -849,7 +849,7 @@
 
 <a id="ev03"></a>
 
-- [ ] **EV03 · Record failed attempts without inventing recovery** · P0 · After [EV01](#ev01)
+- [x] **EV03 · Record failed attempts without inventing recovery** · P0 · After [EV01](#ev01)
   - **Implement** — Extend the manual `record` path in `evaluation/fault_run.py` to emit the scorer's incomplete form for aborted, declined or unobserved recovery. Preserve reason and evidence references. Keep full commands, secrets and raw console text out of shareable metadata.
   - **Verify** — `make test-evaluation` with interrupted run, duplicate ID, invalid chronology, omitted first choice and redacted output. Never assign zero TTR to an unfinished run.
   - **Write up** — Examples of completed and incomplete records.

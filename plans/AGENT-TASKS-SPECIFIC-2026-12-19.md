@@ -1133,7 +1133,7 @@
 
 <a id="ev03"></a>
 
-- [ ] **EV03 · Record failed attempts without inventing recovery** · P0 · After [EV01](#ev01)
+- [x] **EV03 · Record failed attempts without inventing recovery** · P0 · After [EV01](#ev01)
   - **Open** — [`evaluation/fault_run.py`](../group_07_project-main/evaluation/fault_run.py) → `record` · [`evaluation/score.py`](../group_07_project-main/evaluation/score.py) → `incomplete_run` · [`tests/test_fault_run.py`](../group_07_project-main/tests/test_fault_run.py) → `RecordAndScoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_fault_run.RecordAndScoreTest`
   - **Implement** — Extend the manual `record` path in `evaluation/fault_run.py` to emit the scorer's incomplete form for aborted, declined or unobserved recovery. Preserve reason and evidence references. Keep full commands, secrets and raw console text out of shareable metadata.

@@ -84,3 +84,5 @@ At the initial review there were three open product issues. [#4](https://github.
 **2026-12-19 UTC · [EV01 #35](https://github.com/ShadoHax/ie421fa26/issues/35)** Offline runs now check a frozen plan against the target and triage catalog. The operator still needs W10 and R13 evidence.
 
 **2026-12-19 UTC · [EV02 #37](https://github.com/ShadoHax/ie421fa26/issues/37)** Scores require a unique recovery episode for the selected target and injection window. Ambiguity and timeout stay incomplete. R13 still needs operator evidence.
+
+**2026-12-19 UTC · [EV03 #38](https://github.com/ShadoHax/ie421fa26/issues/38)** Declined, aborted and unobserved manual trials retain evidence without a recovery time. R13 remains open for controlled trials by the operator.

@@ -29,6 +29,15 @@ An operator must verify authorization and the actual target of any supplied comm
    The default fault is `wont_boot`. Supply UTC times with seconds. Omit the first choice if unobserved.
 4. Score with `python3 evaluation/fault_run.py score runs/case-1/runs.json runs/case-2/runs.json --output runs/report.json`.
 
+For an unfinished manual attempt, replace `--recovered` and its time with
+`--outcome declined`, `--outcome aborted` or `--outcome unobserved`. Include `--stopped`
+when the stop time is known. Omit `--injected` if no injection was observed. For example,
+a declined attempt can end with `--outcome declined --stopped "$END" --evidence notes/decision.md`.
+A completed run has both UTC times in `runs`. A stopped attempt has an empty `runs` array
+and one `incomplete` item with a reason and a nested record of available observations.
+Use redacted relative references such as `notes/trial-1.md`. Never include command lines,
+tokens or console contents. The recorder creates each file once.
+
 Both paths require the original review file to match the frozen copy. The reviewed plan replaces
 the old `--expect` and `--criterion` arguments. Use a fresh folder for each new review.
 Existing run files can still be scored.

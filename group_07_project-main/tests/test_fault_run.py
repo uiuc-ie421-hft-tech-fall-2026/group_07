@@ -257,6 +257,57 @@ class RecordAndScoreTest(unittest.TestCase):
             self.assertEqual(before, saved.read_bytes())
             self.assertFalse((folder / "runs.json").exists())
 
+    def test_stopped_attempts_never_count_as_recoveries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = []
+            for outcome in ("declined", "aborted", "unobserved"):
+                source = Path(directory) / (outcome + ".json")
+                plan = json.loads((ROOT / "evaluation/plan-boot.json").read_text())
+                source.write_text(json.dumps(dict(plan, scenario_id=outcome)))
+                path = Path(directory) / outcome / "runs.json"
+                self.assertEqual(freeze(source, path.parent), 0)
+                argv = ["record", "--plan", str(source), "--server", "fixture-b", "--scenario", outcome,
+                        "--runs", str(path), "--outcome", outcome, "--evidence", "notes/trial-1.md",
+                        "--stopped", "2026-12-16T10:01:00Z"]
+                if outcome != "declined":
+                    argv += ["--injected", "2026-12-16T10:00:00Z", "--first-test", "check_power_state"]
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(fault_run.main(argv), 0)
+                    original = path.read_bytes()
+                    self.assertEqual(fault_run.main(argv), 1)
+                    self.assertEqual(original, path.read_bytes())
+                result = json.loads(original)
+                self.assertEqual(result["runs"], [])
+                item, = result["incomplete"]
+                self.assertEqual(item["reasons"], [fault_run.STOP_REASONS[outcome]])
+                record = item["record"]
+                self.assertEqual(record["evidence"], ["notes/trial-1.md"])
+                self.assertNotIn("recovered_at", record)
+                self.assertEqual("fault_injected_at" in record, outcome != "declined")
+                self.assertEqual(record["agent_first_test"], None if outcome == "declined" else "check_power_state")
+                paths.append(path)
+            summary = fault_run.merge_and_score(paths, None, say=lambda _: None)["summary"]
+            self.assertEqual(summary["incomplete_run_count"], 3)
+            self.assertEqual(summary["hardware_run_count"], 0)
+            self.assertIsNone(summary["hardware_median_time_to_recovery_s"])
+
+    def test_unsafe_evidence_and_reverse_time_fail_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = ROOT / "evaluation/plan-boot.json"
+            path = Path(directory) / "trial" / "runs.json"
+            self.assertEqual(freeze(source, path.parent), 0)
+            argv = ["record", "--plan", str(source), "--server", "fixture-b", "--scenario", "wont-boot-1",
+                    "--runs", str(path), "--outcome", "aborted", "--evidence", "notes.md",
+                    "--injected", "2026-12-16T10:00:00Z"]
+            for extra in (["--stopped", "2026-12-16T09:59:59Z"], ["--recovered", "now"],
+                          ["--evidence", "https://example.invalid/?token=private"],
+                          ["--evidence", "run command --password private"], ["--evidence", "../private"],
+                          ["--first-test", "private"]):
+                with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(fault_run.main(argv + extra), 1)
+                    self.assertNotIn("private", errors.getvalue())
+                    self.assertFalse(path.exists())
+
     def test_hand_timed_runs_merge_with_hub_runs_and_score(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
