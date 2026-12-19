@@ -562,21 +562,148 @@ test("console alerts agree with the hub monitor's shared cases", () => {
   }
 });
 
-test("monitor status says whether anyone will be told", () => {
+test("monitor status keeps polling, destination and delivery evidence separate", () => {
   const { consoleMonitorStatus } = pure("console_status.js");
   const now = 1_800_000_000_000;
-  const fresh = { running: true, updated_at_unix_ms: now - 5000, poll_s: 15, channels: ["webhook:discord", "email"],
-                  last_delivery: { results: { webhook: "ok", email: "ok" } } };
+  const success = { at: "2027-01-14T22:11:00Z", at_unix_ms: now - 20000, age_s: 20, ok: true,
+                    results: { webhook: "ok", email: "ok" } };
+  const failure = { at: "2027-01-14T22:11:20Z", at_unix_ms: now - 5000, age_s: 5, ok: false,
+                    results: { webhook: "failed: URLError", email: "ok" } };
+  const fresh = {
+    running: true,
+    enabled: true,
+    updated_at_unix_ms: now - 5000,
+    poll_s: 15,
+    channels: ["webhook:discord", "email"],
+    last_check_ok: true,
+    last_poll: { at_unix_ms: now - 5000, age_s: 0, ok: true },
+    last_successful_poll: { at_unix_ms: now - 5000, age_s: 0, ok: true },
+    last_delivery: success,
+    delivery: {
+      configured: true,
+      channels: ["webhook:discord", "email"],
+      last_attempt: success,
+      last_success: success,
+      last_failure: null,
+      undelivered_batches: 0,
+      retry_exhausted_batches: 0,
+      external_receipt: "unconfirmed",
+    },
+  };
   const label = (state) => consoleMonitorStatus(state, now).label;
+
   assert.equal(label(null), "Not running");
   assert.equal(label({ running: false }), "Not running");
   assert.equal(label(fresh), "Watching");
-  assert.match(consoleMonitorStatus(fresh, now).detail, /discord, email; checks every 15 s/);
-  assert.equal(label({ ...fresh, updated_at_unix_ms: now - 10 * 60 * 1000 }), "Stopped");
-  assert.equal(label({ ...fresh, channels: [] }), "Watching, no one notified");
-  const failing = consoleMonitorStatus({ ...fresh, last_delivery: { results: { webhook: "failed: URLError", email: "ok" } } }, now);
+  const healthy = consoleMonitorStatus(fresh, now);
+  assert.equal(healthy.collection, "ok");
+  assert.equal(healthy.destination, "configured");
+  assert.equal(healthy.delivery, "accepted");
+  assert.equal(healthy.externalReceipt, "unconfirmed");
+  assert.match(healthy.detail, /discord, email; checks every 15 s/);
+  assert.match(healthy.detail, /Last channel acceptance 20 s ago/);
+  assert.match(healthy.detail, /external receipt is unconfirmed/);
+  const backlog = consoleMonitorStatus({ ...fresh,
+    delivery: { ...fresh.delivery, undelivered_batches: 1 } }, now);
+  assert.deepEqual([backlog.label, backlog.tone, backlog.undeliveredBatches],
+                   ["Watching, retrying notifications", "warn", 1]);
+  assert.match(backlog.detail, /1 notification batch waiting for retry/);
+
+  // Version-1 state still reads through the legacy top-level delivery record.
+  const legacy = { running: true, updated_at_unix_ms: now - 5000, poll_s: 15,
+                   channels: ["webhook:json"], last_check_ok: true,
+                   last_delivery: { at: "2027-01-14T22:11:00Z", results: { webhook: "ok" } } };
+  assert.equal(label(legacy), "Watching");
+  assert.equal(label({ ...legacy, last_delivery: { at: "2027-01-14T22:11:00Z",
+                     results: { webhook: "failed: URLError" } } }), "Notifications failing");
+
+  // A fresh failed delivery is a notification failure; once the state file itself
+  // is old, the honest display is stale monitoring rather than either success or failure.
+  const failedState = { ...fresh,
+    last_delivery: failure,
+    delivery: { ...fresh.delivery, last_attempt: failure, last_success: null, last_failure: failure,
+                undelivered_batches: 1 } };
+  const failing = consoleMonitorStatus(failedState, now);
   assert.deepEqual([failing.label, failing.tone], ["Notifications failing", "fault"]);
-  assert.match(failing.detail, /webhook/);
+  assert.equal(failing.collection, "ok");
+  assert.match(failing.detail, /most recent delivery attempt failed for webhook 5 s ago \(URLError\)/);
+  assert.match(failing.detail, /No notification batch has been accepted yet/);
+  assert.match(failing.detail, /1 notification batch waiting for retry/);
+  const regressed = consoleMonitorStatus({ ...failedState,
+    delivery: { ...failedState.delivery, last_success: success } }, now);
+  assert.match(regressed.detail, /Last channel acceptance 20 s ago/);
+  const staleFailure = consoleMonitorStatus({ ...failedState, updated_at_unix_ms: now - 10 * 60 * 1000 }, now);
+  assert.deepEqual([staleFailure.label, staleFailure.tone, staleFailure.stale], ["Stopped", "warn", true]);
+  assert.match(staleFailure.detail, /old healthy state file does not prove/);
+  assert.equal(label({ ...fresh, updated_at_unix_ms: now - 10 * 60 * 1000 }), "Stopped");
+  assert.equal(label({ ...fresh, updated_at_unix_ms: now + 60 * 1000 }), "Stopped");
+
+  // Being configured is not delivery evidence: a quiet healthy poll remains unproven.
+  const unprovenState = { ...fresh, last_delivery: null,
+    delivery: { ...fresh.delivery, last_attempt: null, last_success: null, last_failure: null } };
+  const unproven = consoleMonitorStatus(unprovenState, now);
+  assert.deepEqual([unproven.label, unproven.tone], ["Watching, delivery unproven", "unknown"]);
+  assert.match(unproven.detail, /No notification batch has been accepted yet/);
+  assert.match(unproven.detail, /Healthy polling only proves collection/);
+
+  // An unset destination is a warning even when every poll succeeds.
+  const noDestination = consoleMonitorStatus({ ...fresh, channels: [],
+    delivery: { ...fresh.delivery, configured: false, channels: [], last_attempt: null, last_success: null } }, now);
+  assert.deepEqual([noDestination.label, noDestination.tone, noDestination.destination],
+                   ["Watching, no destination", "warn", "unset"]);
+  assert.match(noDestination.detail, /recorded locally but cannot be sent/);
+
+  // Disabled and retry-exhausted recovery are their own states.
+  const disabled = consoleMonitorStatus({ ...fresh, running: false, enabled: false, stopped_reason: "disabled" }, now);
+  assert.deepEqual([disabled.label, disabled.running], ["Disabled", false]);
+  const exhaustedSuccess = { ...success, age_s: 8, at_unix_ms: now - 8000 };
+  const exhaustedRecord = { ...failure, age_s: 12, at_unix_ms: now - 12000 };
+  const recovered = consoleMonitorStatus({ ...fresh, last_delivery: exhaustedSuccess,
+    delivery: { ...fresh.delivery, last_attempt: exhaustedSuccess, last_success: exhaustedSuccess,
+                last_failure: failure, retry_exhausted_batches: 1, last_retry_exhausted: exhaustedRecord } }, now);
+  assert.deepEqual([recovered.label, recovered.tone, recovered.delivery],
+                   ["Watching, delivery recovered", "warn", "recovered"]);
+  assert.match(recovered.detail, /Delivery recovered; last channel acceptance 8 s ago/);
+  assert.match(recovered.detail, /Last delivery failure 5 s ago/);
+  assert.match(recovered.detail, /1 notification batch dropped after retry exhaustion; latest drop 12 s ago before recovery/);
+
+  // Failed collection is not hidden by a previously working notification path.
+  const badPoll = consoleMonitorStatus({ ...fresh, last_check_ok: false,
+    last_successful_poll: { at_unix_ms: now - 60000, age_s: 60, ok: true } }, now);
+  assert.equal(badPoll.label, "Checks failing");
+  assert.match(badPoll.detail, /last successful poll 1 min ago/);
+  assert.equal(consoleMonitorStatus({ ...failedState, last_check_ok: false }, now).label,
+               "Checks and notifications failing");
+
+  // A private endpoint in an old or malformed payload is never rendered verbatim.
+  const sentinel = "https://private-endpoint.example/webhook/token=ops01-secret-sentinel";
+  const leaky = consoleMonitorStatus({ ...fresh, channels: [sentinel],
+    last_delivery: { ...failure, results: { [sentinel]: `failed: URLError ${sentinel}` } },
+    delivery: { ...fresh.delivery, channels: [sentinel],
+                last_attempt: { ...failure, results: { [sentinel]: `failed: URLError ${sentinel}` } },
+                last_success: null, last_failure: failure } }, now);
+  assert.equal(leaky.label, "Notifications failing");
+  assert.doesNotMatch(leaky.detail, /private-endpoint\.example/);
+  assert.doesNotMatch(leaky.detail, /ops01-secret-sentinel/);
+  assert.match(leaky.detail, /configured channel/);
+  assert.match(leaky.detail, /\(DeliveryError\)/);
+
+  // A peer channel's acceptance does not answer for a channel missing from the result.
+  const partialResult = { ...success, results: { webhook: "ok" } };
+  const partial = consoleMonitorStatus({ ...fresh, last_delivery: partialResult,
+    delivery: { ...fresh.delivery, last_attempt: partialResult, last_success: partialResult, last_failure: null } }, now);
+  assert.equal(partial.delivery, "failing");
+  assert.match(partial.detail, /failed for email/);
+  assert.match(partial.detail, /\(NoResult\)/);
+  const partialHistory = consoleMonitorStatus({ ...fresh, last_delivery: null,
+    delivery: { ...fresh.delivery, last_attempt: null, last_success: partialResult, last_failure: null } }, now);
+  assert.equal(partialHistory.delivery, "unproven");
+
+  // Truthy junk in a hand-written or corrupted file is not delivery evidence.
+  const malformed = consoleMonitorStatus({ ...fresh, last_delivery: "ok",
+    delivery: { ...fresh.delivery, last_attempt: "ok", last_success: "ok", last_failure: "no" } }, now);
+  assert.equal(malformed.delivery, "unproven");
+  assert.equal(malformed.label, "Watching, delivery unproven");
 });
 
 test("attention list raises only observed problems and stays quiet otherwise", () => {

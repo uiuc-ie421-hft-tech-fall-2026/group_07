@@ -884,7 +884,7 @@
 
 <a id="ops01"></a>
 
-- [ ] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
+- [x] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
   - **Open** — [`services/kvm-monitor/monitor.py`](../group_07_project-main/services/kvm-monitor/monitor.py) → `poll_once` · [`web/console_status.js`](../group_07_project-main/web/console_status.js) → `consoleMonitorStatus` · [Short card](AGENT-TASKS-2026-12-19.md#ops01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_monitor.MonitorServiceTest`
   - **Implement** — Trace `services/kvm-monitor/monitor.py` health publication and `web/console_status.js`. Expose last successful poll, last delivery, disabled, unset destination, stale and failed delivery distinctly. Never render endpoint secrets.

@@ -663,7 +663,7 @@
 
 <a id="ops01"></a>
 
-- [ ] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
+- [x] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
   - **Implement** — Trace `services/kvm-monitor/monitor.py` health publication and `web/console_status.js`. Expose last successful poll, last delivery, disabled, unset destination, stale and failed delivery distinctly. Never render endpoint secrets.
   - **Verify** — `make test-monitor test-frontend` with stopped daemon, old healthy state file, retry exhaustion, success and recovery. Healthy polling must not imply received notifications.
   - **Write up** — Displayed state and what still requires external receipt.
