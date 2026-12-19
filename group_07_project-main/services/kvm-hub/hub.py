@@ -832,7 +832,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "servers" and method == "GET":
                 return self.send_json(200, service.hub.tool_list_servers())
             if path == "fleet" and method == "GET":
-                return self.send_json(200, service.fleet.status())
+                return self.send_json(200, dict(service.fleet.status(), can_control=rank >= ROLE_RANK["operator"]))
             if path == "racks":
                 return self.racks_api(method, name, rank, need)
             if path == "diagnostic-run" and method == "GET":
@@ -942,6 +942,32 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"vmedia/([A-Za-z0-9_.-]{1,64})", path)
             if match and method in ("GET", "POST"):
                 return self.vmedia_api(method, match.group(1), name, need)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/power", path)
+            if match and method == "POST":
+                if not need("operator"):
+                    return
+                server = match.group(1)
+                target = service.hub.targets.get(server)
+                if not target:
+                    return self.send_json(404, {"error": "server not found"})
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json(415, {"error": "expected application/json"})
+                body = self.read_json()
+                action = body.get("action")
+                if action not in ("on", "soft", "reset", "cycle", "off"):
+                    return self.send_json(400, {"error": "unknown power action"})
+                # Bind the confirmation to the address the operator saw, even after a config change.
+                if body.get("confirm") != {"server": server, "host": target["host"], "action": action}:
+                    return self.send_json(409, {"error": "Check the server address and confirm the power action again."})
+                try:
+                    result, _ = service.hub.call("power", {"server": server, "action": action},
+                                                 caller={"name": "console:" + name, "access": "control"})
+                except mcp.ToolError as error:
+                    return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                                          {"error": str(error)})
+                except IpmiError as error:
+                    return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                return self.send_json(200, result)
             match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/(sensors|events)", path)
             if match and method == "GET":
                 server, kind = match.groups()

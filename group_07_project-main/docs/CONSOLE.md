@@ -2,6 +2,13 @@
 
 The video stage has a source selector: Auto runs capture while the BMC console connects and switches after its first drawn frame; Capture keeps the capture stream; BMC retries readiness and its viewer. When the BMC is busy or fails before drawing, capture remains visible. This does not prove remote mouse input is healthy.
 
+A connected BMC session has completed the handshake. The viewer waits up to 20 seconds
+for a complete frame before showing it. The empty stage distinguishes no decoded video
+updates from partial updates that never yielded a complete picture. A sleeping display
+has its own Wake state. A preview on the dashboard may be cached or come from a separate
+BMC screenshot request. It does not establish that live video is flowing. When HDMI is
+cabled to a different machine, it cannot serve as a fallback for this server.
+
 `web/index.html` is the management console for the hub. The hub is meant for day-to-day management of a server, not only recovery: it prefers the BMC when one is verified and answering, and otherwise works as an IP-KVM through its own video capture, emulated input and front-panel pins. It follows the layout in `plans/13-frontend-gui/`: a top bar with live status, the video stage on the left, and the console beside it. Below 1100 px the console becomes a drawer opened from the top-bar button. It is plain HTML, CSS and JavaScript served by kvm-web; there is no build step and no third-party dependency.
 
 ## Layout

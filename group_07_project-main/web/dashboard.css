@@ -10,12 +10,14 @@
 .dash-note { margin: 0 0 14px; padding: 12px; border: 1px dashed #4b6a57; color: #b9d3c0; font-size: 13px; }
 .dash-note[hidden] { display: none; }
 .dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-.dash-tile { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border: 1px solid #3d5546; border-top: 3px solid #4b5a52; background: #0d1713; }
+.dash-tile { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border: 1px solid #3d5546; border-top: 3px solid #4b5a52; background: #0d1713; }
 .dash-tile[data-tone="ok"] { border-top-color: var(--ok); }
 .dash-tile[data-tone="warn"] { border-top-color: var(--warn); }
 .dash-tile[data-tone="fault"] { border-top-color: var(--fault); }
 .dash-shot { display: block; aspect-ratio: 4 / 3; overflow: hidden; border: 1px solid #2b3c31; background: #050807; }
-.dash-shot:hover, .dash-shot:focus-visible { border-color: #a0efb4; outline: none; box-shadow: 0 0 0 1px #a0efb4; }
+/* Extend the native details link over the tile, below the independent console link. */
+.dash-shot::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.dash-shot:hover::after, .dash-shot:focus-visible::after { outline: 2px solid #a0efb4; }
 .dash-shot img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
 .dash-shot.stale img { opacity: .55; filter: grayscale(.6); }
 .dash-shot.loading { border-color: #4f7a5d; animation: dash-loading 1.2s ease-in-out infinite alternate; }
@@ -38,6 +40,5 @@
 .dash-attention .dash-more { color: #8fa897; }
 .dash-attention .dash-more::before { content: ""; }
 .dash-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
-.dash-actions .btn { flex: 1; text-decoration: none; }
-.dash-actions .btn-text { text-decoration: none; }
+.dash-actions .btn { position: relative; z-index: 2; flex: 1; text-decoration: none; }
 @media (max-width: 700px) { .dash { padding: 12px; } .dash-grid { grid-template-columns: 1fr; } }

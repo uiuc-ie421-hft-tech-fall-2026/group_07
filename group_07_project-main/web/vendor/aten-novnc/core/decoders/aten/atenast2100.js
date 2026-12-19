@@ -11,12 +11,16 @@ export default class AtenAst2100DecoderWrapper {
         this._atenLen = -1;
         this._decoder = null;
         this.painted = false;
+        this.fullFrame = false;
+        this.screenOff = false;
     }
 
     decodeRect(x, y, width, height, sock, display, depth) {
         // Phase 1: Read ATEN header
         if (this._atenLen === -1) {
             this.painted = false;
+            this.fullFrame = false;
+            this.screenOff = false;
             if (sock.rQwait("ATEN_AST2100 header", 8)) { return false; }
             sock.rQshift32(); // mysteryFlag
             this._atenLen = sock.rQshift32();
@@ -30,6 +34,7 @@ export default class AtenAst2100DecoderWrapper {
                 sock.rQshiftBytes(this._atenLen);
             }
             this._atenLen = -1;
+            this.screenOff = true;
             return true;
         }
 
@@ -44,23 +49,37 @@ export default class AtenAst2100DecoderWrapper {
         const data = sock.rQshiftBytes(this._atenLen);
         this._atenLen = -1;
 
-        // Initialize or resize decoder
+        // AST2100 emits aligned 8x8 tiles, including for 4:2:2. Only a successfully
+        // decoded update covering every visible tile can establish the first frame.
+        if (!width || !height || width > 8192 || height > 8192) {
+            throw new Error("Invalid ATEN video dimensions");
+        }
+        this._columns = Math.ceil(width / 8);
+        this._remaining = this._columns * Math.ceil(height / 8);
+        this._seen = new Uint8Array(this._remaining);
         if (!this._decoder) {
             this._decoder = new Ast2100Decoder(width, height, (bx, by, bw, bh, buf) => {
                 display.blitImage(bx, by, bw, bh, buf, 0);
                 this.painted = true;
+                const col = bx / 8;
+                const index = by / 8 * this._columns + col;
+                if (col < this._columns && this._seen[index] === 0) {
+                    this._seen[index] = 1;
+                    this._remaining--;
+                }
             });
         }
 
-        // Handle resize
+        // RFB may have already resized the display before decodeRect.
+        this._decoder.setSize(width, height);
         if (display.width !== width || display.height !== height) {
             Log.Debug("ATEN_AST2100 resize desktop to " + width + "x" + height);
             display.resize(width, height);
-            this._decoder.setSize(width, height);
         }
 
         try {
             this._decoder.decode(data);
+            this.fullFrame = this._remaining === 0;
         } catch (e) {
             Log.Error("ATEN AST2100 decode error: " + e);
         }

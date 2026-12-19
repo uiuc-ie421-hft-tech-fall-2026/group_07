@@ -38,7 +38,7 @@ import TightPNGDecoder from "./decoders/tightpng.js";
 import ZRLEDecoder from "./decoders/zrle.js";
 import JPEGDecoder from "./decoders/jpeg.js";
 import H264Decoder from "./decoders/h264.js";
-import AtenAst2100DecoderWrapper from "./decoders/aten/atenast2100.js";
+import AtenAst2100DecoderWrapper from "./decoders/aten/atenast2100.js?v=coverage1";
 import AtenHermonDecoder from "./decoders/aten/hermon.js";
 import XK2HID from "./input/keysym2hid.js";
 
@@ -2910,6 +2910,7 @@ export default class RFB extends EventTargetMixin {
                     (this._FBU.width !== this._fbWidth ||
                      this._FBU.height !== this._fbHeight)) {
                     this._resize(this._FBU.width, this._FBU.height);
+                    this._atenHasFullFrame = false;
                     this._atenNeedFullRefresh = true;
                 }
             }
@@ -3255,6 +3256,7 @@ export default class RFB extends EventTargetMixin {
                 // (asleep or off). That is not a stall: keep the session and
                 // tell the page once per sleep so it can offer a wake key.
                 decoder.screenOff = false;
+                this._atenHasFullFrame = false;
                 this._atenLastFrameAt = Date.now();
                 if (!this._atenScreenOff) {
                     this._atenScreenOff = true;

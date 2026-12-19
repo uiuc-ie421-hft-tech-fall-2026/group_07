@@ -114,7 +114,7 @@ is at most 30 such calls an hour.
   **Read screen** button. Viewers see the readings only. After a read, the card asks again for the model reads
   used in the last hour. **Take control** opens the selected server's BMC console (`/#console=<name>`), or
   **Open console (view only)** for a server with `access = read` (each listed server carries its `access`) and
-  for viewers. **Show raw JSON** shows what `GET /hub/api/screen` returns for the selected server, with a
+  for viewers. Expand **Raw JSON** below **Text on the screen** to see what `GET /hub/api/screen` returns for the selected server, with a
   Copy button. The settings line names the model in use: the one set, else the one the provider picked at the
   last read (`settings.effective_model`; OpenAI with no model set takes its listed Luna model).
 

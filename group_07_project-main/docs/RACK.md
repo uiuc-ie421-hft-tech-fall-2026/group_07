@@ -18,8 +18,8 @@ console stays reachable from the console page. Each tile shows:
 - the name, the state badge (the same states and colours as the Servers page), power, the hottest
   sensor and up to three lines of what needs attention.
 
-Click the picture or **Open console** for the server's BMC console (`#console=<name>`);
-**Details** opens its card on the Servers page. State comes from `/hub/api/fleet` (every 15 s, as
+Click anywhere on the tile, including the picture, to open its card on the Servers page.
+**Open console** goes directly to the BMC console (`#console=<name>`). State comes from `/hub/api/fleet` (every 15 s, as
 the rest of the page). Snapshots refresh once a minute, and at once whenever the dashboard comes on
 screen (page load, back from a console or another view, the tab shown again), only while the
 dashboard is on screen and the tab is visible. A round lists what the hub holds, then asks for a new

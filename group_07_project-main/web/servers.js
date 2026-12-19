@@ -417,6 +417,45 @@
     main.insertBefore(head, $(focused ? "fleet-empty" : "fleet-error"));
   }
 
+  const powerActions = [
+    ["on", "Power on", "Start the server."],
+    ["soft", "Shut down", "Ask the operating system to shut down."],
+    ["reset", "Reboot", "Reset immediately without a clean shutdown. Unsaved data may be lost."],
+    ["cycle", "Power cycle", "Cut power and turn it back on. Unsaved data may be lost."],
+    ["off", "Force off", "Cut power immediately. Unsaved data may be lost."],
+  ];
+  // Keep pending actions and replies with their target across polls and navigation.
+  const powerState = new Map();
+
+  function powerControls(server) {
+    const group = el("div", { class: "fleet-power", role: "group", "aria-label": "Power for " + server.name });
+    const state = powerState.get(server.name);
+    for (const [action, label, warning] of powerActions) {
+      const button = el("button", { class: action === "off" ? "btn btn-danger-text" : "btn", type: "button" }, label);
+      button.disabled = !!state?.busy;
+      button.addEventListener("click", async () => {
+        if (powerState.get(server.name)?.busy) return;
+        if (!root.confirm(label + " " + server.name + " (BMC " + server.host + ")?\n\n" + warning)) return;
+        powerState.set(server.name, { busy: true, message: label + " requested…" });
+        renderPage(page.data);
+        try {
+          const confirm = { server: server.name, host: server.host, action };
+          await api("bmc/" + encodeURIComponent(server.name) + "/power",
+            { method: "POST", body: JSON.stringify({ action, confirm }) });
+          powerState.set(server.name, { message: label + " sent. Check the power state after the server responds." });
+          refresh(server.name);
+        } catch (error) {
+          powerState.set(server.name, { error: true, message: label + " unconfirmed: " + error.message });
+        }
+        renderPage(page.data);
+      });
+      group.appendChild(button);
+    }
+    if (state) group.appendChild(el("span", { class: state.error ? "fleet-error" : "summary-meta",
+      role: state.error ? "alert" : "status" }, state.message));
+    return group;
+  }
+
   // `selectable`: another server's card, which focuses the page on its server when clicked.
   function card(server, data, selectable) {
     const tone = toneFor(server);
@@ -443,9 +482,15 @@
     head.appendChild(title);
     head.appendChild(el("span", { class: "status-badge", "data-tone": tone }, stateLabel(server)));
     node.appendChild(head);
-    const sub = [server.description, server.host].filter(Boolean).join(" · ");
+    if (!selectable && server.host) {
+      title.appendChild(el("span", { class: "fleet-address" }, "BMC · " + server.host));
+    }
+    const sub = [server.description, selectable && server.host].filter(Boolean).join(" · ");
     if (sub) node.appendChild(el("p", { class: "fleet-sub" }, sub));
 
+    if (!selectable && data.can_control && server.host && ["control", "full"].includes(server.access)) {
+      node.appendChild(powerControls(server));
+    }
     const note = noteFor(data, server.name);
     if (note) {
       const box = el("p", { class: "fleet-note" });

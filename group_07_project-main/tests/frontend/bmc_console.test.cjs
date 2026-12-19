@@ -9,7 +9,7 @@ const html = fs.readFileSync(path.join(__dirname, "../../web/bmc-console.html"),
 const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
   .replace(/^\s*import RFB from [^\n]*\n/m, "");
 
-const PROGRESS = ["connecting", "connected"];
+const PROGRESS = ["connecting", "connected", "partial"];
 
 // Runs the page's script, in a frame of the dashboard unless framed is false, loaded
 // with search as its query and hash as its URL fragment. viewers holds every RFB it made, in order; timers the
@@ -147,9 +147,10 @@ test("the page tells the dashboard each step, and once a viewer draws, with its 
   page.viewers[0].fire("connect");
   assert.deepEqual(page.posted, [message("connecting"), message("connected")]);
   page.viewers[0].fire("videoframe", { full: false });
-  assert.equal(page.posted.length, 2);
+  page.viewers[0].fire("videoframe", { full: false });
+  assert.equal(page.posted.length, 3);
   page.viewers[0].fire("videoframe", { full: true });
-  assert.deepEqual(page.posted, [message("connecting"), message("connected"), message("active")]);
+  assert.deepEqual(page.posted, [message("connecting"), message("connected"), message("partial"), message("active")]);
 });
 
 test("a BMC that never answers the handshake is given up on, with the reason", () => {
@@ -181,7 +182,7 @@ test("the bridge's close code says which step failed", () => {
   const page = loadPage();
   page.viewers[0].fire("connect");
   page.runTimer();
-  assert.equal(page.posted.at(-1).data.detail, "it connected but sent no picture in 20 s");
+  assert.equal(page.posted.at(-1).data.detail, "no video updates arrived in 20 s after connection");
 });
 
 test("a connected viewer that never draws a full frame releases the X9 slot", () => {
@@ -192,6 +193,7 @@ test("a connected viewer that never draws a full frame releases the X9 slot", ()
   page.runTimer();
   assert.equal(page.viewers[0].disconnected, true);
   assert.deepEqual(page.states(), ["no-frame"]);
+  assert.match(page.posted.at(-1).data.detail, /only partial video updates/);
   page.viewers[0].fire("videoframe", { full: true });
   assert.deepEqual(page.states(), ["no-frame"]);
 });
@@ -460,6 +462,27 @@ test("a sleeping display invalidates the shared frame until a new full frame is 
   // A second sleep invalidates it again.
   viewer.fire("screenoff");
   assert.equal(canvas.kvmCompleteFrame, false);
+});
+
+test("an incomplete framebuffer after a resize invalidates the shared frame until redrawn", () => {
+  const { canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+  // After a resize the RFB layer drops its latch: partial updates report full false again.
+  viewer.fire("videoframe", { full: false });
+  assert.equal(canvas.kvmCompleteFrame, false);
+  viewer.fire("videoframe", { full: false });
+  assert.equal(canvas.kvmCompleteFrame, false);
+  // The next complete frame re-arms sharing.
+  viewer.fire("videoframe", { full: true });
+  assert.equal(canvas.kvmCompleteFrame, true);
+});
+
+// A never-completed framebuffer was never shareable: early tiles leave the mark unset.
+test("early partial updates before the first full frame leave the canvas unshared", () => {
+  const { canvas, viewer } = pageWithCanvas();
+  viewer.fire("videoframe", { full: false });
+  assert.equal(canvas.kvmCompleteFrame, undefined);
 });
 
 test("a dropped session invalidates the shared frame even though its canvas is gone", () => {
