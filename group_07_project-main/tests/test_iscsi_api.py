@@ -232,11 +232,11 @@ class IscsiApiTest(unittest.TestCase):
         env = dict(os.environ, **self.env, ISCSI_LUNS_TEST_MOUNTS=str(mounts), ISCSI_LUNS_TEST_UUID_DIR=str(uuids),
                    ISCSI_LUNS_TEST_RUN_DIR=str(self.root), PATH=str(self.root))
 
-        def run(expected=None, intent=plan):
+        def run(expected=None, intent=plan, bundle_path=None):
             record = self.root / "plan.json"
             record.write_text(json.dumps(intent))
             result = subprocess.run([sys.executable, "-B", PROJECT / "scripts/rescue_preflight.py",
-                                     "--plan", record, "--bundle", bundle], env=env, text=True, capture_output=True)
+                                     "--plan", record, "--bundle", bundle_path or bundle], env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, int(expected is not None), result.stderr + result.stdout)
             self.assertIn("BLOCK " + expected if expected else "PASS preflight", result.stdout)
             self.assertIn("MANUAL", result.stdout)
@@ -244,6 +244,9 @@ class IscsiApiTest(unittest.TestCase):
                 self.assertNotIn(private, result.stdout + result.stderr)
 
         run()
+        linked = self.root / "linked-bundle"
+        linked.symlink_to(bundle, target_is_directory=True)
+        run("bundle", bundle_path=linked)
         for key, value, reason in (("recovery", "", "recovery"), ("normal_boot", False, "recovery"),
                                    ("filesystem", "unknown", "filesystem"), ("preprovisioned", "yes", "filesystem"),
                                    ("disposable", False, "filesystem"), ("exclusive", False, "filesystem"),

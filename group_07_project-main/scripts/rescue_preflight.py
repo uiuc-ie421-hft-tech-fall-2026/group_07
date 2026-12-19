@@ -39,6 +39,8 @@ def read_record(path, *, expected_digest=None):
 
 def check_bundle(root, digest):
     """Return the builder-validated configuration only for an intact iSCSI RAM bundle."""
+    if root.is_symlink():
+        return {}
     root = root.resolve(strict=True)
     meta = read_record(root / "meta.json", expected_digest=digest)
     if (type(meta.get("schema_version")) is not int or meta["schema_version"] != 1
