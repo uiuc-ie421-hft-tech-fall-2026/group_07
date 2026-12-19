@@ -134,11 +134,16 @@ Everything above read access is appended to the audit log as JSON lines, and a c
 ## Setup
 
 ```sh
-sudo install -D -m 0600 config/bmc-targets.ini.example /etc/kvm/bmc-targets.ini
+sudo groupadd --system kvmconf 2>/dev/null || true
+sudo install -d -o root -g kvmconf -m 0710 /etc/kvm
+sudo install -d -o root -g kvmconf -m 2750 /etc/kvm/secrets
+sudo install -m 0640 -o root -g kvmconf config/bmc-targets.ini.example /etc/kvm/bmc-targets.ini
 sudoedit /etc/kvm/bmc-targets.ini        # host, user, password, access per server
 python3 /opt/pikvm/services/kvm-mcp/server.py --list-tools
 ```
 
+`kvmconf` is the browser BMC console's read-only grant (services/kvm-bmc-video);
+`install.sh` and release activation create it and repair these permissions too.
 If `/etc/kvm/bmc-targets.ini` is absent the server falls back to the sidecar's
 `/etc/kvm/bmc.conf` as one target named `default`. `KVM_BMC_TARGETS` or `--config` point
 elsewhere.
@@ -146,7 +151,7 @@ elsewhere.
 Agents on other machines normally connect over HTTPS to the hub's `/mcp` with a token from the
 console's Hub page (`services/kvm-hub`, `docs/HUB-NETWORK.md`), which also gives each PC a one-paste
 setup. Over SSH instead (the hub user needs to read the targets file and write the audit log; root, or
-a `kvm` group owning both):
+a dedicated group owning both):
 
 ```sh
 claude mcp add bmc -- ssh -T admin@hub sudo python3 /opt/pikvm/services/kvm-mcp/server.py

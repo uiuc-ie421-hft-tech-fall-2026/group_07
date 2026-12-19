@@ -99,6 +99,9 @@ class ServerTests(unittest.TestCase):
             "KVM_SESSION_RECHECK_S": "1",
             "KVM_TEST_PIN_LOG": str(self.pin_log),
             "KVM_TEST_LED_STATE": str(self.led_file),
+            "KVM_USB_GADGET_ROOT": str(self.root / "gadget"),
+            "KVM_AGENT_CONF": str(self.root / "agent.conf"),
+            "KVM_UPLINK_CONF": str(self.root / "uplink.conf"),
             "LOG_LEVEL": "error",
         })
         env.update(self.SERVER_ENV.get(self._testMethodName, {}))
@@ -390,6 +393,30 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/files", cookie=cookie)[0], 401)
         self.assertEqual(self.request("GET", "/api/auth/verify", cookie=cookie)[0], 401)
 
+    def test_optional_capabilities_follow_machine_configuration(self):
+        cookie = self.login()
+
+        def flags():
+            status, _, body = self.request("GET", "/api/capabilities", cookie=cookie)
+            self.assertEqual(status, 200)
+            return json.loads(body)
+
+        gadget = self.root / "gadget"
+        (gadget / "configs/c.1").mkdir(parents=True)
+        (gadget / "UDC").write_text("")
+        (gadget / "configs/c.1/ncm.usb0").symlink_to("../../functions/ncm.usb0")
+        (self.root / "agent.conf").write_text("# PROVIDER=off\nPROVIDER=off\n PROVIDER = openai \n")
+        (self.root / "uplink.conf").write_text("ENABLE=0\n ENABLE = 1\nTARGET=198.51.100.1\n")
+        self.assertEqual([flags()[name] for name in ("usb_ncm", "agent", "wireguard")],
+                         [False, True, True])
+
+        (gadget / "UDC").write_text("dummy_udc\n")
+        self.assertTrue(flags()["usb_ncm"])
+        (self.root / "agent.conf").write_text("PROVIDER=off\n")
+        (self.root / "uplink.conf").write_text("ENABLE=0\nTARGET=198.51.100.1\n")
+        self.assertEqual([flags()[name] for name in ("usb_ncm", "agent", "wireguard")],
+                         [True, False, False])
+
     def test_monitor_token_reads_status_and_nothing_else(self):
         token_file = self.root / "run/monitor.token"
         self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
@@ -547,6 +574,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(self.hub_calls[-1][:3], ("POST", "/hub/api/vmedia/x9-lab", cookie))
         self.assertEqual(json.loads(self.hub_calls[-1][3]), payload)
+        boot = {"server": "x9-lab", "action": "boot", "image": "smb://hub/vmedia/rescue.iso",
+                "efi": True, "persistent": False}
+        status, _, body = self.request("POST", "/api/bmc/virtual-media", boot, headers={"Cookie": cookie})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.hub_calls[-1][:3], ("POST", "/hub/api/vmedia/x9-lab", cookie))
+        self.assertEqual(json.loads(self.hub_calls[-1][3]), boot)
 
         count = len(self.hub_calls)
         self.assertEqual(self.request("GET", "/api/bmc/virtual-media?server=../other")[0], 400)

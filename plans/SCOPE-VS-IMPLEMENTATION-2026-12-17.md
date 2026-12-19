@@ -1,6 +1,7 @@
 # Original scope vs. implementation — where every intended feature stands
 
-Compiled 2026-12-17 from [SEMESTER-MVP.md](SEMESTER-MVP.md) (the binding cut line), the
+Compiled 2026-12-17; vocabulary corrected and extended 2026-12-18 after review of what
+"live" may honestly claim (strict legend below). Compiled from [SEMESTER-MVP.md](SEMESTER-MVP.md) (the binding cut line), the
 per-feature proposal goals in `plans/01-…13-*`, the hardware intent docs, and the current
 codebase. This is a consolidated snapshot; [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md)
 remains the dated running log, and [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) §5 the
@@ -8,11 +9,18 @@ hardware-acceptance gap list. The companion
 [OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) scores the
 same reality criterion-by-criterion against the original 13-feature outline.
 
-**Degree legend** (strongest first):
+**Degree legend** (strongest first). Read these strictly — they exist because loose use of
+"live" inflates documents like this one:
 
-- **Live** — verified working on real hardware/the deployed hub
-- **Deployed** — running on the hub, end-to-end verification incomplete
-- **Built** — merged in `main`, passing tests (often fakes only), never or barely run live
+- **Live** — verified working end-to-end on real hardware *through the product's own path*,
+  with a dated record. Running on the production hub is not evidence of correctness against
+  real hardware, and neither is a manual/hand-driven proof: a hand-driven success (a CGI
+  call typed by a person, a one-off script in `/tmp`) proves the machine's capability, never
+  the product's path — it is recorded as "manual proof only", not Live.
+- **Deployed** — running on the production hub. An operational fact, not verification:
+  it says nothing about whether the feature works against real hardware.
+- **Built** — merged in `main`, tests passing. Tests are fakes/mocks unless noted;
+  fake-passing is not hardware evidence.
 - **Partial** — some components exist; the workflow does not complete
 - **Design only** — documents/EDA, nothing runnable
 - **Not built** — nothing exists
@@ -39,7 +47,7 @@ both **Live** today.
 | M3 | PXE/iPXE + HTTP boot catalog on one interface | **Live** (proxy mode) | Proxy-DHCP netboot passed live on the X9 four ways 2026-12-15: empty menu, internet Debian installer, Ubuntu 26.04 installer from the Pi, Alpine rescue in RAM. Isolated mode untested — needs the dedicated boot adapter (P5). |
 | M4 | RAM rescue image + persistent netdisk | **Partial** | The Alpine RAM rescue bundle boots live (T8d) with EDAC/DMI/PTP collectors. Persistence is blocked: the vendor kernel has no NFSD and the Ganesha fallback failed for the same reason — needs a compatible kernel. iSCSI (tgt) exists as the alternate path, built but off and untested live. |
 | M5 | GUI overhaul with video+HID parity | **Deployed** | The full tabbed UI exists and is in daily use (dashboard, rack 2D/3D, Control/Boot/Media/Inventory/Diagnose/Activity). "Video+HID parity" is unmet: video depends on the missing capture path (P2) or the BMC console fallback (now hardened, see D1), and HID has never driven a real target (P3/P4). |
-| M6 | BMC power + sensors + SEL where present | **Live** (X9) | Power timing, SOL (GRUB/BIOS setup), sensors, events all live on the X9 since 2026-12-15. Exceeds spec: X9 virtual-media insert/eject passed live; the X10's vmedia path was CGI-verified 2026-12-16. Open: X9 refuses fan-duty writes; no non-Supermicro vendor seen live. |
+| M6 | BMC power + sensors + SEL where present | **Live** (X9) | Power timing, SOL (GRUB/BIOS setup), sensors, events all live on the X9 since 2026-12-15. Exceeds spec: X9 virtual-media insert/eject passed live; on the X10 the approved acceptance pass 2026-12-18 verified fan-mode and duty writes with restoration, console RFB transport, and a hub-driven mount/arm/reset boot into a RAM-disk image (plans/X10-LIVE-VERIFICATION-2026-12-18.md). Open: X9 refuses fan-duty writes; no non-Supermicro vendor seen live. |
 | M7 | Agent observe → triage → one playbook + CMOS approval gate | **Built**, partially live | Triage, supervised playbooks, one-use approvals and the audit trail exist and ran read-only steps live on the hub. Not yet closed: screen interpretation of a live frame (T11), the hung-host recovery playbook's first real run (T12), CMOS gate on real pins (blocked with M2). |
 | M8 | Evaluation: TTR for 2 injected faults + triage first-test correctness | **Not built** | Neither fault-injection run has happened; both need the capture/HID/GPIO hardware paths above. This is the semester deliverable most at risk. |
 
@@ -59,10 +67,10 @@ both **Live** today.
 
 | ID | Deliverable | Degree | Notes |
 |---|---|---|---|
-| D1 | BMC as preferred control path: power, console, virtual media | **Built**, partially live | Power live (M6); the ATEN browser console is deployed and was substantially hardened 2026-12-17 (staleness invalidation, confirmed-role takeover, handshake validation, multi-server correctness); vmedia live on X9, CGI-verified on X10. Console is ATEN-protocol only — Dell/HP have management drivers but no console dialect. |
+| D1 | BMC as preferred control path: power, console, virtual media | **Live** (Supermicro) | Power live (M6); the ATEN browser console is deployed, hardened 2026-12-17, and its X10 transport live-verified 2026-12-18; vmedia live on X9 and — mount/arm/reset through the hub API — on X10 (2026-12-18). Orchestrated image boot **Live** (bounded): the X10 booted a RAM-disk image through the product path same-day, visible in the post-reset BMC screenshot; the physical UI button click and human-observed console video remain the unearned remainder. Console is ATEN-protocol only — Dell/HP have management drivers but no console dialect. |
 | D2 | Hub-side monitor and notifications | **Live** | kvm-monitor with webhook/Slack/Discord/ntfy/email passed live 2026-12-15. Pointing it at a phone is a user choice, not engineering. |
 | D3 | Agent does routine reversible tasks unattended | **Built**, partially live | Daily read-only routine sweep runs on the hub and already produced a real finding (X9 VBAT). SEL-save-and-propose-clear approval flow tested on fakes only. |
-| D4 | Fan policy/tuning over BMC, thermal protection preserved | **Built**, fakes only | Adaptive per-zone control, advise-only default, hand-back failsafes — plus the 2026-12-17 recovery-persistence hardening. Never run on the X10; X9 refuses duty writes, so the X10DRU is the only realistic live test. |
+| D4 | Fan policy/tuning over BMC, thermal protection preserved | **Built**, partially live | Adaptive per-zone control, advise-only default, hand-back failsafes, recovery-persistence hardening. Fan-mode and 100%-duty writes verified live on the X10 2026-12-18 with restoration (acceptance pass) — but the policy *controller* has never driven a live server, lower duty untested, X9 refuses duty writes. |
 
 ## Stretch
 
@@ -96,8 +104,8 @@ are built-and-awaiting-hardware or live acceptance (2, 3, 9, 10, 11, 13 in part)
 partial with specific named blockers (1 persistence/kernel, 5 evaluation, 7 kernel, 8
 slot-map), one is nearly unstarted (6 USB-NCM). Gaps visible only at criterion level and
 worth not losing: serial-over-LAN has no UI surface though it works through IPMI and MCP
-(feature 2); the UI's panel-visibility mechanism cannot be trusted until the capabilities
-flags stop hardcoding false (feature 13; issue register #17); memtest86+ and Clonezilla
+(feature 2); the UI's panel-visibility flags only stopped hardcoding false on
+2026-12-18 — panels acting on them is unverified end-to-end (feature 13); memtest86+ and Clonezilla
 have never been live-booted though Alpine and installers have (feature 1); and no
 memtest-to-slot agent playbook exists though the diagnostic pipeline around it is built
 (feature 8).

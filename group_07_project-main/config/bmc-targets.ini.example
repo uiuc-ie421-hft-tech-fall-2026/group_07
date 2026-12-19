@@ -1,6 +1,9 @@
-# BMC targets for the hub's MCP server (services/kvm-mcp).
-# Install as /etc/kvm/bmc-targets.ini, owner root, mode 0600:
-#   sudo install -D -m 0600 config/bmc-targets.ini.example /etc/kvm/bmc-targets.ini
+# BMC targets for the hub's MCP server (services/kvm-mcp) and the browser BMC console.
+# Install as /etc/kvm/bmc-targets.ini, owner root, group kvmconf, mode 0640:
+#   sudo groupadd --system kvmconf 2>/dev/null || true
+#   sudo install -d -o root -g kvmconf -m 0710 /etc/kvm
+#   sudo install -d -o root -g kvmconf -m 2750 /etc/kvm/secrets
+#   sudo install -m 0640 -o root -g kvmconf config/bmc-targets.ini.example /etc/kvm/bmc-targets.ini
 # One section per managed server. Names are what the agent passes as "server".
 
 [hub]
@@ -17,9 +20,10 @@ description = Supermicro X9 test box on the management switch
 host = 192.168.67.10
 user = ADMIN
 password = ADMIN
-# Or keep the password in its own 0600 file (relative to this file's folder). Keep it in
-# /etc/kvm/secrets: the browser BMC console (kvm-bmc-video) gets that folder's files, and
-# this file, as systemd credentials when it starts (restart it after changing them).
+# Or keep the password in its own file (relative to this file's folder). Keep it in
+# /etc/kvm/secrets: its setgid kvmconf group is the browser BMC console's read grant. With
+# a restrictive umask, make the file group-readable too (chmod 0640). kvm-bmc-video re-reads
+# this INI and password files as they change, without a restart.
 ; password_file = secrets/x9-lab
 #
 # read    - sensors, event log, inventory, network settings, screenshots, serial output

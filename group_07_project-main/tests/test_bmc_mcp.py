@@ -5,7 +5,9 @@ probes, a fake ipmitool that answers like an X9DRi-LN4+ (and refuses cipher
 suite 17 as a real X9 does), and an HTTP server that imitates the ATEN web CGI.
 """
 
+import contextlib
 import http.server
+import io
 import json
 import shutil
 import os
@@ -358,6 +360,12 @@ class X9DriverTest(unittest.TestCase):
         self.assertEqual(self.driver.boot_device()["device"], "Force PXE")
         self.driver.set_boot_device("pxe", persistent=True, efi=True)
         self.assertEqual(self.work.read_state()["bootdev"], ["pxe", "options=persistent,efiboot"])
+        cleared = self.driver.set_boot_device("none", persistent=True, efi=True)
+        self.assertEqual((cleared["persistent"], cleared["efi"], cleared["bmc_reply"]),
+                         (False, False, "boot flags invalidated"))
+        self.assertEqual(self.work.read_state()["bootdev"], ["none", "flags-invalidated"])
+        self.assertEqual(self.work.read_state()["calls"][-1]["argv"][-9:],
+                         ["raw", "0x00", "0x08", "0x05", "0x00", "0x00", "0x00", "0x00", "0x00"])
         result = self.driver.power("soft")
         self.assertEqual(result["power_before"], "on")
         self.assertEqual(self.driver.power_state(), "off")
@@ -610,8 +618,8 @@ class TargetsTest(unittest.TestCase):
         self.assertNotIn("password", targets.public(target))
 
     def test_password_file_folder_and_reader_hooks(self):
-        # kvm-bmc-video reads a copy of the ini under systemd: password_file is still relative to
-        # /etc/kvm, and the file comes through its own reader.
+        # kvm-bmc-video reads the real ini as its dynamic user: password_file is still relative
+        # to /etc/kvm, and the file comes through its own validating reader.
         values = {"host": "192.168.67.10", "user": "ADMIN", "password_file": "secrets/x9-lab"}
         asked = []
 
@@ -622,7 +630,7 @@ class TargetsTest(unittest.TestCase):
         target = targets.make_target("x9-lab", values, base_dir="/etc/kvm", read_file=reader)
         self.assertEqual((target["password"], asked), ("s3cret", [Path("/etc/kvm/secrets/x9-lab")]))
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp, "bmc-config")
+            path = Path(temp, "targets.ini")
             path.write_text("[x9-lab]\nhost = 192.168.67.10\nuser = ADMIN\npassword_file = secrets/x9-lab\n")
             path.chmod(0o600)
             asked.clear()
@@ -642,6 +650,19 @@ class TargetsTest(unittest.TestCase):
         with self.assertRaisesRegex(targets.ConfigError,
                                     r"^\[x9-lab\] password files must be in /etc/kvm/secrets$"):
             targets.make_target("x9-lab", values, read_file=refused)
+
+    @unittest.skipIf(os.name != "posix", "POSIX permission bits")
+    def test_ini_mode_warning_allows_group_read_but_not_group_write_or_other_access(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "targets.ini")
+            path.write_text("[x9-lab]\nhost = 192.168.67.10\nuser = ADMIN\npassword = s3cret\n")
+            for mode, warned in ((0o600, False), (0o640, False), (0o660, True), (0o644, True)):
+                with self.subTest(mode=oct(mode)):
+                    path.chmod(mode)
+                    output = io.StringIO()
+                    with contextlib.redirect_stderr(output):
+                        targets.load_ini(path)
+                    self.assertEqual("chmod 640" in output.getvalue(), warned)
 
     def test_rejects_option_like_hosts_and_bad_access(self):
         with self.assertRaises(targets.ConfigError):

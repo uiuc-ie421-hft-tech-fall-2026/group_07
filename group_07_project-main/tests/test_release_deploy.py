@@ -14,7 +14,7 @@ SCRIPT = ROOT / "scripts" / "activate_release.sh"
 
 FAKE_SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$SYSTEMCTL_LOG"
-# A unit that loads credentials from a missing folder fails to start (kvm-bmc-video's secrets).
+# The video bridge's password-file folder should exist before it is restarted.
 [[ -d "$CONFIG_DIR/secrets" ]] || echo "$*" >> "$SYSTEMCTL_LOG.no-secrets"
 release=$(readlink -f "$PIKVM_LINK")
 if [[ "$1" == is-active ]]; then
@@ -84,6 +84,13 @@ class ActivateReleaseTest(unittest.TestCase):
         fake_make = self.tmp / "make"
         fake_make.write_text("#!/bin/bash\nmkdir -p build && cp src/kvm-web build/kvm-web\n")
         fake_make.chmod(0o755)
+        self.permissions_log = self.tmp / "permissions.log"
+        fake_groupadd = self.tmp / "groupadd"
+        fake_groupadd.write_text('#!/bin/bash\necho "groupadd $*" >> "$PERMISSIONS_LOG"\n')
+        fake_groupadd.chmod(0o755)
+        fake_chown = self.tmp / "chown"
+        fake_chown.write_text('#!/bin/bash\necho "chown $*" >> "$PERMISSIONS_LOG"\n')
+        fake_chown.chmod(0o755)
         (self.tmp / "units").mkdir()
         self.env = dict(
             os.environ,
@@ -96,6 +103,9 @@ class ActivateReleaseTest(unittest.TestCase):
             SYSTEMD_TMPFILES=str(fake_tmpfiles),
             SYSTEMCTL=str(fake),
             SYSTEMCTL_LOG=str(self.log),
+            GROUPADD=str(fake_groupadd),
+            CHOWN=str(fake_chown),
+            PERMISSIONS_LOG=str(self.permissions_log),
             MAKE=str(fake_make),
             CADDY_REFRESH="0",
             ALLOW_NON_ROOT="1",
@@ -158,6 +168,7 @@ class ActivateReleaseTest(unittest.TestCase):
 
     def run_script(self, *args, check=True, preexec_fn=None):
         self.log.write_text("")
+        self.permissions_log.write_text("")
         Path(str(self.log) + ".where").write_text("")
         result = subprocess.run(["bash", str(SCRIPT), *args], env=self.env, capture_output=True, text=True,
                                 preexec_fn=preexec_fn)
@@ -588,9 +599,9 @@ class ActivateReleaseTest(unittest.TestCase):
         self.run_script(str(src), "aaa")
         self.assertNotEqual(self.run_script(str(src), "aaa", check=False).returncode, 0)
 
-    def test_secrets_folder_is_made_before_any_systemctl_call(self):
-        # kvm-bmc-video gets the password files in it as systemd credentials.
-        secrets = self.tmp / "etc-kvm" / "secrets"
+    def test_video_config_permissions_are_migrated_before_any_systemctl_call(self):
+        config = self.tmp / "etc-kvm"
+        secrets = config / "secrets"
         no_secrets = Path(str(self.log) + ".no-secrets")
         self.env["ACTIVE"] += " kvm-bmc-video"
         tree = self.make_tree(self.tmp / "in-a")
@@ -598,21 +609,45 @@ class ActivateReleaseTest(unittest.TestCase):
         (Path(tree) / "services/kvm-bmc-video").mkdir(parents=True, exist_ok=True)
         (Path(tree) / "services/kvm-bmc-video/main.py").write_text("# new\n")
         self.run_script(str(tree), "aaa")
-        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o710)
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o2750)
         self.assertIn("restart kvm-bmc-video", self.log.read_text())
         self.assertFalse(no_secrets.exists(), "systemctl ran before the folder was there")
-        # A rollback makes it again.
+        permissions = self.permissions_log.read_text()
+        self.assertIn("groupadd --system kvmconf", permissions)
+        self.assertIn(f"chown root:kvmconf {config} {secrets}", permissions)
+
+        # A rollback makes the folder again.
         shutil.rmtree(secrets)
         self.run_script("--rollback")
         self.assertIn("restart kvm-bmc-video", self.log.read_text())
-        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o2750)
         self.assertFalse(no_secrets.exists(), "systemctl ran before the folder was there")
-        # One already there is left as it is.
-        (secrets / "x9-lab").write_text("password")
+
+        # Every activation normalizes what the operator added, without changing its contents.
+        config.chmod(0o700)
+        targets = config / "bmc-targets.ini"
+        targets.write_text("[x9]\nhost = 192.0.2.9\n")
+        targets.chmod(0o600)
+        secret = secrets / "x9-lab"
+        secret.write_text("password")
+        secret.chmod(0o600)
+        nested = secrets / "lab"
+        nested.mkdir()
+        nested.chmod(0o700)
+        (nested / "x9").write_text("nested-password")
+        (nested / "x9").chmod(0o600)
         secrets.chmod(0o750)
         self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
-        self.assertEqual((secrets / "x9-lab").read_text(), "password")
-        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o750)
+        self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o710)
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o2750)
+        self.assertEqual(stat.S_IMODE(targets.stat().st_mode), 0o640)
+        self.assertEqual(stat.S_IMODE(secret.stat().st_mode), 0o640)
+        self.assertEqual(stat.S_IMODE(nested.stat().st_mode), 0o2750)
+        self.assertEqual(stat.S_IMODE((nested / "x9").stat().st_mode), 0o640)
+        self.assertEqual(secret.read_text(), "password")
+        self.assertEqual((nested / "x9").read_text(), "nested-password")
+        self.assertIn(f"chown root:kvmconf {targets}", self.permissions_log.read_text())
 
     def test_failed_upload_copy_stops_before_the_switch_and_a_retry_finishes(self):
         (self.old / "uploads" / "big.img").write_bytes(os.urandom(256 * 1024))

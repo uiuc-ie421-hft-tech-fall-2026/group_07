@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Merge commits reach pre-merge-commit, not pre-commit. Without this shim an automatic
+# merge would commit untested. Run the same validation either way.
+exec "$(git rev-parse --show-toplevel)/.githooks/pre-commit" "$@"

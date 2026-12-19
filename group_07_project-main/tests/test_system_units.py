@@ -102,6 +102,22 @@ class RoutineSweepUnitTest(unittest.TestCase):
         self.assertEqual(len(timer["OnCalendar"]), 1)
 
 
+class BmcVideoUnitTest(unittest.TestCase):
+    # The browser-facing bridge parses hostile BMC traffic, so it keeps DynamicUser and reads only
+    # the BMC console configuration through the kvmconf group instead of static credentials.
+    def test_the_video_bridge_has_live_config_access_without_credentials(self):
+        service = unit_settings(SYSTEM / "kvm-bmc-video.service")
+        self.assertNotIn("ConditionPathExists", service)
+        self.assertNotIn("LoadCredential", service)
+        self.assertEqual(service["SupplementaryGroups"], ["kvmconf"])
+        for key, value in {"DynamicUser": "yes", "NoNewPrivileges": "yes", "PrivateTmp": "yes",
+                           "ProtectHome": "read-only", "ProtectSystem": "strict",
+                           "CapabilityBoundingSet": "",
+                           "RestrictAddressFamilies": "AF_INET AF_INET6 AF_UNIX"}.items():
+            with self.subTest(key=key):
+                self.assertEqual(service.get(key, [None])[-1], value)
+
+
 class UplinkUnitTest(unittest.TestCase):
     # kvm-uplink moves one route as root: it is off until configured, and holds only the network capabilities.
     def test_failover_is_opt_in_and_holds_only_network_capabilities(self):

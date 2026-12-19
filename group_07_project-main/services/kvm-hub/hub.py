@@ -175,6 +175,130 @@ def uplink_status():
             "interfaces": state.get("interfaces", {}), "switches": state.get("switches", [])[:5]}
 
 
+class BootIncomplete(Exception):
+    """A boot sequence that stopped part-way; completed says what the BMC already accepted."""
+
+    def __init__(self, error, step, completed, rollback=None):
+        super().__init__(str(error))
+        self.error = error
+        self.step = step
+        self.completed = completed
+        self.rollback = rollback
+
+
+def boot_power_action(server, state):
+    """The power action that makes a host enter its next boot: never guessed from a transitional state."""
+    if state == "off":
+        return "on"
+    if state == "on":
+        return "reset"
+    raise mcp.ToolError(f"cannot boot {server!r} safely: its power state is {state or 'unknown'}; "
+                        "wait for it to settle and try again", "unavailable")
+
+
+def virtual_cd_inserted(status):
+    devices = (status or {}).get("devices") or []
+    cds = [device for device in devices
+           if any(str(kind).upper() in ("CD", "DVD") for kind in device.get("media_types") or [])]
+    if cds:
+        return any(bool(device.get("inserted")) for device in cds)
+    return bool(devices and devices[0].get("inserted"))
+
+
+def boot_lock(hub, server):
+    """The per-server lock for one orchestrated boot at a time (not the driver cache lock)."""
+    with hub.lock:
+        return hub.vmedia_boot_locks.setdefault(server, threading.Lock())
+
+
+def rollback_boot(hub, server, caller, media_was_inserted, clear_override=True, eject_media=True):
+    """Undo what a failed boot sequence changed: clear an override it may have armed, and where
+    safe eject an image the virtual CD did not hold before. Every rollback outcome is reported."""
+    actions = {}
+    if clear_override:
+        try:
+            result, _ = hub.call("set_boot_device", {"server": server, "device": "none"}, caller=caller)
+            actions["boot_override"] = {"ok": True, "result": result}
+        except Exception as error:
+            actions["boot_override"] = {"ok": False, "error": str(error) or type(error).__name__}
+    if eject_media and not media_was_inserted:
+        try:
+            result, _ = hub.call("unmount_virtual_media", {"server": server}, caller=caller)
+            actions["media"] = {"ok": True, "result": result}
+        except Exception as error:
+            actions["media"] = {"ok": False, "error": str(error) or type(error).__name__}
+    return {"ok": all(action["ok"] for action in actions.values()), "actions": actions,
+            "media_was_inserted": media_was_inserted}
+
+
+def boot_virtual_media_locked(hub, server, image, efi, persistent, actor):
+    """Mount an image, aim the next boot at its virtual CD, then power the host into it.
+
+    Power is read once before changing anything (a transitional state stops before any write)
+    and again immediately before the action: a host can change power while a slow virtual-media
+    mount is still running.
+    """
+    target = hub.target(server)
+    if not target_config.allows(target, "control"):
+        raise mcp.ToolError(f"booting {server!r} from virtual media needs access=control but the server is "
+                            f"configured with access={target['access']} (edit the hub's bmc-targets.ini)", "denied")
+    parsed = hub.allowed_image(server, image)
+    driver = hub.driver(server)
+    capabilities = driver.capabilities()
+    notes = getattr(driver, "capability_notes", lambda: {})()
+    missing = [capability for capability in ("virtual_media", "boot_device", "power")
+               if not capabilities.get(capability)]
+    if missing:
+        why = "; ".join(notes.get(capability) or f"{capability} is not supported by the {driver.family} driver"
+                        for capability in missing)
+        raise mcp.ToolError(f"booting {server!r} from virtual media is unsupported: {why}", "unsupported")
+    # Refuse a host already in transition before changing anything; the action itself is chosen later.
+    boot_power_action(server, driver.power_state())
+    media_was_inserted = virtual_cd_inserted(driver.virtual_media_status())
+    caller = {"name": actor, "access": "control"}
+    completed = {}
+    steps = (("mount", "mount_virtual_media", {"server": server, "image": parsed["url"]}),
+             ("boot_device", "set_boot_device", {"server": server, "device": "cdrom",
+                                                 "persistent": persistent, "efi": efi}))
+    for key, tool, args in steps:
+        try:
+            completed[key], _ = hub.call(tool, args, caller=caller)
+            if key == "mount" and completed[key].get("inserted") is not True:
+                raise mcp.ToolError("the BMC accepted the mount but did not confirm insertion", "failed")
+        except Exception as error:
+            # A failed write can still have reached the BMC; do not leave the image or an armed CD boot behind.
+            rollback = rollback_boot(hub, server, caller, media_was_inserted, clear_override=key == "boot_device")
+            raise BootIncomplete(error, key, dict(completed), rollback=rollback) from error
+    try:
+        action = boot_power_action(server, driver.power_state())
+    except Exception as error:
+        # No power command was sent, so removing the image cannot cut it away during a boot.
+        rollback = rollback_boot(hub, server, caller, media_was_inserted)
+        raise BootIncomplete(error, "power", dict(completed), rollback=rollback) from error
+    try:
+        completed["power"], _ = hub.call("power", {"server": server, "action": action}, caller=caller)
+    except Exception as error:
+        # A lost answer can mean the BMC accepted the reset. Clear the armed override, but leave the
+        # image in place: if the reset is happening anyway, ejecting now would cut its boot disk away.
+        rollback = rollback_boot(hub, server, caller, media_was_inserted, eject_media=False)
+        raise BootIncomplete(error, "power", dict(completed), rollback=rollback) from error
+    return {"server": server, "image": parsed["url"], "power_before": completed["power"].get("power_before"),
+            **completed}
+
+
+def boot_virtual_media(hub, server, image, efi, persistent, actor):
+    # Refuse a second sequence rather than queue it: a queued one could reset the host again
+    # while the first booted image is still starting.
+    lock = boot_lock(hub, server)
+    if not lock.acquire(blocking=False):
+        raise mcp.ToolError(f"a virtual-media boot of {server!r} is already running; wait for it to finish",
+                            "busy")
+    try:
+        return boot_virtual_media_locked(hub, server, image, efi, persistent, actor)
+    finally:
+        lock.release()
+
+
 class HubService:
     def __init__(self, hub, tokens, agents, auth_url=None, ca_path=None, network_conf=None, fleet=None):
         self.hub = hub
@@ -571,11 +695,12 @@ class Handler(BaseHTTPRequestHandler):
             lock.release()
 
     def vmedia_api(self, method, server, name, need):
-        """BMC virtual media from the Servers page: GET reads the drive, POST mounts or ejects
-        (operators; the image must lie under the server's vmedia_sources, as for the agent)."""
+        """BMC virtual media from the Servers page: GET reads the drive, POST mounts, ejects, or
+        boots one confirmed image (operators; the image must lie under the server's vmedia_sources)."""
         hub = self.service.hub
         if server not in hub.targets:
             return self.send_json(404, {"error": "server not found"})
+        boot = None
         if method == "GET":
             tool, args, access = "virtual_media_status", {"server": server}, "read"
         else:
@@ -587,17 +712,63 @@ class Handler(BaseHTTPRequestHandler):
                 tool, args = "mount_virtual_media", {"server": server, "image": str(body.get("image") or "")}
             elif action == "unmount":
                 tool, args = "unmount_virtual_media", {"server": server}
+            elif action == "boot":
+                boot = {"image": str(body.get("image") or ""), "efi": body.get("efi", False),
+                        "persistent": body.get("persistent", False)}
+                if not isinstance(boot["efi"], bool) or not isinstance(boot["persistent"], bool):
+                    return self.send_json(400, {"error": "efi and persistent must be true or false"})
+                tool = args = None
             else:
-                return self.send_json(400, {"error": "action must be mount or unmount"})
+                return self.send_json(400, {"error": "action must be mount, unmount or boot"})
             access = "control"
+
+        def error_status(error):
+            if isinstance(error, mcp.ToolError):
+                return {"denied": 403, "unsupported": 409, "busy": 409, "unavailable": 503,
+                        "unreachable": 503, "failed": 503}.get(error.kind, 400)
+            return {"busy": 409, "invalid": 400}.get(getattr(error, "kind", ""), 503)
+
+        actor = "console:" + name
         try:
-            result, _ = hub.call(tool, args, caller={"name": "console:" + name, "access": access})
-        except mcp.ToolError as error:
-            status = {"denied": 403, "unsupported": 409}.get(error.kind, 400)
-            return self.send_json(status, {"error": str(error)})
-        except IpmiError as error:
-            status = {"busy": 409, "invalid": 400}.get(getattr(error, "kind", ""), 503)
-            return self.send_json(status, {"error": str(error)})
+            if boot is not None:
+                result = boot_virtual_media(hub, server, boot["image"], boot["efi"], boot["persistent"], actor)
+            else:
+                result, _ = hub.call(tool, args, caller={"name": actor, "access": access})
+        except BootIncomplete as stopped:
+            message = f"boot stopped at {stopped.step}: {stopped.error}"
+            rollback = stopped.rollback or {}
+            actions = rollback.get("actions") or {}
+            media_reported = False
+            if rollback:
+                override = actions.get("boot_override") or {}
+                if override.get("ok"):
+                    message += "; the CD boot override was cleared"
+                elif override:
+                    message += "; clearing the CD boot override failed: " + str(override.get("error"))
+                media = actions.get("media") or {}
+                if media.get("ok"):
+                    message += "; the image was ejected again"
+                    media_reported = True
+                elif media:
+                    message += ("; ejecting the image during rollback failed: " + str(media.get("error")) +
+                                " (the image may remain inserted)")
+                    media_reported = True
+                payload = {"rollback": rollback}
+            else:
+                payload = {}
+            mount = stopped.completed.get("mount") or {}
+            if not media_reported:
+                if rollback.get("media_was_inserted"):
+                    message += "; the previously inserted image remains in the virtual CD"
+                elif mount:
+                    message += ("; the image remains inserted" if mount.get("inserted") is True else
+                                "; the BMC accepted the mount but did not confirm insertion")
+            payload.update(error=message, step=stopped.step)
+            if stopped.completed:
+                payload["completed"] = stopped.completed
+            return self.send_json(error_status(stopped.error), payload)
+        except (mcp.ToolError, IpmiError) as error:
+            return self.send_json(error_status(error), {"error": str(error)})
         return self.send_json(200, result)
 
     def screen_api(self, method, server, name, need):

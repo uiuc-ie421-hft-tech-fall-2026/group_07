@@ -914,10 +914,13 @@ class RedfishDriver:
         boot = {"BootSourceOverrideTarget": BOOT_TARGETS[device],
                 "BootSourceOverrideEnabled": "Disabled" if device == "none" else
                 "Continuous" if persistent else "Once"}
-        if efi:
+        # A disabled override has no boot mode of its own; do not assert one in this PATCH.
+        if efi and device != "none":
             boot["BootSourceOverrideMode"] = "UEFI"
         self.redfish.patch(_id(self.redfish.system()) or "/redfish/v1/Systems/1", {"Boot": boot})
-        return {"device": device, "persistent": persistent, "efi": efi, "bmc_reply": "Boot override accepted"}
+        active = device != "none"
+        return {"device": device, "persistent": persistent if active else False, "efi": efi if active else False,
+                "bmc_reply": "Boot override accepted" if active else "Boot override disabled"}
 
     def identify(self, seconds=15, force=False):
         system = self.redfish.system()

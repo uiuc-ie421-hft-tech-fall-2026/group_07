@@ -62,6 +62,11 @@ environment**. Otherwise the fixture's `git init`/`git config` run against the r
 this actually happened and wrote `core.bare=true` plus a fake identity into the live config,
 breaking all worktree operations. See `tests/test_release_deploy.py` for the correct pattern.
 
+**Merge commits:** git fires `pre-merge-commit`, not `pre-commit`, for commits git merge creates
+internally. The shim in `.githooks/` covers this, but the safer habit is
+`git merge --no-commit --no-ff` followed by an explicit `git commit` through the dance above —
+same as any other commit, and the hook output is visible in the log.
+
 ## Tests
 
 - **Python (authoritative — run in WSL):**
@@ -115,3 +120,11 @@ Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the r
   `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md` for the current feature-status picture.
 - Open design questions live in `plans/KVM-ISSUES-2026-12-16.md` (or its successor register) —
   check before assuming something is unspecified.
+- **Status vocabulary is strict.** *Live* means verified end-to-end on real hardware through
+  the product's own path, with a dated record. Running on the production hub is not Live.
+  Passing tests is not Live — the suites run against fakes. A manual or hand-driven success
+  is evidence of the machine's capability only, never of the product path. Never inflate
+  status in docs, issues, commits, or conversation — this project has been burned by it.
+- Do not copy operational details (IP addresses, hostnames, network topology, credential
+  paths) into GitHub issues, comments, or commit messages. Reference the repo docs instead —
+  the issues can travel further than the private repo does.

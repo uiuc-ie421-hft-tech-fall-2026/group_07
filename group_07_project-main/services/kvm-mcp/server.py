@@ -348,6 +348,7 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
         # up calls to the others. `lock` only guards the table of per-server locks.
         self.lock = threading.Lock()
         self.target_locks = {}
+        self.vmedia_boot_locks = {}
         self.network_config_path = os.environ.get("KVM_HUB_NETWORK_CONF")
         hub = config.get("hub", {})
         self.audit_path = Path(hub.get("audit_log") or os.environ.get("KVM_BMC_AUDIT")

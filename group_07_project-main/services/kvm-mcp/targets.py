@@ -213,8 +213,10 @@ def make_target(name, values, base_dir=None, read_file=None):
 
 def _warn_mode(path):
     try:
-        if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o077:
-            print(f"warning: {path} holds BMC passwords; chmod 600 it", file=sys.stderr)
+        # kvm-bmc-video needs group read on bmc-targets.ini (0640 root:kvmconf); group write
+        # or any permission for others is still too broad for a file holding BMC passwords.
+        if os.name == "posix" and stat.S_IMODE(path.stat().st_mode) & 0o037:
+            print(f"warning: {path} holds BMC passwords; chmod 640 it", file=sys.stderr)
     except OSError:
         pass
 

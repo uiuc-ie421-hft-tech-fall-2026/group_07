@@ -10,7 +10,19 @@ A BMC can present an ISO image to its server as a USB CD-ROM, so the server can 
 
 Both changing tools are audited like `power` (`/var/log/kvm/bmc-mcp.jsonl`), and the hub agent asks a person before it runs them (its `CONFIRM` policy, `control` or `destructive`). Neither reboots the server or changes its boot order: boot the CD with the BIOS boot override menu, or try `set_boot_device` with `cdrom`.
 
-People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`) or the BMC tab (`web/bmc_vmedia.js`, `/api/bmc/virtual-media`). The BMC tab's kvm-web route forwards to the same hub API with the user's session cookie. Any signed-in user reads the drive; operators and admins insert or eject. The same `vmedia_sources` check applies and every insert and eject is audited. The hub agent (which asks for approval), `/mcp`, and `server.py --call` also expose the tools.
+People use it from the **Virtual media** card on the Servers page (`web/vmedia.js`, `/hub/api/vmedia/<server>`) or the BMC tab (`web/bmc_vmedia.js`, `/api/bmc/virtual-media`). The BMC tab's kvm-web route forwards to the same hub API with the user's session cookie. Any signed-in user reads the drive; operators and admins insert, eject or boot. The same `vmedia_sources` check applies and every insert, eject, boot override, power action and rollback is audited. The hub agent (which asks for approval), `/mcp`, and `server.py --call` also expose the tools.
+
+## Booting a server from an image
+
+The web UI's **Boot this image now** action is the deliberate operator workflow for rescue or reimaging. After a confirmation that says the machine will power on or hard-reset now, it POSTs `{"action": "boot", "image": ...}` to the same virtual-media endpoint, with optional boolean `efi` and `persistent` (both false by default). The hub then:
+
+1. validates the image against the server's `vmedia_sources` and that the target allows `access = control`;
+2. checks that the BMC driver offers virtual media, boot-device control and power control, and reads power before any write (a transitional or unknown state stops there);
+3. mounts the image and requires the BMC to confirm it is inserted;
+4. sets the CD boot override (one-time unless `persistent` is true, requesting UEFI only when `efi` is true);
+5. reads power again immediately before acting: `on` when the host is off, `reset` when it is on. A transitional or unknown state stops the sequence rather than guessing.
+
+Each control step is the existing audited MCP tool, in that order. The reply reports what the BMC accepted (`mount`, `boot_device`, `power`); it does not mean the ISO booted. Watch the server's screen or console for that. If a later step fails, the error names the step and includes the earlier completed results. When a control write fails or the power step is refused before any power command is sent, the hub rolls back what that sequence may have changed: it ejects the image if the virtual CD was empty before the sequence began, and once the boot-device step has been reached it also clears the CD boot override (a failed write can still have reached the BMC). If the power command itself fails, it clears the override but leaves the image inserted: a lost answer can mean the reset was accepted, and ejecting then could cut the boot disk away. Every rollback outcome is reported; an image that already was inserted is left as it was. Nothing in the flow writes to the server's disk; whether an ISO runs as a ramdisk or installs is a property of that ISO. `efi` is only a request to the BMC: the X10DRU-XLL tested here boots its virtual CD in legacy mode even when it is true.
 
 ## Which image a server may get: `vmedia_sources`
 
@@ -116,8 +128,8 @@ The X10 boots the virtual CD in legacy (BIOS) mode, even after `set_boot_device`
    ```
 
    Expect `"method": "aten-web-cgi"`, `"inserted": true` and `"bmc_reply": "VMCOMCODE=001"`. If status fails with "does not list the CD-ROM image", save its `detail`: that is the real `vm_status` reply.
-5. Optional: boot it (`set_boot_device` `cdrom`, then a power reset, or F11 at POST), then `console_screenshot` on x10.
-6. `sudo python3 server.py --call unmount_virtual_media '{"server": "x10"}'` gives `"inserted": false`.
+5. Optional, with the owner's agreement because it reboots the X10: unmount the validation image (unless status names the same stored share, in which case the boot action can reuse it), use **Boot this image now** on the Servers page, then watch `console_screenshot` or the browser console. The manual sequence (`set_boot_device` `cdrom`, then power `reset`, or F11 at POST) remains useful for isolating a failure.
+6. `sudo python3 server.py --call unmount_virtual_media '{"server": "x10"}'` gives `"inserted": false` after the booted live system no longer needs the image.
 
 ### Supermicro X10: the OEM `VM1/CfgCD` interface (Redfish 1.0)
 
@@ -212,7 +224,7 @@ Needs: the release with this change on the hub, a person with sudo on the hub, S
 
 8. `sudo python3 server.py --call recent_actions '{"last": 5}'` shows the `mount_virtual_media` entry with the image and `"inserted": true`.
 
-9. Optional, reboots the X9 (owner's agreement first): open SOL or the BMC console, `power` reset (or `reset` through the hub agent, which asks for approval), press F11 at POST, and pick the virtual CD-ROM; the ISO's boot menu appears. Also try `set_boot_device` `{"device": "cdrom", "efi": true}` before a reset and record whether the X9 honours it (it ignores `pxe`). Boot the X9 back into Debian afterwards.
+9. Optional, reboots the X9 (owner's agreement first): use **Boot this image now** on the Servers page with the same image URL, confirm the immediate power action, and watch SOL or the BMC console; the ISO's boot menu should appear without pressing F11. `recent_actions` should show `mount_virtual_media`, `set_boot_device` and `power` in that order. The manual sequence (`set_boot_device` `cdrom`, then power `reset`, or F11 at POST) remains useful for isolating a failure; also record whether the X9 honours `efi=true` (it ignores `pxe`). Boot the X9 back into Debian afterwards.
 
 10. Unmount, and check the X9 lost the disk:
 

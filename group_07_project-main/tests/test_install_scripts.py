@@ -23,6 +23,8 @@ FAKE_SUDO = r"""#!/bin/bash
 echo "$*" >> "$SUDO_LOG"
 case "$1" in
     tee) cat > /dev/null ;;
+    # Every file the installer probes exists in this model, and none is a symlink.
+    test) [[ "$2" == -L ]] && exit 1; exit 0 ;;
     grep) [[ "$*" == *':admin$'* ]] && exit 0; exit 1 ;;
     /usr/bin/python3)
         [[ -z "${FAIL_WEBSOCKETS_IMPORT:-}" ]] && exit 0
@@ -155,6 +157,35 @@ class InstallScriptTest(unittest.TestCase):
         self.assertIn("websockets 13 or newer", result.stderr)
         self.assertFalse(self.make_log.exists())
         self.assertEqual([c for c in self.sudo_commands() if c.startswith("systemctl")], [])
+
+    def test_the_video_bridge_is_always_enabled_without_grepping_the_targets_ini(self):
+        # Whether any configured target is eligible is the bridge's runtime decision; it idles with none.
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        self.assertIn("systemctl enable kvm-bmc-video", commands)
+        self.assertIn("systemctl restart kvm-bmc-video", commands)
+        self.assertNotIn("systemctl disable --now kvm-bmc-video", commands)
+        self.assertFalse([c for c in commands if c.startswith("grep") and "bmc-targets.ini" in c])
+
+    def test_the_video_config_group_and_permissions_are_normalized_before_service_start(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.sudo_commands()
+        self.assertIn("groupadd --system kvmconf", commands)
+        self.assertIn("chown root:kvmconf /etc/kvm /etc/kvm/secrets", commands)
+        self.assertIn("chmod 0710 /etc/kvm", commands)
+        self.assertIn("chmod 2750 /etc/kvm/secrets", commands)
+        self.assertIn("chown root:kvmconf /etc/kvm/bmc-targets.ini", commands)
+        self.assertIn("chmod 0640 /etc/kvm/bmc-targets.ini", commands)
+        self.assertIn("find /etc/kvm/secrets -type f -exec chmod 0640 {} +", commands)
+        self.assertLess(commands.index("groupadd --system kvmconf"),
+                        commands.index("systemctl daemon-reload"))
+        self.assertLess(commands.index("groupadd --system kvmconf"),
+                        commands.index("systemctl restart kvm-bmc-video"))
+        # The normalization is a migration, not a one-time install step: a repeat is safe.
+        repeat = self.install()
+        self.assertEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
 
     def test_tgt_is_installed_but_kept_stopped_until_iscsi_is_enabled(self):
         # tgt starts listening on every address when installed; ISCSI_ENABLE=0 is the shipped default.

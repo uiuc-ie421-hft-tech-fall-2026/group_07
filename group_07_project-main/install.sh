@@ -31,7 +31,23 @@ make BUILD_DIR=build-new
 
 # Provision credentials before stopping an existing installation. Never install
 # a known password. A previous checkout's shared password must also be rotated.
-sudo install -d -m 700 /etc/kvm /etc/kvm/secrets /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory /var/lib/kvm/alerts /var/lib/kvm/fans /var/lib/kvm/thermal-camera
+# kvm-bmc-video keeps its dynamic user, but must re-read this configuration tree live.
+# kvmconf is its narrow read grant: it may traverse /etc/kvm (0710, not list it) and read
+# only bmc-targets.ini and the password files the operator keeps in the setgid secrets folder.
+sudo groupadd --system kvmconf 2>/dev/null || true
+sudo install -d /etc/kvm /etc/kvm/secrets
+sudo chown root:kvmconf /etc/kvm /etc/kvm/secrets
+sudo chmod 0710 /etc/kvm
+sudo chmod 2750 /etc/kvm/secrets
+if sudo test -f /etc/kvm/bmc-targets.ini && ! sudo test -L /etc/kvm/bmc-targets.ini; then
+    sudo chown root:kvmconf /etc/kvm/bmc-targets.ini
+    sudo chmod 0640 /etc/kvm/bmc-targets.ini
+fi
+sudo find /etc/kvm/secrets -type d -exec chown root:kvmconf {} +
+sudo find /etc/kvm/secrets -type d -exec chmod 2750 {} +
+sudo find /etc/kvm/secrets -type f -exec chown root:kvmconf {} +
+sudo find /etc/kvm/secrets -type f -exec chmod 0640 {} +
+sudo install -d -m 700 /var/lib/kvm/sessions /var/lib/kvm/audit /var/lib/kvm/diagnostics /var/lib/kvm/inventory /var/lib/kvm/alerts /var/lib/kvm/fans /var/lib/kvm/thermal-camera
 if ! sudo test -f /etc/kvm/boot_token; then
     sudo install -m 0600 /dev/null /etc/kvm/boot_token
     openssl rand -hex 32 | sudo tee /etc/kvm/boot_token >/dev/null
@@ -149,7 +165,7 @@ sudo systemctl enable --now kvm-storage.timer
 # The hub agent's daily routine check only reads the BMCs; ENABLED=0 in /etc/kvm/routine.conf (the
 # Servers page) turns it off without touching the timer (docs/ROUTINE-CHECKS.md).
 sudo systemctl enable --now kvm-routine.timer
-for service in kvm-stream kvm-usb kvm-web kvm-nbd; do
+for service in kvm-stream kvm-usb kvm-web kvm-nbd kvm-bmc-video; do
     sudo systemctl enable "$service"
     sudo systemctl restart "$service"
 done
@@ -174,13 +190,6 @@ if sudo grep -Eq '^ENABLED=1$' /etc/kvm/bmc.conf; then
     sudo systemctl restart kvm-bmc
 else
     sudo systemctl disable --now kvm-bmc 2>/dev/null || true
-fi
-# The drivers kvm-bmc-video can show (services/kvm-bmc-video/main.py aten_console).
-if sudo grep -Eq '^[[:space:]]*driver[[:space:]]*=[[:space:]]*(supermicro-x9|supermicro|auto)([[:space:]]|$)' /etc/kvm/bmc-targets.ini 2>/dev/null; then
-    sudo systemctl enable kvm-bmc-video
-    sudo systemctl restart kvm-bmc-video
-else
-    sudo systemctl disable --now kvm-bmc-video 2>/dev/null || true
 fi
 # The thermal camera is off until /etc/kvm/thermal-camera.conf exists with ENABLED=1
 # (config/thermal-camera.conf.example, docs/THERMAL-CAMERA.md); install.sh never writes that file.

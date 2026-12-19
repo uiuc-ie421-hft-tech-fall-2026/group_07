@@ -1,14 +1,19 @@
 # Original 13-feature outline vs. implementation — criterion by criterion
 
-Compiled 2026-12-17. Companion to [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md),
+Compiled 2026-12-17; vocabulary corrected and extended 2026-12-18 after a review of what
+"live" may honestly claim (strict legend below; one row downgraded for existence-not-evidence).
+Companion to [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md),
 which is organized by the MVP cut-line IDs (M/P/D/S/R). This document instead walks the
 **original 13-feature outline exactly as proposed** (`plans/README.md` at 31f64e6, 2026-10-16),
 scores every original success criterion, and then covers the goals added *after* that outline.
 
-Degree legend (same as the companion): **Live** — verified on real hardware · **Deployed** —
-running on the hub, end-to-end verification incomplete · **Built** — merged in `main`, tests
-pass, little or no live use · **Partial** — components exist, workflow incomplete · **Not
-built** — nothing exists.
+Degree legend, strict (same as the companion): **Live** — verified end-to-end on real
+hardware *through the product's own path*, with a dated record; running on the hub is not
+evidence, and manual/hand-driven proofs count as "manual proof only", never Live ·
+**Deployed** — running on the production hub, which says nothing about hardware correctness ·
+**Built** — merged in `main`, tests pass — but tests are fakes/mocks unless noted, and
+fake-passing is not hardware evidence · **Partial** — components exist, workflow
+incomplete · **Not built** — nothing exists.
 
 ## The inherited prototype baseline
 
@@ -46,7 +51,7 @@ rest of this document measures.
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
 | Serial-over-LAN available in UI | **Partial** | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool — but there is no UI surface for it. |
 | BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
-| Inventory record per machine | **Live** | Inventory API, hardware profiles, component maps. |
+| Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) |
 
 **Verdict: beyond-specification complete on Supermicro; the missing piece is a SOL UI surface. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
 
@@ -142,7 +147,7 @@ rest of this document measures.
 |---|---|---|
 | Scripted probes producing normalized JSON | **Built** | Sidecar probe pipeline. |
 | One-click BMC inventory/schema dump | **Built** | Dump route added 2026-12-15 (67081a9). |
-| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17. Never run on the X10; X9 refuses duty writes. |
+| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17. Raw mode/duty writes verified live on the X10 2026-12-18 (acceptance pass, with restoration); the controller itself never ran live; X9 refuses duty writes. |
 | Agent suggests but never silently disables protection | **Built** | Approval flow with 30-min recheck and revert-on-limit. |
 
 **Verdict: built end-to-end; the X10DRU live fan test is the single most valuable next step here.**
@@ -167,12 +172,12 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. |
-| Panels appear/hide by capability flags | **Partial** | The mechanism exists but the flags themselves are hardcoded false (register issue #17) — panels can't trust them yet. |
+| Panels appear/hide by capability flags | **Built** | Flags now report configured truth recomputed per request (merged 2026-12-18, docs/CAPABILITIES.md — a true flag is configuration, not target-side proof) — the hardcoded-false defect is closed. Undeployed at snapshot time; panels trusting them end-to-end unverified. |
 | Auth session required for mutating UI | **Live** | |
 | CAD highlight + audit + triage in one machine view | **Deployed** | Servers/machine view composition exists. |
 | Site-map stretch stub | **Built** | Far beyond a stub: versioned 2D scale elevation + 3D aisle walk. Never laid out for the real rack. |
 
-**Verdict: exceeds the original ask in composition; the capability-flag honesty bug is the one real defect.**
+**Verdict: exceeds the original ask in composition; the capability-flag honesty defect is closed in main (2026-12-18) — what remains is deploying it and proving panels act on honest flags.**
 
 ---
 
@@ -196,7 +201,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Daily routine checks with dated reports | post-pivot growth | **Built**, live on hub | D3 above. |
 | Hung-host recovery playbook | post-pivot growth | **Built** | Never run on a target. |
 | Rack elevation 2D + 3D datacenter walk | S8 stretch, over-delivered | **Built** | Not yet laid out for the real rack. |
-| X10DRU as second managed server | lab growth | **Partial** | vmedia path CGI-verified 2026-12-16; manual rescue boot done; hub-driven boot unproven; 0.9 V VBAT warning open. |
+| X10DRU as second managed server | lab growth | **Partial**, live-verified in part | Approved acceptance pass 2026-12-18 (plans/X10-LIVE-VERIFICATION-2026-12-18.md): fan-mode/duty writes with restoration, console RFB transport with input, and hub-driven eject/mount/arm/reset booting a RAM-disk image — all live through the product. Remaining unearned: human-observed moving video, physical UI button clicks, persistent boot overrides, lower fan duty. Rescue boot before that was manual; 0.9 V VBAT warning open. |
 | KVM16 16-port KVM appliance hardware line | hardware ambition | **Design only** | Carrier PCB not fabricable as routed (147 unrouted, rivet limit) — redesign-level blocker; USB selector worse; gadget power-profile mismatch identified. |
 | X10DRU 3U chassis line | hardware ambition | **Design only** | Rev C.5 committed 2026-12-17; fabrication release false pending ~21 measurement HOLDs. |
 | VGA switcher boards (3-in/4-in) | hardware ambition | **Design only** | Variant undecided; USB switching unimplemented; EDID unverified. |
@@ -204,6 +209,8 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Capture-node mediamtx relay architecture | pivot | **Partial** | Relay software exists; receiver unauthenticated warning open. |
 | Console frame sharing to hub (agents see what the operator sees) | post-pivot growth | **Deployed** | Frame pipeline hardened 2026-12-17 (ordering, staleness). |
 | Screen snapshots feeding the dashboard | post-pivot growth | **Deployed** | The close-time copy + generation-ordered publication merged 2026-12-17. |
+| Orchestrated virtual-media boot (select ISO → mount → arm CD boot → power, with rollback) | user direction 2026-12-17 | **Live** (bounded) | Merged and live-verified same-day 2026-12-18: the X10 booted a RAM-disk image through the product API path — eject, mount, arm, reset — with the result visible in the post-reset BMC screenshot. Bounds: the physical Servers-page button click, rollback-on-real-failure, and persistent overrides are untested live; rejection/rollback paths are fake-verified. |
+| Console-bridge eligibility unification (register #10) | issue register | **Live** (core mechanism) | Merged 2026-12-18 (bbb5278). Live-verified on the production hub same day: config edits reload without restart in both directions, invalid edits fail closed keeping the last-good config, the kvmconf group grant serves the targets — dated record in ledger issue #2. Not yet live-proven: console-session survival across reload, password-rotation detection, zero-target idle mode. |
 
 ## The one-paragraph version
 
