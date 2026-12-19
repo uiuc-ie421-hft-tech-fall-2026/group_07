@@ -692,6 +692,31 @@ class HubScreenTest(gateway.GatewayCase):
         self.assertEqual(self.service.agents.config.load()["SCREEN_KEY"], "")
         self.assertEqual(self.json_request("PUT", "/hub/api/agent", {"SCREEN_MODEL": ""}, admin)[0], 200)
 
+    def test_screen_rate_limit_validation_and_roles(self):
+        admin = {"Cookie": "session=admin"}
+        for headers in (self.VIEWER, self.OPERATOR):
+            self.assertEqual(self.json_request("PUT", "/hub/api/agent", {"SCREEN_MAX_PER_HOUR": "10"}, headers)[0], 403)
+        for bad in ("-1", "601", "1.5", True, False, "²", "٣٠", ""):
+            status, body = self.json_request("PUT", "/hub/api/agent", {"SCREEN_MAX_PER_HOUR": bad}, admin)
+            self.assertEqual(status, 400, repr(bad))
+            self.assertIn("SCREEN_MAX_PER_HOUR", body["error"])
+        for bad in ("-1", "3601", "2.5", True, False, "²", "٣٠", ""):
+            status, body = self.json_request("PUT", "/hub/api/agent", {"SCREEN_MIN_INTERVAL_S": bad}, admin)
+            self.assertEqual(status, 400, repr(bad))
+            self.assertIn("SCREEN_MIN_INTERVAL_S", body["error"])
+        status, body = self.json_request("PUT", "/hub/api/agent",
+                                         {"SCREEN_MAX_PER_HOUR": "0", "SCREEN_MIN_INTERVAL_S": "0"}, admin)
+        self.assertEqual(status, 200)
+        listing = self.json_request("GET", "/hub/api/screen", headers=self.VIEWER)[1]["settings"]
+        self.assertEqual((listing["max_per_hour"], listing["min_interval_s"]), (0, 0))
+        self.assertEqual(screen_read.screen_settings({"SCREEN_MAX_PER_HOUR": 0, "SCREEN_MIN_INTERVAL_S": 0}),
+                         {"max_per_hour": 0, "min_interval_s": 0})
+        self.assertEqual(screen_read.screen_settings({"SCREEN_MAX_PER_HOUR": "0", "SCREEN_MIN_INTERVAL_S": "0"}),
+                         {"max_per_hour": 0, "min_interval_s": 0})
+        for raw in ("", None, False, True, "bad"):
+            self.assertEqual(screen_read.screen_settings({"SCREEN_MAX_PER_HOUR": raw, "SCREEN_MIN_INTERVAL_S": raw}),
+                             {"max_per_hour": 30, "min_interval_s": 20})
+
     def test_the_agent_asks_before_changing_the_screen_provider_or_key(self):
         agents = self.service.agents
         values = dict(agents.config.load(), ACCESS="full", CONFIRM="never")

@@ -63,6 +63,40 @@ Optional `serial_console` (for example `ttyS1,115200`, the X9's COM2 behind its 
 
 `boot.ipxe` takes the hub's address from kvm-web's menu (`boot-server`, `boot-host`) when chained from it, and passes `kvm_rescue_server=${boot-host}` to the kernel; `rescue-work` mounts from that address instead of `NFS_SERVER`, so a new hub lease (netboot `ADDR=auto`) needs no rebuild. The inventory and bench report helpers use the same kernel value for their verified HTTPS posts. For the chain itself, register the rescue while the boot listener is current: kvm-web stores hub-served `.ipxe` scripts as `http://hub/...` and expands that alias to the menu's current `boot-server`. A pre-alias literal is migrated at startup while it still matches the listener; if the lease already moved, re-import it once.
 
+### Rendered kernel arguments and `kvm_rescue_server` precedence
+
+`rescue.py build` renders the following `kernel` line (with `${base}` set to `http://${boot-server}/rescue/alpine`):
+
+```text
+# Without serial_console
+kernel ${base}/vmlinuz-lts initrd=initramfs-lts ip=dhcp kvm_rescue_server=${boot-host} modules=loop,squashfs,sd-mod,usb-storage alpine_repo=${base}/repository modloop=${base}/modloop-lts apkovl=${base}/rescue.apkovl.tar.gz
+
+# With serial_console set to e.g. ttyS1,115200
+kernel ${base}/vmlinuz-lts initrd=initramfs-lts ip=dhcp kvm_rescue_server=${boot-host} console=tty0 console=ttyS1,115200 modules=loop,squashfs,sd-mod,usb-storage alpine_repo=${base}/repository modloop=${base}/modloop-lts apkovl=${base}/rescue.apkovl.tar.gz
+```
+
+| Argument | Source | Purpose |
+| --- | --- | --- |
+| `initrd=initramfs-lts` | Fixed | Matches `initrd --name initramfs-lts ${base}/initramfs-lts`. |
+| `ip=dhcp` | Fixed | Brings up networking inside Alpine initramfs to fetch `modloop`, `apkovl`, and APKs. |
+| `kvm_rescue_server=${boot-host}` | Menu `boot-host` or built-in `boot_server` | Runtime hub IPv4 (no port) read from `/proc/cmdline` by `rescue-work`, `rescue-inventory-report`, and `rescue-bench-report`. |
+| `console=tty0 console=<dev>,<baud>` | Optional `serial_console` | Included only when `serial_console` matches `ttyS[0-3],(9600\|19200\|38400\|57600\|115200)`; invalid values fail the build without publishing output. Adds matching `/etc/inittab` and `/etc/securetty` entries. |
+| `modules=loop,squashfs,sd-mod,usb-storage` | Fixed | Loads loop/squashfs and storage modules required for `modloop-lts`. |
+| `alpine_repo=${base}/repository` | Menu `boot-server` or built-in `boot_server`[:`boot_port`] | Points APK at the hub's cached, signed local repository. |
+| `modloop=${base}/modloop-lts` | Menu `boot-server` or built-in `boot_server`[:`boot_port`] | Loads verified kernel modules from the hub. |
+| `apkovl=${base}/rescue.apkovl.tar.gz` | Menu `boot-server` or built-in `boot_server`[:`boot_port`] | Fetches the deterministic overlay over HTTP. |
+
+`boot-server` (includes `:port` when `boot_port != "80"`) and `boot-host` (IPv4 only) fall back **independently** via `isset ${...} || set ...`:
+
+| Case | `boot-server` (asset URLs) | `kvm_rescue_server` / runtime server |
+| --- | --- | --- |
+| Menu supplies `boot-server` and `boot-host` | Menu `boot-server` wins | Menu `boot-host` wins over built-in `NFS_SERVER` |
+| Menu omits both (standalone boot) | Built-in `boot_server`[:`boot_port`] survives | Built-in `boot_server` survives |
+| Menu supplies only one variable | Supplied variable uses menu value; other falls back | Supplied variable uses menu value; other falls back |
+| `/proc/cmdline` omits `kvm_rescue_server` or has a malformed/non-canonical value (e.g. `01.2.3.4`, `192.168.66.9;bad`) | N/A | Ignored; helpers keep `/etc/kvm-rescue.conf`'s `NFS_SERVER` |
+
+The overlay's `/etc/kvm-rescue.conf` always keeps the built-in `NFS_SERVER` from build time; menu overrides happen solely through `kvm_rescue_server` on the kernel command line.
+
 | Output | Purpose |
 | --- | --- |
 | `boot.ipxe` | Kernel/initramfs recipe; all assets use `http://BOOT_SERVER/rescue/alpine/`. |
@@ -87,6 +121,8 @@ stat: can't stat 'Filesystem'
 ```
 
 They come from Alpine's own initramfs `init` (mkinitfs 3.14.1, in the pinned `initramfs-lts`), not from this overlay. After installing packages, `init` calls `remount_fstab_entry` for the new root's `/etc/fstab`. That function runs `df -P` on each boot repository and on the overlay file, to move their mounts to the places `fstab` names. An overlay fetched over HTTP lies in the initramfs's own `/tmp`, on the `rootfs` that busybox `df` does not list, so `df` fails and prints only its header; `init` then passes the header's first word to `stat`. No mount is moved, which is the correct result for files that came over the network. The messages appear with any `apkovl=http://…`. Shipping an `etc/fstab` in the overlay would skip that step, but would replace Alpine's default `fstab`, so the overlay leaves it alone.
+
+Treat these two lines as a **reproduction target, not a boot failure**: expect them on HTTP-overlay boots before OpenRC starts (as recorded for both T8d boots in `plans/HARDWARE-TEST-PLAN.md`, which still reached the `kvm-rescue` login prompt). Only flag a boot failure if OpenRC stops or the login prompt never appears.
 
 ## Manual deployment on the Pi
 
@@ -138,6 +174,43 @@ Tests use synthetic boot files, temporary directories, fake mount tables, and fa
 [The rescue workflow](../../../.github/workflows/rescue.yml) additionally builds the default NFS variant and the opt-in iSCSI variant as separate jobs. Each job stages real signed packages into its own package directory with its own manifest, installs the dependency set offline into a temporary root, verifies the real netboot archive, checks the variant metadata and runtime package selection, and uploads a distinctly named artifact. The iSCSI job uses the reserved `.invalid` fixture IQN `iqn.2026-12.invalid.kvm-rescue:ci-fixture`; the default package cache and runtime must not contain `open-iscsi`, while the opt-in offline root must contain `iscsistart`. That is build verification, not a demonstrated kernel boot or hardware persistence test.
 
 Hardware acceptance remains: BIOS/UEFI PXE, Alpine login, NIC/module discovery, NFS mount/permissions, marker verification after reboot, boot time/RAM usage, server/link loss, and retained diagnostic output. Record evidence and target details before declaring this workflow complete.
+
+## Boot timing worksheet
+
+Copy this worksheet into a dated run record for each boot trace. It is a template only; offline builder tests do not populate live timestamps.
+
+**Timing boundary rules:**
+
+- **Incomplete transfer boundary:** A boot whose HTTP/TFTP transfer finishes without an observed `kvm-rescue` login prompt (on video or the configured `serial_console`) MUST be recorded as **incomplete**. A generated bundle (`meta.json` has `"hardware_validated": false`), a firmware loader fetch, or HTTP `200` responses alone never count as a completed boot.
+- **Separate operator/menu wait:** Record menu decision wait separately from total boot time and transfer time.
+- **Loader vs full copy:** Distinguish the tiny initial loader / `boot.ipxe` fetch from the full image transfers (`vmlinuz-lts`, `initramfs-lts`, `modloop-lts`, `rescue.apkovl.tar.gz`, and repository APKs). Record retries separately; mark missing byte counts `unknown`.
+- **Clock discipline:** Record the **time source** and **units** on every row. When mixing sources (for example hub HTTP log timestamps and BMC SOL timestamps), record observed clock offset/sync status and avoid subtracting unsynchronized clocks without noting the skew.
+
+| Run metadata | Value |
+| --- | --- |
+| Run ID / date (UTC) | `<run-id / YYYY-MM-DD>` |
+| Target ID / boot mode | `<target-id / BIOS or UEFI, isolated or proxy>` |
+| Bundle / `meta.json` ref | `<bundle-id / git-ref>` |
+| `serial_console` | `<none or ttyS1,115200>` |
+| Clock sync / offset note | `<single monotonic clock, or offset between sources>` |
+
+| Boundary | Event definition | Time source | Units | Timestamp | Elapsed from `T0` | Bytes (if applicable) | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `T0` Power | Power-on or reset command issued / rail energized | `<e.g. operator host CLOCK_MONOTONIC / BMC event>` | `s` (or `ms`) | `<raw>` | `0` | N/A | Anchor for total duration |
+| `T1` Firmware | POST complete, NIC link up, PXE/HTTP boot started | `<e.g. video frame / SOL log>` | `s` (or `ms`) | `<raw>` | `<T1 - T0>` | N/A | Distinguish firmware init from transfer |
+| `T2` Menu decision | iPXE DHCP and menu loaded; selection committed | `<e.g. hub HTTP log + SOL / video>` | `s` (or `ms`) | `<raw>` | `<T2 - T0>` | `<loader/menu bytes or unknown>` | Record manual/auto menu wait separately: `<wait s>` |
+| `T3` First transfer | First byte requested/sent for rescue boot artifacts (`boot.ipxe` / `vmlinuz-lts`) | `<e.g. kvm-boot-http access log>` | `s` (or `ms`) | `<raw>` | `<T3 - T0>` | `<initial loader bytes or unknown>` | Separate tiny initial loader from kernel/modloop |
+| `T4` Last transfer | Final byte sent for the last boot artifact (`modloop-lts`, `rescue.apkovl.tar.gz`, or last APK) | `<e.g. kvm-boot-http access log>` | `s` (or `ms`) | `<raw>` | `<T4 - T0>` | `<total payload bytes + retries or unknown>` | Transfer complete is NOT boot complete |
+| `T5` Prompt | Observed `kvm-rescue login:` prompt on video or `serial_console` | `<e.g. SOL log / video frame>` | `s` (or `ms`) | `<raw>` | `<T5 - T0>` | N/A | Required to mark run `complete`; absent = `incomplete` |
+
+**Derived summary:**
+
+- Total (`T0` to `T5`): `<seconds or incomplete>`
+- Excluding menu wait (`T0` to `T5` minus `<wait s>`): `<seconds or incomplete>`
+- Transfer span (`T3` to `T4`): `<seconds or unknown>`
+- Post-transfer startup (`T4` to `T5`): `<seconds or incomplete>`
+- Overlay warning reproduced (`df: /tmp/rescue.apkovl.tar.gz: can't find mount point` / `stat: can't stat 'Filesystem'`): `<yes / no / unobserved>` — reproduction target, not a boot failure
+- Outcome: `<complete (T5 observed) | incomplete (no prompt)>`
 
 ## Integration status
 
