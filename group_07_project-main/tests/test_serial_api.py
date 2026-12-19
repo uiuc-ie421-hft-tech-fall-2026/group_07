@@ -23,3 +23,21 @@ class SerialTest(GatewayCase):
         self.assertNotIn("test-input", self.work.audit.read_text())
         self.service.hub.targets["x9-lab"]["access"] = "read"
         self.assertEqual(send("admin", text="example")[0], 403)
+
+    def test_stale_endpoint_and_revoked_role_send_no_input(self):
+        endpoint = self.service.fleet.describe("x9-lab")["endpoint"]
+        path = "/hub/api/bmc/x9-lab/serial"
+        body = {"host": "127.0.0.1", "endpoint": endpoint, "key": "enter"}
+        self.service.hub.targets["x9-lab"]["ipmi_port"] = 6623
+        self.assertEqual(self.json_request("POST", path, body,
+                                           {"Cookie": "session=op"})[0], 409)
+        self.assertFalse(self.work.read_state().get("sol_input"))
+
+        body["endpoint"] = self.service.fleet.describe("x9-lab")["endpoint"]
+        users = self.console.USERS
+        previous = users["session=op"]
+        users["session=op"] = {"user": "bob", "role": "viewer"}
+        self.addCleanup(lambda: users.__setitem__("session=op", previous))
+        self.assertEqual(self.json_request("POST", path, body,
+                                           {"Cookie": "session=op"})[0], 403)
+        self.assertFalse(self.work.read_state().get("sol_input"))
