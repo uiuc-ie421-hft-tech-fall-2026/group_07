@@ -503,7 +503,7 @@
 
 <a id="usb01"></a>
 
-- [ ] **USB01 · Distinguish USB binding from target acceptance** · P1 · No preceding task
+- [x] **USB01 · Distinguish USB binding from target acceptance** · P1 · No preceding task
   - **Implement** — Compare `src/hid_link.cpp`, `src/main.cpp` and `web/console_status.js`. Report bound, attached, transport-ready and target effect separately. Do not claim firmware support from UDC state. Expose an unavailable controller without hiding the BMC path.
   - **Verify** — `make test-kvm-api test-agent-observation test-frontend`. Include no UDC, bound but detached, suspended, resumed and UART selected.
   - **Write up** — State table with exact evidence still owed at T1.

@@ -670,8 +670,8 @@
 
 <a id="usb01"></a>
 
-- [ ] **USB01 · Distinguish USB binding from target acceptance** · P1 · No preceding task
-  - **Open** — [`src/hid_link.cpp`](../group_07_project-main/src/hid_link.cpp) → `hid_uart_observation_json` · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `InputEmulatorStatusTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb01)
+- [x] **USB01 · Distinguish USB binding from target acceptance** · P1 · No preceding task
+  - **Open** — [`src/hid_link.cpp`](../group_07_project-main/src/hid_link.cpp) → `hid_uart_observation_json` · [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `usb_gadget_input_observation_json` · [`web/console_status.js`](../group_07_project-main/web/console_status.js) → `consoleInputEvidence` · [`services/kvm-monitor/monitor.py`](../group_07_project-main/services/kvm-monitor/monitor.py) → `input_problem` · [`tests/test_kvm_api.py`](../group_07_project-main/tests/test_kvm_api.py) → `InputEmulatorStatusTest` and `GadgetMediaSwitchTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_kvm_api.InputEmulatorStatusTest`
   - **Implement** — Compare `src/hid_link.cpp`, `src/main.cpp` and `web/console_status.js`. Report bound, attached, transport-ready and target effect separately. Do not claim firmware support from UDC state. Expose an unavailable controller without hiding the BMC path.
   - **First step** — Create an observation table with transport, configured binding, host attachment, last valid emulator report and separately attested input effect. Derive the UI explanation from those fields without changing the existing transport identifier.
