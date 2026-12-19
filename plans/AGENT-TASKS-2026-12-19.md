@@ -123,7 +123,7 @@
 
 <a id="net01"></a>
 
-- [ ] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
+- [x] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
   - **Implement** — Extend the reporting path in `services/kvm-mcp/hub_network.py` to report IPv4 and IPv6 forwarding, interface role and whether isolation is established, unknown or contradicted. Treat missing permissions and firewall data as unknown. Do not modify host routing.
   - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard` with enabled forwarding, explicit isolation, unreadable settings and VPN overlap. Reproduce both flags on without claiming packet reachability.
   - **Write up** — Decision table, including what needs an isolated packet test.
