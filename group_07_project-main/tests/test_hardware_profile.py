@@ -22,6 +22,7 @@ import server as mcp
 import psu
 import agent as hosted  # noqa: E402
 import hardware_profile as hw  # noqa: E402
+import inventory_merge  # noqa: E402
 import test_hub_gateway as gateway  # noqa: E402
 
 FRU = {"Board Mfg": "Supermicro", "Board Product": "X9DRi-LN4+/X9DR3-LN4+",
@@ -91,6 +92,16 @@ def populated_xml():
             'PN="To Be Filled By O.E.M." MAXPOWER="32768 Watts"/></IPMI>').encode()
 
 
+def dmi_record(machine_id, serial, observed_at, product="Shared System", board="Shared Board",
+               recorded_at=None):
+    return {"machine_id": machine_id, "source": "linux_dmi", "observed_at": observed_at,
+            "recorded_at": recorded_at or observed_at, "status": "observed",
+            "system": {"vendor": "Example", "product": product, "serial": serial,
+                       "uuid": "uuid-" + serial.lower()},
+            "board": {"vendor": "Example", "name": board, "serial": "board-" + serial.lower()},
+            "bios": {"version": "1.0"}}
+
+
 class InventoryTest(ProfileCase):
     def test_first_link_through_the_driver_and_fleet_hook(self):
         driver = supermicro.SupermicroDriver({"web": "auto", "host": "example.invalid", "user": "operator",
@@ -153,6 +164,217 @@ class InventoryTest(ProfileCase):
         self.assertEqual(fields["cpu_sockets"]["value"], 2)
         self.profiles.edit("bare", {"board_model": "X10DRU"}, self.version("bare"), "admin")
         self.assertIsNone(self.profiles.view("bare")["fields"]["cpu_sockets"]["value"])
+
+    def test_candidate_order_duplicate_ids_and_duplicate_identity_are_explicit(self):
+        first = dmi_record("target-a", "SN-A", "2026-12-01T10:00:00Z")
+        second = dmi_record("target-b", "SN-B", "2026-12-01T10:05:00Z")
+        missing_id = dict(first)
+        missing_id.pop("machine_id")
+        bmc = {"fru": {"Product Manufacturer": "Example", "Product Name": "Shared System",
+                       "Product Serial": "SN-A"}}
+        machines = [missing_id, second, first]
+        forward = inventory_merge.candidates("x9", machines, bmc)
+        reverse = inventory_merge.candidates("x9", list(reversed(machines)), bmc)
+        self.assertEqual(forward, reverse)
+        self.assertEqual([item["machine_id"] for item in forward], ["target-a", "target-b"])
+        self.assertEqual(forward[0]["status"], "strong")
+        self.assertEqual(forward[0]["observed_at"], "2026-12-01T10:00:00Z")
+        self.assertFalse(forward[0]["automatic_link"])
+        self.assertTrue(forward[0]["review_required"])
+        self.assertEqual(forward[1]["status"], "conflict")
+
+        older = dmi_record("target-a", "SN-A", "2026-12-01T09:00:00Z")
+        newer = dmi_record("target-a", "SN-OTHER", "2026-12-01T11:00:00Z")
+        duplicated = inventory_merge.candidates("x9", [older, newer], bmc)
+        self.assertEqual(len(duplicated), 1)
+        self.assertEqual(duplicated[0]["status"], "unresolved")
+        self.assertTrue(duplicated[0]["duplicate_id"])
+        self.assertIn("serial", duplicated[0]["duplicate_id_conflicts"])
+        self.assertEqual(duplicated, inventory_merge.candidates("x9", [newer, older], bmc))
+
+        twin_one = dmi_record("target-c", "SN-SHARED", "2026-12-01T10:00:00Z")
+        twin_two = dmi_record("target-d", "SN-SHARED", "2026-12-01T10:01:00Z")
+        ambiguous = inventory_merge.candidates(
+            "x9", [twin_one, twin_two],
+            {"fru": {"Product Name": "Shared System", "Product Serial": "SN-SHARED"}})
+        self.assertEqual([item["status"] for item in ambiguous], ["ambiguous", "ambiguous"])
+        self.assertEqual([item["machine_id"] for item in ambiguous], ["target-c", "target-d"])
+        self.assertTrue(all("serial" in item["duplicate_identity"] for item in ambiguous))
+
+        # A duplicated unique identity stays the headline even when a weaker field also disagrees:
+        # the serial match must never be treated as one verified machine by input order or silence.
+        conflicting = inventory_merge.candidates(
+            "x9", [twin_one, twin_two],
+            {"fru": {"Product Name": "Different System", "Product Serial": "SN-SHARED"}})
+        self.assertEqual([item["status"] for item in conflicting], ["ambiguous", "ambiguous"])
+        self.assertTrue(all("model" in item["conflicts"] for item in conflicting))
+
+    def test_merge_preserves_source_identity_and_time_for_each_value(self):
+        dmi = dmi_record("target-a", "DMI-1", "2026-12-01T10:00:00Z",
+                         recorded_at="2026-12-01T10:02:00Z")
+        merged = inventory_merge.merge("x9", "target-a", dmi,
+                                       {"fru": {"Product Serial": "FRU-2"},
+                                        "observed_at": "2026-12-01T10:03:00Z"})
+        self.assertEqual(merged["fields"]["serial"]["value"], "DMI-1")
+        self.assertEqual(merged["fields"]["serial"]["bmc"], "FRU-2")
+        provenance = merged["field_provenance"]["serial"]
+        self.assertEqual(provenance["resolution"], "conflict_linux_dmi_preferred")
+        self.assertEqual(provenance["dmi"]["machine_id"], "target-a")
+        self.assertEqual(provenance["dmi"]["source"], "linux_dmi")
+        self.assertEqual(provenance["dmi"]["observed_at"], "2026-12-01T10:00:00Z")
+        self.assertEqual(provenance["dmi"]["recorded_at"], "2026-12-01T10:02:00Z")
+        self.assertEqual(provenance["bmc"]["source"], "bmc_fru")
+        self.assertEqual(provenance["bmc"]["observed_at"], "2026-12-01T10:03:00Z")
+
+    def test_two_linked_timestamped_inventories_keep_their_own_identity_and_age(self):
+        self.hub.targets["x9"]["inventory_id"] = "target-a"
+        self.hub.targets["twin"]["inventory_id"] = "target-b"
+        self.hub.call = lambda name, args, **kw: ({"fru": {"Product Name": "Shared System",
+                                                          "Board Product": "Shared Board"}}, [])
+        first = dmi_record("target-a", "SN-A", "2026-11-01T10:00:00Z",
+                           recorded_at="2026-11-01T10:02:00Z")
+        second = dmi_record("target-b", "SN-B", "2026-12-01T10:00:00Z",
+                            recorded_at="2026-12-01T10:02:00Z")
+        self.profiles.observe("x9", inventory=first)
+        self.profiles.observe("twin", inventory=second)
+        for server, machine_id, observed in (("x9", "target-a", "2026-11-01T10:00:00Z"),
+                                             ("twin", "target-b", "2026-12-01T10:00:00Z")):
+            view = self.profiles.view(server)
+            system = view["fields"]["system_model"]
+            self.assertEqual((system["value"], system["source"], system["state"]),
+                             ("Shared System", "inventory", "known"))
+            self.assertEqual(system["machine_id"], machine_id)
+            self.assertEqual(system["observed_at"], observed)
+            self.assertIsInstance(system["age_s"], int)
+            evidence = {entry["source"]: entry for entry in system["evidence"]}
+            self.assertEqual(evidence["inventory"]["machine_id"], machine_id)
+            self.assertEqual(evidence["inventory"]["observed_at"], observed)
+            self.assertEqual(evidence["fru"]["value"], "Shared System")
+            self.assertIsInstance(evidence["fru"]["age_s"], int)
+            self.assertEqual(view["inventory"]["machine_id"], machine_id)
+            self.assertEqual(view["inventory"]["link"], "explicit")
+            self.assertEqual(view["inventory"]["read"], "observed")
+            self.assertEqual(view["inventory"]["observed_at"], observed)
+
+    def test_missing_or_duplicated_inventory_id_never_uses_unverified_inventory(self):
+        data, meta = self.profiles.read_inventory_detailed("bare", "", "http://console.invalid")
+        self.assertIsNone(data)
+        self.assertEqual(meta["read"], "missing")
+        self.hub.targets["bare"]["inventory_id"] = 42
+        data, meta = self.profiles.read_inventory_detailed("bare", "", "http://console.invalid")
+        self.assertIsNone(data)
+        self.assertEqual(meta["read"], "missing")
+        self.hub.targets["bare"].pop("inventory_id")
+
+        inventory = dmi_record("target-a", "SN-A", "2026-12-01T10:00:00Z")
+        self.hub.targets["x9"]["inventory_id"] = "target-a"
+        self.hub.targets["twin"]["inventory_id"] = "target-a"
+        self.hub.call = lambda name, args, **kw: ({"fru": {}}, [])
+        self.profiles.observe("x9", inventory=inventory)
+        view = self.profiles.view("x9")
+        self.assertEqual(view["inventory"]["link"], "ambiguous")
+        self.assertFalse(view["inventory"]["evidence_active"])
+        self.assertIn("multiple servers", view["inventory_warning"])
+        self.assertEqual(view["fields"]["system_model"]["state"], "unknown")
+        data, meta = self.profiles.read_inventory_detailed("x9", "", "http://console.invalid")
+        self.assertIsNone(data)
+        self.assertEqual(meta["read"], "ambiguous")
+
+    def test_duplicate_binding_suspends_but_does_not_erase_verified_inventory(self):
+        self.hub.targets["x9"]["inventory_id"] = "target-a"
+        self.hub.call = lambda name, args, **kw: ({"fru": {}}, [])
+        inventory = dmi_record("target-a", "SN-A", "2026-12-01T10:00:00Z",
+                               recorded_at="2026-12-01T10:02:00Z")
+        self.profiles.observe("x9", inventory=inventory)
+        self.assertEqual(self.profiles.view("x9")["fields"]["system_model"]["source"], "inventory")
+
+        self.hub.targets["twin"]["inventory_id"] = "target-a"
+        view = self.profiles.view("x9")
+        self.assertEqual(view["inventory"]["link"], "ambiguous")
+        self.assertFalse(view["inventory"]["evidence_active"])
+        self.assertEqual(view["fields"]["system_model"]["state"], "unknown")
+
+        self.hub.targets["twin"].pop("inventory_id")
+        view = self.profiles.view("x9")
+        system = view["fields"]["system_model"]
+        self.assertEqual((system["value"], system["source"], system["machine_id"]),
+                         ("Shared System", "inventory", "target-a"))
+        self.assertEqual(system["observed_at"], "2026-12-01T10:00:00Z")
+        self.assertEqual(system["recorded_at"], "2026-12-01T10:02:00Z")
+
+    def test_legacy_unidentified_inventory_observation_never_becomes_verified(self):
+        self.profiles.path.parent.mkdir(parents=True, exist_ok=True)
+        self.profiles.path.write_text(json.dumps({"servers": {"x9": {
+            "version": 1,
+            "observed": {"system_model": {"value": "Legacy Inventory System", "source": "inventory",
+                                          "at": "2026-12-01T10:00:00Z"}}}}}))
+        self.assertEqual(self.profiles.view("x9")["fields"]["system_model"]["state"], "unknown")
+        self.hub.targets["x9"]["inventory_id"] = "target-a"
+        self.assertEqual(self.profiles.view("x9")["fields"]["system_model"]["state"], "unknown")
+
+    def test_fru_and_smbios_disagreement_is_unresolved_with_both_sources(self):
+        self.hub.call = lambda name, args, **kw: ({"fru": {"Product Name": "FRU System"},
+                                                  "smbios": {"system_model": "SMBIOS System"}}, [])
+        result = self.profiles.observe("bare")
+        self.assertIn("system_model", result["conflicts"])
+        field = self.profiles.view("bare")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"], field["state"]), (None, None, "unknown"))
+        self.assertTrue(field["conflict"])
+        self.assertEqual(field["resolution"], "unresolved_hardware_conflict")
+        evidence = {entry["source"]: entry for entry in field["evidence"]}
+        self.assertEqual(evidence["fru"]["value"], "FRU System")
+        self.assertEqual(evidence["smbios"]["value"], "SMBIOS System")
+        self.assertIsInstance(evidence["fru"]["age_s"], int)
+        self.assertIsInstance(evidence["smbios"]["age_s"], int)
+
+    def test_repeated_identical_scan_refreshes_last_seen_without_a_new_value_revision(self):
+        self.hub.call = lambda name, args, **kw: ({"fru": {"Product Name": "Stable System"}}, [])
+        self.profiles.observe("bare")
+        version = self.version("bare")
+        first = self.profiles.view("bare")["fields"]["system_model"]
+        self.assertEqual(first["observed_at"], hw.now_iso(1_800_000_000.0))
+
+        self.now += 60
+        self.profiles.observe("bare")
+        second = self.profiles.view("bare")["fields"]["system_model"]
+        self.assertEqual(self.version("bare"), version)
+        self.assertEqual(second["observed_at"], first["observed_at"])
+        self.assertEqual(second["last_seen_at"], hw.now_iso(1_800_000_060.0))
+
+    def test_failed_scan_and_stale_fru_do_not_replace_manual_values(self):
+        self.hub.call = lambda name, args, **kw: ({"fru": {"Product Name": "Stale FRU System"},
+                                                  "smbios": {"system_model": "SMBIOS System"}}, [])
+        self.profiles.observe("bare")
+        view, _ = self.profiles.edit("bare", {"system_model": "Reviewed System"}, self.version("bare"), "alice")
+        self.assertEqual(view["fields"]["system_model"]["source"], "manual")
+        self.hub.call = Mock(side_effect=TimeoutError("timed out"))
+        self.profiles.observe("bare")
+        field = self.profiles.view("bare")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"], field["by"]), ("Reviewed System", "manual", "alice"))
+        self.assertTrue(self.profiles.view("bare")["scan_warning"])
+
+        self.hub.call = lambda name, args, **kw: ({"fru": {"Product Name": "Even Older FRU System"}}, [])
+        self.profiles.observe("bare")
+        field = self.profiles.view("bare")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"]), ("Reviewed System", "manual"))
+        self.assertTrue(field["read_conflict"])
+        self.assertIn({"value": "Even Older FRU System", "source": "fru"},
+                      [{"value": entry["value"], "source": entry["source"]} for entry in field["read_values"]])
+
+    def test_inventory_timeout_is_reported_and_preserves_manual_values(self):
+        self.hub.targets["x9"]["inventory_id"] = "target-a"
+        self.profiles.edit("x9", {"system_model": "Reviewed System"}, self.version("x9"), "alice")
+        with patch.object(hw.urllib.request, "urlopen", side_effect=TimeoutError("timed out")):
+            data, meta = self.profiles.read_inventory_detailed("x9", "", "http://console.invalid")
+        self.assertIsNone(data)
+        self.assertEqual(meta["read"], "timeout")
+        self.hub.call = lambda name, args, **kw: ({"fru": {}}, [])
+        self.profiles.observe("x9", inventory=data, inventory_meta=meta)
+        view = self.profiles.view("x9")
+        self.assertEqual(view["inventory"]["read"], "timeout")
+        self.assertIn("timed out", view["inventory_warning"])
+        self.assertEqual((view["fields"]["system_model"]["value"], view["fields"]["system_model"]["source"]),
+                         ("Reviewed System", "manual"))
 
     def test_failed_web_inventory_retries_and_preserves_fru(self):
         self.hub.call = Mock(side_effect=[({"fru": {"Board Product": "X9SPU-F"}, "smbios_error": "failed"}, []),

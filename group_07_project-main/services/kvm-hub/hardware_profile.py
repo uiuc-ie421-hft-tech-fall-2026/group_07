@@ -28,15 +28,20 @@ Profiles live in <state dir>/hardware-profiles.json, written atomically. Every c
 server's version; an edit names the version it was made from, and an older one is refused (409).
 """
 
+import calendar
 import collections
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+
+from inventory_merge import link_state as inventory_link_state
 
 FILE_NAME = "hardware-profiles.json"
 # Exact identifiers only. Physical capacities are independent of BIOS population.
@@ -58,6 +63,40 @@ MAX_OUTPUT_TOKENS = 1200
 MAX_REASON = 200
 PLACEHOLDERS = {"", "to be filled by o.e.m.", "default string", "unspecified", "unknown", "none", "n/a", "na",
                 "0123456789", "system product name", "system serial number", "not specified", "oem", "x"}
+
+# Precedence between hardware-read sources applies only when their values agree or when a
+# human-confirmed value needs a single backwards-compatible ``read_value`` summary.  Conflicting
+# unconfirmed hardware readings are never collapsed into one silently: the field is unresolved and
+# every reading remains visible with its source and timestamps.  The reviewed rescue inventory is the
+# strongest host identity source because it is target-side DMI behind an explicit inventory_id link;
+# FRU data is weaker because it can describe what was programmed into the BMC rather than the host now.
+DEFAULT_SOURCE_ORDER = ("inventory", "smbios", "redfish", "fru", "bmc", "config")
+FIELD_SOURCE_ORDER = {
+    "board_model": DEFAULT_SOURCE_ORDER,
+    "system_model": DEFAULT_SOURCE_ORDER,
+    "chassis_model": ("redfish", "fru", "inventory", "smbios", "bmc", "config"),
+    "psu_expected": ("redfish", "smbios", "inventory", "fru", "bmc", "config"),
+    "bmc_generation": ("bmc", "redfish", "fru", "inventory", "smbios", "config"),
+    "vga_capture": ("config", "inventory", "smbios", "redfish", "fru", "bmc"),
+}
+
+
+def iso_seconds(value):
+    """UTC Z timestamp -> epoch seconds, or None. Inventory JSON uses this bounded format."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return calendar.timegm(time.strptime(value, "%Y-%m-%dT%H:%M:%SZ"))
+    except (ValueError, TypeError):
+        return None
+
+
+def same_value(left, right):
+    """Case/space-insensitive comparison for text identity; exact comparison otherwise."""
+    if isinstance(left, str) and isinstance(right, str):
+        return " ".join(left.split()).casefold() == " ".join(right.split()).casefold()
+    return left == right
+
 
 # One entry per fact. type: text (max chars), int (min, max) or choice (choices). `ai`: the model may
 # guess it. `default`: the stock assumption when nothing else is known.
@@ -287,7 +326,8 @@ class HardwareProfiles:
     @staticmethod
     def _record(data, server):
         record = data["servers"].setdefault(server, {})
-        for key, empty in (("version", 0), ("fields", {}), ("observed", {}), ("skipped", []), ("lookup", {})):
+        for key, empty in (("version", 0), ("fields", {}), ("observed", {}), ("observations", {}),
+                           ("skipped", []), ("lookup", {})):
             record.setdefault(key, empty)
         return record
 
@@ -308,30 +348,135 @@ class HardwareProfiles:
         target = self.hub.targets.get(server) or {}
         return {"vga_capture": {"value": "yes", "source": "config", "at": None}} if target.get("capture") else {}
 
+    @staticmethod
+    def _source_rank(field, source):
+        order = FIELD_SOURCE_ORDER.get(field, DEFAULT_SOURCE_ORDER)
+        try:
+            return order.index(source)
+        except ValueError:
+            return len(order)
+
+    @staticmethod
+    def _ordered_readings(field, entries):
+        return sorted(entries, key=lambda entry: (HardwareProfiles._source_rank(field, entry.get("source")),
+                                                  str(entry.get("source") or "")))
+
+    @staticmethod
+    def _select_reading(field, entries):
+        ordered = HardwareProfiles._ordered_readings(field, entries)
+        if not ordered:
+            return None, [], False
+        conflict = any(not same_value(ordered[0].get("value"), entry.get("value")) for entry in ordered[1:])
+        return ordered[0], ordered, conflict
+
+    def _public_reading(self, entry):
+        result = {}
+        for key in ("value", "source", "at", "observed_at", "recorded_at", "last_seen_at", "machine_id"):
+            if entry.get(key) is not None:
+                result[key] = entry[key]
+        stamp = iso_seconds(entry.get("observed_at") or entry.get("at"))
+        if stamp is not None:
+            result["age_s"] = max(0, int(self.clock() - stamp))
+        return result
+
+    def _stored_readings(self, server, record):
+        """Active hardware-read evidence by field.
+
+        Inventory evidence is active only while its machine ID is bound to exactly this one
+        server.  A missing, changed or duplicated inventory_id never erases the stored evidence,
+        but also cannot keep using it as if the binding were still verified.
+        """
+        link = inventory_link_state(server, self.hub.targets)
+        active_inventory = link["machine_id"] if link["linked"] else None
+        readings = {}
+
+        def add(field, entry, replace=False):
+            if field not in FIELDS or not isinstance(entry, dict) or entry.get("value") is None:
+                return
+            source = entry.get("source")
+            if not isinstance(source, str) or not source:
+                return
+            if source == "inventory" and (not active_inventory or entry.get("machine_id") != active_inventory):
+                return
+            copied = {key: entry[key] for key in
+                      ("value", "source", "at", "observed_at", "recorded_at", "last_seen_at", "machine_id")
+                      if key in entry}
+            entries = readings.setdefault(field, [])
+            if replace:
+                entries[:] = [old for old in entries if old.get("source") != source]
+            if not any(old.get("source") == source for old in entries):
+                entries.append(copied)
+
+        observations = record.get("observations") or {}
+        if isinstance(observations, dict):
+            for field, by_source in observations.items():
+                if not isinstance(by_source, dict):
+                    continue
+                for entry in by_source.values():
+                    add(field, entry)
+        # Profiles written before observations were split by source have one winner in `observed`.
+        # Import it as evidence without letting it hide a newer same-source observation.
+        legacy = record.get("observed") or {}
+        if isinstance(legacy, dict):
+            for field, entry in legacy.items():
+                add(field, entry)
+        for field, entry in self._config_observed(server).items():
+            add(field, entry, replace=True)
+        return readings
+
+    def _evidence(self, entries):
+        return [self._public_reading(entry) for entry in entries]
+
     def _effective(self, server, record):
-        """field -> entry with its state (known, guessed, unknown)."""
-        observed = dict(record.get("observed") or {})
-        observed.update(self._config_observed(server))
+        """field -> entry with its state (known, guessed, unknown).
+
+        Manual and confirmed values outrank every scan.  Unconfirmed hardware readings must agree
+        before they become a known value; a disagreement is explicit evidence, not a coin flip.
+        """
+        readings = self._stored_readings(server, record)
         defaults = self._defaults(server)
         result = {}
         for field, spec in FIELDS.items():
             stored = (record.get("fields") or {}).get(field)
+            entries = readings.get(field, [])
+            selected, ordered, read_conflict = self._select_reading(field, entries)
             entry = None
+            unresolved = None
             if stored and (stored.get("source") == "manual" or stored.get("confirmed")):
                 entry = dict(stored)
-            elif field in observed:
-                entry = dict(observed[field])
+            elif entries:
+                if read_conflict:
+                    unresolved = {"label": spec["label"], "value": None, "source": None, "state": "unknown",
+                                  "conflict": True, "resolution": "unresolved_hardware_conflict",
+                                  "evidence": self._evidence(ordered)}
+                else:
+                    entry = self._public_reading(selected)
+                    if len(ordered) > 1:
+                        entry["evidence"] = self._evidence(ordered)
+                        entry["conflict"] = False
+                        entry["resolution"] = "agreeing_hardware_sources"
             elif stored:
                 entry = dict(stored)
             elif field in defaults:
                 entry = dict(defaults[field])
+            if unresolved is not None:
+                result[field] = unresolved
+                continue
             if entry is None or entry.get("value") is None:
                 result[field] = {"label": spec["label"], "value": None, "source": None, "state": "unknown"}
                 continue
             known = entry.get("source") in KNOWN_SOURCES or entry.get("confirmed")
             entry.update(label=spec["label"], state="known" if known else "guessed")
-            if field in observed and entry.get("source") != observed[field].get("source"):
-                entry["read_value"] = {"value": observed[field].get("value"), "source": observed[field].get("source")}
+            if entries and entry.get("source") != selected.get("source"):
+                # Keep the legacy singular shape exactly, and put timestamps and alternatives in
+                # read_values.  A scan can disagree with a person, but it cannot replace the person.
+                entry["read_value"] = {"value": selected.get("value"), "source": selected.get("source")}
+                if len(ordered) > 1:
+                    entry["read_values"] = self._evidence(ordered)
+                if read_conflict:
+                    entry["read_conflict"] = True
+            elif entries and len(ordered) > 1 and "evidence" not in entry:
+                entry["evidence"] = self._evidence(ordered)
             result[field] = entry
         board = result["board_model"]
         if board["state"] == "known":
@@ -379,6 +524,36 @@ class HardwareProfiles:
                          + ": check the BMC's fan sensor thresholds; the fan controller does not use this range yet.")
         return notes
 
+    def _inventory_view(self, server, record):
+        """Current inventory binding plus the last read attempt's provenance."""
+        link = inventory_link_state(server, self.hub.targets)
+        stored = record.get("inventory") or {}
+        if not isinstance(stored, dict):
+            stored = {}
+        view = {"machine_id": link["machine_id"], "link": link["status"], "servers": link["servers"],
+                "linked": link["linked"], "read": "not_read", "evidence_active": link["linked"]}
+        if stored.get("machine_id") == link["machine_id"]:
+            for key in ("read", "read_at", "observed_at", "recorded_at", "source", "error"):
+                if stored.get(key) is not None:
+                    view[key] = stored[key]
+        return view
+
+    @staticmethod
+    def _inventory_warning(inventory):
+        if inventory["link"] == "ambiguous":
+            servers = ", ".join(inventory.get("servers") or [])
+            return (f"inventory_id {inventory['machine_id']} is configured on multiple servers "
+                    f"({servers}); rescue-inventory evidence is inactive")
+        if inventory.get("read") == "timeout":
+            return "the linked rescue inventory read timed out; prior inventory values were kept"
+        if inventory.get("read") == "not_found":
+            return "the linked rescue inventory ID was not found; prior inventory values were kept"
+        if inventory.get("read") == "mismatch":
+            return "the inventory API answered with a different machine ID; inventory evidence is inactive"
+        if inventory.get("read") in ("invalid", "unavailable", "error"):
+            return "the linked rescue inventory could not be read; prior inventory values were kept"
+        return None
+
     def view(self, server, can_edit=False, data=None):
         if server not in self.hub.targets:
             raise HardwareError("server not found", 404)
@@ -388,12 +563,15 @@ class HardwareProfiles:
         open_, skipped = self._questions(server, fields, record)
         lookup = dict(record.get("lookup") or {})
         lookup.pop("auto", None)
+        inventory = self._inventory_view(server, record)
         return {"server": server, "version": record["version"], "fields": fields, "questions": open_,
                 "skipped": skipped, "info_needed": len(open_), "notes": self._notes(server, fields),
                 "lookup": lookup, "updated": record.get("updated"), "updated_by": record.get("updated_by"),
                 "first_scan": "scan_due" not in record, "scanning": server in self.scanning,
                 "smbios": record.get("smbios"), "smbios_at": record.get("smbios_at"),
-                "scan_warning": record.get("scan_warning"), "can_edit": bool(can_edit)}
+                "scan_warning": record.get("scan_warning"),
+                "inventory": inventory, "inventory_warning": self._inventory_warning(inventory),
+                "can_edit": bool(can_edit)}
 
     def info_needed(self, server):
         """{open, questions} for the Servers page's warning triangle."""
@@ -556,6 +734,48 @@ class HardwareProfiles:
 
     # Facts read from the hardware
 
+    def _refresh_legacy_observed(self, record):
+        """Maintain the pre-split observed winner for readers of old state files.
+
+        New code reads ``observations`` and resolves conflicts itself.  The legacy mirror is only a
+        compatibility summary, never the authority.
+        """
+        observations = record.get("observations") or {}
+        legacy = record.setdefault("observed", {})
+        for field, by_source in observations.items():
+            if not isinstance(by_source, dict):
+                continue
+            selected, _, _ = self._select_reading(field, list(by_source.values()))
+            if selected:
+                legacy[field] = {key: selected[key] for key in
+                                 ("value", "source", "at", "observed_at", "recorded_at", "machine_id")
+                                 if key in selected}
+
+    def _store_observation(self, record, field, entry):
+        """Store one source's reading.  Return True only when identity/value provenance changed."""
+        observations = record.setdefault("observations", {})
+        if not isinstance(observations, dict):
+            observations = record["observations"] = {}
+        by_source = observations.setdefault(field, {})
+        if not isinstance(by_source, dict):
+            by_source = observations[field] = {}
+        source = entry["source"]
+        current = by_source.get(source)
+        # A repeated BMC reading confirms the first observation; it is not a new value merely
+        # because the scan happened later.  Inventory snapshots are different: their target-side
+        # observed/recorded timestamps are the identity evidence itself and must be updated.
+        identity_keys = ("value", "source", "machine_id")
+        if source == "inventory":
+            identity_keys += ("observed_at", "recorded_at")
+        if isinstance(current, dict) and all(current.get(key) == entry.get(key) for key in identity_keys):
+            if entry.get("last_seen_at") and current.get("last_seen_at") != entry.get("last_seen_at"):
+                current["last_seen_at"] = entry["last_seen_at"]
+            self._refresh_legacy_observed(record)
+            return False
+        by_source[source] = dict(entry)
+        self._refresh_legacy_observed(record)
+        return True
+
     def observe_value(self, server, field, value, source):
         """Record a fact read from the hardware (only when it changed)."""
         try:
@@ -567,98 +787,151 @@ class HardwareProfiles:
         with self.lock:
             data = self._load()
             record = self._record(data, server)
-            current = record["observed"].get(field)
-            if current and current.get("value") == value and current.get("source") == source:
+            at = now_iso(self.clock())
+            changed = self._store_observation(record, field, {"value": value, "source": source, "at": at,
+                                                              "observed_at": at, "last_seen_at": at})
+            if not changed:
                 return False
-            record["observed"][field] = {"value": value, "source": source, "at": now_iso(self.clock())}
             record["version"] += 1
             self._save(data)
             return True
 
-    def observe(self, server, caller=None, inventory=None):
+    def observe(self, server, caller=None, inventory=None, inventory_meta=None):
         """Coalesce simultaneous panel and fleet scans without holding the lock during I/O."""
         with self.lock:
             if server in self.scanning:
                 return {"read": {}, "changed": [], "error": "Inventory scan in progress"}
             self.scanning.add(server)
         try:
-            return self._scan(server, caller, inventory)
+            return self._scan(server, caller, inventory, inventory_meta)
         finally:
             with self.lock:
                 self.scanning.discard(server)
 
-    def _scan(self, server, caller, inventory):
+    def _scan(self, server, caller, inventory, inventory_meta=None):
         facts = {}
         try:
             result, _ = self.hub.call("get_inventory", {"server": server, "smbios": True},
                                       caller=caller or {"name": "hardware-profile", "access": "read"})
         except Exception as error:  # a BMC that does not answer leaves the profile as it was
             result = {"error": str(error)}
+        now = self.clock()
+        scan_at = now_iso(now)
+
+        def add(field, value, origin, **provenance):
+            if value in (None, ""):
+                return
+            facts.setdefault(field, []).append({"value": value, "source": origin, **provenance})
+
+        read_now = {"at": scan_at, "observed_at": scan_at, "last_seen_at": scan_at}
         found = self.hub.detections.get(server) or {}
         identity = found.get("identity") or {}
         fru = {**(identity.get("fru") or {}), **(result.get("fru") or {})}
         info = result.get("smbios") or {}
         source = "redfish" if (self.hub.drivers.get(server) and
                                getattr(self.hub.drivers[server], "family", "") == "redfish") else "fru"
-        facts["board_model"] = (clean_text(fru.get("Board Product")) or clean_text(fru.get("Board Part Number")),
-                                source)
-        facts["chassis_model"] = (clean_text(fru.get("Chassis Part Number")), source)
-        facts["system_model"] = (clean_text(fru.get("Product Part Number")) or clean_text(fru.get("Product Name")),
-                                 source)
+        add("board_model", clean_text(fru.get("Board Product")) or clean_text(fru.get("Board Part Number")),
+            source, **read_now)
+        add("chassis_model", clean_text(fru.get("Chassis Part Number")), source, **read_now)
+        add("system_model", clean_text(fru.get("Product Part Number")) or clean_text(fru.get("Product Name")),
+            source, **read_now)
         if info.get("psu_expected"):
-            facts["psu_expected"] = (info["psu_expected"], "smbios")
-        if not facts["system_model"][0]:
-            facts["system_model"] = (clean_text(info.get("system_model")), "smbios")
+            add("psu_expected", info["psu_expected"], "smbios", **read_now)
+        # FRU and the BMC's SMBIOS page are separate evidence.  Keep both even when they disagree;
+        # resolution happens in _effective, never by overwriting one with the other here.
+        add("system_model", clean_text(info.get("system_model")), "smbios", **read_now)
         driver = self.hub.drivers.get(server)
         family = found.get("family") or getattr(driver, "family", None)
         if family:
-            facts["bmc_generation"] = (clean_text(family), "bmc")
-        if not facts["board_model"][0]:
+            add("bmc_generation", clean_text(family), "bmc", **read_now)
+        if not facts.get("board_model"):
             board_name = clean_text(identity.get("board")) or clean_text(getattr(driver, "board", None))
-            if board_name != facts["system_model"][0]:
-                facts["board_model"] = (board_name, "bmc")
-        if isinstance(inventory, dict):
+            system_values = [entry["value"] for entry in facts.get("system_model", [])]
+            if board_name and board_name not in system_values:
+                add("board_model", board_name, "bmc", **read_now)
+
+        link = inventory_link_state(server, self.hub.targets)
+        inventory_valid = (isinstance(inventory, dict) and inventory.get("source") == "linux_dmi" and
+                           link["linked"] and inventory.get("machine_id") == link["machine_id"])
+        if inventory_valid:
             board = inventory.get("board") or {}
             system = inventory.get("system") or {}
-            if not facts["board_model"][0]:
-                facts["board_model"] = (clean_text(board.get("name") or board.get("product")), "inventory")
-            if not facts["system_model"][0]:
-                facts["system_model"] = (clean_text(system.get("product")), "inventory")
+            provenance = {"at": scan_at, "observed_at": inventory.get("observed_at"),
+                          "recorded_at": inventory.get("recorded_at"), "last_seen_at": scan_at,
+                          "machine_id": inventory.get("machine_id")}
+            add("board_model", clean_text(board.get("name") or board.get("product")), "inventory", **provenance)
+            add("system_model", clean_text(system.get("product")), "inventory", **provenance)
+
         # Publish the scan as one revision, leaving manual and confirmed overrides intact.
         changed = []
-        now = self.clock()
         with self.lock:
             data = self._load()
             record = self._record(data, server)
-            for field, (value, origin) in facts.items():
-                if not value:
-                    continue
-                try:
-                    value = validate_value(field, value)
-                except HardwareError:
-                    continue
-                previous = record["observed"].get(field, {})
-                if previous.get("value") != value or previous.get("source") != origin:
-                    record["observed"][field] = dict(value=value, source=origin, at=now_iso(now))
-                    changed.append(field)
+            for field, entries in facts.items():
+                for reading in entries:
+                    try:
+                        value = validate_value(field, reading.get("value"))
+                    except HardwareError:
+                        continue
+                    if value is None:
+                        continue
+                    stored_reading = dict(reading, value=value)
+                    stored_reading.setdefault("at", scan_at)
+                    stored_reading.setdefault("last_seen_at", scan_at)
+                    if self._store_observation(record, field, stored_reading) and field not in changed:
+                        changed.append(field)
             if changed or (info and record.get("smbios") != info):
                 record["version"] += 1
             if info:
-                record.update(smbios=info, smbios_at=now_iso(now))
+                record.update(smbios=info, smbios_at=scan_at)
+
+            if inventory is not None or inventory_meta is not None:
+                meta = dict(inventory_meta or {})
+                read = meta.get("read")
+                if inventory_valid and read in (None, "not_read"):
+                    read = "observed"
+                elif inventory is not None and not inventory_valid:
+                    if not isinstance(inventory, dict):
+                        read = "invalid"
+                    elif inventory.get("machine_id") != link["machine_id"]:
+                        read = "mismatch"
+                    elif not link["linked"]:
+                        read = "inactive"
+                    else:
+                        read = "invalid"
+                inventory_record = {"machine_id": link["machine_id"], "link": link["status"],
+                                    "servers": link["servers"], "read": read or "not_read",
+                                    "read_at": scan_at}
+                if inventory_valid:
+                    inventory_record.update(observed_at=inventory.get("observed_at"),
+                                            recorded_at=inventory.get("recorded_at"),
+                                            source=inventory.get("source"))
+                if meta.get("error"):
+                    inventory_record["error"] = meta["error"]
+                record["inventory"] = inventory_record
+
             warning = None
             if result.get("smbios_error"):
                 warning = "Web inventory unavailable. Check the BMC web settings and retry."
             elif result.get("error"):
                 warning = "Could not read the BMC hardware identity."
-            elif not info and not any(facts[key][0] for key in ("system_model", "chassis_model", "board_model")):
+            elif not info and not any(facts.get(key) for key in ("system_model", "chassis_model", "board_model")):
                 warning = "The BMC returned no hardware identity."
             retry = OBSERVE_EVERY_S if not warning else (3600 if result.get("smbios_error") == "auth" else 300)
             record.update(scan_warning=warning, scan_due=now + retry)
             if not warning or info:
                 record["observed_at"] = now
             self._save(data)
-        return {"read": {field: value for field, (value, _) in facts.items() if value},
-                "changed": changed, "error": warning}
+
+        read = {}
+        conflicts = []
+        for field, entries in facts.items():
+            if not entries:
+                continue
+            read[field] = entries[0]["value"]
+            if any(not same_value(entries[0]["value"], entry["value"]) for entry in entries[1:]):
+                conflicts.append(field)
+        return {"read": read, "changed": changed, "conflicts": conflicts, "error": warning}
 
     # The model's lookup
 
@@ -882,9 +1155,11 @@ class HardwareProfiles:
             return 200, self.view(server, admin)
         if action == "observe" and method == "POST":
             # Any signed-in role: it only reads the BMC's FRU and the rescue inventory, as the
-            # inventory routes do.
-            inventory = self.read_inventory(server, cookie, auth_url)
-            result = self.observe(server, caller={"name": "console:" + actor, "access": "read"}, inventory=inventory)
+            # inventory routes do.  The inventory metadata is kept even when the read times out so
+            # the profile can say that prior values were retained rather than silently disappearing.
+            inventory, inventory_meta = self.read_inventory_detailed(server, cookie, auth_url)
+            result = self.observe(server, caller={"name": "console:" + actor, "access": "read"},
+                                  inventory=inventory, inventory_meta=inventory_meta)
             return 200, dict(self.view(server, admin), observed=result)
         if not admin:
             return 403, {"error": "admin role required"}
@@ -919,18 +1194,64 @@ class HardwareProfiles:
             self.lookup_soon(server)
         return 200, view
 
-    def read_inventory(self, server, cookie, auth_url):
-        """The rescue image's DMI inventory for a target with inventory_id, through kvm-web, or None."""
-        machine = (self.hub.targets.get(server) or {}).get("inventory_id")
-        if not machine or not auth_url:
-            return None
-        request = urllib.request.Request(auth_url + "/api/inventory/" + machine, headers={"Cookie": cookie or ""})
+    def read_inventory_detailed(self, server, cookie, auth_url):
+        """(inventory, metadata) for an explicitly and uniquely linked rescue DMI record.
+
+        A missing ID, duplicated binding, timeout, 404, malformed answer or machine-ID mismatch is
+        metadata, not silence.  Only a successful answer for the configured ID is returned as data.
+        """
+        link = inventory_link_state(server, self.hub.targets)
+        meta = {"machine_id": link["machine_id"], "link": link["status"], "servers": link["servers"],
+                "read": "not_read"}
+        if not link["machine_id"]:
+            meta["read"] = "missing"
+            return None, meta
+        if not link["linked"]:
+            meta["read"] = "ambiguous"
+            return None, meta
+        if not auth_url:
+            meta.update(read="unavailable", error="console inventory API unavailable")
+            return None, meta
+        machine = link["machine_id"]
+        request = urllib.request.Request(auth_url + "/api/inventory/" + urllib.parse.quote(machine, safe=""),
+                                         headers={"Cookie": cookie or ""})
         try:
             with urllib.request.urlopen(request, timeout=8) as response:
                 data = json.loads(response.read(1 << 20))
-        except (urllib.error.URLError, OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) else None
+        except urllib.error.HTTPError as error:
+            meta.update(read="not_found" if error.code == 404 else "error",
+                        error=f"inventory HTTP {error.code}")
+            return None, meta
+        except (TimeoutError, socket.timeout) as error:
+            meta.update(read="timeout", error=str(error) or "inventory read timed out")
+            return None, meta
+        except urllib.error.URLError as error:
+            reason = getattr(error, "reason", error)
+            timeout = isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower()
+            meta.update(read="timeout" if timeout else "error", error=str(reason)[:200])
+            return None, meta
+        except (OSError, ValueError) as error:
+            meta.update(read="error", error=str(error)[:200])
+            return None, meta
+        if not isinstance(data, dict):
+            meta.update(read="invalid", error="inventory answer was not an object")
+            return None, meta
+        if data.get("machine_id") != machine:
+            meta.update(read="mismatch", error="inventory answer machine_id did not match the explicit link")
+            return None, meta
+        if data.get("source") != "linux_dmi":
+            meta.update(read="invalid", error="inventory answer was not a linux_dmi snapshot")
+            return None, meta
+        meta["read"] = "observed"
+        for key in ("observed_at", "recorded_at", "source"):
+            if isinstance(data.get(key), str):
+                meta[key] = data[key]
+        return data, meta
+
+    def read_inventory(self, server, cookie, auth_url):
+        """The rescue image's DMI inventory for a target with inventory_id, through kvm-web, or None."""
+        data, _ = self.read_inventory_detailed(server, cookie, auth_url)
+        return data
 
 
 def etag(version):

@@ -16,13 +16,22 @@ The receiver checks addresses, not passwords:
 
 - Only the hub itself can read the stream from MediaMTX: the snapshot service,
   and Caddy for signed-in browsers. A reader from any other address is refused.
-- Only `KVM_CAPTURE_NODE_IP` may publish. It is one address, or a
-  comma-separated list of addresses and ranges such as
-  `192.168.50.2,10.0.0.0/24`. A host name is not accepted, and a value MediaMTX
-  cannot parse stops `kvm-stream` with the reason in its journal.
-- While `KVM_CAPTURE_NODE_IP` is empty, any host that can reach port 8554 can
-  publish the console video, and `kvm-stream` logs a warning each time it
-  starts.
+- Only entries in the publisher allowlist may publish. `KVM_CAPTURE_NODE_IP`
+  is that list: one address, or comma-separated addresses and ranges such as
+  `192.168.50.2,10.0.0.0/24`. A host name is not accepted.
+- Remote mode requires that list. If it is missing, whitespace-only or
+  malformed, `start_stream.sh` refuses before launching MediaMTX, so port 8554
+  is never opened to every publisher. The reason is in the `kvm-stream`
+  journal.
+
+**Migration from warning-only releases.** Populate `KVM_CAPTURE_NODE_IP` in
+`/etc/kvm/capture-hub.env` before restarting `kvm-stream` or activating a
+release containing this change. Without that prerequisite the remote receiver
+does not start at all; earlier releases started it with a warning and left
+publishing open. `KVM_CAPTURE_NODE_IP` is the documented setting. An existing
+explicit `MTX_PATHS_HDMI_PUBLISHIPS` override remains valid only as a fallback
+when the documented setting is empty or whitespace-only, must pass the same
+validation, and should be migrated; when both are set, `KVM_CAPTURE_NODE_IP` wins.
 
 The stream is not encrypted, and an address is weak proof of who is sending on a
 shared network, so still keep port 8554 on a private link to the capture node.
