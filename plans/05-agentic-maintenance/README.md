@@ -13,6 +13,8 @@
 | [01-observation-tooling.md](01-observation-tooling.md) | Frame grab, telemetry fusion, tool API the agent can call |
 | [02-diagnosis-vlm.md](02-diagnosis-vlm.md) | On-device screen classification + remote reasoning |
 | [03-remediation-supervision.md](03-remediation-supervision.md) | Playbooks, verify loops, approval gates, eval |
+| [AGENT-DELEGATION.md](AGENT-DELEGATION.md) | Delegation policy design, offline permission preview, and execution contract |
+| [KVM-MAIN-REVIEW-2026-12-16.md](KVM-MAIN-REVIEW-2026-12-16.md) | Dated review of approval, scheduling, recovery, inventory, and console integration |
 
 ## Success criteria
 
