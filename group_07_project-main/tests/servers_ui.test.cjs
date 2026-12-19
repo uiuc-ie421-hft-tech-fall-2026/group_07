@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink } = require("../web/servers.js");
+const { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink, powerIndicator } = require("../web/servers.js");
 
 test("server states map to tones and labels", () => {
   assert.equal(toneFor({ state: "unreachable" }), "fault");
@@ -9,7 +9,19 @@ test("server states map to tones and labels", () => {
   assert.equal(toneFor({ state: "ok" }), "ok");
   assert.equal(toneFor({ state: "off" }), "off");
   assert.equal(stateLabel({ state: "unknown", checking: true, checked: null }), "Checking…");
-  assert.equal(stateLabel({ state: "attention", checking: true, checked: "t" }), "Needs attention");
+  assert.equal(stateLabel({ state: "attention", checking: true, checked: "t", attention: ["FAN2 is warning"] }),
+    "WARNING - needs attention");
+  assert.equal(stateLabel({ state: "attention", checking: true, checked: "t", attention: ["VBAT is non-recoverable"] }),
+    "CRITICAL - needs attention");
+  assert.equal(stateLabel({ state: "attention", checked: "t", attention: ["a drive fault"] }), "CRITICAL - needs attention");
+});
+
+test("the fleet dot is a power indicator", () => {
+  assert.deepEqual(powerIndicator("on"), { state: "on", label: "Power on" });
+  assert.deepEqual(powerIndicator("off"), { state: "off", label: "Power off" });
+  for (const power of [null, undefined, "", "unknown", "powering-on"]) {
+    assert.deepEqual(powerIndicator(power), { state: "unknown", label: "Power unknown" });
+  }
 });
 
 test("ages and counts read naturally", () => {

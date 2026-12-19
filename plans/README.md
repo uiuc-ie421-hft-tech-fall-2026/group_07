@@ -6,7 +6,8 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 
 | Start here | Use it for |
 |---|---|
-| [12-hour apartment checklist](MANUAL-CHECKLIST-2026-12-19.md) | Prioritized in-person work, what likely fits, off-site rehearsal, deferred checks and manual approvals |
+| [12-hour apartment checklist](MANUAL-CHECKLIST-2026-12-19.md) | What to physically fit, cable, label and verify. [Motherboard button wiring and isolation](MANUAL-CHECKLIST-2026-12-19.md#gpio) includes the Orange Pi header and disconnected bench checks. |
+| [Manual software and owner acceptance](REMOTE-ACCEPTANCE-2026-12-19.md) | R01–R14 after the apartment prerequisites. Access, startup, optional equipment, recovery, trials that need an observer and owner decisions. |
 | [Project progress](PROJECT-PROGRESS-2026-12-19.md) | Human summary of the semester goals, actual Pi release, open issues and first assignments |
 | [Software and feature assignments](AGENT-TASKS-2026-12-19.md) | 138 scoped task briefs grouped by functionality, with dependencies, verification and handoffs |
 | [Specific agent instructions](AGENT-TASKS-SPECIFIC-2026-12-19.md) | The same 138 IDs with code entry points, a small first change, concrete fixtures and expected results. Open the matching card before implementation. |
