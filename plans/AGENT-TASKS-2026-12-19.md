@@ -527,7 +527,7 @@
 
 <a id="usb04"></a>
 
-- [ ] **USB04 · Finish #12 evidence intake without inventing compatibility** · P1 · No preceding task
+- [x] **USB04 · Finish #12 evidence intake without inventing compatibility** · P1 · No preceding task
   - **Implement** — Review `scripts/probe_usb_ncm.py` and the [matrix](06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md). Add a redacted intake template for exact board, firmware, port, Linux driver, DHCP, loader, Alpine and wired fallback. Request observations only from W07/R08.
   - **Verify** — `make test-usb-ncm` with multiple USB interfaces and unrelated NICs. Linux-only, firmware-negative, wrong physical device and missing capture must remain distinct. Update target rows only on evidence.
   - **Write up** — One status per stage for each board, explicitly unknown when absent.

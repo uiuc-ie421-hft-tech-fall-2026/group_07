@@ -76,7 +76,7 @@ both **Live** today.
 
 | ID | Deliverable | Degree | Notes |
 |---|---|---|---|
-| S1 | USB-NCM cable-free PXE | **Partial** | Profile-switch software exists and is off; no target has ever enumerated the NCM function. Read-only hub/target probes and a dated firmware-compatibility matrix with the endpoint budget now exist, but X9/X10 enumeration and boot evidence are still uncollected. |
+| S1 | USB-NCM cable-free PXE | **Partial** | Profile-switch software exists and is off; no target has ever enumerated the NCM function. Read-only hub/target probes, a redacted evidence-intake template and a dated evidence-empty compatibility matrix with the endpoint budget now exist, but X9/X10 enumeration and boot evidence are still uncollected. |
 | S2 | Redfish dump + fan thermal policy | **Partial** | Thermal policy built (D4); the Redfish probe has never run on a real Redfish BMC (the X9 has none). |
 | S3 | CAD SVG + memory-finding highlight | **Built** | Map API + SVG rendering + exact-match highlighting done; no reviewed X9 board map installed, so it has never displayed a real board. |
 | S4 | USB thermal camera preview | **Built** | Merged in `main`: opt-in loopback sidecar, kvm-web relay, Thermal tab, monitor alerts, agent tool and tests. It has run only against the simulated camera; the USB backend and temperature accuracy are unverified on a real camera. |

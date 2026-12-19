@@ -703,7 +703,7 @@
 
 <a id="usb04"></a>
 
-- [ ] **USB04 · Finish #12 evidence intake without inventing compatibility** · P1 · No preceding task
+- [x] **USB04 · Finish #12 evidence intake without inventing compatibility** · P1 · No preceding task
   - **Open** — [`scripts/probe_usb_ncm.py`](../group_07_project-main/scripts/probe_usb_ncm.py) → `target_probe` · [`tests/test_usb_ncm_probe.py`](../group_07_project-main/tests/test_usb_ncm_probe.py) → `NcmProbeTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_usb_ncm_probe.NcmProbeTest`
   - **Implement** — Review `scripts/probe_usb_ncm.py` and the [matrix](06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md). Add a redacted intake template for exact board, firmware, port, Linux driver, DHCP, loader, Alpine and wired fallback. Request observations only from W07/R08.
