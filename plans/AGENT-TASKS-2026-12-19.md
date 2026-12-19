@@ -174,6 +174,7 @@
   - **Implement** — Inventory `src/main.cpp`, `services/kvm-hub/hub.py`, `config/Caddyfile` and `../plans/API-CATALOG.md`. Add a machine-readable test matrix under `tests/` for cookie, token, role, per-target access, confirmation and audit requirements. Include read-like POSTs and WS upgrades.
   - **Verify** — `make test-integration test-audit test-hub-gateway` plus a negative control adding a fake route lacking a matrix entry. Show anonymous, viewer, operator and admin expectations.
   - **Write up** — Uncovered routes and one example for each auth boundary.
+  - **Result · 2026-12-19** — [`tests/role_route_matrix.json`](../group_07_project-main/tests/role_route_matrix.json) pins 191 rows across kvm-web, kvm-hub, kvm-bmc-video and mediamtx — cookie, token, role, per-target access, confirmation and audit columns with anonymous/viewer/operator/admin expectations, read-like POSTs and WebSocket upgrades included. `tests/route_inventory.py` re-extracts the routing evidence statically; the diff fails the build when code and matrix drift in either direction, with negative controls pinning both. Runtime probes re-check the central boundaries against a running hub and kvm-web. [`docs/ROLE-ROUTE-COVERAGE.md`](../group_07_project-main/docs/ROLE-ROUTE-COVERAGE.md) writes up the traces, the uncovered routes and the hub's deliberately unaudited access denials. Verified through the pre-commit hook's full WSL suite, which includes `make test-integration test-audit test-hub-gateway`; offline work without an issue, evidence in the branch commits.
   - [Specific instructions for UI01](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui01)
 
 <a id="ui02"></a>
@@ -789,10 +790,10 @@
 
 <a id="exp04"></a>
 
-- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
-  - **Implement** — Web surface to propose an experiment, watch runs, read the per-metric verdicts with their numbers, and take the keep/revert decision through the approval machinery.
-  - **Verify** — `node --test` frontend fixtures plus hub gateway tests; role gating assertions.
-  - **Write up** — Operator flow notes, including how inconclusive is presented as an outcome rather than a failure.
+- [x] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Implement** — `web/experiments.html` + `web/experiments.js`: propose form prefilled from the watched machine, run watch with phase progress, per-metric verdicts with median/spread/delta numbers, keep/revert through the same proposal-approval machinery as every other machine action. Viewers see the gated inert form; operators and admins can propose.
+  - **Verify** — 19 fixture and DOM-level tests in `tests/experiments.test.cjs` (one fixture per state, verdict rendering, viewer/operator role gating); the page passes the repository-wide header/id consistency invariants; hub gateway tests green.
+  - **Write up** — [EXPERIMENTS.md](../group_07_project-main/docs/EXPERIMENTS.md): operator flow including how inconclusive is a measurement outcome (noise exceeding the effect), never a failure.
   - [Specific instructions for EXP04](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp04)
 
 <a id="exp05"></a>

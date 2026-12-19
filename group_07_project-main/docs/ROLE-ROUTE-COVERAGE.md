@@ -106,8 +106,8 @@ These exist but are not in the matrix, by design:
 - **`/hub/nbd-auth`, `/hub/health`, `/hub/bmc-video-settings`** — loopback support endpoints the
   edge never proxies. They are in the matrix (as `edge: absent`) because they answer HTTP, but no
   external role path exists.
-- **Static documents** (`/hub.html`, `/servers.html`, `/bios.html`, `/bmc-console.html`, the
-  JavaScript and images) — file-server content, not routes. The edge gates them behind
+- **Static documents** (`/hub.html`, `/servers.html`, `/bios.html`, `/bmc-console.html`,
+  `/experiments.html`, the JavaScript and images) — file-server content, not routes. The edge gates them behind
   forward_auth through the catch-all; `/` and `/index.html` are proxied to kvm-web *without*
   forward_auth (the `@entry` block) and kvm-web itself redirects signed-out document requests to
   the login page. Panel-level role hiding inside those pages is browser convenience only — every

@@ -47,7 +47,7 @@ test("ids looked up by a page's scripts exist in the page (or are made by a scri
 
 test("every page with a top bar links home from its logo and has the Settings gear", () => {
   const withTopbar = pages.filter((page) => /<header class="topbar"/.test(html[page]));
-  assert.deepEqual(withTopbar.sort(), ["bios.html", "hub.html", "index.html", "servers.html"]);
+  assert.deepEqual(withTopbar.sort(), ["bios.html", "experiments.html", "hub.html", "index.html", "servers.html"]);
   for (const page of withTopbar) {
     const ids = idsOf(html[page]);
     assert.ok(ids.has("brand-home"), `${page} has no home link`);
