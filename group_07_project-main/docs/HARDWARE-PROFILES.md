@@ -1,31 +1,72 @@
 # Power supplies and hardware profiles
 
-The Servers page shows, for each server, how many power supplies the BMC sees against how many the
-server should have, and the state of each:
+The Servers page shows, for each server, how many power supplies the evidence positively detects,
+how many a reviewer says are intended, how many bays the chassis has, and the state of each supply:
 
-    Power supplies: 1 of 2 detected · 1 OK, 1 not detected
-    Power supplies: 2 of 2 detected · 1 fault, 1 OK
-    Power supplies: 1 detected (expected count unknown) · 1 OK
+    Power supplies: 1 of 2 intended detected in 2 bays · 1 OK, 1 not detected
+    Power supplies: 2 of 2 intended detected in 2 bays · 1 fault, 1 OK
+    Power supplies: 1 detected in 2 bays (intent unknown) · 1 OK
 
-A supply in fault, or fewer supplies than expected, puts the server in attention. It then shows in
-the Servers page's attention list, in the hub monitor's notifications (`fleet-servers.json`) and in
-the agent's fleet summary. The bar under the server counts adds a fleet line, for example "1 server
-with a power supply fault".
+A live supply fault always comes first. Separately, a reviewed intended count that cannot be
+satisfied or verified puts the server in attention. It then shows in the Servers page's attention
+list, in the hub monitor's notifications (`fleet-servers.json`) and in the agent's fleet summary.
+The bar under the server counts adds a fleet line, for example "1 server with a power supply fault"
+or "1 server with unverified power supply redundancy".
 
-## Where the expected count comes from
+## The three PSU counts are different facts
 
-The number of supply bays belongs to the **chassis and its power distribution board**, not to the
-motherboard. The same X9 board ships in single-supply and in redundant chassis. Supermicro chassis
-part numbers with an R before the wattage, such as `CSE-815TQ-R700`, are redundant. The BMC itself
-reports only the supplies it sees. So the count comes from the server's hardware profile, in this
-order:
+INV06 separates facts that used to share one ambiguous "expected" number:
 
-1. An admin's answer, or a guess an admin confirmed.
-2. A Redfish BMC that lists its empty bays (a power supply with `State: Absent`). The length of its
-   list is then the number of bays.
-3. An AI guess, shown as "AI guess, unconfirmed".
+| Fact | Nullable shape | Meaning | Sources |
+|---|---|---|---|
+| physical bay count | `bay_count` / `expectation.bay_count`; profile field `psu_expected` | how many PSU bays the chassis physically has | an admin or confirmed guess, a Redfish BMC that lists empty bays, SMBIOS inventory, then an unconfirmed AI guess |
+| reviewed desired count | `expected` / `expectation.desired_count`; profile field `psu_desired` | how many supplies are **meant** to be installed | only a person's reviewed answer or confirmation; never chassis capacity and never an AI inference |
+| observed installed count | `installed` (same value as legacy `detected`) and `installed_exact` | `installed` is the positive lower bound; `installed_exact` is null unless bay coverage, presence and numbering are complete enough for an exact count | live IPMI/Redfish rows merged with dated SMBIOS inventory |
 
-With none of these, the summary says "N detected (expected count unknown)". It never invents one.
+The legacy profile field name `psu_expected` remains for API compatibility, but it now explicitly
+means **power supply bays**. The new `psu_desired` field is the operating intent. Both may be null.
+An edit that makes `psu_desired` greater than the known bay count is rejected before the profile is
+saved. An unconfirmed AI bay guess does not block a reviewed intent by itself, but confirming the
+guess is rejected while it would conflict. Hardware evidence observed later is preserved as
+conflicting evidence rather than rewritten.
+
+Per-supply rows keep independent nullable fields:
+
+- `bay`: the one-based bay number when the sensor or inventory row identifies it, else null;
+- `presence`: true, false or null — detection/absence evidence, independent of health;
+- `health`: `ok`, `fault`, `warning`, `unknown` or null — the supply's health, independent of
+  whether presence is known;
+- `status`: the backwards-compatible combined display status derived from those fields.
+
+Numbering is never guessed. An unnumbered sensor is not merged into a numbered SMBIOS bay, duplicate
+or out-of-range bay numbers set `numbering_conflict`, and `numbering_issues` says why. When numbering
+or presence is uncertain, `installed_exact` is null and redundancy is **unverified**, not silently
+counted as present or absent. When live evidence explicitly says a supply is absent, dated SMBIOS
+presence evidence is kept beside it but cannot erase the live absence; SMBIOS presence fills in
+only when the live row cannot say present or absent at all.
+
+## Expectation, presence and severity
+
+`redundancy` is a summary state, not a replacement for the underlying rows:
+
+| Scenario | `redundancy` | Page severity | Example |
+|---|---|---|---|
+| desired count null | `unknown` | no redundancy attention | intent has not been reviewed |
+| desired 1, one supply positively detected, two physical bays | `satisfied` | none | intentional single supply; the extra bay is not a lost-redundancy finding |
+| desired 2, one positively detected, second bay explicitly absent and coverage exact | `lost` | warning | missing required second supply |
+| desired 2, one positively detected, second bay has no evidence or numbering is ambiguous | `unverified` | warning | cannot prove the required second supply is installed |
+| any live failure/input-lost evidence | `fault` | fault | live faults take precedence over SMBIOS/profile facts |
+| any live predictive/configuration warning and no fault | `degraded` | warning | degraded supply health |
+
+A faulted or warned supply still counts in the positive **installed** lower bound when the evidence
+shows it is physically there; its health remains separate. Thus "two installed, one faulted" is a
+failed-supply finding, not a false missing-supply count. Conversely, `installed_exact` null is honest
+uncertainty, not zero.
+
+Redfish slot membership is physical bay evidence only when the BMC lists empty slots (`State:
+Absent`). It is never operating intent. SMBIOS supply rows likewise provide bay presence, model and
+capacity evidence, not intent. With no reviewed desired count, the summary says `intent unknown` and
+never invents one.
 
 ## Reading the supplies
 
@@ -41,15 +82,16 @@ The IPMI sensor's state is a bitmask of offsets: 0 presence detected, 1 failure 
 2 predictive failure, 3 input lost, 4 input lost or out of range, 5 input out of range but present,
 6 configuration error. The decoder takes every form the parsers produce: the state bytes `0x0100`
 from `ipmitool sensor` (first byte offsets 0 to 7), a reading such as `0x1`, or text such as
-"Presence detected, Failure detected". Each supply is then:
+"Presence detected, Failure detected". Presence and health are decoded independently, then combined
+only for the legacy display status:
 
-| Status | When |
+| Combined status | When |
 |---|---|
-| fault | failure, input lost, or input lost or out of range |
-| warning | predictive failure, input out of range but present, or configuration error |
-| ok | presence detected and nothing else |
-| not_detected | no presence bit, or a bay expected but with no sensor |
-| unknown | no readable state ("No Reading") |
+| fault | health fault: failure, input lost, or input lost or out of range |
+| warning | health warning: predictive failure, input out of range but present, or configuration error |
+| ok | presence detected with healthy state |
+| not_detected | presence explicitly false, or a redundancy-relevant bay has no evidence |
+| unknown | no readable state ("No Reading") or health/presence cannot be classified |
 
 Recent event-log entries about power supplies add detail ("last event: Failure detected, 11/02").
 The SEL entry's sensor number (`Power Supply #0xc8`) is matched to the sensor's (`C8h`). The live
@@ -58,9 +100,10 @@ state alone decides the status: an old failure that has cleared does not make a 
 ## Hardware profiles
 
 `services/kvm-hub/hardware_profile.py` keeps a few facts per server in
-`<state dir>/hardware-profiles.json`: board, chassis and system model, power supply bays, CPU sockets,
-DIMM slots, maximum memory, PCIe slots, fan headers, BMC generation, whether the fans are stock and
-their RPM range, and whether the VGA is cabled to the hub's capture.
+`<state dir>/hardware-profiles.json`: board, chassis and system model, power supply bays, the reviewed
+number of power supplies intended to be installed, CPU sockets, DIMM slots, maximum memory, PCIe
+slots, fan headers, BMC generation, whether the fans are stock and their RPM range, and whether the
+VGA is cabled to the hub's capture.
 
 Each fact records where it came from:
 
@@ -93,7 +136,9 @@ see the questions read-only, with "ask an admin".
 The starter questions (`QUESTIONS` in `hardware_profile.py`; adding one is one entry):
 
 - the chassis model (the bays depend on it);
-- how many power supplies, with a hint when the chassis part number says redundant ("R");
+- how many power supply bays the chassis has, with a hint when the chassis part number says redundant ("R");
+- how many power supplies are intended to be installed — a separate reviewed answer, where 1 in a
+  two-bay chassis means an intentional single supply and "Don't know / skip" leaves intent unknown;
 - the board model, when the FRU and inventory do not name it;
 - "Fans: stock (OEM) assumed. Replaced with non-OEM fans? Enter their RPM range." The stock default
   is a guess, so the question stays open until an admin confirms it, enters a range or skips it;
@@ -117,7 +162,8 @@ the panel.
 One lookup is one call to the chat model, with no tools, for one JSON object. The model answers from
 its own knowledge: the provider integration has no web search. The prompt tells it that the number
 of supply bays depends on the chassis, never on the board alone, and to answer null when the models
-given do not settle a fact. The reply is validated field by field; a value of the wrong type is
+given do not settle a fact. AI may guess only physical capacity; `psu_desired` is operating intent
+and is never model-filled. The reply is validated field by field; a value of the wrong type is
 dropped. Cost is bounded:
 
 - Answers are cached per identification, provider and model for 30 days, so servers with the same

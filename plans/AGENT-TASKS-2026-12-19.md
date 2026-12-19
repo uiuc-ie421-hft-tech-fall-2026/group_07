@@ -635,10 +635,10 @@
 
 <a id="inv06"></a>
 
-- [ ] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
-  - **Implement** — In `services/kvm-hub/hardware_profile.py` and `services/kvm-mcp/psu.py` propose an optional reviewed desired count. Keep actual bays and presence independent. Update `web/hardware_ui.js` only after the shape is agreed.
-  - **Verify** — `make test-hardware-profile` and `node --test tests/hardware_ui.test.cjs`. Test intentional single, missing required second, stale profile, numbering disagreement, input lost and clear. Live faults always take precedence.
-  - **Write up** — Expectation, presence and severity table.
+- [x] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
+  - **Implement** — Nullable reviewed intent (`psu_desired`) is separate from physical bay capacity (`psu_expected`), observed installed evidence, per-bay presence and per-supply health in `hardware_profile.py`, `psu.py`, the fleet snapshot and `hardware_ui.js`. Legacy AI bay guesses remain capacity only; conflicting or stale profile edits save nothing.
+  - **Verify** — `make test-hardware-profile` passed 61/61 and `node --test tests/hardware_ui.test.cjs` passed 9/9 offline. Fixtures cover intentional single, missing or explicitly absent required second, stale/impossible profile edits, numbering disagreement, unnumbered and duplicate inventory rows, input lost and clear; live faults take precedence without hiding the missing-required-second finding.
+  - **Write up** — Expectation, presence and severity table in [HARDWARE-PROFILES.md](../group_07_project-main/docs/HARDWARE-PROFILES.md). Offline only: deployment and W09/R09 live acceptance remain open.
   - [Specific instructions for INV06](AGENT-TASKS-SPECIFIC-2026-12-19.md#inv06)
 
 <a id="inv07"></a>

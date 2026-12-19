@@ -288,7 +288,7 @@ Plan states: `awaiting_approval`, `declined`, `expired` (4 h, or a hub restart),
 
 ### Power supplies and hardware profiles
 
-Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PROFILES.md`). Stored in the hub's state directory as `hardware-profiles.json`. The power supply summary is in each `GET /hub/api/fleet` server as `power_supplies {expected, expected_source, expected_confirmed?, detected, ok, fault, warning, not_detected, unknown, text, source, supplies[{name, status, detail, state}]}`, with `info_needed {open, questions[]}`; the fleet adds `power_supplies {servers_with_fault, servers_short, faults, warnings, expected_unknown}` and `info_needed` (servers with open questions). A supply in fault, or fewer detected than expected, is added to the server's `attention` list.
+Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PROFILES.md`). Stored in the hub's state directory as `hardware-profiles.json`. The power supply summary is in each `GET /hub/api/fleet` server as `power_supplies {expected, expected_source, expected_confirmed?, bay_count, bay_count_source, bay_count_confirmed, detected, installed, installed_exact, present, absent, presence_unknown, redundancy, intent, expectation_conflict, numbering_conflict, numbering_issues, expectation, observed, ok, fault, warning, not_detected, unknown, text, source, supplies[{name, bay, presence, health, status, detail, state, model, capacity_w, source, presence_source, health_source, affects_redundancy}]}`, with `info_needed {open, questions[]}`; the fleet adds `power_supplies {servers_with_fault, servers_short, servers_lost, servers_unverified, faults, warnings, expected_unknown}` and `info_needed` (servers with open questions). `expected` is the nullable reviewed intended count (`psu_desired`), while `bay_count` is physical capacity (`psu_expected`); neither one is promoted into the other. A live supply fault, proven lost redundancy, unverified required redundancy or an expectation/capacity conflict is added to the server's `attention` list.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -301,7 +301,7 @@ Served by kvm-hub with the console's sign-in (**exists**; see `docs/HARDWARE-PRO
 | POST | `/hub/api/hardware/:server/lookup` | admin; one model call through `lookup_hardware_profile`; 200 `{…profile, result{status: filled\|cached\|nothing_missing, filled[]}}`, 409 when no provider is usable or no model is known, 429 when rate limited, 502 when the reply is unusable. |
 | POST | `/hub/api/hardware/:server/observe` | any signed-in role; reads the BMC's FRU (and the rescue inventory for a target with `inventory_id`) into the profile. |
 
-Agent and MCP tools: `power_supply_status` (read; also in stdio kvm-mcp, without the profile's count), `hardware_profile`, `hardware_questions` (read), `lookup_hardware_profile` (read, audited with its status, filled fields and model, never a key). Settings in `agent.conf`: `HW_LOOKUP_AUTO` (default 1), `HW_MAX_PER_HOUR` (default 10).
+Agent and MCP tools: `power_supply_status` (read; also in stdio kvm-mcp, without the profile's reviewed intent/capacity facts), `hardware_profile`, `hardware_questions` (read), `lookup_hardware_profile` (read, audited with its status, filled fields and model, never a key). Settings in `agent.conf`: `HW_LOOKUP_AUTO` (default 1), `HW_MAX_PER_HOUR` (default 10). AI lookup may guess only physical PSU bay capacity (`psu_expected`), never the reviewed intended count (`psu_desired`).
 
 ### Agent snapshot strategy (mandatory)
 

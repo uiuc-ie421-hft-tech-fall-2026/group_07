@@ -2,22 +2,42 @@
 // the rack view's marker label (rack.js) and the AI banner's choice (ai_banner.js).
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { sourceLabel, psuText, psuTone, infoLabel, fleetLine, guessText, lookupText } = require("../web/hardware_ui.js");
+const { sourceLabel, psuText, psuTone, supplyTone, supplyLine, infoLabel, fleetLine, guessText, lookupText } = require("../web/hardware_ui.js");
 const { bannerFor } = require("../web/ai_banner.js");
 const { rackInfoLabel } = require("../web/rack.js");
 
-test("power supply lines say detected against expected, and where the count came from", () => {
-  const short = { expected: 2, expected_source: "manual", expected_confirmed: true, detected: 1, ok: 1, fault: 0,
-    warning: 0, text: "1 of 2 detected · 1 OK, 1 not detected" };
-  assert.equal(psuText(short), "Power supplies: 1 of 2 detected · 1 OK, 1 not detected");
+test("power supply lines separate intended count, bay capacity and severity", () => {
+  const short = { expected: 2, expected_source: "manual", expected_confirmed: true, bay_count: 2, detected: 1,
+    ok: 1, fault: 0, warning: 0, redundancy: "unverified",
+    text: "1 of 2 intended detected in 2 bays · 1 OK, 1 not detected" };
+  assert.equal(psuText(short), "Power supplies: 1 of 2 intended detected in 2 bays · 1 OK, 1 not detected");
   assert.equal(psuTone(short), "warn");
+  const intentional = { expected: 1, bay_count: 2, detected: 1, ok: 1, fault: 0, warning: 0,
+    redundancy: "satisfied", text: "1 of 1 intended detected in 2 bays · 1 OK" };
+  assert.equal(psuTone(intentional), "ok");
   const guessed = { ...short, expected_source: "ai", expected_confirmed: false };
-  assert.equal(psuText(guessed), "Power supplies: 1 of 2 detected · 1 OK, 1 not detected (expected count: AI guess, unconfirmed)");
+  assert.equal(psuText(guessed), "Power supplies: 1 of 2 intended detected in 2 bays · 1 OK, 1 not detected (intended count: AI guess, unconfirmed)");
   assert.equal(psuTone({ expected: 2, detected: 2, ok: 1, fault: 1 }), "fault");
-  assert.equal(psuTone({ expected: null, detected: 1, ok: 1, fault: 0 }), "ok");
+  assert.equal(psuTone({ expected: null, detected: 1, ok: 1, fault: 0, redundancy: "unknown" }), "ok");
+  assert.equal(psuTone({ expected: 2, detected: 1, ok: 1, fault: 0 }), "warn");  // legacy payload fallback
+  assert.equal(psuTone({ expected: 2, bay_count: 1, detected: 1, ok: 1, expectation_conflict: true }), "warn");
   assert.equal(psuText({ error: "no answer" }), "Power supplies: not readable (no answer)");
   assert.equal(psuTone({ error: "no answer" }), "unknown");
   assert.equal(psuText(null), "");
+});
+
+test("per-supply presence and health render independently and unused bays stay neutral", () => {
+  const absentHealthyUnknown = { name: "PSU2", status: "not_detected", presence: false, health: null,
+    affects_redundancy: true, detail: "reported absent" };
+  assert.equal(supplyLine(absentHealthyUnknown), "PSU2: Not detected · absent · health unknown · reported absent");
+  assert.equal(supplyTone(absentHealthyUnknown), "warn");
+  const spare = { ...absentHealthyUnknown, affects_redundancy: false };
+  assert.equal(supplyTone(spare), "unknown");
+  const inputLost = { name: "PSU1", status: "fault", presence: true, health: "fault", detail: "input lost" };
+  assert.equal(supplyLine(inputLost), "PSU1: Fault · present · health fault · input lost");
+  assert.equal(supplyTone(inputLost), "fault");
+  const legacy = { name: "PS1 Status", status: "ok" };
+  assert.equal(supplyLine(legacy), "PS1 Status: OK");
 });
 
 test("the info marker, fleet line and badges", () => {
@@ -25,8 +45,11 @@ test("the info marker, fleet line and badges", () => {
   assert.equal(infoLabel({ open: 1 }), "Info needed: 1 question");
   assert.equal(infoLabel({ open: 0 }), "");
   assert.equal(infoLabel(undefined), "");
-  assert.equal(fleetLine({ power_supplies: { servers_with_fault: 1, servers_short: 2 }, info_needed: 1 }),
-    "1 server with a power supply fault · 2 servers with fewer power supplies than expected · 1 server needs info from an admin");
+  assert.equal(fleetLine({ power_supplies: { servers_with_fault: 1, servers_lost: 1, servers_unverified: 2 },
+    info_needed: 1 }),
+    "1 server with a power supply fault · 1 server with lost power supply redundancy · 2 servers with unverified power supply redundancy · 1 server needs info from an admin");
+  assert.equal(fleetLine({ power_supplies: { servers_short: 2 }, info_needed: 0 }),
+    "2 servers with fewer power supplies than intended");
   assert.equal(fleetLine({ power_supplies: {}, info_needed: 0 }), "");
   assert.equal(sourceLabel({ source: "ai", state: "guessed" }), "AI guess · unconfirmed");
   assert.equal(sourceLabel({ source: "ai", state: "known", confirmed: true }), "AI guess · confirmed");
@@ -100,11 +123,15 @@ function load(view, replies = {}) {
   return { ui: context.hardwareUi, body, calls };
 }
 
-const VIEW = (canEdit) => ({ server: "x9-lab", version: 3, can_edit: canEdit, info_needed: 1, notes: [], skipped: [],
-  lookup: {}, fields: { psu_expected: { label: "Power supply bays", value: 2, source: "ai", state: "guessed" } },
-  questions: [{ id: "psu_expected", prompt: "How many power supplies should x9-lab have?", help: "Count the bays.",
+const VIEW = (canEdit) => ({ server: "x9-lab", version: 3, can_edit: canEdit, info_needed: 2, notes: [], skipped: [],
+  lookup: {}, fields: { psu_expected: { label: "Power supply bays", value: 2, source: "ai", state: "guessed" },
+    psu_desired: { label: "Power supplies intended", value: null, source: null, state: "unknown" } },
+  questions: [{ id: "psu_expected", prompt: "How many power supply bays does x9-lab have?", help: "Count the bays.",
     guess: 2, guess_source: "ai", state: "guessed",
-    fields: [{ field: "psu_expected", label: "Power supply bays", type: "int", min: 1, max: 8, value: 2 }] }] });
+    fields: [{ field: "psu_expected", label: "Power supply bays", type: "int", min: 1, max: 8, value: 2 }] },
+    { id: "psu_desired", prompt: "How many power supplies are intended to be installed?",
+      help: "Enter 1 for an intentional single supply.", guess: null, state: "unknown",
+      fields: [{ field: "psu_desired", label: "Power supplies intended", type: "int", min: 1, max: 8, value: null }] }] });
 
 test("a card gets the power supply line and the info marker; no marker without open questions", () => {
   const { ui } = load(VIEW(true));
@@ -113,14 +140,18 @@ test("a card gets the power supply line and the info marker; no marker without o
   title.className = "fleet-card-title";
   card.appendChild(title);
   ui.decorateCard(card, { name: "x9-lab", info_needed: { open: 2 }, power_supplies: { expected: 2, expected_source: "manual",
-    expected_confirmed: true, detected: 1, ok: 1, text: "1 of 2 detected · 1 OK, 1 not detected",
-    supplies: [{ name: "PS1 Status", status: "ok" }, { name: "bay 2 (no sensor)", status: "not_detected" }] } });
+    expected_confirmed: true, bay_count: 2, detected: 1, ok: 1, redundancy: "unverified",
+    text: "1 of 2 intended detected in 2 bays · 1 OK, 1 not detected",
+    supplies: [{ name: "PS1 Status", status: "ok", presence: true, health: "ok" },
+      { name: "bay 2 (no bay-specific evidence)", status: "not_detected", presence: null, health: null,
+        affects_redundancy: true }] } });
   const marker = walk(title, (node) => node.className === "info-needed-btn")[0];
   assert.ok(marker, "info marker");
   assert.match(marker.attributes["aria-label"], /Info needed: 2 questions about x9-lab/);
   const shown = text(card);
-  assert.match(shown, /Power supplies: 1 of 2 detected · 1 OK, 1 not detected/);
-  assert.match(shown, /bay 2 \(no sensor\): Not detected/);
+  assert.match(shown, /Power supplies: 1 of 2 intended detected in 2 bays · 1 OK, 1 not detected/);
+  assert.match(shown, /PS1 Status: OK · present · health ok/);
+  assert.match(shown, /bay 2 \(no bay-specific evidence\): Not detected · presence unknown · health unknown/);
 
   const quiet = richElement("article");
   const quietTitle = richElement("div");
@@ -128,12 +159,22 @@ test("a card gets the power supply line and the info marker; no marker without o
   quiet.appendChild(quietTitle);
   ui.decorateCard(quiet, { name: "x10", info_needed: { open: 0 }, power_supplies: null });
   assert.equal(walk(quietTitle, (node) => node.className === "info-needed-btn").length, 0);
+
+  const unknownIntent = richElement("article");
+  ui.decorateCard(unknownIntent, { name: "x11", info_needed: { open: 0 }, power_supplies: {
+    expected: null, detected: 1, ok: 1, redundancy: "unknown", text: "1 detected (intent unknown) · 1 OK",
+    supplies: [] } });
+  assert.match(text(unknownIntent), /reviewed intended supply count is not known/);
 });
 
 test("an admin confirms the guess with the profile's version; a viewer reads only", async () => {
   const admin = load(VIEW(true), { "/hub/api/hardware/x9-lab/answer": { ...VIEW(true), version: 4, questions: [] } });
   await admin.ui.openPanel("x9-lab");
   await settle();
+  const bayInput = walk(admin.body, (node) => node.dataset.field === "psu_expected")[0];
+  const desiredInput = walk(admin.body, (node) => node.dataset.field === "psu_desired")[0];
+  assert.equal(bayInput.attributes.value, "2");
+  assert.equal(desiredInput.attributes.value, "");       // intent is never prefilled from capacity
   const confirm = walk(admin.body, (node) => node.tag === "button" && node.textContent === "Confirm 2")[0];
   assert.ok(confirm, "confirm button");
   await confirm.listeners.click();
@@ -147,7 +188,8 @@ test("an admin confirms the guess with the profile's version; a viewer reads onl
   await settle();
   const shown = text(viewer.body);
   assert.match(shown, /ask an admin/);
-  assert.match(shown, /How many power supplies should x9-lab have\?/);
+  assert.match(shown, /How many power supply bays does x9-lab have\?/);
+  assert.match(shown, /How many power supplies are intended to be installed\?/);
   assert.equal(walk(viewer.body, (node) => node.tag === "button" && /Save|Don't know|Confirm|Look up/.test(node.textContent)).length, 0);
 });
 

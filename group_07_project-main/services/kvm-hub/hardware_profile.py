@@ -105,6 +105,10 @@ FIELDS = {
     "chassis_model": {"label": "Chassis model", "type": "text", "max": 64, "ai": True},
     "system_model": {"label": "System model", "type": "text", "max": 64, "ai": False},
     "psu_expected": {"label": "Power supply bays", "type": "int", "min": 1, "max": 8, "ai": True},
+    # The reviewed operating intent: how many supplies are meant to be installed.  This is
+    # deliberately not an AI fact: a model can infer chassis capacity, never the owner's choice
+    # to run a redundant chassis with one supply.
+    "psu_desired": {"label": "Power supplies intended", "type": "int", "min": 1, "max": 8, "ai": False},
     "cpu_sockets": {"label": "CPU sockets", "type": "int", "min": 1, "max": 8, "ai": True},
     "dimm_slots": {"label": "DIMM slots", "type": "int", "min": 1, "max": 96, "ai": True},
     "max_memory_gb": {"label": "Maximum memory (GB)", "type": "int", "min": 1, "max": 65536, "ai": True},
@@ -129,6 +133,11 @@ QUESTIONS = [
     {"id": "psu_expected", "fields": ("psu_expected",),
      "prompt": "How many power supply bays does this server have?",
      "help": "Count all the bays at the back of the chassis, including empty bays."},
+    {"id": "psu_desired", "fields": ("psu_desired",),
+     "prompt": "How many power supplies are intended to be installed?",
+     "help": "This is the reviewed operating intent, not the chassis capacity. Enter 1 for an "
+             "intentional single supply even when the chassis has two bays. Choose skip when nobody "
+             "has reviewed the intent; the hub will not treat the empty bay count as intent."},
     {"id": "board_model", "fields": ("board_model",),
      "prompt": "Which motherboard does this server have?",
      "help": "The BMC's FRU data does not name it. It is printed on the board, and on the BIOS screen."},
@@ -595,15 +604,51 @@ class HardwareProfiles:
             return [], None
         return (record.get("smbios") or {}).get("supplies", []), record.get("smbios_at")
 
-    def expected_psus(self, server):
-        """{value, source, confirmed} for power_supply_status, or None."""
+    @staticmethod
+    def _count_fact(field):
+        """Nullable public shape for one count: value, provenance and whether it is reviewed.
+
+        ``confirmed`` is itself null while the value is unknown.  That keeps "not reviewed"
+        distinct from a false boolean, and keeps a hardware-read bay count distinct from the
+        human-reviewed operating intent even though both use the same shape.
+        """
+        if field.get("value") is None:
+            return {"value": None, "source": None, "confirmed": None, "state": "unknown"}
+        fact = {"value": field["value"], "source": field.get("source"),
+                "confirmed": field.get("state") == "known", "state": field.get("state")}
+        for key in ("at", "observed_at", "recorded_at", "last_seen_at"):
+            if field.get(key) is not None:
+                fact[key] = field[key]
+        return fact
+
+    def psu_expectation(self, server):
+        """The two independent PSU counts, or None when the server is unknown.
+
+        ``bays`` is physical chassis capacity (the legacy ``psu_expected`` profile fact).
+        ``desired`` is the reviewed number of supplies meant to be installed.  Both are
+        nullable.  In particular a two-bay chassis with ``desired`` 1 is an intentional
+        single-supply machine, while ``desired`` null means the intent has not been reviewed.
+        """
         try:
-            field = self.view(server)["fields"]["psu_expected"]
+            fields = self.view(server)["fields"]
         except HardwareError:
             return None
-        if field["value"] is None:
+        return {"bays": self._count_fact(fields["psu_expected"]),
+                "desired": self._count_fact(fields["psu_desired"])}
+
+    def expected_psus(self, server):
+        """Backward-compatible effective desired count for power_supply_status, or None.
+
+        Older callers expect ``{value, source, confirmed}``.  The value now means only the
+        reviewed desired count; physical bay capacity travels in ``expectation['bays']`` and
+        is never silently promoted to intent.
+        """
+        expectation = self.psu_expectation(server)
+        desired = (expectation or {}).get("desired") or {}
+        if desired.get("value") is None:
             return None
-        return {"value": field["value"], "source": field["source"], "confirmed": field["state"] == "known"}
+        return {"value": desired["value"], "source": desired["source"], "confirmed": desired["confirmed"],
+                "expectation": expectation}
 
     # Edits by admins
 
@@ -638,6 +683,30 @@ class HardwareProfiles:
                          "confirmed": True}
         return True
 
+    def _validate_psu_consistency(self, server, record):
+        """Reject an impossible reviewed PSU edit before the profile is written.
+
+        Either count may be null.  Only two known facts can conflict: an unconfirmed AI bay
+        guess must not block a person's reviewed intent, because the guess itself may be wrong.
+        When both are known, the number of supplies a person says should be installed cannot
+        exceed the number of physical bays.  This is an edit-time consistency check only:
+        conflicting hardware evidence observed later is preserved as evidence, never discarded
+        or silently rewritten.
+        """
+        fields = self._effective(server, record)
+        bays_fact = fields["psu_expected"]
+        desired_fact = fields["psu_desired"]
+        bays = bays_fact.get("value")
+        desired = desired_fact.get("value")
+        known = bays_fact.get("state") == "known" and desired_fact.get("state") == "known"
+        if known and isinstance(bays, int) and isinstance(desired, int) and desired > bays:
+            raise HardwareError("power supplies intended cannot exceed the power supply bays; "
+                                "correct the bay count or the reviewed intent", 409)
+
+    @staticmethod
+    def _needs_psu_validation(names):
+        return bool({"psu_expected", "psu_desired"} & set(names or ()))
+
     def edit(self, server, values, version, actor):
         """Set (or with null, clear) manual values. Returns (view, changed field names)."""
         if not isinstance(values, dict) or not values:
@@ -650,6 +719,8 @@ class HardwareProfiles:
             for field, value in values.items():
                 if self._set_manual(record, field, value, actor):
                     names.append(field)
+            if self._needs_psu_validation(values):
+                self._validate_psu_consistency(server, record)
             return bool(names)
 
         view, _ = self._change(server, version, actor, apply)
@@ -670,6 +741,8 @@ class HardwareProfiles:
                          if key not in ("label", "state", "read_value")}
                 entry.update(confirmed=True, confirmed_by=actor, confirmed_at=now_iso(self.clock()))
                 record["fields"][field] = entry
+            if self._needs_psu_validation(fields):
+                self._validate_psu_consistency(server, record)
             return True
 
         view, _ = self._change(server, version, actor, apply)
@@ -708,6 +781,8 @@ class HardwareProfiles:
                 for field, value in values.items():
                     if self._set_manual(record, field, value, actor):
                         names.append(field)
+                if self._needs_psu_validation(values):
+                    self._validate_psu_consistency(server, record)
                 if question_id in record["skipped"]:
                     record["skipped"].remove(question_id)
                     return True
@@ -1113,8 +1188,16 @@ class HardwareProfiles:
         """Scan inventory on the first reachable check and refresh it periodically."""
         try:
             supplies = (snapshot or {}).get("power_supplies") or {}
-            if supplies.get("expected_source") == "redfish" and supplies.get("expected"):
-                self.observe_value(server, "psu_expected", supplies["expected"], "redfish")
+            # Redfish slot membership is physical bay-capacity evidence, never operating intent.
+            # New snapshots carry it as bay_count; accept the legacy expected/expected_source
+            # spelling too so an older fleet poller cannot turn it into a desired count.
+            bay_count = supplies.get("bay_count")
+            bay_source = supplies.get("bay_count_source")
+            if bay_count is None and supplies.get("expected_source") == "redfish":
+                bay_count = supplies.get("expected")
+                bay_source = "redfish"
+            if bay_source == "redfish" and bay_count:
+                self.observe_value(server, "psu_expected", bay_count, "redfish")
             record = self._record(self._load(), server)
             if self.clock() >= record.get("scan_due", 0) and (snapshot or {}).get("state") != "unreachable":
                 self.observe(server)

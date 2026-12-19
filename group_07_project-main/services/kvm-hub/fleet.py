@@ -174,7 +174,8 @@ class Fleet:
 
     def check_power_supplies(self, name, snapshot):
         """Add the power supply summary (power_supply_status) and its attention items to a snapshot.
-        A fault, or fewer supplies detected than expected, puts the server in attention."""
+        A live fault, proven lost redundancy or redundancy that cannot be verified against the
+        reviewed intended count puts the server in attention."""
         try:
             summary, _ = self.hub.call("power_supply_status", {"server": name, "events": 0}, caller=CALLER)
         except (IpmiError, mcp.ToolError) as error:
@@ -184,9 +185,13 @@ class Fleet:
             snapshot["power_supplies"] = {"error": f"{type(error).__name__}: {error}"}
             return
         snapshot["power_supplies"] = {key: summary.get(key) for key in (
-            "expected", "expected_source", "expected_confirmed", "detected", "ok", "fault", "warning",
-            "not_detected", "unknown", "text", "source")}
-        fields = ("name", "status", "detail", "state", "model", "capacity_w", "source")
+            "expected", "expected_source", "expected_confirmed", "bay_count", "bay_count_source",
+            "bay_count_confirmed", "detected", "installed", "installed_exact", "present", "absent",
+            "presence_unknown", "redundancy", "intent", "expectation_conflict", "numbering_conflict",
+            "numbering_issues", "expectation", "observed", "ok", "fault", "warning", "not_detected", "unknown",
+            "text", "source")}
+        fields = ("name", "bay", "presence", "health", "status", "detail", "state", "model", "capacity_w",
+                  "source", "presence_source", "health_source", "affects_redundancy")
         snapshot["power_supplies"]["supplies"] = [
             {key: row[key] for key in fields if key in row} for row in summary.get("supplies") or []]
         for item in summary.get("attention") or []:
@@ -257,6 +262,8 @@ class Fleet:
         power = {"servers_with_fault": sum(1 for entry in supplies if entry.get("fault")),
                  "servers_short": sum(1 for entry in supplies if entry.get("expected") is not None
                                       and (entry.get("detected") or 0) < entry["expected"]),
+                 "servers_lost": sum(1 for entry in supplies if entry.get("redundancy") == "lost"),
+                 "servers_unverified": sum(1 for entry in supplies if entry.get("redundancy") == "unverified"),
                  "faults": sum(entry.get("fault") or 0 for entry in supplies),
                  "warnings": sum(entry.get("warning") or 0 for entry in supplies),
                  "expected_unknown": sum(1 for entry in supplies if entry and not entry.get("error")

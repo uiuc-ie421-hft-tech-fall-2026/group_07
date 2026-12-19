@@ -692,11 +692,11 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
 
     def tool_power_supply_status(self, driver, server, events):
         inventory = getattr(self.hardware_profiles, "supply_inventory", None)
-        bays, scanned_at = inventory(server) if inventory else ([], None)
+        inventory_rows, scanned_at = inventory(server) if inventory else ([], None)
         try:
             supplies, source, slots = psu.read(driver)
         except IpmiError:
-            if not bays:
+            if not inventory_rows:
                 raise
             supplies, source, slots = [], "smbios", False
         log = None
@@ -705,21 +705,62 @@ class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTool
                 log = driver.event_log(events).get("events")
             except IpmiError:
                 log = None
-        profile = self.hardware_profiles.expected_psus(server) if self.hardware_profiles else None
-        expected = expected_source = confirmed = None
-        # A person's answer (or confirmed guess) first, then the bays a Redfish BMC lists, then a guess.
-        if profile and profile["confirmed"] and profile["source"] != "redfish":
-            expected, expected_source, confirmed = profile["value"], profile["source"], True
+
+        expectation = None
+        profile = None
+        if self.hardware_profiles:
+            expectation_for = getattr(self.hardware_profiles, "psu_expectation", None)
+            if expectation_for:
+                expectation = expectation_for(server)
+            legacy = getattr(self.hardware_profiles, "expected_psus", None)
+            profile = legacy(server) if legacy else None
+            if expectation is None and isinstance(profile, dict):
+                expectation = profile.get("expectation")
+
+        desired_fact = (expectation or {}).get("desired") or {}
+        bay_fact = (expectation or {}).get("bays") or {}
+        capacity_sources = {"redfish", "smbios", "inventory", "fru", "bmc", "spec", "ai"}
+        if bay_fact.get("value") is None and profile and profile.get("source") in capacity_sources:
+            # A legacy expected_psus() value from hardware evidence (including an AI chassis
+            # capacity guess) is physical capacity.  It must not become operating intent.
+            bay_fact = {"value": profile.get("value"), "source": profile.get("source"),
+                        "confirmed": profile.get("confirmed")}
+        elif desired_fact.get("value") is None and profile:
+            # Manual values are the only legacy values that can plausibly represent a reviewed
+            # choice; keep them compatible as the desired count.  New profiles expose the explicit
+            # desired/bays shape and never rely on this ambiguity.
+            desired_fact = {"value": profile.get("value"), "source": profile.get("source"),
+                            "confirmed": profile.get("confirmed")}
+
+        desired = desired_fact.get("value")
+        desired_source = desired_fact.get("source") if desired is not None else None
+        desired_confirmed = desired_fact.get("confirmed") if desired is not None else None
+
+        # Physical capacity: a person's reviewed profile fact first, then live Redfish slot
+        # membership, then other profile evidence (including stale-but-dated SMBIOS).  None of
+        # these values is ever used as intent.
+        bay_count = bay_count_source = bay_count_confirmed = None
+        bay_reviewed = (bay_fact.get("source") == "manual" or
+                        (bay_fact.get("source") == "ai" and bay_fact.get("confirmed") is True))
+        if bay_fact.get("value") is not None and bay_reviewed:
+            bay_count = bay_fact.get("value")
+            bay_count_source = bay_fact.get("source")
+            bay_count_confirmed = True
         elif slots:
-            expected, expected_source, confirmed = len(supplies), "redfish", True
-        elif profile:
-            expected, expected_source, confirmed = profile["value"], profile["source"], profile["confirmed"]
-        if bays and (source == "ipmi" or not supplies):
+            bay_count, bay_count_source, bay_count_confirmed = len(supplies), "redfish", True
+        elif bay_fact.get("value") is not None:
+            bay_count = bay_fact.get("value")
+            bay_count_source = bay_fact.get("source")
+            bay_count_confirmed = bay_fact.get("confirmed")
+
+        if inventory_rows and (source == "ipmi" or not supplies):
             if not supplies:
                 source = "smbios"
-            supplies = psu.with_inventory(supplies, bays, scanned_at)
-        return {"server": server, **psu.summarize(supplies, expected, expected_source, log, source,
-                                                  expected_confirmed=confirmed)}
+            supplies = psu.with_inventory(supplies, inventory_rows, scanned_at)
+        return {"server": server, **psu.summarize(supplies, desired, desired_source, log, source,
+                                                  slots_reported=slots, expected_confirmed=desired_confirmed,
+                                                  bays=bay_count, bays_source=bay_count_source,
+                                                  bays_confirmed=bay_count_confirmed)}
 
     def tool_hardware_profile(self, driver, server):
         view = self._profiles().view(server)

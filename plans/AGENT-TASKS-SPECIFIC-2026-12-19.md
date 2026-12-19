@@ -847,14 +847,13 @@
 
 <a id="inv06"></a>
 
-- [ ] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
-  - **Open** — [`services/kvm-hub/hardware_profile.py`](../group_07_project-main/services/kvm-hub/hardware_profile.py) → `expected_psus` · [`tests/test_hardware_profile.py`](../group_07_project-main/tests/test_hardware_profile.py) → `InventoryTest` · [Short card](AGENT-TASKS-2026-12-19.md#inv06)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hardware_profile.InventoryTest`
-  - **Implement** — In `services/kvm-hub/hardware_profile.py` and `services/kvm-mcp/psu.py` propose an optional reviewed desired count. Keep actual bays and presence independent. Update `web/hardware_ui.js` only after the shape is agreed.
-  - **First step** — First document the shape for reviewed expected count, observed installed count, per-bay presence and per-supply health. Keep unknown values nullable and reject conflicting edits before saving any profile.
-  - **Check the result** — Use expected two with one present, expected one with one present, both present with a fault, and no expected value. Distinguish lost redundancy, intentional single supply, failed supply and unknown intent.
-  - **Verify** — `make test-hardware-profile` and `node --test tests/hardware_ui.test.cjs`. Test intentional single, missing required second, stale profile, numbering disagreement, input lost and clear. Live faults always take precedence.
-  - **Write up** — Expectation, presence and severity table.
+- [x] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
+  - **Open** — [`services/kvm-hub/hardware_profile.py`](../group_07_project-main/services/kvm-hub/hardware_profile.py) → `psu_expectation` · [`services/kvm-mcp/psu.py`](../group_07_project-main/services/kvm-mcp/psu.py) → `summarize` · [`web/hardware_ui.js`](../group_07_project-main/web/hardware_ui.js) · [Short card](AGENT-TASKS-2026-12-19.md#inv06)
+  - **Implement** — Added the nullable reviewed desired count `psu_desired` while keeping legacy `psu_expected` as physical bay capacity. `power_supply_status` now carries additive nullable `expectation` and `observed` objects, independent per-row `bay`/`presence`/`health`, exactness only when coverage and numbering permit it, and explicit satisfied/lost/unverified/fault/degraded/unknown redundancy states. The fleet snapshot and hardware UI render the distinction without turning unused bays into failures.
+  - **First step** — Done: the shape is documented first in [HARDWARE-PROFILES.md](../group_07_project-main/docs/HARDWARE-PROFILES.md); unknowns stay nullable, legacy AI bay guesses are never promoted to intent, and impossible or stale profile edits are rejected before any profile write.
+  - **Check the result** — Fixtures distinguish desired two with one present (unverified, or lost only on exact explicit-absence coverage), desired one with one present in two bays (quiet intentional single), both present with input lost (live fault), and no desired value (unknown intent). SMBIOS presence cannot erase live absence; live input-lost evidence clears when the live bits clear.
+  - **Verify** — `make test-hardware-profile` passed 61/61 in WSL and `node --test tests/hardware_ui.test.cjs` passed 9/9. Coverage includes intentional single, missing required second, stale and atomic conflict edits, numbering disagreement, unnumbered/duplicate inventory rows, input lost and clear; live faults take precedence without hiding a missing required second.
+  - **Write up** — Expectation, presence and severity table in [HARDWARE-PROFILES.md](../group_07_project-main/docs/HARDWARE-PROFILES.md). Offline fixtures only; deployment and W09/R09 live acceptance remain open.
 
 <a id="inv07"></a>
 

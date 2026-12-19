@@ -1,8 +1,8 @@
 // Power supplies and hardware profiles on the Servers page (servers.html), with servers.js.
 //
-// Each server card gets a power supply line ("Power supplies: 1 of 2 detected · 1 OK, 1 not
-// detected", each supply's state underneath) and, when the hub has open questions about the
-// server's hardware, an "info needed" triangle. The triangle is drawn in the accent colour, not
+// Each server card gets a power supply line ("Power supplies: 1 of 2 intended detected in 2
+// bays · 1 OK, 1 not detected", each supply's state underneath) and, when the hub has open
+// questions about the server's hardware, an "info needed" triangle. The triangle is drawn in the accent colour, not
 // the warning or fault colours: a missing answer is not a hardware fault. It opens the "Fill in
 // server info" panel: the open questions (confirm the guess, enter a value, or skip), the whole
 // profile with where each fact came from, and for admins "Look up with AI". Other roles read it.
@@ -28,14 +28,15 @@
     return label;
   }
 
-  // "Power supplies: 1 of 2 detected · 1 OK, 1 not detected", with where the expected count came from
-  // when it is not a known fact.
+  // "Power supplies: 1 of 2 intended detected in 2 bays · ...".  The expected key is the
+  // reviewed intended count; bay_count is only chassis capacity.  Unreviewed provenance is shown,
+  // never silently promoted into intent.
   function psuText(ps) {
     if (!ps) return "";
     if (ps.error) return "Power supplies: not readable (" + ps.error + ")";
     let text = "Power supplies: " + (ps.text || plural(ps.detected || 0, "detected", "detected"));
     if (ps.expected !== null && ps.expected !== undefined && ps.expected_confirmed === false) {
-      text += " (expected count: " + (ps.expected_source === "ai" ? "AI guess" : SOURCES[ps.expected_source] ||
+      text += " (intended count: " + (ps.expected_source === "ai" ? "AI guess" : SOURCES[ps.expected_source] ||
         ps.expected_source) + ", unconfirmed)";
     }
     return text;
@@ -44,9 +45,36 @@
   function psuTone(ps) {
     if (!ps || ps.error) return "unknown";
     if (ps.fault) return "fault";
-    if (ps.warning || (ps.expected !== null && ps.expected !== undefined && (ps.detected || 0) < ps.expected)) return "warn";
+    if (ps.warning || ps.expectation_conflict || ps.redundancy === "lost" || ps.redundancy === "unverified" ||
+        (ps.redundancy === undefined && ps.expected !== null && ps.expected !== undefined &&
+         (ps.detected || 0) < ps.expected)) return "warn";
     if (ps.ok) return "ok";
     return "unknown";
+  }
+
+  function presenceText(value) {
+    return value === true ? "present" : value === false ? "absent" : "presence unknown";
+  }
+
+  function healthText(value) {
+    return value ? "health " + value : "health unknown";
+  }
+
+  function supplyTone(supply) {
+    if (!supply) return "unknown";
+    if (supply.status === "fault") return "fault";
+    if (supply.status === "warning") return "warn";
+    if (supply.status === "not_detected") return supply.affects_redundancy === false ? "unknown" : "warn";
+    return supply.status === "ok" ? "ok" : "unknown";
+  }
+
+  function supplyLine(supply) {
+    const independent = [];
+    if (supply && Object.prototype.hasOwnProperty.call(supply, "presence")) independent.push(presenceText(supply.presence));
+    if (supply && Object.prototype.hasOwnProperty.call(supply, "health")) independent.push(healthText(supply.health));
+    return supply.name + ": " + [STATUS_LABELS[supply.status] || supply.status].concat(independent,
+      [supply.model, supply.capacity_w && supply.capacity_w + " W"]).filter(Boolean).join(" · ") +
+      (supply.detail ? " · " + supply.detail : "");
   }
 
   function infoLabel(info) {
@@ -54,14 +82,23 @@
     return open ? "Info needed: " + plural(open, "question", "questions") : "";
   }
 
-  // The fleet-level line under the counts: power supply faults and shortfalls, and servers needing info.
+  // The fleet-level line under the counts: power supply faults and redundancy findings, and servers
+  // needing info.  Legacy payloads only have servers_short; new ones distinguish proven loss from
+  // redundancy that cannot yet be verified.
   function fleetLine(data) {
     const power = (data && data.power_supplies) || {};
     const parts = [];
     if (power.servers_with_fault) parts.push(plural(power.servers_with_fault, "server", "servers") +
       " with a power supply fault");
-    if (power.servers_short) parts.push(plural(power.servers_short, "server", "servers") +
-      " with fewer power supplies than expected");
+    if (power.servers_lost !== undefined || power.servers_unverified !== undefined) {
+      if (power.servers_lost) parts.push(plural(power.servers_lost, "server", "servers") +
+        " with lost power supply redundancy");
+      if (power.servers_unverified) parts.push(plural(power.servers_unverified, "server", "servers") +
+        " with unverified power supply redundancy");
+    } else if (power.servers_short) {
+      parts.push(plural(power.servers_short, "server", "servers") +
+        " with fewer power supplies than intended");
+    }
     if (data && data.info_needed) parts.push(plural(data.info_needed, "server needs", "servers need") +
       " info from an admin");
     return parts.join(" · ");
@@ -104,7 +141,8 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { inventoryLines, sourceLabel, psuText, psuTone, infoLabel, fleetLine, guessText, lookupText };
+    module.exports = { inventoryLines, sourceLabel, psuText, psuTone, supplyTone, supplyLine, presenceText,
+      healthText, infoLabel, fleetLine, guessText, lookupText };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -169,13 +207,11 @@
       const details = el("details", { class: "psu-details" });
       details.appendChild(el("summary", {}, psuText(ps)));
       const list = el("ul");
-      (ps.supplies || []).forEach((supply) => list.appendChild(el("li", { "data-tone":
-        supply.status === "fault" ? "fault" : supply.status === "warning" || supply.status === "not_detected" ? "warn" :
-          supply.status === "ok" ? "ok" : "unknown" },
-      supply.name + ": " + [STATUS_LABELS[supply.status] || supply.status, supply.model,
-        supply.capacity_w && supply.capacity_w + " W"].filter(Boolean).join(" · ") + (supply.detail ? " · " + supply.detail : ""))));
+      (ps.supplies || []).forEach((supply) => list.appendChild(el("li", { "data-tone": supplyTone(supply) },
+        supplyLine(supply))));
       if (ps.expected === null || ps.expected === undefined) {
-        list.appendChild(el("li", { class: "psu-hint" }, "How many there should be is not known: answer it in Server info."));
+        list.appendChild(el("li", { class: "psu-hint" },
+          "The reviewed intended supply count is not known: answer it in Server info when someone has reviewed it."));
       }
       details.appendChild(list);
       block.appendChild(details);
@@ -456,7 +492,8 @@
     }
     body.appendChild(actions);
     body.appendChild(el("p", { class: "hw-meta" }, "AI values are guesses from the model's own knowledge (no web " +
-      "search) and stay unconfirmed until an admin confirms them. An admin's value is never replaced."));
+      "search) and stay unconfirmed until an admin confirms them. AI may guess power supply bay capacity, never " +
+      "the reviewed intended supply count. An admin's value is never replaced."));
     body.querySelectorAll("button").forEach((button) => { if (panel.busy) button.disabled = true; });
   }
 

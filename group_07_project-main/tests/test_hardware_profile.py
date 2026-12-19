@@ -145,7 +145,8 @@ class InventoryTest(ProfileCase):
         hub = types.SimpleNamespace(hardware_profiles=self.profiles)
         with patch.object(psu, "read", side_effect=supermicro.IpmiError("unavailable", "unreachable")):
             summary = mcp.Hub.tool_power_supply_status(hub, driver, "bare", 0)
-            self.assertEqual((summary["detected"], summary["expected"], summary["source"]), (1, 2, "smbios"))
+            self.assertEqual((summary["detected"], summary["expected"], summary["bay_count"], summary["source"]),
+                             (1, None, 2, "smbios"))
         self.now += hw.OBSERVE_EVERY_S
         self.assertEqual(self.profiles.supply_inventory("bare"), ([], None))
 
@@ -385,7 +386,10 @@ class InventoryTest(ProfileCase):
         self.now += 301
         self.profiles.after_check("bare")
         self.assertIsNone(self.profiles.view("bare")["scan_warning"])
-        self.assertEqual(self.profiles.expected_psus("bare")["value"], 2)
+        expectation = self.profiles.psu_expectation("bare")
+        self.assertEqual((expectation["bays"]["value"], expectation["bays"]["source"]), (2, "smbios"))
+        self.assertIsNone(expectation["desired"]["value"])
+        self.assertIsNone(self.profiles.expected_psus("bare"))
 
     def test_ambiguous_and_malformed_inventory(self):
         for body in (b"<html/>", b"<!DOCTYPE IPMI><IPMI/>", b"<IPMI>", b"<IPMI/>"):
@@ -407,8 +411,11 @@ class QuestionTest(ProfileCase):
         self.assertEqual(view["fields"]["chassis_model"]["state"], "unknown")
         self.assertEqual((view["fields"]["fans"]["state"], view["fields"]["fans"]["source"]), ("guessed", "default"))
         self.assertEqual([q["id"] for q in view["questions"]],
-                         ["chassis_model", "psu_expected", "board_model", "fans", "vga_capture"])
-        fans = view["questions"][3]
+                         ["chassis_model", "psu_expected", "psu_desired", "board_model", "fans", "vga_capture"])
+        expectation = self.profiles.psu_expectation("x9")
+        self.assertEqual(expectation["bays"], {"value": None, "source": None, "confirmed": None, "state": "unknown"})
+        self.assertEqual(expectation["desired"], {"value": None, "source": None, "confirmed": None, "state": "unknown"})
+        fans = view["questions"][4]
         self.assertIn("stock (OEM) assumed", fans["prompt"])
         self.assertEqual((fans["guess"], fans["guess_source"], fans["state"]), ("stock", "default", "guessed"))
         # capture = 1 in bmc-targets.ini: known from the config, no question.
@@ -446,9 +453,9 @@ class QuestionTest(ProfileCase):
         self.assertEqual([q["id"] for q in view["skipped"]], ["vga_capture"])
         view, _ = self.profiles.answer("x9", "vga_capture", "reopen", None, 3, "alice")
         self.assertIn("vga_capture", [q["id"] for q in view["questions"]])
-        self.assertEqual(view["info_needed"], 3)
-        self.assertEqual(self.profiles.info_needed("x9"), {"open": 3, "questions": ["chassis_model", "board_model",
-                                                                                     "vga_capture"]})
+        self.assertEqual(view["info_needed"], 4)
+        self.assertEqual(self.profiles.info_needed("x9"), {"open": 4, "questions": ["chassis_model", "psu_desired",
+                                                                                     "board_model", "vga_capture"]})
         with self.assertRaises(hw.HardwareError) as caught:
             self.profiles.answer("x9", "chassis_model", "confirm", None, 4, "alice")
         self.assertEqual(caught.exception.status, 409)          # nothing guessed to confirm
@@ -476,6 +483,33 @@ class QuestionTest(ProfileCase):
             self.profiles.edit("x9", {"chassis_model": "CSE-815TQ-600B"}, 0, "bob")
         view, _ = self.profiles.edit("x9", {"chassis_model": None}, 1, "bob")
         self.assertEqual(view["fields"]["chassis_model"]["state"], "unknown")
+
+    def test_desired_count_is_nullable_conflicts_are_atomic_and_stale_edits_save_nothing(self):
+        view, _ = self.profiles.edit("x9", {"psu_expected": 2}, 0, "alice")
+        self.assertEqual(view["version"], 1)
+        view, _ = self.profiles.edit("x9", {"psu_desired": 1}, 1, "alice")
+        self.assertEqual((view["fields"]["psu_desired"]["value"], view["version"]), (1, 2))
+        expectation = self.profiles.psu_expectation("x9")
+        self.assertEqual((expectation["desired"]["value"], expectation["desired"]["confirmed"]), (1, True))
+        self.assertEqual((expectation["bays"]["value"], expectation["bays"]["confirmed"]), (2, True))
+
+        with self.assertRaises(hw.Conflict):
+            self.profiles.edit("x9", {"psu_desired": 2}, 1, "bob")       # stale: version is already 2
+        self.assertEqual((self.profiles.view("x9")["fields"]["psu_desired"]["value"], self.version("x9")), (1, 2))
+
+        with self.assertRaises(hw.HardwareError) as caught:
+            self.profiles.edit("x9", {"psu_desired": 3}, 2, "alice")     # cannot intend 3 in 2 bays
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual((self.profiles.view("x9")["fields"]["psu_desired"]["value"], self.version("x9")), (1, 2))
+
+        with self.assertRaises(hw.HardwareError):
+            self.profiles.edit("x9", {"psu_expected": 1, "psu_desired": 2}, 2, "alice")
+        self.assertEqual((self.profiles.view("x9")["fields"]["psu_expected"]["value"],
+                          self.profiles.view("x9")["fields"]["psu_desired"]["value"], self.version("x9")), (2, 1, 2))
+
+        view, _ = self.profiles.edit("x9", {"psu_desired": None}, 2, "alice")
+        self.assertIsNone(view["fields"]["psu_desired"]["value"])
+        self.assertIsNone(self.profiles.expected_psus("x9"))
 
     def test_a_manual_value_beats_one_read_from_the_bmc(self):
         self.profiles.observe("x9")
@@ -518,15 +552,36 @@ class LookupTest(ProfileCase):
         self.assertEqual(view["fields"]["cpu_sockets"]["state"], "unknown")   # "two" is not a number
         question = next(q for q in view["questions"] if q["id"] == "psu_expected")
         self.assertEqual((question["guess"], question["guess_source"]), (2, "ai"))
-        self.assertEqual(self.profiles.expected_psus("x9"), {"value": 2, "source": "ai", "confirmed": False})
-        # Confirming the guess makes it known, and a later lookup leaves it alone.
+        expectation = self.profiles.psu_expectation("x9")
+        self.assertEqual((expectation["bays"]["value"], expectation["bays"]["source"], expectation["bays"]["confirmed"]),
+                         (2, "ai", False))
+        self.assertIsNone(expectation["desired"]["value"])
+        self.assertIsNone(self.profiles.expected_psus("x9"))     # capacity is never promoted to intent
+        # Confirming the bay guess makes the capacity known, and a later lookup leaves it alone.
         self.profiles.answer("x9", "psu_expected", "confirm", None, self.version(), "alice")
-        self.assertEqual(self.profiles.expected_psus("x9"), {"value": 2, "source": "ai", "confirmed": True})
+        expectation = self.profiles.psu_expectation("x9")
+        self.assertEqual((expectation["bays"]["value"], expectation["bays"]["source"], expectation["bays"]["confirmed"]),
+                         (2, "ai", True))
+        self.assertIsNone(self.profiles.expected_psus("x9"))
         self.replies.append(ANSWER.replace('"value": 2', '"value": 4'))
         self.now += 120
         self.profiles.lookup("x9")
         self.assertEqual(self.profiles.view("x9")["fields"]["psu_expected"]["value"], 2)
         self.assertNotIn(SECRET, (self.dir / "state" / hw.FILE_NAME).read_text())
+
+    def test_an_unconfirmed_bay_guess_does_not_block_reviewed_intent(self):
+        self.ai_on()
+        self.profiles.observe("x9")
+        self.assertEqual(self.profiles.lookup("x9")["status"], "filled")     # guesses 2 bays
+        view, _ = self.profiles.edit("x9", {"psu_desired": 3}, self.version(), "alice")
+        self.assertEqual(view["fields"]["psu_desired"]["value"], 3)          # the guess may be wrong
+        with self.assertRaises(hw.HardwareError) as caught:
+            self.profiles.answer("x9", "psu_expected", "confirm", None, self.version(), "alice")
+        self.assertEqual(caught.exception.status, 409)                       # confirming 2 bays would conflict
+        self.assertEqual(self.profiles.view("x9")["fields"]["psu_expected"]["state"], "guessed")
+        view, _ = self.profiles.edit("x9", {"psu_desired": None}, self.version(), "alice")
+        self.profiles.answer("x9", "psu_expected", "confirm", None, view["version"], "alice")
+        self.assertEqual(self.profiles.view("x9")["fields"]["psu_expected"]["state"], "known")
 
     def test_cache_per_model_string_and_rate_limits(self):
         self.ai_on(HW_MAX_PER_HOUR="1")
@@ -566,10 +621,17 @@ class LookupTest(ProfileCase):
         self.assertIsNone(self.profiles.maybe_auto_lookup("x9"))
         self.assertEqual(len(self.asked), 1)
 
-    def test_redfish_bay_count_is_recorded(self):
-        self.profiles.after_check("x9", {"power_supplies": {"expected": 2, "expected_source": "redfish"}})
+    def test_redfish_bay_count_is_recorded_as_capacity_not_intent(self):
+        self.profiles.after_check("x9", {"power_supplies": {"bay_count": 2, "bay_count_source": "redfish"}})
         field = self.profiles.view("x9")["fields"]["psu_expected"]
         self.assertEqual((field["value"], field["source"], field["state"]), (2, "redfish", "known"))
+        expectation = self.profiles.psu_expectation("x9")
+        self.assertEqual(expectation["bays"]["value"], 2)
+        self.assertIsNone(expectation["desired"]["value"])
+        # The pre-INV06 fleet spelling is read compatibly as capacity too.
+        self.profiles.after_check("bare", {"power_supplies": {"expected": 2, "expected_source": "redfish"}})
+        self.assertEqual(self.profiles.view("bare")["fields"]["psu_expected"]["value"], 2)
+        self.assertIsNone(self.profiles.psu_expectation("bare")["desired"]["value"])
 
     def test_ai_status(self):
         self.assertEqual(hw.ai_status(self.agents)["usable"], False)
