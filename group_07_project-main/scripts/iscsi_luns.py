@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
 EXIT_FAILED = 1
 EXIT_INVALID = 2
@@ -38,9 +39,12 @@ ISCSI_PORT = 3260
 DISK_LUN = 1
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 IQN_BASE_RE = re.compile(r"^iqn\.\d{4}-\d{2}\.[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[a-z0-9][a-z0-9.-]*)?$")
+MOUNT_UUID_RE = re.compile(r"^[0-9A-Fa-f-]{4,128}$")
+MOUNT_FSTYPE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$")
 DEFAULTS = {
     "ISCSI_ENABLE": "0",
     "ISCSI_ROOT": "/var/lib/kvm/iscsi",
+    "ISCSI_EXPECTED_MOUNT": "",
     "ISCSI_IQN_BASE": "iqn.2026-12.lan.kvm-hub",
     "ISCSI_MAX_LUN_BYTES": str(32 * 1024 * MIB),
     "ISCSI_ALLOWED_INITIATORS": "",
@@ -73,6 +77,187 @@ def tgtadm_path():
 def netboot_run_dir():
     override = os.environ.get("ISCSI_LUNS_TEST_RUN_DIR")
     return Path(override if override and test_mode() else "/run/kvm-netboot")
+
+
+# --- optional external backing identity ------------------------------------------------------
+
+class ExpectedMount(NamedTuple):
+    uuid: str
+    mountpoint: str
+    fstype: str
+
+
+class MountEntry(NamedTuple):
+    source: str
+    mountpoint: str
+    fstype: str
+
+
+def normalize_path(path):
+    return os.path.normpath(str(path))
+
+
+def path_within(path, mountpoint):
+    """Whether the normalized absolute path is mountpoint or one of its children."""
+    path = normalize_path(path)
+    mountpoint = normalize_path(mountpoint)
+    if mountpoint == "/":
+        return path.startswith("/")
+    return path == mountpoint or path.startswith(mountpoint.rstrip(os.sep) + os.sep)
+
+
+def parse_expected_mount(text):
+    """Parse 'UUID=<filesystem-uuid> <mountpoint> <fstype>' without mounting anything."""
+    parts = text.split()
+    if len(parts) != 3:
+        raise ValueError("use 'UUID=<filesystem-uuid> <mountpoint> <fstype>'")
+    identity, mountpoint, fstype = parts
+    if not identity.startswith("UUID="):
+        raise ValueError("the identity must be UUID=<filesystem-uuid>")
+    uuid = identity[len("UUID="):]
+    if not MOUNT_UUID_RE.match(uuid) or not re.search(r"[0-9A-Fa-f]", uuid):
+        raise ValueError("the filesystem UUID must be 4 to 128 hexadecimal characters or hyphens")
+    if not mountpoint.startswith("/"):
+        raise ValueError("the mountpoint must be an absolute path")
+    mountpoint = normalize_path(mountpoint)
+    if mountpoint == "/":
+        raise ValueError("the root filesystem is not an external backing mount")
+    if not MOUNT_FSTYPE_RE.match(fstype):
+        raise ValueError("the filesystem type must be a short filesystem name such as ext4")
+    return ExpectedMount(uuid.lower(), mountpoint, fstype)
+
+
+def mount_table_path():
+    override = os.environ.get("ISCSI_LUNS_TEST_MOUNTS")
+    return Path(override if override and test_mode() else "/proc/self/mounts")
+
+
+def uuid_dir_path():
+    override = os.environ.get("ISCSI_LUNS_TEST_UUID_DIR")
+    return Path(override if override and test_mode() else "/dev/disk/by-uuid")
+
+
+def mount_unescape(value):
+    # /proc/self/mounts octal-escapes spaces and other unsafe bytes (\040, \011, \012, \134).
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
+
+
+def parse_mount_table(text):
+    entries = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        source, mountpoint, fstype = (mount_unescape(field) for field in fields[:3])
+        if not mountpoint.startswith("/"):
+            continue
+        entries.append(MountEntry(source, normalize_path(mountpoint), fstype))
+    return entries
+
+
+def symlink_problem(path):
+    """Why an expected-external root path is unsafe because of a link, or ''."""
+    normalized = Path(normalize_path(path))
+    if not normalized.is_absolute():
+        return ""
+    current = Path(normalized.anchor)
+    for part in normalized.parts[1:]:
+        current = current / part
+        try:
+            metadata = current.lstat()
+        except FileNotFoundError:
+            break
+        except OSError as error:
+            return f"could not inspect every component of ISCSI_ROOT ({current}: {error})"
+        if stat.S_ISLNK(metadata.st_mode):
+            return f"ISCSI_ROOT must not contain a symbolic link when ISCSI_EXPECTED_MOUNT is set ({current})"
+    return ""
+
+
+def mounted_source_uuid(source):
+    """(filesystem UUID, problem) for a mount-table source, using only read-only udev links."""
+    if source.startswith("UUID="):
+        return source[len("UUID="):].lower(), ""
+    if not source.startswith("/"):
+        return None, f"mounted source {source!r} is not a block-device path"
+    uuid_root = os.path.abspath(str(uuid_dir_path()))
+    source_path = normalize_path(source)
+    direct_prefix = uuid_root.rstrip(os.sep) + os.sep
+    if source_path.startswith(direct_prefix):
+        direct = source_path[len(direct_prefix):]
+        if direct and os.sep not in direct:
+            return direct.lower(), ""
+    try:
+        entries = list(os.scandir(uuid_root))
+    except OSError as error:
+        return None, f"could not inspect {uuid_root}: {error}"
+    source_real = os.path.realpath(source)
+    matches = []
+    for entry in entries:
+        try:
+            if entry.is_symlink() and os.path.realpath(entry.path) == source_real:
+                matches.append(entry.name)
+        except OSError:
+            continue
+    matches = sorted(set(matches))
+    if len(matches) == 1:
+        return matches[0].lower(), ""
+    if matches:
+        return None, f"multiple filesystem UUID links in {uuid_root} name {source}"
+    return None, f"no filesystem UUID link in {uuid_root} names {source}"
+
+
+def effective_mount(entries, path):
+    """The deepest mount covering path; when mounts are stacked, the last one wins."""
+    best = None
+    for entry in entries:
+        if path_within(path, entry.mountpoint):
+            if best is None or len(entry.mountpoint) >= len(best.mountpoint):
+                best = entry
+    return best
+
+
+def backing_problem(settings):
+    """Why the configured external backing is absent or different, or '' when it is verified.
+
+    This deliberately reads mount state only. It never mounts, formats, creates or otherwise
+    initializes the volume. With no ISCSI_EXPECTED_MOUNT the legacy opt-out lab behavior is used.
+    """
+    expected = settings.expected_mount
+    if expected is None:
+        return ""
+    problem = symlink_problem(settings.root)
+    if problem:
+        return problem
+    try:
+        entries = parse_mount_table(mount_table_path().read_text())
+    except OSError as error:
+        return f"could not read the mount table to verify ISCSI_EXPECTED_MOUNT: {error}"
+    effective = effective_mount(entries, settings.root)
+    exact = any(entry.mountpoint == expected.mountpoint for entry in entries)
+    if effective is None or effective.mountpoint != expected.mountpoint:
+        if exact:
+            return (f"ISCSI_ROOT is covered by another mount over {expected.mountpoint}; "
+                    "refusing to use fallback storage")
+        return (f"expected iSCSI backing UUID={expected.uuid} is not mounted as {expected.fstype} "
+                f"at {expected.mountpoint}; refusing to use fallback storage")
+    if effective.fstype != expected.fstype:
+        return (f"backing mount {expected.mountpoint} is {effective.fstype}, not expected "
+                f"{expected.fstype}; refusing to use fallback storage")
+    uuid, problem = mounted_source_uuid(effective.source)
+    if uuid is None:
+        return (f"could not verify the backing filesystem identity for {effective.source}: {problem}; "
+                "refusing to use fallback storage")
+    if uuid != expected.uuid:
+        return (f"backing mount {expected.mountpoint} has filesystem UUID={uuid}, not expected "
+                f"UUID={expected.uuid}; refusing to use fallback storage")
+    return ""
+
+
+def require_backing(settings):
+    problem = backing_problem(settings)
+    if problem:
+        raise LunError(problem, EXIT_UNAVAILABLE)
 
 
 def published_boot_address():
@@ -134,6 +319,7 @@ class Settings:
         self.boot_address = ""
         self.follows_hub = False
         self.initiators = []
+        self.expected_mount = None
         try:
             self.max_bytes = int(values["ISCSI_MAX_LUN_BYTES"])
         except ValueError:
@@ -155,10 +341,18 @@ class Settings:
                 self.initiators.append(str(ipaddress.ip_address(raw)))
             except ValueError:
                 problems.append(f"ISCSI_ALLOWED_INITIATORS has {raw!r}, which is not an IP address")
+        raw_expected = values["ISCSI_EXPECTED_MOUNT"].strip()
+        if raw_expected:
+            try:
+                self.expected_mount = parse_expected_mount(raw_expected)
+            except ValueError as error:
+                problems.append(f"ISCSI_EXPECTED_MOUNT is invalid: {error}")
         if not self.enabled:
             problems.insert(0, "ISCSI_ENABLE is not 1")
         if not self.root.is_absolute():
             problems.append("ISCSI_ROOT must be an absolute path")
+        elif self.expected_mount is not None and not path_within(self.root, self.expected_mount.mountpoint):
+            problems.append("ISCSI_ROOT must be the ISCSI_EXPECTED_MOUNT mountpoint or a directory beneath it")
         if not IQN_BASE_RE.match(self.iqn_base) or len(self.iqn_base) > 180:
             problems.append("ISCSI_IQN_BASE must look like iqn.2026-12.lan.example")
         if self.max_bytes < MIN_LUN_MIB * MIB:
@@ -253,6 +447,7 @@ def free_tid(targets):
 
 def export(settings, name, path, targets):
     """Create the target for one LUN file. Removes what it made if a step fails."""
+    require_backing(settings)
     tid = free_tid(targets)
     iqn = settings.iqn(name)
     tgtadm("--mode", "target", "--op", "new", "--tid", str(tid), "--targetname", iqn)
@@ -301,6 +496,9 @@ def bind_portal(settings):
 # --- LUN files ------------------------------------------------------------------------------
 
 def prepare_root(settings):
+    # With an expected external mount, prove the path is that mount before even creating a
+    # missing directory: an empty directory on the root filesystem is not usable backing.
+    require_backing(settings)
     try:
         settings.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         metadata = settings.root.lstat()
@@ -308,6 +506,9 @@ def prepare_root(settings):
         raise LunError(f"could not prepare {settings.root}: {error}") from error
     if not stat.S_ISDIR(metadata.st_mode):
         raise LunError(f"{settings.root} is not a directory")
+    # Directory creation can complete a previously missing path. Prove that the path that now
+    # exists is still the verified mount, and that no link appeared in it, before it is used.
+    require_backing(settings)
 
 
 def lun_files(settings):
@@ -358,21 +559,27 @@ def require_usable(settings):
 # --- commands -------------------------------------------------------------------------------
 
 def cmd_list(settings):
-    files = lun_files(settings)
+    backing = backing_problem(settings)
+    # Fallback storage never counts as LUN inventory: a stray NAME.img in an unmounted
+    # mountpoint directory is not one of the hub's backing files.
+    files = {} if backing else lun_files(settings)
     targets, daemon = {}, False
-    if settings.enabled:
+    if settings.enabled and not backing:
         try:
             targets, daemon = live_targets(), True
         except LunError:
             targets, daemon = {}, False
-    try:
-        usage = os.statvfs(settings.root)
-        free = usage.f_bavail * usage.f_frsize
-    except OSError:
-        free = None
+    free = None
+    if not backing:
+        try:
+            usage = os.statvfs(settings.root)
+            free = usage.f_bavail * usage.f_frsize
+        except OSError:
+            free = None
+    problem = "; ".join(part for part in (settings.problem, backing) if part)
     return {
         "enabled": settings.enabled,
-        "problem": settings.problem,
+        "problem": problem,
         "daemonRunning": daemon,
         "portal": settings.portal if settings.boot_address else "",
         "iqnBase": settings.iqn_base,
@@ -408,6 +615,9 @@ def cmd_create(settings, name, size_mib):
         if size + promised > free:
             raise LunError(f"not enough free space: {size // MIB} MiB asked, {max(0, free - promised) // MIB} MiB "
                            "left once the other LUNs are full", EXIT_NO_SPACE)
+        # The identity is checked again immediately before bytes are allocated, not only when
+        # the lock was opened. Verification is read-only; it never mounts or initializes a volume.
+        require_backing(settings)
         temporary = settings.root / f".{name}.img.part"
         try:
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -426,8 +636,12 @@ def cmd_create(settings, name, size_mib):
             os.unlink(temporary)
         try:
             export(settings, name, path, targets)
-        except LunError:
-            path.unlink()
+        except LunError as error:
+            # A tgt failure happens after the verified file was made, so clean it up. If backing
+            # itself became unverifiable, the same pathname may now belong to another volume;
+            # leave it alone rather than deleting uncertain storage.
+            if error.code != EXIT_UNAVAILABLE:
+                path.unlink()
             raise
         try:
             portal = bind_portal(settings)
@@ -451,6 +665,7 @@ def cmd_delete(settings, name):
         if target and target["sessions"]:
             raise LunError(f"{name} has {target['sessions']} open session(s); shut the target down "
                            "or log it out first", EXIT_CONFLICT)
+        require_backing(settings)
         if target:
             # Without --force tgtd also refuses a target that gained a session meanwhile.
             result = tgtadm("--mode", "target", "--op", "delete", "--tid", str(target["tid"]), check=False)
@@ -477,9 +692,12 @@ def cmd_restore(settings):
                     export(settings, name, files[name][0], targets)
                     exported.append(name)
                 elif sorted(target["acl"]) != sorted(settings.initiators):
+                    require_backing(settings)
                     match_acl(settings, target)
                     updated.append(name)
             except LunError as error:
+                if error.code == EXIT_UNAVAILABLE:
+                    raise
                 failed.append(f"{name}: {error}")
         # A target of ours whose file is gone was removed by hand; drop it unless in use.
         prefix = settings.iqn_base + ":"

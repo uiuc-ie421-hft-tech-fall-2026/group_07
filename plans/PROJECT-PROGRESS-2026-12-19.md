@@ -59,7 +59,7 @@ Read-only checks at **04:24–04:30 UTC** (late December 18 in the apartment). T
 ### Merged on main after that release
 
 - Browser SOL, reviewed memtest drafts, BIOS fan warnings, opt-in iSCSI rescue work disk and the simulated thermal camera stack. A release activation alone will not rebuild an Alpine bundle or configure a new service.
-- Replay scoring, screen fixtures, capture publisher restrictions, a fan safeguard for temperature sensors that stop reporting, and native disk-client source changes. The Windows and Linux download files were last changed in `97f5a00`, before the offered-drive restriction in `719a3df`. Rebuild and verify both before distributing them.
+- Replay scoring, screen fixtures, capture publisher restrictions, a fan safeguard for temperature sensors that stop reporting, and native disk-client source changes. At review time the Windows and Linux download files were last changed in `97f5a00`, before the offered-drive restriction in `719a3df`. REL04 update, 2026-12-19: both downloads were rebuilt and fixture-verified offline; physical drive acceptance remains open.
 - **Still outside main** at review time, [PR #20](https://github.com/ShadoHax/ie421fa26/pull/20) records advancing counters in a standalone browser while the main UI reported no picture. Main now handles partial updates differently and GitHub reports a conflict. Preserve the distinction between locally painted pixels and a fresh complete frame suitable for sharing.
 
 ## How to dispatch the work

@@ -21,10 +21,26 @@ In `/etc/pikvm/netboot.conf`, beside the netboot settings it uses (`ADDR`):
 | `ISCSI_ENABLE` | `0` | `1` lets kvm-web manage LUNs, and `install.sh` runs tgt. With `0`, `install.sh` stops tgt. |
 | `ISCSI_ALLOWED_INITIATORS` | empty | Space-separated target addresses allowed to connect. Required. Use fixed addresses (`NETBOOT_RESERVATIONS`, or the router in proxy mode). |
 | `ISCSI_ROOT` | `/var/lib/kvm/iscsi` | Where the LUN files live. Point it at a USB SSD for real installs. |
+| `ISCSI_EXPECTED_MOUNT` | empty | Optional external-backing identity: `UUID=<filesystem-uuid> <mountpoint> <fstype>`, for example `UUID=7a3560ef-42c1-4f86-a8f2-b43f35a71111 /mnt/kvm-iscsi ext4`. Empty keeps the unguarded small-lab behavior below. |
 | `ISCSI_IQN_BASE` | `iqn.2026-12.lan.kvm-hub` | Target names are `BASE:<name>`. |
 | `ISCSI_MAX_LUN_BYTES` | 32 GiB | Largest LUN. A LUN is also refused unless the disk could hold it and every other LUN full. |
 
 kvm-web reads the file when it starts, so restart it after a change (`install.sh` does).
+
+## External backing identity and recovery
+
+`ISCSI_EXPECTED_MOUNT` is opt-in insurance against writing installer images to the hub's removable system card when the intended data disk is absent. Leave it empty only for the small disposable SD-card test below or another deliberate lab setup. For real backing, pre-provision the dedicated volume outside this helper, record its filesystem UUID (for example with `blkid`), mount it at a stable empty whitespace-free mountpoint, and quote the setting because it contains spaces:
+
+```sh
+ISCSI_ROOT=/mnt/kvm-iscsi/luns
+ISCSI_EXPECTED_MOUNT="UUID=7a3560ef-42c1-4f86-a8f2-b43f35a71111 /mnt/kvm-iscsi ext4"
+```
+
+`ISCSI_ROOT` must be the named mountpoint or a directory beneath it. Before creating that directory, allocating or deleting a backing file, or restoring any target, the helper reads `/proc/self/mounts` and requires the deepest mount covering `ISCSI_ROOT` to be exactly the configured mountpoint and filesystem type. It then proves the mounted source's filesystem UUID through the read-only `/dev/disk/by-uuid` links. A mounted filesystem with the same path but a different UUID is a different volume. A missing mount, wrong filesystem type, covering mount, unprovable UUID, or symbolic link in `ISCSI_ROOT` makes the backing unavailable. The helper never mounts, formats, partitions or otherwise initializes the volume.
+
+In that failure state the LUN list is reported as not configured with the reason, create/delete requests fail as `503 iscsi_unavailable`, and `kvm-iscsi`'s `restore` exits nonzero before creating backing files or issuing tgt target commands. A stray `NAME.img` in an unmounted mountpoint directory is not treated as LUN inventory. This fail-closed behavior is deliberate: the empty directory is usually on the hub's root filesystem.
+
+To recover, reattach the originally approved volume and mount the same filesystem at the same mountpoint, then restart `kvm-iscsi` or run the documented `restore` command. Once the exact identity is visible again, startup proceeds normally and the existing LUN files are exported. If the disk was intentionally replaced, first review what happened to the old files, then update the UUID in `ISCSI_EXPECTED_MOUNT`; the helper does not copy or migrate data. If a covering mount caused the refusal, unmount the covering filesystem only through the operator's normal storage procedure. Do not clear the setting as a shortcut around a missing production disk.
 
 ## API
 
@@ -34,13 +50,13 @@ kvm-web reads the file when it starts, so restart it after a change (`install.sh
 | POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. `bootEntry: true` adds a boot catalog entry for the LUN. |
 | DELETE | `/api/iscsi/luns/<name>` | `{confirm_token}` from `POST /api/auth/confirm {"action":"iscsi_lun_delete"}` → `{deleted, iqn, target, removedImages}`. Admin. 409 while a session is open. The LUN's boot entries are removed with it. |
 
-Errors are `{error, message}`: 400 bad request, 403 role or confirmation, 404 no such LUN, 409 exists or in use, 503 not configured or tgt not running, 507 not enough space. `GET /api/capabilities` reports `iscsi: true` when iSCSI is enabled, an address is listed, and tgtadm and the helper are installed. It does not check that tgt is running.
+Errors are `{error, message}`: 400 bad request, 403 role or confirmation, 404 no such LUN, 409 exists or in use, 503 not configured, backing unavailable or tgt not running, 507 not enough space. `GET /api/capabilities` reports `iscsi: true` when iSCSI is enabled, an address is listed, and tgtadm and the helper are installed. It does not check that tgt is running or that the optional backing mount is currently present.
 
 The same operations as root on the hub: `sudo /opt/pikvm/scripts/iscsi_luns.py list|create NAME MIB|delete NAME|restore`.
 
 ## Test on the hub with a small LUN on the SD card
 
-Every write to the LUN goes to the SD card. Keep the test LUN to a few hundred MB, delete it afterwards, and use a USB SSD (`ISCSI_ROOT`) for real installs.
+Every write to the LUN goes to the SD card. Keep the test LUN to a few hundred MB, delete it afterwards, and use a USB SSD (`ISCSI_ROOT`) for real installs. This unguarded arrangement requires `ISCSI_EXPECTED_MOUNT` to stay empty; configure the identity above for real backing.
 
 1. Get netboot working first (docs/NETBOOT-CONTROL.md): the target PXE-boots the hub's menu, and has a fixed address, for example `NETBOOT_RESERVATIONS="<target-mac>=192.168.66.20"`.
 2. In `/etc/pikvm/netboot.conf` set `ISCSI_ENABLE=1` and `ISCSI_ALLOWED_INITIATORS="192.168.66.20"`. Rerun `install.sh`, or run `sudo systemctl enable --now tgt kvm-iscsi && sudo systemctl restart kvm-web`.
