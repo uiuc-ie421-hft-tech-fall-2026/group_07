@@ -39,6 +39,10 @@ RESET_TYPES = {
 }
 BOOT_TARGETS = {"none": "None", "pxe": "Pxe", "disk": "Hdd", "safe": "Hdd", "diag": "Diags", "cdrom": "Cd",
                 "bios": "BiosSetup", "floppy": "Floppy"}
+# Redfish cannot distinguish `safe` from `disk` on readback: both are Hdd. Unknown future
+# values stay in device_label with device null rather than being guessed.
+BOOT_TARGET_DEVICES = {"None": "none", "Pxe": "pxe", "Hdd": "disk", "Diags": "diag", "Cd": "cdrom",
+                       "BiosSetup": "bios", "Floppy": "floppy"}
 
 # PhysicalContext values that mean a sensor belongs to a PCIe device.
 PCIE_CONTEXTS = {"PCIeDevice", "GPU", "Accelerator", "NetworkingDevice", "StorageDevice", "ASIC", "FPGA",
@@ -872,9 +876,14 @@ class RedfishDriver:
 
     def boot_device(self):
         boot = _obj(self.redfish.system().get("Boot"))
-        return {"device": boot.get("BootSourceOverrideTarget"), "flags": [boot.get("BootSourceOverrideMode")]
-                if boot.get("BootSourceOverrideMode") else [],
-                "valid": boot.get("BootSourceOverrideEnabled") in ("Once", "Continuous")}
+        target = _text(boot.get("BootSourceOverrideTarget"))
+        enabled = _text(boot.get("BootSourceOverrideEnabled"))
+        mode = _text(boot.get("BootSourceOverrideMode"))
+        boot_mode = {"UEFI": "efi", "Legacy": "legacy"}.get(mode)
+        return {"device": BOOT_TARGET_DEVICES.get(target), "device_label": target,
+                "valid": enabled in ("Once", "Continuous"), "persistent": enabled == "Continuous",
+                "efi": mode == "UEFI", "boot_mode": boot_mode,
+                "flags": [mode] if mode else [], "settings": {"BootSourceOverrideEnabled": enabled}}
 
     def _reset_action(self):
         system = self.redfish.system()

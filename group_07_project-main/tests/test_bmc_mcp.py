@@ -209,10 +209,54 @@ class ParserTest(unittest.TestCase):
         self.assertIn("Chassis Device", info["Additional Device Support"])
         lan = ipmi.parse_colon_block(self.fixture("LAN"))
         self.assertEqual(lan["MAC Address"], "00:25:90:4c:1a:2b")
-        self.assertEqual(len(lan["Auth Type Enable"]), 3)
+        self.assertEqual(len(lan["Auth Type Enable"]), 4)
         fru = ipmi.parse_colon_block(self.fixture("FRU"))
         self.assertEqual(fru["Board Product"], "X9DRi-LN4+/X9DR3-LN4+")
         self.assertEqual(fru["Board Mfg Date"], "Mon Jan  1 00:00:00 1996")
+
+    def test_lan_config_is_structured_without_snmp_secret(self):
+        lan = ipmi.parse_lan_config(self.fixture("LAN"))
+        self.assertEqual(lan["ipv4"]["address_source"], "Static Address")
+        self.assertEqual(lan["ipv4"]["address"], "192.168.67.10")
+        self.assertEqual(lan["gateways"]["default_ip"], "192.168.67.1")
+        self.assertEqual(lan["vlan"], {"enabled": False, "id": None, "priority": 0})
+        self.assertEqual(lan["authentication"]["enable"]["admin"], ["MD2", "MD5", "PASSWORD"])
+        self.assertEqual(lan["ipmi"]["rmcp_plus_cipher_suites"], [1, 2, 3, 6, 7, 8, 11, 12])
+        self.assertEqual(lan["password_lockout"]["bad_password_threshold"], 3)
+        self.assertEqual(lan["password_lockout"]["invalid_password_disable"], "yes")
+        self.assertEqual(lan["password_lockout"]["attempt_count_reset_interval"], "300")
+        self.assertEqual(lan["fields"]["IP Address"], "192.168.67.10")
+        self.assertEqual(lan["IP Address"], "192.168.67.10")  # compatibility with the original flat reply
+        self.assertNotIn("SNMP Community String", lan["fields"])
+        self.assertNotIn("public", json.dumps(lan))
+        vlan = ipmi.parse_lan_config(self.fixture("LAN").replace(
+            "802.1q VLAN ID          : Disabled", "802.1q VLAN ID          : 42"))
+        self.assertEqual(vlan["vlan"], {"enabled": True, "id": 42, "priority": 0})
+        fixed_spelling = ipmi.parse_lan_config(self.fixture("LAN").replace(
+            "Gratituous ARP Intrvl", "Gratuitous ARP Intrvl"))
+        self.assertEqual(fixed_spelling["arp"]["gratuitous_interval"], "2.0 seconds")
+
+    def test_boot_flag_rows_canonicalize_device_and_options(self):
+        boot = ipmi.parse_boot_flags(self.fixture("boot_flags")({"bootdev": ["pxe", "options=persistent,efiboot"]}))
+        self.assertEqual(boot["device"], "pxe")
+        self.assertEqual(boot["device_label"], "Force PXE")
+        self.assertTrue(boot["valid"])
+        self.assertTrue(boot["persistent"])
+        self.assertTrue(boot["efi"])
+        self.assertEqual(boot["boot_mode"], "efi")
+        self.assertEqual(boot["settings"]["Console Redirection control"], "System Default")
+        cleared = ipmi.parse_boot_flags(self.fixture("boot_flags")({"bootdev": ["none", "flags-invalidated"]}))
+        self.assertEqual((cleared["device"], cleared["valid"]), ("none", False))
+        text = self.fixture("boot_flags")({"bootdev": ["pxe"]})
+        remote = ipmi.parse_boot_flags(text.replace(
+            "Force PXE", "Force boot from remotely connected (redirected) CD/DVD"))
+        self.assertEqual((remote["device"], remote["device_label"]),
+                         ("cdrom", "Force boot from remotely connected (redirected) CD/DVD"))
+        safe = ipmi.parse_boot_flags(text.replace(
+            "Force PXE", "Force Boot from default Hard-Drive, request Safe Mode"))
+        self.assertEqual(safe["device"], "safe")
+        unknown = ipmi.parse_boot_flags(text.replace("Force PXE", "Force boot from primary remote media"))
+        self.assertEqual((unknown["device"], unknown["device_label"]), (None, "Force boot from primary remote media"))
 
     def test_sel_and_users(self):
         events = ipmi.parse_sel(self.fixture("SEL"))
@@ -357,15 +401,22 @@ class X9DriverTest(unittest.TestCase):
             self.driver.set_fan_mode("pue")
 
     def test_boot_device_and_power(self):
-        self.assertEqual(self.driver.boot_device()["device"], "Force PXE")
+        initial = self.driver.boot_device()
+        self.assertEqual((initial["device"], initial["device_label"]), ("pxe", "Force PXE"))
+        self.assertEqual((initial["valid"], initial["persistent"], initial["efi"]), (True, False, False))
         self.driver.set_boot_device("pxe", persistent=True, efi=True)
         self.assertEqual(self.work.read_state()["bootdev"], ["pxe", "options=persistent,efiboot"])
+        armed = self.driver.boot_device()
+        self.assertEqual((armed["device"], armed["persistent"], armed["efi"], armed["boot_mode"]),
+                         ("pxe", True, True, "efi"))
         cleared = self.driver.set_boot_device("none", persistent=True, efi=True)
         self.assertEqual((cleared["persistent"], cleared["efi"], cleared["bmc_reply"]),
                          (False, False, "boot flags invalidated"))
         self.assertEqual(self.work.read_state()["bootdev"], ["none", "flags-invalidated"])
         self.assertEqual(self.work.read_state()["calls"][-1]["argv"][-9:],
                          ["raw", "0x00", "0x08", "0x05", "0x00", "0x00", "0x00", "0x00", "0x00"])
+        cleared_read = self.driver.boot_device()
+        self.assertEqual((cleared_read["device"], cleared_read["valid"]), ("none", False))
         result = self.driver.power("soft")
         self.assertEqual(result["power_before"], "on")
         self.assertEqual(self.driver.power_state(), "off")
@@ -378,6 +429,14 @@ class X9DriverTest(unittest.TestCase):
 
     def test_lan_interface_mode(self):
         self.assertEqual(self.driver.lan_interface_mode()["mode"], "shared (onboard LAN1)")
+
+    def test_lan_config_and_users_are_read_only_inventory(self):
+        lan = self.driver.lan_config()
+        self.assertEqual(lan["ipv4"]["address"], "192.168.67.10")
+        self.assertEqual(lan["authentication"]["enable"]["operator"], ["MD2", "MD5", "PASSWORD"])
+        users = self.driver.users()
+        self.assertEqual(users[1]["name"], "ADMIN")
+        self.assertEqual(users[1]["privilege"], "ADMINISTRATOR")
 
 
 class ScreenshotTest(unittest.TestCase):
@@ -805,6 +864,7 @@ class McpProtocolTest(unittest.TestCase):
         tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
         self.assertTrue(tools["power"]["annotations"]["destructiveHint"])
         self.assertTrue(tools["get_sensors"]["annotations"]["readOnlyHint"])
+        self.assertTrue(tools["get_bmc_users"]["annotations"]["readOnlyHint"])
 
         detected = self.call("detect_bmc", server="x9-lab")["structuredContent"]
         self.assertEqual(detected["family"], "supermicro-x9")
@@ -821,6 +881,38 @@ class McpProtocolTest(unittest.TestCase):
         self.assertIn("FANA is critical", content["attention"])
         self.assertEqual(content["sensors"]["hottest"], {"name": "CPU2 Temp", "value": 41})
         self.assertEqual(len(content["recent_events"]["events"]), 2)
+
+        network = self.call("get_bmc_network", server="x9-lab")["structuredContent"]
+        self.assertEqual(network["lan"]["ipv4"]["address"], "192.168.67.10")
+        self.assertEqual(network["lan"]["authentication"]["enable"]["admin"], ["MD2", "MD5", "PASSWORD"])
+        self.assertNotIn("SNMP Community String", network["lan"]["fields"])
+        self.assertNotIn("public", json.dumps(network))
+        self.assertEqual(network["users"][1]["name"], "ADMIN")
+        self.assertEqual(network["interface_mode"]["mode"], "shared (onboard LAN1)")
+        users = self.call("get_bmc_users", server="x9-lab")["structuredContent"]
+        self.assertEqual((users["channel"], users["count"]), (1, 2))
+        self.assertEqual(users["users"][1]["privilege"], "ADMINISTRATOR")
+
+        boot = self.call("get_boot_device", server="x9-lab")["structuredContent"]
+        self.assertEqual((boot["device"], boot["device_label"]), ("pxe", "Force PXE"))
+        self.assertEqual((boot["valid"], boot["persistent"], boot["efi"]), (True, False, False))
+        armed = self.call("set_boot_device", server="x9-lab", device="pxe", persistent=True, efi=True)
+        self.assertFalse(armed["isError"], armed)
+        boot = self.call("get_boot_device", server="x9-lab")["structuredContent"]
+        self.assertEqual((boot["device"], boot["persistent"], boot["efi"], boot["boot_mode"]),
+                         ("pxe", True, True, "efi"))
+
+        read_only_network = self.call("get_bmc_network", server="ro")["structuredContent"]
+        self.assertEqual(read_only_network["lan"]["ipv4"]["address_source"], "Static Address")
+        self.assertEqual(self.call("get_bmc_users", server="ro")["structuredContent"]["users"][1]["name"], "ADMIN")
+        self.assertEqual(self.call("get_boot_device", server="ro")["structuredContent"]["device"], "pxe")
+        for name, arguments in (
+                ("set_boot_device", {"device": "disk"}),
+                ("set_fan_mode", {"mode": "full"}),
+                ("set_fan_duty", {"zone": 0, "percent": 50})):
+            denied_control = self.call(name, server="ro", **arguments)
+            self.assertTrue(denied_control["isError"], name)
+            self.assertEqual(denied_control["structuredContent"]["kind"], "denied", name)
 
         power = self.call("power", server="x9-lab", action="cycle")
         self.assertFalse(power["isError"])
@@ -846,9 +938,19 @@ class McpProtocolTest(unittest.TestCase):
 
         fans = self.call("set_fan_mode", server="x9-lab", mode="full")["structuredContent"]
         self.assertEqual(fans["mode_before"], "standard")
+        duty = self.call("set_fan_duty", server="x9-lab", zone=0, percent=50)["structuredContent"]
+        self.assertEqual((duty["zone"], duty["percent"], duty["raw_duty"]), (0, 50, 128))
+        state = self.work.read_state()
+        state["no_manual_duty"] = True
+        self.work.state.write_text(json.dumps(state))
+        refused = self.call("set_fan_duty", server="x9-lab", zone=1, percent=60)
+        self.assertTrue(refused["isError"])
+        self.assertEqual(refused["structuredContent"]["kind"], "unsupported")
+        self.assertIn("rsp=0x82", refused["structuredContent"]["detail"])
         status = self.call("get_fan_status", server="x9-lab")["structuredContent"]
         self.assertEqual(status["mode"], "full")
         self.assertEqual(len(status["fans"]), 3)
+        self.assertIn("does not accept manual fan duty", status["zones"][1]["note"])
 
         console = self.call("serial_console", server="x9-lab", keys=["down"], seconds=1)
         self.assertFalse(console["isError"], console)

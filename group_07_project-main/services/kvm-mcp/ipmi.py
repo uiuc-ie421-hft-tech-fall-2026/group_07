@@ -136,7 +136,9 @@ def parse_colon_block(text):
     for raw_line in (text or "").splitlines():
         if not raw_line.strip():
             continue
-        if " : " in raw_line or raw_line.rstrip().endswith(":"):
+        # Most ipmitool fields align as "Key   : value", but lan print also emits
+        # "Invalid password disable: yes" and "Attempt Count Reset Int.: 300".
+        if re.match(r"^[^:]*:(?:\s|$)", raw_line):
             key, _, value = raw_line.partition(":")
             key, value = key.strip(), value.strip()
             if key:
@@ -261,6 +263,159 @@ def parse_user_list(text):
                           "callin": match.group(3) == "true", "link_auth": match.group(4) == "true",
                           "ipmi_messaging": match.group(5) == "true", "privilege": match.group(6)})
     return users
+
+
+# ipmitool's Boot Device Selector text -> the device names `chassis bootdev` takes.
+# IPMI has more selectors than ipmitool can set (redirected media, for one); an unmapped
+# label stays visible in device_label with device null rather than being guessed.
+BOOT_DEVICE_BY_LABEL = {
+    "no override": "none",
+    "force pxe": "pxe",
+    "force boot from default hard-drive": "disk",
+    "force boot from default hard-drive, request safe mode": "safe",
+    "force boot from diagnostic partition": "diag",
+    "force boot from default diagnostic partition": "diag",
+    "force boot from cd/dvd": "cdrom",
+    "force boot from default cd/dvd": "cdrom",
+    "force boot into bios setup": "bios",
+    "force boot from floppy/primary removable media": "floppy",
+    "force boot from remotely connected (redirected) hard drive": "disk",
+    "force boot from remotely connected (redirected) cd/dvd": "cdrom",
+    "force boot from remotely connected (redirected) floppy/primary removable media": "floppy",
+}
+
+
+def parse_boot_flags(text):
+    """`chassis bootparam get 5` -> the override in canonical device names plus ipmitool's detail.
+
+    `valid` is the BMC's boot-flags-valid bit, not whether the text parsed. `persistent` and
+    `efi` are explicit booleans so a caller does not have to match English flag strings. Boolean
+    flags stay in `flags`; key/value detail such as console redirection, BIOS verbosity and mux
+    control stays in `settings` without further interpretation."""
+    selector = re.search(r"Boot Device Selector\s*:\s*(.+)", text or "")
+    label = selector.group(1).strip() if selector else None
+    flags = []
+    settings = {}
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("- "):
+            continue
+        body = stripped[2:].strip()
+        if " : " not in body:
+            flags.append(body)
+            continue
+        name, value = (part.strip() for part in body.split(" : ", 1))
+        if name != "Boot Device Selector":
+            settings[name] = value
+    lowered = [flag.lower() for flag in flags]
+    key = re.sub(r"\s+", " ", label or "").strip().lower()
+    efi = any(re.search(r"\b(?:efi|uefi) boot\b", flag) for flag in lowered)
+    legacy = any("pc compatible" in flag or "legacy boot" in flag for flag in lowered)
+    return {"device": BOOT_DEVICE_BY_LABEL.get(key), "device_label": label,
+            "valid": "boot flag valid" in lowered,
+            "persistent": any("all future boots" in flag for flag in lowered),
+            "efi": efi, "boot_mode": "efi" if efi else "legacy" if legacy else None,
+            "flags": flags, "settings": settings}
+
+
+def _first(value):
+    """The first line of a parse_colon_block value, which is a list when continuations follow."""
+    return value[0] if isinstance(value, list) else value
+
+
+def _int_or_text(value):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return value
+
+
+# Non-secret fields `ipmitool lan print` can report. SNMP Community String is deliberately not
+# copied: it is a shared credential on several BMCs, and the MCP reply and its logs must not carry it.
+LAN_FIELDS = (
+    "Set in Progress", "Auth Type Support", "Auth Type Enable",
+    "IP Address Source", "IP Address", "Subnet Mask", "MAC Address",
+    "IP Header", "BMC ARP Control", "Gratituous ARP Intrvl", "Gratuitous ARP Intrvl",
+    "Default Gateway IP", "Default Gateway MAC", "Backup Gateway IP", "Backup Gateway MAC",
+    "802.1q VLAN ID", "802.1q VLAN Priority", "RMCP+ Cipher Suites", "Cipher Suite Priv Max",
+    "Bad Password Threshold", "Invalid password disable", "Attempt Count Reset Int.", "User Lockout Time",
+)
+
+
+def parse_lan_config(text, channel=1):
+    """`ipmitool lan print` as structured data, with the non-secret original fields under `fields`.
+
+    The exact ipmitool keys stay in `fields` because firmware versions differ; the normalized
+    sections give callers stable snake_case names for the common settings. Missing values are
+    null, never invented."""
+    block = parse_colon_block(text)
+    fields = {key: block[key] for key in LAN_FIELDS if key in block}
+
+    def value(key):
+        return _first(block.get(key))
+
+    auth_enable = {}
+    raw_enable = block.get("Auth Type Enable")
+    for entry in raw_enable if isinstance(raw_enable, list) else [raw_enable]:
+        role, separator, methods = str(entry or "").partition(":")
+        if separator:
+            auth_enable[role.strip().lower()] = methods.split()
+    suites = []
+    for item in str(value("RMCP+ Cipher Suites") or "").split(","):
+        item = item.strip()
+        if item:
+            suites.append(_int_or_text(item))
+    vlan_id = value("802.1q VLAN ID")
+    vlan_disabled = str(vlan_id or "").strip().lower() in ("", "disabled")
+    arp_interval = value("Gratituous ARP Intrvl") or value("Gratuitous ARP Intrvl")
+    result = {
+        "channel": channel,
+        "set_in_progress": value("Set in Progress"),
+        "ipv4": {
+            "address_source": value("IP Address Source"),
+            "address": value("IP Address"),
+            "subnet_mask": value("Subnet Mask"),
+            "mac_address": value("MAC Address"),
+        },
+        "gateways": {
+            "default_ip": value("Default Gateway IP"),
+            "default_mac": value("Default Gateway MAC"),
+            "backup_ip": value("Backup Gateway IP"),
+            "backup_mac": value("Backup Gateway MAC"),
+        },
+        "vlan": {
+            "enabled": None if vlan_id is None else not vlan_disabled,
+            "id": None if vlan_disabled else _int_or_text(vlan_id),
+            "priority": _number(value("802.1q VLAN Priority")),
+        },
+        "authentication": {
+            "support": str(value("Auth Type Support") or "").split(),
+            "enable": auth_enable,
+        },
+        "ipmi": {
+            "rmcp_plus_cipher_suites": suites,
+            "cipher_suite_privilege_max": value("Cipher Suite Priv Max"),
+        },
+        "arp": {
+            "control": value("BMC ARP Control"),
+            "gratuitous_interval": arp_interval,
+        },
+        "ip_header": value("IP Header"),
+        "password_lockout": {
+            "bad_password_threshold": _number(value("Bad Password Threshold")),
+            "invalid_password_disable": value("Invalid password disable"),
+            "attempt_count_reset_interval": value("Attempt Count Reset Int."),
+            "user_lockout_time": value("User Lockout Time"),
+        },
+        "fields": fields,
+    }
+    # The first version of get_bmc_network returned this small flat subset. Keep it beside the
+    # structured form so an MCP client written for it does not break while the fuller names settle.
+    for key in ("IP Address Source", "IP Address", "Subnet Mask", "MAC Address", "Default Gateway IP",
+                "802.1q VLAN ID", "Cipher Suite Priv Max", "RMCP+ Cipher Suites", "Auth Type Enable"):
+        if key in block:
+            result[key] = block[key]
+    return result
 
 
 POWER_ACTIONS = {
@@ -460,22 +615,13 @@ class IpmiDriver:
         return fru.get("Board Product") or fru.get("Board Part Number") or fru.get("Product Name")
 
     def lan_config(self, channel=1):
-        block = parse_colon_block(self.ipmi.run("lan", "print", str(channel), timeout=20))
-        keep = ("IP Address Source", "IP Address", "Subnet Mask", "MAC Address", "Default Gateway IP",
-                "802.1q VLAN ID", "Cipher Suite Priv Max", "RMCP+ Cipher Suites", "Auth Type Enable")
-        return {key: block[key] for key in keep if key in block}
+        return parse_lan_config(self.ipmi.run("lan", "print", str(channel), timeout=20), channel=channel)
 
     def users(self, channel=1):
         return parse_user_list(self.ipmi.run("user", "list", str(channel), timeout=20))
 
     def boot_device(self):
-        text = self.ipmi.run("chassis", "bootparam", "get", "5", timeout=15)
-        # Flags print as "   - Boot Flag Valid" / "   - Boot Device Selector : Force PXE".
-        selector = re.search(r"Boot Device Selector\s*:\s*(.+)", text)
-        flags = [line.strip()[2:].strip() for line in text.splitlines()
-                 if line.strip().startswith("- ") and " : " not in line]
-        return {"device": selector.group(1).strip() if selector else None, "flags": flags,
-                "valid": "Boot Flag Valid" in flags}
+        return parse_boot_flags(self.ipmi.run("chassis", "bootparam", "get", "5", timeout=15))
 
     # --- control -------------------------------------------------------------
 
