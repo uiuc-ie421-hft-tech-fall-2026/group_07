@@ -147,7 +147,7 @@ rest of this document measures.
 |---|---|---|
 | Scripted probes producing normalized JSON | **Built** | Sidecar probe pipeline. |
 | One-click BMC inventory/schema dump | **Built** | Dump route added 2026-12-15 (67081a9). |
-| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17. Never run on the X10; X9 refuses duty writes. |
+| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17. Raw mode/duty writes verified live on the X10 2026-12-18 (acceptance pass, with restoration); the controller itself never ran live; X9 refuses duty writes. |
 | Agent suggests but never silently disables protection | **Built** | Approval flow with 30-min recheck and revert-on-limit. |
 
 **Verdict: built end-to-end; the X10DRU live fan test is the single most valuable next step here.**
@@ -201,7 +201,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Daily routine checks with dated reports | post-pivot growth | **Built**, live on hub | D3 above. |
 | Hung-host recovery playbook | post-pivot growth | **Built** | Never run on a target. |
 | Rack elevation 2D + 3D datacenter walk | S8 stretch, over-delivered | **Built** | Not yet laid out for the real rack. |
-| X10DRU as second managed server | lab growth | **Partial** | Read-only product-path verification passed live 2026-12-18 (plans/X10-LIVE-VERIFICATION-2026-12-18.md): fan mode/duty reads, vmedia status, console screenshot, bridge readiness, boot-flag reads — all through the deployed product. Mutations remain unproven: no fan write, no hub-driven mount/eject, no opened console session with input, no image boot (issue #4). vmedia before that was manual proof only; rescue boot done manually; 0.9 V VBAT warning open. |
+| X10DRU as second managed server | lab growth | **Partial**, live-verified in part | Approved acceptance pass 2026-12-18 (plans/X10-LIVE-VERIFICATION-2026-12-18.md): fan-mode/duty writes with restoration, console RFB transport with input, and hub-driven eject/mount/arm/reset booting a RAM-disk image — all live through the product. Remaining unearned: human-observed moving video, physical UI button clicks, persistent boot overrides, lower fan duty. Rescue boot before that was manual; 0.9 V VBAT warning open. |
 | KVM16 16-port KVM appliance hardware line | hardware ambition | **Design only** | Carrier PCB not fabricable as routed (147 unrouted, rivet limit) — redesign-level blocker; USB selector worse; gadget power-profile mismatch identified. |
 | X10DRU 3U chassis line | hardware ambition | **Design only** | Rev C.5 committed 2026-12-17; fabrication release false pending ~21 measurement HOLDs. |
 | VGA switcher boards (3-in/4-in) | hardware ambition | **Design only** | Variant undecided; USB switching unimplemented; EDID unverified. |
@@ -209,7 +209,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Capture-node mediamtx relay architecture | pivot | **Partial** | Relay software exists; receiver unauthenticated warning open. |
 | Console frame sharing to hub (agents see what the operator sees) | post-pivot growth | **Deployed** | Frame pipeline hardened 2026-12-17 (ordering, staleness). |
 | Screen snapshots feeding the dashboard | post-pivot growth | **Deployed** | The close-time copy + generation-ordered publication merged 2026-12-17. |
-| Orchestrated virtual-media boot (select ISO → mount → arm CD boot → power, with rollback) | user direction 2026-12-17 | **Built** | Merged 2026-12-18. Extensively fake-verified (ordering, rollback cases, gating, concurrency) — zero live evidence: ATEN CGI behavior, power timing and boot-device truth on a real BMC are exactly what fakes cannot prove. X10 live run pending (issue #4). |
+| Orchestrated virtual-media boot (select ISO → mount → arm CD boot → power, with rollback) | user direction 2026-12-17 | **Live** (bounded) | Merged and live-verified same-day 2026-12-18: the X10 booted a RAM-disk image through the product API path — eject, mount, arm, reset — with the result visible in the post-reset BMC screenshot. Bounds: the physical Servers-page button click, rollback-on-real-failure, and persistent overrides are untested live; rejection/rollback paths are fake-verified. |
 | Console-bridge eligibility unification (register #10) | issue register | **Live** (core mechanism) | Merged 2026-12-18 (bbb5278). Live-verified on the production hub same day: config edits reload without restart in both directions, invalid edits fail closed keeping the last-good config, the kvmconf group grant serves the targets — dated record in ledger issue #2. Not yet live-proven: console-session survival across reload, password-rotation detection, zero-target idle mode. |
 
 ## The one-paragraph version
