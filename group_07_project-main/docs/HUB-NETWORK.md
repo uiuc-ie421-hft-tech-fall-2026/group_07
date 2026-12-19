@@ -169,10 +169,10 @@ in activation order:
 
 Rollback installs the target release's units, retires a new packaged unit only while it exactly
 matches the outgoing release, and never removes an administrator's modified unit or drop-in. An
-automatic rollback after a failed restart, readiness check or Caddy refresh applies that rule only
-to units first installed by the failed activation: it cannot delete a matching unit that already
-existed, but the failed release cannot leave its new camera unit installed while the old release
-is running.
+automatic rollback after a failed restart, readiness check or Caddy refresh restores a
+pre-existing unit that the failed activation overwrote and retires only units first installed by
+that activation. It cannot delete a matching unit that already existed, but the failed release
+cannot leave its new camera unit installed while the old release is running.
 
 ## Reaching the hub from outside the LAN
 

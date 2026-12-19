@@ -324,6 +324,23 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertEqual((self.tmp / "units" / "kvm-thermal-camera.service").read_text(), "[Service]\n")
         self.assertNotIn("disable --now kvm-thermal-camera.service", self.log.read_text().splitlines())
 
+    def test_failed_activation_restores_a_preexisting_unit_it_overwrote(self):
+        self.env["CADDY_REFRESH"] = "1"
+        old = Path(self.upgrade_gap_tree("overwrite-caddy-old", "old"))
+        new = Path(self.upgrade_gap_tree("overwrite-caddy-new", "new"))
+        caddy_log = self.tmp / "caddy.log"
+        (old / "scripts" / "hub_refresh.sh").write_text(f"echo old >> {caddy_log}\n")
+        (new / "scripts" / "hub_refresh.sh").write_text(f"echo new >> {caddy_log}\nexit 1\n")
+        self.run_script(str(old), "aaa")
+        local_text = "[Service]\nEnvironment=LOCAL_CAMERA=1\n"
+        (self.tmp / "units" / "kvm-thermal-camera.service").write_text(local_text)
+
+        result = self.run_script(str(new), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual((self.tmp / "units" / "kvm-thermal-camera.service").read_text(), local_text)
+        self.assertNotIn("disable --now kvm-thermal-camera.service", self.log.read_text().splitlines())
+
     def test_first_release_switches_link_and_keeps_old_tree(self):
         src = self.make_tree(self.tmp / "incoming-a", hub="v1", binary="bin1")
         self.run_script(str(src), "aaa")
