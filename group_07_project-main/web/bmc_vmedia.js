@@ -106,9 +106,13 @@
     const cds = devices.filter((device) =>
       (device.media_types || []).some((type) => /^(CD|DVD)$/i.test(type)));
     const cd = (cds.length ? cds.find((device) => device.inserted) || cds[0] : devices[0]);
+    const unknown = cd && cd.inserted !== true && cd.inserted !== false;
+    const state = cd && typeof cd.state === "string" && cd.state ? cd.state : "uncertain";
+    const reason = cd && typeof cd.state_reason === "string" && cd.state_reason ? ": " + cd.state_reason : "";
     const status = $("bmc-vmedia-status");
     delete status.dataset.tone;
     status.textContent = !cd ? "No virtual CD drive reported." :
+      unknown ? "The virtual CD state is " + state + reason + "." :
       cd.inserted ? "Inserted: " + (cd.image || result.share && result.share.image || "image") :
       "The virtual CD is empty.";
   }

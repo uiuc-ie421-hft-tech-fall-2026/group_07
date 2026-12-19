@@ -44,6 +44,7 @@ function installBmcTab(options = {}) {
   const controls = {
     allowBoot: true,
     bootResponder: options.bootResponder || null,
+    statusResponder: options.statusResponder || null,
   };
   const sandbox = {
     document,
@@ -56,6 +57,7 @@ function installBmcTab(options = {}) {
           servers: [{ server: SERVER, sources: [SOURCE] }, { server: OTHER, sources: [SOURCE] }] }) };
       }
       if (method === "GET") {
+        if (controls.statusResponder) return controls.statusResponder(url);
         return { ok: true, status: 200, json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) };
       }
       const payload = JSON.parse(fetchOptions.body);
@@ -73,6 +75,25 @@ function installBmcTab(options = {}) {
   }
   return { nodes, document, requests, confirmations, controls };
 }
+
+test("the BMC tab reports contradictory and uncertain virtual CD states without calling them empty", async () => {
+  let reads = 0;
+  const { nodes } = await readyBmcTab({
+    statusResponder: () => {
+      reads += 1;
+      const body = reads === 1
+        ? { devices: [{ media_types: ["CD"], inserted: null, state: "contradictory",
+            state_reason: "Inserted is false while an image is still reported" }] }
+        : { devices: [{ media_types: ["CD"] }] };
+      return { ok: true, status: 200, json: async () => body };
+    },
+  });
+  assert.equal(nodes["bmc-vmedia-status"].textContent,
+    "The virtual CD state is contradictory: Inserted is false while an image is still reported.");
+  await nodes["bmc-vmedia-refresh"].listeners.click();
+  await settle();
+  assert.equal(nodes["bmc-vmedia-status"].textContent, "The virtual CD state is uncertain.");
+});
 
 async function readyBmcTab(options) {
   const harness = installBmcTab(options);
