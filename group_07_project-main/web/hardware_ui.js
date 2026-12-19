@@ -299,6 +299,7 @@
 
   function input(field) {
     const id = "hw-" + panel.server + "-" + field.field;
+    const initial = field.value === null || field.value === undefined ? "" : String(field.value);
     let control;
     if (field.type === "choice") {
       control = el("select", { id });
@@ -310,9 +311,10 @@
       });
     } else {
       control = el("input", { id, type: field.type === "int" ? "number" : "text", min: field.min, max: field.max,
-        spellcheck: "false", value: field.value === null || field.value === undefined ? "" : String(field.value) });
+        spellcheck: "false", value: initial });
     }
     control.dataset.field = field.field;
+    control.dataset.initial = initial;
     const label = el("label", { class: "hw-field", for: id });
     label.appendChild(el("span", {}, field.label));
     label.appendChild(control);
@@ -323,7 +325,7 @@
     const values = {};
     container.querySelectorAll("[data-field]").forEach((control) => {
       const raw = control.value.trim();
-      if (raw === "") return;
+      if (raw === "" || raw === (control.dataset.initial || "")) return;
       values[control.dataset.field] = control.getAttribute("type") === "number" ? Number(raw) : raw;
     });
     return values;

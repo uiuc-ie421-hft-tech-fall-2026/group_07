@@ -172,6 +172,23 @@ test("a chassis suggestion fills the bay count but never the intended count", as
   assert.equal(inputs.psu_desired, "");
 });
 
+test("saving only intent does not make the untouched bay estimate manual", async () => {
+  const view = VIEW(true);
+  view.questions[0].suggested = 2;
+  view.questions[0].fields.forEach((field) => { field.value = null; });
+  const h = load(view);
+  await h.ui.openPanel("x9-lab");
+  await settle();
+  const inputs = walk(h.body, (node) => node.dataset.field);
+  inputs.forEach((node) => { node.value = node.attributes.value || ""; });
+  inputs.find((node) => node.dataset.field === "psu_desired").value = "1";
+  const save = walk(h.body, (node) => node.tag === "button" && node.textContent === "Save")[0];
+  await save.listeners.click();
+  await settle();
+  const post = h.calls.find((call) => call.method === "POST" && call.url.endsWith("/answer"));
+  assert.deepEqual(post.body.values, { psu_desired: 1 });
+});
+
 test("BMC population uses physical capacity only when independently known", () => {
   const {inventoryLines} = require("../web/hardware_ui.js");
   const view = {fields: {}, smbios: {dimms_mb: {A1: 8192, B1: 16384},
