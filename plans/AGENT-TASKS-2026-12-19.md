@@ -46,7 +46,7 @@
 
 <a id="rel01"></a>
 
-- [ ] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
+- [x] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
   - **Implement** — Read `../.github/workflows/{linux-upload,tests,rescue}.yml` and the check annotations for the reviewed SHA. Add a short CI troubleshooting section to `tests/README.md` with job-start, step and skip checks. Do not change billing.
   - **Verify** — Use `gh run view` on one zero-step failure and one started job. Show distinct classifications even if both conclude failure.
   - **Write up** — Run IDs, started steps and owner-only blocker.
@@ -102,7 +102,7 @@
 
 <a id="rel08"></a>
 
-- [ ] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
+- [x] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
   - **Implement** — Reproduce archive line endings from Windows and Linux. Add narrowly scoped LF rules to `../.gitattributes` for unit, timer and Linux config inputs. Avoid bulk rewriting unrelated files or binaries. Extend `tests/test_repo_hygiene.py`.
   - **Verify** — `make test-repo` with isolated archives under autocrlf on and off. Compare release sample hashes and confirm binary downloads unchanged.
   - **Write up** — Exact-match counts, exceptions and proposed deployment impact.
@@ -256,7 +256,7 @@
 
 <a id="con04"></a>
 
-- [ ] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
+- [x] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
   - **Implement** — Use `services/kvm-bmc-video/main.py` and `tests/test_bmc_video.py`. Cover a viewer during unrelated reload, access narrowing, password-file rotation and zero-target idle to first eligible target. Preserve last-good behavior on malformed config.
   - **Verify** — `make test-bmc-video` with a real loopback WebSocket dependency. Verify revoked input stops, unaffected session survival, correct reconnect credentials and idle readiness. No secret in output.
   - **Write up** — Session continuity results and hardware observations still owed under #2.
@@ -264,7 +264,7 @@
 
 <a id="con05"></a>
 
-- [ ] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
+- [x] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
   - **Implement** — Trace `services/kvm-mcp/sol.py`, `services/kvm-hub/hub.py` and `web/serial.js`. Add stale selection, endpoint replacement, revoked role after panel open, truncation, busy and timeout tests. Retain explicit one-shot input confirmation and no takeover.
   - **Verify** — `make test-hub-gateway test-bmc-mcp` and `node --test tests/serial_ui.test.cjs`. No prior host text survives selection. Busy session remains with its owner.
   - **Write up** — SOL read versus input authorization and exact R05 evidence needed.
@@ -318,7 +318,7 @@
 
 <a id="vid05"></a>
 
-- [ ] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
+- [x] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
   - **Implement** — Extend `evaluation/screen_replay.py` and `tests/test_screen_replay.py` with per-state counts for local, saved response, invalid reply and abstention. Keep digest pairing strict. Do not invoke a remote model by default.
   - **Verify** — `make test-screen-read` and `python3 evaluation/screen_replay.py`. Reproduce the 12-frame local baseline. Check missing, duplicate and unrelated saved replies separately.
   - **Write up** — Counts by state, coverage and denominator. No claim about real VLM performance.
@@ -826,7 +826,7 @@
 
 <a id="ag01"></a>
 
-- [ ] **AG01 · Specify one-server playbook context** · P0 · No preceding task
+- [x] **AG01 · Specify one-server playbook context** · P0 · No preceding task
   - **Implement** — In `../plans/API-CATALOG.md` specify an additive selected target for preview and start, bound to a validated machine and endpoint revision. Compare `services/kvm-hub/diagnostic_run.py` with `playbook.py`. Explicitly separate hub-local power/LED evidence from selected BMC evidence.
   - **Verify** — Write request/response fixtures for two targets, single compatible legacy target, no default, endpoint drift, absent physical link and missing target. Review against `tests/test_playbook.py`.
   - **Write up** — Contract diff with legacy behavior and error states.

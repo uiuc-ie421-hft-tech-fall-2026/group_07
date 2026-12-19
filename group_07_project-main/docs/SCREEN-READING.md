@@ -175,6 +175,12 @@ digests fail the run. Local blank detection still takes precedence.
   malformed and unknown answers remain in the denominator as abstentions.
 - `coverage` is the fraction with a concrete prediction. Read it alongside
   `accuracy_when_classified`, which is null if every case was an abstention.
+- `total`, `attempted`, `classified` and `correct` are separate counts.
+  `attempted` counts rows with a local result, saved reply or invalid reply;
+  `model_off` and missing replies have no final response attempt. `by_state`
+  groups by expected state and `by_source` separates local, saved, invalid,
+  missing and model-off outcomes. Each group uses its own `total` for coverage
+  and its own `classified` count for conditional accuracy.
 - `frames` shows expected and predicted states and the prediction source.
   Scores from fabricated test replies only validate the replay code.
   Hardware acceptance still needs real, independently labeled frames.

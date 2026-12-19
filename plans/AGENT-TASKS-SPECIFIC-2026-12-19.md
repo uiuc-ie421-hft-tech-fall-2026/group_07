@@ -60,7 +60,7 @@
 
 <a id="rel01"></a>
 
-- [ ] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
+- [x] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
   - **Open** — [`../.github/workflows/tests.yml`](../.github/workflows/tests.yml) · [`tests/README.md`](../group_07_project-main/tests/README.md) · [Short card](AGENT-TASKS-2026-12-19.md#rel01)
   - **Baseline** — `gh run list --limit 10 --json databaseId,headSha,status,conclusion`
   - **Implement** — Read `../.github/workflows/{linux-upload,tests,rescue}.yml` and the check annotations for the reviewed SHA. Add a short CI troubleshooting section to `tests/README.md` with job-start, step and skip checks. Do not change billing.
@@ -137,7 +137,7 @@
 
 <a id="rel08"></a>
 
-- [ ] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
+- [x] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
   - **Open** — [`../.gitattributes`](../.gitattributes) · [`tests/test_repo_hygiene.py`](../group_07_project-main/tests/test_repo_hygiene.py) → `RepositoryIgnoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel08)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_repo_hygiene.RepositoryIgnoreTest`
   - **Implement** — Reproduce archive line endings from Windows and Linux. Add narrowly scoped LF rules to `../.gitattributes` for unit, timer and Linux config inputs. Avoid bulk rewriting unrelated files or binaries. Extend `tests/test_repo_hygiene.py`.
@@ -342,7 +342,7 @@
 
 <a id="con04"></a>
 
-- [ ] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
+- [x] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
   - **Open** — [`services/kvm-bmc-video/main.py`](../group_07_project-main/services/kvm-bmc-video/main.py) · [`tests/test_bmc_video.py`](../group_07_project-main/tests/test_bmc_video.py) → `ReloadTest` · [Short card](AGENT-TASKS-2026-12-19.md#con04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ReloadTest`
   - **Implement** — Use `services/kvm-bmc-video/main.py` and `tests/test_bmc_video.py`. Cover a viewer during unrelated reload, access narrowing, password-file rotation and zero-target idle to first eligible target. Preserve last-good behavior on malformed config.
@@ -353,7 +353,7 @@
 
 <a id="con05"></a>
 
-- [ ] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
+- [x] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
   - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `serial_api` · [`tests/test_serial_api.py`](../group_07_project-main/tests/test_serial_api.py) → `SerialTest` · [Short card](AGENT-TASKS-2026-12-19.md#con05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_serial_api.SerialTest`
   - **Implement** — Trace `services/kvm-mcp/sol.py`, `services/kvm-hub/hub.py` and `web/serial.js`. Add stale selection, endpoint replacement, revoked role after panel open, truncation, busy and timeout tests. Retain explicit one-shot input confirmation and no takeover.
@@ -425,7 +425,7 @@
 
 <a id="vid05"></a>
 
-- [ ] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
+- [x] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
   - **Open** — [`evaluation/screen_replay.py`](../group_07_project-main/evaluation/screen_replay.py) → `metrics` · [`tests/test_screen_replay.py`](../group_07_project-main/tests/test_screen_replay.py) · [Short card](AGENT-TASKS-2026-12-19.md#vid05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_screen_replay`
   - **Implement** — Extend `evaluation/screen_replay.py` and `tests/test_screen_replay.py` with per-state counts for local, saved response, invalid reply and abstention. Keep digest pairing strict. Do not invoke a remote model by default.
@@ -1096,7 +1096,7 @@
 
 <a id="ag01"></a>
 
-- [ ] **AG01 · Specify one-server playbook context** · P0 · No preceding task
+- [x] **AG01 · Specify one-server playbook context** · P0 · No preceding task
   - **Open** — [`services/kvm-hub/diagnostic_run.py`](../group_07_project-main/services/kvm-hub/diagnostic_run.py) → `DiagnosticRun` · [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `preview` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — In `../plans/API-CATALOG.md` specify an additive selected target for preview and start, bound to a validated machine and endpoint revision. Compare `services/kvm-hub/diagnostic_run.py` with `playbook.py`. Explicitly separate hub-local power/LED evidence from selected BMC evidence.
