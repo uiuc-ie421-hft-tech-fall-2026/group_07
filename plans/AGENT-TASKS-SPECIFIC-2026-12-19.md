@@ -92,7 +92,7 @@
 
 <a id="rel04"></a>
 
-- [ ] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
+- [x] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
   - **Open** — [`scripts/build_usb_clients.sh`](../group_07_project-main/scripts/build_usb_clients.sh) · [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [Short card](AGENT-TASKS-2026-12-19.md#rel04)
   - **Baseline** — `make test-usb-client`
   - **Implement** — Compare `client/clientside_usb.cpp` at `719a3df` against the last `web/usb_client` and `web/usb_client.exe` updates. Rebuild with `scripts/build_usb_clients.sh` on x86-64 Linux plus MinGW. Use an isolated `USB_CLIENT_OUT_DIR` before updating both artifacts together.

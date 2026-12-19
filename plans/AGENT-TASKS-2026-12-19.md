@@ -69,7 +69,7 @@
 
 <a id="rel04"></a>
 
-- [ ] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
+- [x] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
   - **Implement** — Compare `client/clientside_usb.cpp` at `719a3df` against the last `web/usb_client` and `web/usb_client.exe` updates. Rebuild with `scripts/build_usb_clients.sh` on x86-64 Linux plus MinGW. Use an isolated `USB_CLIENT_OUT_DIR` before updating both artifacts together.
   - **Verify** — `make test-usb-client` plus native Linux and Windows disposable-drive smoke tests. Only offered drives may be served. Verify WSS, unmount and interrupted client cleanup. Flag unavailable OS coverage.
   - **Write up** — Source revision, compiler versions, both hashes and both test results.

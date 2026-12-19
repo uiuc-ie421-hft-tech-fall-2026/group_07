@@ -13,7 +13,7 @@ This maps the reviewed `1e451cf` code and the `a19176d14592` deployment. Task li
 | HDMI to WHEP | Prototype path retained. Receiver freshness and signed offer still need actual video. | [UI05](AGENT-TASKS-2026-12-19.md#ui05) [VID01](AGENT-TASKS-2026-12-19.md#vid01) [VID02](AGENT-TASKS-2026-12-19.md#vid02) [VID03](AGENT-TASKS-2026-12-19.md#vid03) [VID04](AGENT-TASKS-2026-12-19.md#vid04) | W08 R03 |
 | HID over `/control` | Direct USB and UART alternatives. Physical target effect pending. | [USB01](AGENT-TASKS-2026-12-19.md#usb01) [USB02](AGENT-TASKS-2026-12-19.md#usb02) | W07 |
 | USB image upload, mount, delete | Catalog independent of PXE. Confirm actual USB boot and audit. | [UI07](AGENT-TASKS-2026-12-19.md#ui07) [USB05](AGENT-TASKS-2026-12-19.md#usb05) | W07 R07 |
-| NBD drives | WSS/token client and test harness exist. Refresh both shipped binaries. | [REL04](AGENT-TASKS-2026-12-19.md#rel04) [REL05](AGENT-TASKS-2026-12-19.md#rel05) [USB03](AGENT-TASKS-2026-12-19.md#usb03) | W07 R07 |
+| NBD drives | WSS/token client and test harness exist. Both downloads are refreshed; physical drive acceptance remains. | [REL04](AGENT-TASKS-2026-12-19.md#rel04) [REL05](AGENT-TASKS-2026-12-19.md#rel05) [USB03](AGENT-TASKS-2026-12-19.md#usb03) | W07 R07 |
 | Empty-body power pulse | Compatibility surface exists. Physical interlock acceptance pending. | [PIN01](AGENT-TASKS-2026-12-19.md#pin01) [PIN02](AGENT-TASKS-2026-12-19.md#pin02) | W08 |
 | Original missing auth and netboot | Both gained dated product evidence. Keep the broader role and selection checks. | [UI01](AGENT-TASKS-2026-12-19.md#ui01) [BOOT01](AGENT-TASKS-2026-12-19.md#boot01) | R03 R07 |
 
