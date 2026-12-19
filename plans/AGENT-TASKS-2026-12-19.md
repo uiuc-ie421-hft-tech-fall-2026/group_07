@@ -1245,10 +1245,11 @@
 
 <a id="opt04"></a>
 
-- [ ] **OPT04 · Preserve chip sparing as research** · P3 · No preceding task
+- [x] **OPT04 · Preserve chip sparing as research** · P3 · No preceding task
   - **Implement** — Cross-check `../plans/08-memory-diagnostics/02-chip-sparing-mapout.md` against the reviewed diagnostic workflow. Separate page offlining, DIMM replacement, firmware repair and platform-only sparing. Keep unsupported repair actions out of agent tools.
   - **Verify** — Review examples with no MCA data, ambiguous rank and an exact locator. None justifies an inferred chip or repair command.
   - **Write up** — R1 limits and any evidence required to revisit.
+  - **Result · 2026-12-19** — [Issue #78](https://github.com/ShadoHax/ie421fa26/issues/78) updated [02-chip-sparing-mapout.md](08-memory-diagnostics/02-chip-sparing-mapout.md) with the remediation separation, four-level evidence ladder, worked boundary examples (no MCA data, ambiguous locator/rank, exact reviewed slot), and R1 revisit criteria. Confirmed against `services/kvm-mcp/memtest.py`, `services/kvm-mcp/server.py`, and `web/memtest.js` that no sparing/PPR/page-offlining/DIMM-disable tool exists; `test_memtest.MemtestTest` passed 3/3 in Ubuntu-22.04 WSL. R1 stays research only.
   - [Specific instructions for OPT04](AGENT-TASKS-SPECIFIC-2026-12-19.md#opt04)
 
 <a id="opt05"></a>
