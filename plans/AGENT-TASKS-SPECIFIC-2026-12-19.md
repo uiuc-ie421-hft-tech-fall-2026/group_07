@@ -136,7 +136,7 @@
 
 <a id="rel08"></a>
 
-- [ ] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
+- [x] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
   - **Open** — [`../.gitattributes`](../.gitattributes) · [`tests/test_repo_hygiene.py`](../group_07_project-main/tests/test_repo_hygiene.py) → `RepositoryIgnoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel08)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_repo_hygiene.RepositoryIgnoreTest`
   - **Implement** — Reproduce archive line endings from Windows and Linux. Add narrowly scoped LF rules to `../.gitattributes` for unit, timer and Linux config inputs. Avoid bulk rewriting unrelated files or binaries. Extend `tests/test_repo_hygiene.py`.

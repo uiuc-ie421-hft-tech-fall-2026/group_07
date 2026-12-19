@@ -101,7 +101,7 @@
 
 <a id="rel08"></a>
 
-- [ ] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
+- [x] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
   - **Implement** — Reproduce archive line endings from Windows and Linux. Add narrowly scoped LF rules to `../.gitattributes` for unit, timer and Linux config inputs. Avoid bulk rewriting unrelated files or binaries. Extend `tests/test_repo_hygiene.py`.
   - **Verify** — `make test-repo` with isolated archives under autocrlf on and off. Compare release sample hashes and confirm binary downloads unchanged.
   - **Write up** — Exact-match counts, exceptions and proposed deployment impact.
