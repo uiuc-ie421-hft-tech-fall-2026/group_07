@@ -7,7 +7,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { focusFrom, mentions, focusedSummary, selectsCard, bmcPowerAvailability, powerUnavailableReason } = require("../web/servers.js");
+const { focusFrom, mentions, focusedSummary, selectsCard, bmcPowerAvailability, powerUnavailableReason,
+  memtestAvailability, memtestUnavailableReason } = require("../web/servers.js");
 const { serverHeadline, forServer, findingLine } = require("../web/routine.js");
 const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
 
@@ -489,4 +490,161 @@ test("power actions are for the selected writable BMC only and require confirmat
   events.hashchange();
   assert.equal(controls(), undefined);
   assert.doesNotMatch(text(selected), /Hard reset sent/);
+});
+
+const MEMTEST_ISO = "smb://192.0.2.5/vmedia/memtest86plus.iso";
+
+function memtestControls(nodes) {
+  const group = nodes["selected-card"].children[0].children.find(child => child.className === "fleet-memtest");
+  const button = group ? group.children.find(child => child.tag === "button") : undefined;
+  const message = group ? group.children.find(child => child.attributes.id === "fleet-memtest-message") : undefined;
+  return { group, button, message };
+}
+
+async function openMemtestPage({ power = "on", memtestImage = MEMTEST_ISO, canControl = true, access = "control",
+  checkedEpoch = 100, postResponder = null, hash = "#server-x10" } = {}) {
+  const nodes = Object.fromEntries([...HTML.matchAll(/id="([^"]+)"/g)].map(m => [m[1], element()]));
+  for (const [id, node] of Object.entries(nodes)) node.id = id;
+  nodes["servers-main"].children = SECTIONS.map((id) => nodes[id]);
+  const document = documentDouble(nodes, { body: { dataset: { page: "servers" } },
+    createTextNode: (value) => ({ textContent: value, children: [] }) });
+  const location = { hash, search: "", pathname: "/servers.html" };
+  const requests = [];
+  const fleet = { can_control: canControl, total: 2, counts: { attention: 2 }, poll_seconds: 120, agent: { provider: "anthropic" },
+    servers: [{ name: "x10", host: "192.0.2.10", endpoint: { ipmi_port: 6623, redfish: "https://bmc:8443" },
+      access, state: "off", power, attention: [], memtest_image: memtestImage, checked_epoch: checkedEpoch },
+    { name: "x9-lab", host: "192.0.2.9", access: "read", state: "off", power: "off", attention: [] }],
+    summary: SUMMARY };
+  const context = vm.createContext({
+    document, location, URLSearchParams, CustomEvent: CustomEventDouble, setTimeout() {}, clearTimeout() {},
+    confirm: () => { throw new Error("unexpected confirm"); },
+    history: { pushState(state, title, url) { location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } },
+    fetch: async (url, options) => {
+      if (options?.method === "POST") {
+        const body = JSON.parse(options.body || "{}");
+        requests.push([url, body]);
+        if (postResponder) return postResponder(url, body);
+      }
+      return { ok: true, status: 200, json: async () => (url === "/hub/api/routine" ? ROUTINE : fleet) };
+    },
+    addEventListener() {},
+  });
+  for (const name of ["page_controls.js", "servers.js", "routine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../web", name), "utf8"), context);
+  }
+  await document.ready();
+  await settle();
+  return { nodes, context, requests, fleet };
+}
+
+test("memtest availability requires confirmed off power and a configured image", () => {
+  assert.deepEqual(memtestAvailability({ power: "on", memtest_image: MEMTEST_ISO }), {
+    available: false, state: "on", image: MEMTEST_ISO,
+    reason: "Power down this server before running memtest.",
+  });
+  for (const power of [null, undefined, "", "unknown", "powering-on"]) {
+    const check = memtestAvailability({ power, memtest_image: MEMTEST_ISO });
+    assert.equal(check.available, false);
+    assert.equal(check.state, "unknown");
+    assert.match(check.reason, /confirm this server is powered off/i);
+  }
+  assert.equal(memtestUnavailableReason({ power: "off", memtest_image: "" }),
+    "No memtest image is configured for this server. Set memtest_image under vmedia_sources in bmc-targets.ini.");
+  assert.deepEqual(memtestAvailability({ power: "off", memtest_image: MEMTEST_ISO }), {
+    available: true, state: "ready", image: MEMTEST_ISO, reason: "",
+  });
+});
+
+test("Run memtest is greyed out and explains why on hover and click when on, unknown or unconfigured", async () => {
+  const on = await openMemtestPage({ power: "on" });
+  const onUi = memtestControls(on.nodes);
+  assert.equal(onUi.button.textContent, "Run memtest");
+  assert.equal(onUi.button.disabled, false, "uses aria-disabled so hover and click still fire");
+  assert.equal(onUi.button.getAttribute("aria-disabled"), "true");
+  assert.match(onUi.button.className, /\bis-unavailable\b/);
+  assert.equal(onUi.button.title, "Power down this server before running memtest.");
+  assert.equal(onUi.button.getAttribute("aria-describedby"), "fleet-memtest-message");
+  await onUi.button.listeners.click();
+  assert.equal(on.requests.length, 0);
+  const onAfter = memtestControls(on.nodes);
+  assert.equal(onAfter.message.attributes.role, "alert");
+  assert.equal(onAfter.message.textContent, "Power down this server before running memtest.");
+
+  const unknown = await openMemtestPage({ power: null });
+  const unknownUi = memtestControls(unknown.nodes);
+  assert.equal(unknownUi.button.getAttribute("aria-disabled"), "true");
+  assert.match(unknownUi.button.className, /\bis-unavailable\b/);
+  assert.match(unknownUi.button.title, /Confirm this server is powered off/i);
+  await unknownUi.button.listeners.click();
+  assert.equal(unknown.requests.length, 0);
+  const unknownAfter = memtestControls(unknown.nodes);
+  assert.equal(unknownAfter.message.attributes.role, "alert");
+  assert.match(unknownAfter.message.textContent, /Confirm this server is powered off/i);
+
+  const missing = await openMemtestPage({ power: "off", memtestImage: null });
+  const missingUi = memtestControls(missing.nodes);
+  assert.equal(missingUi.button.getAttribute("aria-disabled"), "true");
+  assert.match(missingUi.button.className, /\bis-unavailable\b/);
+  assert.match(missingUi.button.title, /No memtest image is configured/);
+  await missingUi.button.listeners.click();
+  assert.equal(missing.requests.length, 0);
+  assert.equal(memtestControls(missing.nodes).message.attributes.role, "alert");
+  assert.match(memtestControls(missing.nodes).message.textContent, /memtest_image/);
+});
+
+test("Run memtest is hidden from viewers and read-only targets", async () => {
+  const viewer = await openMemtestPage({ power: "off", canControl: false });
+  assert.equal(memtestControls(viewer.nodes).group, undefined);
+  const readonly = await openMemtestPage({ power: "off", access: "read" });
+  assert.equal(memtestControls(readonly.nodes).group, undefined);
+});
+
+test("Run memtest on a powered-off server confirms, submits once, and surfaces 409 rejections", async () => {
+  const ready = await openMemtestPage({ power: "off" });
+  const ui = memtestControls(ready.nodes);
+  assert.equal(ui.button.getAttribute("aria-disabled"), undefined);
+  assert.doesNotMatch(ui.button.className, /\bis-unavailable\b/);
+  const confirmations = [];
+  ready.context.confirm = (message) => {
+    confirmations.push(message);
+    assert.match(message, /Run memtest on x10/);
+    assert.match(message, new RegExp(MEMTEST_ISO.replace(/[/.:]/g, "\\$&")));
+    assert.match(message, /one-time CD boot override/);
+    assert.match(message, /re-check that the BMC reports power off/);
+    return false;
+  };
+  await ui.button.listeners.click();
+  assert.equal(confirmations.length, 1);
+  assert.equal(ready.requests.length, 0);
+
+  ready.context.confirm = () => true;
+  const first = memtestControls(ready.nodes).button.listeners.click();
+  const second = memtestControls(ready.nodes).button.listeners.click();
+  await Promise.all([first, second]);
+  await settle();
+  assert.deepEqual(ready.requests, [
+    ["/hub/api/vmedia/x10", { action: "memtest", confirm: { server: "x10", image: MEMTEST_ISO } }],
+    ["/hub/api/fleet/refresh", { server: "x10" }],
+  ]);
+  const done = memtestControls(ready.nodes);
+  assert.match(done.message.textContent, /Command accepted; boot result unknown/);
+  assert.doesNotMatch(done.message.textContent, /booted successfully|memtest passed/i);
+  assert.equal(done.button.getAttribute("aria-disabled"), "true");
+
+  await done.button.listeners.click();
+  assert.equal(ready.requests.length, 2, "stale submission blocks immediate retry until refreshed");
+
+  const conflicted = await openMemtestPage({
+    power: "off",
+    postResponder: async (url) => url.endsWith("/vmedia/x10")
+      ? { ok: false, status: 409, json: async () => ({ error: "boot stopped at power_state: power down this server first" }) }
+      : { ok: true, status: 202, json: async () => ({ checking: ["x10"] }) },
+  });
+  conflicted.context.confirm = () => true;
+  await memtestControls(conflicted.nodes).button.listeners.click();
+  await settle();
+  const failed = memtestControls(conflicted.nodes);
+  assert.equal(failed.message.attributes.role, "alert");
+  assert.match(failed.message.textContent, /power down this server first/);
+  assert.equal(conflicted.requests.length, 2, "triggers refresh after 409 rejection");
 });

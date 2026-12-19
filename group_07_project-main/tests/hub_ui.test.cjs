@@ -335,3 +335,50 @@ test("the Hub camera button opens the authenticated reader on demand", () => {
   assert.match(link[0], /\btarget="_blank"/);
   assert.match(link[0], /\brel="noopener"/);
 });
+
+test("routine clear approvals hide Approve/Decline for viewers, restrict operators, and drop stale pending loads", async () => {
+  const awaiting = { id: "p-sel", digest: "d-sel", name: "clear_event_log", level: "full",
+    title: "Clear the BMC event log of x9", arguments: { server: "x9" } };
+  for (const role of ["viewer", undefined]) {
+    const page = await hubPage({ agent: { role } });
+    const picked = page.pick("aaaaaaaaaaaa");
+    await page.answer(false, "aaaaaaaaaaaa", { kind: "routine", awaiting });
+    await picked;
+    assert.equal(findButton(page.nodes["chat-log"], "Approve"), null);
+    assert.equal(findButton(page.nodes["chat-log"], "Decline"), null);
+    assert.match(text(page.nodes["chat-log"]), /operator or admin decides this/);
+  }
+  const opPage = await hubPage({ agent: { role: "operator" } });
+  const opPicked = opPage.pick("aaaaaaaaaaaa");
+  await opPage.answer(false, "aaaaaaaaaaaa", { kind: "routine", awaiting });
+  await opPicked;
+  assert.equal(findButton(opPage.nodes["chat-log"], "Approve"), null);
+  assert.ok(findButton(opPage.nodes["chat-log"], "Decline"));
+
+  // A newer declined routine conversation resolved before an older pending load never restores Approve/Decline.
+  const adminPage = await hubPage({ agent: { role: "admin" } });
+  const staleLoad = adminPage.pick("aaaaaaaaaaaa");
+  assert.equal(adminPage.waiting.length, 1);
+  const freshLoad = adminPage.pick("aaaaaaaaaaaa");
+  assert.equal(adminPage.waiting.length, 2);
+  adminPage.waiting[1].resolve({ ok: true, status: 200, json: async () => ({
+    id: "aaaaaaaaaaaa", kind: "routine", busy: false, awaiting: null,
+    events: [{ type: "declined", user: "alice", name: "clear_event_log" }],
+  }) });
+  await settle();
+  await settle();
+  await freshLoad;
+  assert.equal(findButton(adminPage.nodes["chat-log"], "Approve"), null);
+  assert.equal(findButton(adminPage.nodes["chat-log"], "Decline"), null);
+  assert.match(text(adminPage.nodes["chat-log"]), /alice declined clear_event_log/);
+  adminPage.waiting[0].resolve({ ok: true, status: 200, json: async () => ({
+    id: "aaaaaaaaaaaa", kind: "routine", busy: false, awaiting,
+    events: [{ type: "approval", title: "Clear the BMC event log of x9" }],
+  }) });
+  await settle();
+  await settle();
+  await staleLoad;
+  assert.equal(findButton(adminPage.nodes["chat-log"], "Approve"), null);
+  assert.equal(findButton(adminPage.nodes["chat-log"], "Decline"), null);
+  assert.match(text(adminPage.nodes["chat-log"]), /alice declined clear_event_log/);
+});
