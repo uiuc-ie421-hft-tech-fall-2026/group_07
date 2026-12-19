@@ -185,6 +185,45 @@ class ActivateReleaseTest(unittest.TestCase):
             (path / rel).write_text(text)
         return str(path)
 
+    def upgrade_gap_tree(self, name, generation):
+        """The a19176d14592-to-main upgrade reduced to its activation-relevant edges.
+
+        The real gap changes the web payload/binary, hub and MCP code, webcam stream
+        configuration, uplink implementation and tmpfiles; it adds kvm-thermal-camera.
+        Boot HTTP/netboot and the USB profile are deliberately constant sentinels.
+        """
+        path = self.make_tree(self.tmp / f"gap-{name}", hub=f"hub-{generation}",
+                              binary=f"bin-{generation}", web=f"web-{generation}")
+        files = {
+            "scripts/start_stream.sh": "start",
+            "scripts/stream_loop.sh": "loop",
+            "scripts/init_csi.sh": "csi",
+            "bin/mediamtx": "mediamtx",
+            "config/mediamtx.yml": "paths: {}\n",
+            "config/mediamtx-remote.yml": "paths: {}\n",
+            "config/mediamtx-webcam.yml": f"webcam: {generation}\n",
+            "config/edid.txt": "edid",
+            "services/kvm-mcp/server.py": f"mcp-{generation}",
+            "services/kvm-bmc/main.py": "bmc-unchanged",
+            "services/kvm-bmc-video/main.py": "bmc-video-unchanged",
+            "system/kvm-bmc.service": "[Service]\n",
+            "system/kvm-bmc-video.service": "[Service]\n",
+            "scripts/uplink_failover.py": f"uplink-{generation}",
+            "scripts/boot_asset_server.py": "boot-http-unchanged",
+            "scripts/netboot_setup.sh": "netboot-unchanged",
+            "system/kvm-storage.timer": "[Timer]\nOnBootSec=2min\n",
+            "system/kvm-stream.service": "[Service]\n",
+            "system/tmpfiles.d/kvm.conf": f"d /run/kvm-{generation} 0755 root root -\n",
+        }
+        if generation == "new":
+            files["system/kvm-thermal-camera.service"] = "[Service]\n"
+            files["services/kvm-thermal-camera/main.py"] = "camera"
+        for rel, text in files.items():
+            target = path / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        return str(path)
+
     def run_script(self, *args, check=True, preexec_fn=None):
         self.log.write_text("")
         self.permissions_log.write_text("")
@@ -211,6 +250,61 @@ class ActivateReleaseTest(unittest.TestCase):
 
     def running(self):
         return Path(os.path.realpath(self.tmp / "pikvm"))
+
+    def test_upgrade_gap_restart_matrix_and_rollback_preserves_local_choices(self):
+        self.env["ACTIVE"] += " kvm-stream kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video"
+        # The storage timer file already exists, as it does after an operator disables the
+        # timer: activation may update it but must never enable it again.
+        (self.tmp / "units" / "kvm-storage.timer").write_text("[Timer]\n# locally disabled\n")
+        dropin = self.tmp / "units" / "kvm-thermal-camera.service.d" / "10-local.conf"
+        dropin.parent.mkdir(parents=True)
+        dropin.write_text("[Service]\nEnvironment=LOCAL=1\n")
+
+        self.run_script(self.upgrade_gap_tree("old", "old"), "aaa")
+        self.assertNotIn("enable --now kvm-storage.timer", self.log.read_text().splitlines())
+        self.run_script(self.upgrade_gap_tree("new", "new"), "bbb")
+        calls = self.log.read_text().splitlines()
+        self.assertNotIn("enable --now kvm-storage.timer", calls)
+        self.assertNotIn("enable --now kvm-thermal-camera.service", calls)
+        self.assertEqual(self.restarted(), ["kvm-web", "kvm-stream", "kvm-hub", "kvm-bmc", "kvm-bmc-video"])
+        self.assertTrue((self.tmp / "units" / "kvm-thermal-camera.service").exists())
+        self.assertEqual((self.tmp / "tmpfiles.d" / "kvm.conf").read_text(),
+                         "d /run/kvm-new 0755 root root -\n")
+        self.assertEqual(dropin.read_text(), "[Service]\nEnvironment=LOCAL=1\n")
+
+        self.run_script("--rollback")
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(self.restarted(), ["kvm-web", "kvm-stream", "kvm-hub", "kvm-bmc", "kvm-bmc-video"])
+        self.assertFalse((self.tmp / "units" / "kvm-thermal-camera.service").exists(),
+                         "rollback retires the unmodified new camera unit")
+        self.assertEqual(dropin.read_text(), "[Service]\nEnvironment=LOCAL=1\n",
+                         "retiring the packaged unit must not remove the local drop-in")
+        self.assertEqual((self.tmp / "tmpfiles.d" / "kvm.conf").read_text(),
+                         "d /run/kvm-old 0755 root root -\n")
+
+    def test_upgrade_gap_failed_caddy_refresh_restores_release_and_retires_new_unit(self):
+        self.env["CADDY_REFRESH"] = "1"
+        self.env["ACTIVE"] += " kvm-stream kvm-netboot kvm-boot-http kvm-bmc kvm-bmc-video"
+        caddy_log = self.tmp / "caddy.log"
+        old = Path(self.upgrade_gap_tree("caddy-old", "old"))
+        new = Path(self.upgrade_gap_tree("caddy-new", "new"))
+        (old / "scripts" / "hub_refresh.sh").write_text(f"echo old >> {caddy_log}\n")
+        (new / "scripts" / "hub_refresh.sh").write_text(f"echo new >> {caddy_log}\nexit 1\n")
+        dropin = self.tmp / "units" / "kvm-thermal-camera.service.d" / "10-local.conf"
+        dropin.parent.mkdir(parents=True)
+        dropin.write_text("[Service]\nEnvironment=LOCAL=1\n")
+
+        self.run_script(str(old), "aaa")
+        result = self.run_script(str(new), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Caddy config not refreshed", result.stderr)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(caddy_log.read_text().split(), ["old", "new", "old"])
+        self.assertFalse((self.tmp / "units" / "kvm-thermal-camera.service").exists(),
+                         "automatic rollback must not leave the failed release's new unit installed")
+        self.assertEqual(dropin.read_text(), "[Service]\nEnvironment=LOCAL=1\n")
+        self.assertEqual((self.tmp / "tmpfiles.d" / "kvm.conf").read_text(),
+                         "d /run/kvm-old 0755 root root -\n")
 
     def test_first_release_switches_link_and_keeps_old_tree(self):
         src = self.make_tree(self.tmp / "incoming-a", hub="v1", binary="bin1")

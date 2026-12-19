@@ -559,6 +559,9 @@ switch_back() {
     switch_to "$OLD"
     if [[ -n "$PREVIOUS" ]]; then printf '%s\n' "$PREVIOUS" > "$RELEASES/previous"; else rm -f "$RELEASES/previous"; fi
     install_units "$OLD"
+    # Units introduced by the release that just failed do not belong to the release now running.
+    # The same exact-match rule as an explicit rollback keeps administrator-modified units.
+    retire_units_missing_from "$DEST" "$OLD"
     # Only what was restarted into $NAME needs restarting; everything else never left $OLD.
     RESTARTED=()
     restart_services --keep-going "${back[@]}" && verify_running ||

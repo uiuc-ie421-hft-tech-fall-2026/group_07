@@ -127,7 +127,7 @@
 
 <a id="rel07"></a>
 
-- [ ] **REL07 · Exercise an upgrade across the current gap** · P1 · After [REL03](#rel03)
+- [x] **REL07 · Exercise an upgrade across the current gap** · P1 · After [REL03](#rel03)
   - **Open** — [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `install_units` · [`tests/test_release_deploy.py`](../group_07_project-main/tests/test_release_deploy.py) → `ActivateReleaseTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`
   - **Implement** — Extend `tests/test_release_deploy.py` with old/new fake trees based on `a19176d14592` and main. Include the new camera unit, stream config, MCP and web changes. Preserve local drop-ins, explicit disable choices and rollback retirement rules.
@@ -135,6 +135,7 @@
   - **Check the result** — Verify the current pointer, installed units and drop-in contents after automatic rollback. Repeat without the failure and compare the exact restart set. No unaffected boot job or deliberately disabled service should start.
   - **Verify** — `make test-release-deploy test-install-scripts`. Check failed Caddy refresh, new unit rollback, preserved local override, disabled uplink and pass-through of unchanged boot services.
   - **Write up** — Before/after restart matrix and rollback assertions.
+  - **Result · 2026-12-19** — [#121](https://github.com/ShadoHax/ie421fa26/issues/121) adds integrated old/new activation fixtures for the `a19176d14592`-to-main gap. Forward activation and rollback restart exactly `kvm-web`, `kvm-stream`, `kvm-hub`, `kvm-bmc` and `kvm-bmc-video`; unchanged boot jobs and USB stay untouched, a deliberately disabled uplink stays stopped, the new optional camera unit is installed but not enabled, local drop-ins survive, and the storage timer is not re-enabled. Failed Caddy refresh returns the original pointer/config; automatic rollback now retires an unmodified new unit absent from the target using the same exact-match preservation rule as explicit rollback. `make test-release-deploy` passed 49 tests and `make test-install-scripts`/`test_system_units` passed 43 tests. Fake systemd/release trees only; no deployment or live rollback is claimed.
 
 <a id="rel08"></a>
 
