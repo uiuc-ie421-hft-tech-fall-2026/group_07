@@ -1,0 +1,14 @@
+# A hub webcam has its own path and cannot serve as the server console.
+webrtcAddress: 127.0.0.1:8889
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+srt: no
+webrtcIPsFromInterfaces: yes
+webrtcAdditionalHosts: []
+
+paths:
+  webcam:
+    runOnInit: /opt/pikvm/scripts/stream_loop.sh
+    runOnInitRestart: yes

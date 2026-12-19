@@ -202,7 +202,8 @@ probes, a fake `ipmitool` that answers like an X9DRi-LN4+ and refuses cipher sui
 HTTP server imitating the ATEN CGI. `test_bmc_fallbacks.py` adds a fake Redfish service (GPU,
 NIC, sensors, SEL) for the Redfish driver, the IPMI-to-Redfish fallbacks, PCIe metrics from both
 protocols, and the Dell fan commands. `test_bmc_vmedia.py` covers virtual media: image URLs and
-`vmedia_sources`, a fake X9 virtual media CGI, a fake Redfish VirtualMedia service, a fake X10 `VM1/CfgCD`, the tools' access,
+`vmedia_sources`, a fake X9 virtual media CGI in both device numberings, a fake Redfish VirtualMedia service,
+a fake X10 `VM1/CfgCD` with redirected, missing, contradictory and unavailable member states, the tools' access,
 approval hints and audit, and `scripts/bmc_vmedia_share.sh` with fake system commands.
 `test_x10_aten_web.py` covers the X10's web CGI fallback (a fake `/cgi/op.cgi`), its screenshot, and
 detecting an X10 with and without a FRU board name or a timely Redfish root. No hardware or
