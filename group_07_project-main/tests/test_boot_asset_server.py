@@ -1,6 +1,8 @@
 """Isolated firmware HTTP surface; no Pi hardware or privileges required."""
+import contextlib
 import importlib.util
 from http.server import ThreadingHTTPServer
+import io
 from pathlib import Path
 import tempfile
 import threading
@@ -68,6 +70,20 @@ class BootAssetServerTest(unittest.TestCase):
         self.assertEqual(self.request("/boot-images/link.img")[0], 404)
         (self.rescue / "linked").symlink_to(self.rescue / "repository", target_is_directory=True)
         self.assertEqual(self.request("/rescue/alpine/linked/x86_64/APKINDEX.tar.gz")[0], 404)
+
+    def test_access_log_records_a_network_peer_not_a_user_identity(self):
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.assertEqual(self.request("/boot/menu.ipxe")[0], 200)
+            self.assertEqual(self.request("/boot/menu.ipxe")[0], 200)
+
+        lines = [line for line in output.getvalue().splitlines() if "GET /boot/menu.ipxe" in line]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertRegex(line, r"^127\.0\.0\.1 - - \[")
+            self.assertIn('"GET /boot/menu.ipxe HTTP/1.1" 200 -', line)
+            self.assertNotIn("operator", line)
+            self.assertNotIn("admin", line)
 
     def test_config_requires_boot_address_and_disabled_mode(self):
         config = self.root / "netboot.conf"
