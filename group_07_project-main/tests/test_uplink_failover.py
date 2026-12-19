@@ -51,6 +51,47 @@ class FakeHost:
         raise AssertionError(argv)
 
 
+class ScriptedEvidence:
+    """Independent probe, gateway, route and handshake evidence for the injected-clock rule tests.
+
+    Only `ip route replace` goes through the command runner; every other observation is injected
+    directly so a test can contradict one piece of evidence (for example, a saved backup selection
+    while the real route is primary) without constructing a special shell transcript.
+    """
+
+    def __init__(self):
+        self.probe_queue = {"end0": [], "wwan0": []}
+        self.probe_default = {"end0": (True, 12.3), "wwan0": (True, 45.6)}
+        self.gateways = {"end0": "192.168.1.1", "wwan0": None}
+        self.route = "end0"
+        self.handshake = 20
+        self.route_commands = []
+        self.probe_calls = []
+
+    def probe(self, iface):
+        self.probe_calls.append(iface)
+        outcome = self.probe_queue[iface].pop(0) if self.probe_queue[iface] else self.probe_default[iface]
+        if isinstance(outcome, tuple):
+            return outcome
+        return outcome, ((self.probe_default[iface][1]) if outcome else None)
+
+    def gateway(self, iface):
+        return self.gateways[iface]
+
+    def route_device(self):
+        return self.route
+
+    def handshake_age(self):
+        return self.handshake
+
+    def run(self, argv, **kwargs):
+        if argv[:4] == ["ip", "-4", "route", "replace"]:
+            self.route = argv[argv.index("dev") + 1]
+            self.route_commands.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        raise AssertionError(argv)
+
+
 class RuleTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -103,12 +144,17 @@ class RuleTest(unittest.TestCase):
         state = self.round()
         self.assertEqual(state["wg"], {"iface": "wg0", "handshake_age_s": 45, "up": True})
         self.assertEqual(state["rtt_ms"], 12.3)
+        self.assertTrue(state["reachable"])
         self.host.handshake = int(self.now[0]) - 400
-        self.assertFalse(self.round()["wg"]["up"])
+        state = self.round()
+        self.assertFalse(state["wg"]["up"])
+        self.assertFalse(state["reachable"], "a live carrier or ICMP answer is not service health")
         self.make()   # kvm-uplink restarted: it keeps the active uplink and its history
         self.assertEqual(self.uplinks.state["active"], "primary")
         self.host.handshake = 0
-        self.assertEqual(self.round()["wg"], {"iface": "wg0", "handshake_age_s": None, "up": False})
+        state = self.round()
+        self.assertEqual(state["wg"], {"iface": "wg0", "handshake_age_s": None, "up": False})
+        self.assertFalse(state["reachable"])
 
     def test_route_changed_to_other_uplink_is_reconciled(self):
         self.round()
@@ -133,16 +179,239 @@ class RuleTest(unittest.TestCase):
             uplink.read_config(path)
 
 
-def netns_available():
-    if os.geteuid() != 0 or not shutil.which("ip") or not shutil.which("ping"):
-        return False
+class InjectedEvidenceTest(unittest.TestCase):
+    """The same rule replayed one tick at a time with independently controlled evidence."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.status = Path(self.temp.name) / "status.json"
+        self.evidence = ScriptedEvidence()
+        self.now = [1_800_000_000.0]
+        self.make()
+
+    def make(self):
+        self.uplinks = uplink.Uplinks(config(STATUS_PATH=str(self.status)), run=self.evidence.run,
+                                      clock=lambda: self.now[0], probe=self.evidence.probe,
+                                      gateway=self.evidence.gateway, route_device=self.evidence.route_device,
+                                      handshake_age=self.evidence.handshake_age)
+
+    def round(self):
+        self.now[0] += 5
+        return self.uplinks.once()
+
+    def start_primary(self):
+        state = self.round()
+        self.assertEqual((state["active"], state["active_iface"], self.evidence.route), ("primary", "end0", "end0"))
+        return state
+
+    def assert_only_target_host_route_written(self):
+        for command in self.evidence.route_commands:
+            self.assertEqual(command[:4], ["ip", "-4", "route", "replace"])
+            self.assertEqual(command[4], "203.0.113.7/32")
+            self.assertNotIn("default", command, "the primary management/default route must be untouched")
+
+    def test_transient_failure_and_sustained_changes_each_make_one_transition(self):
+        state = self.start_primary()
+        transitions = len(state["switches"])
+
+        self.evidence.probe_queue["end0"] += [False, True, False, True]
+        for _ in range(4):
+            state = self.round()
+            self.assertEqual(state["active"], "primary")
+            self.assertEqual(len(state["switches"]), transitions, "a transient miss must not oscillate")
+
+        self.evidence.probe_queue["end0"] += [False] * 5
+        for tick in range(5):
+            state = self.round()
+            self.assertEqual(state["active"], "primary" if tick < 2 else "backup")
+            self.assertEqual(len(state["switches"]), transitions + (1 if tick >= 2 else 0))
+        self.assertEqual(state["switches"][0]["reason"], "the LAN missed 3 probes in a row")
+
+        before_recovery = len(state["switches"])
+        self.evidence.probe_queue["end0"] += [True] * 5
+        for tick in range(5):
+            state = self.round()
+            self.assertEqual(state["active"], "backup" if tick < 2 else "primary")
+            self.assertEqual(len(state["switches"]), before_recovery + (1 if tick >= 2 else 0))
+        self.assertEqual(state["switches"][0]["reason"], "the LAN answered 3 probes in a row")
+        self.assert_only_target_host_route_written()
+
+    def test_restart_discards_stale_failure_and_recovery_counts(self):
+        self.start_primary()
+        self.evidence.probe_queue["end0"] += [False, False]
+        self.round()
+        state = self.round()
+        self.assertEqual(state["interfaces"]["primary"]["failures"], 2)
+
+        self.make()   # process restart: the status file remains, but its consecutive counts are stale
+        self.assertEqual(self.uplinks.state["interfaces"]["primary"]["failures"], 0)
+        self.evidence.probe_queue["end0"].append(False)
+        state = self.round()
+        self.assertEqual(state["active"], "primary", "one fresh miss added to two stale misses must not fail over")
+        self.evidence.probe_queue["end0"] += [False, False]
+        self.round()
+        state = self.round()
+        self.assertEqual(state["active"], "backup")
+
+        self.evidence.probe_queue["end0"] += [True, True]
+        self.round()
+        state = self.round()
+        self.assertEqual(state["interfaces"]["primary"]["successes"], 2)
+        self.make()
+        self.assertEqual(self.uplinks.state["interfaces"]["primary"]["successes"], 0)
+        self.evidence.probe_queue["end0"].append(True)
+        state = self.round()
+        self.assertEqual(state["active"], "backup", "one fresh answer added to two stale answers must not recover")
+        state = self.round()
+        state = self.round()
+        self.assertEqual(state["active"], "primary")
+
+    def test_restart_preserves_the_path_boundary_for_handshake_evidence(self):
+        self.start_primary()
+        self.evidence.probe_queue["end0"] += [False, False, False]
+        self.round()
+        self.round()
+        state = self.round()
+        self.assertEqual(state["active"], "backup")
+
+        self.make()   # a restart must not make the pre-failover handshake look like backup evidence
+        state = self.round()
+        self.assertEqual(state["active"], "backup")
+        self.assertFalse(state["wg"]["up"])
+        self.assertFalse(state["reachable"])
+        self.evidence.handshake = 2
+        state = self.round()
+        self.assertEqual(state["active"], "backup")
+        self.assertTrue(state["wg"]["up"])
+        self.assertTrue(state["reachable"])
+
+    def test_saved_backup_state_with_primary_route_is_reconciled_once(self):
+        self.status.write_text(json.dumps({
+            "active": "backup", "since": "2026-12-19T00:00:00Z", "switches": [],
+            "interfaces": {
+                "primary": {"iface": "end0", "ok": False, "failures": 99, "successes": 0},
+                "backup": {"iface": "wwan0", "ok": True, "failures": 0, "successes": 99}}}))
+        self.make()
+        self.assertEqual(self.uplinks.state["interfaces"]["primary"]["failures"], 0)
+        self.assertEqual(self.uplinks.state["interfaces"]["backup"]["successes"], 0)
+
+        state = self.round()
+        self.assertEqual((state["active"], state["active_iface"], self.evidence.route), ("primary", "end0", "end0"))
+        self.assertEqual(len(state["switches"]), 1)
+        state = self.round()
+        self.assertEqual(len(state["switches"]), 1, "the same sustained evidence must not be reconciled repeatedly")
+        self.assert_only_target_host_route_written()
+
+    def test_external_route_change_is_reconciled_once_without_touching_default_routes(self):
+        self.start_primary()
+        self.evidence.route = "wwan0"   # an operator, DHCP script or other tool moved the endpoint route
+        state = self.round()
+        self.assertEqual((state["active"], state["active_iface"], self.evidence.route), ("primary", "end0", "end0"))
+        self.assertEqual(len(state["switches"]), 2)
+        state = self.round()
+        self.assertEqual(len(state["switches"]), 2)
+        self.assert_only_target_host_route_written()
+
+    def test_dead_tunnel_peer_is_not_healthy_and_does_not_oscillate(self):
+        self.evidence.handshake = None   # both uplinks answer ICMP, but the WireGuard peer never completes a handshake
+        state = self.round()
+        self.assertEqual((state["active"], state["active_iface"]), ("primary", "end0"))
+        self.assertTrue(state["interfaces"]["primary"]["ok"])
+        self.assertEqual(state["wg"], {"iface": "wg0", "handshake_age_s": None, "up": False})
+        self.assertFalse(state["reachable"], "carrier/ICMP health must not be reported as service health")
+        transitions = len(state["switches"])
+        for _ in range(6):
+            state = self.round()
+            self.assertEqual((state["active"], state["reachable"]), ("primary", False))
+            self.assertEqual(len(state["switches"]), transitions, "a dead peer is not evidence that flapping helps")
+
+    def test_fresh_handshake_from_before_failover_does_not_prove_the_backup(self):
+        self.start_primary()
+        self.evidence.probe_queue["end0"] += [False, False, False]
+        self.round()
+        self.round()
+        state = self.round()
+        self.assertEqual((state["active"], state["active_iface"]), ("backup", "wwan0"))
+        self.assertEqual(state["wg"]["handshake_age_s"], 20)
+        self.assertFalse(state["wg"]["up"], "the fresh handshake predates the backup path")
+        self.assertFalse(state["reachable"])
+
+    def test_stale_backup_handshake_does_not_count_as_service_recovery(self):
+        self.start_primary()
+        cut_at = self.now[0]
+        self.evidence.handshake = 300
+        self.evidence.probe_queue["end0"] += [False, False, False]
+        self.round()
+        self.round()
+        state = self.round()
+        self.assertEqual((state["active"], state["active_iface"]), ("backup", "wwan0"))
+        self.assertTrue(state["interfaces"]["backup"]["ok"])
+        self.assertFalse(state["reachable"], "a stale backup handshake is not recovered service")
+
+        self.evidence.probe_queue["end0"] += [True, True, True]
+        state = self.round()
+        self.assertEqual((state["active"], state["reachable"]), ("backup", False))
+        state = self.round()
+        self.assertEqual((state["active"], state["reachable"]), ("backup", False))
+        state = self.round()
+        self.assertEqual(state["active"], "primary")
+        self.assertFalse(state["reachable"], "moving the host route back is not by itself service recovery")
+        self.evidence.handshake = 2   # newer than the restoration; a 20 s-old handshake would predate it
+        state = self.round()
+        self.assertTrue(state["reachable"])
+        self.assertEqual(self.now[0] - cut_at, 35,
+                         "5 s ticks: three failure probes, three recovery probes and one fresh-handshake observation")
+
+
+def netns_availability():
+    """(available, exact skip reason) without touching any host route or real tunnel."""
+    if not hasattr(os, "geteuid"):
+        return False, "network namespaces need a Linux/Unix effective uid"
+    missing = [tool for tool in ("ip", "ping") if not shutil.which(tool)]
+    if missing:
+        return False, "missing required namespace tools: " + ", ".join(missing)
+    if os.geteuid() != 0:
+        return False, f"needs root/CAP_SYS_ADMIN for disposable network namespaces (effective uid {os.geteuid()})"
     name = f"kvmprobe{os.getpid()}"
-    ok = subprocess.run(["ip", "netns", "add", name], capture_output=True).returncode == 0
-    subprocess.run(["ip", "netns", "del", name], capture_output=True)
-    return ok
+    add = subprocess.run(["ip", "netns", "add", name], capture_output=True, text=True)
+    if add.returncode != 0:
+        reason = (add.stderr or add.stdout or "unknown ip netns add failure").strip()
+        return False, f"cannot create disposable network namespace {name!r}: {reason}"
+    delete = subprocess.run(["ip", "netns", "del", name], capture_output=True, text=True)
+    if delete.returncode != 0:
+        reason = (delete.stderr or delete.stdout or "unknown ip netns del failure").strip()
+        return False, f"created but could not delete disposable network namespace {name!r}: {reason}"
+    return True, ""
 
 
-@unittest.skipUnless(netns_available(), "needs root and network namespaces")
+SERVICE_SOURCE = (
+    "import socket, sys\n"
+    "label = sys.argv[1]\n"
+    "listener = socket.socket()\n"
+    "listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+    "listener.bind(('10.91.9.9', 9191))\n"
+    "listener.listen(8)\n"
+    "while True:\n"
+    "    conn, _ = listener.accept()\n"
+    "    try:\n"
+    "        conn.sendall(label.encode() + b'\\n')\n"
+    "    finally:\n"
+    "        conn.close()\n"
+)
+CLIENT_SOURCE = (
+    "import socket\n"
+    "conn = socket.create_connection(('10.91.9.9', 9191), timeout=1)\n"
+    "try:\n"
+    "    print(conn.recv(32).decode().strip())\n"
+    "finally:\n"
+    "    conn.close()\n"
+)
+
+NETNS_AVAILABLE, NETNS_SKIP_REASON = netns_availability()
+
+
+@unittest.skipUnless(NETNS_AVAILABLE, NETNS_SKIP_REASON or "network namespaces unavailable")
 class NamespaceFailoverTest(unittest.TestCase):
     """hub --(lan)-- router A, hub --(wwan)-- router B; both answer as the WireGuard endpoint
     10.91.9.9. Cutting the LAN link moves the endpoint's route to the modem; restoring it moves it back."""
@@ -178,7 +447,24 @@ class NamespaceFailoverTest(unittest.TestCase):
         self.conf = Path(self.temp.name) / "uplink.conf"
         self.status = Path(self.temp.name) / "status.json"
         self.conf.write_text(f"ENABLE=1\nPRIMARY_IFACE={self.eth}\nBACKUP_IFACE={self.wwan}\nTARGET=10.91.9.9\n"
-                             f"FAIL_AFTER=2\nRECOVER_AFTER=2\nPING_TIMEOUT_S=1\nSTATUS_PATH={self.status}\n")
+                             f"INTERVAL_S=1\nFAIL_AFTER=2\nRECOVER_AFTER=2\nPING_TIMEOUT_S=1\nSTATUS_PATH={self.status}\n")
+        self.services = [self.start_service(self.lan, "lan"), self.start_service(self.wan, "wan")]
+
+    @staticmethod
+    def stop_service(process):
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+    def start_service(self, namespace, label):
+        process = subprocess.Popen(["ip", "netns", "exec", namespace, sys.executable, "-c", SERVICE_SOURCE, label],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.stop_service, process)
+        return process
 
     def once(self):
         result = subprocess.run(["ip", "netns", "exec", self.hub, sys.executable, str(SCRIPT), "once"],
@@ -186,6 +472,50 @@ class NamespaceFailoverTest(unittest.TestCase):
                                 env={**os.environ, "KVM_UPLINK_CONF": str(self.conf)})
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    @staticmethod
+    def stop_failover(process, log):
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        log.close()
+
+    def start_failover(self):
+        log = open(Path(self.temp.name) / "kvm-uplink.log", "w")
+        process = subprocess.Popen(["ip", "netns", "exec", self.hub, sys.executable, str(SCRIPT), "run"],
+                                   stdout=log, stderr=subprocess.STDOUT,
+                                   env={**os.environ, "KVM_UPLINK_CONF": str(self.conf)})
+        self.addCleanup(self.stop_failover, process, log)
+        return process
+
+    def read_status(self):
+        try:
+            return json.loads(self.status.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def wait_for_active_service(self, active, service, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            state = self.read_status()
+            if state.get("active") == active and self.service_role() == service:
+                return state
+            time.sleep(0.05)
+        return None
+
+    def wait_for_primary_count(self, key, target, timeout=20):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            state = self.read_status()
+            entry = (state.get("interfaces") or {}).get("primary") or {}
+            if entry.get(key, 0) >= target:
+                return state
+            time.sleep(0.05)
+        return None
 
     def leaves_by(self):
         route = self.sh("ip", "-n", self.hub, "route", "get", "10.91.9.9").stdout
@@ -195,29 +525,68 @@ class NamespaceFailoverTest(unittest.TestCase):
         return self.sh("ip", "netns", "exec", self.hub, "ping", "-n", "-c", "1", "-W", "1", "10.91.9.9",
                        check=False).returncode == 0
 
-    def test_cutting_the_lan_moves_the_endpoint_to_the_modem_and_back(self):
-        self.assertEqual(self.once()["active"], "primary")
-        self.assertEqual(self.leaves_by(), self.eth)
+    def service_role(self):
+        result = self.sh("ip", "netns", "exec", self.hub, sys.executable, "-c", CLIENT_SOURCE,
+                         check=False)
+        return result.stdout.strip() if result.returncode == 0 else None
 
+    def wait_for_service(self, expected, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.service_role() == expected:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def default_routes(self):
+        return self.sh("ip", "-n", self.hub, "-4", "route", "show", "default").stdout
+
+    def test_cutting_the_lan_moves_the_endpoint_to_the_modem_and_back(self):
+        self.assertTrue(self.wait_for_service("lan"), "the LAN fixture service did not start")
+        initial_defaults = self.default_routes()
+        process = self.start_failover()
+        state = self.wait_for_active_service("primary", "lan", timeout=8)
+        self.assertIsNotNone(state, "the failover daemon did not select the primary service")
+        self.assertEqual(process.poll(), None, "the failover daemon exited during startup")
+        self.assertEqual(self.leaves_by(), self.eth)
+        self.assertEqual(self.service_role(), "lan")
+
+        cut_started = time.monotonic()
         self.sh("ip", "-n", self.lan, "link", "set", self.router_eth, "down")   # the site LAN fails
-        started = time.monotonic()
-        self.assertEqual(self.once()["active"], "primary")
-        state = self.once()
+        state = self.wait_for_active_service("backup", "wan", timeout=60)
+        failover_elapsed = time.monotonic() - cut_started if state else None
+        self.assertIsNotNone(failover_elapsed, "the backup service never answered after the LAN cut")
+        self.assertLess(failover_elapsed, 60, "the plan's acceptance: reachable over backup within 60 s")
         self.assertEqual((state["active"], state["active_iface"]), ("backup", self.wwan))
         self.assertEqual(self.leaves_by(), self.wwan)
-        self.assertTrue(self.reaches_endpoint(), "the endpoint answers over the modem")
-        self.assertLess(time.monotonic() - started, 60, "the plan's acceptance: back within 60 s")
+        self.assertTrue(self.reaches_endpoint(), "the endpoint also answers ICMP over the modem")
+        transitions_after_cut = len(state["switches"])
+        failures_at_cut = state["interfaces"]["primary"]["failures"]
+        state = self.wait_for_primary_count("failures", failures_at_cut + 2)
+        self.assertIsNotNone(state, "the sustained outage did not complete two further probe rounds")
+        self.assertEqual(state["active"], "backup")
+        self.assertEqual(len(state["switches"]), transitions_after_cut,
+                         "a sustained LAN outage must cause exactly one failover transition")
 
+        restore_started = time.monotonic()
         self.sh("ip", "-n", self.lan, "link", "set", self.router_eth, "up")     # the LAN is back
-        # The first probe after the link returns may still miss (carrier, ARP); RECOVER_AFTER answers in
-        # a row then bring it back, with no restart of anything.
-        self.assertEqual(self.once()["active"], "backup")
-        for _ in range(5):
-            if self.once()["active"] == "primary":
-                break
-        self.assertEqual(self.once()["active"], "primary")
+        state = self.wait_for_active_service("primary", "lan", timeout=60)
+        restoration_elapsed = time.monotonic() - restore_started if state else None
+        self.assertIsNotNone(restoration_elapsed, "the primary service never answered after LAN restoration")
+        self.assertLess(restoration_elapsed, 60, "the plan's acceptance: restored within 60 s")
         self.assertEqual(self.leaves_by(), self.eth)
         self.assertTrue(self.reaches_endpoint())
+        self.assertEqual([entry["to"] for entry in state["switches"][:3]], ["primary", "backup", "primary"])
+        transitions_after_restore = len(state["switches"])
+        successes_at_restore = state["interfaces"]["primary"]["successes"]
+        state = self.wait_for_primary_count("successes", successes_at_restore + 2)
+        self.assertIsNotNone(state, "the sustained recovery did not complete two further probe rounds")
+        self.assertEqual(len(state["switches"]), transitions_after_restore,
+                         "a sustained LAN recovery must cause exactly one restoration transition")
+        self.assertEqual(self.default_routes(), initial_defaults,
+                         "the failover host route must not replace the primary management/default route")
+        print(f"uplink namespace timing: backup service after LAN cut {failover_elapsed:.2f}s; "
+              f"primary service after LAN return {restoration_elapsed:.2f}s")
 
 
 if __name__ == "__main__":
