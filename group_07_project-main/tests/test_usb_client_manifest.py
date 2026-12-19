@@ -127,6 +127,14 @@ class UsbClientManifestTest(unittest.TestCase):
             with self.subTest(message=message):
                 self.assert_verify_fails(root, message)
 
+    def test_manifest_cannot_drop_one_output_from_verification(self):
+        root = self.copy_fixture("missing-output-root")
+        manifest_path = root / "downloads" / "usb_client.manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["outputs"] = [entry for entry in manifest["outputs"] if entry["path"] != "usb_client.exe"]
+        manifest_path.write_text(json.dumps(manifest))
+        self.assert_verify_fails(root, "outputs do not match usb_client and usb_client.exe")
+
     def test_manifest_rejects_path_traversal_before_reading_inputs(self):
         root = self.copy_fixture("traversal-root")
         manifest_path = root / "downloads" / "usb_client.manifest.json"

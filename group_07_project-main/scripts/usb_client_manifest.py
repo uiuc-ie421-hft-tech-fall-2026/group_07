@@ -134,6 +134,8 @@ def verify_manifest(manifest_path, root):
     try:
         inputs = read_entry_list(manifest, "inputs")
         outputs = read_entry_list(manifest, "outputs")
+        if {path for path, _ in outputs} != set(OUTPUTS):
+            raise ValueError("manifest outputs do not match usb_client and usb_client.exe")
     except ValueError as error:
         print(f"usb client manifest error: {error}", file=sys.stderr)
         return 1
