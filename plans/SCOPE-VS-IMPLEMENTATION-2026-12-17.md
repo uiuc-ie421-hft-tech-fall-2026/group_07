@@ -34,7 +34,9 @@ integration tests, but acceptance on physical targets is the project's persisten
 The project started from the fall-2025 group-05 PiKVM prototype. Its baseline capabilities
 all still work and are tested: HDMI→WHEP video, HID over `/control`, USB media files, NBD
 client drives, GPIO power pulse — with the caveat that HDMI capture has no hardware on the
-current platform (P2 below), so that path is dark until capture exists. The two baseline
+current platform (P2 below), so that path is dark until capture exists. REL05
+([#113](https://github.com/ShadoHax/ie421fa26/issues/113)) adds offline compiler-independent
+integrity verification for the two NBD client downloads; physical drive acceptance remains open. The two baseline
 rows the original outline listed as missing — auth/TLS/audit and the netboot catalog — are
 both **Live** today.
 

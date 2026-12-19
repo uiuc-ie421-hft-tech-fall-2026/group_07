@@ -3,10 +3,25 @@
 # Run on x86_64 Linux with the MinGW-w64 cross compiler installed. The Linux
 # client is linked statically, so it runs on any x86_64 distribution whatever
 # its glibc. USB_CLIENT_OUT_DIR picks another output folder than web/.
+# `--verify MANIFEST [ROOT]` only checks the sidecar and never needs a compiler.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 out=${USB_CLIENT_OUT_DIR:-web}
+
+if [[ "${1:-}" == --verify ]]; then
+    if [[ $# -gt 3 ]]; then
+        echo "usage: build_usb_clients.sh [--verify MANIFEST [ROOT]]" >&2
+        exit 2
+    fi
+    manifest=${2:-$out/usb_client.manifest.json}
+    root=${3:-$PWD}
+    python3 scripts/usb_client_manifest.py verify "$manifest" "$root"
+    exit
+elif [[ $# -ne 0 ]]; then
+    echo "usage: build_usb_clients.sh [--verify MANIFEST [ROOT]]" >&2
+    exit 2
+fi
 
 cross_cc=${WIN_CC:-x86_64-w64-mingw32-gcc}
 cross_cxx=${WIN_CXX:-x86_64-w64-mingw32-g++}
@@ -32,16 +47,27 @@ trap 'rm -rf -- "$work"' EXIT
 # can share port 10809 on Linux and Windows alike.
 ipv6=(-DMG_ENABLE_IPV6=1 -DMG_IPV6_V6ONLY=1)
 common=(-std=c11 -O2 -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" -Iclient/vendor)
-gcc "${common[@]}" -D_GNU_SOURCE -include alloca.h -c client/vendor/mongoose.c -o "$work/mongoose.o"
-gcc "${common[@]}" -c client/vendor/cJSON.c -o "$work/cJSON.o"
+gcc "${common[@]}" -D_GNU_SOURCE -include alloca.h -MMD -MP -MF "$work/mongoose.d" -c client/vendor/mongoose.c -o "$work/mongoose.o"
+gcc "${common[@]}" -c client/vendor/cJSON.c -MMD -MP -MF "$work/cJSON.d" -o "$work/cJSON.o"
 g++ -std=c++17 -O2 -static -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" -Iclient -Iclient/vendor \
-    client/clientside_usb.cpp "$work/mongoose.o" "$work/cJSON.o" -pthread -lm -o "$work/usb_client"
+    -MMD -MP -MF "$work/clientside.d" client/clientside_usb.cpp "$work/mongoose.o" "$work/cJSON.o" -pthread -lm -o "$work/usb_client"
 
-"$cross_cc" "${common[@]}" -c client/vendor/mongoose.c -o "$work/mongoose-win.o"
-"$cross_cc" "${common[@]}" -c client/vendor/cJSON.c -o "$work/cJSON-win.o"
+"$cross_cc" "${common[@]}" -c client/vendor/mongoose.c -MMD -MP -MF "$work/mongoose-win.d" -o "$work/mongoose-win.o"
+"$cross_cc" "${common[@]}" -c client/vendor/cJSON.c -MMD -MP -MF "$work/cJSON-win.d" -o "$work/cJSON-win.o"
 "$cross_cxx" -std=c++17 -O2 -static -DMG_TLS=MG_TLS_BUILTIN "${ipv6[@]}" -Iclient -Iclient/vendor \
-    client/clientside_usb.cpp "$work/mongoose-win.o" "$work/cJSON-win.o" \
+    -MMD -MP -MF "$work/clientside-win.d" client/clientside_usb.cpp "$work/mongoose-win.o" "$work/cJSON-win.o" \
     -lws2_32 -liphlpapi -o "$work/usb_client.exe"
+
+tool_version() {
+    ("$1" --version 2>/dev/null || true) | sed -n '1p'
+}
+
+# Build the manifest while both artifacts are still in the temporary directory:
+# an input-enumeration or hashing failure cannot replace one download without the other.
+python3 scripts/usb_client_manifest.py write "$PWD" "$work" "$target" \
+    "$(tool_version gcc)" "$(tool_version g++)" \
+    "$(tool_version "$cross_cc")" "$(tool_version "$cross_cxx")" "$work"
 
 install -m 755 "$work/usb_client" "$out/usb_client"
 install -m 644 "$work/usb_client.exe" "$out/usb_client.exe"
+install -m 644 "$work/usb_client.manifest.json" "$out/usb_client.manifest.json"

@@ -1,0 +1,46 @@
+{
+  "inputs": [
+    {
+      "path": "client/clientside_usb.cpp",
+      "sha256": "d7b6b936183037fa828d3b7a8f9ac05edc4781218940db1a72ac32244b4ef507"
+    },
+    {
+      "path": "client/vendor/cJSON.c",
+      "sha256": "298581a04a36c0165da4b0aade235c23088cb2faa58651d720ea2f3706ed0b0d"
+    },
+    {
+      "path": "client/vendor/cJSON.h",
+      "sha256": "25b0145150d500498e4d209cec69c18c42cf818bffcc54690be3b895a2a16dee"
+    },
+    {
+      "path": "client/vendor/mongoose.c",
+      "sha256": "de6e39fa070a1bcb1a64e362150bf288f49ccbd5fa70991d3069946eb6822382"
+    },
+    {
+      "path": "client/vendor/mongoose.h",
+      "sha256": "df4f81e0c1540e7f8c0da19c8da3b892f9dfe2e2e0406516b0126d048637e3aa"
+    },
+    {
+      "path": "scripts/build_usb_clients.sh",
+      "sha256": "1d926e419f2b562f004e8308dd7da98fdced0935daab332591ae98372b202608"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "usb_client",
+      "sha256": "80a6ac0ff8d886474f3adb8afd14aeed328ba7745111a5fd8166795eb6ee8026"
+    },
+    {
+      "path": "usb_client.exe",
+      "sha256": "970809ebe07a3c26ec362ac92dc3c525e8663adfaea6f41d41490713a21e60fc"
+    }
+  ],
+  "schema": 1,
+  "tools": {
+    "g++": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+    "gcc": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+    "mingw-g++": "x86_64-w64-mingw32-g++-posix (GCC) 10-posix 20220113",
+    "mingw-gcc": "x86_64-w64-mingw32-gcc-posix (GCC) 10-posix 20220113",
+    "target": "x86_64-linux-gnu"
+  }
+}

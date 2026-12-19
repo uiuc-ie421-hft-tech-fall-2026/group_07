@@ -105,14 +105,15 @@
 
 <a id="rel05"></a>
 
-- [ ] **REL05 · Detect stale downloads before publishing** · P1 · After [REL04](#rel04)
-  - **Open** — [`scripts/build_usb_clients.sh`](../group_07_project-main/scripts/build_usb_clients.sh) · [`tests/test_repo_hygiene.py`](../group_07_project-main/tests/test_repo_hygiene.py) → `RepositoryIgnoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel05)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_repo_hygiene.RepositoryIgnoreTest`
+- [x] **REL05 · Detect stale downloads before publishing** · P1 · After [REL04](#rel04)
+  - **Open** — [`scripts/build_usb_clients.sh`](../group_07_project-main/scripts/build_usb_clients.sh) · [`scripts/usb_client_manifest.py`](../group_07_project-main/scripts/usb_client_manifest.py) · [`tests/test_usb_client_manifest.py`](../group_07_project-main/tests/test_usb_client_manifest.py) · [`tests/test_repo_hygiene.py`](../group_07_project-main/tests/test_repo_hygiene.py) → `RepositoryIgnoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel05)
+  - **Baseline** — `make test-usb-client-manifest`
   - **Implement** — In `scripts/build_usb_clients.sh` emit a sidecar manifest of normalized input digests, tool versions and output hashes. Add a test under `tests/` and register it in `Makefile`. Keep release downloads independent of cross-compilers on the Pi.
   - **First step** — Enumerate the actual translation units and local includes used by REL04. Hash sorted relative path and byte digest pairs, the build script and both outputs. Give verification its own read-only entry point so testing needs no compiler.
   - **Check the result** — Copy a clean manifest to two different absolute roots. Both pass. Change just a header, restore it, then truncate only the Windows artifact. Each failure identifies the changed relative path and leaves both downloads untouched.
   - **Verify** — Change a copied input, a vendor header and one artifact byte separately. Each must invalidate the manifest. Verify the clean manifest without a rebuild.
   - **Write up** — Which inputs are protected and how to regenerate.
+  - **Offline result · 2026-12-19** — [Issue #113](https://github.com/ShadoHax/ie421fa26/issues/113): compiler dependency files enumerate `clientside_usb.cpp`, `mongoose.c/.h`, `cJSON.c/.h` and the build script; the sidecar records those sorted digests, toolchain versions and both output hashes. `make test-usb-client-manifest` passed 5/5, `make test-install-scripts` 43/43, `make test-usb-client` and `make test-repo` 8/8 passed. Verification is read-only and needs no compiler; physical drive acceptance remains open.
 
 <a id="rel06"></a>
 
