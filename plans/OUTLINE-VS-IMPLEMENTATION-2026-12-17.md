@@ -84,7 +84,7 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness — never a live frame. |
-| Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. |
+| Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. [AG04 #41](https://github.com/ShadoHax/ie421fa26/issues/41) Thirty shared cases check ordered causes, evidence and all four first tests in Python and JavaScript. |
 | Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. |
 | Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS gate untested only because GPIO is unwired. |
 | All agent actions audit-logged with rationale | **Built** | |

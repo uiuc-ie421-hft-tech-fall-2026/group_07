@@ -787,7 +787,7 @@
 
 <a id="ag04"></a>
 
-- [ ] **AG04 · Verify the triage catalog across Python and JavaScript** · P1 · No preceding task
+- [x] **AG04 · Verify the triage catalog across Python and JavaScript** · P1 · No preceding task
   - **Implement** — Drive `agent/triage.py` and `web/triage_rules.js` from shared `agent/triage-cases.json`. Cover noisy screen evidence, stale BMC, thermal faults, memory counters, blank panel and conflicting power. Do not trigger remediation from a model label.
   - **Verify** — `make test-triage test-frontend`. Compare ordered hypotheses and exact first-test IDs including `read_bmc_sensors`. Flag missing, inconsistent or unknown IDs.
   - **Write up** — Scenario-by-scenario decision table and human rationale.

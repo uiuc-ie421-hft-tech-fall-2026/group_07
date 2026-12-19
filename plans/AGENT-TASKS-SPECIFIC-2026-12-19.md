@@ -1050,7 +1050,7 @@
 
 <a id="ag04"></a>
 
-- [ ] **AG04 · Verify the triage catalog across Python and JavaScript** · P1 · No preceding task
+- [x] **AG04 · Verify the triage catalog across Python and JavaScript** · P1 · No preceding task
   - **Open** — [`agent/triage.py`](../group_07_project-main/agent/triage.py) · [`web/triage_rules.js`](../group_07_project-main/web/triage_rules.js) → `triageRecommend` · [`tests/test_triage.py`](../group_07_project-main/tests/test_triage.py) → `TriageTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_triage.TriageTest`
   - **Implement** — Drive `agent/triage.py` and `web/triage_rules.js` from shared `agent/triage-cases.json`. Cover noisy screen evidence, stale BMC, thermal faults, memory counters, blank panel and conflicting power. Do not trigger remediation from a model label.

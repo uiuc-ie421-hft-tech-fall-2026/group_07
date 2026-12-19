@@ -88,3 +88,5 @@ At the initial review there were three open product issues. [#4](https://github.
 **2026-12-19 UTC · [EV03 #38](https://github.com/ShadoHax/ie421fa26/issues/38)** Declined, aborted and unobserved manual trials retain evidence without a recovery time. R13 remains open for controlled trials by the operator.
 
 **2026-12-19 UTC · [EV04 #39](https://github.com/ShadoHax/ie421fa26/issues/39)** Review tables separate distinct faults, observed first choices and catalog comparisons. R13 needs a human review of two distinct controlled faults.
+
+**2026-12-19 UTC · [AG04 #41](https://github.com/ShadoHax/ie421fa26/issues/41)** Thirty shared cases check ordered causes, evidence and all four first tests in Python and JavaScript. R10 and R13 still require operator evidence.
