@@ -22,7 +22,7 @@
     },
     {
       "path": "scripts/build_usb_clients.sh",
-      "sha256": "1d926e419f2b562f004e8308dd7da98fdced0935daab332591ae98372b202608"
+      "sha256": "8feb1a1d14a03a503e65d089212b44ded8dcdc2ba8b4474f06ea4ed9ff9992b8"
     }
   ],
   "outputs": [
@@ -32,7 +32,7 @@
     },
     {
       "path": "usb_client.exe",
-      "sha256": "970809ebe07a3c26ec362ac92dc3c525e8663adfaea6f41d41490713a21e60fc"
+      "sha256": "493054b72c5efc47c421550f4e8cee96a00773eb243eb9b6999864aacb689105"
     }
   ],
   "schema": 1,

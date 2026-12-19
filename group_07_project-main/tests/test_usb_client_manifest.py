@@ -82,6 +82,25 @@ class UsbClientManifestTest(unittest.TestCase):
             self.assertIn("6 inputs, 2 outputs", result.stdout)
         self.assertFalse(self.compiler_log.exists(), "verification invoked a compiler")
 
+    def test_default_verify_uses_the_shipped_pair_without_a_compiler(self):
+        env = dict(os.environ, PATH=f"{self.bin_dir}:/usr/bin:/bin", COMPILER_LOG=str(self.compiler_log))
+        result = subprocess.run(["bash", str(ROOT / "scripts" / "build_usb_clients.sh"), "--verify"],
+                                cwd=self.tmp, env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.compiler_log.exists(), "verification invoked a compiler")
+
+    def test_relative_verify_paths_are_resolved_from_the_callers_directory(self):
+        root = self.copy_fixture("relative-root")
+        cwd = self.tmp
+        manifest_rel = os.path.relpath(root / "downloads" / "usb_client.manifest.json", cwd)
+        root_rel = os.path.relpath(root, cwd)
+        env = dict(os.environ, PATH=f"{self.bin_dir}:/usr/bin:/bin", COMPILER_LOG=str(self.compiler_log))
+        result = subprocess.run(
+            ["bash", str(ROOT / "scripts" / "build_usb_clients.sh"), "--verify", manifest_rel, root_rel],
+            cwd=cwd, env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.compiler_log.exists(), "verification invoked a compiler")
+
     def test_manifest_records_sorted_inputs_and_tool_versions(self):
         root = self.copy_fixture("metadata-root")
         manifest = json.loads((root / "downloads" / "usb_client.manifest.json").read_text())

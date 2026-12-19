@@ -6,16 +6,25 @@
 # `--verify MANIFEST [ROOT]` only checks the sidecar and never needs a compiler.
 set -euo pipefail
 
+caller_pwd=$PWD
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 out=${USB_CLIENT_OUT_DIR:-web}
+
+from_caller() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$caller_pwd" "$1" ;;
+    esac
+}
 
 if [[ "${1:-}" == --verify ]]; then
     if [[ $# -gt 3 ]]; then
         echo "usage: build_usb_clients.sh [--verify MANIFEST [ROOT]]" >&2
         exit 2
     fi
-    manifest=${2:-$out/usb_client.manifest.json}
-    root=${3:-$PWD}
+    # Explicit paths belong to the caller's directory; only the defaults belong to the app root.
+    if [[ -n "${2:-}" ]]; then manifest=$(from_caller "$2"); else manifest=$out/usb_client.manifest.json; fi
+    if [[ -n "${3:-}" ]]; then root=$(from_caller "$3"); else root=$PWD; fi
     python3 scripts/usb_client_manifest.py verify "$manifest" "$root"
     exit
 elif [[ $# -ne 0 ]]; then
