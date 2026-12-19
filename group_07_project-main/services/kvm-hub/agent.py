@@ -492,7 +492,7 @@ class AgentConfig:
         for key, low, high in (("MAX_STEPS", 1, 64), ("WATCH_INTERVAL_MIN", 0, 1440),
                                ("SCREEN_MAX_PER_HOUR", 0, 600), ("SCREEN_MIN_INTERVAL_S", 0, 3600),
                                ("HW_MAX_PER_HOUR", 0, 120)):
-            if not values[key].isdigit() or not low <= int(values[key]) <= high:
+            if not (values[key].isascii() and values[key].isdigit()) or not low <= int(values[key]) <= high:
                 raise AgentError(f"{key} must be a whole number from {low} to {high}")
         for key in ("SUMMARY_AUTO", "HW_LOOKUP_AUTO"):
             if values[key] not in ("0", "1"):

@@ -171,9 +171,21 @@ def make_target(name, values, base_dir=None, read_file=None):
     # Where mount_virtual_media may take images from: space-separated URL prefixes. Empty (the
     # default) leaves mounting off for this server; status and unmount still work.
     try:
-        vmedia_sources = [source["url"] for source in vmedia.parse_sources(values.get("vmedia_sources", ""))]
+        parsed_vmedia_sources = vmedia.parse_sources(values.get("vmedia_sources", ""))
     except vmedia.ImageError as error:
         raise ConfigError(f"[{name}] {error}") from error
+    vmedia_sources = [source["url"] for source in parsed_vmedia_sources]
+    # Optional explicitly configured memtest image URL. Empty by default; must lie under vmedia_sources
+    # so the hub never guesses or hardcodes an unverified image.
+    memtest_image = values.get("memtest_image", "").strip()
+    if memtest_image:
+        try:
+            parsed_memtest = vmedia.parse_image(memtest_image)
+        except vmedia.ImageError as error:
+            raise ConfigError(f"[{name}] memtest_image: {error}") from None
+        if not parsed_vmedia_sources or not vmedia.allowed(parsed_memtest, parsed_vmedia_sources):
+            raise ConfigError(f"[{name}] memtest_image must lie under vmedia_sources")
+        memtest_image = parsed_memtest["url"]
     # The share login for BMCs that store one with the image (the X10's OEM VM1/CfgCD). Empty (the
     # default) means a guest login. Never part of an image URL, a tool result or the audit log.
     vmedia_user = values.get("vmedia_user", "")
@@ -203,6 +215,7 @@ def make_target(name, values, base_dir=None, read_file=None):
         "os_check": os_check,
         "recovery_timeout": int(recovery_timeout),
         "vmedia_sources": vmedia_sources,
+        "memtest_image": memtest_image,
         # This server's VGA is wired to the hub's own video capture (kvm-web), so read_screen may use
         # that frame when the BMC has no screenshot (docs/SCREEN-READING.md).
         "capture": _flag(values.get("capture"), "capture", False),

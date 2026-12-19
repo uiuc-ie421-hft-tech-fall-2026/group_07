@@ -157,6 +157,139 @@ class BmcProbeTest(unittest.TestCase):
             {"@odata.id": "/redfish/v1/Systems/1/Memory/Slot1"}]}), "Memory")
         self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": [
             {"@odata.id": "https://other.example/redfish/v1/Systems/1/Memory/DIMM_A1"}]}), "Memory")
+        self.assertEqual(locate({"PhysicalContext": "Chassis", "RelatedItem": [
+            {"@odata.id": "/redfish/v1/Chassis/1"}]}), "Chassis")
+        self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": {
+            "@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A2"}}), "CPU0_DIMM_A2")
+        self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": [
+            {"@odata.id": "/redfish/v1/Systems/1/Memory/Slot1"},
+            {"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A10"}]}), "CPU0_DIMM_A10")
+
+    def test_dimm_temperature_attribution_and_reordering_stay_distinct(self):
+        def snapshot_for(sensor_docs, order):
+            resources = {
+                "/redfish/v1/": {"Chassis": {"@odata.id": "/redfish/v1/Chassis"}},
+                "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+                "/redfish/v1/Chassis/1": {"Sensors": {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}},
+                "/redfish/v1/Chassis/1/Sensors": {"Members": [
+                    {"@odata.id": f"/redfish/v1/Chassis/1/Sensors/{key}"} for key in order]},
+            }
+            for key, doc in sensor_docs.items():
+                resources[f"/redfish/v1/Chassis/1/Sensors/{key}"] = doc
+            return probe.RedfishClient({"enabled": True}, resources.__getitem__).snapshot()["sensors"]
+
+        sensor_docs = {
+            "dimm-a1": {"Id": "dimm-a1", "Name": "Memory Temperature", "Reading": 47,
+                        "ReadingUnits": "Cel", "Status": {"Health": "OK"}, "PhysicalContext": "Memory",
+                        "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A1"}]},
+            "dimm-a10": {"Id": "dimm-a10", "Name": "Memory Temperature", "Reading": 53,
+                         "ReadingUnits": "Cel", "Status": {"Health": "Warning"}, "PhysicalContext": "Memory",
+                         "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A10"}]},
+            "dimm-b1": {"Id": "dimm-b1", "Name": "Memory Temperature", "Reading": None,
+                        "ReadingUnits": "Cel", "Status": {"State": "Absent"}, "PhysicalContext": "Memory",
+                        "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_B1"}]},
+            "chassis-temp": {"Id": "chassis-temp", "Name": "System Board Temp", "Reading": 38,
+                             "ReadingUnits": "Cel", "Status": {"Health": "OK"}, "PhysicalContext": "Chassis"},
+        }
+        forward = snapshot_for(sensor_docs, ("dimm-a1", "dimm-a10", "dimm-b1", "chassis-temp"))
+        reversed_order = snapshot_for(sensor_docs, ("chassis-temp", "dimm-b1", "dimm-a10", "dimm-a1"))
+        by_id = {entry["id"]: entry for entry in forward}
+        self.assertEqual(by_id, {entry["id"]: entry for entry in reversed_order})
+        # Raw label, verified locator, unit, value, and status stay separate fields.
+        self.assertEqual(by_id["dimm-a1"], {
+            "id": "dimm-a1", "name": "Memory Temperature", "value": 47,
+            "unit": "Cel", "status": "ok", "locator": "CPU0_DIMM_A1"})
+        self.assertEqual(by_id["dimm-a10"], {
+            "id": "dimm-a10", "name": "Memory Temperature", "value": 53,
+            "unit": "Cel", "status": "warn", "locator": "CPU0_DIMM_A10"})
+        self.assertEqual(by_id["dimm-b1"], {
+            "id": "dimm-b1", "name": "Memory Temperature", "value": None,
+            "unit": "Cel", "status": "unknown", "locator": "CPU0_DIMM_B1"})
+        self.assertEqual(by_id["chassis-temp"]["locator"], "Chassis")
+
+        # Dropping RelatedItem keeps generic sensors at Memory context with no guessed DIMM slot.
+        dropped = copy.deepcopy(sensor_docs)
+        for key in ("dimm-a1", "dimm-a10", "dimm-b1"):
+            del dropped[key]["RelatedItem"]
+        dropped_by_id = {entry["id"]: entry for entry in snapshot_for(dropped, tuple(dropped))}
+        for key in ("dimm-a1", "dimm-a10", "dimm-b1"):
+            self.assertEqual(dropped_by_id[key]["locator"], "Memory")
+        self.assertEqual(dropped_by_id["chassis-temp"]["locator"], "Chassis")
+
+        # Older Chassis/Thermal fallback preserves the same separation and order independence.
+        temps = [
+            {"MemberId": "t-a1", "Name": "Memory Temperature", "ReadingCelsius": 47,
+             "Status": {"Health": "OK"}, "PhysicalContext": "Memory",
+             "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A1"}]},
+            {"MemberId": "t-a10", "Name": "Memory Temperature", "ReadingCelsius": 53,
+             "Status": {"Health": "Warning"}, "PhysicalContext": "Memory",
+             "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A10"}]},
+            {"MemberId": "t-b1", "Name": "Memory Temperature", "ReadingCelsius": None,
+             "Status": {"State": "Absent"}, "PhysicalContext": "Memory",
+             "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_B1"}]},
+            {"MemberId": "t-board", "Name": "System Board Temp", "ReadingCelsius": 38,
+             "Status": {"Health": "OK"}, "PhysicalContext": "SystemBoard"},
+            "unparseable-entry",
+        ]
+        def thermal_snapshot(items):
+            resources = {
+                "/redfish/v1/": {"Chassis": {"@odata.id": "/redfish/v1/Chassis"}},
+                "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+                "/redfish/v1/Chassis/1": {"Thermal": {"@odata.id": "/redfish/v1/Chassis/1/Thermal"}},
+                "/redfish/v1/Chassis/1/Thermal": {"Temperatures": items},
+            }
+            return probe.RedfishClient({"enabled": True}, resources.__getitem__).snapshot()["sensors"]
+
+        thermal_fwd = {entry["id"]: entry for entry in thermal_snapshot(temps)}
+        thermal_rev = {entry["id"]: entry for entry in thermal_snapshot(list(reversed(temps)))}
+        self.assertEqual(thermal_fwd, thermal_rev)
+        self.assertEqual((thermal_fwd["t-a1"]["locator"], thermal_fwd["t-a10"]["locator"]),
+                         ("CPU0_DIMM_A1", "CPU0_DIMM_A10"))
+        self.assertIsNone(thermal_fwd["t-b1"]["value"])
+        self.assertEqual(thermal_fwd["t-board"]["locator"], "SystemBoard")
+        self.assertTrue(all(entry["unit"] == "Cel" for entry in thermal_fwd.values()))
+
+    def test_dimm_duplicate_and_unparseable_sensors_are_preserved_without_fabrication(self):
+        sensor_docs = {
+            "dup-a": {"Id": "dimm-a1-a", "Name": "Memory Temperature", "Reading": 47,
+                      "ReadingUnits": "Cel", "Status": {"Health": "OK"}, "PhysicalContext": "Memory",
+                      "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A1"}]},
+            "dup-b": {"Id": "dimm-a1-b", "Name": "Memory Temperature", "Reading": 52,
+                      "ReadingUnits": "Cel", "Status": {"Health": "Warning"}, "PhysicalContext": "Memory",
+                      "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A1"}]},
+            "bad-str": {"Id": "bad-str", "Name": "Memory Temperature", "Reading": "46 C",
+                        "ReadingUnits": "Cel", "PhysicalContext": "Memory",
+                        "RelatedItem": [{"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A2"}]},
+            "bad-bool": {"Id": "bad-bool", "Name": "Memory Temperature", "Reading": True,
+                         "ReadingUnits": "Cel", "PhysicalContext": "Memory"},
+            "bad-nan": {"Id": "bad-nan", "Name": "Memory Temperature", "Reading": float("nan"),
+                        "ReadingUnits": "Cel", "PhysicalContext": "Memory"},
+            "bad-inf": {"Id": "bad-inf", "Name": "Memory Temperature", "Reading": float("inf"),
+                        "ReadingUnits": "Cel", "PhysicalContext": "Memory"},
+            "bad-huge": {"Id": "bad-huge", "Name": "Memory Temperature", "Reading": 1e13,
+                         "ReadingUnits": "Cel", "PhysicalContext": "Memory"},
+            "bad-types": {"Id": "bad-types", "Name": 123, "Reading": 45,
+                          "ReadingUnits": ["Cel"], "PhysicalContext": {"bad": True}, "Status": "OK"},
+        }
+        resources = {
+            "/redfish/v1/": {"Chassis": {"@odata.id": "/redfish/v1/Chassis"}},
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {"Sensors": {"@odata.id": "/redfish/v1/Chassis/1/Sensors"}},
+            "/redfish/v1/Chassis/1/Sensors": {"Members": [
+                {"@odata.id": f"/redfish/v1/Chassis/1/Sensors/{key}"} for key in sensor_docs]},
+        }
+        for key, doc in sensor_docs.items():
+            resources[f"/redfish/v1/Chassis/1/Sensors/{key}"] = doc
+        sensors = probe.RedfishClient({"enabled": True}, resources.__getitem__).snapshot()["sensors"]
+        by_id = {entry["id"]: entry for entry in sensors}
+        self.assertEqual(len(sensors), len(sensor_docs))
+        self.assertEqual((by_id["dimm-a1-a"]["locator"], by_id["dimm-a1-a"]["value"]), ("CPU0_DIMM_A1", 47))
+        self.assertEqual((by_id["dimm-a1-b"]["locator"], by_id["dimm-a1-b"]["value"]), ("CPU0_DIMM_A1", 52))
+        for bad_id in ("bad-str", "bad-bool", "bad-nan", "bad-inf", "bad-huge"):
+            self.assertIsNone(by_id[bad_id]["value"])
+        self.assertEqual(by_id["bad-types"], {
+            "id": "bad-types", "name": None, "value": 45,
+            "unit": None, "status": "unknown", "locator": None})
 
     def test_production_http_error_is_probe_error_and_optional_branch_degrades(self):
         client = probe.RedfishClient(probe.read_config(self.config))
