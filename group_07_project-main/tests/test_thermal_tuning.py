@@ -352,6 +352,14 @@ class TunerCase(unittest.TestCase):
 
 
 class TunerTest(TunerCase):
+    def test_host_alone_cannot_choose_between_different_management_routes(self):
+        target = self.hub.targets["x10"]
+        for change in ({"ipmi_port": 6623}, {"redfish": "https://other.invalid"}):
+            self.hub.targets["other"] = dict(target, **change)
+            for name in ("x10", "other"):
+                with self.assertRaises(thermal_tuning.TuningError):
+                    self.tuner.machine(name)
+
     def test_mode_off_refuses_proposals_but_suggestions_read(self):
         self.feed.run(25, cpu=86)
         suggestion = self.tuner.suggest("bob")

@@ -158,10 +158,10 @@ def check_manifest(root, meta, filename, packages=False):
 def configuration(source):
     config = dict(source) if isinstance(source, dict) else json.loads(Path(source).read_text())
     required = {"boot_server", "target_ip", "boot_cidr", "target_id"}
-    optional = {"nfs_export", "boot_port", "serial_console"}
+    optional = {"nfs_export", "boot_port", "serial_console", "iscsi_iqn"}
     if not isinstance(config, dict) or not required.issubset(config) or set(config) - required - optional:
         raise ValueError("config needs boot_server, target_ip, boot_cidr, target_id, optional nfs_export, boot_port "
-                         "and serial_console")
+                         "serial_console and iscsi_iqn")
     if not all(isinstance(v, str) for v in config.values()):
         raise ValueError("configuration values must be strings")
     net = ipaddress.IPv4Network(config["boot_cidr"], strict=True)
@@ -173,6 +173,10 @@ def configuration(source):
         raise ValueError("server and target need distinct usable addresses inside boot_cidr")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", config["target_id"]):
         raise ValueError("target_id must be a lowercase slug, at most 63 characters")
+    if "iscsi_iqn" in config:
+        iqn = config["iscsi_iqn"]
+        if len(iqn) > 223 or not re.fullmatch(r"iqn\.[0-9]{4}-[0-9]{2}\.[a-z0-9][a-z0-9.-]*:[a-z0-9][a-z0-9.:-]*", iqn):
+            raise ValueError("iscsi_iqn must be a target IQN from the hub")
     export = config.setdefault("nfs_export", "/srv/kvm-rescue")
     port = config.setdefault("boot_port", "80")
     if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
@@ -233,6 +237,12 @@ def overlay(path, config):
                      b"Run rescue-work mount, then rescue-work status before saving to /work.\n"
                      b"Only the NFS work directory persists; changes elsewhere disappear at reboot.\n", 0o644),
     }
+    if "iscsi_iqn" in config:
+        files["etc/apk/world"] = (b"alpine-base\nopen-iscsi\n", 0o644)
+        files["etc/kvm-rescue.conf"] = (files["etc/kvm-rescue.conf"][0] +
+                                        f"ISCSI_IQN={config['iscsi_iqn']}\n".encode(), 0o644)
+        files["etc/motd"] = (b"RAM rescue. Only /work on the dedicated iSCSI LUN persists.\n"
+                             b"Run rescue-work mount and rescue-work status before saving.\n", 0o644)
     # Stable metadata and gzip timestamps make the overlay reproducible.
     with path.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as zipped:
         with tarfile.open(fileobj=zipped, mode="w") as tar:
@@ -270,6 +280,11 @@ chown 65534:65534 "$export_dir"
 echo "Created $export_dir; install the reviewed exports/config files separately."
 """)
     script.chmod(0o755)
+    http_example(stage, config)
+
+
+def http_example(stage, config):
+    server = config["boot_server"]
     # Separate HTTP site, bound only to the boot address. No management/API proxy.
     if config["boot_port"] == "80":
         (stage / "Caddyfile.boot.example").write_text(
@@ -292,6 +307,9 @@ def build(assets, packages, config_path, output, from_bundle=None):
     else:
         assets, asset_meta = load_manifest(Path(assets), "assets.json")
         packages, package_meta = load_manifest(Path(packages), "packages.json", packages=True)
+    iscsi = "iscsi_iqn" in config
+    if iscsi and not any(re.fullmatch(r"x86_64/open-iscsi-[0-9].*\.apk", f) for f in package_meta["files"]):
+        raise ValueError("Restage packages with RESCUE_ISCSI=1 before building an iSCSI bundle")
     output = new_output(output)
     with tempfile.TemporaryDirectory(prefix=".rescue-build-", dir=output.parent) as tmp:
         stage = Path(tmp) / "bundle"
@@ -325,11 +343,14 @@ def build(assets, packages, config_path, output, from_bundle=None):
             "alpine_repo=${base}/repository modloop=${base}/modloop-lts "
             "apkovl=${base}/rescue.apkovl.tar.gz\n"
             "initrd --name initramfs-lts ${base}/initramfs-lts\nboot\n")
-        server_files(stage, config)
+        if iscsi:
+            http_example(stage, config)
+        else:
+            server_files(stage, config)
         write_json(stage / "meta.json", {
-            "schema_version": 1, "id": "alpine-rescue", "name": "Alpine rescue with NFS work storage",
+            "schema_version": 1, "id": "alpine-rescue", "name": "Alpine rescue with iSCSI work storage" if iscsi else "Alpine rescue with NFS work storage",
             "release": RELEASE["release"], "arch": RELEASE["arch"],
-            "mode": "ram", "persistence": "nfs-work", "config": config,
+            "mode": "ram", "persistence": "iscsi-work" if iscsi else "nfs-work", "config": config,
             "boot": {"type": "ipxe-chain", "url": f"http://{boot_host}/rescue/alpine/boot.ipxe"},
             "hardware_validated": False, "catalog_integration": "manual-registration",
             "sources": {"assets": asset_meta, "packages": package_meta},

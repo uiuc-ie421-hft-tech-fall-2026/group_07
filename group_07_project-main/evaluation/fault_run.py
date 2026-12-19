@@ -204,10 +204,24 @@ def merge_and_score(paths, output, say=print):
     if output:
         write_new(Path(output), report)
     summary = report["summary"]
-    say(f"{summary['hardware_run_count']} hardware runs, median time to recovery "
-        f"{summary['hardware_median_time_to_recovery_s']} s, first test correct rate "
-        f"{summary['agent_first_test_correct_rate']}, {summary['incomplete_run_count']} incomplete; "
-        f"M8 needs two: {'yes' if summary['minimum_hardware_runs_recorded'] else 'not yet'}")
+
+    def coverage(mode, rate):
+        count = summary[f"{mode}_first_test_count"]
+        total = summary[f"{mode}_run_count"]
+        accuracy = f"{rate:.1%}" if rate is not None else "n/a"
+        return f"{mode} first tests recorded {count}/{total} (accuracy among recorded tests {accuracy})"
+
+    median = summary["hardware_median_time_to_recovery_s"]
+    say(coverage("hardware", summary["agent_first_test_correct_rate"]))
+    say(coverage("replay", summary["replay_agent_first_test_correct_rate"]))
+    say(f"Hardware median recovery {str(median) + ' s' if median is not None else 'n/a'}, "
+        f"{summary['incomplete_run_count']} incomplete runs")
+    if not summary["minimum_hardware_runs_recorded"]:
+        say("M8 requires at least two hardware runs with first tests.")
+    elif not summary["agent_first_tests_recorded_for_hardware"]:
+        say("Missing hardware first tests. Review the run records before reporting M8.")
+    else:
+        say("Hardware first tests recorded. M8 still requires review of two fault runs.")
     if summary.get("unrecognized_test_ids"):
         say("unrecognized test IDs (typo?): " + ", ".join(summary["unrecognized_test_ids"]))
     return report

@@ -120,6 +120,7 @@ configured. Without a network it uses the hub's management network from `docs/HU
 | `suggest_thermal_tuning` | read | the fan controller's history, its rule-based thermal-policy suggestion and the server it runs for; optional `server` must be that server |
 | `propose_thermal_tuning` | read | put the suggestion up for an admin's approval on the Hub page (changes nothing); the plan records its server |
 | `apply_thermal_plan` | full | apply an approved fan tuning plan to the thermal policy, only while the sidecar reports the server it was made for |
+| `read_thermal_camera` | read | the hub's thermal camera: frame and per-region temperatures, regions over threshold; `grid`/`image` on request (no BMC involved; `docs/THERMAL-CAMERA.md`) |
 
 The BIOS tools (`bios.py`) keep their plans and records in kvm-hub; over stdio only `bios_profiles` and the
 Redfish read work. See `docs/BIOS-OPTIMIZE.md`.

@@ -637,6 +637,25 @@ class SolSessionTest(unittest.TestCase):
         self.assertIn("takeover=true", str(caught.exception))
         self.assertNotIn(("sol", "deactivate"), ipmitool.runs)
 
+    def test_delayed_refusal_does_not_send_input_or_deactivate(self):
+        class LateExit:
+            polls = 0
+
+            def poll(self):
+                self.polls += 1
+                return None if self.polls == 1 else 1
+
+        def delayed(argv, env):
+            _, fd = self.spawn_refused(argv, env)
+            return LateExit(), fd
+
+        for keys in ([], ["enter"]):
+            tool = self.Ipmitool()
+            with self.assertRaises(ipmi.IpmiError) as error:
+                sol.session(tool, keys=keys, seconds=0.1, settle=0, spawn=delayed)
+            self.assertEqual(error.exception.kind, "busy")
+            self.assertEqual(tool.runs, [])
+
     def test_takeover_ends_the_other_session(self):
         ipmitool = self.Ipmitool()
         with self.assertRaises(ipmi.IpmiError):

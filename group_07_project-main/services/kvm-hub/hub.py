@@ -331,6 +331,7 @@ class HubService:
         self.fleet.after_check.append(self.hardware.after_check)
         self.session_cache = {}
         self.cache_lock = threading.Lock()
+        self.serial_locks = {server: threading.Lock() for server in hub.targets}
         self.console_frame_lock = threading.Lock()
         self.console_frame_generations = {}
         self.console_frame_committed = {}
@@ -654,6 +655,45 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(404, {"error": "not found"})
         return self.send_json(*answer)
 
+    def serial_api(self, server, user):
+        service = self.service
+        target = service.hub.targets.get(server)
+        if target is None:
+            return self.send_json(404, {"error": "Unknown server"})
+        if self.headers.get_content_type() != "application/json":
+            return self.send_json(415, {"error": "Expected JSON"})
+        body = self.read_json()
+        if set(body) - {"key", "text", "host", "endpoint"} or body.get("host") != target["host"]:
+            return self.send_json(400, {"error": "Check the selected server and input"})
+        if body.get("endpoint") != target_config.control_endpoint(target):
+            return self.send_json(409, {"error": "Serial endpoint changed. Refresh the server page."})
+        args = {"server": server, "seconds": 2}
+        key, text = body.get("key"), body.get("text")
+        if "key" in body:
+            if "text" in body or not isinstance(key, str) or key not in mcp.sol.KEYS or key == "ctrl-alt-del":
+                return self.send_json(400, {"error": "Invalid serial key"})
+            args["keys"] = [key]
+        elif "text" in body:
+            if not isinstance(text, str) or not re.fullmatch(r"[ -~]{1,256}", text) or text.startswith("~"):
+                return self.send_json(400, {"error": "Use 1–256 printable ASCII characters, without a leading tilde"})
+            args["text"] = text
+        access = "control" if key or text else "read"
+        if access == "control" and ROLE_RANK[user["role"]] < ROLE_RANK["operator"]:
+            return self.send_json(403, {"error": "Operator role required"})
+        lock = service.serial_locks[server]
+        if not lock.acquire(blocking=False):
+            return self.send_json(409, {"error": "Serial console busy"})
+        try:
+            result, _ = service.hub.call("serial_console", args,
+                                         caller={"name": "console:" + user["user"], "access": access})
+            return self.send_json(200, result)
+        except (mcp.ToolError, IpmiError) as error:
+            status = {"denied": 403, "unsupported": 409, "busy": 409, "invalid": 400}.get(error.kind, 503)
+            message = "Another session owns the serial console" if error.kind == "busy" else str(error)
+            return self.send_json(status, {"error": message})
+        finally:
+            lock.release()
+
     def vmedia_api(self, method, server, name, need):
         """BMC virtual media from the Servers page: GET reads the drive, POST mounts, ejects, or
         boots one confirmed image (operators; the image must lie under the server's vmedia_sources)."""
@@ -789,7 +829,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def console_api(self, method, path):
         try:
-            user = self.service.console_user(self.headers.get("Cookie", ""))
+            # A revoked operator session must not outlive sign-out in the fleet cache.
+            fresh = path.endswith(("/serial", "/power"))
+            user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
                                   {"Retry-After": "5"})
@@ -823,6 +865,9 @@ class Handler(BaseHTTPRequestHandler):
                 headers = {"ETag": hardware_profile.etag(payload["version"])} \
                     if status == 200 and isinstance(payload.get("version"), int) else None
                 return self.send_json(status, payload, headers)
+            serial = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/serial", path)
+            if serial and method == "POST":
+                return self.serial_api(serial.group(1), user)
             if path == "connect" and method == "GET":
                 return self.send_json(200, service.connect_info())
             if path == "network" and method == "GET":
@@ -835,6 +880,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, dict(service.fleet.status(), can_control=rank >= ROLE_RANK["operator"]))
             if path == "racks":
                 return self.racks_api(method, name, rank, need)
+            if path == "memtest" and method == "POST":
+                body = self.read_json()
+                result = mcp.memtest.analyze(body.get("machine_id"), body.get("transcript"))
+                result["draft"] = None
+                if result["locator"]:
+                    request = urllib.request.Request(service.auth_url + "/api/component-map/" + result["machine_id"],
+                                                     headers={"Cookie": self.headers.get("Cookie", "")})
+                    try:
+                        with urllib.request.urlopen(request, timeout=5) as response:
+                            board = json.loads(response.read(65536))
+                    except urllib.error.HTTPError as error:
+                        if error.code != 404:
+                            return self.send_json(503, {"error": "Could not verify the component map"})
+                        board = {}
+                    except (OSError, ValueError):
+                        return self.send_json(503, {"error": "Could not read the component map"})
+                    result["draft"] = mcp.memtest.draft(result, board)
+                    result["next_step"] = ("Review the proposed slot and evidence before recording." if result["draft"]
+                                           else "No exact reviewed map match. Verify the target and locator.")
+                return self.send_json(200, result)
             if path == "diagnostic-run" and method == "GET":
                 return self.send_json(200, {"run": service.diagnostic_run.current()})
             if path == "diagnostic-run" and method == "POST":
@@ -957,7 +1022,9 @@ class Handler(BaseHTTPRequestHandler):
                 if action not in ("on", "soft", "reset", "cycle", "off"):
                     return self.send_json(400, {"error": "unknown power action"})
                 # Bind the confirmation to the address the operator saw, even after a config change.
-                if body.get("confirm") != {"server": server, "host": target["host"], "action": action}:
+                expected = {"server": server, "host": target["host"], "action": action,
+                            "endpoint": target_config.control_endpoint(target)}
+                if body.get("confirm") != expected:
                     return self.send_json(409, {"error": "Check the server address and confirm the power action again."})
                 try:
                     result, _ = service.hub.call("power", {"server": server, "action": action},

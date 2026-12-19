@@ -1,0 +1,62 @@
+[
+  {
+    "expected": "bios_post",
+    "file": "01.png",
+    "sha256": "c9038109bad4bedba78d85d3e522fd52a82b45d11cfe435a7c22acaf6d2a66ed"
+  },
+  {
+    "expected": "bios_setup",
+    "file": "02.png",
+    "sha256": "4569648e478458479fbe0c61c27922c29a972bdb3e0c6ec090677a16e4ba006b"
+  },
+  {
+    "expected": "boot_menu",
+    "file": "03.png",
+    "sha256": "df9fa541d99219b91df9a57810bd5d94bd9b6b48c77cec48a07e56cfe60d29d6"
+  },
+  {
+    "expected": "bootloader",
+    "file": "04.png",
+    "sha256": "4043910096a64f3894c80eaadce92286e700e19f7ad13bea29b1869e34725e45"
+  },
+  {
+    "expected": "kernel_boot",
+    "file": "05.png",
+    "sha256": "c686f1b72192c89e4538fdf411dec4662b55aeefa30c86a24bc825b0dd52ad65"
+  },
+  {
+    "expected": "kernel_panic",
+    "file": "06.png",
+    "sha256": "321562975fbda77d0c7b4b469923bf68bb8f8c0f497513c9323e47d401b6f367"
+  },
+  {
+    "expected": "login_prompt",
+    "file": "07.png",
+    "sha256": "5e8446fe168dc320d15b7b24796565aef540d9aef362e086ee011c807b36427a"
+  },
+  {
+    "expected": "desktop",
+    "file": "08.png",
+    "sha256": "8d2aaa5d1614bc3b0713fe8821803147586511c6d2a9d620451abeb6f87504fb"
+  },
+  {
+    "expected": "os_installer",
+    "file": "09.png",
+    "sha256": "ad45b5501b612c77a1cf35ece8f1827867d86fa2d9b072804da1aa5a7201a3fe"
+  },
+  {
+    "expected": "blank_or_asleep",
+    "file": "10.png",
+    "sha256": "9586cf1a16f00d6eadd58ff1150e56a03d7a8dcdcbf2430373302b6aada3d1f2"
+  },
+  {
+    "expected": "error_screen",
+    "file": "11.png",
+    "sha256": "1314169f6d45898bc1c8a670c8c99d09e5e01f2230367d5d4c8a46ccf35e58fa"
+  },
+  {
+    "expected": "blank_or_asleep",
+    "file": "12.png",
+    "sha256": "9fc7f24079684394bc166506aea56dd7cc42f59427ad689adac7a3ac8a328df9"
+  }
+]

@@ -1,0 +1,30 @@
+[Unit]
+Description=Thermal camera reader (loopback only; kvm-web serves /api/thermal-camera)
+After=network.target
+ConditionPathExists=/etc/kvm/thermal-camera.conf
+
+[Service]
+Type=simple
+# Root without capabilities: it opens /dev/video* (root:video) and its own root-only folders.
+User=root
+ExecStart=/usr/bin/python3 /opt/pikvm/services/kvm-thermal-camera/main.py --config /etc/kvm/thermal-camera.conf
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/kvm/thermal-camera
+CapabilityBoundingSet=
+# Only the camera: video devices (UVC) and the pseudo devices ffmpeg needs.
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+# It listens on loopback for kvm-web and talks to nothing else: no BMC, no server.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

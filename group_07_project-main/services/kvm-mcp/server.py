@@ -38,9 +38,11 @@ import detect  # noqa: E402
 import hub_network  # noqa: E402
 import psu  # noqa: E402
 from ipmi import BOOT_DEVICES, POWER_ACTIONS, IpmiError  # noqa: E402
+import memtest  # noqa: E402
 import sol  # noqa: E402
 import targets as target_config  # noqa: E402
 import thermal  # noqa: E402
+import thermal_camera  # noqa: E402
 import vmedia  # noqa: E402
 import console_audit  # noqa: E402
 
@@ -99,6 +101,13 @@ def tool(name, title, description, properties=None, required=("server",), level=
 
 
 TOOLS = [
+    tool("analyze_memtest", "Review memtest evidence",
+         "After an operator boots memtest, parse one serial transcript or screen reading. "
+         "Only use explicit locators from the same target. Never invent a slot from an address. "
+         "Review the result in Diagnose before recording a finding.",
+         {"machine_id": {"type": "string", "maxLength": 64},
+          "transcript": {"type": "string", "maxLength": 16384}},
+         required=("machine_id", "transcript"), per_target=False),
     tool("list_servers", "List managed servers",
          "Servers configured on this hub, their BMC addresses, access level and detected BMC type (if detected).",
          required=(), per_target=False),
@@ -281,6 +290,7 @@ TOOLS = [
 ]
 TOOLS += bios.tool_specs(tool)  # BIOS optimize mode: profiles, settings, plans (bios.py)
 TOOLS += thermal.tool_specs(tool)  # fan tuning: suggestion, proposal, approved apply (thermal.py)
+TOOLS += thermal_camera.tool_specs(tool)  # the hub's thermal camera, read only (thermal_camera.py)
 TOOLS_BY_NAME = {entry["name"]: entry for entry in TOOLS}
 
 
@@ -326,7 +336,7 @@ def validate(schema, arguments):
 
 # --- the hub -----------------------------------------------------------------
 
-class Hub(bios.BiosTools, thermal.ThermalTools):
+class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTools):
     # A detection that found no BMC is probed again after this long, so a BMC that was still
     # booting (after a power cut or reset_bmc) is picked up without detect_bmc refresh=true.
     DETECT_RETRY_S = 30
@@ -456,6 +466,12 @@ class Hub(bios.BiosTools, thermal.ThermalTools):
         return result if isinstance(result, tuple) else (result, [])
 
     # Tools
+
+    def tool_analyze_memtest(self, machine_id, transcript):
+        try:
+            return memtest.analyze(machine_id, transcript)
+        except ValueError as error:
+            raise ToolError(str(error)) from error
 
     def tool_list_servers(self):
         servers = []
@@ -787,6 +803,8 @@ NO_DRIVER = ("detect_bmc", "hardware_profile", "lookup_hardware_profile")
 
 def audit_arguments(args):
     """A call's arguments for the audit log: an image URL loses any user name and password."""
+    if "text" in args:
+        args = {**args, "text": "(redacted)"}
     if isinstance(args.get("image"), str):
         args = {**args, "image": re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://|\\\\)[^/\\@]*@", r"\1(removed)@",
                                         args["image"])}

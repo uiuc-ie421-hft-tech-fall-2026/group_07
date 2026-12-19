@@ -152,5 +152,22 @@ class UplinkUnitTest(unittest.TestCase):
         self.assertTrue((ROOT / "config" / "uplink.conf.example").is_file())
 
 
+class ThermalCameraUnitTest(unittest.TestCase):
+    # The thermal camera reads a USB camera and answers kvm-web on loopback; it never reaches a BMC or server.
+    def test_the_camera_is_opt_in_loopback_only_and_reaches_only_video_devices(self):
+        service = unit_settings(SYSTEM / "kvm-thermal-camera.service")
+        self.assertEqual(service["ConditionPathExists"], ["/etc/kvm/thermal-camera.conf"])
+        self.assertTrue(service["ExecStart"][0].endswith("services/kvm-thermal-camera/main.py "
+                                                         "--config /etc/kvm/thermal-camera.conf"))
+        for key, value in {"CapabilityBoundingSet": "", "NoNewPrivileges": "yes", "ProtectSystem": "strict",
+                           "ProtectHome": "read-only", "PrivateTmp": "yes", "DevicePolicy": "closed",
+                           "IPAddressDeny": "any", "IPAddressAllow": "localhost"}.items():
+            with self.subTest(key=key):
+                self.assertEqual(service.get(key, [None])[-1], value)
+        self.assertEqual(service["DeviceAllow"], ["char-video4linux rw"])
+        self.assertEqual(service["ReadWritePaths"], ["/var/lib/kvm/thermal-camera"])
+        self.assertTrue((ROOT / "config" / "thermal-camera.conf.example").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -412,6 +412,50 @@
           null
         ]
       }
+    },
+    {
+      "name": "fresh firmware boot failure",
+      "observation": {
+        "power": {"state": "on"},
+        "video_health": {"ok": true},
+        "bmc_health": {"reachable": true, "stale": false},
+        "screen": {"state": "error_screen", "text_lines": ["No bootable device found."]}
+      },
+      "cause": "boot_device",
+      "next_test": "read_bmc_events"
+    },
+    {
+      "name": "old firmware reading",
+      "observation": {
+        "power": {"state": "on"},
+        "video_health": {"ok": true},
+        "bmc_health": {"reachable": true, "stale": false},
+        "screen": {"state": "error_screen", "text_lines": ["No bootable device found."], "stale": true}
+      },
+      "cause": "unknown",
+      "next_test": "check_power_state"
+    },
+    {
+      "name": "unrelated firmware error",
+      "observation": {
+        "power": {"state": "on"},
+        "video_health": {"ok": true},
+        "bmc_health": {"reachable": true, "stale": false},
+        "screen": {"state": "error_screen", "text_lines": ["CMOS checksum error"]}
+      },
+      "cause": "unknown",
+      "next_test": "check_power_state"
+    },
+    {
+      "name": "boot failure with stale BMC",
+      "observation": {
+        "power": {"state": "on"},
+        "video_health": {"ok": true},
+        "bmc_health": {"reachable": true, "stale": true},
+        "screen": {"state": "error_screen", "text_lines": ["No bootable device found."]}
+      },
+      "cause": "unknown",
+      "next_test": "check_power_state"
     }
   ]
 }

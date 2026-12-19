@@ -27,7 +27,7 @@
   <div id="waiting" role="status" hidden><canvas id="still"></canvas><span>Reconnecting &middot; video paused</span></div>
   <div id="screen" aria-label="BMC remote video and input"></div>
   <script type="module">
-    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-coverage1";
+    import RFB from "./vendor/aten-novnc/core/rfb.js?v=aten-coverage2";
     const status = document.getElementById("state");
     const wake = document.getElementById("wake");
     const wakeNote = document.getElementById("wake-note");
@@ -208,6 +208,9 @@
           wakeNote.hidden = allowed;
         });
       });
+      current.addEventListener("frameinvalidated", () => {
+        if (viewer === current) invalidateSharedFrame();
+      });
       current.addEventListener("videoframe", (event) => {
         if (viewer !== current) return;
         if (event.detail.full) {
@@ -216,12 +219,8 @@
             canvas.kvmCompleteFrame = true;
             sharedFrameCanvas = canvas;
           }
-        } else {
-          // Resize or wake drops the RFB layer's latched full-frame state: the framebuffer is
-          // incomplete again, so what stays painted must stop feeding the hub until redrawn.
-          const canvas = document.getElementById("screen").querySelector?.("canvas");
-          if (canvas && canvas.kvmCompleteFrame) canvas.kvmCompleteFrame = false;
         }
+        else if (sharedFrameCanvas) invalidateSharedFrame();
         // Avoid changing the DOM on each decoded tile.
         if (drew && wake.hidden && wakeNote.hidden) return;
         if (!event.detail.full) {

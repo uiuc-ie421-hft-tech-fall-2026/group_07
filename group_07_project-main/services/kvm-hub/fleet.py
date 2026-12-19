@@ -122,7 +122,7 @@ class Fleet:
     def describe(self, name):
         target = self.hub.targets[name]
         entry = {"name": name, "host": target["host"], "description": target.get("description") or "",
-                 "access": target["access"]}
+                 "access": target["access"], "endpoint": mcp.target_config.control_endpoint(target)}
         found = self.hub.detections.get(name) or {}
         driver = self.hub.drivers.get(name)
         entry["bmc"] = (driver.family if driver else None) or found.get("family")

@@ -52,17 +52,19 @@ STAGES = (("detection_s", "fault_injected_at", "detected_at"),
 def intervals(run, start, end):
     """Seconds between the stages whose times the run records; the stages must be in order."""
     times = {"fault_injected_at": start, "recovered_at": end}
+    previous = "fault_injected_at"
     for field in ("detected_at", "approved_at", "action_at"):
         if run.get(field) is not None:
             times[field] = timestamp(run[field], field)
             if not start <= times[field] <= end:
                 raise EvaluationError(f"{field} must fall between injection and recovery")
+            if times[field] < times[previous]:
+                raise EvaluationError(f"{field} must not be earlier than {previous}")
+            previous = field
     result = {}
     for name, first, second in STAGES:
         if first in times and second in times:
             seconds = (times[second] - times[first]).total_seconds()
-            if seconds < 0:
-                raise EvaluationError(f"{second} must not be earlier than {first}")
             result[name] = int(seconds)
     return result
 
@@ -115,6 +117,11 @@ def score_run(run):
     return result
 
 
+def first_test_stats(runs):
+    results = [run["first_test_correct"] for run in runs if run["first_test_correct"] is not None]
+    return len(results), (sum(results) / len(results) if results else None)
+
+
 def score(document):
     if not isinstance(document, dict) or not isinstance(document.get("runs"), list):
         raise EvaluationError("input must contain a runs array")
@@ -126,8 +133,10 @@ def score(document):
     ids = [run["scenario_id"] for run in runs + unfinished]
     if len(ids) != len(set(ids)):
         raise EvaluationError("scenario IDs must be unique")
-    attempted = [run for run in runs if run["first_test_correct"] is not None]
+    replay = [run for run in runs if run["mode"] == "replay"]
     hardware = [run for run in runs if run["mode"] == "hardware"]
+    hardware_count, hardware_rate = first_test_stats(hardware)
+    replay_count, replay_rate = first_test_stats(replay)
     recovery = sorted(run["time_to_recovery_s"] for run in hardware)
     middle = len(recovery) // 2
     median = None if not recovery else (
@@ -144,10 +153,12 @@ def score(document):
         # Runs recorded but not scorable (no recovery, missing times): reported, never dropped silently.
         "incomplete_run_count": len(unfinished), "incomplete_runs": unfinished,
         "minimum_hardware_runs_recorded": len(hardware) >= 2,
-        "agent_first_tests_recorded_for_hardware": len(hardware) >= 2 and all(
-            run["agent_first_test"] is not None for run in hardware),
-        "agent_first_test_correct_rate": (
-            sum(run["first_test_correct"] for run in attempted) / len(attempted)) if attempted else None,
+        "agent_first_tests_recorded_for_hardware": len(hardware) >= 2 and hardware_count == len(hardware),
+        "hardware_first_test_count": hardware_count,
+        "agent_first_test_correct_rate": hardware_rate,
+        "replay_run_count": len(replay),
+        "replay_first_test_count": replay_count,
+        "replay_agent_first_test_correct_rate": replay_rate,
     }}
 
 

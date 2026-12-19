@@ -19,6 +19,12 @@ series=3.24
 arch=x86_64
 repository=https://dl-cdn.alpinelinux.org/alpine/v$series/main
 base_package=alpine-base
+extra=
+extra_json=
+if [ "${RESCUE_ISCSI:-0}" = 1 ]; then
+    extra=open-iscsi
+    extra_json=', "open-iscsi"'
+fi
 
 in_series() {
     case "$1" in
@@ -85,7 +91,7 @@ wget -q -O "$payload/$arch/APKINDEX.tar.gz" "$repository/$arch/APKINDEX.tar.gz"
 apk --root "$resolve_root" --arch "$arch" \
     --repositories-file "$work/remote.repositories" --no-cache \
     fetch --recursive --output "$payload/$arch" \
-    "$base_package" nfs-utils openssl
+    "$base_package" nfs-utils openssl $extra
 
 # Detect repository movement during staging. The offline installation below
 # additionally proves that the signed snapshot matches every selected package.
@@ -95,7 +101,7 @@ cmp -s "$payload/$arch/APKINDEX.tar.gz" "$work/index-after.tar.gz" \
 printf '%s\n' "$payload" > "$work/local.repositories"
 apk --root "$verify_root" --arch "$arch" \
     --repositories-file "$work/local.repositories" --no-network --no-cache \
-    --no-scripts add --initdb "$base_package" nfs-utils openssl
+    --no-scripts add --initdb "$base_package" nfs-utils openssl $extra
 
 # Ensure this was an installation into the empty verification root, rather
 # than a successful solver operation that relied on the running container.
@@ -107,6 +113,11 @@ in_series "$release" || fail "offline root has Alpine $release, not $series.x"
 [ -x "$verify_root/sbin/mount.nfs" ] || [ -x "$verify_root/usr/sbin/mount.nfs" ] \
     || fail 'offline root lacks mount.nfs'
 
+if [ -n "$extra" ]; then
+    [ -x "$verify_root/sbin/iscsistart" ] || [ -x "$verify_root/usr/sbin/iscsistart" ] \
+        || fail 'offline root lacks iscsistart'
+fi
+
 index_sha=$(sha256sum "$payload/$arch/APKINDEX.tar.gz")
 index_sha=${index_sha%% *}
 manifest=$payload/packages.json
@@ -114,7 +125,7 @@ manifest=$payload/packages.json
     printf '{\n  "format_version": 1,\n'
     printf '  "release": "%s",\n  "series": "%s",\n  "arch": "%s",\n' "$release" "$series" "$arch"
     printf '  "repository": "%s",\n' "$repository"
-    printf '  "requested_packages": ["%s", "nfs-utils", "openssl"],\n' "$base_package"
+    printf '  "requested_packages": ["%s", "nfs-utils", "openssl"%s],\n' "$base_package" "$extra_json"
     printf '  "verified_offline": true,\n'
     printf '  "files": {\n    "%s/APKINDEX.tar.gz": "%s"' "$arch" "$index_sha"
     count=0

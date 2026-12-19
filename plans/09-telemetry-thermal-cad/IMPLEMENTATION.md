@@ -33,6 +33,8 @@ GUI SensorsPanel joins locator → CAD.
 5. Dashboard secondary preview
 6. Snapshot button → `POST /api/thermal/snapshot` saves under audit dir
 
+Built 2026-12-15 against a simulated camera, with changes: a `kvm-thermal-camera` sidecar on loopback relayed by kvm-web (not Caddy serving `/thermal/`), a polled PNG instead of MJPEG, and the routes renamed `/api/thermal-camera/*` because "thermal" already names the fan-tuning routes. See `group_07_project-main/docs/THERMAL-CAMERA.md`. The camera is not chosen yet.
+
 ## WP4 — Android IR stretch
 
 Time-box 1–2 days:

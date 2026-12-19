@@ -33,6 +33,7 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/iscsi.cpp \
 			$(SRC_DIR)/memory_findings.cpp \
 			$(SRC_DIR)/bmc_proxy.cpp \
+			$(SRC_DIR)/thermal_camera.cpp \
 			$(SRC_DIR)/inventory.cpp \
 			$(SRC_DIR)/component_map.cpp \
 			$(SRC_DIR)/hid_link.cpp \
@@ -162,7 +163,7 @@ test-bmc-video:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bmc_video
 
 test-hub-gateway:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_hub_gateway test_serial_api test_hosted_agent_approvals test_hub_lan_guard test_racks test_console_settings
 
 test-release-deploy:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_release_deploy
@@ -204,7 +205,7 @@ test-agent-observation: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_agent_observation
 
 test-memory-findings: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_memory_findings test_edac_api test_clock_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_memtest test_memory_findings test_edac_api test_clock_api
 
 test-audit: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_audit_log
@@ -279,7 +280,7 @@ test-recovery:
 .PHONY: test-screen-read
 test: test-screen-read
 test-screen-read:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_screen_read test_screen_replay
 
 # The dashboard's screen snapshots (snapshots.py): rate limit, stored-frame fallback, routes, no model call.
 .PHONY: test-snapshots
@@ -319,3 +320,10 @@ $(OBJS): Makefile
 clean:
 	@echo "Cleaning build directory..."
 	@rm -rf $(BUILD_DIR)
+
+# Thermal camera (S4): frames, PNG encoder, UVC parser, the sidecar with the fake camera through kvm-web
+# (roles, snapshots, audit), the monitor's alerts and the agent tool.
+.PHONY: test-thermal-camera
+test: test-thermal-camera
+test-thermal-camera: $(BUILD_DIR)/kvm-web-test
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_thermal_camera

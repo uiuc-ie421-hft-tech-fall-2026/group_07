@@ -2,6 +2,17 @@
 // Every row states what was observed and where it came from; nothing here
 // infers hardware health beyond what the endpoints report.
 
+// Older hubs only report the original NFS rescue checks.
+function rescueStatus(netdisk) {
+  const rescue = netdisk?.rescue || netdisk?.nfs;
+  if (!rescue) return null;
+  const backend = rescue.backend || "nfs";
+  const label = backend === "iscsi" ? "iSCSI service" : backend === "nfs" ? "NFS export" : "Storage type";
+  const pending = backend === "iscsi" ? "Check the iSCSI service and dedicated LUN on the hub"
+    : backend === "nfs" ? "Run the NFS work-storage setup on the Pi" : "Check the rescue bundle’s meta.json";
+  return { ...rescue, label, pending, configured: rescue.storageConfigured ?? rescue.exportConfigured };
+}
+
 // The lock keys the target has switched on, from the emulator's keyboard LEDs.
 function overviewLockKeys(leds) {
   const on = [["num_lock", "Num"], ["caps_lock", "Caps"], ["scroll_lock", "Scroll"]]
@@ -95,15 +106,16 @@ function overviewRows(state) {
         : `${typeof netboot.imageCount === "number" ? netboot.imageCount : 0} catalog entr${netboot.imageCount === 1 ? "y" : "ies"}`,
   });
 
-  const nfs = state.netdisk?.nfs;
-  const nfsStatus = nfs?.status;
+  const rescue = rescueStatus(state.netdisk);
+  const rescueState = rescue?.status;
   rows.push({
     id: "rescue", label: "Rescue", tab: "boot",
-    tone: nfsStatus === "ready_for_validation" ? "ok" : nfsStatus === "incomplete" ? "warn" : "unknown",
-    value: nfsStatus === "ready_for_validation" ? "Prepared, not yet validated"
-      : nfsStatus === "incomplete" ? "Partly prepared" : nfsStatus === "not_configured" ? "Not configured" : "Unknown",
-    detail: !nfs ? "Rescue storage status unavailable"
-      : `Bundle ${nfs.bundlePresent ? "present" : "missing"} · NFS export ${nfs.exportConfigured ? "configured" : "missing"}`,
+    tone: rescueState === "ready_for_validation" ? "ok" : rescueState === "incomplete" ? "warn" : "unknown",
+    value: rescueState === "ready_for_validation" ? "Prepared, not yet validated"
+      : rescueState === "incomplete" ? "Partly prepared" : rescueState === "not_configured" ? "Not configured" : "Unknown",
+    detail: !rescue ? "Rescue storage status unavailable"
+      : rescue.backend === "unknown" ? rescue.pending
+      : `Bundle ${rescue.bundlePresent ? "present" : "missing"} · ${rescue.label} ${rescue.configured ? "configured" : "missing"}`,
   });
 
   if (state.capabilities?.bmc === true) {
@@ -181,6 +193,7 @@ function overviewTriage(state) {
   }
   const causes = {
     power_path: "Target appears to be powered off",
+    boot_device: "Firmware reports no bootable device",
     no_signal_capture: "No fresh video from the target",
     dimm_ecc: "A recorded memory finding points at a DIMM",
     fan_failure: "The BMC flags a fan",
@@ -311,19 +324,19 @@ if (typeof document !== "undefined") {
         }
       }
 
-      if (rescueBadge && rescueChecks && changed("rescue", state.netdisk?.nfs ?? null)) {
-        const nfs = state.netdisk?.nfs;
-        const status = nfs?.status;
+      if (rescueBadge && rescueChecks && changed("rescue", state.netdisk ?? null)) {
+        const rescue = rescueStatus(state.netdisk);
+        const status = rescue?.status;
         rescueBadge.dataset.tone = status === "ready_for_validation" ? "ok" : status === "incomplete" ? "warn" : "unknown";
         rescueBadge.textContent = status === "ready_for_validation" ? "Ready to validate"
           : status === "incomplete" ? "Incomplete" : status === "not_configured" ? "Not configured" : "Unavailable";
         const check = (label, done, pending) =>
           row(label, done ? "Yes" : "No", done ? "" : pending, done ? "ok" : "unknown");
-        rescueChecks.replaceChildren(...(nfs ? [
-          check("Bundle", nfs.bundlePresent === true, "Deploy the Alpine rescue bundle to the Pi"),
-          check("NFS export", nfs.exportConfigured === true, "Run the NFS work-storage setup on the Pi"),
-          check("Target mount", nfs.targetMountVerified === true, "Not confirmed from a booted target"),
-          check("Persistence", nfs.persistenceVerified === true, "No marker verified after a reboot"),
+        rescueChecks.replaceChildren(...(rescue ? [
+          check("Bundle", rescue.bundlePresent === true, "Deploy the Alpine rescue bundle to the Pi"),
+          check(rescue.label, rescue.configured === true, rescue.pending),
+          check("Target mount", rescue.targetMountVerified === true, "Not confirmed from a booted target"),
+          check("Persistence", rescue.persistenceVerified === true, "No marker verified after a reboot"),
         ] : [row("Status", "Unavailable", "The server did not report rescue storage status", "unknown")]));
       }
     });

@@ -664,6 +664,7 @@ bool auth_check(const struct mg_http_message *hm, AuthUser *out) {
     static const char *const readable[] = {
       "/api/capabilities", "/api/agent/observation", "/api/netboot", "/api/netdisk/status",
       "/api/inventory", "/api/bmc/health", "/api/bmc/sensors", "/api/alerts", "/api/video/health",
+      "/api/thermal-camera/reading",
     };
     bool path_ok = false;
     for (const char *path : readable) path_ok = path_ok || mg_match(hm->uri, mg_str(path), NULL);

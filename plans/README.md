@@ -18,6 +18,7 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 | [OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) | The original 13-feature outline scored criterion by criterion, plus goals added after the outline and their status |
 | [KVM-ISSUES-2026-12-16.md](KVM-ISSUES-2026-12-16.md) | Dated multi-target console and software issue register with its verification record; read it as a snapshot, not current status |
 | [WORKSPACE_REVIEW-2026-12-08.md](WORKSPACE_REVIEW-2026-12-08.md) | Dated workspace review of the legacy and Pi-integration software snapshots plus the then-current hardware checkout |
+| [USB NCM compatibility](06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md) | Firmware and Linux evidence for X9 and X10, endpoint budget and boot acceptance |
 | [USER-TODO.md](USER-TODO.md) | What only a person can do next: passwords, X9 settings, network, parts and decisions, after the 2026-12-15 test pass |
 | **[BOM-AND-PORTS.md](BOM-AND-PORTS.md)** | Hub, capture node and Pico ports; port math; open hardware decisions |
 | [ADVERSARIAL-AUDIT.md](ADVERSARIAL-AUDIT.md) | Review findings + remediation status |

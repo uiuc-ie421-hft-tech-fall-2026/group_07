@@ -44,3 +44,21 @@ choice; use the root-owned config file for that. The flag defaults to 0.
 enumeration before treating NCM as a usable boot path. The read-only
 `scripts/probe_usb_ncm.py` reports kernel
 and gadget capability without requiring `--apply`.
+
+## Check Linux enumeration on the target
+
+Copy the standalone `scripts/probe_usb_ncm.py` to the Linux server attached
+to the gadget. Run `python3 probe_usb_ncm.py --target`. It only reads sysfs.
+It looks for the KVM gadget's USB IDs and product strings, then checks the
+NCM control interface for the `cdc_ncm` driver and a network device.
+
+| Result | Meaning |
+|---|---|
+| `unknown` | USB sysfs is unavailable. |
+| `not_observed` | No matching readable interface. Check cabling, descriptors and permissions. |
+| `descriptor_seen` | The gadget advertises NCM. A bound network device was not confirmed. |
+| `linux_netdev` | Linux exposes a matching network interface. Check link and DHCP separately. |
+
+USB strings can be duplicated. Match the reported USB path to the physical
+port. Firmware boot remains unverified in every result. See the
+[board matrix and test procedure](../../plans/06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md).

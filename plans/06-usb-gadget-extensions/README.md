@@ -19,6 +19,7 @@ USB-network boot and OS-stage NCM still need a target-side test.
 
 | Doc | Scope |
 |---|---|
+| [USB NCM compatibility](NCM-COMPATIBILITY-2026-12-18.md) | Current board matrix, Linux target probe and endpoint budget |
 | [01-cdc-ncm-ethernet.md](01-cdc-ncm-ethernet.md) | Emulate USB NIC; PXE over gadget; save a wire |
 | [02-jtag-debug-protocols.md](02-jtag-debug-protocols.md) | USB JTAG / vendor debug; other debug-over-USB |
 | [03-other-gadgets.md](03-other-gadgets.md) | Useful extra gadget functions to consider |

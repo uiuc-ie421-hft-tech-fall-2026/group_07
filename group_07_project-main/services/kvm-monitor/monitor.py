@@ -223,6 +223,36 @@ def evaluate_routine(state, now):
     return alerts
 
 
+def evaluate_thermal_camera(state):
+    """Alerts from the thermal camera (kvm-thermal-camera, read through kvm-web's
+    /api/thermal-camera/reading when /api/capabilities says it is on): each named region whose
+    hottest point is over its threshold, and a camera that stopped sending frames. The camera works
+    out the region states; this only words them (docs/THERMAL-CAMERA.md)."""
+    if "thermalCamera" not in state:
+        return []
+    reading = state["thermalCamera"]
+    if not isinstance(reading, dict) or reading.get("stale") is not False:
+        error = reading.get("error") if isinstance(reading, dict) else None
+        return [{"id": "thermal_camera:stale", "severity": "warn", "title": "Thermal camera not sending frames",
+                 "detail": str(error or "The hub has no fresh frame from its thermal camera.")[:300],
+                 "tab": "thermal-camera"}]
+    alerts = []
+    seen = set()
+    for item in (reading.get("alerts") if isinstance(reading.get("alerts"), list) else [])[:16]:
+        if not isinstance(item, dict) or item.get("severity") not in ("warning", "critical"):
+            continue
+        region = item.get("region")
+        if not isinstance(region, str) or not re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", region) or region in seen:
+            continue
+        seen.add(region)
+        hottest = f"{number_text(item['max_c'])} °C" if is_number(item.get("max_c")) else "an unknown temperature"
+        limit = f" (threshold {number_text(item['threshold_c'])} °C)" if is_number(item.get("threshold_c")) else ""
+        alerts.append({"id": f"thermal_camera:{region}", "severity": "fault" if item["severity"] == "critical" else "warn",
+                       "title": f"Thermal camera: {region} is {'critical' if item['severity'] == 'critical' else 'hot'}",
+                       "detail": f"The hottest point in {region} reads {hottest}{limit}.", "tab": "thermal-camera"})
+    return alerts
+
+
 UNREADABLE = "unreadable"
 
 
@@ -487,6 +517,8 @@ class HubClient:
         if isinstance(state["capabilities"], dict) and state["capabilities"].get("bmc") is True:
             state["bmc"] = fetch("/api/bmc/health")
             state["bmcSensors"] = fetch("/api/bmc/sensors")
+        if isinstance(state["capabilities"], dict) and state["capabilities"].get("thermal_camera") is True:
+            state["thermalCamera"] = fetch("/api/thermal-camera/reading")
         return state
 
 
@@ -569,7 +601,7 @@ class Monitor:
         state = self.client.collect()
         state["capture_node_expected"] = self.config.get("capture_node", False)
         self.last_check_ok = isinstance(state.get("observation"), dict)
-        alerts = evaluate(state)
+        alerts = evaluate(state) + evaluate_thermal_camera(state)
         if self.config.get("fleet_path"):
             fleet = read_fleet(self.config["fleet_path"])
             # A damaged file keeps the last good alerts instead of clearing them all; if it stays
@@ -717,7 +749,8 @@ def main(argv=None):
     if args.once:
         state = client.collect()
         state["capture_node_expected"] = config.get("capture_node", False)
-        alerts = evaluate(state) + evaluate_fleet(read_fleet(config["fleet_path"]), time.time())
+        alerts = evaluate(state) + evaluate_thermal_camera(state) + evaluate_fleet(read_fleet(config["fleet_path"]),
+                                                                                   time.time())
         if config["routine_path"]:
             alerts += evaluate_routine(read_fleet(config["routine_path"]), time.time())
         print(json.dumps(alerts, indent=2))

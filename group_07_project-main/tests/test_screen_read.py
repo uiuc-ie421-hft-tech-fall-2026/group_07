@@ -225,8 +225,16 @@ class ReplyTest(unittest.TestCase):
         self.assertEqual(len(reading["summary"]), screen_read.MAX_SUMMARY_CHARS)
         self.assertEqual(len(reading["fields"]["error_codes"]), screen_read.MAX_CODES)
 
+    def test_unrepresentable_confidence_is_rejected_before_clamping(self):
+        for number in (str(10 ** 320), str(-(10 ** 320)), "1e999", "-1e999", "NaN"):
+            with self.subTest(number=number):
+                reading, why = screen_read.parse_reply(
+                    '{"state":"desktop","summary":"shell","confidence":' + number + '}')
+                self.assertIsNone(reading)
+                self.assertIn("confidence", why)
+
     def test_anything_else_is_refused_with_a_reason(self):
-        for reply in ("", "I think it's a BIOS screen.", "{not json}", "[1, 2]",
+        for reply in ("", '{"deep":' + "[" * 3000 + "]" * 3000 + "}", "I think it's a BIOS screen.", "{not json}", "[1, 2]",
                       json.dumps({"state": "toaster", "summary": "x"}),
                       json.dumps({"state": "desktop"}),
                       json.dumps({"state": "desktop", "summary": "x", "confidence": True}),

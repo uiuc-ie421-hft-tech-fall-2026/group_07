@@ -528,6 +528,14 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.deepEqual(table.children, firstRows);
   assert.equal(nodes["rescue-checks"].children[0], firstCheck);
 
+  const rescue = { backend: "iscsi", status: "ready_for_validation", storageConfigured: true, bundlePresent: true };
+  document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
+    netdisk: { ...state.netdisk, rescue } } }));
+  assert.match(text(table), /iSCSI service/);
+  assert.match(text(nodes["rescue-checks"]), /iSCSI service/);
+  assert.doesNotMatch(text(nodes["rescue-checks"]), /NFS/);
+  assert.equal(nodes["rescue-status"].textContent, "Ready to validate");
+
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
     bmcSensors: { sensors: [{ name: "FAN4", value: 0, unit: "RPM", status: "critical" }] },
     alerts: { running: true, updated_at_unix_ms: Date.now(), channels: ["email"],

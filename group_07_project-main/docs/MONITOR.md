@@ -37,6 +37,8 @@ It also reads `/var/lib/kvm/agent/routine.json`, which the hub agent's daily rou
 
 Set `ROUTINE_PATH=` (empty) to ignore the routine check.
 
+When `/api/capabilities` says `thermal_camera: true`, it also reads `/api/thermal-camera/reading` ([THERMAL-CAMERA.md](THERMAL-CAMERA.md)): each named region whose hottest point reaches its warning or critical threshold raises `thermal_camera:<region>` (warn or fault), and a camera with no fresh frame raises `thermal_camera:stale` (warn). These rules live only in the monitor; the console's Thermal tab shows the region states itself.
+
 The Python rules and `consoleAlerts()` in `web/console_status.js` are both tested against `services/kvm-monitor/alert-cases.json`; change them together.
 
 ## When it notifies

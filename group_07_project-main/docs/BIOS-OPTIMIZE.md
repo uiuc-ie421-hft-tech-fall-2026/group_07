@@ -105,3 +105,12 @@ admin, and approval is on the Hub page (admin).
 - No benchmark loop yet (plans/11 "experiment loop"): measuring idle power or fan duty before and after a
   plan is a person's job for now.
 - The Hub page labels these approvals as a plain conversation; the BIOS page links to each one.
+
+### Cooling check
+
+A preview reads the fan controller policy only after matching the requested server to
+the sidecar. It checks the identity again after the read. If the controller is unavailable,
+moves, or watches another machine, the plan reports that the policy is unverified.
+The preview shows mode, profile and the effective CPU target and limit when present.
+Controller faults and unconfirmed automatic control appear in the approval warnings.
+These are point-in-time checks. The optimizer never changes the fan policy.

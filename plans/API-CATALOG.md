@@ -133,7 +133,7 @@ BMC virtual media is separate from the hub's USB routes: the BMC itself presents
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |
-| GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"|"ready_for_validation"}}`. File presence is a preparation check, not proof of a live NFS export or target persistence. iSCSI is `ready_for_validation` when `/api/capabilities` reports `iscsi`. |
+| GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"|"ready_for_validation"}}`. The additional `rescue` object reports `backend` (nfs, iscsi or unknown), `status`, `bundlePresent` including the overlay, `storageConfigured`, and both verification flags as false. File presence and service configuration do not prove a live export, a usable LUN or target persistence. iSCSI is `ready_for_validation` when `/api/capabilities` reports `iscsi`. |
 | GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, allowedInitiators, maxLunBytes, freeBytes, luns:[{name,iqn,target,size,allocated,exported,sessions,initiators}]}`. Any signed-in user. See `docs/ISCSI.md`. |
 | POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. A sparse file served by tgt as `ISCSI_IQN_BASE:name`, LUN 1. `bootEntry` adds a catalog entry that sanboots it. |
 | DELETE | `/api/iscsi/luns/:name` | `{confirm_token}` for action `iscsi_lun_delete`. Admin. 409 while a session is open. Removes the LUN's boot entries. |
@@ -161,7 +161,9 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/hub/api/bmc/:server/power` | The selected server card calls kvm-hub with JSON `{action, confirm: {server, host, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
+| POST | `/hub/api/bmc/:server/power` | The selected server card calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
+| POST | `/hub/api/bmc/:server/serial` | JSON `{host, endpoint}` plus at most one of `key` or `text`. Any signed-in role may read the bounded serial screen where target access permits; sending a key or text needs operator/admin and target access control/full. Input text is printable ASCII without a leading tilde; busy sessions return 409 and the browser has no takeover path. |
+| POST | `/hub/api/memtest` | `{machine_id, transcript}` from one memtest run. Any signed-in role. Parses explicit evidence and, only for a unique locator matching the reviewed component map, returns a draft finding form; it records nothing. |
 | GET | `/api/bmc/health` | Loopback sidecar cache via authenticated kvm-web proxy; includes `configured`, `reachable`, `stale`, `observed_at`, power and firmware. |
 | GET | `/api/bmc/sensors` | `{reachable,stale,observed_at,sensors[]}`; values may be null. |
 | GET | `/api/bmc/events` | `{reachable,stale,observed_at,events[]}`; optional `?since=YYYY-MM-DDTHH:MM:SSZ`. |
@@ -196,12 +198,19 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 
 ---
 
-## Thermal (Feature 9)
+## Thermal camera (Feature 9)
+
+Renamed from `/api/thermal/*` (2026-12-15): "thermal" already names the fan-tuning routes (`/hub/api/thermal/...`, `/api/bmc/thermal-policy`), so everything about the camera is `thermal-camera`. The planned MJPEG stream became a polled PNG: the hub has no JPEG encoder in the standard library, kvm-web relays one answer per request, and the camera runs at 1 to 5 frames a second anyway. kvm-web relays these to the loopback `kvm-thermal-camera` sidecar (`127.0.0.1:8005`), like `/api/bmc/*`. See `docs/THERMAL-CAMERA.md`.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/thermal/stream` | MJPEG (auth cookie) |
-| POST | `/api/thermal/snapshot` | saved under audit store |
+| GET | `/api/thermal-camera/status` | `{configured,source,verified,server,fps,width,height,observed_at,stale,error,regions[]}` (**exists**) |
+| GET | `/api/thermal-camera/reading` | `{min_c,max_c,mean_c,hottest,scale,regions[{name,…,max_c,state}],alerts[],stale,observed_at}`; `?grid=1` adds a ≤80×60 grid. Also readable with the monitor token. (**exists**) |
+| GET | `/api/thermal-camera/frame.png` | latest false-colour frame, polled (replaces `/api/thermal/stream`) (**exists**) |
+| POST | `/api/thermal-camera/snapshot` | operator or admin; saves PNG + reading under `/var/lib/kvm/thermal-camera`; audited `thermal_camera_snapshot` (replaces `/api/thermal/snapshot`) (**exists**) |
+| GET | `/api/thermal-camera/snapshots`, `/api/thermal-camera/snapshots/<id>.png\|.json` | saved snapshots (**exists**) |
+
+`/api/capabilities.thermal_camera` is true when `/etc/kvm/thermal-camera.conf` has `ENABLED=1`.
 
 ---
 

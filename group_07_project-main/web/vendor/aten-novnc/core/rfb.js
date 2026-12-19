@@ -2910,8 +2910,6 @@ export default class RFB extends EventTargetMixin {
                     (this._FBU.width !== this._fbWidth ||
                      this._FBU.height !== this._fbHeight)) {
                     this._resize(this._FBU.width, this._FBU.height);
-                    this._atenHasFullFrame = false;
-                    this._atenNeedFullRefresh = true;
                 }
             }
 
@@ -3289,6 +3287,13 @@ export default class RFB extends EventTargetMixin {
 
     // Handle resize-messages from the server
     _resize(width, height) {
+        // Invalidate before resizing the canvas, even if the next rectangle
+        // arrives in fragments or the size came from a DesktopSize message.
+        if (this._rfbAtenIKVM && (width !== this._fbWidth || height !== this._fbHeight)) {
+            this._atenHasFullFrame = false;
+            this._atenNeedFullRefresh = true;
+            this.dispatchEvent(new CustomEvent('frameinvalidated'));
+        }
         this._fbWidth = width;
         this._fbHeight = height;
 
