@@ -672,6 +672,25 @@ class RecoveryApiTest(GatewayCase):
         self.assertEqual(check, {"kind": "ssh", "host": "127.0.0.1", "port": 22})
         return {"ok": self.reset_sent(), "detail": "banner" if self.reset_sent() else "timed out"}
 
+    def test_agent_decision_rechecks_a_cached_operator_session(self):
+        approved = []
+        conversation = self.service.agents.open_proposal(
+            "Reset x9-lab", "Approve the reset", {"name": "power", "arguments": {"server": "x9-lab", "action": "reset"}},
+            lambda approve, user, current: approved.append((approve, user)))
+        awaiting = conversation.awaiting
+        decide = {"conversation": conversation.id, "approve": True,
+                  "proposal": awaiting["id"], "digest": awaiting["digest"]}
+        op = {"Cookie": "session=op"}
+        self.assertEqual(self.json_request("GET", f"/hub/api/agent/conversations/{conversation.id}", headers=op)[0], 200)
+        original = dict(FakeConsole.USERS["session=op"])
+        self.addCleanup(lambda: FakeConsole.USERS.__setitem__("session=op", original))
+
+        FakeConsole.USERS["session=op"] = {"user": "bob", "role": "viewer"}
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 403)
+        FakeConsole.USERS.pop("session=op")
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 401)
+        self.assertEqual(approved, [])
+
     def test_operator_approves_a_reset_and_the_run_is_recorded(self):
         op, viewer = {"Cookie": "session=op"}, {"Cookie": "session=view"}
         self.assertEqual(self.json_request("GET", "/hub/api/agent/recovery")[0], 401)
