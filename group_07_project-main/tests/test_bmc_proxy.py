@@ -1,11 +1,25 @@
 """Authenticated router proxy to a loopback-only fake BMC sidecar."""
 
+import copy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
 import json
+from pathlib import Path
+import sys
 import threading
 import unittest
 
+import bmc_dump_fixture
 from server_fixture import ServerFixture
+
+
+SERVICE = Path(__file__).resolve().parents[1] / "services/kvm-bmc"
+sys.path.insert(0, str(SERVICE))
+import probe  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("bmc_sidecar_main", SERVICE / "main.py")
+sidecar_main = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sidecar_main)
 
 
 class SidecarHandler(BaseHTTPRequestHandler):
@@ -191,6 +205,104 @@ class BmcPowerProxyTest(unittest.TestCase):
         self.assertEqual(server.request("/api/bmc/dump", "POST", b"")[0], 429)
         status, _, body = server.request("/api/audit?action=bmc_dump")
         self.assertEqual(sorted(event["result"] for event in json.loads(body)), ["busy", "ok"])
+
+
+class BmcDumpEndToEndTest(unittest.TestCase):
+    """The redacted fixture through the real sidecar and the real kvm-web binary:
+    dump sections matched to the product response the browser actually receives."""
+
+    def start(self, mutate=None):
+        resources = copy.deepcopy(bmc_dump_fixture.redfish_resources())
+        if mutate is not None:
+            mutate(resources)
+        calls = []
+
+        def factory(_config):
+            return bmc_dump_fixture.redfish_client(probe, resources, calls)
+
+        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 3},
+                                           client_factory=factory)
+        cache.poll_once()
+        dumper = sidecar_main.Dumper(cache, interval_s=0)
+        sidecar = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, dumper=dumper))
+        thread = threading.Thread(target=sidecar.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 1)
+        self.addCleanup(server_close_and_shutdown(sidecar))
+        server = ServerFixture(extra_env={"KVM_BMC_TEST_PORT": str(sidecar.server_port),
+                                          "KVM_BMC_VERIFIED": "0"}).start()
+        self.addCleanup(server.stop)
+        return server, calls
+
+    def test_product_response_matches_sections_with_origins_and_keeps_sentinels_apart(self):
+        server, calls = self.start()
+        status, _, reply = server.request("/api/bmc/dump", "POST", b"")
+        self.assertEqual(status, 200)
+        dump = json.loads(reply)
+        self.assertEqual(dump["format"], "kvm-bmc-dump/1")
+        self.assertEqual(dump["protocol"], "redfish")
+        self.assertEqual(sorted(dump["sections"]), ["inventory", "power", "sel", "sensors"])
+        self.assertEqual(dump["errors"], {})
+        # Per-section origins survive the whole proxy path into the product response.
+        self.assertEqual(sorted(dump["origins"]), ["inventory", "power", "sel", "sensors"])
+        self.assertEqual(dump["origins"]["inventory"]["reads"][:2],
+                         ["/redfish/v1/", "/redfish/v1/Systems"])
+        self.assertIn("/redfish/v1/Chassis/1/Thermal", dump["origins"]["power"]["reads"])
+        # Vendor identity, sensor units and the allowed model sentinel arrive intact.
+        inventory = dump["sections"]["inventory"]
+        self.assertEqual(inventory["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+        self.assertEqual(inventory["service"]["Vendor"], "FixtureOEM")
+        self.assertEqual(inventory["manager"]["FirmwareVersion"], "4.61-fixture")
+        units = {sensor["name"]: sensor["unit"] for sensor in dump["sections"]["sensors"]}
+        self.assertEqual((units["Inlet Temp"], units["FAN1"], units["FAN3"]), ("Cel", "RPM", "Percent"))
+        # Sensitive metadata, media paths and credentials are nowhere in the product response.
+        body = reply.decode()
+        self.assertIn(bmc_dump_fixture.MODEL_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_USER, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_PASSWORD, body)
+        self.assertNotIn("private.iso", body)
+        # And nothing disallowed was ever read from the BMC, by the poll or the dump.
+        for path in bmc_dump_fixture.NEVER_READ:
+            self.assertNotIn(path, calls)
+        # The audit record is metadata only: the action, not the dump's content.
+        status, _, audit_body = server.request("/api/audit?action=bmc_dump")
+        self.assertEqual(status, 200)
+        events = json.loads(audit_body)
+        self.assertEqual([(event["target"], event["result"]) for event in events], [("bmc", "ok")])
+        self.assertNotIn(bmc_dump_fixture.MODEL_SENTINEL, audit_body.decode())
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, audit_body.decode())
+        self.assertNotIn("sections", audit_body.decode())
+
+    def test_product_response_missing_collection_keeps_safe_fields(self):
+        def remove_entries(resources):
+            del resources["/redfish/v1/Managers/1/LogServices/SEL/Entries"]
+        server, _calls = self.start(mutate=remove_entries)
+        status, _, reply = server.request("/api/bmc/dump", "POST", b"")
+        self.assertEqual(status, 200)
+        dump = json.loads(reply)
+        self.assertEqual(dump["errors"], {})
+        self.assertEqual(dump["sections"]["sel"], {"events": []})
+        self.assertEqual(dump["sections"]["inventory"]["system"]["Model"], bmc_dump_fixture.MODEL_SENTINEL)
+        self.assertEqual(len(dump["sections"]["sensors"]), 6)
+
+    def test_product_response_with_redirected_root_names_the_error_per_section(self):
+        def break_root(resources):
+            del resources["/redfish/v1/"]
+        server, _calls = self.start(mutate=break_root)
+        status, _, reply = server.request("/api/bmc/dump", "POST", b"")
+        self.assertEqual(status, 200)
+        dump = json.loads(reply)
+        self.assertEqual(dump["errors"], {name: "http_error" for name in
+                                          ("inventory", "power", "sensors", "sel")})
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, reply.decode())
+
+
+def server_close_and_shutdown(server):
+    def cleanup():
+        server.shutdown()
+        server.server_close()
+    return cleanup
 
 
 if __name__ == "__main__":

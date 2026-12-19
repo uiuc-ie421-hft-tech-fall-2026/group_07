@@ -436,6 +436,14 @@ class ControllerTest(unittest.TestCase):
         self.assertFalse(state["engaged"])
         self.assertEqual(h.backend.mode, "standard")
         self.assertRegex(state["fault"], "switched to advise mode")
+        # The refused raw duty write is a fault trigger, never ownership evidence. The only
+        # success signal here is the mode write/readback pair that confirmed hand-back.
+        self.assertEqual((state["restore_pending"], state["restore_target"]), (False, "standard"))
+        self.assertEqual(state["restore_confirmed_at"], state["observed_mode_at"])
+        self.assertEqual((state["observed_mode"], state["last_confirmed_mode"]), ("standard", "standard"))
+        self.assertTrue(state["last_confirmed_current"])
+        self.assertEqual((state["controller_owner"], state["closed_loop_active"]), ("bmc", False))
+        self.assertTrue(all(zone["written"] is None for zone in state["zones"]))
 
     def test_a_failed_hand_back_write_stays_engaged_and_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -444,10 +452,27 @@ class ControllerTest(unittest.TestCase):
             h = Harness(state_path=str(path), backend=backend, host="bmc-one")
             h.controller.configure(mode="auto")
             h.tick(cool_server())
+            confirmed = h.controller.state()
+            self.assertEqual((confirmed["controller_owner"], confirmed["closed_loop_active"]), ("hub", True))
+            self.assertEqual((confirmed["observed_mode"], confirmed["last_confirmed_mode"]), ("full", "full"))
+            self.assertTrue(confirmed["last_confirmed_current"])
             backend.fail_writes = True
             self.assertFalse(h.controller.release("test hand-back"))
+            state = h.controller.state()
             self.assertTrue(h.controller.engaged)
             self.assertIn("Could not hand the fans back", h.controller.fault)
+            # A refused write is only an attempt. The target is visible, but the last
+            # confirmed mode is still the takeover's full mode and control stays suppressed.
+            self.assertEqual((state["restore_pending"], state["restore_target"]), (True, "optimal"))
+            self.assertIsNotNone(state["restore_requested_at"])
+            self.assertIsNone(state["restore_confirmed_at"])
+            self.assertEqual((state["observed_mode"], state["last_confirmed_mode"]), ("full", "full"))
+            self.assertEqual(state["controller_owner"], "unknown")
+            self.assertTrue(state["control_suppressed"])
+            self.assertIn("hand-back", state["control_suppressed_reason"])
+            with self.assertRaises(fans.FanError) as refused:
+                h.controller.configure(mode="auto")
+            self.assertEqual(str(refused.exception), "fan_restore_unconfirmed")
             saved = json.loads(path.read_text())
             self.assertEqual((saved["engaged"], saved["saved_mode"]), (True, "optimal"))
 
@@ -477,10 +502,18 @@ class ControllerTest(unittest.TestCase):
             h = Harness(state_path=str(path), backend=backend, host="bmc-one")
             h.controller.configure(mode="auto")
             h.tick(cool_server())
+            before = h.controller.state()
             backend.fail_reads = True
             self.assertFalse(h.controller.release("test hand-back"))
+            state = h.controller.state()
             self.assertTrue(h.controller.engaged)
             self.assertIn("hand-back could not be confirmed", h.controller.fault)
+            # No newer observation exists when readback fails: the stale full-mode
+            # observation remains visible instead of being treated as restoration evidence.
+            self.assertEqual((state["observed_mode"], state["observed_mode_at"]),
+                             (before["observed_mode"], before["observed_mode_at"]))
+            self.assertEqual((state["restore_pending"], state["restore_target"]), (True, "optimal"))
+            self.assertEqual(state["controller_owner"], "unknown")
             self.assertIn("hand_back_unconfirmed",
                           [item["kind"] for item in h.controller.tuning_data()["incidents"]])
             self.assertTrue(json.loads(path.read_text())["engaged"])
@@ -490,13 +523,41 @@ class ControllerTest(unittest.TestCase):
             path = Path(directory) / "state.json"
             backend = RecordingBackend("optimal")
             h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            wall = [1_800_000_000]
+            h.controller.wall = lambda: wall[0]
             h.controller.configure(mode="auto")
             h.tick(cool_server())
+            wall[0] += 10
             backend.reported_mode = "full"  # the write answers, but the board never leaves full mode
             self.assertFalse(h.controller.release("test hand-back"))
+            state = h.controller.state()
             self.assertTrue(h.controller.engaged)
             self.assertIn("hand-back could not be confirmed", h.controller.fault)
+            # The requested mode, the contradictory observation and the last confirmed
+            # mode are three separate facts. The fresh mismatch is evidence against the
+            # restoration, never a successful optimal hand-back.
+            self.assertEqual((state["restore_pending"], state["restore_target"]), (True, "optimal"))
+            self.assertEqual(state["restore_requested_at"], int(wall[0]))
+            self.assertIsNone(state["restore_confirmed_at"])
+            self.assertEqual((state["observed_mode"], state["observed_mode_at"]),
+                             ("full", int(wall[0])))
+            self.assertEqual((state["last_confirmed_mode"], state["last_confirmed_at"]),
+                             ("full", int(wall[0] - 10)))
+            self.assertEqual(state["controller_owner"], "unknown")
+            self.assertTrue(state["control_suppressed"])
             self.assertTrue(json.loads(path.read_text())["engaged"])
+
+            # Only a later matching readback resolves it; then the confirmation time moves.
+            backend.reported_mode = None
+            wall[0] += 10
+            state = h.tick(cool_server())
+            self.assertFalse(state["restore_pending"])
+            self.assertEqual((state["observed_mode"], state["last_confirmed_mode"]), ("optimal", "optimal"))
+            self.assertEqual(state["restore_confirmed_at"], int(wall[0]))
+            self.assertEqual(state["last_confirmed_at"], int(wall[0]))
+            self.assertTrue(state["last_confirmed_current"])
+            self.assertEqual(state["controller_owner"], "bmc")
+            self.assertFalse(state["closed_loop_active"])
 
     def test_an_unconfirmed_hand_back_blocks_duty_until_readback_confirms_it(self):
         backend = RecordingBackend("optimal")
@@ -566,6 +627,98 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual((restarted.mode, restarted.profile), ("auto", "cool"))
             self.assertFalse(json.loads(path.read_text())["engaged"])
 
+    def test_a_confirmed_restore_is_bound_to_the_sidecar_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            backend = RecordingBackend("optimal")
+            h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            h.controller.configure(mode="advise")
+            saved = json.loads(path.read_text())
+            self.assertEqual((saved["last_confirmed_mode"], saved["last_confirmed_owner"]["host"]),
+                             ("optimal", "bmc-one"))
+
+            config = {"enabled": True, "fan_control": True, "host": "bmc-one"}
+            same = fans.FanController(config, backend=RecordingBackend("optimal"), state_path=str(path))
+            same_state = same.state()
+            self.assertEqual(same_state["last_confirmed_mode"], "optimal")
+            self.assertTrue(same_state["last_confirmed_current"])
+            self.assertEqual(same_state["target_identity"]["host"], "bmc-one")
+
+            # Reusing the state file after the sidecar is pointed elsewhere must not carry
+            # the former host's confirmation forward as evidence about the replacement.
+            swapped = fans.FanController({**config, "host": "bmc-two"},
+                                         backend=RecordingBackend("optimal"), state_path=str(path))
+            swapped_state = swapped.state()
+            self.assertEqual(swapped_state["last_confirmed_mode"], "optimal")
+            self.assertFalse(swapped_state["last_confirmed_current"])
+            self.assertEqual(swapped_state["target_identity"]["host"], "bmc-two")
+            self.assertFalse(swapped_state["ownership_blocked"])
+            self.assertFalse(swapped_state["control_suppressed"])
+
+    def test_backend_only_confirmation_is_not_portable_across_a_restart(self):
+        """A backend driver name is evidence in-process, not a BMC identity after one."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            h = Harness(state_path=str(path))  # no configured host: only the dry-run backend is known
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            self.assertTrue(h.controller.state()["last_confirmed_current"])
+            h.controller.configure(mode="advise")
+            self.assertTrue(h.controller.state()["last_confirmed_current"])
+
+            restarted = fans.FanController({"enabled": True, "fan_control": True},
+                                           backend=fans.DryRunBackend(), state_path=str(path))
+            state = restarted.state()
+            self.assertEqual(state["last_confirmed_mode"], "standard")
+            self.assertFalse(state["last_confirmed_current"])
+
+    def test_an_interrupted_restore_waits_for_fresh_matching_readback(self):
+        class InterruptRestore(RecordingBackend):
+            interrupt = False
+
+            def set_mode(self, mode):
+                super().set_mode(mode)
+                if self.interrupt and mode == "optimal":
+                    raise RuntimeError("interrupted after the restore write")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            backend = InterruptRestore("optimal")
+            h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            backend.interrupt = True
+            with self.assertRaises(RuntimeError):
+                h.controller.release("interrupted restore")
+            self.assertEqual(backend.mode, "optimal")
+            self.assertTrue(json.loads(path.read_text())["engaged"])
+
+            # The replacement process repeats the harmless write, but its first readback
+            # contradicts it. That is pending/unknown, not a restored success carried over
+            # from the interrupted process.
+            replacement = RecordingBackend("optimal")
+            replacement.reported_mode = "full"
+            restarted = fans.FanController(
+                {"enabled": True, "fan_control": True, "host": "bmc-one"},
+                backend=replacement, state_path=str(path), wall=lambda: 1_800_000_100)
+            state = restarted.state()
+            self.assertTrue(state["engaged"])
+            self.assertEqual((state["restore_pending"], state["restore_target"]), (True, "optimal"))
+            self.assertEqual(state["observed_mode"], "full")
+            self.assertEqual(state["last_confirmed_mode"], "full")
+            self.assertEqual(state["controller_owner"], "unknown")
+            self.assertTrue(state["control_suppressed"])
+
+            replacement.reported_mode = None
+            state = restarted.tick(cool_server()) or restarted.state()
+            self.assertFalse(state["restore_pending"])
+            self.assertEqual((state["observed_mode"], state["last_confirmed_mode"]), ("optimal", "optimal"))
+            self.assertEqual(state["restore_confirmed_at"], state["observed_mode_at"])
+            self.assertTrue(state["last_confirmed_current"])
+            self.assertEqual(state["controller_owner"], "bmc")
+
     def test_partial_recovery_state_without_a_known_mode_is_not_a_permission_to_guess(self):
         for saved in ({"engaged": True}, {"engaged": True, "saved_mode": "unexpected"}):
             with self.subTest(saved=saved), tempfile.TemporaryDirectory() as directory:
@@ -609,6 +762,28 @@ class ControllerTest(unittest.TestCase):
             self.assertIn("ownership evidence is damaged", controller.fault)
             controller.tick(cool_server())
             self.assertEqual(backend.writes, [])
+
+    def test_damaged_owner_evidence_survives_a_profile_save_and_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"mode": "auto", "engaged": True, "saved_mode": "optimal",
+                                        "owner": "not-an-object"}))
+            first_backend = RecordingBackend("full")
+            first = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                       backend=first_backend, state_path=str(path))
+            first.configure(profile="cool")
+            saved = json.loads(path.read_text())
+            self.assertIn("owner", saved)
+            self.assertIsNone(saved["owner"])
+
+            second_backend = RecordingBackend("full")
+            restarted = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                           backend=second_backend, state_path=str(path))
+            self.assertTrue(restarted.engaged)
+            self.assertTrue(restarted.ownership_blocked)
+            self.assertEqual(second_backend.writes, [])
+            self.assertEqual(second_backend.events, [])
+            self.assertIn("ownership evidence is damaged", restarted.fault)
 
     def test_restart_identity_uses_hardware_evidence_when_present(self):
         def take_over(path, backend, host):
@@ -674,6 +849,13 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(replacement.writes, [])
             self.assertEqual(replacement.events, [])
             self.assertIn("different BMC", restarted.fault)
+            blocked = restarted.state()
+            self.assertEqual((blocked["controller_owner"], blocked["control_suppressed"]), ("unknown", True))
+            self.assertFalse(blocked["owner_matches_target"])
+            self.assertEqual(blocked["target_identity"]["host"], "bmc-two")
+            with self.assertRaises(fans.FanError) as refused:
+                restarted.configure(mode="auto")
+            self.assertEqual(str(refused.exception), "fan_ownership_uncertain")
 
             # Operator setting changes do not erase the unresolved ownership fault; only matching
             # hand-back readback on the original BMC can resolve it.
@@ -1311,10 +1493,10 @@ class ThermalProbeTest(unittest.TestCase):
 
 
 class SidecarFanApiTest(unittest.TestCase):
-    def serve(self, control):
-        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3})
-        controller = fans.FanController({"enabled": True, "fan_control": control},
-                                        backend=fans.DryRunBackend(), state_path="")
+    def serve(self, control, cache=None, controller=None):
+        cache = cache or sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 3, "host": "bmc-one"})
+        controller = controller or fans.FanController({"enabled": True, "fan_control": control, "host": "bmc-one"},
+                                                      backend=fans.DryRunBackend(), state_path="")
         server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar.handler_for(cache, controller))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -1332,6 +1514,8 @@ class SidecarFanApiTest(unittest.TestCase):
                     return response.status, json.load(response)
             except urllib.error.HTTPError as error:
                 return error.code, json.load(error)
+        call.cache = cache
+        call.controller = controller
         return call
 
     def test_settings_api(self):
@@ -1345,6 +1529,80 @@ class SidecarFanApiTest(unittest.TestCase):
         self.assertEqual((status, state["mode"], state["profile"]), (200, "bmc", "quiet"))
         call = self.serve(control=True)
         self.assertEqual(call("POST", {"mode": "auto"})[1]["mode"], "auto")
+
+    def test_fan_state_api_binds_target_sample_and_restore_evidence(self):
+        ticks = [100.0]
+
+        class Telemetry:
+            fail = False
+
+            def __init__(self, _config):
+                pass
+
+            def snapshot(self):
+                if self.fail:
+                    raise sidecar.ProbeError("telemetry offline")
+                return {"power": {"state": "on"}, "sensors": cool_server()["sensors"], "events": []}
+
+        config = {"enabled": True, "poll_interval_s": 3, "host": "bmc-one"}
+        cache = sidecar.SnapshotCache(config, client_factory=Telemetry, clock=lambda: ticks[0])
+        controller = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                        backend=fans.DryRunBackend(), state_path="")
+        call = self.serve(True, cache, controller)
+
+        status, state = call("GET")
+        self.assertEqual(status, 200)
+        self.assertEqual((state["sidecar"]["host"], state["sidecar"]["protocol"]), ("bmc-one", "redfish"))
+        self.assertTrue(state["sidecar"]["stale"])
+        self.assertIsNone(state["sidecar"]["sample_age_s"])
+        self.assertEqual(state["controller_owner"], "bmc")
+        self.assertFalse(state["closed_loop_active"])
+
+        cache.poll_once()
+        controller.tick(cache.snapshot())
+        controller.configure(mode="auto")
+        controller.tick(cache.snapshot())
+        status, state = call("GET")
+        self.assertEqual((state["controller_owner"], state["closed_loop_active"]), ("hub", True))
+        self.assertEqual((state["observed_mode"], state["last_confirmed_mode"]), ("full", "full"))
+        self.assertTrue(state["last_confirmed_current"])
+        self.assertFalse(state["restore_pending"])
+        self.assertEqual(state["target_identity"]["host"], "bmc-one")
+        self.assertEqual(state["sidecar"]["sample_age_s"], 0.0)
+
+        # Exactly three stale control inputs hand the fans back. The response keeps the
+        # last good sample and shows the hand-back only after its matching readback.
+        Telemetry.fail = True
+        for count in range(1, fans.STALE_TICKS + 1):
+            ticks[0] += 3
+            cache.poll_once()
+            controller.tick(cache.snapshot())
+            if count < fans.STALE_TICKS:
+                self.assertTrue(controller.engaged)
+        status, state = call("GET")
+        self.assertEqual(status, 200)
+        self.assertTrue(state["sidecar"]["stale"])
+        self.assertEqual(state["sidecar"]["sample_age_s"], 9.0)
+        self.assertEqual(state["sidecar"]["last_good_sample_at"], state["sidecar"]["observed_at"])
+        self.assertEqual((state["restore_pending"], state["restore_target"]), (False, "standard"))
+        self.assertEqual(state["restore_confirmed_at"], state["observed_mode_at"])
+        self.assertEqual((state["observed_mode"], state["last_confirmed_mode"]), ("standard", "standard"))
+        self.assertTrue(state["last_confirmed_current"])
+        self.assertEqual(state["controller_owner"], "bmc")
+        self.assertFalse(state["closed_loop_active"])
+        self.assertFalse(state["sample_fresh"])
+
+    def test_auto_post_is_refused_while_identity_or_restore_is_uncertain(self):
+        call = self.serve(control=True)
+        call.controller.restore_pending = True
+        status, payload = call("POST", {"mode": "auto"})
+        self.assertEqual((status, payload["error"]), (409, "fan_restore_unconfirmed"))
+        self.assertIn("not been confirmed", payload["detail"])
+        call.controller.restore_pending = False
+        call.controller.ownership_blocked = True
+        status, payload = call("POST", {"mode": "auto"})
+        self.assertEqual((status, payload["error"]), (409, "fan_ownership_uncertain"))
+        self.assertIn("does not match", payload["detail"])
 
     def test_thermal_policy_api(self):
         call = self.serve(control=False)

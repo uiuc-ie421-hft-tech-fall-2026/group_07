@@ -38,7 +38,7 @@ READY_SETTLE=${READY_SETTLE:-2}
 SERVICES=(kvm-usb kvm-web kvm-stream kvm-remote-snapshot kvm-hub kvm-hub-net kvm-hub-lan kvm-bmc kvm-bmc-video kvm-thermal-camera kvm-netboot kvm-boot-http kvm-monitor kvm-uplink)
 declare -A WATCH=(
     [kvm-web]="build/kvm-web web config/hid_mappings.csv config/gpio_pinout.conf"
-    [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh bin/mediamtx config/mediamtx.yml config/mediamtx-remote.yml config/edid.txt"
+    [kvm-stream]="scripts/start_stream.sh scripts/stream_loop.sh scripts/init_csi.sh bin/mediamtx config/mediamtx.yml config/mediamtx-remote.yml config/mediamtx-webcam.yml config/edid.txt"
     [kvm-remote-snapshot]="scripts/remote_snapshot_loop.sh"
     [kvm-usb]="scripts/usb_gadget.sh"
     [kvm-hub]="services/kvm-hub services/kvm-mcp agent/triage.py"
@@ -318,17 +318,107 @@ next_seq() {
     echo $((top + 1))
 }
 
-prune() {
+# Read one systemd snapshot, including helpers in each managed service's cgroup.
+# Never print command lines or paths. An incomplete snapshot must not authorize deletion.
+release_references() {
+    python3 - "$SYSTEMCTL" "$RELEASES" "${KVM_PROC_ROOT:-/proc}" "${KVM_CGROUP_ROOT:-/sys/fs/cgroup}" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+systemctl, releases, proc, cgroups = sys.argv[1:]
+
+
+def members(group):
+    for raw in (group / "cgroup.procs").read_text().splitlines():
+        if not raw.isdecimal() or int(raw) <= 0:
+            raise ValueError
+        yield raw
+    for child in group.iterdir():
+        if child.is_dir():
+            yield from members(child)
+
+
+def references():
+    root = Path(releases).resolve(strict=True)
+    result = subprocess.run([systemctl, "show", "--all", "--property=Id,ActiveState,SubState,MainPID,ControlGroup",
+                             "kvm-*.service"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True, check=True, timeout=15)
+    for block in result.stdout.strip().split("\n\n"):
+        info = dict(line.split("=", 1) for line in block.splitlines())
+        if not info["Id"].startswith("kvm-") or not info["Id"].endswith(".service"):
+            raise ValueError
+        state, sub, pid = info["ActiveState"], info["SubState"], info["MainPID"]
+        idle = state in ("inactive", "failed") or (state, sub) == ("active", "exited")
+        if not pid.isdecimal() or (pid == "0" and not idle):
+            raise ValueError
+        pids = {pid} if pid != "0" else set()
+        group = info["ControlGroup"]
+        if group:
+            if not group.startswith("/") or ".." in Path(group).parts or group == "/":
+                raise ValueError
+            pids.update(members(Path(cgroups) / group.lstrip("/")))
+        elif pids:
+            raise ValueError
+        for member in pids:
+            for link in ("cwd", "exe"):
+                path = Path(proc) / member / link
+                if not path.is_symlink():
+                    raise ValueError
+                target = path.resolve(strict=True)
+                if root in target.parents:
+                    yield target.relative_to(root).parts[0]
+
+
+try:
+    for release in sorted(set(references())):
+        print(release)
+except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+    sys.exit(1)
+PY
+}
+
+prune_candidates() {
     local cur prev d n=0
     cur=$(current)
-    prev=$(cat "$RELEASES/previous" 2>/dev/null || true)
-    for d in $(newest_first); do
+    [[ -n "$cur" ]] || return 1
+    prev=
+    if [[ -e "$RELEASES/previous" ]]; then
+        prev=$(readlink -f "$(cat "$RELEASES/previous")") || return 1
+    fi
+    local root ordered
+    root=$(readlink -e "$RELEASES") || return 1
+    ordered=$(newest_first) || return 1
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        [[ "$d" =~ ^[A-Za-z0-9._-]+$ && ! -L "$root/$d" ]] || return 1
         n=$((n + 1))
         (( n > KEEP )) || continue
-        [[ "$RELEASES/$d" == "$cur" || "$RELEASES/$d" == "$prev" ]] && continue
+        [[ "$root/$d" == "$cur" || "$root/$d" == "$prev" ]] && continue
+        printf '%s\n' "$d"
+    done <<< "$ordered"
+}
+
+prune() {
+    local candidates refs d cost
+    if ! candidates=$(prune_candidates); then
+        echo "Skipping release pruning: cannot determine release ownership" >&2
+        return 0
+    fi
+    [[ -n "$candidates" ]] || return 0
+    if ! refs=$(release_references); then
+        echo "Skipping release pruning: managed process references unavailable" >&2
+        return 0
+    fi
+    while IFS= read -r d; do
+        if [[ $'\n'"$refs"$'\n' == *$'\n'"$d"$'\n'* ]]; then
+            cost=$(du -sk -- "$RELEASES/$d" 2>/dev/null | cut -f1) || cost=unknown
+            echo "Keeping in-use release $d ($cost KiB)"
+            continue
+        fi
         echo "Removing old release $d"
         rm -rf -- "${RELEASES:?}/$d"
-    done
+    done <<< "$candidates"
 }
 
 # kvm-web keeps uploads in uploads/ under its working directory; in a release that links to

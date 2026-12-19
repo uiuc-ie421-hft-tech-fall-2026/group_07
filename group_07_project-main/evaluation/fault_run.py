@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Run the T12 fault-injection evaluation (M8) as a few commands, and keep its evidence.
 
+  plan     Freeze a reviewed plan in a new evidence folder without contacting a target.
   hung-os  Fault 1, through the hub's hung-host recovery playbook (docs/HUNG-HOST-RECOVERY.md):
            record the reviewed first tests, inject the fault with the command you give, record the
            injection time, wait while the hub detects the hang and a person approves the reset on
-           the Hub page, then save the hub's run records and score them.
+           the Hub page, then save only the matching episode.
   record   A fault the hub has no playbook for (fault 2, won't boot): write one run record from the
            times and tests you give, after reviewing them.
   score    Merge run files and score them with evaluation/score.py.
@@ -16,8 +17,10 @@ session cookie comes from KVM_SESSION_COOKIE or --cookie-file (never the command
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import ssl
@@ -92,22 +95,124 @@ def read_cookie(args):
     return text if "=" in text else "session=" + text
 
 
-def tests(value):
-    items = [item.strip() for item in (value or "").split(",") if item.strip()]
-    if not items:
-        raise RunError("--expect needs at least one test ID, e.g. check_power_state,read_bmc_events")
-    for item in items:
-        score.slug(item, "--expect")
-    return items
+def normalize_id(value, field):
+    if isinstance(value, str):
+        value = value.strip().lower().replace("-", "_")
+    return score.slug(value, field)
+
+
+def validate_plan(document, catalog):
+    """Normalize a reviewed plan without contacting a target or modifying the input."""
+    aliases = ("scenario_id", "server", "scope_ref", "observer")
+    criteria = ("recovery_criterion", "abort_condition")
+    fields = {*aliases, *criteria, "fault", "reviewed_at", "expected_first_tests"}
+    if not isinstance(document, dict) or set(document) != fields:
+        raise RunError("plan fields must match evaluation/plan.schema.json")
+    plan = dict(document)
+    for field in aliases:
+        score.slug(plan[field], field)
+    for field in criteria:
+        value = plan[field]
+        if not isinstance(value, str) or not 1 <= len(value.strip()) <= 256:
+            raise RunError(f"{field} needs 1 to 256 characters")
+        plan[field] = value.strip()
+    reviewed = score.timestamp(plan["reviewed_at"], "reviewed_at")
+    if reviewed.strftime("%Y-%m-%dT%H:%M:%SZ") != plan["reviewed_at"]:
+        raise RunError("reviewed_at must be a UTC timestamp with seconds")
+    plan["fault"] = normalize_id(plan["fault"], "fault")
+    items = plan["expected_first_tests"]
+    if not isinstance(items, list) or not 1 <= len(items) <= 16:
+        raise RunError("expected_first_tests needs 1 to 16 IDs")
+    tests = {normalize_id(item, "expected_first_tests") for item in items}
+    if not catalog or tests.difference(catalog):
+        raise RunError("expected first tests must be in the current triage catalog")
+    plan["expected_first_tests"] = sorted(tests)
+    return plan
+
+
+def reviewed_plan(args, folder, *, freeze=False):
+    plan = validate_plan(json.loads(Path(args.plan).read_text()), score.known_test_ids())
+    canonical = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+    plan_id = "sha256:" + hashlib.sha256(canonical).hexdigest()
+    snapshot = {"plan_id": plan_id, "plan": plan}
+    path = folder / "reviewed-plan.json"
+    if freeze:
+        folder.mkdir(parents=True, exist_ok=False)
+        write_new(path, snapshot)
+        path.chmod(0o444)
+    else:
+        if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o222:
+            raise RunError("freeze a read-only plan in this run folder with the plan command first")
+        if json.loads(path.read_text()) != snapshot:
+            raise RunError("reviewed plan mismatch for this run")
+        if args.server != plan["server"] or normalize_id(args.fault, "fault") != plan["fault"]:
+            raise RunError("wrong target or fault for the reviewed plan")
+        if args.command == "record" and args.scenario != plan["scenario_id"]:
+            raise RunError("wrong scenario for the reviewed plan")
+    return plan, plan_id
 
 
 # Fault 1 ----------------------------------------------------------------------------------------
 
+def episodes(history):
+    for entry in history.get("runs") or []:
+        yield "runs", entry, entry
+    for entry in history.get("incomplete") or []:
+        yield "incomplete", entry, entry.get("record") or {}
+
+
+def select_episode(history, session, known, old_scenarios, plan, injected, stopped, failure=None):
+    """Require a unique join across the status and evidence endpoints. Never trim hub history in place."""
+    def incomplete(reason):
+        return {"runs": [], "incomplete": [{"scenario_id": plan["scenario_id"], "reasons": [reason]}]}
+
+    if failure or not session:
+        return incomplete(failure or "no matching recovery session")
+    candidates = []
+    for kind, entry, record in episodes(history):
+        if (not record.get("session_id") or record["session_id"] in known
+                or record.get("scenario_id") in old_scenarios
+                or record.get("server") != plan["server"] or record.get("fault") != plan["fault"]
+                or record.get("fault_injected_at") != injected):
+            continue
+        try:
+            detected = score.timestamp(record.get("detected_at"), "detected_at")
+        except score.EvaluationError:
+            continue
+        if injected <= utc(detected.timestamp()) <= stopped:
+            candidates.append((kind, entry, record))
+    if len(candidates) != 1:
+        return incomplete("ambiguous recovery records" if candidates else "no matching recovery record")
+    kind, entry, record = candidates[0]
+    if (record["session_id"] != session["id"] or record.get("scenario_id") != session.get("scenario_id")
+            or entry.get("scenario_id") != record.get("scenario_id")
+            or entry.get("session_id") != record["session_id"]
+            or record["detected_at"] != utc(session["detected_at"])
+            or record.get("expected_first_tests") != plan["expected_first_tests"]):
+        return incomplete("recovery record differs from the observed session or reviewed plan")
+    if kind == "runs":
+        if (session.get("state") not in ("recovered", "recovered_without_action")
+                or record.get("outcome") != session["state"]):
+            return incomplete("recovery not confirmed by both endpoints")
+        try:
+            score.score_run(record)
+        except score.EvaluationError:
+            return incomplete("invalid recovery evidence")
+        if (record["recovered_at"] > stopped or session.get("recovered_at") is None
+                or record["recovered_at"] != utc(session["recovered_at"])):
+            return incomplete("recovery outside the observation window")
+    return {"runs": [entry] if kind == "runs" else [], "incomplete": [entry] if kind == "incomplete" else []}
+
+
 def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subprocess.run):
     out = Path(args.out)
-    if out.exists() and any(out.iterdir()):
+    plan, plan_id = reviewed_plan(args, out)
+    if any(item.name != "reviewed-plan.json" for item in out.iterdir()):
         raise RunError(f"{out} already holds a run; pick a new --out folder")
-    expected = tests(args.expect)
+    if plan["reviewed_at"] > utc(clock()):
+        raise RunError("plan review is in the future")
+    expected = plan["expected_first_tests"]
+    say(f"Reviewed {plan['scenario_id']} {plan_id}")
     status = hub.call("GET", "agent/recovery")
     watched = (status.get("monitor") or {}).get(args.server)
     if watched is None:
@@ -118,14 +223,21 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
         raise RunError(f"{args.server}'s OS check is not passing now ({last.get('detail') or 'not checked yet'}); "
                        "the run would start from a host that already looks hung (--force to go on anyway)")
     before = {session.get("id") for session in status.get("sessions") or []}
-    say(f"{args.server}: OS check {watched.get('os_check')} passing; expected first tests {', '.join(expected)}")
+    check = "passing" if last.get("ok") else "failing (override)"
+    say(f"{args.server}: OS check {check}; expected first tests {', '.join(expected)}")
     if not args.yes:
-        say("Dry run: pass --yes to record the plan and run the injection command:\n  " + (args.inject or "(none)"))
+        say("Dry run: no plan posted or intervention attempted. Execution requires --yes.")
         return None
 
+    previous = hub.call("GET", "agent/recovery/runs")
+    old_scenarios = {s.get("scenario_id") for s in status.get("sessions") or []}
+    for _, entry, record in episodes(previous):
+        before.add(record.get("session_id"))
+        old_scenarios.add(entry.get("scenario_id"))
+    write_new(out / "started.json", {"plan_id": plan_id, "started_at": utc(clock())})
     hub.call("POST", "agent/recovery/plan", {"server": args.server, "expected_first_tests": expected})
     if args.inject:
-        say(f"injecting: {args.inject}")
+        say("Running the supplied injection command")
         started = clock()
         try:
             # A crashing host often drops the SSH session that crashed it: the exit code means little.
@@ -142,10 +254,22 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
     say(f"fault injected at {injected}; waiting for the hub to detect it (up to {args.timeout} s)")
 
     deadline = clock() + args.timeout
-    session, last_state = None, None
+    session, last_state, failure = None, None, None
+    observed = set()
     while clock() < deadline:
         sessions = [s for s in hub.call("GET", "agent/recovery").get("sessions") or []
-                    if s.get("server") == args.server and s.get("id") not in before]
+                    if s.get("id") and s["id"] not in before and s.get("server") == args.server
+                    and s.get("fault") == plan["fault"] and s.get("scenario_id")
+                    and s["scenario_id"] not in old_scenarios and s.get("detected_at") is not None
+                    and injected <= utc(s["detected_at"]) <= utc(clock())
+                    and (s.get("plan") or {}).get("fault_injected_at") is not None
+                    and utc(s["plan"]["fault_injected_at"]) == injected
+                    and s["plan"].get("expected_first_tests") == expected]
+        observed.update(s["id"] for s in sessions)
+        if len(observed) > 1 or len(sessions) > 1:
+            failure = "ambiguous recovery sessions"
+            session = None
+            break
         session = sessions[0] if sessions else None
         state = session.get("state") if session else "watching"
         if state != last_state:
@@ -159,13 +283,19 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
             break
         sleep(args.poll)
     else:
+        failure = "recovery observation timed out"
         say(f"stopped waiting after {args.timeout} s in state {last_state}")
 
-    runs = hub.call("GET", "agent/recovery/runs")
+    history = hub.call("GET", "agent/recovery/runs")
+    runs = select_episode(history, session, before, old_scenarios, plan, injected, utc(min(deadline, clock())), failure)
+    if runs["incomplete"]:
+        say("Incomplete: " + ", ".join(runs["incomplete"][0]["reasons"]))
+        if last_state in (None, "recovered", "watching") or failure:
+            last_state = "incomplete"
     write_new(out / "runs.json", runs)
     write_new(out / "session.json", session or {})
     write_new(out / "meta.json", {"server": args.server, "fault": "hung_os", "expected_first_tests": expected,
-                                  "inject": args.inject, "fault_injected_at": injected,
+                                  "plan_id": plan_id, "fault_injected_at": injected,
                                   "final_state": last_state, "saved_at": utc(clock())})
     say(f"saved {out / 'runs.json'} ({len(runs.get('runs') or [])} complete, "
         f"{len(runs.get('incomplete') or [])} incomplete). Review them, then: "
@@ -175,23 +305,59 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
 
 # Fault 2 and anything else timed by hand --------------------------------------------------------
 
+STOP_REASONS = {
+    "declined": "operator declined intervention",
+    "aborted": "trial aborted before confirmed recovery",
+    "unobserved": "recovery was not observed",
+}
+
+
+def evidence_refs(items):
+    # Keep references only. Never copy their contents or echo rejected text.
+    if not 1 <= len(items) <= 32 or any(
+            len(item) > 256 or not re.fullmatch(r"(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)*", item)
+            for item in items):
+        raise RunError("use short redacted relative evidence references")
+    return items
+
+
 def record(args, say=print, clock=time.time):
-    injected = utc(clock()) if args.injected == "now" else args.injected
-    recovered = utc(clock()) if args.recovered == "now" else args.recovered
-    entry = {"scenario_id": args.scenario, "mode": "hardware", "fault": args.fault,
-             "fault_injected_at": injected, "recovered_at": recovered,
-             "expected_first_tests": tests(args.expect), "agent_first_test": args.first_test,
-             "recovery_criterion": args.criterion, "outcome": "recovered", "evidence": args.evidence}
-    score.score_run(entry)   # the scorer's own checks, before anything is written
     path = Path(args.runs)
-    document = json.loads(path.read_text()) if path.exists() else {"runs": []}
-    if any(run.get("scenario_id") == args.scenario for run in document.get("runs", []) + document.get("incomplete", [])):
-        raise RunError(f"{path} already has a run named {args.scenario}")
-    document.setdefault("runs", []).append(entry)
-    temporary = path.with_name("." + path.name + ".tmp")
-    temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
-    os.replace(temporary, path)
-    say(f"recorded {args.scenario} in {path}: {int(score.score_run(entry)['time_to_recovery_s'])} s to recovery")
+    plan, plan_id = reviewed_plan(args, path.parent)
+    if any(item.name != "reviewed-plan.json" for item in path.parent.iterdir()):
+        raise RunError(f"{path.parent} already has a run named {args.scenario} or other evidence")
+    complete = args.outcome == "recovered"
+    if complete and (not args.injected or not args.recovered or args.stopped is not None):
+        raise RunError("recovered runs need injection and recovery times without a stop time")
+    if not complete and args.recovered is not None:
+        raise RunError("unfinished attempts cannot have a recovery time")
+    if args.first_test is not None and args.first_test not in (score.known_test_ids() or []):
+        raise RunError("use a catalog ID for the observed first test")
+    entry = {"scenario_id": args.scenario, "mode": "hardware", "fault": plan["fault"],
+             "server": args.server, "plan_id": plan_id, "outcome": args.outcome,
+             "expected_first_tests": plan["expected_first_tests"], "agent_first_test": args.first_test,
+             "evidence": evidence_refs(args.evidence)}
+    previous = score.timestamp(plan["reviewed_at"], "reviewed_at")
+    for field, value in (("fault_injected_at", args.injected), ("stopped_at", args.stopped),
+                         ("recovered_at", args.recovered)):
+        if value is not None:
+            entry[field] = utc(clock()) if value == "now" else value
+            when = score.timestamp(entry[field], field)
+            if when < previous:
+                raise RunError(f"{field} is earlier than the previous event")
+            previous = when
+    if complete:
+        entry["recovery_criterion"] = plan["recovery_criterion"]
+        duration = score.score_run(entry)["time_to_recovery_s"]
+        document = {"runs": [entry]}
+        detail = f"{int(duration)} s to recovery"
+    else:
+        detail = STOP_REASONS[args.outcome]
+        unfinished = {"scenario_id": args.scenario, "reasons": [detail], "record": entry}
+        score.incomplete_run(unfinished)
+        document = {"runs": [], "incomplete": [unfinished]}
+    write_new(path, document)
+    say(f"recorded {args.scenario} in {path}: {detail}")
 
 
 def merge_and_score(paths, output, say=print):
@@ -216,12 +382,18 @@ def merge_and_score(paths, output, say=print):
     say(coverage("replay", summary["replay_agent_first_test_correct_rate"]))
     say(f"Hardware median recovery {str(median) + ' s' if median is not None else 'n/a'}, "
         f"{summary['incomplete_run_count']} incomplete runs")
+    review = report["review"]["hardware"]
+    say(f"Hardware fault classes {review['distinct_fault_count']}, comparable first tests "
+        f"{review['comparable_count']}/{review['run_count']}, pending operator reviews "
+        f"{report['review']['human_review_count_pending']}")
     if not summary["minimum_hardware_runs_recorded"]:
         say("M8 requires at least two hardware runs with first tests.")
     elif not summary["agent_first_tests_recorded_for_hardware"]:
         say("Missing hardware first tests. Review the run records before reporting M8.")
+    elif review["distinct_fault_count"] < 2:
+        say("M8 requires review of two distinct hardware faults. Fewer than two classes are identified.")
     else:
-        say("Hardware first tests recorded. M8 still requires review of two fault runs.")
+        say("M8 still requires review of both fault classes, first choices and recovery evidence.")
     if summary.get("unrecognized_test_ids"):
         say("unrecognized test IDs (typo?): " + ", ".join(summary["unrecognized_test_ids"]))
     return report
@@ -230,13 +402,15 @@ def merge_and_score(paths, output, say=print):
 def main(argv=None, hub_factory=Hub, **hooks):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    freeze = commands.add_parser("plan", help="freeze reviewed expectations offline")
+    freeze.add_argument("--out", required=True, help="new run folder")
     one = commands.add_parser("hung-os", help="fault 1 through the hub's recovery playbook")
     one.add_argument("--hub", required=True, help="the hub's console address, e.g. https://hub.example.ts.net")
     one.add_argument("--server", required=True, help="the target's name in bmc-targets.ini, e.g. x9-lab")
-    one.add_argument("--expect", required=True, help="reviewed acceptable first tests, comma-separated")
+    one.set_defaults(fault="hung_os")
     one.add_argument("--inject", help="command that injects the fault, e.g. \"ssh x9 'echo c | sudo tee "
                                       "/proc/sysrq-trigger'\" (without it, inject by hand and press Enter)")
-    one.add_argument("--out", required=True, help="new folder for runs.json, session.json and meta.json")
+    one.add_argument("--out", required=True, help="folder containing the frozen plan")
     one.add_argument("--yes", action="store_true", help="really record the plan and inject (default: dry run)")
     one.add_argument("--force", action="store_true", help="start even if the OS check is failing now")
     one.add_argument("--timeout", type=float, default=1200, help="seconds to wait for a final state")
@@ -245,20 +419,27 @@ def main(argv=None, hub_factory=Hub, **hooks):
     one.add_argument("--cookie-file", help="file holding the console session cookie")
     one.add_argument("--ca", help="CA file for the hub's HTTPS (the hub serves its own at /ca.crt)")
     two = commands.add_parser("record", help="write one run timed by hand (fault 2: won't boot)")
-    two.add_argument("--runs", required=True, help="runs file to add to (created if missing)")
+    two.add_argument("--runs", required=True, help="new JSON file beside the frozen plan")
     two.add_argument("--scenario", required=True, help="unique ID, e.g. wont-boot-1")
     two.add_argument("--fault", default="wont_boot")
-    two.add_argument("--injected", required=True, help="YYYY-MM-DDTHH:MM:SSZ, or now")
-    two.add_argument("--recovered", required=True, help="YYYY-MM-DDTHH:MM:SSZ, or now")
-    two.add_argument("--expect", required=True, help="reviewed acceptable first tests, comma-separated")
+    two.add_argument("--outcome", choices=["recovered", *STOP_REASONS], default="recovered")
+    two.add_argument("--stopped", help="UTC end of observation for an unfinished attempt, or now")
+    two.add_argument("--injected", help="YYYY-MM-DDTHH:MM:SSZ, or now")
+    two.add_argument("--recovered", help="YYYY-MM-DDTHH:MM:SSZ, or now")
+    two.add_argument("--server", required=True, help="observed target alias")
     two.add_argument("--first-test", help="the agent's first suggested test, if the agent was used")
-    two.add_argument("--criterion", required=True, help="the recovery criterion fixed before the run")
-    two.add_argument("--evidence", action="append", required=True, help="a log, snapshot or note (repeat)")
+    for command in (freeze, one, two):
+        command.add_argument("--plan", required=True, help="reviewed plan JSON (evaluation/plan.schema.json)")
+    two.add_argument("--evidence", action="append", required=True, help="redacted relative reference (repeat)")
     three = commands.add_parser("score", help="merge run files and score them")
     three.add_argument("runs", nargs="+")
     three.add_argument("--output", help="new report file (never overwritten)")
     args = parser.parse_args(argv)
     try:
+        if args.command == "plan":
+            plan, plan_id = reviewed_plan(args, Path(args.out), freeze=True)
+            print(f"Frozen {plan['scenario_id']} for {plan['server']} {plan_id}")
+            return 0
         if args.command == "hung-os":
             hub = hub_factory(args.hub, read_cookie(args), args.ca)
             state = hung_os(args, hub, **hooks)
