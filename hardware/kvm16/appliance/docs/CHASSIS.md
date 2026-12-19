@@ -1,14 +1,14 @@
 # 1U and 2U chassis
 
-Both variants share one footprint, **440 mm wide × 590 mm deep**, and one lower deck: the five VGA modules, the USB selector, the Pi with its capture chain, and the BMC board. The 2U adds a rear upper shelf carrying a 24-port switch, and moves power and network to the rear.
+Both variants share one footprint, **440 mm wide × 590 mm deep**, and one lower deck: the five VGA modules, the USB selector, the Pi with its capture chain, and the BMC board. The 2U adds a rear upper shelf carrying a 16FE+2GE BMC switch, and moves power and network to the rear.
 
 | | 1U | 2U |
 | --- | --- | --- |
 | Outer height | 43.7 mm (clear 42.1) | 88.1 mm (clear 86.5) |
-| Rear panel | KVM/PoE + AUX DC stacked in one column, 16 VGA in one row at 24 mm pitch, USB lead entry | 16 VGA in 2 × 8, 24-port switch jack block, USB entry, AUX DC, KVM/PoE, vent |
+| Rear panel | KVM/PoE + AUX DC stacked in one column, 16 VGA in one row at 24 mm pitch, USB lead entry | 16 VGA in 2 × 8, 16FE+2GE switch jack field, USB entry, AUX DC, KVM/PoE, vent |
 | Front panel | 4 LEDs, VGA OUT, 2 × 40 mm fans | 4 LEDs, VGA OUT, 2 × 60 mm fans |
-| BMC network | KVM port cabled to an **external** switch holding all server BMC ports | Switch **built in**: ports 1–16 take server BMCs directly |
-| PoE needed | 802.3at (16.0 W at the PD) | 802.3bt Class 5+ (34.2 W at the PD) |
+| BMC network | KVM port cabled to an **external** switch holding all server BMC ports | Switch **built in**: FE ports 1–16 take server BMCs directly |
+| PoE needed | 802.3at (16.0 W at the PD) | 802.3bt Class 5 minimum (26.3 W at the PD; Class 6 planned) |
 | Aux adapter | 12 V 2 A | 12 V 4 A |
 
 Drawings (generated from `design.json` by `tools/build.py`):
@@ -111,17 +111,17 @@ On the 1U the USB lead entry is at the rear left (seen from the front), directly
 
 ## 2U upper deck
 
-The shelf covers the rear right, seen from outside (the left half seen from the front), at z = 44 mm. That puts it above row A's modules (27.6 mm) and the lower row of VGA sockets (top at 37.7 mm). The switch board stands on 5 mm standoffs, with its 2 × 12 ganged jacks centred 66 mm above the bottom, behind a 194 × 30 mm window. Its top is at 79.8 mm, under the 85.5 mm lid limit. The upper row of VGA sockets sits beside the shelf, not over it.
+The shelf covers the rear right, seen from outside (the left half seen from the front), at z = 44 mm. That puts it above row A's modules (27.6 mm) and the lower row of VGA sockets (top at 37.7 mm). The switch board stands on 5 mm standoffs, with its RJ45 field centred 66 mm above the bottom, behind the current placeholder 194 × 30 mm window. Its top is at 79.8 mm, under the 85.5 mm lid limit. The upper row of VGA sockets sits beside the shelf, not over it.
 
-The switch board's size (220 × 140 mm) and its jack block are placeholders until a real board is in hand. Most 24-port desktop switches run from an internal AC supply. Measure the DC rail that supply feeds the board, then size SW_DCDC to produce it from the 12 V bus. A 12–48 V industrial board avoids the converter but costs more.
+The switch board's size (220 × 140 mm), the 194 × 30 mm rear window and the jack positions are placeholders until a real 16FE+2GE board is in hand. A likely layout is sixteen Fast-Ethernet jacks in two rows plus separate gigabit uplinks, not the old 2 × 12 ganged block; do not cut the rear panel from the placeholder. Prefer a non-PoE 12–48 V DC board. If a consumer board is used, measure the DC rail that its supply feeds the board, then size SW_DCDC to produce it from the 12 V bus.
 
 ## Airflow
 
-The heat sources are all in the front zone: Pi, capture chain, BMC buck and splitter. The VGA modules are passive. Fans at the front right push air over the BMC board and Pi. Air leaves through the rear vent field, the gaps between VGA sockets and side-wall slots behind the front zone. The 1U's rear is all connectors with no vent field, so plan side-wall slots at y ≈ 200–230 mm if a measured Pi temperature calls for it. Run the fans from J10/J11 under the hub's fan control, with the LM75B and the Pi SoC temperature as inputs.
+The main controlled heat sources are in the front zone: Pi, capture chain, BMC buck and splitter. The VGA modules are passive; the 2U adds the fanless BMC switch target on the rear shelf. Fans at the front right push air over the BMC board and Pi. Air leaves through the rear vent field, the gaps between VGA sockets and side-wall slots behind the front zone. The 1U's rear is all connectors with no vent field, so plan side-wall slots at y ≈ 200–230 mm if a measured Pi temperature calls for it. Run the fans from J10/J11 under the hub's fan control, with the LM75B and the Pi SoC temperature as inputs.
 
 ## Checks before cutting metal
 
-1. Measure every connector, plug and module and replace the allocations in `design.json`: the DE-15 hood at 22 × 38, the keystone with its patch plug at 48 mm deep, the DC jack, both splitters, the Pi capture chain and the switch board. Rerun `python tools/build.py`.
+1. Measure every connector, plug and module and replace the allocations in `design.json`: the DE-15 hood at 22 × 38, the keystone with its patch plug at 48 mm deep, the DC jack, both splitters, the Pi capture chain and the switch board including its real jack positions. Rerun `python tools/build.py`.
 2. Trial-fit two real VGA cables at 24 mm pitch (already open in `kvm16/vga-16in`). On the 2U, also check thumbscrew access between the two socket rows.
 3. Fit the keystone patch: the right-angle internal plug has to clear row A at the rear on both variants, as the check assumes.
 4. Measure the bundled USB lead entry for both variants.

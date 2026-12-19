@@ -26,9 +26,9 @@ power,POE_BT,0,1,802.3bt gigabit PoE splitter 12 V >= 3.5 A,off-the-shelf or Sil
 power,AUX_ADAPTER,1,1,12 V DC adapter,12 V 2 A (1U) / 12 V 4 A (2U),to source,locking 5.5 x 2.5 mm plug
 power,AUX_DC,1,1,panel DC jack 5.5 x 2.5 >= 5 A,threaded-bushing panel jack,to choose,
 network,KVM_POE,1,1,Cat6 keystone F/F coupler,generic,to source,KVM / PoE IN port
-network,PATCH,2,3,short Cat6 patch with right-angle boot,0.15-0.3 m,to source,"keystone->splitter, splitter->Pi (+ 2U rear jumper KVM->port 23)"
-network,SWITCH24,0,1,24-port GbE switch board,DGS-1024C-class board removed from its case,to source,"<= 13.5 W; measure board, jack block and internal DC rail"
-network,SW_DCDC,0,1,12 V to switch board rail converter,match the measured rail,to choose,2U only
+network,PATCH,2,3,short Cat6 patch with right-angle boot,0.15-0.3 m,to source,"keystone->splitter, splitter->Pi (+ 2U rear jumper KVM->GE1)"
+network,BMC_SWITCH,0,1,16x10/100 + 2x10/100/1000 non-PoE switch board,16FE+2GE board removed from its case,to source,"unmanaged preferred but use a lightly managed board if needed for port isolation; planning allowance <= 8 W at 12 V input; measure board, jack positions and internal DC rail"
+network,SW_DCDC,0,1,12 V to switch board rail converter,match the measured rail,to choose,2U only; omit if the selected board accepts 12 V directly
 thermal,FAN40,2,0,40x40x20 12 V PWM fan,Noctua NF-A4x20 PWM,to source,
 thermal,FAN60,0,2,60x60x25 12 V PWM fan,Noctua NF-A6x25 PWM,to source,
 chassis,C01,1,1,tray: floor + side walls,1/32 in steel,to draw,"2 perforated folds"

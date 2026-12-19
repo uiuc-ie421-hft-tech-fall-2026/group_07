@@ -120,7 +120,7 @@
      "y": 452,
      "w": 206,
      "d": 124,
-     "over": "24-port switch board"
+     "over": "16FE+2GE switch board"
     }
    ]
   }
@@ -348,7 +348,7 @@
     "hole_d": 3.4
    }
   },
-  "SW_JACKS_2x12": {
+  "BMC_SWITCH_JACKS": {
    "cut": [
     194,
     30
@@ -358,7 +358,7 @@
     28
    ],
    "body": null,
-   "desc": "window for the switch board's 2x12 ganged RJ45 block (body belongs to the SWITCH24 floor item)"
+   "desc": "placeholder window for the 16FE+2GE switch board's RJ45 field (body belongs to the BMC_SWITCH floor item)"
   },
   "VENT": {
    "cut": null,
@@ -564,10 +564,10 @@
    },
    {
     "id": "SW_PORTS",
-    "type": "SW_JACKS_2x12",
+    "type": "BMC_SWITCH_JACKS",
     "x": 315,
     "y": 66,
-    "label": "BMC SWITCH 1-24"
+    "label": "BMC 1-16 FE + GE1-2"
    },
    {
     "id": "USB_ENTRY",
@@ -727,7 +727,7 @@
     "label": "802.3bt splitter 12 V"
    },
    {
-    "id": "SWITCH24",
+    "id": "BMC_SWITCH",
     "kind": "switch",
     "x": 13,
     "y": 448,
@@ -735,7 +735,7 @@
     "d": 140,
     "h": 35,
     "z0": 44.8,
-    "label": "24-port GbE switch board"
+    "label": "16FE+2GE switch board (placeholder envelope)"
    },
    {
     "id": "SW_DCDC",
@@ -823,13 +823,13 @@
     "note": "2x NF-A6x25 PWM max"
    },
    {
-    "id": "SWITCH24",
+    "id": "BMC_SWITCH",
     "rail": "12V",
-    "W": 15.0,
+    "W": 8.0,
     "variants": [
      "2U"
     ],
-    "note": "13.5 W max-class 24-port board / 0.9 rail converter"
+    "note": "8 W input planning allowance for a non-PoE 16FE+2GE board including rail conversion"
    }
   ],
   "poe_classes": {

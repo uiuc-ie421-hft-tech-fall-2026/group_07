@@ -489,12 +489,12 @@ def draw_system(budgets):
                                                           "PoE source can be that switch (802.3at).",
                                                           "", "rear: KVM/PoE + AUX DC column, 16 VGA in, USB leads",
                                                           "front: LEDs, VGA OUT, 2x 40 mm fans"], "#3b6e8f", "#eef3f7")
-    box(620, 380, 560, 200, "2U: switch built into the rear", ["24-port GbE board on a rear shelf: ports 1-16 = server BMCs,",
-                                                                  "17-22 spare (hub, PDU), 23 = KVM jumper, 24 = uplink.",
-                                                                  "Mode A (aux power): short rear jumper KVM -> port 23,",
-                                                                  "  one uplink cable from port 24.",
+    box(620, 380, 560, 200, "2U: switch built into the rear", ["16FE+2GE board on a rear shelf: FE1-16 = server BMCs,",
+                                                                  "GE1 = controller jumper in mode A, GE2 = hub/uplink.",
+                                                                  "Mode A (aux power): short rear jumper KVM -> GE1,",
+                                                                  "  one uplink cable from GE2.",
                                                                   "Mode B (PoE power): KVM/PoE port to an 802.3bt PSE,",
-                                                                  "  port 24 to the hub's BMC-side port.",
+                                                                  "  GE2 to the hub's BMC-side port.",
                                                                   "rear: 16 VGA (2x8), switch jacks, USB entry, AUX, KVM"], "#3b6e8f", "#eef3f7")
     y = 610
     for b in budgets:
