@@ -32,8 +32,8 @@
 // These are conveniences only: nothing here changes what the server allows.
 //
 // The panel's Hub section is not a preference: it shows settings kept on the hub for every
-// console (GET/PUT /hub/api/console/settings), which only an admin may change. Today that is
-// view_only_wake, whether a view-only BMC console may wake a sleeping display (off by default).
+// console (GET/PUT /hub/api/console/settings) and the screen read rate limits from the hub
+// agent config (GET/PUT /hub/api/agent), which only an admin may change.
 (function (root) {
   "use strict";
   const STORAGE_KEY = "kvm-ui-prefs";
@@ -165,42 +165,120 @@
       <label class="ui-settings-check"><input type="checkbox" name="hub-view_only_wake" disabled>
         <span>Let view-only consoles wake a sleeping display <small>The console's Wake button sends one Shift tap. Off by default: waking can raise a server's power draw or change its fan curve by changing its power state.</small></span></label>
       <small class="ui-settings-hint" data-hub-status role="status"></small>
+      <label class="ui-settings-field ui-settings-number"><span>Screen reads an hour <small>all servers, 0 to 600 (0 = never call the model)</small></span>
+        <input type="number" name="hub-screen_max_per_hour" min="0" max="600" step="1" disabled /></label>
+      <label class="ui-settings-field ui-settings-number"><span>Seconds between screen reads <small>per server, 0 to 3600</small></span>
+        <input type="number" name="hub-screen_min_interval_s" min="0" max="3600" step="1" disabled /></label>
+      <div class="ui-settings-actions"><button type="button" class="btn-text" data-hub-screen-save hidden disabled>Save screen limits</button></div>
+      <small class="ui-settings-hint" data-hub-screen-status role="status"></small>
     </fieldset>`;
 
-  // --- hub settings: kept on the hub (services/kvm-hub/console_settings.py) for every console ---
+  // --- hub settings: kept on the hub (services/kvm-hub/console_settings.py and agent.py) ---
 
   const HUB_SETTINGS_URL = "/hub/api/console/settings";
+  const AGENT_SETTINGS_URL = "/hub/api/agent";
+  const SCREEN_SETTINGS_EVENT = "kvm-screen-settings";
+  const SCREEN_LIMITS = Object.freeze({
+    SCREEN_MAX_PER_HOUR: Object.freeze({ min: 0, max: 600 }),
+    SCREEN_MIN_INTERVAL_S: Object.freeze({ min: 0, max: 3600 }),
+  });
 
-  // section: the panel's [data-hub-settings] fieldset; fetchFn: fetch. Any signed-in role sees the
-  // settings; only an admin's checkbox is enabled, and the hub refuses anyone else's change.
-  function setupHubSettings(section, fetchFn) {
+  function parseScreenLimit(raw, bounds) {
+    const text = String(raw == null ? "" : raw).trim();
+    if (!/^\d+$/.test(text)) return null;
+    const value = Number(text);
+    if (!Number.isSafeInteger(value) || value < bounds.min || value > bounds.max) return null;
+    return String(value);
+  }
+
+  // section: the panel's [data-hub-settings] fieldset; fetchFn: fetch; target: document (optional,
+  // receives SCREEN_SETTINGS_EVENT after screen rate limits are saved). Any signed-in role sees the
+  // settings; only an admin's controls are enabled, and the hub refuses anyone else's change.
+  function setupHubSettings(section, fetchFn, target) {
     const box = section.querySelector('[name="hub-view_only_wake"]');
     const status = section.querySelector("[data-hub-status]");
+    const maxHourInput = section.querySelector('[name="hub-screen_max_per_hour"]');
+    const minIntervalInput = section.querySelector('[name="hub-screen_min_interval_s"]');
+    const saveScreenBtn = section.querySelector("[data-hub-screen-save]");
+    const screenStatus = section.querySelector("[data-hub-screen-status]") || status;
+    const hasScreen = !!(maxHourInput && minIntervalInput && saveScreenBtn);
     let canChange = false;
     let busy = false;
+    let canChangeScreen = false;
+    let screenBusy = false;
+    let screenRevision = null;
+    let savedScreen = { maxPerHour: "", minInterval: "" };
     function show(values, note) {
       box.checked = values.view_only_wake === true;
       canChange = values.can_change === true;
       box.disabled = !canChange;
       status.textContent = note || (canChange ? "" : "Only an admin can change this.");
     }
-    async function call(options) {
-      const response = await fetchFn(HUB_SETTINGS_URL, { credentials: "same-origin", ...options });
+    function setScreenDisabled(disabled) {
+      if (!hasScreen) return;
+      maxHourInput.disabled = disabled;
+      minIntervalInput.disabled = disabled;
+      saveScreenBtn.disabled = disabled;
+    }
+    function showScreen(data, note) {
+      if (!hasScreen) return;
+      const config = (data && data.config) || {};
+      savedScreen = {
+        maxPerHour: config.SCREEN_MAX_PER_HOUR == null ? "" : String(config.SCREEN_MAX_PER_HOUR),
+        minInterval: config.SCREEN_MIN_INTERVAL_S == null ? "" : String(config.SCREEN_MIN_INTERVAL_S),
+      };
+      maxHourInput.value = savedScreen.maxPerHour;
+      minIntervalInput.value = savedScreen.minInterval;
+      if (config.REVISION !== undefined) screenRevision = config.REVISION;
+      if (data && data.role !== undefined) canChangeScreen = data.role === "admin";
+      saveScreenBtn.hidden = !canChangeScreen;
+      setScreenDisabled(!canChangeScreen);
+      screenStatus.textContent = note || (canChangeScreen ? "" : "Only an admin can change screen limits.");
+    }
+    function emitScreenSaved(config) {
+      if (!target || typeof target.dispatchEvent !== "function") return;
+      const Event = root.CustomEvent || (typeof CustomEvent === "function" ? CustomEvent : null);
+      if (!Event) return;
+      target.dispatchEvent(new Event(SCREEN_SETTINGS_EVENT, {
+        bubbles: true,
+        detail: {
+          max_per_hour: Number(config.SCREEN_MAX_PER_HOUR),
+          min_interval_s: Number(config.SCREEN_MIN_INTERVAL_S),
+        },
+      }));
+    }
+    async function call(url, options) {
+      const response = await fetchFn(url, { credentials: "same-origin", ...options });
       let data = null;
       try { data = await response.json(); } catch (error) { data = null; }
       if (!response.ok || !data || typeof data !== "object") {
-        throw new Error((data && data.error) || `HTTP ${response.status}`);
+        const error = new Error((data && data.error) || `HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
       }
       return data;
     }
-    async function refresh() {
+    async function refreshConsole() {
       if (busy) return;
       try {
-        show(await call({}));
+        show(await call(HUB_SETTINGS_URL, {}));
       } catch (error) {
         box.disabled = true;
         status.textContent = `Could not read the hub's settings: ${error.message}`;
       }
+    }
+    async function refreshScreen() {
+      if (!hasScreen || screenBusy) return;
+      try {
+        showScreen(await call(AGENT_SETTINGS_URL, {}));
+      } catch (error) {
+        setScreenDisabled(true);
+        saveScreenBtn.hidden = true;
+        screenStatus.textContent = `Could not read screen limits: ${error.message}`;
+      }
+    }
+    async function refresh() {
+      await Promise.all([refreshConsole(), refreshScreen()]);
     }
     async function change() {
       if (busy || !canChange) return;
@@ -209,7 +287,7 @@
       box.disabled = true;
       status.textContent = "Saving…";
       try {
-        show(await call({ method: "PUT", headers: { "Content-Type": "application/json" },
+        show(await call(HUB_SETTINGS_URL, { method: "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ view_only_wake: wanted }) }), "Saved on the hub.");
       } catch (error) {
         box.checked = !wanted;
@@ -219,8 +297,46 @@
         busy = false;
       }
     }
+    async function saveScreen() {
+      if (!hasScreen || screenBusy || !canChangeScreen) return;
+      const maxPerHour = parseScreenLimit(maxHourInput.value, SCREEN_LIMITS.SCREEN_MAX_PER_HOUR);
+      const minInterval = parseScreenLimit(minIntervalInput.value, SCREEN_LIMITS.SCREEN_MIN_INTERVAL_S);
+      if (maxPerHour === null || minInterval === null) {
+        screenStatus.textContent = "Enter whole numbers: 0 to 600 reads an hour, 0 to 3600 s between reads.";
+        return;
+      }
+      const payload = { SCREEN_MAX_PER_HOUR: maxPerHour, SCREEN_MIN_INTERVAL_S: minInterval };
+      if (screenRevision != null) payload.REVISION = screenRevision;
+      screenBusy = true;
+      setScreenDisabled(true);
+      screenStatus.textContent = "Saving…";
+      try {
+        const result = await call(AGENT_SETTINGS_URL, { method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload) });
+        showScreen({ config: result.config }, "Screen limits saved.");
+        emitScreenSaved(result.config || payload);
+      } catch (error) {
+        if (error.status === 409) {
+          try {
+            showScreen(await call(AGENT_SETTINGS_URL, {}),
+              "Not saved: settings changed elsewhere; reloaded latest values.");
+          } catch (reloadError) {
+            setScreenDisabled(!canChangeScreen);
+            screenStatus.textContent = `Not saved: ${error.message}`;
+          }
+        } else {
+          maxHourInput.value = savedScreen.maxPerHour;
+          minIntervalInput.value = savedScreen.minInterval;
+          setScreenDisabled(!canChangeScreen);
+          screenStatus.textContent = `Not saved: ${error.message}`;
+        }
+      } finally {
+        screenBusy = false;
+      }
+    }
     box.addEventListener("change", change);
-    return { refresh, change };
+    if (hasScreen) saveScreenBtn.addEventListener("click", saveScreen);
+    return { refresh, change, saveScreen };
   }
 
   function applyDocument(prefs, doc) {
@@ -263,7 +379,7 @@
     panel.querySelector("[data-reset]").addEventListener("click", () => prefs.reset());
     doc.addEventListener(EVENT, sync);
     const fetchFn = typeof root.fetch === "function" ? root.fetch.bind(root) : null;
-    const hub = fetchFn ? setupHubSettings(panel.querySelector("[data-hub-settings]"), fetchFn) : null;
+    const hub = fetchFn ? setupHubSettings(panel.querySelector("[data-hub-settings]"), fetchFn, doc) : null;
     if (!hub) panel.querySelector("[data-hub-settings]").hidden = true;
 
     const focusable = () => [...panel.querySelectorAll("button, input, select")].filter((node) => !node.disabled);
@@ -297,7 +413,8 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { createUiPrefs, setupHubSettings, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT, HUB_SETTINGS_URL };
+    module.exports = { createUiPrefs, setupHubSettings, DEFAULTS, STORAGE_KEY, LEGACY_RACK_KEY, EVENT,
+      HUB_SETTINGS_URL, AGENT_SETTINGS_URL, SCREEN_SETTINGS_EVENT, SCREEN_LIMITS };
   }
   if (typeof document !== "undefined" && root && !root.uiPrefs) {
     let storage = null;

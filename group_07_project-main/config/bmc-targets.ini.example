@@ -66,6 +66,10 @@ min_fan_duty = 25
 # an SMB1 share, by IPv4 address; scripts/bmc_vmedia_share.sh sets one up on the hub and prints
 # this line. No user names or passwords in these URLs. See docs/BMC-VIRTUAL-MEDIA.md.
 ; vmedia_sources = smb://192.168.67.1/vmedia/
+# Optional explicitly staged memtest image URL for the Servers page's "Run memtest" control.
+# Must lie under vmedia_sources above. Leave unset when no verified image is staged; the hub
+# never downloads or hardcodes an image URL and only boots this image when power is confirmed off.
+; memtest_image = smb://192.168.67.1/vmedia/memtest86plus.iso
 # A Supermicro X10 (Redfish 1.0 OEM VM1/CfgCD) stores a share login with the image. Leave these
 # out for a guest share; they never appear in tool results or the audit log.
 ; vmedia_user =
