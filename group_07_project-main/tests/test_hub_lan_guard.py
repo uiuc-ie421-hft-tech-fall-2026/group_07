@@ -1,6 +1,7 @@
-"""hub_network.py lan-guard: a hub LAN inside 100.64.0.0/10 stays reachable while Tailscale runs.
+"""hub_network.py network evidence and lan-guard.
 
-Runs the real script with a fake `ip` (the interfaces in a JSON file) and a fake `iptables` that
+The forwarding-policy tests use injected sysctl readers and a recording runner. The lan-guard tests
+run the real script with a fake `ip` (the interfaces in a JSON file) and a fake `iptables` that
 keeps INPUT in a file and prints it the way `iptables -S` does. Nothing on the machine is touched.
 """
 import json
@@ -14,6 +15,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "services/kvm-mcp/hub_network.py"
+sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
+
+import hub_network  # noqa: E402
 
 FAKE_IP = """#!/usr/bin/env python3
 import os, sys
@@ -78,6 +82,205 @@ def link(name, *addresses):
 HUB = [link("lo", "127.0.0.1/8"), link("end0", "100.69.0.120/23"), link("end0.10", "10.10.0.2/24"),
        link("tailscale0", "100.94.42.24/32"), link("docker0", "100.70.0.1/16")]
 WANTED = [lan_rule("100.69.0.0/23", "end0"), lan_rule("100.69.0.120/32", "lo")]
+
+
+# NET01 fixtures use documentation-only addresses. The runner records every argv so the tests can
+# prove the report is built from read-only `-S` and `route show` commands alone.
+def policy_link(name, ipv4=(), ipv6=()):
+    addr_info = [{"family": "inet", "local": address.split("/")[0], "prefixlen": int(address.split("/")[1])}
+                 for address in ipv4]
+    addr_info += [{"family": "inet6", "local": address.split("/")[0], "prefixlen": int(address.split("/")[1])}
+                  for address in ipv6]
+    return {"ifname": name, "name": name, "kind": "wired", "mac": "02:00:00:00:00:01",
+            "address": "02:00:00:00:00:01", "operstate": "UP", "state": "up", "flags": ["UP", "LOWER_UP"],
+            "carrier": True, "ipv4": list(ipv4), "ipv6": list(ipv6), "addr_info": addr_info}
+
+
+POLICY_UPLINK = policy_link("end0", ("192.0.2.10/24",), ("2001:db8:1::1/64",))
+POLICY_MANAGEMENT = policy_link("enx1", ("198.51.100.1/24",), ("2001:db8:2::1/64",))
+POLICY_FOUND = [POLICY_UPLINK, POLICY_MANAGEMENT]
+READ_ONLY_POLICY_CALLS = [["iptables", "-w", "-S"], ["ip6tables", "-w", "-S"],
+                          ["ip", "-j", "-4", "route", "show"], ["ip", "-j", "-6", "route", "show"]]
+
+
+def forward_output(*rules, policy="ACCEPT"):
+    lines = ["-P INPUT ACCEPT", f"-P FORWARD {policy}", "-P OUTPUT ACCEPT"]
+    lines += ["-A FORWARD " + rule for rule in rules]
+    return "\n".join(lines) + "\n"
+
+
+def deny_both(first, second):
+    return forward_output(f"-i {first} -o {second} -j DROP", f"-i {second} -o {first} -j DROP")
+
+
+def reader(value):
+    if isinstance(value, BaseException):
+        def fail():
+            raise value
+        return fail
+    return lambda: value
+
+
+class PolicyRunner:
+    def __init__(self, ipv4_filter, ipv6_filter, ipv4_routes, ipv6_routes):
+        self.filters = {("iptables", "-w", "-S"): ipv4_filter,
+                        ("ip6tables", "-w", "-S"): ipv6_filter}
+        self.routes = {("ip", "-j", "-4", "route", "show"): ipv4_routes,
+                       ("ip", "-j", "-6", "route", "show"): ipv6_routes}
+        self.calls = []
+
+    def __call__(self, argv):
+        argv = list(argv)
+        self.calls.append(argv)
+        key = tuple(argv)
+        if key in self.filters:
+            return self.filters[key]
+        if key in self.routes:
+            value = self.routes[key]
+            return "" if value is None else json.dumps(list(value))
+        return ""
+
+
+class ForwardingPolicyTest(unittest.TestCase):
+    def report(self, runner, ipv4="1", ipv6="1", found=None, uplink="end0", management="enx1"):
+        return hub_network.forwarding_policy(uplink, management, list(found or POLICY_FOUND), runner,
+                                             ipv4_reader=reader(ipv4), ipv6_reader=reader(ipv6),
+                                             management_network="198.51.100.0/24")
+
+    def direction(self, report, family, direction):
+        return report["families"][family]["directions"][direction]
+
+    def assert_directions(self, report, filter_verdict, isolation):
+        for family in ("ipv4", "ipv6"):
+            for direction in ("uplink_to_management", "management_to_uplink"):
+                item = self.direction(report, family, direction)
+                self.assertEqual(item["filter_verdict"], filter_verdict, item)
+                self.assertEqual(item["isolation"], isolation, item)
+                self.assertEqual(item["packet_reachability"], "untested", item)
+
+    def test_interfaces_retain_ipv6_addresses(self):
+        raw = {"ifname": "end0", "address": "02:00:00:00:00:01", "operstate": "UP",
+               "flags": ["UP", "LOWER_UP"],
+               "addr_info": [{"family": "inet", "local": "192.0.2.10", "prefixlen": 24},
+                             {"family": "inet6", "local": "2001:db8:1::1", "prefixlen": 64},
+                             {"family": "inet6", "local": "fe80::1", "prefixlen": 64}]}
+        with tempfile.TemporaryDirectory() as temp:
+            found = hub_network.interfaces(lambda argv: json.dumps([raw]), Path(temp))
+        self.assertEqual(found[0]["ipv4"], ["192.0.2.10/24"])
+        self.assertEqual(found[0]["ipv6"], ["2001:db8:1::1/64", "fe80::1/64"])
+
+    def test_explicit_ipv4_and_ipv6_denies_establish_every_direction(self):
+        rules = deny_both("end0", "enx1")
+        runner = PolicyRunner(rules, rules, (), ())
+        report = self.report(runner)
+        self.assertEqual(report["summary"], "established")
+        self.assert_directions(report, "denied", "established")
+        for family in ("ipv4", "ipv6"):
+            for direction in ("uplink_to_management", "management_to_uplink"):
+                item = self.direction(report, family, direction)
+                self.assertEqual(item["forwarding_switch"], "enabled", item)
+                self.assertEqual(item["uncertainties"], [], item)
+        self.assertEqual(report["ambiguous_interfaces"], [])
+        self.assertEqual(report["interface_roles"]["uplink"]["networks"]["ipv6"], ["2001:db8:1::/64"])
+        self.assertEqual(report["interface_roles"]["management"]["networks"]["ipv4"], ["198.51.100.0/24"])
+        self.assertEqual(runner.calls, READ_ONLY_POLICY_CALLS)
+
+    def test_empty_accept_forward_chains_contradict_isolation_when_forwarding_is_enabled(self):
+        runner = PolicyRunner(forward_output(), forward_output(), (), ())
+        report = self.report(runner)
+        self.assertEqual(report["summary"], "contradicted")
+        self.assertEqual(report["packet_reachability"], "untested")
+        self.assert_directions(report, "allowed", "contradicted")
+        item = self.direction(report, "ipv4", "uplink_to_management")
+        self.assertTrue(any("chain policy is ACCEPT" in line for line in item["basis"]), item)
+
+    def test_ipv4_deny_with_ipv6_firewall_unreadable_leaves_the_summary_unknown(self):
+        runner = PolicyRunner(deny_both("end0", "enx1"), "", (), ())
+        report = self.report(runner)
+        self.assertEqual(report["summary"], "unknown")
+        for direction in ("uplink_to_management", "management_to_uplink"):
+            self.assertEqual(self.direction(report, "ipv4", direction)["isolation"], "established")
+            item = self.direction(report, "ipv6", direction)
+            self.assertEqual(item["filter_verdict"], "unreadable", item)
+            self.assertEqual(item["isolation"], "unknown", item)
+            self.assertTrue(any("firewall data is unreadable" in line for line in item["uncertainties"]), item)
+
+    def test_invalid_or_unreadable_sysctls_are_never_treated_as_disabled(self):
+        runner = PolicyRunner(deny_both("end0", "enx1"), deny_both("end0", "enx1"), (), ())
+        report = self.report(runner, ipv4=PermissionError("denied"), ipv6="2")
+        self.assertEqual(report["summary"], "unknown")
+        ipv4 = report["families"]["ipv4"]["forwarding"]
+        ipv6 = report["families"]["ipv6"]["forwarding"]
+        self.assertEqual((ipv4["state"], ipv4["error"]), ("unknown", "unreadable"))
+        self.assertEqual((ipv6["state"], ipv6["raw"], ipv6["error"]), ("unknown", "2", "invalid"))
+        self.assert_directions(report, "denied", "unknown")
+
+    def test_vpn_overlay_route_overlap_is_named_and_only_read_commands_run(self):
+        ipv4_routes = ({"dst": "198.51.100.0/24", "dev": "tailscale0"},)
+        ipv6_routes = ({"dst": "2001:db8:2::/64", "dev": "wg0"},)
+        rules = deny_both("end0", "enx1")
+        runner = PolicyRunner(rules, rules, ipv4_routes, ipv6_routes)
+        report = self.report(runner)
+        self.assertEqual(report["summary"], "unknown")
+        self.assert_directions(report, "denied", "unknown")
+        self.assertEqual({item["interface"] for item in report["ambiguous_interfaces"]}, {"tailscale0", "wg0"})
+        self.assertEqual({item["family"] for item in report["ambiguous_interfaces"]}, {"ipv4", "ipv6"})
+        self.assertEqual(runner.calls, READ_ONLY_POLICY_CALLS)
+        mutating = ("-I", "-A", "-D", "-F", "-X", "add", "del", "replace", "set")
+        self.assertFalse(any(token in mutating for argv in runner.calls for token in argv), runner.calls)
+
+    def test_disabled_forwarding_establishes_isolation_even_when_firewall_and_routes_are_unreadable(self):
+        runner = PolicyRunner("", "", None, None)
+        report = self.report(runner, ipv4="0", ipv6="0")
+        self.assertEqual(report["summary"], "established")
+        self.assert_directions(report, "unreadable", "established")
+        for family in ("ipv4", "ipv6"):
+            self.assertEqual(report["families"][family]["forwarding"]["state"], "disabled")
+            self.assertEqual(report["families"][family]["routes"]["state"], "unreadable")
+            item = self.direction(report, family, "uplink_to_management")
+            self.assertTrue(any("firewall data is unreadable" in line for line in item["uncertainties"]), item)
+            self.assertTrue(any("routes are unreadable" in line for line in item["uncertainties"]), item)
+
+    def test_status_includes_the_read_only_forwarding_report(self):
+        rules = deny_both("end0", "enx1")
+        policy_runner = PolicyRunner(rules, rules, (), ())
+
+        def runner(argv):
+            argv = list(argv)
+            if argv == ["ip", "-j", "addr", "show"]:
+                return json.dumps([POLICY_UPLINK, POLICY_MANAGEMENT])
+            if argv == ["ip", "-j", "-4", "route", "show", "default"]:
+                return json.dumps([{"dst": "default", "dev": "end0"}])
+            return policy_runner(argv)
+
+        with tempfile.TemporaryDirectory() as temp:
+            sysfs = Path(temp)
+            for name in ("end0", "enx1"):
+                (sysfs / name / "device").mkdir(parents=True)
+            config = dict(hub_network.DEFAULTS, MODE="dual", MGMT_IF="enx1",
+                          MGMT_ADDR="198.51.100.1/24", source="fixture")
+            report = hub_network.status(config, runner, sysfs,
+                                        ipv4_reader=reader("1"), ipv6_reader=reader("1"))
+        self.assertEqual(report["forwarding"]["summary"], "established")
+        roles = report["forwarding"]["interface_roles"]
+        self.assertEqual((roles["uplink"]["interface"], roles["management"]["interface"]), ("end0", "enx1"))
+        self.assertEqual(report["forwarding"]["families"]["ipv6"]["directions"]["management_to_uplink"]["isolation"],
+                         "established")
+
+    def test_same_interface_or_same_lan_contradicts_isolation_independently(self):
+        rules = deny_both("end0", "enx1")
+        same = self.report(PolicyRunner(rules, rules, (), ()), ipv4="0", ipv6="0",
+                           found=[POLICY_UPLINK], management="end0")
+        self.assertEqual(same["summary"], "contradicted")
+        item = self.direction(same, "ipv4", "uplink_to_management")
+        self.assertTrue(any("same interface" in line for line in item["basis"]), item)
+
+        overlapping_management = policy_link("enx1", ("192.0.2.20/24",), ("2001:db8:1::2/64",))
+        overlapping = self.report(PolicyRunner(rules, rules, (), ()), ipv4="0", ipv6="0",
+                                  found=[POLICY_UPLINK, overlapping_management])
+        self.assertEqual(overlapping["summary"], "contradicted")
+        item = self.direction(overlapping, "ipv4", "management_to_uplink")
+        self.assertTrue(any("overlaps the management network" in line for line in item["basis"]), item)
 
 
 class LanGuardTest(unittest.TestCase):
