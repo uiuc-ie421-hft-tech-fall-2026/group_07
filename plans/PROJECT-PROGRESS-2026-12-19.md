@@ -82,3 +82,17 @@ At the initial review there were three open product issues. [#4](https://github.
 - Historical anchors include the [December 15 results](HARDWARE-TEST-PLAN.md#6-results-2026-12-15), [implementation log](IMPLEMENTATION-STATUS.md), [X10 acceptance](X10-LIVE-VERIFICATION-2026-12-18.md), [parity inventory](IPMI-CONSOLE-PARITY-2026-12-18.md) and [combined integration](https://github.com/ShadoHax/ie421fa26/issues/13). This was a repository-wide planning review with targeted source and deployment checks. It did not requalify every device, third-party dependency or code path. No deployment, service change, fan action, power action, media change or fault injection was performed.
 
 **2026-12-19 UTC · [REL03 #33](https://github.com/ShadoHax/ie421fa26/issues/33)** Offline cleanup fixtures retained release A (128 KiB) for an unchanged service, reclaimed it after stop and deferred pruning on lookup failure. W03 and R02 remain open for operator verification.
+
+**2026-12-19 UTC · [EV01 #35](https://github.com/ShadoHax/ie421fa26/issues/35)** Offline runs now check a frozen plan against the target and triage catalog. The operator still needs W10 and R13 evidence.
+
+**2026-12-19 UTC · [EV02 #37](https://github.com/ShadoHax/ie421fa26/issues/37)** Scores require a unique recovery episode for the selected target and injection window. Ambiguity and timeout stay incomplete. R13 still needs operator evidence.
+
+**2026-12-19 UTC · [EV03 #38](https://github.com/ShadoHax/ie421fa26/issues/38)** Declined, aborted and unobserved manual trials retain evidence without a recovery time. R13 remains open for controlled trials by the operator.
+
+**2026-12-19 UTC · [EV04 #39](https://github.com/ShadoHax/ie421fa26/issues/39)** Review tables separate distinct faults, observed first choices and catalog comparisons. R13 needs a human review of two distinct controlled faults.
+
+**2026-12-19 UTC · [AG04 #41](https://github.com/ShadoHax/ie421fa26/issues/41)** Thirty shared cases check ordered causes, evidence and all four first tests in Python and JavaScript. R10 and R13 still require operator evidence.
+
+**2026-12-19 UTC · [EV05 #42](https://github.com/ShadoHax/ie421fa26/issues/42)** Eight synthetic boot traces exercise triage and require a fresh OS probe for recovery. The two positive controls recovered in 90 synthetic seconds. None counts toward R13.
+
+[Combined offline review #43](https://github.com/ShadoHax/ie421fa26/issues/43) tracks the tested commits and outstanding operator checks for these seven cards.
