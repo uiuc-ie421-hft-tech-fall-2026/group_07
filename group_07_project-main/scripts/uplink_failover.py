@@ -92,10 +92,15 @@ def iso(seconds):
 
 
 class Uplinks:
-    def __init__(self, config, run=subprocess.run, clock=time.time):
+    def __init__(self, config, run=subprocess.run, clock=time.time, probe=None, gateway=None,
+                 route_device=None, handshake_age=None):
         self.config = config
         self.run = run
         self.clock = clock
+        self.injected_probe = probe
+        self.injected_gateway = gateway
+        self.injected_route_device = route_device
+        self.injected_handshake_age = handshake_age
         self.status_path = Path(config["STATUS_PATH"])
         self.state = self.load()
 
@@ -104,10 +109,31 @@ class Uplinks:
             state = json.loads(self.status_path.read_text())
         except (OSError, ValueError):
             state = {}
-        state.setdefault("active", None)
-        state.setdefault("since", None)
-        state.setdefault("switches", [])
-        state.setdefault("interfaces", {})
+        if not isinstance(state, dict):
+            state = {}
+        if state.get("active") not in ("primary", "backup"):
+            state["active"] = None
+        if not isinstance(state.get("since"), str):
+            state["since"] = None
+        switches = state.get("switches")
+        state["switches"] = [entry for entry in switches if isinstance(entry, dict)] if isinstance(switches, list) else []
+        interfaces = state.get("interfaces")
+        if not isinstance(interfaces, dict):
+            interfaces = {}
+        clean_interfaces = {}
+        for role, entry in interfaces.items():
+            if not isinstance(entry, dict):
+                continue
+            entry = dict(entry)
+            # Counters are consecutive evidence, not durable state. A restart cannot tell whether
+            # rounds were missed while the service was down, so stale counters must never satisfy
+            # FAIL_AFTER or RECOVER_AFTER on the first fresh tick.
+            entry["failures"] = 0
+            entry["successes"] = 0
+            clean_interfaces[role] = entry
+        state["interfaces"] = clean_interfaces
+        path_since = state.get("path_since_epoch", 0)
+        state["path_since_epoch"] = path_since if isinstance(path_since, (int, float)) and path_since > 0 else 0
         return state
 
     def command(self, *argv, timeout=15):
@@ -120,6 +146,8 @@ class Uplinks:
 
     def probe(self, iface):
         """(answered, rtt_ms) for one ping of PROBE out of `iface` alone."""
+        if self.injected_probe is not None:
+            return self.injected_probe(iface)
         result = self.command("ping", "-n", "-c", "1", "-W", str(self.config["PING_TIMEOUT_S"]), "-I", iface,
                               self.config["PROBE"], timeout=self.config["PING_TIMEOUT_S"] + 5)
         match = re.search(r"time[=<]([0-9.]+) ?ms", result.stdout or "")
@@ -127,12 +155,16 @@ class Uplinks:
 
     def gateway(self, iface):
         """The interface's default gateway, or None for a point-to-point link (a raw-IP modem)."""
+        if self.injected_gateway is not None:
+            return self.injected_gateway(iface)
         result = self.command("ip", "-4", "route", "show", "default", "dev", iface)
         match = re.search(r"\bvia (\d+\.\d+\.\d+\.\d+)", result.stdout or "")
         return match.group(1) if match else None
 
     def route_device(self):
         """Which interface the endpoint's traffic leaves by now."""
+        if self.injected_route_device is not None:
+            return self.injected_route_device()
         result = self.command("ip", "-4", "route", "get", self.config["TARGET"])
         match = re.search(r"\bdev (\S+)", result.stdout or "")
         return match.group(1) if match else None
@@ -140,14 +172,16 @@ class Uplinks:
     def handshake_age(self):
         if not self.config["WG_IFACE"]:
             return None
+        if self.injected_handshake_age is not None:
+            return self.injected_handshake_age()
         result = self.command("wg", "show", self.config["WG_IFACE"], "latest-handshakes")
         stamps = [int(part) for line in (result.stdout or "").splitlines()
                   for part in line.split()[1:2] if part.isdigit() and int(part) > 0]
-        return int(self.clock() - max(stamps)) if result.returncode == 0 and stamps else None
+        return self.clock() - max(stamps) if result.returncode == 0 and stamps else None
 
     # Switching ------------------------------------------------------------------------------------
 
-    def use(self, role, reason):
+    def use(self, role, reason, route_before=None):
         iface = self.config["PRIMARY_IFACE" if role == "primary" else "BACKUP_IFACE"]
         route = ["ip", "-4", "route", "replace", self.config["TARGET"] + "/32"]
         gateway = self.gateway(iface)
@@ -161,7 +195,11 @@ class Uplinks:
             entry["error"] = (result.stderr or result.stdout or "").strip()[:200]
         self.state["switches"] = ([entry] + self.state["switches"])[:SWITCHES_KEPT]
         if result.returncode == 0:
-            self.state.update(active=role, since=iso(now))
+            path_since = self.state.get("path_since_epoch", 0)
+            active_before = self.state.get("active")
+            if route_before != iface or (active_before in ("primary", "backup") and active_before != role):
+                path_since = now
+            self.state.update(active=role, since=iso(now), path_since_epoch=path_since)
         print(f"uplink: {role} ({iface}): {reason}" + ("" if entry["ok"] else f"; failed: {entry['error']}"),
               file=sys.stderr, flush=True)
         return entry["ok"]
@@ -180,25 +218,39 @@ class Uplinks:
             self.state["interfaces"][role] = seen[role] = entry
         primary, backup, active = seen["primary"], seen["backup"], self.state["active"]
         selected_iface = config["PRIMARY_IFACE" if active == "primary" else "BACKUP_IFACE"] if active else None
-        if active not in ("primary", "backup") or self.route_device() != selected_iface:
+        route_before = self.route_device()
+        if active not in ("primary", "backup") or route_before != selected_iface:
             # Starting, or the route no longer matches the saved state: take the best one now.
             if primary["ok"]:
-                self.use("primary", "start: the LAN answers")
+                self.use("primary", "start: the LAN answers", route_before)
             elif backup["ok"]:
-                self.use("backup", "start: the LAN does not answer, the modem does")
+                self.use("backup", "start: the LAN does not answer, the modem does", route_before)
         elif active == "primary" and primary["failures"] >= config["FAIL_AFTER"] and backup["ok"]:
-            self.use("backup", f"the LAN missed {primary['failures']} probes in a row")
+            self.use("backup", f"the LAN missed {primary['failures']} probes in a row", route_before)
         elif active == "backup" and primary["successes"] >= config["RECOVER_AFTER"]:
-            self.use("primary", f"the LAN answered {primary['successes']} probes in a row")
+            self.use("primary", f"the LAN answered {primary['successes']} probes in a row", route_before)
         active = self.state["active"]
         age = self.handshake_age()
+        handshake_at = (self.clock() - age) if age is not None else None
+        # A handshake is evidence for this path only when it is newer than the last actual interface
+        # change. WireGuard does not say which uplink a handshake used and reports whole seconds, so a
+        # handshake in the same second as the change is ambiguous and is not proof either.
+        path_since = self.state.get("path_since_epoch", 0)
+        proof_after = int(path_since) + 1 if path_since else 0
+        new_for_path = handshake_at is not None and handshake_at >= proof_after
+        tunnel_up = age is not None and age <= HANDSHAKE_FRESH_S and new_for_path
+        path_ok = bool(active and seen[active]["ok"])
+        # Link/ICMP evidence says only that this uplink can reach the probe. With a tunnel configured,
+        # service health also needs a fresh WireGuard handshake; otherwise a carrier or an answering
+        # endpoint host can make a dead peer look recovered.
+        reachable = bool(path_ok and (tunnel_up or not config["WG_IFACE"]))
         self.state.update(
             checked=iso(now), target=config["TARGET"], probe=config["PROBE"],
             active_iface=config["PRIMARY_IFACE" if active == "primary" else "BACKUP_IFACE"] if active else None,
             rtt_ms=seen[active]["rtt_ms"] if active else None,
-            reachable=bool(active and seen[active]["ok"]),
-            wg={"iface": config["WG_IFACE"], "handshake_age_s": age,
-                "up": age is not None and age <= HANDSHAKE_FRESH_S} if config["WG_IFACE"] else None,
+            reachable=reachable,
+            wg={"iface": config["WG_IFACE"], "handshake_age_s": int(age) if age is not None else None,
+                "up": tunnel_up} if config["WG_IFACE"] else None,
             rule={"interval_s": config["INTERVAL_S"], "fail_after": config["FAIL_AFTER"],
                   "recover_after": config["RECOVER_AFTER"]})
         self.save()
@@ -216,7 +268,7 @@ def config_path():
     return os.environ.get("KVM_UPLINK_CONF", "/etc/kvm/uplink.conf")
 
 
-def main(argv=None, run=subprocess.run, sleep=time.sleep):
+def main(argv=None, run=subprocess.run, sleep=time.sleep, clock=time.time):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("run", "once", "status"))
     args = parser.parse_args(argv)
@@ -232,7 +284,7 @@ def main(argv=None, run=subprocess.run, sleep=time.sleep):
     if not config["ENABLE"]:
         print("uplink_failover: ENABLE is not 1; nothing to do", file=sys.stderr)
         return 0
-    uplinks = Uplinks(config, run=run)
+    uplinks = Uplinks(config, run=run, clock=clock)
     if args.command == "once":
         print(json.dumps(uplinks.once(), indent=2, sort_keys=True))
         return 0

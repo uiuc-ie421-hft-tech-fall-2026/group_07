@@ -65,6 +65,61 @@ INPUT_EMULATOR_PROBLEMS = {
 }
 
 
+def input_evidence(link):
+    """Normalize the newer input evidence table, keeping null as unknown."""
+    evidence = link.get("evidence") if isinstance(link.get("evidence"), dict) else {}
+    binding = evidence.get("configured_binding") if isinstance(evidence.get("configured_binding"), dict) else {}
+    host = evidence.get("host_attachment") if isinstance(evidence.get("host_attachment"), dict) else {}
+    local = evidence.get("local_transport") if isinstance(evidence.get("local_transport"), dict) else {}
+    return {
+        "binding": binding.get("state") or "unknown",
+        "controller_available": binding.get("controller_available") if isinstance(
+            binding.get("controller_available"), bool) else None,
+        "host_state": host.get("state") or "unknown",
+        "host_configured": host.get("configured") if isinstance(host.get("configured"), bool) else None,
+        "host_suspended": host.get("suspended") if isinstance(host.get("suspended"), bool) else None,
+        "local_open": local.get("open") if isinstance(local.get("open"), bool) else None,
+        "transport_ready": evidence.get("transport_ready") if isinstance(
+            evidence.get("transport_ready"), bool) else None,
+    }
+
+
+def input_problem(link):
+    """The first missing input layer, worded as in web/console_status.js."""
+    if link.get("transport") == "uart":
+        return INPUT_EMULATOR_PROBLEMS.get(link.get("state"), INPUT_EMULATOR_PROBLEMS["closed"])
+    evidence = input_evidence(link)
+    if evidence["controller_available"] is False or evidence["host_state"] == "unavailable":
+        return "No USB device controller is available on the hub for keyboard and mouse output."
+    if evidence["binding"] == "unconfigured":
+        return "The USB keyboard and mouse gadget is not configured on the hub."
+    if evidence["binding"] == "unbound":
+        return "The USB keyboard and mouse gadget is not bound to a device controller."
+    if evidence["local_open"] is False:
+        return "The hub's keyboard and mouse gadget endpoints are not open."
+    if evidence["host_state"] == "not attached":
+        return "The bound USB gadget reports no attached host; this does not prove that the cable is absent."
+    if evidence["host_suspended"] is True:
+        return "The USB host has suspended the gadget, so input reports cannot flow now."
+    if evidence["host_configured"] is False:
+        return "The attached USB host has not configured the keyboard and mouse gadget."
+    if evidence["transport_ready"] is None:
+        return "The USB host state is unknown, so input readiness is unproven."
+    return "The USB gadget input transport is not ready."
+
+
+def input_needs_attention(link):
+    if "evidence" in link:
+        return input_evidence(link)["transport_ready"] is not True
+    return link.get("ready") is False
+
+
+def input_alert_title(link):
+    if "evidence" in link and input_evidence(link)["transport_ready"] is None:
+        return "Keyboard and mouse output readiness unproven"
+    return "Keyboard and mouse output unavailable"
+
+
 def evaluate(state):
     """Return the alerts for one status snapshot, faults first."""
     alerts = []
@@ -85,11 +140,13 @@ def evaluate(state):
             "The target reports power on but frames are not arriving." if power == "on"
             else "Frames are not arriving and the power state is unknown.")
     link = observation.get("input")
-    if isinstance(link, dict) and link.get("ready") is False:
-        add("input_unavailable", "warn", "Keyboard and mouse output unavailable",
-            INPUT_EMULATOR_PROBLEMS.get(link.get("state"), INPUT_EMULATOR_PROBLEMS["closed"])
-            if link.get("transport") == "uart"
-            else "The USB gadget endpoints on the hub are not open.", "control")
+    hardware = observation.get("hardware") if isinstance(observation.get("hardware"), dict) else {}
+    if isinstance(link, dict) and input_needs_attention(link):
+        detail = input_problem(link) if link.get("transport") == "uart" or "evidence" in link else (
+            "The hub USB device port is not attached to a target."
+            if hardware.get("usb_udc_state") == "not attached"
+            else "The USB gadget endpoints on the hub are not open.")
+        add("input_unavailable", "warn", input_alert_title(link), detail, "control")
     netboot = state.get("netboot")
     if isinstance(netboot, dict) and netboot.get("controlStatus") == "failed":
         add("netboot_failed", "fault", "Netboot change failed",

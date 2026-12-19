@@ -129,12 +129,12 @@ BMC virtual media is separate from the hub's USB routes: the BMC itself presents
 | GET | `/api/netboot` | — → `{enabled,status,controlStatus,controlError?,host,menuUrl,imageRoot,imageCount,catalogStatus,catalogError?,current}`. `controlStatus` is `idle`, `applying`, `succeeded`, or `failed`. `catalogStatus` is `ok`, or `degraded` when kvm-web found the catalog file damaged at startup and did not load it; `catalogError` says why. |
 | PATCH | `/api/netboot` | `{enabled: bool}` | Returns 202 while the isolated systemd service change runs; poll GET until completion. A concurrent change returns 409. Replaces old split `status`/`enable`. |
 | GET | `/api/boot-images` | Netboot/PXE catalog (not USB uploads) → `{images[],localFiles[],maxImageBytes,catalogStatus,catalogError?}` |
-| POST | `/api/boot-images/import` | `{source:"local"|"url"|"iscsi"|"ipxe", name, filename?|url?|target?}`. `ipxe` registers a plain HTTP(S) `.ipxe` URL and chains it at boot; reachability is unverified. |
+| POST | `/api/boot-images/import` | `{source:"local"|"url"|"iscsi"|"ipxe", name, filename?|url?|target?}`. `ipxe` registers a plain HTTP(S) `.ipxe` URL and chains it at boot; reachability is unverified. With `NETBOOT_HTTP_HOST=auto`, a URL on the currently published boot listener is stored as `http://hub/...` and expanded to the menu's current boot server. |
 | DELETE | `/api/boot-images/:id` | |
 | GET | `/api/boot/current` | |
 | POST | `/api/boot/select` | `{id}` |
 | GET | `/api/netdisk/status` | `{nfs:{status:"not_configured"|"incomplete"|"ready_for_validation",bundlePresent,exportConfigured,targetMountVerified:false,persistenceVerified:false},iscsi:{status:"not_configured"|"ready_for_validation"}}`. The additional `rescue` object reports `backend` (nfs, iscsi or unknown), `status`, `bundlePresent` including the overlay, `storageConfigured`, and both verification flags as false. File presence and service configuration do not prove a live export, a usable LUN or target persistence. iSCSI is `ready_for_validation` when `/api/capabilities` reports `iscsi`. |
-| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, allowedInitiators, maxLunBytes, freeBytes, luns:[{name,iqn,target,size,allocated,exported,sessions,initiators}]}`. Any signed-in user. See `docs/ISCSI.md`. |
+| GET | `/api/iscsi/luns` | `{configured, reason?, daemonRunning, portal, actualPortals, allowedInitiators, maxLunBytes, freeBytes, luns:[{name,iqn,target,size,allocated,exported,sessions,initiators}]}`. Any signed-in user. See `docs/ISCSI.md`. |
 | POST | `/api/iscsi/luns` | `{name, sizeMiB, bootEntry?, bootName?}` → 201 `{lun, image?, bootEntryError?}`. Admin. A sparse file served by tgt as `ISCSI_IQN_BASE:name`, LUN 1. `bootEntry` adds a catalog entry that sanboots it. |
 | DELETE | `/api/iscsi/luns/:name` | `{confirm_token}` for action `iscsi_lun_delete`. Admin. 409 while a session is open. Removes the LUN's boot entries. |
 
@@ -332,11 +332,11 @@ Not a kvm-web JSON API, but part of the contract:
 
 | Path | Upstream | Auth |
 |---|---|---|
-| `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify` **or** short-lived query token from `GET /api/video/token` |
+| `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify`. The HDMI offer and session resource also accept a short-lived query token from `GET /api/video/token`. |
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for WHEP requests only (the offer and its session resource, `?token=` appended); `/api/auth/verify` accepts it only when Caddy's `X-Forwarded-Uri` is a plain `/whep/` path, never as a session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
+| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for the HDMI WHEP offer and its session resource (`?token=` appended); `/api/auth/verify` accepts it only for those paths in Caddy's `X-Forwarded-Uri`. The separate webcam viewer requires a signed-in browser session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
 | GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
 | GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |

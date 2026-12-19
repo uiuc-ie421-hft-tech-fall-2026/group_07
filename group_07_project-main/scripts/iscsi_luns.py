@@ -437,6 +437,11 @@ def live_targets():
     return parse_targets(tgtadm("--mode", "target", "--op", "show").stdout)
 
 
+def live_portals():
+    shown = tgtadm("--mode", "portal", "--op", "show").stdout
+    return [m.group(1) for m in re.finditer(r"^\s*Portal:\s*(\S+?)(?:,\d+)?\s*$", shown, re.M)]
+
+
 def free_tid(targets):
     used = {target["tid"] for target in targets.values()}
     tid = 1
@@ -478,8 +483,7 @@ def bind_portal(settings):
     """Listen on the boot address alone. tgtd starts on every address, so remove those first:
     Linux refuses the specific address while the wildcard holds the port. Returns whether the
     boot address is the only portal."""
-    shown = tgtadm("--mode", "portal", "--op", "show").stdout
-    portals = [m.group(1) for m in re.finditer(r"^\s*Portal:\s*(\S+?)(?:,\d+)?\s*$", shown, re.M)]
+    portals = live_portals()
     ok = True
     for portal in portals:
         if portal != settings.portal:
@@ -563,12 +567,14 @@ def cmd_list(settings):
     # Fallback storage never counts as LUN inventory: a stray NAME.img in an unmounted
     # mountpoint directory is not one of the hub's backing files.
     files = {} if backing else lun_files(settings)
-    targets, daemon = {}, False
+    targets, portals, daemon = {}, [], False
     if settings.enabled and not backing:
         try:
-            targets, daemon = live_targets(), True
+            targets = live_targets()
+            portals = live_portals()
+            daemon = True
         except LunError:
-            targets, daemon = {}, False
+            targets, portals, daemon = {}, [], False
     free = None
     if not backing:
         try:
@@ -576,12 +582,18 @@ def cmd_list(settings):
             free = usage.f_bavail * usage.f_frsize
         except OSError:
             free = None
-    problem = "; ".join(part for part in (settings.problem, backing) if part)
+    portal_problem = ""
+    if daemon and settings.boot_address and sorted(portals) != [settings.portal]:
+        actual = ", ".join(portals) if portals else "no portal"
+        portal_problem = (f"tgt listens on {actual}, not the current boot portal {settings.portal} alone; "
+                          "restart kvm-iscsi after kvm-netboot publishes its address")
+    problem = "; ".join(part for part in (settings.problem, backing, portal_problem) if part)
     return {
         "enabled": settings.enabled,
         "problem": problem,
         "daemonRunning": daemon,
         "portal": settings.portal if settings.boot_address else "",
+        "actualPortals": portals,
         "iqnBase": settings.iqn_base,
         "allowedInitiators": settings.initiators,
         "maxLunBytes": settings.max_bytes,

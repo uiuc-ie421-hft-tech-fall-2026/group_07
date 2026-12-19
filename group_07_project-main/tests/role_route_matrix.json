@@ -1,0 +1,4182 @@
+{
+  "version": 1,
+  "server_placeholder": "<server>",
+  "canonical_server": "x9-lab",
+  "roles": [
+    "anonymous",
+    "viewer",
+    "operator",
+    "admin"
+  ],
+  "outcome_codes": {
+    "401": "refused as unauthenticated before the handler runs",
+    "403": "refused for role or per-target access before any actuator runs",
+    "allow": "passes every authentication and role gate; the handler may still answer 4xx/5xx for input or state",
+    "token": "the session cookie is irrelevant here; a valid non-cookie token decides",
+    "body": "the outcome depends on the request body (see notes)"
+  },
+  "field_docs": {
+    "cookie": "public: no session needed | required: a valid session cookie must accompany the request through every gate | self: the handler is reached without the gate and checks the cookie itself | none: sessions play no part",
+    "token": "none | monitor: X-KVM-Monitor-Token also accepted for this GET | video: short-lived WHEP token | boot: boot-network bearer | internal: X-KVM-Internal-Token loopback service token | hub: khub_ bearer token | nbd: hub bearer token with nbd access via forward_auth",
+    "role": "minimum console role when the request is authenticated by session cookie; viewer means any signed-in role",
+    "target_access": "per-target access level in bmc-targets.ini the operation needs on the named server",
+    "confirmation": "none | confirm-token: one-time token from POST /api/auth/confirm | exact-target: the body must echo the server/host/action/endpoint the operator saw | endpoint: the body must echo the serial endpoint | version: optimistic-concurrency version/If-Match | digest: the proposal id and digest the operator saw",
+    "audit": "none | mutations: successful and refused mutations are audited | always: every attempt including reads or sign-ins is audited",
+    "expect": "the service-side outcome for a request that reaches the service bearing only that role's credential; edge says whether the Caddy edge forwards it at all",
+    "edge": "public: proxied without forward_auth | entry: proxied to kvm-web without forward_auth, which itself redirects anonymous document requests | session: proxied behind forward_auth to kvm-web | boot: proxied without a session gate, boot bearer expected | bearer: proxied without a session gate, hub bearer expected | nbd: proxied behind forward_auth to the hub nbd-auth | blocked: the edge answers 404 itself | absent: the edge never proxies this path (static catch-all or no rule) | static: behind forward_auth, then served from the static root"
+  },
+  "rows": [
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "cookie": "public",
+      "token": "none",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "always",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "public",
+      "browser": "direct",
+      "notes": "credential check, rate limited; audit action login ok/denied/throttled"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "cookie": "self",
+      "token": "none",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "handled before the gate: kvm-web answers 200 even without a session, but the edge's forward_auth refuses anonymous first; also closes the session's control sockets"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/auth/me",
+      "cookie": "self",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "the hub, kvm-bmc-video and the browser all resolve roles here; the handler accepts any method"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/auth/verify",
+      "cookie": "self",
+      "token": "video",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "Caddy's forward_auth target: 204/401 without a body; a video token counts only for the HDMI WHEP offer or session in X-Forwarded-Uri, never as a session"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/video/token",
+      "cookie": "self",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "issues a 60 s WHEP token, max 8 per session; monitor-token callers are refused; never audited or logged"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/auth/confirm",
+      "cookie": "self",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "issues one-time confirm tokens for cmos_clear and iscsi_lun_delete, ttl clamped 5-300 s, max 8 unused per user; issuance itself is not audited"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/usb/profile",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/usb/profile",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit action usb_profile_change; rebinds the USB gadget"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/bmc/health",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/bmc/sensors",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/bmc/events",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/bmc/history",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/bmc/fans",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/bmc/fans",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "mode=auto hands the fans to the hub and is refused 403 for non-admins (denial audited); audit action fan_control. USER-TODO item 16 asks whether the quiet profile should also be admin-only: today it is not"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/bmc/thermal-policy",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/bmc/thermal-policy",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none",
+      "notes": "mode=auto is admin-only like /api/bmc/fans; audit action thermal_policy"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/bmc/dump",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "read_like": true,
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none",
+      "notes": "read-like POST: it only queries the BMC (sensor thresholds, SEL, FRU) but the global gate treats POST as control; audit action bmc_dump"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/bmc/virtual-media",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "proxied to the hub's /hub/api/vmedia/<server> with the caller's cookie"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/bmc/virtual-media",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "control",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "the hub enforces the operator role, the target's access level and the vmedia_sources allowlist, and audits mount/unmount/boot"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/thermal-camera/status",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/thermal-camera/reading",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/thermal-camera/frame.png",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/thermal-camera/snapshots",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/thermal-camera/snapshots/<file>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/thermal-camera/snapshot",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "writes a capture pair to the SD card; audit action thermal_camera_snapshot with max_c and alerting regions in meta"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/component-map/<machine>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/inventory/report",
+      "cookie": "none",
+      "token": "boot",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "token",
+        "viewer": "token",
+        "operator": "token",
+        "admin": "token"
+      },
+      "edge": "boot",
+      "browser": "none",
+      "notes": "rescue-image DMI report: boot-network bearer plus subnet restriction and rate limit; never a session; audit action inventory_boot_report as user rescue_boot"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/experiment/report",
+      "cookie": "none",
+      "token": "boot",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "token",
+        "viewer": "token",
+        "operator": "token",
+        "admin": "token"
+      },
+      "edge": "boot",
+      "browser": "none",
+      "notes": "experiment bench runner report: same boot-network envelope as the inventory report; audit action experiment_boot_report"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/inventory/manual",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit action inventory_manual_import"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/inventory",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/inventory/<machine>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "the hub reads this with the caller's forwarded cookie for merged inventory and hardware profiles"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/audit/internal",
+      "cookie": "none",
+      "token": "internal",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "always",
+      "expect": {
+        "anonymous": "token",
+        "viewer": "token",
+        "operator": "token",
+        "admin": "token"
+      },
+      "edge": "blocked",
+      "browser": "none",
+      "notes": "loopback-only service token; any forwarded header or non-loopback peer is 403; Caddy answers 404 so it can never be reached from outside"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/audit",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/alerts",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/capabilities",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/agent/observation",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/video/health",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/device/storage",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/agent/snapshot",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none",
+      "notes": "the latest video frame as JPEG for the hosted agent"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "ws",
+      "method": "GET",
+      "path": "/control",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "keyboard/mouse HID socket: the global gate names it a control route even though the upgrade is a GET; logout closes the session's sockets"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/mount_file",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "mounts or ejects a USB-gadget image; audit actions mount_file/unmount_file including denials"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/delete",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit action delete"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/files",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/client_config",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/ip",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/power/state",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/reset",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "GPIO reset pulse; audit action reset"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/cmos-clear",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "confirm-token",
+      "audit": "always",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "the canonical confirmed mutation: one-time confirm_token bound to cmos_clear, re-verified identity inside the worker, refused while powered on; audit action cmos_clear including denied_token/denied_power_on"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/power",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "GPIO or verified-BMC power action; a GET can never press the button; audit action power"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/upload",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "401",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "streaming upload authorized at HTTP_HDRS before the body is read: the hook answers false for a viewer, so a signed-in viewer gets 401 here rather than the gate's 403; audit action upload once after publication"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/drives",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/mount",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "asks the disk client to serve one of its listed drives over NBD; unlisted paths are refused; audit action mount"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/unmount",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit action unmount"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "ws",
+      "method": "GET",
+      "path": "/ws/client",
+      "cookie": "none",
+      "token": "nbd",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "token",
+        "viewer": "token",
+        "operator": "token",
+        "admin": "token"
+      },
+      "edge": "nbd",
+      "browser": "constructed",
+      "notes": "the disk client's socket: Caddy's forward_auth asks the hub's nbd-auth (hub bearer token with nbd/control/full access), then kvm-web trusts X-KVM-NBD-Authorized only from loopback; a session cookie is never involved"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/boot-images",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/boot-images/import",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit action netboot_request with the URI as target"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/boot-images/import/<id>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "download status of an import job"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/boot-images/upload/start",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/boot-images/upload/chunk",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/boot-images/upload/complete",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "DELETE",
+      "path": "/api/boot-images/<id>",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/boot/select",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/boot/current",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/netboot",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "PATCH",
+      "path": "/api/netboot",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/netdisk/status",
+      "cookie": "required",
+      "token": "monitor",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/boot/menu.ipxe",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "UNCOVERED AT THE EDGE: Caddy never proxies /boot/*, so this is reachable only directly on kvm-web; booting targets are served by kvm-boot-http (scripts/boot_asset_server.py) on the isolated network instead"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "HEAD",
+      "path": "/boot/menu.ipxe",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "UNCOVERED AT THE EDGE: Caddy never proxies /boot/*, so this is reachable only directly on kvm-web; booting targets are served by kvm-boot-http (scripts/boot_asset_server.py) on the isolated network instead netboot explicitly allows HEAD for the menu."
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/boot-images/<file>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "same edge gap as /boot/menu.ipxe: inside kvm-web the session gate applies, so iPXE could not fetch it anyway; the boot asset server is the real path"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "HEAD",
+      "path": "/boot-images/<file>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "same edge gap as /boot/menu.ipxe: inside kvm-web the session gate applies, so iPXE could not fetch it anyway; the boot asset server is the real path netboot explicitly allows HEAD for image files."
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/diagnostics/memory",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "records a reviewed memory finding; audit action memory_finding_create"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/diagnostics/memory/resolve",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit action memory_finding_resolve"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/diagnostics/memory/latest",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/diagnostics/memory/history",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/diagnostics/report",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/diagnostics/edac/latest",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/diagnostics/edac/history",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/diagnostics/clock/latest",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/diagnostics/clock/history",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "none"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/api/iscsi/luns",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "POST",
+      "path": "/api/iscsi/luns",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "a LUN is a whole disk, so creation is admin-only; audit action iscsi_lun_create"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "DELETE",
+      "path": "/api/iscsi/luns/<name>",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "confirm-token",
+      "audit": "always",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "one-time confirm token bound to iscsi_lun_delete, consumed before the helper runs; audit action iscsi_lun_delete including denied_token/denied_in_use"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "entry",
+      "browser": "direct",
+      "notes": "static console shell; anonymous gets a 302 to /login.html from kvm-web and a 401 from the edge's forward_auth proxied to kvm-web WITHOUT forward_auth (@entry); kvm-web itself redirects anonymous document requests to /login.html, so there is no edge 401 for the pages."
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/index.html",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "entry",
+      "browser": "direct",
+      "notes": "proxied to kvm-web WITHOUT forward_auth (@entry); kvm-web itself redirects anonymous document requests to /login.html, so there is no edge 401 for the pages."
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/login.html",
+      "cookie": "public",
+      "token": "none",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "public",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-web",
+      "transport": "http",
+      "method": "GET",
+      "path": "/styles.css",
+      "cookie": "public",
+      "token": "none",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "public",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/ca.crt",
+      "cookie": "public",
+      "token": "none",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "public",
+      "browser": "none",
+      "notes": "the hub's HTTPS root for new disk clients; the answer depends on the Host name"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/mcp",
+      "cookie": "none",
+      "token": "hub",
+      "role": "none",
+      "target_access": "control",
+      "confirmation": "none",
+      "audit": "always",
+      "expect": {
+        "anonymous": "token",
+        "viewer": "token",
+        "operator": "token",
+        "admin": "token"
+      },
+      "edge": "bearer",
+      "browser": "none",
+      "notes": "MCP over HTTP for agents: khub_ bearer token, Origin host must match, nbd-only tokens are 403; each tool call needs its access level capped by the token's, and control tools need the target's access in bmc-targets.ini; every call is audited with the token name as actor"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/nbd-auth",
+      "cookie": "none",
+      "token": "nbd",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "token",
+        "viewer": "token",
+        "operator": "token",
+        "admin": "token"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "forward_auth target for /ws/client: 200 only for a bearer token with nbd, control or full access; not itself proxied"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/health",
+      "cookie": "none",
+      "token": "none",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "loopback health probe, never proxied"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/bmc-video-settings",
+      "cookie": "none",
+      "token": "none",
+      "role": "none",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "allow",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "absent",
+      "browser": "none",
+      "notes": "loopback-only settings feed for kvm-bmc-video; Caddy proxies only /hub/api/* besides /ca.crt and /mcp"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/connect",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/network",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/uplink",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/servers",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "probe": {
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 200,
+          "operator": 200,
+          "admin": 200
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/fleet",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "can_control in the answer is the role gate the page uses",
+      "probe": {
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 200,
+          "operator": 200,
+          "admin": 200
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/fleet/refresh",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "read_like": true,
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "read-like POST any signed-in role may make: it only repeats the read-only BMC checks a viewer already sees",
+      "probe": {
+        "body": {},
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 202,
+          "operator": 202,
+          "admin": 202
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/fleet/summary",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "starts the model-backed fleet summary; costs model calls"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/racks",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "PUT",
+      "path": "/hub/api/racks",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "version",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "the version the layout was edited from must come back (If-Match or version): none is 428, stale is 409; audit rack_layout_save"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/memtest",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "read_like": true,
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "read-like POST: transcript analysis plus a read of the reviewed component map, nothing is written",
+      "probe": {
+        "body": {
+          "machine_id": "target-01",
+          "transcript": ""
+        },
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 200,
+          "operator": 200,
+          "admin": 200
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/diagnostic-run",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/diagnostic-run",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit tool diagnostic_evidence_run"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/inventory/bmc/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/inventory/merged/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/inventory/candidates/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/vmedia",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/vmedia/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "probe": {
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 200,
+          "operator": 200,
+          "admin": 200
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/vmedia/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "control",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "mount/unmount/boot one image under the server's vmedia_sources; images outside it are 403 before the BMC is touched; audit tools mount_virtual_media/unmount_virtual_media/set_boot_device/power with actor console:<user>",
+      "probe": {
+        "body": {
+          "action": "mount",
+          "image": "smb://10.0.0.1/vmedia/rescue.iso"
+        },
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 403
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/screen",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/screen/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "mutations",
+      "read_like": true,
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "read-like POST kept at operator because it may call the model; goes through the read_screen tool's audit record"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/screen/<server>/frame",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/snapshots",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/snapshots/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/snapshots/<server>/image",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bmc/<server>/power",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "control",
+      "confirmation": "exact-target",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "the hub's canonical confirmed mutation: the body must echo server, host, action and endpoint as the operator saw them or it is 409; the session is re-checked fresh, never the cached fleet role; audit tool power"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bmc/<server>/serial",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "control",
+      "confirmation": "endpoint",
+      "audit": "mutations",
+      "read_like": true,
+      "expect": {
+        "anonymous": "401",
+        "viewer": "body",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "read-like POST without key/text only reads the console buffer (access=read, any signed-in role); key or text input needs the operator role and the target's control access; the body must echo host and endpoint"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/bmc/<server>/sensors",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/bmc/<server>/events",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/tokens",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "probe": {
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 403,
+          "operator": 403,
+          "admin": 200
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/tokens",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "creates a khub_ bearer token; audit tool hub_token_add; the token itself is stored hashed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "DELETE",
+      "path": "/hub/api/tokens/<name>",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool hub_token_remove"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/console/settings",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "PUT",
+      "path": "/hub/api/console/settings",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "audit tool console_settings",
+      "probe": {
+        "body": {},
+        "expect_status": {
+          "anonymous": 401,
+          "viewer": 403,
+          "operator": 403
+        }
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/console/frame",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "agents take this frame as the server's screen, so a viewer may not supply it"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/ai-status",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "never key material"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/bios",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "PUT",
+      "path": "/hub/api/bios/mode",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool bios_optimize_mode"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/bios/servers/<server>/settings",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bios/servers/<server>/record",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool bios_record"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bios/servers/<server>/preview",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "read_like": true,
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "read-like POST: builds a plan answer from read-only BMC data without storing anything"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/bios/plans",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bios/plans",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "stores a proposal; audit tool bios_proposal including refused ones"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/bios/plans/<id>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bios/plans/<id>/step",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool bios_step"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bios/plans/<id>/verify",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool bios_verify"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bios/plans/<id>/rollback",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/bios/plans/<id>/cancel",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool bios_withdraw"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/thermal",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "PUT",
+      "path": "/hub/api/thermal/mode",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool thermal_tuning_mode"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/thermal/suggest",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/thermal/plans",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool thermal_proposal"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/thermal/plans/<id>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/thermal/plans/<id>/verify",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool thermal_verify"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/thermal/plans/<id>/rollback",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/thermal/plans/<id>/cancel",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool thermal_withdraw"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/thermal/validate",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool thermal_validate"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/hardware",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/hardware/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "PUT",
+      "path": "/hub/api/hardware/<server>",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "version",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "the edit names the version it was made from: none is 428, stale is 409 with the current profile; audit tool hardware_profile_edit"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/hardware/<server>/observe",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "read",
+      "confirmation": "none",
+      "audit": "none",
+      "read_like": true,
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "read-like POST any signed-in role may make: it only reads the BMC's FRU and the rescue inventory, as the inventory routes do"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/hardware/<server>/lookup",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/hardware/<server>/confirm",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "version",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool hardware_profile_confirm"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/hardware/<server>/answer",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "version",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool hardware_profile_answer"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/routine",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/routine/reports/<file>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/routine/runs",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/routine/run",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool routine_sweep_requested"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "PUT",
+      "path": "/hub/api/routine/settings",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "POST accepted as well; audit tool routine_settings"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/routine/settings",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "POST accepted as well; audit tool routine_settings routine.py accepts POST as a synonym of PUT here."
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/routine/retry",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool routine_retry"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/routine/plan",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool routine_plan"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "PUT",
+      "path": "/hub/api/agent",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "version",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "the save names the REVISION the form was loaded from; stale is 409; audit tool hub_agent_settings without key material"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent/catalog",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/keys",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "the key is checked and stored, never sent back; audit tool hub_agent_key"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "DELETE",
+      "path": "/hub/api/agent/keys/<id>",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent/memory",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/memory",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "DELETE",
+      "path": "/hub/api/agent/memory/<id>",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/test",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/models",
+      "cookie": "required",
+      "token": "none",
+      "role": "admin",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "403",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/watch",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent/playbook",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent/playbook/preview",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/playbook",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/playbook/continue",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/playbook/verify",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/playbook/inspect-image",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/playbook/takeover",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/playbook/action",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent/recovery",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent/recovery/runs",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/recovery/plan",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "audit tool recovery_plan"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/recovery/check",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/chat",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "POST",
+      "path": "/hub/api/agent/decide",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "digest",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "the decision names the proposal id and digest the operator saw, and approve is a literal true or false; the hub's second confirmed-action boundary"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "method": "GET",
+      "path": "/hub/api/agent/conversations/<id>",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "cookie": "required",
+      "token": "none",
+      "target_access": "none",
+      "edge": "session",
+      "browser": "none",
+      "method": "GET",
+      "path": "/hub/api/experiments",
+      "role": "viewer",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "notes": "experiment status list; orchestrator answers through the same console_user gate"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "cookie": "required",
+      "token": "none",
+      "target_access": "none",
+      "edge": "session",
+      "browser": "none",
+      "method": "POST",
+      "path": "/hub/api/experiments",
+      "role": "operator",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "notes": "creates a measurement experiment that will boot and power the target through the approved-step machinery; audit action experiment_create"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "cookie": "required",
+      "token": "none",
+      "target_access": "none",
+      "edge": "session",
+      "browser": "none",
+      "method": "GET",
+      "path": "/hub/api/experiments/<id>",
+      "role": "viewer",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      }
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "cookie": "required",
+      "token": "none",
+      "target_access": "none",
+      "edge": "session",
+      "browser": "none",
+      "method": "POST",
+      "path": "/hub/api/experiments/<id>/retry",
+      "role": "operator",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "notes": "audit action experiment_retry"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "cookie": "required",
+      "token": "none",
+      "target_access": "none",
+      "edge": "session",
+      "browser": "none",
+      "method": "POST",
+      "path": "/hub/api/experiments/<id>/decide",
+      "role": "operator",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "notes": "records the keep/revert decision; audit action experiment_decision; the arm-level power/media steps inside the run go through the hub confirmed-proposal path"
+    },
+    {
+      "service": "kvm-hub",
+      "transport": "http",
+      "cookie": "required",
+      "token": "none",
+      "target_access": "none",
+      "edge": "session",
+      "browser": "none",
+      "method": "POST",
+      "path": "/hub/api/experiments/<id>/abandon",
+      "role": "operator",
+      "confirmation": "none",
+      "audit": "mutations",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "notes": "audit action experiment_abandon"
+    },
+    {
+      "service": "kvm-bmc-video",
+      "transport": "ws",
+      "method": "GET",
+      "path": "/bmc-vnc",
+      "cookie": "required",
+      "token": "none",
+      "role": "operator",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "403",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "constructed",
+      "notes": "the ATEN console bridge: the edge's forward_auth gates the upgrade, and the bridge re-checks the session with kvm-web itself, refusing viewers 403 and ending the socket when the session does; the browser never sees BMC credentials"
+    },
+    {
+      "service": "kvm-bmc-video",
+      "transport": "http",
+      "method": "GET",
+      "path": "/bmc-video-ready",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "kvm-bmc-video",
+      "transport": "http",
+      "method": "GET",
+      "path": "/bmc-video-servers",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct"
+    },
+    {
+      "service": "mediamtx",
+      "transport": "http",
+      "method": "POST",
+      "path": "/whep/hdmi/whep",
+      "cookie": "required",
+      "token": "video",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "the video stream negotiation: forward_auth accepts the session cookie or a 60 s video token scoped to this path; the token answer is the canonical token-scoping example"
+    },
+    {
+      "service": "mediamtx",
+      "transport": "http",
+      "method": "POST",
+      "path": "/whep/webcam/whep",
+      "cookie": "required",
+      "token": "none",
+      "role": "viewer",
+      "target_access": "none",
+      "confirmation": "none",
+      "audit": "none",
+      "expect": {
+        "anonymous": "401",
+        "viewer": "allow",
+        "operator": "allow",
+        "admin": "allow"
+      },
+      "edge": "session",
+      "browser": "direct",
+      "notes": "dedicated hub webcam stream; a server capture token cannot authorize it"
+    }
+  ]
+}

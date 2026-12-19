@@ -15,6 +15,6 @@
 ## Success criteria
 
 - [ ] Documented method to go from “memtest failed” → physical slot label (e.g. A2)
-- [ ] Research note on OS/firmware options to offlining pages vs whole DIMM vs chip sparing
+- [x] Research note on OS/firmware options to offlining pages vs whole DIMM vs chip sparing ([02-chip-sparing-mapout.md](02-chip-sparing-mapout.md), research only — no hardware capability matrix or repair tool)
 - [ ] Agent playbook: run memtest image → parse → highlight slot (Feature 9 CAD)
 - [ ] Clear about what is **not** possible from a Pi without BMC MCA logs
