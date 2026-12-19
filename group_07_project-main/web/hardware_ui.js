@@ -315,6 +315,9 @@
     }
     control.dataset.field = field.field;
     control.dataset.initial = initial;
+    const touched = () => { control.dataset.touched = "1"; };
+    control.addEventListener("input", touched);
+    control.addEventListener("change", touched);
     const label = el("label", { class: "hw-field", for: id });
     label.appendChild(el("span", {}, field.label));
     label.appendChild(control);
@@ -325,7 +328,7 @@
     const values = {};
     container.querySelectorAll("[data-field]").forEach((control) => {
       const raw = control.value.trim();
-      if (raw === "" || raw === (control.dataset.initial || "")) return;
+      if (raw === "" || (raw === (control.dataset.initial || "") && !control.dataset.touched)) return;
       values[control.dataset.field] = control.getAttribute("type") === "number" ? Number(raw) : raw;
     });
     return values;
