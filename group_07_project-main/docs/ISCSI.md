@@ -43,6 +43,97 @@ In that failure state the LUN list is reported as not configured with the reason
 
 To recover, reattach the originally approved volume and mount the same filesystem at the same mountpoint, then restart `kvm-iscsi` or run the documented `restore` command. Once the exact identity is visible again, startup proceeds normally and the existing LUN files are exported. If the disk was intentionally replaced, first review what happened to the old files, then update the UUID in `ISCSI_EXPECTED_MOUNT`; the helper does not copy or migrate data. If a covering mount caused the refusal, unmount the covering filesystem only through the operator's normal storage procedure. Do not clear the setting as a shortcut around a missing production disk.
 
+## Rescue preflight
+
+Before the [R06 single-writer trial](../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06),
+complete [W05](../../plans/MANUAL-CHECKLIST-2026-12-19.md#w05) and
+[W06](../../plans/MANUAL-CHECKLIST-2026-12-19.md#w06). Use the
+[iSCSI work-disk variant](../images/alpine-rescue/README.md#optional-iscsi-work-disk).
+Run the [checker](../scripts/rescue_preflight.py) from the reviewed release on the hub
+with permission to read the configuration, mount identities, bundle and tgt inventory.
+It only asks tgt for target and portal listings. It never opens the backing image,
+logs in, exports, formats, mounts, changes boot settings or writes a marker.
+
+Keep a private plan outside the served directory and repository. This fictional example
+uses a placeholder digest and cannot pass unchanged. Take the SHA-256 of the approved
+build's `meta.json` from an independent build record. Compare it to the installed
+bundle. Use the UUID of the hub's dedicated backing volume for `backing_uuid`.
+The owner must separately identify the disposable **guest** filesystem on the named
+LUN and confirm sole use, network isolation, working BMC or local console recovery
+(`bmc` or `local_console`) and an exit to normal boot. Leave unknown facts unset.
+
+```json
+{
+  "target_id": "trial",
+  "target_ip": "192.168.66.20",
+  "portal": "192.168.66.1:3260",
+  "iqn": "iqn.2026-12.lan.example:rescue",
+  "lun": 1,
+  "backing_uuid": "11111111-2222-4333-8444-555555555555",
+  "bundle_sha256": "<approved manifest SHA-256 in lowercase hex>",
+  "owner": {
+    "iqn": "iqn.2026-12.lan.example:rescue",
+    "lun": 1,
+    "filesystem": "ext4",
+    "whole_device": true,
+    "preprovisioned": true,
+    "disposable": true,
+    "exclusive": true,
+    "isolated": true,
+    "recovery": "bmc",
+    "normal_boot": true
+  }
+}
+```
+
+```sh
+python3 -B scripts/rescue_preflight.py --plan "$PRIVATE_PLAN" --bundle "$NETBOOT_RESCUE_ROOT"
+```
+
+A successful synthetic run prints the following.
+
+```text
+OBSERVED against plan
+PASS bundle
+PASS backing
+PASS inventory
+PASS portal
+PASS lun
+PASS initiator
+PASS idle
+OWNER acknowledgements
+PASS filesystem
+PASS isolation
+PASS recovery
+MANUAL R06 requires approval, target mount, two-boot marker check and restoration.
+PASS preflight only
+```
+
+Stop on any block or nonzero exit. An unreadable prerequisite also blocks dependent
+checks. For `bundle`, compare the manifest, boot artifacts, repository, overlay and
+target tuple. This preflight requires the built-in address to agree with the current
+portal even if the boot menu can override it. For `backing`, check the required
+`ISCSI_EXPECTED_MOUNT` guard. For `inventory`, check the daemon and readable, unambiguous
+exports. Check that the only listener is the intended portal, only one disk is
+exported under the intended IQN at LUN 1, the backing file has no second export,
+and the configured and effective ACLs name just the intended client. The LUN must
+be idle **before** boot. A later matching session is expected during R06.
+Recheck immediately before the approved window and after any change. This snapshot
+does not reserve the disk, test network reachability or prove persistence.
+
+### R06 capture sheet
+
+Keep the completed sheet private. Publish only a redacted outcome and release reference.
+
+| Stage | Operator record |
+|---|---|
+| Approval | UTC window, operator, change approval, release, approved manifest digest and target identity |
+| Recovery | W05 normal boot and independent console check, W06 isolated link and dedicated volume identity, initial boot and export policy |
+| Preflight | Timestamp, intended tuple, owner evidence, check output and exit code, stop reason if blocked |
+| Boot 1 | RAM boot duration, one matching session, mount source and status, unique marker reference, retained diagnostic names and byte counts, sync and clean unmount |
+| Boot 2 | Same target and bundle, boot duration, mount status, matching marker result, wrong token refused, retained diagnostics and byte counts |
+| Restore | Clean unmount, session teardown, original export policy and normal boot confirmed, time and outstanding exceptions |
+
 ## API
 
 | Method | Path | Notes |

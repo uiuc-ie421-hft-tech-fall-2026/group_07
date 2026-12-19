@@ -5,11 +5,13 @@ import importlib.util
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import socket
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 from server_fixture import NETBOOT_HOST, ServerFixture
@@ -875,6 +877,192 @@ class NetbootApiTest(unittest.TestCase):
         state = json.loads(self.request("/api/netboot")[2])
         self.assertEqual((state["hostStatus"], state["host"]), ("ok", NETBOOT_HOST))
         self.assertNotIn("hostError", state)
+
+    def test_utility_recipe_ipxe_chains_and_missing_asset_gap(self):
+        """Disposable flat-staged utility recipes verify menu chains, assets, guards, and current catalog gaps."""
+        recipes = {
+            "debian-live.ipxe": (
+                "Debian Live (amd64 standard)",
+                (
+                    "#!ipxe\n"
+                    "iseq ${platform} efi goto boot_live\n"
+                    "iseq ${platform} pcbios goto boot_live\n"
+                    "goto unsupported\n"
+                    ":boot_live\n"
+                    "initrd --name debian-live-initrd.img http://${boot-server}/boot-images/debian-live-initrd.img || goto failed\n"
+                    "kernel http://${boot-server}/boot-images/debian-live-vmlinuz initrd=debian-live-initrd.img "
+                    "boot=live components ip=dhcp BOOTIF=01-${netX/mac:hexhyp} "
+                    "fetch=http://${boot-server}/boot-images/debian-live-filesystem.squashfs || goto failed\n"
+                    "boot || goto failed\n"
+                    ":unsupported\n"
+                    "echo Unsupported firmware platform: ${platform}\n"
+                    "goto shell\n"
+                    ":failed\n"
+                    "echo Debian Live boot failed\n"
+                    "goto shell\n"
+                    ":shell\n"
+                    "shell\n"
+                ),
+                ("debian-live-vmlinuz", "debian-live-initrd.img", "debian-live-filesystem.squashfs"),
+            ),
+            "memtest86plus.ipxe": (
+                "memtest86+ (x86_64)",
+                (
+                    "#!ipxe\n"
+                    "iseq ${platform} efi goto boot_efi\n"
+                    "iseq ${platform} pcbios goto boot_bios\n"
+                    "goto unsupported\n"
+                    ":boot_efi\n"
+                    "chain http://${boot-server}/boot-images/mt86plus-x64.efi || goto failed\n"
+                    "goto shell\n"
+                    ":boot_bios\n"
+                    "kernel http://${boot-server}/boot-images/mt86plus-x64.bin || goto failed\n"
+                    "boot || goto failed\n"
+                    ":unsupported\n"
+                    "echo Unsupported firmware platform: ${platform}\n"
+                    "goto shell\n"
+                    ":failed\n"
+                    "echo memtest86+ boot failed\n"
+                    "goto shell\n"
+                    ":shell\n"
+                    "shell\n"
+                ),
+                ("mt86plus-x64.efi", "mt86plus-x64.bin"),
+            ),
+            "clonezilla-live.ipxe": (
+                "Clonezilla Live (menu only)",
+                (
+                    "#!ipxe\n"
+                    "iseq ${platform} efi goto boot_clonezilla\n"
+                    "iseq ${platform} pcbios goto boot_clonezilla\n"
+                    "goto unsupported\n"
+                    ":boot_clonezilla\n"
+                    "initrd --name clonezilla-initrd.img http://${boot-server}/boot-images/clonezilla-initrd.img || goto failed\n"
+                    "kernel http://${boot-server}/boot-images/clonezilla-vmlinuz initrd=clonezilla-initrd.img "
+                    "boot=live union=overlay username=user config components quiet noswap edd=on nomodeset nodmraid "
+                    "ocs_live_run=ocs-live-general ocs_live_batch=no net.ifnames=0 nosplash noprompt ip=dhcp "
+                    "BOOTIF=01-${netX/mac:hexhyp} "
+                    "fetch=http://${boot-server}/boot-images/clonezilla-filesystem.squashfs || goto failed\n"
+                    "boot || goto failed\n"
+                    ":unsupported\n"
+                    "echo Unsupported firmware platform: ${platform}\n"
+                    "goto shell\n"
+                    ":failed\n"
+                    "echo Clonezilla Live boot failed\n"
+                    "goto shell\n"
+                    ":shell\n"
+                    "shell\n"
+                ),
+                ("clonezilla-vmlinuz", "clonezilla-initrd.img", "clonezilla-filesystem.squashfs"),
+            ),
+        }
+
+        for wrapper, (_, script, assets) in recipes.items():
+            (self.images / wrapper).write_text(script, encoding="utf-8")
+            for asset in assets:
+                (self.images / asset).write_bytes(f"fixture:{asset}".encode())
+
+        # Bare .efi / .bin cannot be registered as source=ipxe; source=local mis-emits sanboot instead of chain/kernel.
+        for bare in ("mt86plus-x64.efi", "mt86plus-x64.bin"):
+            with self.subTest(bare_ipxe_rejected=bare):
+                status, _, _ = self.request("/api/boot-images/import", "POST", {
+                    "source": "ipxe", "name": "Bare binary",
+                    "url": f"http://{NETBOOT_HOST}/boot-images/{bare}",
+                })
+                self.assertEqual(status, 400)
+
+        status, _, body = self.request("/api/boot-images/import", "POST", {
+            "source": "local", "filename": "mt86plus-x64.efi", "name": "Wrong loader EFI",
+        })
+        self.assertEqual(status, 201, body)
+        wrong_efi = json.loads(body)["image"]
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(b"sanboot http://${boot-server}/boot-images/mt86plus-x64.efi || goto failed", menu)
+        self.assertNotIn(b"chain http://${boot-server}/boot-images/mt86plus-x64.efi", menu)
+        self.assertEqual(self.request(f"/api/boot-images/{wrong_efi['id']}", "DELETE")[0], 200)
+
+        registered = {}
+        for wrapper, (display_name, script, _) in recipes.items():
+            wrapper_url = f"http://{NETBOOT_HOST}/boot-images/{wrapper}"
+            status, _, body = self.request("/api/boot-images/import", "POST", {
+                "source": "ipxe", "name": display_name, "url": wrapper_url,
+            })
+            self.assertEqual(status, 201, body)
+            entry = json.loads(body)["image"]
+            registered[wrapper] = entry
+            self.assertTrue(entry["available"])
+            self.assertEqual(entry["availability"], "unverified")
+            self.assertEqual(self.request("/api/boot/select", "POST", {"id": entry["id"]})[0], 200)
+            _, _, menu = self.request("/boot/menu.ipxe")
+            self.assertIn(f"chain {wrapper_url} || goto failed".encode(), menu)
+            self.assertNotIn(f"sanboot {wrapper_url}".encode(), menu)
+            self.assertIn(f"choose --default {entry['id']} --timeout 5000 selected || goto shell".encode(), menu)
+            self.assertIn(b"item boot_local Boot from the local disk\n", menu)
+            self.assertIn(b":boot_local\niseq ${platform} pcbios && sanboot --no-describe --drive 0x80 ||\nexit\n", menu)
+            self.assertIn(b":failed\necho Failed to boot the selected image.\ngoto shell\n", menu)
+            self.assertIn("iseq ${platform} efi", script)
+            self.assertIn("iseq ${platform} pcbios", script)
+            self.assertIn("goto unsupported", script)
+            self.assertIn(":unsupported\n", script)
+
+        # Keep installer, Live OS, and utility intent distinct inside the wrapper recipes.
+        self.assertIn("boot=live", recipes["debian-live.ipxe"][1])
+        self.assertNotIn("debian-installer", recipes["debian-live.ipxe"][1])
+        self.assertIn("ocs_live_run=ocs-live-general", recipes["clonezilla-live.ipxe"][1])
+        self.assertIn("ocs_live_batch=no", recipes["clonezilla-live.ipxe"][1])
+        self.assertNotIn("ocs-sr", recipes["clonezilla-live.ipxe"][1])
+
+        # Flat-staged components leak into localFiles today (documented workaround caveat).
+        local_files = {item["filename"] for item in json.loads(self.request("/api/boot-images")[2])["localFiles"]}
+        for _, _, assets in recipes.values():
+            for asset in assets:
+                self.assertIn(asset, local_files)
+
+        menu_path = self.root / "http" / "boot" / "menu.ipxe"
+        asset_server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), boot_assets.make_handler(self.images, menu_path))
+        asset_thread = threading.Thread(target=asset_server.serve_forever, daemon=True)
+        asset_thread.start()
+        try:
+            asset_base = f"http://127.0.0.1:{asset_server.server_port}"
+            for wrapper, (_, script, _) in recipes.items():
+                with urllib.request.urlopen(f"{asset_base}/boot-images/{wrapper}", timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                    # Current boot_asset_server serves /boot-images/*.ipxe as octet-stream, not text/plain.
+                    self.assertEqual(response.headers.get("Content-Type"), "application/octet-stream")
+                refs = re.findall(r"http://\$\{boot-server\}/boot-images/([A-Za-z0-9._-]+)", script)
+                self.assertTrue(refs, wrapper)
+                for ref in refs:
+                    with self.subTest(wrapper=wrapper, asset=ref):
+                        with urllib.request.urlopen(f"{asset_base}/boot-images/{ref}", timeout=3) as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(response.read(), f"fixture:{ref}".encode())
+
+            # Deleting a referenced initrd produces 404 on the asset server, yet source=ipxe stays
+            # available/unverified in the catalog until multi-asset manifest checks are implemented.
+            (self.images / "debian-live-initrd.img").unlink()
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"{asset_base}/boot-images/debian-live-initrd.img", timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
+            ctx.exception.close()
+
+            images = json.loads(self.request("/api/boot-images")[2])["images"]
+            debian_entry = next(item for item in images if item["id"] == registered["debian-live.ipxe"]["id"])
+            self.assertTrue(debian_entry["available"])
+            self.assertEqual(debian_entry["availability"], "unverified")
+            _, _, menu = self.request("/boot/menu.ipxe")
+            self.assertIn(debian_entry["id"].encode(), menu)
+        finally:
+            asset_server.shutdown()
+            asset_server.server_close()
+            asset_thread.join(timeout=3)
+
+        # Removing all entries leaves an empty menu that escapes straight to the local disk.
+        for entry in registered.values():
+            self.assertEqual(self.request(f"/api/boot-images/{entry['id']}", "DELETE")[0], 200)
+        _, _, menu = self.request("/boot/menu.ipxe")
+        self.assertIn(b"goto boot_local\n", menu)
+        self.assertNotIn(b"choose --default", menu)
 
 
 if __name__ == "__main__":

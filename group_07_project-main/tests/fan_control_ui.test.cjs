@@ -329,3 +329,43 @@ test("a poll that started before a mode change cannot bring the old mode back", 
   await settle();
   assert.equal(posts.length, 1);
 });
+
+test("fan labels annotate warnings and override summary while keeping raw identifiers and commands", async () => {
+  const { formatFanWarningText, fanSummary } = pure();
+  const warning = advising.warnings[0];
+  assert.equal(formatFanWarningText(warning, {}), warning.text);
+  assert.equal(
+    formatFanWarningText(warning, { FAN3: "Rear exhaust" }),
+    "Rear exhaust (FAN3) — FAN3 jumped between low and full speed 6 times",
+  );
+  assert.match(
+    fanSummary({ ...advising, override: "FAN4 failed" }, { fan4: "Drive bay" }).text,
+    /full speed: Drive bay \(FAN4\) — FAN4 failed$/,
+  );
+
+  // Live update through bmc:fan-labels keeps warning command verbatim and renders text safely.
+  const nodes = Object.fromEntries(["fan-control", "fan-summary", "fan-mode-note", "fan-evidence", "fan-zones",
+    "fan-warnings", "fan-decisions", "fan-profile"].map((id) => [id, element()]));
+  const buttons = ["bmc", "advise", "auto"].map((mode) => Object.assign(element("button"), { dataset: { fanMode: mode } }));
+  const document = documentDouble(nodes, { querySelectorAll: () => buttons });
+  const replies = {
+    "/api/capabilities": { bmc: true },
+    "/api/auth/me": { role: "viewer" },
+    "/api/bmc/fans": advising,
+    "/hub/api/fan-labels?server=%40bmc": { server: "@bmc", labels: { FAN3: "<script>alert(1)</script>" } },
+  };
+  vm.runInNewContext(script, {
+    document, setInterval() {}, setTimeout() {}, confirm: () => true,
+    fetch: async (url) => ({ ok: replies[url] !== undefined, status: 200, json: async () => replies[url] }),
+  });
+  await document.ready();
+  await settle();
+  await settle();
+  assert.match(text(nodes["fan-warnings"].children[0]), /<script>alert\(1\)<\/script> \(FAN3\) — FAN3 jumped/);
+  assert.match(text(nodes["fan-warnings"].children[0]), /sensor thresh FAN3 lower 100 200 300/);
+
+  document.dispatchEvent({ type: "bmc:fan-labels", detail: { server: "@bmc", labels: { FAN3: "Rear exhaust" } } });
+  assert.match(text(nodes["fan-warnings"].children[0]), /Rear exhaust \(FAN3\) — FAN3 jumped/);
+  document.dispatchEvent({ type: "bmc:fan-labels", detail: { server: "@bmc", labels: {} } });
+  assert.match(text(nodes["fan-warnings"].children[0]), /^FAN3 jumped/);
+});

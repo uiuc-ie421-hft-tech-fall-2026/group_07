@@ -76,6 +76,21 @@ class ImageUrlTest(unittest.TestCase):
         with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] vmedia_sources"):
             targets.make_target("x9", {**base, "vmedia_sources": "ftp://h/x/"})
 
+    def test_memtest_image_config_validation(self):
+        base = {"host": "192.168.50.11", "user": "ADMIN", "password": "x"}
+        self.assertEqual(targets.make_target("x9", base)["memtest_image"], "")
+        memtest = SHARE + "memtest86plus.iso"
+        target = targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": memtest})
+        self.assertEqual(target["memtest_image"], memtest)
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image must lie under vmedia_sources"):
+            targets.make_target("x9", {**base, "memtest_image": memtest})
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image must lie under vmedia_sources"):
+            targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": "smb://192.168.50.2/other/memtest.iso"})
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image:"):
+            targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": "smb://u:p@192.168.50.2/vmedia/memtest.iso"})
+        with self.assertRaisesRegex(targets.ConfigError, r"\[x9\] memtest_image:"):
+            targets.make_target("x9", {**base, "vmedia_sources": SHARE, "memtest_image": SHARE + "memtest.efi"})
+
     def test_aten_share_form(self):
         self.assertEqual(vmedia.aten_share(vmedia.parse_image(IMAGE)), ("192.168.50.2", "\\vmedia\\ubuntu-live.iso"))
         self.assertEqual(vmedia.aten_share(vmedia.parse_image("smb://10.1.2.3/isos/deb ian/x_1$.ISO"))[1],
