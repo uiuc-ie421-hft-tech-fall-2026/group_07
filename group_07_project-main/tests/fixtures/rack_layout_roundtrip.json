@@ -1,0 +1,17 @@
+{
+  "racks": [
+    {
+      "id": "rack-1",
+      "name": "Apartment rack",
+      "height": 42,
+      "items": [
+        {"server": "@console", "bottom": 1, "height": 1},
+        {"kind": "pdu", "label": "PDU A", "bottom": 2, "height": 1},
+        {"server": "x9-lab", "bottom": 10, "height": 2},
+        {"server": "x10-db", "bottom": 12, "height": 2},
+        {"kind": "patch-panel", "label": "Patch panel A", "bottom": 41, "height": 1},
+        {"kind": "switch", "label": "ToR switch", "bottom": 42, "height": 1}
+      ]
+    }
+  ]
+}

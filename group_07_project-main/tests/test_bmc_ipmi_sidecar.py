@@ -1,16 +1,23 @@
 """IPMI telemetry adapter keeps the sidecar schema and safe power semantics."""
 
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+
+import bmc_dump_fixture
 
 
 SERVICE = Path(__file__).resolve().parents[1] / "services/kvm-bmc"
 sys.path.insert(0, str(SERVICE))
 import ipmi_client  # noqa: E402
 import probe  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("bmc_sidecar_main", SERVICE / "main.py")
+sidecar_main = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sidecar_main)
 
 
 class Driver:
@@ -86,3 +93,58 @@ class IpmiSidecarTest(unittest.TestCase):
             path.chmod(0o600)
             config = probe.read_config(path)
             self.assertEqual((config["prefer"], config["ipmi_driver"]), ("ipmi", "supermicro-x9"))
+
+
+class IpmiFallbackDumpTest(unittest.TestCase):
+    """The IPMI fallback generation through the same product dump: normalized sections,
+    per-section origin operations, the allowed model sentinel kept, nothing sensitive read."""
+
+    def make_cache(self):
+        calls = []
+        driver = bmc_dump_fixture.FixtureIpmiDriver(calls)
+
+        def factory(_config):
+            return ipmi_client.IpmiClient({"host": bmc_dump_fixture.FIXTURE_HOST,
+                                           "user": bmc_dump_fixture.FIXTURE_USER,
+                                           "password": bmc_dump_fixture.FIXTURE_PASSWORD},
+                                          driver=driver)
+
+        cache = sidecar_main.SnapshotCache({"enabled": True, "poll_interval_s": 30,
+                                            "prefer": "ipmi"}, client_factory=factory)
+        return cache, calls
+
+    def test_ipmi_product_dump_matches_sections_with_operation_origins_and_no_sentinels(self):
+        cache, calls = self.make_cache()
+        dump = sidecar_main.Dumper(cache, interval_s=0).run()
+        self.assertEqual((dump["format"], dump["protocol"]), ("kvm-bmc-dump/1", "ipmi"))
+        self.assertEqual(sorted(dump["sections"]), ["chassis", "inventory", "power", "sel", "sensors"])
+        self.assertEqual((dump["errors"], dump["skipped"]), ({}, []))
+        # Each section names the driver operation it came from.
+        self.assertEqual(dump["origins"]["power"], {"reads": ["power_state"]})
+        self.assertEqual(dump["origins"]["chassis"], {"reads": ["chassis_status"]})
+        self.assertEqual(dump["origins"]["inventory"], {"reads": ["inventory"]})
+        self.assertEqual(dump["origins"]["sensors"], {"reads": ["sensors(thresholds)"]})
+        self.assertEqual(dump["origins"]["sel"], {"reads": ["event_log(last=256)"]})
+        # The origin operations are exactly what the driver was asked to do, in order.
+        self.assertEqual(calls, ["power_state", "chassis_status", "inventory",
+                                 "sensors(thresholds)", "event_log(last=256)"])
+        # Vendor identity and the allowed model sentinel survive the fallback path.
+        inventory = dump["sections"]["inventory"]
+        self.assertEqual(inventory["fru"]["Board Product"], bmc_dump_fixture.MODEL_SENTINEL)
+        self.assertEqual(inventory["bmc"]["manufacturer"], "FixtureOEM")
+        self.assertEqual(inventory["bmc"]["firmware"], "3.91-fixture")
+        # Sensor units pass through normalized.
+        units = {sensor["name"]: sensor["unit"] for sensor in dump["sections"]["sensors"]}
+        self.assertEqual(units, {"CPU Temp": "degrees C", "FAN1": "RPM"})
+        body = json.dumps(dump)
+        self.assertIn(bmc_dump_fixture.MODEL_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_USER, body)
+        self.assertNotIn(bmc_dump_fixture.FIXTURE_PASSWORD, body)
+        # User lists and LAN settings stay unread: the fixture driver fails the test
+        # if either is invoked, and no section errored.
+        self.assertEqual(dump["errors"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()

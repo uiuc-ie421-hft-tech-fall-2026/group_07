@@ -60,5 +60,45 @@ NCM control interface for the `cdc_ncm` driver and a network device.
 | `linux_netdev` | Linux exposes a matching network interface. Check link and DHCP separately. |
 
 USB strings can be duplicated. Match the reported USB path to the physical
-port. Firmware boot remains unverified in every result. See the
+port. Firmware boot remains unverified in every result. The probe also emits
+`unknown` for board, firmware, physical port, DHCP, loader, Alpine and wired
+fallback because those are separate observations, not sysfs facts. Multiple
+matching NCM control interfaces are listed separately; an unrelated interface
+named `usb0` is not evidence for this gadget. See the
 [board matrix and test procedure](../../plans/06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md).
+
+## Redacted evidence intake
+
+Generate the offline intake skeleton with:
+
+```sh
+python3 scripts/probe_usb_ncm.py --intake-template > ncm-intake.json
+```
+
+Keep the completed file in private evidence storage. Fill exact board model
+and revision, firmware version and boot mode, physical target port and cable
+label, gadget profile and composition, USB tree match, Linux driver and lease
+source, firmware entry, firmware DHCP, loader, Alpine network continuity,
+restoration, and whether wired fallback was excluded. Every stage starts as
+`unknown`; use `not_observed` only when the approved check actually looked and
+did not find that stage. Do not paste hostnames, IP or MAC addresses, serial
+numbers, credentials, raw `lsusb` dumps, console images or photographs into
+the JSON. Use short private evidence references instead.
+
+Check the transcription with:
+
+```sh
+python3 scripts/probe_usb_ncm.py --validate-intake ncm-intake.json
+```
+
+Validation is offline and read-only. Its `stages` preserve the transcribed
+claims, while `matrix_statuses` stays `unknown` unless the capture is complete,
+the exact board/firmware/port identity is present and verified, and the gadget
+composition is known to include NCM. `linux_only`, `firmware_negative`,
+`firmware_entry_without_lease`, `wrong_physical_device`, `missing_capture` and
+`inconclusive_wired_fallback` are deliberately different outcomes. Even
+`alpine_usb_network_observed` is one bounded observation, not a general board
+compatibility claim.
+
+Collect physical observations only through the authorized W07/R08 procedures.
+This helper does not request, approve or perform any device work.

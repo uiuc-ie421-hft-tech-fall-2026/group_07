@@ -309,6 +309,24 @@ class BenchReportTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("refused", result.stderr)
 
+    def test_the_boot_menus_hub_address_wins_over_the_stale_built_one(self):
+        # The same menu-carried kvm_rescue_server that rescue-work uses for NFS also decides
+        # where a measured bench report goes; otherwise a new lease would still post to the old one.
+        cmdline = self.root / "cmdline"
+        self.env["RESCUE_REPORT_TEST_CMDLINE"] = str(cmdline)
+        cmdline.write_text("ip=dhcp kvm_rescue_server=192.168.66.9 quiet\n")
+        result = self.post(args=[str(self.report)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = (self.root / "args").read_text()
+        self.assertIn("-verify_ip 192.168.66.9", args)
+        self.assertIn("-connect 192.168.66.9:443", args)
+        self.assertIn(b"Host: 192.168.66.9\r\n", (self.root / "request").read_bytes())
+
+        cmdline.write_text("ip=dhcp kvm_rescue_server=192.168.66.9;reboot kvm_rescue_server=01.2.3.4\n")
+        result = self.post(args=[str(self.report)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-verify_ip 192.168.66.1", (self.root / "args").read_text())
+
     def test_rejects_a_bad_token_file(self):
         self.token.write_text("too-short\n")
         result = self.post(args=[str(self.report)])

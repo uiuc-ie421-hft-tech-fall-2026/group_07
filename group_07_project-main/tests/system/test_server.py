@@ -577,11 +577,14 @@ class ServerTests(unittest.TestCase):
         # Without any cookie the token opens the WHEP offer and its session resource...
         self.assertEqual(self.verify_whep(f"/whep/hdmi/whep?token={token}"), 204)
         self.assertEqual(self.verify_whep(f"/whep/hdmi/whep/4f1c-aa_9?x=1&token={token}"), 204)
+        self.assertEqual(self.verify_whep("/whep/webcam/whep", cookie=viewer), 204)
+        self.assertEqual(self.verify_whep("/whep/webcam/", cookie=viewer), 204)
         # ...and nothing else: no other path, no path that cleans to another, no other token.
         for uri in (f"/api/files?token={token}", f"/whep/../api/files?token={token}",
                     f"/whep/%2e%2e/api/files?token={token}", f"/whep//hdmi?token={token}",
                     f"/whep/./hdmi?token={token}", f"/WHEP/hdmi/whep?token={token}",
-                    f"/bmc-vnc?token={token}", "/whep/hdmi/whep?token=" + "0" * 64,
+                    f"/bmc-vnc?token={token}", f"/whep/webcam/whep?token={token}",
+                    f"/whep/webcam/whep/4f1c-aa_9?token={token}", "/whep/hdmi/whep?token=" + "0" * 64,
                     "/whep/hdmi/whep", f"/whep/hdmi/whep#token={token}"):
             with self.subTest(uri=uri):
                 self.assertEqual(self.verify_whep(uri), 401)

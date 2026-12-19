@@ -88,17 +88,34 @@ approval as the agent's own actions (`AgentHost.open_proposal`), whatever
   the hub records a `blocked` session and an alert that says what is missing.
 - The hub checks that the sweep's archive is still there and unchanged.
 
+An approval is for exactly what the admin was shown. The proposal records the
+sweep archive's digest, a fingerprint of the server's identity in
+`bmc-targets.ini` (where the BMC is reached, how and as whom — never the
+password), and a fingerprint of the generation of the log the archive came
+from. One decision runs the clear at most once: the approval card is spent as
+soon as it is decided, and a decision naming another card's id or digest is
+refused.
+
 What happens after each decision:
 
 - **Declined:** recorded as `declined`; nothing is sent.
 - **No decision within 20 hours:** the proposal expires; nothing is done. A
   proposal still waiting when kvm-hub restarts also expires.
-- **Approved:** the hub reads the log again. If it is no longer full, the
-  outcome is `not_needed`. If it cannot read the whole log, or `ACCESS` or
-  `SEL_CLEAR` changed, the outcome is `not_run`. Otherwise it saves the whole
-  log once more (`<UTC time>-pre-clear.json`), sends `clear_event_log`
+- **Approved:** the hub first rechecks the approval's bindings against current
+  evidence. If the server's settings in `bmc-targets.ini` changed since the
+  archive (the name may point at another machine now), or the sweep's archive
+  is missing or its bytes no longer match the recorded digest, the outcome is
+  `not_run` and nothing is cleared. Then the hub reads the log again. If it is
+  no longer full, the outcome is `not_needed`. If it cannot read the whole
+  log, or `ACCESS` or `SEL_CLEAR` changed, the outcome is `not_run`. Otherwise
+  it saves the whole log once more (`<UTC time>-pre-clear.json`). If the log
+  changed since the archive the approval was based on — an entry arrived,
+  left or moved — the approval no longer matches this log: the outcome is
+  `not_run`, nothing is cleared, and the changed log stays archived whole so
+  no evidence is lost (run the check again to review it fresh). Only when
+  every recheck matches does the hub send `clear_event_log`
   (IPMI `sel clear`), audited as `routine:hosted-agent (approved by <user>)`,
-  and reads the log back. Below `SEL_FULL_PERCENT` the outcome is `done`;
+  and read the log back. Below `SEL_FULL_PERCENT` the outcome is `done`;
   otherwise `not_cleared`, with an alert. The console's audit log gets a
   `routine_action` record either way.
 

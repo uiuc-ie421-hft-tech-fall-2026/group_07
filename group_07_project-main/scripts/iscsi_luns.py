@@ -404,14 +404,22 @@ def tgtadm(*args, check=True):
 
 
 def parse_targets(text):
-    """{iqn: {tid, sessions, acl, backing}} from `tgtadm --mode target --op show`."""
+    """Read target inventory, preserving LUN numbers and connection evidence separately from ACLs."""
     targets = {}
     current = None
     section = ""
+    lun = None
+    lun_readonly = None
+    lun_swp = None
     for line in text.splitlines():
         header = re.match(r"^Target (\d+): (\S+)\s*$", line)
         if header:
-            current = {"tid": int(header.group(1)), "sessions": 0, "acl": [], "backing": []}
+            current = {"tid": int(header.group(1)), "sessions": 0, "acl": [], "backing": [],
+                       "lun_numbers": [], "write_protected": [], "clients": [], "peers": [],
+                       "duplicate": header.group(2) in targets}
+            lun = None
+            lun_readonly = None
+            lun_swp = None
             targets[header.group(2)] = current
             section = ""
             continue
@@ -424,17 +432,36 @@ def parse_targets(text):
             continue
         if section == "I_T nexus information:" and re.match(r"^I_T nexus: \d+", stripped):
             current["sessions"] += 1
+        elif section == "I_T nexus information:" and stripped.startswith("Initiator:"):
+            current["clients"].append(stripped.partition(":")[2].strip().partition(" ")[0])
+        elif section == "I_T nexus information:" and stripped.startswith("IP Address:"):
+            current["peers"].append(stripped.partition(":")[2].strip())
+        elif section == "LUN information:" and stripped.startswith("LUN:"):
+            lun = stripped.partition(":")[2].strip()
+            lun_readonly = None
+            lun_swp = None
+        elif section == "LUN information:" and stripped.startswith("Readonly:"):
+            lun_readonly = stripped.rpartition(":")[2].strip() == "Yes"
+        elif section == "LUN information:" and stripped.startswith("SWP:"):
+            lun_swp = stripped.rpartition(":")[2].strip() == "Yes"
         elif section == "ACL information:":
             current["acl"].append(stripped)
         elif section == "LUN information:" and stripped.startswith("Backing store path:"):
             path = stripped.split(":", 1)[1].strip()
             if path and path != "None":
                 current["backing"].append(path)
+                current["lun_numbers"].append(lun)
+                current["write_protected"].append(lun_readonly is not False or lun_swp is not False)
     return targets
 
 
 def live_targets():
     return parse_targets(tgtadm("--mode", "target", "--op", "show").stdout)
+
+
+def live_portals():
+    shown = tgtadm("--mode", "portal", "--op", "show").stdout
+    return [m.group(1) for m in re.finditer(r"^\s*Portal:\s*(\S+?)(?:,\d+)?\s*$", shown, re.M)]
 
 
 def free_tid(targets):
@@ -478,8 +505,7 @@ def bind_portal(settings):
     """Listen on the boot address alone. tgtd starts on every address, so remove those first:
     Linux refuses the specific address while the wildcard holds the port. Returns whether the
     boot address is the only portal."""
-    shown = tgtadm("--mode", "portal", "--op", "show").stdout
-    portals = [m.group(1) for m in re.finditer(r"^\s*Portal:\s*(\S+?)(?:,\d+)?\s*$", shown, re.M)]
+    portals = live_portals()
     ok = True
     for portal in portals:
         if portal != settings.portal:
@@ -558,17 +584,44 @@ def require_usable(settings):
 
 # --- commands -------------------------------------------------------------------------------
 
-def cmd_list(settings):
+def rescue_evidence(settings, files, targets):
+    """Only the private rescue query needs a target ID. Do not include raw session data in the LUN API."""
+    rows = []
+    for name, (path, _) in files.items():
+        iqn = settings.iqn(name)
+        target = targets.get(iqn)
+        if (not target or target["duplicate"] or target["backing"] != [str(path)]
+                or target["lun_numbers"] != [str(DISK_LUN)]):
+            continue
+        row = {"iqn": iqn}
+        if len(settings.initiators) == 1 and target["acl"] == settings.initiators:
+            row["initiator"] = settings.initiators[0]
+            if target["sessions"] == 1 and target["peers"] == settings.initiators and len(target["clients"]) == 1:
+                match = re.fullmatch(r"iqn[.]2026-12[.]lan[.]kvm-rescue:([a-z0-9][a-z0-9_-]{0,62})",
+                                     target["clients"][0])
+                if match:
+                    row["sessionTarget"] = match[1]
+        rows.append(row)
+    return rows
+
+
+def cmd_list(settings, rescue=False):
     backing = backing_problem(settings)
     # Fallback storage never counts as LUN inventory: a stray NAME.img in an unmounted
     # mountpoint directory is not one of the hub's backing files.
     files = {} if backing else lun_files(settings)
-    targets, daemon = {}, False
+    targets, portals, daemon = {}, [], False
     if settings.enabled and not backing:
         try:
-            targets, daemon = live_targets(), True
+            targets = live_targets()
+            portals = live_portals()
+            daemon = True
         except LunError:
-            targets, daemon = {}, False
+            targets, portals, daemon = {}, [], False
+    if rescue:
+        return {"configurationValid": not settings.problem, "backingProblem": bool(backing),
+                "daemonRunning": daemon, "portal": settings.portal if settings.boot_address else "",
+                "actualPortals": portals, "exports": rescue_evidence(settings, files, targets)}
     free = None
     if not backing:
         try:
@@ -576,12 +629,18 @@ def cmd_list(settings):
             free = usage.f_bavail * usage.f_frsize
         except OSError:
             free = None
-    problem = "; ".join(part for part in (settings.problem, backing) if part)
+    portal_problem = ""
+    if daemon and settings.boot_address and sorted(portals) != [settings.portal]:
+        actual = ", ".join(portals) if portals else "no portal"
+        portal_problem = (f"tgt listens on {actual}, not the current boot portal {settings.portal} alone; "
+                          "restart kvm-iscsi after kvm-netboot publishes its address")
+    problem = "; ".join(part for part in (settings.problem, backing, portal_problem) if part)
     return {
         "enabled": settings.enabled,
         "problem": problem,
         "daemonRunning": daemon,
         "portal": settings.portal if settings.boot_address else "",
+        "actualPortals": portals,
         "iqnBase": settings.iqn_base,
         "allowedInitiators": settings.initiators,
         "maxLunBytes": settings.max_bytes,
@@ -728,7 +787,7 @@ class Parser(argparse.ArgumentParser):
 def main(argv=None):
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("list")
+    commands.add_parser("list").add_argument("--rescue", action="store_true")
     create = commands.add_parser("create")
     create.add_argument("name")
     create.add_argument("size_mib", type=int)
@@ -742,7 +801,7 @@ def main(argv=None):
             wait_for_published_address(values)
         settings = Settings(values)
         if args.command == "list":
-            result = cmd_list(settings)
+            result = cmd_list(settings, rescue=args.rescue)
         elif args.command == "create":
             result = cmd_create(settings, args.name, args.size_mib)
         elif args.command == "delete":

@@ -113,7 +113,20 @@ class WebSocket:
 
 class KvmApiTest(unittest.TestCase):
     def setUp(self):
-        self.server = ServerFixture().start()
+        # Keep USB evidence hermetic: this fixture has neither a configured
+        # gadget binding nor a USB device controller, whatever the host CI
+        # kernel happens to expose in /sys.
+        directory = tempfile.TemporaryDirectory(prefix="kvm-api-usb-")
+        self.addCleanup(directory.cleanup)
+        usb = Path(directory.name)
+        gadget = usb / "gadget"
+        udcs = usb / "udc"
+        gadget.mkdir()
+        udcs.mkdir()
+        self.server = ServerFixture(extra_env={
+            "KVM_USB_GADGET_ROOT": str(gadget),
+            "KVM_UDC_ROOT": str(udcs),
+        }).start()
         self.addCleanup(self.server.stop)
 
     def request(self, *args, **kwargs):
@@ -436,9 +449,21 @@ class KvmApiTest(unittest.TestCase):
         self.assertEqual(self.json_request("/api/drives"),
                          (200, {"available": False, "connected": False, "mounted": False, "pending": False,
                                 "client": 0, "drives": []}))
-        # Without an emulator link or gadget endpoints, input is reported as not ready.
+        # Without an emulator link, gadget endpoints, a binding or a controller,
+        # input is not ready and the missing layers are named separately.
         status, observation = self.json_request("/api/agent/observation")
-        self.assertEqual(observation["input"], {"transport": "gadget", "ready": False})
+        input_status = observation["input"]
+        self.assertEqual((input_status["transport"], input_status["ready"]), ("gadget", False))
+        self.assertEqual(input_status["evidence"], {
+            "transport": "gadget",
+            "configured_binding": {"state": "unconfigured", "controller_available": False},
+            "host_attachment": {"state": "unavailable", "attached": False, "configured": False, "suspended": False},
+            "local_transport": {"open": False, "keyboard_open": False, "mouse_open": False},
+            "transport_ready": False,
+            "last_valid_emulator_report": None,
+            "target_effect": {"keystroke": "unobserved", "evidence": None},
+        })
+        self.assertEqual(observation["hardware"]["usb_udc_state"], "unavailable")
 
 
 class GpioChardevTest(unittest.TestCase):
@@ -724,8 +749,18 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="kvm-hidg-")
         self.addCleanup(directory.cleanup)
         self.hid = Path(directory.name)
+        self.gadget = self.hid / "gadget"
+        self.udcs = self.hid / "udc"
+        self.gadget.mkdir()
+        (self.udcs / "fake0").mkdir(parents=True)
+        (self.gadget / "UDC").write_text("fake0")
+        (self.udcs / "fake0" / "state").write_text("configured\n")
         self.create_hid_nodes()
-        self.server = ServerFixture(extra_env={"KVM_TEST_HID_DIR": str(self.hid)}).start()
+        self.server = ServerFixture(extra_env={
+            "KVM_TEST_HID_DIR": str(self.hid),
+            "KVM_USB_GADGET_ROOT": str(self.gadget),
+            "KVM_UDC_ROOT": str(self.udcs),
+        }).start()
         self.addCleanup(self.server.stop)
         (self.server.work / "uploads" / "disk.img").write_bytes(b"disk")
 
@@ -760,6 +795,18 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         _, _, body = self.server.request("/api/agent/observation")
         return json.loads(body)["input"]["ready"]
 
+    def input_evidence(self):
+        _, _, body = self.server.request("/api/agent/observation")
+        input_status = json.loads(body)["input"]
+        self.assertEqual(input_status["transport"], "gadget")
+        return input_status["ready"], input_status["evidence"]
+
+    def write_host_state(self, state):
+        (self.udcs / "fake0" / "state").write_text(state + "\n")
+
+    def assert_effect_unobserved(self, evidence):
+        self.assertEqual(evidence["target_effect"], {"keystroke": "unobserved", "evidence": None})
+
     def key_reaches_keyboard(self):
         keyboard = self.hid / "hidg0"
         keyboard.write_bytes(b"")
@@ -778,6 +825,82 @@ class GadgetMediaSwitchTest(unittest.TestCase):
     def test_keyboard_reaches_the_stand_in_device(self):
         self.assertTrue(self.input_ready())
         self.assertTrue(self.key_reaches_keyboard())
+
+    def test_bound_gadget_without_a_host_is_not_transport_ready(self):
+        self.write_host_state("not attached")
+        ready, evidence = self.input_evidence()
+        self.assertFalse(ready)
+        self.assertEqual(evidence["configured_binding"],
+                         {"state": "bound", "controller_available": True})
+        self.assertEqual(evidence["host_attachment"],
+                         {"state": "not attached", "attached": False, "configured": False, "suspended": False})
+        self.assertEqual(evidence["local_transport"],
+                         {"open": True, "keyboard_open": True, "mouse_open": True})
+        self.assertIs(evidence["transport_ready"], False)
+        self.assert_effect_unobserved(evidence)
+
+    def test_unavailable_controller_is_separate_from_the_configured_binding(self):
+        shutil.rmtree(self.udcs / "fake0")
+        ready, evidence = self.input_evidence()
+        self.assertFalse(ready)
+        self.assertEqual(evidence["configured_binding"],
+                         {"state": "bound", "controller_available": False})
+        self.assertEqual(evidence["host_attachment"],
+                         {"state": "unavailable", "attached": False, "configured": False, "suspended": False})
+        self.assertIs(evidence["transport_ready"], False)
+        self.assert_effect_unobserved(evidence)
+
+    def test_unbound_and_unknown_state_are_not_flattened_to_detached(self):
+        (self.gadget / "UDC").write_text("")
+        ready, evidence = self.input_evidence()
+        self.assertFalse(ready)
+        self.assertEqual(evidence["configured_binding"],
+                         {"state": "unbound", "controller_available": True})
+        self.assertEqual(evidence["host_attachment"]["state"], "not attached")
+        self.assertIs(evidence["transport_ready"], False)
+
+        (self.gadget / "UDC").write_text("fake0")
+        (self.udcs / "fake0" / "state").unlink()
+        ready, evidence = self.input_evidence()
+        self.assertFalse(ready)
+        self.assertEqual(evidence["host_attachment"], {
+            "state": "unknown", "attached": None, "configured": None, "suspended": None,
+        })
+        self.assertIsNone(evidence["transport_ready"])
+        self.assert_effect_unobserved(evidence)
+
+        self.write_host_state("driver-specific-future-state")
+        ready, evidence = self.input_evidence()
+        self.assertFalse(ready)
+        self.assertEqual(evidence["configured_binding"],
+                         {"state": "bound", "controller_available": True})
+        self.assertEqual(evidence["host_attachment"], {
+            "state": "driver specific future state", "attached": None, "configured": None, "suspended": None,
+        })
+        self.assertIsNone(evidence["transport_ready"])
+        self.assert_effect_unobserved(evidence)
+
+    def test_suspended_and_resumed_gadget_still_do_not_attest_a_keystroke(self):
+        self.write_host_state("suspended")
+        ready, evidence = self.input_evidence()
+        self.assertFalse(ready)
+        self.assertEqual(evidence["host_attachment"],
+                         {"state": "suspended", "attached": True, "configured": False, "suspended": True})
+        self.assertIs(evidence["transport_ready"], False)
+        self.assert_effect_unobserved(evidence)
+
+        # Linux exposes no separate "resumed" UDC state: the resumed case is
+        # the controller returning to its configured state. Even after a real
+        # report reached the gadget endpoint, no layer observed what the
+        # target did with it.
+        self.write_host_state("configured")
+        self.assertTrue(self.key_reaches_keyboard())
+        ready, evidence = self.input_evidence()
+        self.assertTrue(ready)
+        self.assertEqual(evidence["host_attachment"],
+                         {"state": "configured", "attached": True, "configured": True, "suspended": False})
+        self.assertIs(evidence["transport_ready"], True)
+        self.assert_effect_unobserved(evidence)
 
     def test_close_releases_the_gadget_before_a_reconnected_client_acts(self):
         keyboard = self.hid / "hidg0"
@@ -1444,8 +1567,18 @@ class InputEmulatorLinkTest(unittest.TestCase):
         # A port the hub can write to is not enough: without a status from the
         # emulator (old firmware, unpowered, RX not wired) input is not ready.
         status, _, body = self.server.request("/api/agent/observation")
-        self.assertEqual(json.loads(body)["input"],
-                         {"transport": "uart", "ready": False, "state": "no_status", "emulator": None})
+        self.assertEqual(json.loads(body)["input"], {
+            "transport": "uart", "ready": False, "state": "no_status", "emulator": None,
+            "evidence": {
+                "transport": "uart",
+                "configured_binding": {"state": "selected", "controller_available": None},
+                "host_attachment": {"state": "unknown", "attached": None, "configured": None, "suspended": None},
+                "local_transport": {"open": True},
+                "transport_ready": None,
+                "last_valid_emulator_report": None,
+                "target_effect": {"keystroke": "unobserved", "evidence": None},
+            },
+        })
         # The link starts from a known state: everything released.
         self.assertEqual(self.frames(bool)[0], (0x03, b""))
 
@@ -1664,6 +1797,10 @@ class InputEmulatorStatusTest(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(body)["input"]
 
+    def assert_effect_unobserved(self, observed):
+        self.assertEqual(observed["evidence"]["target_effect"],
+                         {"keystroke": "unobserved", "evidence": None})
+
     def wait_for(self, predicate, timeout=5):
         deadline = time.monotonic() + timeout
         while True:
@@ -1705,20 +1842,51 @@ class InputEmulatorStatusTest(unittest.TestCase):
 
     def test_no_status_is_not_ready(self):
         self.assertEqual(self.hub_frames(bool)[0], (pico_firmware.RELEASE_ALL, b""))
-        self.assertEqual(self.observe(),
-                         {"transport": "uart", "ready": False, "state": "no_status", "emulator": None})
+        self.assertEqual(self.observe(), {
+            "transport": "uart", "ready": False, "state": "no_status", "emulator": None,
+            "evidence": {
+                "transport": "uart",
+                "configured_binding": {"state": "selected", "controller_available": None},
+                "host_attachment": {"state": "unknown", "attached": None, "configured": None, "suspended": None},
+                "local_transport": {"open": True},
+                "transport_ready": None,
+                "last_valid_emulator_report": None,
+                "target_effect": {"keystroke": "unobserved", "evidence": None},
+            },
+        })
 
     def test_status_makes_input_ready_and_reports_leds_and_version(self):
         flags = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB | pico_firmware.STATUS_ABSOLUTE
         self.emulator_says(5, flags, leds=0x03, errors=2)
         observed = self.wait_for(lambda value: value["ready"])
         self.assertEqual((observed["ready"], observed["state"]), (True, "ready"))
+        evidence = observed["evidence"]
+        self.assertEqual(evidence["host_attachment"],
+                         {"state": "configured", "attached": True, "configured": True, "suspended": None})
+        self.assertIs(evidence["transport_ready"], True)
+        self.assertEqual(evidence["last_valid_emulator_report"]["sequence"], 5)
+        self.assert_effect_unobserved(observed)
         emulator = observed["emulator"]
         self.assertLess(emulator.pop("status_age_s"), 1.5)
         self.assertEqual(emulator, {
             "firmware": "%d.%d" % pico_firmware.FIRMWARE_VERSION, "sequence": 5,
             "usb_configured": True, "hears_hub": True, "send_failed": False, "absolute_pointer": True,
             "rx_errors": 2, "leds": {"num_lock": True, "caps_lock": True, "scroll_lock": False}})
+
+    def test_fresh_usb_report_and_a_sent_key_are_not_a_target_effect(self):
+        flags = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB
+        self.emulator_says(6, flags)
+        self.assertTrue(self.wait_for(lambda value: value["ready"])["ready"])
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "keyboard", "modifiers": 0, "keys": [4]})
+        key_report = bytes([0, 0, 4, 0, 0, 0, 0, 0])
+        frames = self.hub_frames(lambda items: (pico_firmware.KEYBOARD, key_report) in items, timeout=2)
+        self.assertIn((pico_firmware.KEYBOARD, key_report), frames)
+        observed = self.wait_for(lambda value: value["ready"])
+        self.assertEqual(observed["evidence"]["host_attachment"]["state"], "configured")
+        self.assertIs(observed["evidence"]["transport_ready"], True)
+        self.assert_effect_unobserved(observed)
 
     def test_reconnect_invalidates_status_and_release_precedes_input(self):
         ready = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB
@@ -1780,9 +1948,20 @@ class InputEmulatorStatusTest(unittest.TestCase):
         self.emulator_says(1, pico_firmware.STATUS_HUB)
         observed = self.wait_for(lambda value: value["state"] != "no_status")
         self.assertEqual((observed["ready"], observed["state"]), (False, "not_enumerated"))
+        # A fresh unconfigured report is not proof of physical detachment:
+        # attachment remains unknown while configuration is a measured negative.
+        self.assertEqual(observed["evidence"]["host_attachment"],
+                         {"state": "not configured", "attached": None, "configured": False, "suspended": None})
+        self.assertIs(observed["evidence"]["transport_ready"], False)
+        self.assert_effect_unobserved(observed)
+
         self.emulator_says(2, pico_firmware.STATUS_USB)
         observed = self.wait_for(lambda value: value["emulator"]["sequence"] == 2)
         self.assertEqual((observed["ready"], observed["state"]), (False, "not_receiving"))
+        self.assertEqual(observed["evidence"]["host_attachment"],
+                         {"state": "configured", "attached": True, "configured": True, "suspended": None})
+        self.assertIs(observed["evidence"]["transport_ready"], False)
+        self.assert_effect_unobserved(observed)
 
     def test_status_goes_stale(self):
         self.emulator_says(1, pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB)
@@ -1791,6 +1970,14 @@ class InputEmulatorStatusTest(unittest.TestCase):
         observed = self.observe()
         self.assertEqual((observed["ready"], observed["state"]), (False, "stale"))
         self.assertGreater(observed["emulator"]["status_age_s"], 1.5)
+        evidence = observed["evidence"]
+        # The last valid frame remains diagnostic evidence, but its USB state is
+        # expired: current attachment, configuration and readiness are unknown.
+        self.assertEqual(evidence["last_valid_emulator_report"]["sequence"], 1)
+        self.assertEqual(evidence["host_attachment"],
+                         {"state": "unknown", "attached": None, "configured": None, "suspended": None})
+        self.assertIsNone(evidence["transport_ready"])
+        self.assert_effect_unobserved(observed)
 
     def test_absolute_pointer_frames(self):
         ws = WebSocket(self.server.port, "/control")

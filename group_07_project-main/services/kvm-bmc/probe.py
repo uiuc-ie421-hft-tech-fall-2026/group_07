@@ -19,12 +19,16 @@ from fans import FanError, fan_config  # noqa: E402  (fans.py sits beside this f
 
 
 class ProbeError(Exception):
-    pass
+    def __init__(self, message, kind=None):
+        super().__init__(message)
+        # A short static label the diagnostic dump can report without the message.
+        if kind is not None:
+            self.kind = kind
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
-        raise ProbeError("BMC redirected the Redfish request")
+        raise ProbeError("BMC redirected the Redfish request", kind="redirected")
 
 
 def read_config(path):
@@ -81,10 +85,26 @@ def read_config(path):
 
 def safe_redfish_path(link):
     if not isinstance(link, str) or not re.fullmatch(r"/redfish/v1(?:/[A-Za-z0-9_.~/-]*)?", link):
-        raise ProbeError("BMC returned an unsafe Redfish link")
+        raise ProbeError("BMC returned an unsafe Redfish link", kind="unsafe_link")
     if "//" in link or ".." in link.split("/"):
-        raise ProbeError("BMC returned an unsafe Redfish link")
+        raise ProbeError("BMC returned an unsafe Redfish link", kind="unsafe_link")
     return link
+
+
+def tracked_section(reads_log, read):
+    """One dump-section read remembering which entries of the dump's shared read log it caused.
+
+    The wrapper is a callable like the bare read, with a `reads` attribute the dumper can
+    collect afterwards — including the partial reads of a section that failed halfway.
+    """
+    def run():
+        mark = len(reads_log)
+        try:
+            return read()
+        finally:
+            run.reads = list(reads_log[mark:])
+    run.reads = []
+    return run
 
 
 # Console action -> Redfish ResetType values to try, in order of preference.
@@ -102,6 +122,9 @@ class RedfishClient:
         self.config = config
         self.transport = transport or self._request
         self.post_transport = post_transport or self._post
+        # While a dump section runs this is the dump's shared read log; otherwise None,
+        # so the poller's snapshot reads accumulate nothing.
+        self.reads_log = None
 
     def _opener(self):
         context = ssl.create_default_context() if self.config["verify_tls"] else ssl._create_unverified_context()
@@ -148,18 +171,24 @@ class RedfishClient:
         context = ssl.create_default_context() if self.config["verify_tls"] else ssl._create_unverified_context()
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                              urllib.request.HTTPSHandler(context=context), NoRedirect())
-        with opener.open(request, timeout=5) as response:
-            if response.status != 200:
-                raise ProbeError(f"BMC returned HTTP {response.status}")
-            data = response.read(1024 * 1024 + 1)
-            if len(data) > 1024 * 1024:
-                raise ProbeError("BMC response is too large")
+        try:
+            with opener.open(request, timeout=5) as response:
+                if response.status != 200:
+                    raise ProbeError(f"BMC returned HTTP {response.status}", kind="http_error")
+                data = response.read(1024 * 1024 + 1)
+                if len(data) > 1024 * 1024:
+                    raise ProbeError("BMC response is too large", kind="too_large")
+        except urllib.error.HTTPError as error:
+            raise ProbeError(f"BMC returned HTTP {error.code}", kind="http_error") from error
         return json.loads(data)
 
     def get(self, path):
-        result = self.transport(safe_redfish_path(path))
+        path = safe_redfish_path(path)
+        if self.reads_log is not None:
+            self.reads_log.append(path)
+        result = self.transport(path)
         if not isinstance(result, dict):
-            raise ProbeError("BMC returned a non-object resource")
+            raise ProbeError("BMC returned a non-object resource", kind="invalid_resource")
         return result
 
     def first_member(self, parent, key):
@@ -182,12 +211,31 @@ class RedfishClient:
         collection = self.get(link["@odata.id"])
         entries = collection.get("Members")
         if not isinstance(entries, list):
-            raise ProbeError("BMC returned an invalid collection")
+            raise ProbeError("BMC returned an invalid collection", kind="invalid_collection")
         resources = []
         for entry in entries[:limit]:
             if isinstance(entry, dict) and entry.get("@odata.id"):
-                resources.append(self.get(entry["@odata.id"]))
+                try:
+                    resources.append(self.get(entry["@odata.id"]))
+                except ProbeError:
+                    continue  # one broken member does not blind the rest of the collection
         return resources
+
+    def try_member(self, parent, key):
+        """first_member for telemetry: a resource the BMC answers badly (missing collection,
+        redirect, non-local reference) degrades to absent rather than blinding the rest.
+        Only transport failures propagate, so a dying BMC still fails the whole snapshot."""
+        try:
+            return self.first_member(parent, key)
+        except ProbeError:
+            return None
+
+    def try_members(self, parent, key, limit=64):
+        """members() with the same degradation: a broken collection contributes nothing."""
+        try:
+            return self.members(parent, key, limit)
+        except ProbeError:
+            return []
 
     @staticmethod
     def health(value):
@@ -228,7 +276,10 @@ class RedfishClient:
         link = chassis.get("Thermal") if isinstance(chassis, dict) else None
         if not isinstance(link, dict) or not link.get("@odata.id"):
             return []
-        thermal = self.get(link["@odata.id"])
+        try:
+            thermal = self.get(link["@odata.id"])
+        except ProbeError:
+            return []  # a broken Thermal resource means no thermal sensors, not blind telemetry
         sensors = []
         for index, item in enumerate((thermal.get("Temperatures") or [])[:48]):
             if not isinstance(item, dict):
@@ -259,12 +310,16 @@ class RedfishClient:
         return sensors
 
     def snapshot(self):
+        """Normalized telemetry. A BMC that answers but serves broken or missing resources
+        degrades piece by piece — absent fields, empty lists — because partial telemetry
+        beats none and the fan controller already treats a vanished sensor as failed.
+        A BMC that stops answering at all raises, and the cache goes stale instead."""
         root = self.get("/redfish/v1/")
-        system = self.first_member(root, "Systems")
-        chassis = self.first_member(root, "Chassis")
-        manager = self.first_member(root, "Managers")
+        system = self.try_member(root, "Systems")
+        chassis = self.try_member(root, "Chassis")
+        manager = self.try_member(root, "Managers")
         sensors = []
-        for item in self.members(chassis, "Sensors"):
+        for item in self.try_members(chassis, "Sensors"):
             entry = {
                 "id": self.short_string(item.get("Id")),
                 "name": self.short_string(item.get("Name")),
@@ -282,8 +337,8 @@ class RedfishClient:
             sensors = self.thermal_sensors(chassis)
         events = []
         for owner in (manager, system, chassis):
-            for log in self.members(owner, "LogServices", limit=8):
-                for entry in self.members(log, "Entries", limit=50):
+            for log in self.try_members(owner, "LogServices", limit=8):
+                for entry in self.try_members(log, "Entries", limit=50):
                     events.append({
                         "id": self.short_string(entry.get("Id")),
                         "ts": self.short_string(entry.get("Created"), 64),
@@ -306,16 +361,46 @@ class RedfishClient:
         }
 
     def dump_sections(self):
-        """Fresh reads for a diagnostic dump: a bounded summary, not a crawl of the whole tree."""
+        """Fresh reads for a diagnostic dump: a bounded summary, not a crawl of the whole tree.
+
+        Every section is wrapped so the wrapper's `reads` attribute afterwards lists the
+        Redfish resources the section read — even when it failed halfway. power, sensors
+        and sel all derive from one normalized telemetry read, so the resource reads
+        appear on the section that runs first (power) and the other two list no reads
+        of their own. Discovery (probe) is a separate, shallower set of reads.
+        """
+        reads_log = []
+
+        def tracked(read):
+            def armed():
+                previous = self.reads_log
+                self.reads_log = reads_log
+                try:
+                    return read()
+                finally:
+                    self.reads_log = previous
+            return tracked_section(reads_log, armed)
+
         def pick(resource, keys):
             return {key: resource.get(key) for key in keys if key in resource} if resource else None
 
         def inventory():
             root = self.get("/redfish/v1/")
-            system = self.first_member(root, "Systems")
-            chassis = self.first_member(root, "Chassis")
-            manager = self.first_member(root, "Managers")
-            return {
+            # Each top-level member degrades on its own: one missing, redirected or non-local
+            # branch costs that branch only, and the degradation is named in the payload.
+            degraded = {}
+
+            def member(key, label):
+                try:
+                    return self.first_member(root, key)
+                except ProbeError as error:
+                    degraded[label] = getattr(error, "kind", None) or "read_failed"
+                    return None
+
+            system = member("Systems", "system")
+            chassis = member("Chassis", "chassis")
+            manager = member("Managers", "manager")
+            result = {
                 "service": pick(root, ("RedfishVersion", "UUID", "Vendor", "Product")),
                 "system": pick(system, ("Id", "Name", "Manufacturer", "Model", "SKU", "SerialNumber",
                                         "PartNumber", "BiosVersion", "PowerState", "Status",
@@ -325,6 +410,9 @@ class RedfishClient:
                 "manager": pick(manager, ("Id", "Name", "ManagerType", "Model", "FirmwareVersion",
                                           "Status")),
             }
+            if degraded:
+                result["degraded"] = degraded
+            return result
 
         snapshot = {}
 
@@ -333,10 +421,10 @@ class RedfishClient:
                 snapshot.update(self.snapshot())
             return snapshot.get(key)
 
-        return [("inventory", inventory),
-                ("power", lambda: telemetry("power")),
-                ("sensors", lambda: telemetry("sensors")),
-                ("sel", lambda: {"events": telemetry("events")})]
+        return [("inventory", tracked(inventory)),
+                ("power", tracked(lambda: telemetry("power"))),
+                ("sensors", tracked(lambda: telemetry("sensors"))),
+                ("sel", tracked(lambda: {"events": telemetry("events")}))]
 
     def probe(self):
         root = self.get("/redfish/v1/")
