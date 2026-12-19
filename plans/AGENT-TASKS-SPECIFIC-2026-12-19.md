@@ -341,7 +341,7 @@
 
 <a id="con04"></a>
 
-- [ ] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
+- [x] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
   - **Open** — [`services/kvm-bmc-video/main.py`](../group_07_project-main/services/kvm-bmc-video/main.py) · [`tests/test_bmc_video.py`](../group_07_project-main/tests/test_bmc_video.py) → `ReloadTest` · [Short card](AGENT-TASKS-2026-12-19.md#con04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ReloadTest`
   - **Implement** — Use `services/kvm-bmc-video/main.py` and `tests/test_bmc_video.py`. Cover a viewer during unrelated reload, access narrowing, password-file rotation and zero-target idle to first eligible target. Preserve last-good behavior on malformed config.

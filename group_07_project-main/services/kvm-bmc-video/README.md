@@ -123,7 +123,10 @@ A malformed or unreadable edit keeps the last good configuration; the journal
 names only the error type because parser errors can quote a secret line, but a
 permission error also names the file it could not read. An in-flight viewer
 keeps the target definition it opened with and still owns that server's one
-ATEN session, while edits apply to new connections. Restarting with
+ATEN session for unrelated edits and credential rotation. An explicit change
+from control/full to read closes that viewer so its old write-capable input
+relay cannot outlive the new permission; it may reconnect as view-only.
+Other edits apply to new connections. Restarting with
 `sudo systemctl restart kvm-bmc-video` remains a fallback after correcting
 permissions: with the layout above the service starts even without an INI and
 loads the correct configuration as it appears.

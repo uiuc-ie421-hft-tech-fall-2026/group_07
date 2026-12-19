@@ -255,7 +255,7 @@
 
 <a id="con04"></a>
 
-- [ ] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
+- [x] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
   - **Implement** — Use `services/kvm-bmc-video/main.py` and `tests/test_bmc_video.py`. Cover a viewer during unrelated reload, access narrowing, password-file rotation and zero-target idle to first eligible target. Preserve last-good behavior on malformed config.
   - **Verify** — `make test-bmc-video` with a real loopback WebSocket dependency. Verify revoked input stops, unaffected session survival, correct reconnect credentials and idle readiness. No secret in output.
   - **Write up** — Session continuity results and hardware observations still owed under #2.
