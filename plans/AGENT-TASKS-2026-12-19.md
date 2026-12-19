@@ -378,7 +378,7 @@
 
 <a id="boot01"></a>
 
-- [ ] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
+- [x] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
   - **Implement** — In `src/netboot.cpp` and `tests/test_netboot_api.py` trace catalog mutations, default selection and actual firmware fetch separately. Document which identity is observable at each stage. Never attribute an anonymous firmware GET to the last signed-in user.
   - **Verify** — `make test-netboot test-netboot-toggle test-audit`. Change default, fail validation, disable, restore and fetch a fixture menu. Check actor/result and no collision with USB files.
   - **Write up** — Event examples for change, boot request and unknown client.
@@ -510,7 +510,7 @@
 
 <a id="usb02"></a>
 
-- [ ] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
+- [x] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
   - **Implement** — Use `firmware/pico-hid/code.py`, `src/hid_link.cpp` and `tests/test_pico_hid_protocol.py`. Exercise held modifiers and buttons through silence, UART corruption, close, reconnect and concurrent slow HTTP actions. Cover firmware 1.1 status and absolute pointer.
   - **Verify** — `make test-pico-hid test-kvm-api test-system`. Verify all-up before the next client can act, stale status clears and no stale pointer move survives. Measure simulated release latency separately.
   - **Write up** — Host test traces and on-device W07 criteria.
@@ -594,7 +594,7 @@
 
 <a id="inv01"></a>
 
-- [ ] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
+- [x] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
   - **Implement** — Use `services/kvm-hub/inventory_merge.py`, `hardware_profile.py` and `web/inventory_ui.js`. Add missing ID, duplicate identity, disagreement between FRU and SMBIOS and profile timeout cases. Preserve the source and age of each value and require an explicit link.
   - **Verify** — `make test-inventory test-hardware-profile` and `node --test tests/inventory_ui.test.cjs`. An ambiguous match must remain unlinked. A failed scan cannot erase manual values.
   - **Write up** — Field-level precedence and one conflicting sample.

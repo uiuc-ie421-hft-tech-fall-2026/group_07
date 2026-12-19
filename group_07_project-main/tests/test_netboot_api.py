@@ -1,13 +1,24 @@
 """Host-side netboot API integration tests; run after `make` on Linux."""
 
+import hashlib
+import importlib.util
+from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import socket
 import tempfile
+import threading
 import time
 import unittest
+import urllib.request
 
 from server_fixture import NETBOOT_HOST, ServerFixture
+
+
+BOOT_ASSET_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "boot_asset_server.py"
+spec = importlib.util.spec_from_file_location("boot_asset_server", BOOT_ASSET_SCRIPT)
+boot_assets = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(boot_assets)
 
 
 class NetbootApiTest(unittest.TestCase):
@@ -107,6 +118,117 @@ class NetbootApiTest(unittest.TestCase):
         self.assertEqual(json.loads(body)["image"]["id"], iscsi["id"])
         _, _, body = self.request("/api/boot-images")
         self.assertEqual(len(json.loads(body)["images"]), 4)
+
+    def test_selection_audit_stops_before_anonymous_firmware_fetch(self):
+        """Authenticated default selection, an anonymous firmware fetch, and actual boot are separate."""
+        password = "boot01-selection-password"
+        salt = b"boot01-selection-salt"
+        digest = hashlib.sha256(salt + password.encode()).hexdigest()
+        encoded = f"sha256${salt.hex()}${digest}"
+        with tempfile.TemporaryDirectory(prefix="boot01-auth-") as directory:
+            conf = Path(directory) / "auth.conf"
+            conf.write_text(f"operator:{encoded}:operator\n")
+            conf.chmod(0o600)
+            env = {"KVM_AUTH_DISABLED": "0", "KVM_AUTH_CONF": str(conf), "KVM_COOKIE_SECURE": "0"}
+            with ServerFixture(extra_env=env) as server:
+                status, headers, body = server.request("/api/auth/login", "POST", {
+                    "username": "operator", "password": password
+                })
+                self.assertEqual(status, 200, body)
+                cookie = headers["Set-Cookie"].split(";", 1)[0]
+                session = {"Cookie": cookie}
+
+                alpha_bytes = b"alpha boot image" * 32
+                beta_bytes = b"beta boot image" * 32
+                (server.images / "same-name.img").write_bytes(alpha_bytes)
+                (server.images / "beta.img").write_bytes(beta_bytes)
+
+                def import_local(filename, name):
+                    status, _, body = server.request("/api/boot-images/import", "POST", {
+                        "source": "local", "filename": filename, "name": name
+                    }, session)
+                    self.assertEqual(status, 201, body)
+                    return json.loads(body)["image"]
+
+                alpha = import_local("same-name.img", "Alpha boot")
+                beta = import_local("beta.img", "Beta boot")
+                self.assertNotEqual(alpha["id"], beta["id"])
+
+                def select(image):
+                    status, _, body = server.request("/api/boot/select", "POST", {"id": image["id"]}, session)
+                    self.assertEqual(status, 200, body)
+
+                def audit_records():
+                    path = server.root / "audit.jsonl"
+                    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+                select(alpha)
+                select(beta)
+                mutation_events = [event for event in audit_records() if event["action"] == "netboot_request"]
+                self.assertEqual([event["target"] for event in mutation_events],
+                                 ["/api/boot-images/import", "/api/boot-images/import",
+                                  "/api/boot/select", "/api/boot/select"])
+                for event in mutation_events:
+                    self.assertEqual((event["user"], event["via"], event["result"]),
+                                     ("operator", "api", "submitted"))
+
+                # `submitted` is request receipt, not route outcome: this 404 produces the same
+                # result word as the successful selection above. The catalog and generated menu,
+                # not that audit result, are the evidence of which default actually changed.
+                before_invalid = len(audit_records())
+                status, _, body = server.request("/api/boot/select", "POST", {"id": "missing"}, session)
+                self.assertEqual(status, 404, body)
+                invalid_events = audit_records()[before_invalid:]
+                self.assertEqual(len(invalid_events), 1)
+                self.assertEqual((invalid_events[0]["user"], invalid_events[0]["action"],
+                                  invalid_events[0]["target"], invalid_events[0]["result"]),
+                                 ("operator", "netboot_request", "/api/boot/select", "submitted"))
+
+                menu_path = server.root / "http" / "boot" / "menu.ipxe"
+                menu = menu_path.read_bytes()
+                self.assertIn(f"choose --default {beta['id']} ".encode(), menu)
+                self.assertIn(b"sanboot http://${boot-server}/boot-images/beta.img", menu)
+
+                # A USB media file may reuse the filename without entering the netboot catalog or
+                # changing the bytes the boot asset surface serves. The namespaces stay separate.
+                usb_dir = server.work / "uploads"
+                usb_dir.mkdir(exist_ok=True)
+                (usb_dir / "same-name.img").write_bytes(b"usb media, not the boot image")
+                status, _, body = server.request("/api/files", headers=session)
+                self.assertEqual(status, 200)
+                self.assertIn("same-name.img", json.loads(body))
+                images = json.loads(server.request("/api/boot-images", headers=session)[2])["images"]
+                alpha_entry = next(image for image in images if image["id"] == alpha["id"])
+                self.assertEqual(alpha_entry["size"], len(alpha_bytes))
+
+                # The real firmware surface is the dedicated asset server, not the authenticated
+                # control API. Give it the generated menu and fetch it twice with no cookie.
+                asset_server = ThreadingHTTPServer(
+                    ("127.0.0.1", 0), boot_assets.make_handler(server.images, menu_path))
+                asset_thread = threading.Thread(target=asset_server.serve_forever, daemon=True)
+                asset_thread.start()
+                before_firmware_fetch = audit_records()
+                try:
+                    asset_base = f"http://127.0.0.1:{asset_server.server_port}"
+                    for _ in range(2):
+                        with urllib.request.urlopen(asset_base + "/boot/menu.ipxe", timeout=3) as response:
+                            self.assertEqual(response.status, 200)
+                            anonymous_menu = response.read()
+                        self.assertIn(f"choose --default {beta['id']} ".encode(), anonymous_menu)
+                        self.assertIn(b"/boot-images/beta.img", anonymous_menu)
+                    with urllib.request.urlopen(asset_base + "/boot-images/same-name.img", timeout=3) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.read(), alpha_bytes)
+                finally:
+                    asset_server.shutdown()
+                    asset_server.server_close()
+                    asset_thread.join(timeout=3)
+
+                # The anonymous fetches add no audit record at all. In particular they cannot
+                # create an authenticated selection event or inherit the operator's identity.
+                self.assertEqual(audit_records(), before_firmware_fetch)
+                # Nothing in this trace observes the firmware executing the menu or the image
+                # booting. That requires independent target-side evidence.
 
     def test_rejects_unsafe_sources_and_keeps_catalog_unchanged(self):
         (self.images / "empty.img").touch()

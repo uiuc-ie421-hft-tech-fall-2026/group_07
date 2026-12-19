@@ -101,6 +101,13 @@ class Emulator:
         self.absolute = absolute  # None when boot.py did not add the absolute pointer
         self.clock = clock
         self.last_frame = clock()
+        # Each report is the complete state of its device. Track the three
+        # independent sources instead of treating any earlier press as held
+        # forever: an explicit all-up must not cause a redundant release after
+        # a later link loss, while one still-held button must cause exactly one.
+        self.keyboard_held = False
+        self.mouse_buttons = 0
+        self.absolute_buttons = 0
         self.held = False
         self.send_failed = False
         # The last absolute report. It always carries a position, so releasing
@@ -115,6 +122,9 @@ class Emulator:
         except OSError:
             self.send_failed = True  # target asleep or not enumerated yet; the hub will send again
 
+    def _update_held(self):
+        self.held = self.keyboard_held or bool(self.mouse_buttons) or bool(self.absolute_buttons)
+
     def release(self):
         self._send(self.keyboard, bytes(8))
         self._send(self.mouse, bytes(4))
@@ -122,24 +132,28 @@ class Emulator:
             self.absolute_report[0] = 0  # buttons up
             self.absolute_report[5] = 0  # no wheel
             self._send(self.absolute, bytes(self.absolute_report))
+        self.keyboard_held = False
+        self.mouse_buttons = 0
+        self.absolute_buttons = 0
         self.held = False
 
     def handle(self, kind, payload):
         self.last_frame = self.clock()
         if kind == KEYBOARD:
             self._send(self.keyboard, payload)
-            self.held = self.held or any(payload)
+            self.keyboard_held = any(payload)
         elif kind == MOUSE:
             self._send(self.mouse, payload)
-            self.held = self.held or bool(payload[0])
+            self.mouse_buttons = payload[0]
         elif kind == MOUSE_ABSOLUTE:
             if self.absolute is None:
                 return  # boot.py left the absolute pointer out: ignore it like an unknown type
             self.absolute_report[:] = payload
             self._send(self.absolute, payload)
-            self.held = self.held or bool(payload[0])
+            self.absolute_buttons = payload[0]
         elif kind == RELEASE_ALL:
             self.release()
+        self._update_held()
 
     def tick(self):
         """Call regularly. Returns True if the link is considered alive."""
