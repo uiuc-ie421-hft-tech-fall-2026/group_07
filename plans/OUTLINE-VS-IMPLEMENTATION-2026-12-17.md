@@ -46,7 +46,7 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). The Servers-panel power endpoint's authorization chain — session, role, per-target access, exact-match confirmation, audit — verified live on production 2026-12-18 (issue #6 record); actuation itself was already proven in the X10 acceptance pass. |
+| Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). The Servers-panel power endpoint's authorization chain — session, role, per-target access, exact-match confirmation, audit — verified live on production 2026-12-18 (issue #6 record); actuation itself was already proven in the X10 acceptance pass. CON06 ([#103](https://github.com/ShadoHax/ie421fa26/issues/103)) adds offline typed-name, fresh-role, per-target-versus-sidecar, swapped-endpoint and lost-reply proof; it claims no new live actuation. |
 | Sensors into the dashboard | **Live** | X9 temperatures/fans/voltages in the Monitoring panel. |
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
 | Serial-over-LAN available in UI | **Built**, backend partially live | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool. A bounded per-server browser surface is now merged — short sessions, role-gated input, no takeover. CON05 ([#64](https://github.com/ShadoHax/ie421fa26/issues/64)) tests current selection, authorization, endpoint drift, exact output cap and cleanup offline; the UI path still needs R05 on hardware. |

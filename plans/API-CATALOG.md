@@ -161,7 +161,7 @@ Browser calls under `/api/bmc` go to kvm-web (auth), which proxies to `kvm-bmc` 
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/hub/api/bmc/:server/power` | The selected server card calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
+| POST | `/hub/api/bmc/:server/power` | The selected server card makes the operator type the exact target name, then calls kvm-hub with JSON `{action, confirm: {server, host, endpoint, action}}`. Operators and admins with target access control or full can request `on`, `soft`, `reset`, `cycle` or `off`. A mismatched confirmation returns 409. The audited power tool returns the prior state and BMC reply. |
 | POST | `/hub/api/bmc/:server/serial` | JSON `{host, endpoint}` plus at most one of `key` or `text`. Any signed-in role may read the bounded serial screen where target access permits; sending a key or text needs operator/admin and target access control/full. Input text is printable ASCII without a leading tilde; busy sessions return 409 and the browser has no takeover path. |
 | POST | `/hub/api/memtest` | `{machine_id, transcript}` from one memtest run. Any signed-in role. Parses explicit evidence and, only for a unique locator matching the reviewed component map, returns a draft finding form; it records nothing. |
 | GET | `/api/bmc/health` | Loopback sidecar cache via authenticated kvm-web proxy; includes `configured`, `reachable`, `stale`, `observed_at`, power and firmware. |
