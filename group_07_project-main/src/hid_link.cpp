@@ -26,6 +26,8 @@ std::vector<uint8_t> g_rx;  // received bytes not yet parsed
 bool g_have_status = false;
 HidEmulatorStatus g_status;
 std::chrono::steady_clock::time_point g_status_at;
+uint8_t g_absolute_buttons = 0;  // buttons in the last absolute report accepted for the wire
+bool g_release_pending = false;  // an all-up was requested but has not provably reached the wire
 
 uint8_t crc8(const uint8_t *data, size_t length) {
     uint8_t crc = 0;
@@ -38,10 +40,24 @@ uint8_t crc8(const uint8_t *data, size_t length) {
     return crc;
 }
 
+enum class FrameWrite { written, full, failed };
+
+FrameWrite write_frame(int fd, uint8_t type, const uint8_t *payload, size_t length) {
+    std::vector<uint8_t> frame = hid_frame(type, payload, length);
+    ssize_t written = write(fd, frame.data(), frame.size());
+    if (written == static_cast<ssize_t>(frame.size())) return FrameWrite::written;
+    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return FrameWrite::full;
+    return FrameWrite::failed;  // a partial frame cannot be completed without corrupting framing
+}
+
 void close_link_locked() {
     if (g_fd >= 0) close(g_fd);
     g_fd = -1;
     g_rx.clear();  // a reopened line starts a new frame
+    // Whatever the old link proved about firmware and pressed buttons ended
+    // with the file descriptor. A fast replug must earn both back.
+    g_have_status = false;
+    g_absolute_buttons = 0;
 }
 
 bool open_link_locked() {
@@ -59,26 +75,56 @@ bool open_link_locked() {
         tty.c_cflag &= ~static_cast<tcflag_t>(CRTSCTS | CSTOPB | PARENB);
         if (tcsetattr(fd, TCSANOW, &tty) != 0) { close(fd); return false; }
     }
+    // Release is the first frame on every newly opened link. If it cannot be
+    // written, input is not allowed to overtake it; the next attempt opens and
+    // tries the release again.
+    if (write_frame(fd, HID_FRAME_RELEASE_ALL, nullptr, 0) != FrameWrite::written) {
+        close(fd);
+        return false;
+    }
+    g_release_pending = false;
+    g_absolute_buttons = 0;
     struct stat info{};
     g_readable = fstat(fd, &info) == 0 && !S_ISREG(info.st_mode);
     g_fd = fd;
     return true;
 }
 
+bool flush_release_locked();
+
 bool send_locked(uint8_t type, const uint8_t *payload, size_t length) {
-    if (!g_enabled || !open_link_locked()) return false;
-    std::vector<uint8_t> frame = hid_frame(type, payload, length);
-    ssize_t written = write(g_fd, frame.data(), frame.size());
-    if (written == static_cast<ssize_t>(frame.size())) return true;
-    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return false;  // drop, keep the link
-    // A partial frame or a hard error: reopen on the next send so framing restarts cleanly.
-    close_link_locked();
+    if (!g_enabled) return false;
+    // Release is a state transition, not another sample in the input stream.
+    // Input may not overtake a release that is still waiting for serial space.
+    if (type != HID_FRAME_RELEASE_ALL && g_release_pending && !flush_release_locked()) return false;
+    if (!open_link_locked()) return false;
+    FrameWrite result = write_frame(g_fd, type, payload, length);
+    if (result == FrameWrite::written) return true;
+    if (result == FrameWrite::full) return false;  // drop, keep the link
+    close_link_locked();  // a hard error or a partial frame: framing restarts on reopen
     return false;
 }
 
 bool send(uint8_t type, const uint8_t *payload, size_t length) {
     std::lock_guard<std::mutex> lock(g_mutex);
     return send_locked(type, payload, length);
+}
+
+// Unlike an input report, a release is a state transition rather than a stream
+// sample. Dropping it because the serial buffer is momentarily full would leave
+// the old state held while later keepalives suppress the firmware watchdog, so
+// it is retried until one complete frame is accepted by the wire.
+bool flush_release_locked() {
+    if (!g_release_pending) return true;
+    if (!send_locked(HID_FRAME_RELEASE_ALL, nullptr, 0)) return false;
+    g_release_pending = false;
+    g_absolute_buttons = 0;
+    return true;
+}
+
+bool request_release_locked() {
+    g_release_pending = true;
+    return flush_release_locked();
 }
 
 // Status frames out of g_rx. Anything else (noise, a frame type this hub does
@@ -134,6 +180,31 @@ bool status_locked(HidEmulatorStatus &status) {
     return true;
 }
 
+bool firmware_at_least(const HidEmulatorStatus &status, uint8_t major, uint8_t minor) {
+    return status.version_major > major ||
+           (status.version_major == major && status.version_minor >= minor);
+}
+
+// An absolute position is meaningful only on firmware that has attested to
+// the extra HID device. The attestation must be fresh: a stale or pre-loss
+// status is diagnostic evidence, never permission to keep using a capability
+// the current emulator may not have. Hold g_mutex.
+bool absolute_pointer_capable_locked() {
+    HidEmulatorStatus status;
+    if (!status_locked(status)) return false;
+    if (status.age_s * 1000 > HID_STATUS_STALE_MS) return false;
+    return (status.flags & HID_STATUS_ABSOLUTE) != 0 && firmware_at_least(status, 1, 1);
+}
+
+// If a button-down absolute report reached the wire but the capability is no
+// longer current, use the positionless release-all rather than an absolute
+// report the current emulator has not attested to. Retrying on every poll is
+// deliberate: a transiently full serial buffer must not make the release lost.
+void release_held_absolute_if_uncertain_locked() {
+    if (!g_absolute_buttons || absolute_pointer_capable_locked()) return;
+    request_release_locked();
+}
+
 // What the emulator side of the link looks like, most basic problem first.
 const char *link_state_locked(const HidEmulatorStatus *status) {
     if (!open_link_locked()) return "closed";
@@ -171,9 +242,7 @@ bool hid_uart_init() {
     if (!opened) {
         std::cerr << "Warning: input emulator link " << g_path << " is not available: "
                   << std::strerror(errno) << std::endl;
-    } else {
-        hid_uart_release_all();  // start from a known state after a hub restart
-    }
+    }  // opening the link already wrote release-all as its first frame
     return true;
 }
 
@@ -196,7 +265,7 @@ bool hid_uart_ready() {
 void hid_uart_close() {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_fd >= 0) {
-        send_locked(HID_FRAME_RELEASE_ALL, nullptr, 0);
+        request_release_locked();
         close_link_locked();
     }
 }
@@ -204,6 +273,8 @@ void hid_uart_close() {
 void hid_uart_poll() {
     std::lock_guard<std::mutex> lock(g_mutex);
     poll_locked();
+    release_held_absolute_if_uncertain_locked();
+    flush_release_locked();
 }
 
 bool hid_uart_status(HidEmulatorStatus &status) {
@@ -251,9 +322,20 @@ bool hid_uart_mouse_absolute(uint8_t buttons, uint16_t x, uint16_t y, int8_t whe
     uint8_t report[6] = {buttons, static_cast<uint8_t>(x & 0xFF), static_cast<uint8_t>(x >> 8),
                          static_cast<uint8_t>(y & 0xFF), static_cast<uint8_t>(y >> 8),
                          static_cast<uint8_t>(wheel)};
-    return send(HID_FRAME_MOUSE_ABSOLUTE, report, sizeof(report));
+    std::lock_guard<std::mutex> lock(g_mutex);
+    poll_locked();
+    if (!absolute_pointer_capable_locked()) {
+        release_held_absolute_if_uncertain_locked();
+        return false;
+    }
+    if (!send_locked(HID_FRAME_MOUSE_ABSOLUTE, report, sizeof(report))) return false;
+    g_absolute_buttons = buttons;
+    return true;
 }
 
-bool hid_uart_release_all() { return send(HID_FRAME_RELEASE_ALL, nullptr, 0); }
+bool hid_uart_release_all() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return request_release_locked();
+}
 
 bool hid_uart_keepalive() { return send(HID_FRAME_KEEPALIVE, nullptr, 0); }
