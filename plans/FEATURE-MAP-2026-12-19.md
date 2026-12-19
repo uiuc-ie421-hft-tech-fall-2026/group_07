@@ -82,7 +82,7 @@ This maps the reviewed `1e451cf` code and the `a19176d14592` deployment. Task li
 | S7 · BIOS optimize | Software with review gate. Require reliable retained settings. | [FAN06](AGENT-TASKS-2026-12-19.md#fan06) | R12 |
 | S8 · site map | Physical layout and navigation proof pending. | [INV07](AGENT-TASKS-2026-12-19.md#inv07) | W09 R09 |
 | S9 · USB extras | Dual gadget LUN and serial ACM are unbuilt optional work. | [USB06](AGENT-TASKS-2026-12-19.md#usb06) [USB07](AGENT-TASKS-2026-12-19.md#usb07) | Later |
-| R1 · chip sparing | Research only. Avoid unsupported component diagnoses. | [OPT04](AGENT-TASKS-2026-12-19.md#opt04) | None |
+| R1 · chip sparing | Research only. [OPT04 #78](https://github.com/ShadoHax/ie421fa26/issues/78) adds the evidence ladder, remediation separation, and R1 revisit criteria in [02-chip-sparing-mapout.md](08-memory-diagnostics/02-chip-sparing-mapout.md); zero repair tools exist. Avoid unsupported component diagnoses. | [OPT04](AGENT-TASKS-2026-12-19.md#opt04) | None |
 | R2 · JTAG | Feasibility and discovery only. | [OPT05](AGENT-TASKS-2026-12-19.md#opt05) | Conditional |
 | R3 · Android IR | Notes only and shelved with S4. | [OPT03](AGENT-TASKS-2026-12-19.md#opt03) | Later |
 | R4 · datacenter science | Complete [primer](../group_07_project-main/docs/datacenter-science.md) and [references](../group_07_project-main/docs/references.md). | [OPT05](AGENT-TASKS-2026-12-19.md#opt05) | None |
