@@ -382,6 +382,24 @@ class VirtualMediaSession:
         return 204, {}, b""
 
 
+class RedirectingVirtualMediaSession(VirtualMediaSession):
+    """Firmware whose canonical resource spellings carry a trailing slash."""
+
+    def request(self, path, data=None, headers=None, timeout=None, method=None):
+        if data is None and method in (None, "GET"):
+            if path == "/redfish/v1/":
+                return super().request(path, data, headers=headers, timeout=timeout, method=method)
+            if not path.endswith("/"):
+                return 301, {"Location": "https://10.0.0.9" + path + "/"}, b""
+            return super().request(path[:-1] or "/", data, headers=headers, timeout=timeout, method=method)
+        if method == "PATCH" and path.endswith("/"):
+            body = json.loads(data)
+            self.writes.append((method, path, body))
+            self.tree[path[:-1]].update(body)
+            return 204, {}, b""
+        return super().request(path, data, headers=headers, timeout=timeout, method=method)
+
+
 def rf_client(session):
     return redfish.RedfishClient({"host": "10.0.0.9", "user": "a", "password": "b"}, session=session,
                                  base="https://10.0.0.9")
@@ -524,6 +542,20 @@ class RedfishVirtualMediaTest(unittest.TestCase):
         redfish.eject_media(client)
         self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1",
                                               {"Image": None, "Inserted": False}))
+
+    def test_patch_uses_the_same_origin_resource_found_through_a_get_redirect(self):
+        session = RedirectingVirtualMediaSession(tree(actions=False))
+        client = rf_client(session)
+        image = "http://10.0.0.5/a.iso"
+        redfish.insert_media(client, vmedia.parse_image(image))
+        self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1/",
+                                              {"Image": image, "Inserted": True}))
+        redfish.eject_media(client)
+        self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1/",
+                                              {"Image": None, "Inserted": False}))
+        status = redfish.virtual_media_status(client)
+        cd = next(device for device in status["devices"] if device["id"] == "CD1")
+        self.assertEqual(cd["resource"], "/redfish/v1/Managers/1/VirtualMedia/CD1")
 
     def test_virtual_media_under_the_system(self):
         status = redfish.virtual_media_status(rf_client(VirtualMediaSession(tree(where="system"))))

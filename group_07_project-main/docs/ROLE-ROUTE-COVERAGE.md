@@ -79,8 +79,8 @@ outside. No session cookie is involved anywhere in this chain.
 - **Monitor token** — `GET /api/bmc/health` and `/api/bmc/sensors` also accept the
   `X-KVM-Monitor-Token` header for read-only monitoring; it buys nothing anywhere else.
 - **WHEP video token** — `POST /whep/hdmi/whep` on mediamtx: the edge's forward_auth accepts the
-  short-lived token from `GET /api/video/token` only when the forwarded URI is under `/whep/`;
-  it is never a session substitute.
+  short-lived token from `GET /api/video/token` only for the HDMI offer and its session resource.
+  The `/whep/webcam/whep` route uses a signed-in browser session.
 - **Boot-network bearer** — `POST /api/inventory/report`: the edge proxies it without the
   session gate but stamps `X-KVM-Boot-IP`; kvm-web requires the boot bearer *and* a client
   address on the boot subnet. Cookies never grant access here.

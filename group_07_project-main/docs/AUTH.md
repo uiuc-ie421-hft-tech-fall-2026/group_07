@@ -22,9 +22,9 @@ MediaMTX's WHEP HTTP listener binds to `127.0.0.1:8889`. Its RTSP publisher bind
 
 ### Video tokens
 
-A player that cannot send the session cookie (an external WHEP client, a separate video window) can ask for a short-lived token with `GET /api/video/token` while signed in, as any role. The answer is `{url, token, expires_in}`, where `url` is `/whep/hdmi/whep?token=…` and `expires_in` is 60 seconds. Within that time the token may be used for any number of WHEP requests (the offer, then the `PATCH`/`DELETE` on the session resource MediaMTX returns, with `?token=` appended), and for nothing else:
+A player that cannot send the session cookie (an external WHEP client, a separate video window) can ask for a short-lived token with `GET /api/video/token` while signed in, as any role. The answer is `{url, token, expires_in}`, where `url` is `/whep/hdmi/whep?token=…` and `expires_in` is 60 seconds. Within that time the token may be used for HDMI WHEP requests (the offer, then the `PATCH`/`DELETE` on the session resource MediaMTX returns, with `?token=` appended). The independent `/whep/webcam/` reader requires a signed-in browser session:
 
-- Caddy's existing `forward_auth` still asks `/api/auth/verify`, which still accepts the session cookie exactly as before. Only when there is no valid session does it look for a token, and then only in the original request that Caddy reports in `X-Forwarded-Uri`: the path must be `/whep/` followed by plain segments (letters, digits, `-`, `_`, `.`; no empty, `.` or `..` segment, no `%` escapes), so it cannot clean to another route.
+- Caddy's existing `forward_auth` still asks `/api/auth/verify`, which still accepts the session cookie exactly as before. Only when there is no valid session does it look for a token, and then only in the original request that Caddy reports in `X-Forwarded-Uri`: the path must be `/whep/hdmi/whep` or its session resource, with only plain segments (letters, digits, `-`, `_`, `.`; no empty, `.` or `..` segment, no `%` escapes), so it cannot clean to another route.
 - kvm-web never accepts a video token as a session: every `/api/*` route, static file and socket still needs the cookie.
 - A token belongs to the session that asked for it and ends with it: signing out, or removing the account or changing its role, ends it at once. A session holds at most 8 unexpired tokens; asking for a ninth drops its oldest. Tokens are kept in memory only, so a kvm-web restart ends them all, and they are never written to the audit log.
 
@@ -79,7 +79,7 @@ The native `usb_client` connects through the hub over `wss://` with a hub token 
 | POST | `/api/auth/login` `{username,password}` | public; creates session cookie |
 | POST | `/api/auth/logout` | clears session and cookie |
 | GET | `/api/auth/me` | session; `{user, role}` |
-| GET | `/api/auth/verify` | `204` / `401` for Caddy `forward_auth`; session cookie, or a video token on a `/whep/` request |
+| GET | `/api/auth/verify` | `204` / `401` for Caddy `forward_auth`; session cookie, or a video token on an HDMI WHEP request |
 | POST | `/api/auth/confirm` `{action,ttl_s?}` | session; one-time confirmation token |
 | GET | `/api/video/token` | session, any role; `{url, token, expires_in}` for WHEP only |
 | GET | `/api/audit?limit=&action=` | session |

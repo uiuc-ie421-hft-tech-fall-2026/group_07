@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 
 import bmc_dump_fixture
 
@@ -155,6 +157,18 @@ class BmcProbeTest(unittest.TestCase):
             {"@odata.id": "/redfish/v1/Systems/1/Memory/Slot1"}]}), "Memory")
         self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": [
             {"@odata.id": "https://other.example/redfish/v1/Systems/1/Memory/DIMM_A1"}]}), "Memory")
+
+    def test_production_http_error_is_probe_error_and_optional_branch_degrades(self):
+        client = probe.RedfishClient(probe.read_config(self.config))
+        opener = mock.Mock()
+        opener.open.side_effect = urllib.error.HTTPError(
+            "https://192.168.67.10/redfish/v1/Missing", 404, "Not Found", {}, None)
+        with mock.patch.object(probe.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaises(probe.ProbeError) as caught:
+                client.get("/redfish/v1/Missing")
+            self.assertEqual(caught.exception.kind, "http_error")
+            parent = {"Missing": {"@odata.id": "/redfish/v1/Missing"}}
+            self.assertIsNone(client.try_member(parent, "Missing"))
 
     def test_disabled_missing_and_bad_permissions(self):
         missing = Path(self.temp.name) / "missing.conf"

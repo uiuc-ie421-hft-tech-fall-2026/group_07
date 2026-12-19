@@ -95,8 +95,10 @@ class RedfishClient:
         token = base64.b64encode(f"{target.get('user', '')}:{target.get('password', '')}".encode()).decode()
         self.headers = {"Accept": "application/json", "Authorization": "Basic " + token, "OData-Version": "4.0"}
         self.cache = {}
+        self.read_redirects = {}
 
     def _send(self, path, body=None, method=None, extra_headers=None, reply_headers=None):
+        requested_path = path
         headers = dict(self.headers)
         headers.update(extra_headers or {})
         data = None
@@ -126,6 +128,8 @@ class RedfishClient:
             path = destination.path + ("?" + destination.query if destination.query else "")
         else:
             raise IpmiError("Redfish GET redirected too many times", "failed")
+        if path != requested_path:
+            self.read_redirects[requested_path] = path
         if reply_headers is not None:
             reply_headers.update({str(key).lower(): value for key, value in (response_headers or {}).items()})
         if status in (401, 403):
@@ -173,7 +177,10 @@ class RedfishClient:
     def patch(self, path, body):
         """PATCH, adding If-Match only when the BMC asks for it (HTTP 428): Supermicro X11 and later
         refuse a PATCH of Bios settings, and some account and boot resources, without one. The
-        ETag comes from a fresh GET; with none, If-Match: * (any version), which those BMCs accept."""
+        ETag comes from a fresh GET; with none, If-Match: * (any version), which those BMCs accept.
+        When a prior safe GET exposed the resource's same-origin canonical address, write there
+        directly rather than replaying the PATCH through a redirect."""
+        path = self.read_redirects.get(path, path)
         try:
             return self._send(path, body, method="PATCH")
         except IpmiError as error:

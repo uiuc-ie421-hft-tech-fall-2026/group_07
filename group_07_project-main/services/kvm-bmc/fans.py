@@ -513,6 +513,7 @@ class FanController:
         self.target_owner = None    # current-sidecar identity evidence, when ownership had to be established
         self.target_owner_at = None
         self.ownership_blocked = False  # a recovered record names another BMC: never write here
+        self.owner_evidence_invalid = False  # explicit damaged owner evidence must survive saves
         self.restore_pending = False    # a hand-back was attempted but has no confirming readback
         self.restore_fault = None       # the unresolved-restore fault currently shown in fault
         self.restore_target = None      # the mode hand-back most recently requested, while evidence is relevant
@@ -695,6 +696,7 @@ class FanController:
 
     def _ownership_invalid(self):
         self.ownership_blocked = True
+        self.owner_evidence_invalid = True
         self.restore_pending = True
         self.fault = ("The fan recovery ownership evidence is damaged; not touching this BMC; "
                       "check the original BMC directly")
@@ -772,7 +774,9 @@ class FanController:
             owner = self._identity_record(self.owner) if self.engaged else None
             if owner:
                 record["owner"] = owner
-            elif not self.engaged:
+            elif not self.engaged or self.owner_evidence_invalid:
+                # Missing owner evidence means a legacy record, while an explicit null means
+                # the recovery evidence itself was damaged. Preserve that distinction.
                 record["owner"] = None
             if self.observed_mode in SupermicroIpmiBackend.MODES:
                 record["observed_mode"] = self.observed_mode

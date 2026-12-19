@@ -763,6 +763,28 @@ class ControllerTest(unittest.TestCase):
             controller.tick(cool_server())
             self.assertEqual(backend.writes, [])
 
+    def test_damaged_owner_evidence_survives_a_profile_save_and_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"mode": "auto", "engaged": True, "saved_mode": "optimal",
+                                        "owner": "not-an-object"}))
+            first_backend = RecordingBackend("full")
+            first = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                       backend=first_backend, state_path=str(path))
+            first.configure(profile="cool")
+            saved = json.loads(path.read_text())
+            self.assertIn("owner", saved)
+            self.assertIsNone(saved["owner"])
+
+            second_backend = RecordingBackend("full")
+            restarted = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                           backend=second_backend, state_path=str(path))
+            self.assertTrue(restarted.engaged)
+            self.assertTrue(restarted.ownership_blocked)
+            self.assertEqual(second_backend.writes, [])
+            self.assertEqual(second_backend.events, [])
+            self.assertIn("ownership evidence is damaged", restarted.fault)
+
     def test_restart_identity_uses_hardware_evidence_when_present(self):
         def take_over(path, backend, host):
             harness = Harness(state_path=str(path), backend=backend, host=host)

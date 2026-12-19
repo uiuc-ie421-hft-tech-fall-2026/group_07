@@ -171,12 +171,15 @@ class RedfishClient:
         context = ssl.create_default_context() if self.config["verify_tls"] else ssl._create_unverified_context()
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                              urllib.request.HTTPSHandler(context=context), NoRedirect())
-        with opener.open(request, timeout=5) as response:
-            if response.status != 200:
-                raise ProbeError(f"BMC returned HTTP {response.status}", kind="http_error")
-            data = response.read(1024 * 1024 + 1)
-            if len(data) > 1024 * 1024:
-                raise ProbeError("BMC response is too large", kind="too_large")
+        try:
+            with opener.open(request, timeout=5) as response:
+                if response.status != 200:
+                    raise ProbeError(f"BMC returned HTTP {response.status}", kind="http_error")
+                data = response.read(1024 * 1024 + 1)
+                if len(data) > 1024 * 1024:
+                    raise ProbeError("BMC response is too large", kind="too_large")
+        except urllib.error.HTTPError as error:
+            raise ProbeError(f"BMC returned HTTP {error.code}", kind="http_error") from error
         return json.loads(data)
 
     def get(self, path):
