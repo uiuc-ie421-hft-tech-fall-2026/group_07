@@ -198,11 +198,11 @@ def _op_wait(web_session, inserted, wait):
 def _op_report(devices, config):
     image = share_url(config)
     cd = devices[OP_CD]
-    entry = {"id": "cd", "device": OP_CD, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
+    entry = {"id": str(OP_CD), "device": OP_CD, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
              "status_code": cd}
     if entry["inserted"] and image:
         entry["image"] = image
-    others = [{"id": f"device{number}", "device": number, "media_types": [],
+    others = [{"id": str(number), "device": number, "media_types": [],
                "inserted": status != vmedia.ATEN_NO_DISK, "status_code": status}
               for number, status in sorted(devices.items()) if number != OP_CD]
     return {"method": METHOD, "devices": [entry, *others],

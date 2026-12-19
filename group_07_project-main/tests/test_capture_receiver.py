@@ -21,10 +21,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MEDIAMTX = ROOT / "bin" / "mediamtx"
 REMOTE_CONFIG = ROOT / "config" / "mediamtx-remote.yml"
+WEBCAM_CONFIG = ROOT / "config" / "mediamtx-webcam.yml"
 
 STAND_IN = r"""#!/bin/bash
 printf 'called\n' >> "${STAND_IN_INVOCATIONS:?}"
 printf 'config=%s\npublishers=%s\n' "$1" "${MTX_PATHS_HDMI_PUBLISHIPS-unset}"
+if [[ "${KVM_CAPTURE_MODE:-local}" == webcam ]]; then
+    printf 'heartbeat=%s\nsnapshot=%s\npublish_url=%s\n' "$KVM_FRAME_HEARTBEAT" "$KVM_FRAME_SNAPSHOT" "$KVM_RTSP_PUBLISH_URL"
+fi
 """
 
 SDP = (b"v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=test\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
@@ -57,6 +61,7 @@ class StartScriptTest(unittest.TestCase):
             (self.tmp / folder).mkdir()
         shutil.copy(ROOT / "scripts" / "start_stream.sh", self.tmp / "scripts")
         shutil.copy(REMOTE_CONFIG, self.tmp / "config")
+        shutil.copy(WEBCAM_CONFIG, self.tmp / "config")
         shutil.copy(ROOT / "config" / "mediamtx.yml", self.tmp / "config")
         stand_in = self.tmp / "bin" / "mediamtx"
         stand_in.write_text(STAND_IN)
@@ -158,6 +163,27 @@ class StartScriptTest(unittest.TestCase):
                 self.assertEqual(said["publishers"], "unset")
                 self.assertEqual(Path(said["config"]).resolve(), (self.tmp / "config" / "mediamtx.yml").resolve())
                 self.assertEqual(result.stderr, "")
+
+    def test_webcam_mode_keeps_console_stream_and_frames_separate(self):
+        heartbeat = self.tmp / "last_frame"
+        snapshot = self.tmp / "last_frame.jpg"
+        heartbeat.touch()
+        snapshot.write_bytes(b"old console frame")
+        # A webcam does not use the HDMI-CSI bridge at all.
+        (self.tmp / "scripts" / "init_csi.sh").unlink()
+        result, said, count = self.run_script("webcam", KVM_FRAME_HEARTBEAT=str(heartbeat),
+                                              KVM_FRAME_SNAPSHOT=str(snapshot),
+                                              KVM_RTSP_PUBLISH_URL="rtsp://127.0.0.1:8554/hdmi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(count, 1)
+        self.assertEqual(Path(said["config"]), self.tmp / "config" / "mediamtx-webcam.yml")
+        self.assertEqual(said["publish_url"], "rtsp://127.0.0.1:8554/webcam")
+        self.assertEqual(said["heartbeat"], "/run/kvm/webcam_frame")
+        self.assertEqual(said["snapshot"], "/run/kvm/webcam_frame.jpg")
+        self.assertFalse(heartbeat.exists())
+        self.assertFalse(snapshot.exists())
+        self.assertRegex(WEBCAM_CONFIG.read_text(), r"(?m)^  webcam:$")
+        self.assertNotRegex(WEBCAM_CONFIG.read_text(), r"(?m)^  hdmi:$")
 
     def test_the_receiver_config_lets_only_the_hub_read(self):
         top, hdmi = remote_config()

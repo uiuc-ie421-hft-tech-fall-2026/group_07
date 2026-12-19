@@ -106,7 +106,19 @@ class IpmiClient:
                                  "events": bool(data["events"])}}
 
     def dump_sections(self):
-        """Fresh reads for a diagnostic dump, cheapest first. No users, LAN settings or secrets."""
+        """Fresh reads for a diagnostic dump, cheapest first. No users, LAN settings or secrets.
+
+        Every section wrapper remembers in its `reads` attribute which driver operations
+        the section caused, so the dump can say where each section came from."""
+        from probe import tracked_section
+        reads_log = []
+
+        def tracked(operation, read):
+            def labeled():
+                reads_log.append(operation)
+                return read()
+            return tracked_section(reads_log, labeled)
+
         def inventory():
             found = self.driver.inventory()
             return {"bmc": found.get("bmc"), "fru": found.get("fru")}
@@ -116,11 +128,11 @@ class IpmiClient:
             summary = {key: log.get(key) for key in ("entries", "percent_used", "overflow", "last_add_time")}
             return {**summary, "events": (log.get("events") or [])[:256]}
 
-        return [("power", self.driver.power_state),
-                ("chassis", getattr(self.driver, "chassis_status", lambda: None)),
-                ("inventory", inventory),
-                ("sensors", lambda: self.driver.sensors(thresholds=True)[:128]),
-                ("sel", sel)]
+        return [("power", tracked("power_state", self.driver.power_state)),
+                ("chassis", tracked("chassis_status", getattr(self.driver, "chassis_status", lambda: None))),
+                ("inventory", tracked("inventory", inventory)),
+                ("sensors", tracked("sensors(thresholds)", lambda: self.driver.sensors(thresholds=True)[:128])),
+                ("sel", tracked("event_log(last=256)", sel))]
 
     def power_action(self, action):
         from probe import ProbeError

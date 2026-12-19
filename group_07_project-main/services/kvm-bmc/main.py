@@ -141,9 +141,11 @@ class SnapshotCache:
             updated_at = self.updated_at
             error = self.error
         interval = self.config.get("poll_interval_s", 3)
-        stale = updated_at is None or self.clock() - updated_at > max(2 * interval, 5) or error is not None
+        age = None if updated_at is None else max(0.0, self.clock() - updated_at)
+        stale = updated_at is None or age > max(2 * interval, 5) or error is not None
         return {"configured": self.config["enabled"], "reachable": bool(data) and not stale,
-                "stale": stale, "observed_at": observed_at, "error": error,
+                "stale": stale, "observed_at": observed_at, "last_good_sample_at": observed_at,
+                "sample_age_s": None if age is None else round(age, 3), "error": error,
                 "protocol": self.config.get("prefer", "redfish") if self.config["enabled"] else None,
                 "power": data.get("power") if data else None,
                 "firmwareVersion": data.get("firmwareVersion") if data else None,
@@ -252,7 +254,7 @@ class Dumper:
                   "protocol": snapshot["protocol"],
                   "cache": {key: snapshot[key] for key in (
                       "reachable", "stale", "observed_at", "power", "firmwareVersion")},
-                  "sections": {}, "errors": {}, "skipped": [], "truncated": False}
+                  "sections": {}, "errors": {}, "origins": {}, "skipped": [], "truncated": False}
         sections = getattr(cache.client, "dump_sections", None)
         # The poller shares the BMC session; old BMCs answer one client at a time.
         with cache.client_lock:
@@ -265,6 +267,12 @@ class Dumper:
                 except Exception as error:  # one section failing must not lose the rest
                     kind = getattr(error, "kind", None)
                     result["errors"][name] = kind if isinstance(kind, str) else type(error).__name__
+                # Where the section's data came from, including the partial reads of a
+                # section that failed halfway. Bounded here; the reads themselves are
+                # already bounded by the section limits.
+                reads = getattr(read, "reads", None)
+                if isinstance(reads, list):
+                    result["origins"][name] = {"reads": [str(item)[:160] for item in reads[:64]]}
         result["duration_s"] = round(self.clock() - started, 1)
         return self.shrink(result)
 
@@ -289,6 +297,35 @@ class Dumper:
         return result
 
 
+def fan_state(cache, controller):
+    """Controller state plus the sidecar target and telemetry evidence it depends on.
+
+    The fan backend and the telemetry poller can use different protocols against the same
+    configured BMC. Keep those identities beside each other instead of letting a raw fan-duty
+    command or an old sensor sample look like proof of closed-loop control.
+    """
+    state = controller.state()
+    snapshot = cache.snapshot()
+    state["sidecar"] = {
+        "host": cache.config.get("host"),
+        "protocol": snapshot.get("protocol"),
+        "backend": state.get("backend"),
+        "driver": state.get("driver"),
+        "reachable": snapshot.get("reachable"),
+        "stale": snapshot.get("stale"),
+        "observed_at": snapshot.get("observed_at"),
+        "last_good_sample_at": snapshot.get("last_good_sample_at") or snapshot.get("observed_at"),
+        "sample_age_s": snapshot.get("sample_age_s"),
+        "error": snapshot.get("error"),
+    }
+    if snapshot.get("stale") or not snapshot.get("reachable"):
+        # fans.tick reaches the same conclusion on its next step; this response must not
+        # call the loop active merely because the controller has not seen the newer age yet.
+        state["closed_loop_active"] = False
+        state["sample_fresh"] = False
+    return state
+
+
 def handler_for(cache, fans=None, dumper=None):
     dumper = dumper or Dumper(cache)
 
@@ -299,7 +336,7 @@ def handler_for(cache, fans=None, dumper=None):
                 if fans is None or not cache.config.get("enabled"):
                     self.reply(503, {"error": "fans_unavailable"})
                 else:
-                    self.reply(200, fans.state())
+                    self.reply(200, fan_state(cache, fans))
                 return
             if parsed.path == "/thermal-policy" and not parsed.query:
                 if fans is None or not cache.config.get("enabled"):
@@ -450,14 +487,16 @@ def handler_for(cache, fans=None, dumper=None):
                 self.reply(400, {"error": "invalid_fan_settings"})
                 return
             try:
-                self.reply(200, fans.configure(mode=body.get("mode"), profile=body.get("profile")))
+                fans.configure(mode=body.get("mode"), profile=body.get("profile"))
+                self.reply(200, fan_state(cache, fans))
             except FanError as error:
                 self.fan_error(error)
 
         def fan_error(self, error):
             code = str(error)
             status = 403 if code in ("fan_control_disabled", "admin_required") else \
-                409 if code == "fan_duty_unsupported" else 400
+                409 if code in ("fan_duty_unsupported", "fan_restore_unconfirmed",
+                                "fan_ownership_uncertain") else 400
             self.reply(status, {"error": code, **({"detail": error.detail} if error.detail else {})})
 
         def post_thermal_policy(self):

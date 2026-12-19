@@ -422,9 +422,9 @@ class SupermicroX9Driver(SupermicroDriver):
         floppy_id, cd_id = vmedia.aten_device_ids(devices)
         cd = devices[cd_id]
         return {"method": "aten-smb",
-                "devices": [{"id": "cd", "device": cd_id, "media_types": ["CD"], "inserted": cd != vmedia.ATEN_NO_DISK,
-                             "status_code": cd},
-                            {"id": "floppy", "device": floppy_id, "media_types": ["Floppy", "USBStick"],
+                "devices": [{"id": str(cd_id), "device": cd_id, "media_types": ["CD"],
+                             "inserted": cd != vmedia.ATEN_NO_DISK, "status_code": cd},
+                            {"id": str(floppy_id), "device": floppy_id, "media_types": ["Floppy", "USBStick"],
                              "inserted": devices[floppy_id] != vmedia.ATEN_NO_DISK,
                              "status_code": devices[floppy_id]}],
                 "share": {"image": self._vm_url(config), "user_set": (config or {}).get("user_set")}

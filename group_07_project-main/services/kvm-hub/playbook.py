@@ -192,6 +192,15 @@ class Playbook:
                     and self.session.get("id") == session_id
                     and self.session.get("target") == target)
 
+    def _selected_power(self, target, actor):
+        overview, _ = self.hub.call("server_overview", {"server": target["server"], "events": 0},
+                                    caller={"name": "playbook:" + actor, "access": "read"})
+        chassis = overview.get("chassis") if isinstance(overview, dict) else None
+        state = chassis.get("power") if isinstance(chassis, dict) else None
+        if not isinstance(state, str) or not state:
+            raise ValueError("selected BMC did not report chassis power")
+        return {"state": state, "source": "selected-bmc"}
+
     def _verify(self, test, result, cookie, actor, target):
         """Repeat a read after the first test; never infer that a fault was repaired."""
         if result["status"] != "observed":
@@ -204,15 +213,14 @@ class Playbook:
             }
         try:
             if test["id"] == "check_power_state":
-                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    repeated = json.loads(response.read(1 << 20))
+                repeated = self._selected_power(target, actor)
                 first = result["data"]
-                if not isinstance(repeated, dict) or not isinstance(first, dict):
+                if not isinstance(first, dict):
                     raise ValueError("power endpoint returned an invalid object")
                 stable = repeated.get("state") == first.get("state") and repeated.get("source") == first.get("source")
                 return {"status": "confirmed" if stable else "changed", "data": repeated,
-                        "scope": "hub-console-unlinked", "local_led_attributed_to_target": False,
+                        "server": target["server"], "endpoint_revision": target["endpoint_revision"],
+                        "scope": "selected-bmc", "local_led_attributed_to_target": False,
                         "detail": "Power reading repeated." if stable else "Power reading changed between checks."}
             tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
             repeated, _ = self.hub.call(tool, {"server": target["server"]},
@@ -239,6 +247,10 @@ class Playbook:
         # Do not attribute an unlinked hub GPIO LED to the selected BMC target.
         observation = dict(local_observation)
         observation.pop("power", None)
+        memory = observation.get("memory_finding")
+        if (not target.get("inventory_id") or not isinstance(memory, dict)
+                or memory.get("machine_id") != target["inventory_id"]):
+            observation.pop("memory_finding", None)
         self._assert_target_current(target)
         try:
             overview, _ = self.hub.call("server_overview", {"server": target["server"], "events": 0},
@@ -246,8 +258,9 @@ class Playbook:
             observation["bmc_health"] = {"reachable": True, "stale": False}
             observation["bmc_sensors"] = (overview.get("sensors") or {}).get("problems", [])
             chassis = overview.get("chassis") if isinstance(overview, dict) else None
-            if isinstance(chassis, dict) and chassis.get("power") == "on":
-                observation["power"] = {"state": "on", "source": "selected-bmc"}
+            state = chassis.get("power") if isinstance(chassis, dict) else None
+            if isinstance(state, str) and state:
+                observation["power"] = {"state": state, "source": "selected-bmc"}
         except Exception:
             observation["bmc_health"] = {"reachable": False, "stale": True}
         return observation
@@ -276,14 +289,14 @@ class Playbook:
             if test["method"] == "manual":
                 return {"status": "needs_operator", "detail": "Run rescue-edac on the target rescue console."}
             if test["id"] == "check_power_state":
-                request = urllib.request.Request(self.auth_url + test["path"], headers={"Cookie": cookie})
-                with urllib.request.urlopen(request, timeout=8) as response:
-                    return {
-                        "status": "observed",
-                        "scope": "hub-console-unlinked",
-                        "local_led_attributed_to_target": False,
-                        "data": json.loads(response.read(1 << 20)),
-                    }
+                return {
+                    "status": "observed",
+                    "server": target["server"],
+                    "endpoint_revision": target["endpoint_revision"],
+                    "scope": "selected-bmc",
+                    "local_led_attributed_to_target": False,
+                    "data": self._selected_power(target, actor),
+                }
             tool = "get_event_log" if test["id"] == "read_bmc_events" else "get_sensors"
             data, _ = self.hub.call(tool, {"server": target["server"]},
                                     caller={"name": "playbook:" + actor, "access": "read"})

@@ -42,11 +42,27 @@ class LocalOnlyHub:
         raise RuntimeError("bmc unreachable")
 
 
+class PowerBmcHub(LocalOnlyHub):
+    """Selected-BMC power fixture; each server_overview consumes the next scripted state."""
+
+    def __init__(self, states, server="x9", target=None):
+        super().__init__(server=server, target=target)
+        self.states = list(states)
+
+    def call(self, name, arguments, caller):
+        self.calls.append((name, arguments, caller))
+        if name == "server_overview" and self.states:
+            state = self.states.pop(0)
+            return {"sensors": {"problems": []}, "chassis": {"power": state}}, []
+        raise RuntimeError("bmc unreachable")
+
+
 class MultiBmcHub:
     def __init__(self, targets):
         self.targets = {name: dict(cfg) for name, cfg in targets.items()}
         self.calls = []
         self.warning_servers = set(targets)
+        self.power_states = {}
         self.on_call = None
 
     def call(self, name, arguments, caller):
@@ -58,7 +74,10 @@ class MultiBmcHub:
         if name == "server_overview":
             problems = ([{"name": "VBAT", "unit": "V", "status": "warning"}]
                         if server in self.warning_servers else [])
-            return {"sensors": {"problems": problems}}, []
+            overview = {"sensors": {"problems": problems}}
+            if server in self.power_states:
+                overview["chassis"] = {"power": self.power_states[server]}
+            return overview, []
         if name == "get_event_log":
             return {"events": [{"event": f"{server} VBAT low"}]}, []
         if name == "get_sensors":
@@ -144,16 +163,18 @@ class PlaybookTest(unittest.TestCase):
                     return Response({"power": {"state": "off"}})
                 return Response({"state": "off", "source": "gpio_led"})
 
-            hub = LocalOnlyHub()
+            hub = PowerBmcHub(["off", "off", "off"])
             playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", side_effect=open_request):
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(session["state"], "observed")
             self.assertEqual(session["test"]["id"], "check_power_state")
-            self.assertEqual(session["result"]["data"]["state"], "off")
-            self.assertEqual(session["result"]["scope"], "hub-console-unlinked")
+            self.assertEqual(session["result"]["data"], {"state": "off", "source": "selected-bmc"})
+            self.assertEqual(session["result"]["scope"], "selected-bmc")
+            self.assertEqual(session["result"]["server"], "x9")
             self.assertFalse(session["local_led_attributed_to_target"])
-            self.assertEqual(len(calls), 3)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual([call[0] for call in hub.calls], ["server_overview"] * 3)
             self.assertEqual(session["verification"]["status"], "confirmed")
             self.assertTrue(all(cookie == "sid=local" for _, cookie in calls))
             self.assertNotIn("sid=local", (Path(directory) / "playbook.json").read_text())
@@ -164,14 +185,45 @@ class PlaybookTest(unittest.TestCase):
     def test_manual_test_does_not_run_a_command(self):
         with tempfile.TemporaryDirectory() as directory:
             observation = {"power": {"state": "on"}, "memory_finding": {
-                "confidence": 0.9, "evidence": ["ECC"]}}
-            playbook = Playbook(LocalOnlyHub(), "http://127.0.0.1:8000", directory)
+                "machine_id": "target-01", "confidence": 0.9, "evidence": ["ECC"]}}
+            playbook = Playbook(LocalOnlyHub(target={"host": "192.0.2.10", "access": "read",
+                                                   "inventory_id": "target-01"}),
+                                "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", return_value=Response(observation)) as opened:
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(opened.call_count, 1)
             self.assertEqual(session["state"], "needs_operator")
             self.assertEqual(session["test"]["id"], "collect_edac")
             self.assertEqual(session["verification"]["status"], "not_run")
+
+    def test_memory_finding_for_another_machine_is_not_attributed_to_the_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            observation = {"memory_finding": {"machine_id": "other-machine", "confidence": 0.9,
+                                              "evidence": ["ECC"]}}
+            playbook = Playbook(LocalOnlyHub(target={"host": "192.0.2.10", "access": "read",
+                                                   "inventory_id": "target-01"}),
+                                "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", return_value=Response(observation)):
+                preview = playbook.preview("sid=local", "operator")
+            self.assertEqual(preview["hypotheses"][0]["cause"], "unknown")
+
+    def test_selected_bmc_power_off_drives_and_answers_the_power_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({"lab-a": {"host": "192.0.2.1", "access": "read"}})
+            hub.warning_servers.clear()
+            hub.power_states["lab-a"] = "off"
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "on", "source": "gpio_led"}})):
+                preview = playbook.preview("sid=local", "operator", server="lab-a")
+                self.assertEqual(preview["hypotheses"][0]["cause"], "power_path")
+                self.assertEqual(preview["next_test"]["id"], "check_power_state")
+                session = playbook.start("sid=local", "operator", expected_test="check_power_state",
+                                         server="lab-a",
+                                         endpoint_revision=preview["target"]["endpoint_revision"])
+            self.assertEqual(session["result"]["data"], {"state": "off", "source": "selected-bmc"})
+            self.assertEqual(session["result"]["scope"], "selected-bmc")
+            self.assertEqual(session["verification"]["status"], "confirmed")
 
     def test_live_bmc_warning_runs_read_only_sensor_read(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -315,7 +367,7 @@ class PlaybookTest(unittest.TestCase):
             self.assertIn("no other target was compared", checked["outcome"]["detail"])
             self.assertEqual(len(hub.calls), calls)
 
-    def test_preview_uses_same_bmc_context_and_stale_choice_runs_nothing(self):
+    def test_preview_uses_same_bmc_context_and_stale_choice_runs_no_test(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = BmcHub()
             hub.call = self._warning_call(hub)
@@ -331,19 +383,14 @@ class PlaybookTest(unittest.TestCase):
 
     def test_changed_power_reading_is_not_claimed_as_confirmed(self):
         with tempfile.TemporaryDirectory() as directory:
-            readings = iter([{"state": "off", "source": "gpio_led"},
-                             {"state": "unknown", "source": "gpio_led"}])
-
             def open_request(request, timeout):
-                if request.full_url.endswith("observation"):
-                    return Response({"power": {"state": "off"}})
-                return Response(next(readings))
+                return Response({"power": {"state": "off"}})
 
-            playbook = Playbook(LocalOnlyHub(), "http://127.0.0.1:8000", directory)
+            playbook = Playbook(PowerBmcHub(["off", "off", "unknown"]), "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", side_effect=open_request):
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(session["verification"]["status"], "changed")
-            self.assertEqual(session["verification"]["data"]["state"], "unknown")
+            self.assertEqual(session["verification"]["data"], {"state": "unknown", "source": "selected-bmc"})
 
     def test_zero_or_multiple_targets_require_explicit_selection_with_zero_bmc_calls(self):
         with tempfile.TemporaryDirectory() as directory:

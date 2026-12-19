@@ -191,8 +191,9 @@ class X10WebCgiTest(unittest.TestCase):
         status = driver.virtual_media_status()
         self.assertEqual(status["method"], "aten-web-cgi")
         self.assertIn("VM1/CfgCD", status["fallback_reason"])
-        self.assertEqual(status["devices"][0], {"id": "cd", "device": 0, "media_types": ["CD"], "inserted": False,
+        self.assertEqual(status["devices"][0], {"id": "0", "device": 0, "media_types": ["CD"], "inserted": False,
                                                 "status_code": 255})
+        self.assertEqual(self.web.ops(), ["vm_status"], "a status call must not mount, unmount or configure media")
         self.assertEqual(self.web.requests[0][1], "/cgi/login.cgi")
         self.assertEqual(self.web.requests[-1][1], "/cgi/logout.cgi")
         probes = len(self.redfish.gets)
@@ -213,9 +214,11 @@ class X10WebCgiTest(unittest.TestCase):
         self.assertEqual(self.redfish.writes, [])
 
         status = driver.virtual_media_status()
-        self.assertEqual((status["devices"][0]["inserted"], status["devices"][0]["image"]), (True, IMAGE))
+        self.assertEqual((status["devices"][0]["id"], status["devices"][0]["device"],
+                          status["devices"][0]["inserted"], status["devices"][0]["status_code"],
+                          status["devices"][0]["image"]), ("0", 0, True, 4, IMAGE))
         self.assertEqual(status["share"], {"image": IMAGE, "user_set": False})
-        self.assertEqual(status["devices"][1]["device"], 1)
+        self.assertEqual((status["devices"][1]["id"], status["devices"][1]["device"]), ("1", 1))
 
         ejected = driver.unmount_virtual_media()
         self.assertEqual((ejected["method"], ejected["ejected"], ejected["inserted"]), ("aten-web-cgi", IMAGE, False))
