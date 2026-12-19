@@ -288,6 +288,14 @@ class X10DruAutoModeTest(unittest.TestCase):
         self.assertFalse(state["engaged"])
         self.assertEqual(self.board.mode, OPTIMAL)
         self.assertIn("A fan command failed", state["fault"])
+        # The refused raw duty command is not control evidence. The restore is complete only
+        # because the saved mode was written and then read back as optimal.
+        self.assertEqual((state["restore_pending"], state["restore_target"]), (False, "optimal"))
+        self.assertEqual(state["restore_confirmed_at"], state["observed_mode_at"])
+        self.assertEqual((state["observed_mode"], state["last_confirmed_mode"]), ("optimal", "optimal"))
+        self.assertTrue(state["last_confirmed_current"])
+        self.assertEqual((state["controller_owner"], state["closed_loop_active"]), ("bmc", False))
+        self.assertTrue(all(zone["written"] is None for zone in state["zones"]))
         writes = len(self.board.raw)
         self.rig.poll(5)  # advise mode writes nothing
         self.assertEqual(len(self.board.raw), writes)

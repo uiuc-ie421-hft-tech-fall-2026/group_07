@@ -147,7 +147,7 @@ rest of this document measures.
 |---|---|---|
 | Scripted probes producing normalized JSON | **Built** | Sidecar probe pipeline. |
 | One-click BMC inventory/schema dump | **Built** | Dump route added 2026-12-15 (67081a9). |
-| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17. Raw mode/duty writes verified live on the X10 2026-12-18 (acceptance pass, with restoration); the controller itself never ran live; X9 refuses duty writes. |
+| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17, target-bound restore-confirmation evidence added 2026-12-19. Raw mode/duty writes verified live on the X10 2026-12-18 (acceptance pass, with restoration); the controller itself never ran live; X9 refuses duty writes. |
 | Agent suggests but never silently disables protection | **Built** | Approval flow with 30-min recheck and revert-on-limit. |
 
 **Verdict: built end-to-end; the X10DRU live fan test is the single most valuable next step here.**
