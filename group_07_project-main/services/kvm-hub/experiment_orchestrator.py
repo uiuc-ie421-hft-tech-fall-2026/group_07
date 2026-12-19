@@ -1418,9 +1418,15 @@ class ExperimentOrchestrator:
 
     def status(self):
         self._expire()
+        # Which server experiments would bind to, for the UI's propose form. Best-effort: the
+        # sidecar can be down, and the list still answers honestly without it.
+        try:
+            watches = self.machine()
+        except ExperimentError:
+            watches = None
         with self.lock:
             return {"experiments": copy(self.state["experiments"][-20:][::-1]),
-                    "approval_ttl_s": self.approval_ttl}
+                    "approval_ttl_s": self.approval_ttl, "watches": watches}
 
     def get(self, experiment_id):
         self._expire()
