@@ -81,7 +81,7 @@ kvm.lab {
 		route {
 			# Gate every remaining route, including static files and WHEP. Besides the
 			# session cookie, kvm-web accepts a short-lived ?token= from GET /api/video/token,
-			# but only when X-Forwarded-Uri (set here by forward_auth) is a /whep/ path.
+			# but only when X-Forwarded-Uri (set here by forward_auth) is the HDMI WHEP offer or session.
 			forward_auth 127.0.0.1:8000 {
 				uri /api/auth/verify
 			}

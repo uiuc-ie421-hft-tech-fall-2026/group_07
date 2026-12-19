@@ -14,8 +14,8 @@
     <script src="edac_finding.js" defer></script>
     <script src="clock_observations_ui.js" defer></script>
     <script src="component_map_ui.js" defer></script>
-    <script src="console_status.js?v=multibmc1" defer></script>
-    <script src="overview.js?v=rescue2" defer></script>
+    <script src="console_status.js?v=usb01a" defer></script>
+    <script src="overview.js?v=usb01a" defer></script>
     <script src="playbook.js" defer></script>
     <script src="diagnostic_run_ui.js" defer></script>
     <script src="power_controls.js" defer></script>
@@ -26,7 +26,8 @@
     <script src="memory_findings_ui.js?v=memtest1" defer></script>
     <script src="memory_sel_ui.js" defer></script>
     <script src="bmc_monitoring.js" defer></script>
-    <script src="bmc_vmedia.js?v=boot1" defer></script>
+    <script src="vmedia_boot_evidence.js?v=boot2" defer></script>
+    <script src="bmc_vmedia.js?v=boot2" defer></script>
     <script src="fan_control.js?v=thermalid1" defer></script>
     <script src="thermal_camera.js" defer></script>
     <script src="iscsi_luns.js" defer></script>
@@ -661,8 +662,10 @@
                 <label for="bmc-vmedia-server">BMC target</label>
                 <select id="bmc-vmedia-server" class="text-input"></select>
                 <p id="bmc-vmedia-status" class="status-message" role="status" aria-live="polite">Checking virtual CD…</p>
+                <ul id="bmc-vmedia-evidence" class="note" aria-label="Virtual-media boot evidence" hidden></ul>
                 <label for="bmc-vmedia-image">ISO URL</label>
                 <input id="bmc-vmedia-image" class="text-input" type="url" autocomplete="off" spellcheck="false" />
+                <p id="bmc-vmedia-intent" class="note" aria-live="polite" hidden></p>
                 <p id="bmc-vmedia-hint" class="note"></p>
                 <div class="fan-settings">
                   <button id="bmc-vmedia-insert" class="btn" type="button">Insert ISO</button>
@@ -695,6 +698,7 @@
                   </label>
                 </div>
                 <p id="fan-mode-note" class="note"></p>
+                <ul id="fan-evidence" class="sensor-list fan-evidence" aria-label="Fan control evidence"></ul>
                 <ul id="fan-zones" class="sensor-list fan-zones" aria-label="Fan zones"></ul>
                 <ul id="fan-warnings" class="record-list" aria-label="Fan warnings"></ul>
                 <details class="fan-log">

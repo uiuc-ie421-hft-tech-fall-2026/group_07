@@ -22,6 +22,47 @@ def run(scenario, start, end, first, mode="hardware"):
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_review_separates_fault_classes_and_evidence_types(self):
+        case = dict(run("a", "2026-11-15T12:00:00Z", "2026-11-15T12:00:10Z", "collect_edac"), fault="hung_os")
+        repeat = dict(case, scenario_id="b", fault="Hung-OS")
+        replay = dict(case, scenario_id="c", mode="replay", fault="wont_boot")
+        incomplete = {"scenario_id": "d", "reasons": ["aborted"]}
+        report = evaluation.score({"runs": [case, repeat, replay], "incomplete": [incomplete]})
+        self.assertTrue(report["summary"]["minimum_hardware_runs_recorded"])
+        review = report["review"]
+        self.assertEqual(review["hardware"]["fault_classes"], ["hung_os"])
+        self.assertEqual(review["hardware"]["run_count"], 2)
+        self.assertEqual(review["replay"]["fault_classes"], ["wont_boot"])
+        self.assertEqual(review["incomplete"], [incomplete])
+        self.assertEqual(review["hardware_cases_awaiting_review"], ["a", "b"])
+        self.assertEqual(review["hardware"]["cases"][0]["evidence"], case["evidence"])
+        self.assertEqual(evaluation.score({"runs": [case, replay]})["review"]["hardware"]["distinct_fault_count"], 1)
+        second = dict(replay, mode="hardware", agent_first_test=None)
+        result = evaluation.score({"runs": [case, second]})["review"]
+        self.assertEqual(result["hardware"]["distinct_fault_count"], 2)
+        self.assertEqual(result["human_review_count_pending"], 2)
+        self.assertEqual(result["hardware"]["first_test_coverage"], 0.5)
+        self.assertEqual(result["hardware"]["accuracy_among_comparable"], 1)
+        self.assertIsNone(result["hardware"]["cases"][1]["accepted"])
+
+    def test_review_excludes_unknown_ids_from_comparisons(self):
+        from unittest.mock import patch
+        case = run("a", "2026-11-15T12:00:00Z", "2026-11-15T12:00:10Z", "check_power_state")
+        unknown = dict(case, scenario_id="b", expected_first_tests=["unknown"], agent_first_test="unknown")
+        result = evaluation.score({"runs": [case, unknown]})["review"]["hardware"]
+        self.assertEqual(result["distinct_fault_count"], 0)
+        self.assertEqual(result["observed_count"], 2)
+        self.assertEqual(result["comparable_coverage"], 0.5)
+        self.assertEqual(result["accepted_count"], 0)
+        self.assertEqual(result["accuracy_among_comparable"], 0)
+        self.assertEqual(result["cases"][1]["unrecognized_test_ids"], ["unknown"])
+        self.assertIsNone(result["cases"][1]["accepted"])
+        with patch.object(evaluation, "known_test_ids", return_value=None):
+            review = evaluation.score({"runs": [case]})["review"]
+        self.assertFalse(review["catalog_available"])
+        self.assertEqual(review["hardware"]["comparable_count"], 0)
+        self.assertIsNone(review["hardware"]["accuracy_among_comparable"])
+
     def test_two_hardware_faults_and_first_test_rate(self):
         report = evaluation.score({"runs": [
             run("memory-fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "collect_edac"),
@@ -116,6 +157,38 @@ class EvaluationTest(unittest.TestCase):
             self.assertEqual(report["summary"]["replay_agent_first_test_correct_rate"], 1)
             self.assertEqual(report["runs"][0]["time_to_recovery_s"], 90)
             self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
+
+    def test_realistic_boot_traces_use_triage_and_only_fresh_os_evidence(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            import replay_boot
+        for name, trace in replay_boot.TRACES.items():
+            with self.subTest(name=name), patch.object(replay_boot.triage, "recommend",
+                                                       wraps=replay_boot.triage.recommend) as recommend:
+                document = replay_boot.replay(trace, name)
+                self.assertEqual(recommend.call_count, len(trace))
+                report = evaluation.score(document)
+                self.assertEqual(report["summary"]["hardware_run_count"], 0)
+                if name in ("baseline", "healthy"):
+                    row, = report["runs"]
+                    self.assertEqual(row["mode"], "replay")
+                    self.assertEqual(row["time_to_recovery_s"], 90)
+                    self.assertEqual(row["agent_first_test"], "read_bmc_events")
+                    self.assertEqual(row["intervals_s"]["detection_s"], 5)
+                else:
+                    self.assertEqual(report["runs"], [])
+                    item, = document["incomplete"]
+                    self.assertEqual(item["record"]["mode"], "replay")
+                    self.assertNotIn("recovered_at", item["record"])
+                    if name in ("blank", "unrelated", "stale-error"):
+                        self.assertNotIn("detected_at", item["record"])
+                        self.assertEqual(document["replay_trace"][0]["cause"], "unknown")
+                    else:
+                        self.assertEqual(item["record"]["agent_first_test"], "read_bmc_events")
+        with self.assertRaisesRegex(ValueError, "increasing"):
+            replay_boot.replay([replay_boot.TRACE[1], replay_boot.TRACE[0]])
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            replay_boot.replay([(*replay_boot.TRACE[0], "false")])
 
     def test_replay_requires_detection_then_an_os_banner(self):
         import unittest.mock

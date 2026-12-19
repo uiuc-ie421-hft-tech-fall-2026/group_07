@@ -22,40 +22,70 @@ TRACE = (
 )
 
 
-def replay(trace=TRACE):
-    scenario = "wont-boot-replay"
+# A fourth field marks the entire observation (including any OS probe) as stale.
+TRACES = {
+    "baseline": TRACE,
+    "no-device": TRACE[:1],
+    "unrelated": (("2026-12-01T12:00:05Z", "Booting from disk", False), TRACE[-1]),
+    "blank": (("2026-12-01T12:00:05Z", "", False), TRACE[-1]),
+    "stale-error": ((*TRACE[0], True), TRACE[-1]),
+    "stale-login": (TRACE[0], (*TRACE[-1], True)),
+    "kernel-only": TRACE[:2],
+    "healthy": (TRACE[0], ("2026-12-01T12:00:45Z", "login:", True, True), TRACE[-1]),
+}
+
+
+SCREEN_STATES = {"": "blank_or_asleep", "login:": "login_prompt", "Loading kernel": "kernel_boot",
+                 "Booting from disk": "bootloader", "No bootable device": "error_screen"}
+
+
+def replay(trace=TRACE, name="baseline"):
+    scenario = "wont-boot-replay" if name == "baseline" else f"wont-boot-replay-{name}"
     record = {"scenario_id": scenario, "mode": "replay", "fault": "wont_boot",
               "fault_injected_at": "2026-12-01T12:00:00Z",
               "expected_first_tests": ["read_bmc_events"],
               "recovery_criterion": "Simulated SSH login banner observed",
-              "evidence": ["evaluation/replay_boot.py#TRACE"]}
+              "evidence": [f"evaluation/replay_boot.py#TRACES/{name}"]}
     observations = []
-    for at, screen, ssh_banner in trace:
-        if type(ssh_banner) is not bool:
-            raise ValueError("ssh_banner must be a boolean")
-        observations.append({"at": at, "screen": screen, "ssh_banner": ssh_banner})
+    previous = score.timestamp(record["fault_injected_at"], "injection")
+    for at, screen, ssh_banner, *flags in trace:
+        stale = flags[0] if flags else False
+        if type(ssh_banner) is not bool or type(stale) is not bool or len(flags) > 1:
+            raise ValueError("ssh_banner and stale must be boolean")
+        when = score.timestamp(at, "observation time")
+        if when <= previous:
+            raise ValueError("observations must follow injection in increasing time order")
+        previous = when
+        state = SCREEN_STATES.get(screen, "unknown")
+        observation = {"power": {"state": "on"}, "video_health": {"ok": True},
+                       "bmc_health": {"reachable": True, "stale": False},
+                       "screen": {"state": state, "text_lines": [screen], "stale": stale}}
+        decision = triage.recommend(observation)
+        observations.append({"at": at, "screen": screen, "ssh_banner": ssh_banner, "stale": stale,
+                             "first_test": decision["next_test"]["id"],
+                             "cause": decision["hypotheses"][0]["cause"]})
+        if stale:
+            continue
         if "detected_at" not in record:
-            if screen != "No bootable device" or ssh_banner:
-                continue
-            observation = {"power": {"state": "on"}, "video_health": {"ok": True},
-                           "bmc_health": {"reachable": True, "stale": False},
-                           "screen": {"state": "error_screen", "text_lines": [screen], "stale": False}}
-            decision = triage.recommend(observation)
-            record.update(detected_at=at, observation=observation, triage=decision,
-                          agent_first_test=decision["next_test"]["id"])
+            # Ground truth is independent of the agent's choice, which may be incorrect.
+            if screen == "No bootable device" and not ssh_banner:
+                record.update(detected_at=at, observation=observation, triage=decision,
+                              agent_first_test=decision["next_test"]["id"])
         elif ssh_banner:
             record.update(recovered_at=at, outcome="recovered")
             return {"runs": [record], "replay_trace": observations}
-    reason = "no simulated SSH banner" if "detected_at" in record else "boot failure not observed"
-    return {"runs": [], "incomplete": [{"scenario_id": scenario, "reasons": [reason]}],
+    reason = "no fresh simulated SSH banner" if "detected_at" in record else "boot failure not observed"
+    return {"runs": [], "incomplete": [{"scenario_id": scenario, "mode": "replay",
+                                         "reasons": [reason], "record": record}],
             "replay_trace": observations}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="save raw replay records to a new file")
+    parser.add_argument("--trace", choices=sorted(TRACES), default="baseline", help="synthetic observation sequence")
     args = parser.parse_args()
-    document = replay()
+    document = replay(TRACES[args.trace], args.trace)
     report = score.score(document)
     if args.output:
         try:

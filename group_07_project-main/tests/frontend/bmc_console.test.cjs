@@ -147,8 +147,9 @@ test("the page tells the dashboard each step, and once a viewer draws, with its 
   page.viewers[0].fire("connect");
   assert.deepEqual(page.posted, [message("connecting"), message("connected")]);
   page.viewers[0].fire("videoframe", { full: false });
+  assert.deepEqual(page.posted, [message("connecting"), message("connected"), message("partial"), message("active")]);
   page.viewers[0].fire("videoframe", { full: false });
-  assert.equal(page.posted.length, 3);
+  assert.equal(page.posted.length, 4);
   page.viewers[0].fire("videoframe", { full: true });
   assert.deepEqual(page.posted, [message("connecting"), message("connected"), message("partial"), message("active")]);
 });
@@ -185,17 +186,46 @@ test("the bridge's close code says which step failed", () => {
   assert.equal(page.posted.at(-1).data.detail, "no video updates arrived in 20 s after connection");
 });
 
-test("a connected viewer that never draws a full frame releases the X9 slot", () => {
+test("a connected viewer that never draws releases the X9 slot", () => {
   const page = loadPage();
   page.viewers[0].fire("connect");
-  page.viewers[0].fire("videoframe", { full: false });
   assert.deepEqual(page.delays(), [20000]);
   page.runTimer();
   assert.equal(page.viewers[0].disconnected, true);
   assert.deepEqual(page.states(), ["no-frame"]);
-  assert.match(page.posted.at(-1).data.detail, /only partial video updates/);
+  assert.match(page.posted.at(-1).data.detail, /no video updates arrived/);
   page.viewers[0].fire("videoframe", { full: true });
   assert.deepEqual(page.states(), ["no-frame"]);
+});
+
+test("painted subrect updates activate video without marking a shareable full frame", () => {
+  const { page, canvas, viewer } = pageWithCanvas();
+  viewer.fire("connect");
+  viewer.fire("videoframe", { full: false });
+  assert.deepEqual(page.states(), ["active"]);
+  assert.match(page.element("state").textContent, /video active/);
+  assert.equal(canvas.kvmCompleteFrame, undefined);
+  assert.deepEqual(page.delays(), []);
+});
+
+test("partial-only buffered reconnects keep the input lock and eventually report their timeout", () => {
+  const page = loadPage();
+  page.viewers[0].fire("videoframe", { full: true });
+  page.viewers[0].fire("disconnect", { code: 1006 });
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    page.runTimer();
+    const next = page.viewers[attempt];
+    next.fire("connect");
+    next.fire("videoframe", { full: false });
+    assert.equal(page.element("waiting").hidden, false);
+    assert.equal(next.viewOnly, true);
+    assert.deepEqual(page.delays(), [20000]);
+    page.runTimer();
+    assert.equal(next.disconnected, true);
+  }
+  assert.equal(page.element("waiting").hidden, true);
+  assert.equal(page.states().at(-1), "no-frame");
+  assert.match(page.posted.at(-1).data.detail, /only partial video updates/);
 });
 
 test("a viewer taken over or turned away tells the dashboard the BMC is busy", () => {

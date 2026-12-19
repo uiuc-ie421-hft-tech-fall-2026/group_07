@@ -6,13 +6,68 @@ Run `python3 evaluation/score.py runs.json --output report.json` from the projec
 
 Records may also carry the times of each stage (`detected_at`, `approved_at`, `action_at`) and an `outcome`. The scorer then reports detection, approval, action and verification intervals for that run. A top-level `incomplete` array lists runs that cannot be scored, each as `{"scenario_id", "reasons"}`; the summary counts and lists them (`incomplete_run_count`, `incomplete_runs`) rather than dropping them. The hub's hung-host recovery playbook writes this format (`GET /hub/api/agent/recovery/runs`; see `docs/HUNG-HOST-RECOVERY.md`).
 
+## Reading the review table
+
+The original `summary` counts runs. The separate `review.hardware` and `review.replay`
+tables count distinct named fault classes, observed choices and comparable choices.
+A missing or invalid fault label adds no class. Coverage divides the respective counts by
+completed runs in that mode. Accuracy divides accepted choices by comparable choices.
+A choice is comparable only if it and all expected tests are in the available catalog.
+Undefined rates are JSON `null`. Incomplete attempts appear separately.
+
+For example, two hardware trials of the same fault with one correct choice and one
+missing choice yield these fields in `review.hardware`:
+
+```json
+{"run_count":2,"distinct_fault_count":1,"observed_count":1,"comparable_count":1,
+ "accepted_count":1,"first_test_coverage":0.5,"accuracy_among_comparable":1.0}
+```
+
+Every hardware case is queued for human review. Check the cited evidence, the approved
+scope, the time source, actual recovery and first choice, and confirm two distinct
+faults before reporting acceptance. JSON alone does not establish live verification.
+
 ## Running T12 with `fault_run.py`
 
-`evaluation/fault_run.py` turns the T12 runs into a few commands. It needs the console's session cookie in `KVM_SESSION_COOKIE` (or `--cookie-file`), never on the command line, and it never approves anything.
+Freeze one reviewed plan per new run folder before any intervention. Use the [schema](plan.schema.json)
+and the synthetic [hung OS](plan-hung-os.json) and [boot](plan-boot.json) examples. Replace sample
+values with the reviewed target alias, scope reference, observer alias, UTC review time, expected
+first tests, recovery criterion and abort condition. Keep secrets, commands and console text out of plans.
+An operator must verify authorization and the actual target of any supplied command.
 
-- Fault 1, hung OS, through the hub's recovery playbook: `python3 evaluation/fault_run.py hung-os --hub https://<hub> --server x9-lab --expect check_power_state,read_bmc_events --inject "ssh <target> 'echo c | sudo tee /proc/sysrq-trigger'" --out runs/hung-os-1`. Without `--yes` it only checks that the hub watches the target and its OS check passes, and prints what it would do. With `--yes` it records the expected first tests, runs the injection command, records the injection time, and prints each state until the run ends. When the hub proposes the reset, it prints the Hub page link where a person approves or declines it. It then saves the hub's run records (`runs.json`), the session and its own notes in the new `--out` folder.
-- Fault 2, won't boot, or any fault timed by hand: `python3 evaluation/fault_run.py record --runs runs/manual.json --scenario wont-boot-1 --injected <UTC> --recovered <UTC or now> --expect check_power_state --first-test <the agent's first test> --criterion "<fixed before the run>" --evidence <file> ...`. It applies the scorer's checks before writing anything.
-- Score them together: `python3 evaluation/fault_run.py score runs/hung-os-1/runs.json runs/manual.json --output runs/report.json`. It says whether the two hardware runs M8 needs are there.
+1. Run `python3 evaluation/fault_run.py plan --plan review.json --out runs/case-1` offline.
+   It writes a read-only `reviewed-plan.json`. The identifier is SHA-256 of sorted compact JSON
+   after trimming text and normalizing fault and test IDs to lowercase with underscores.
+   Test IDs form a sorted set checked against the triage catalog. Compare the ID with your review
+   notes. The digest detects changes and does not authenticate the reviewer.
+2. For hung OS, preview with `python3 evaluation/fault_run.py hung-os --hub "$HUB" --server "$ALIAS" --plan review.json --out runs/case-1`.
+   Supply the session via `KVM_SESSION_COOKIE` or `--cookie-file`. Preview only reads status.
+   With separate approval, `--yes` records the plan and waits for manual injection or runs the
+   supplied `--inject` command. A person approves or declines a proposed reset in the Hub UI.
+   A started folder cannot be reused for a second injection.
+3. For a hand-timed case, use a separate frozen folder. Run
+   `python3 evaluation/fault_run.py record --plan boot-review.json --server "$ALIAS" --runs runs/case-2/runs.json --scenario "$CASE" --injected "$START" --recovered "$END" --first-test read_bmc_events --evidence notes/case-2.md`.
+   The default fault is `wont_boot`. Supply UTC times with seconds. Omit the first choice if unobserved.
+4. Score with `python3 evaluation/fault_run.py score runs/case-1/runs.json runs/case-2/runs.json --output runs/report.json`.
+
+For an unfinished manual attempt, replace `--recovered` and its time with
+`--outcome declined`, `--outcome aborted` or `--outcome unobserved`. Include `--stopped`
+when the stop time is known. Omit `--injected` if no injection was observed. For example,
+a declined attempt can end with `--outcome declined --stopped "$END" --evidence notes/decision.md`.
+A completed run has both UTC times in `runs`. A stopped attempt has an empty `runs` array
+and one `incomplete` item with a reason and a nested record of available observations.
+Use redacted relative references such as `notes/trial-1.md`. Never include command lines,
+tokens or console contents. The recorder creates each file once.
+
+Both paths require the original review file to match the frozen copy. The reviewed plan replaces
+the old `--expect` and `--criterion` arguments. Use a fresh folder for each new review.
+Existing run files can still be scored.
+
+Use a hub that exports session IDs and scenario IDs. The runner snapshots known IDs before
+intervention and saves only the new episode matching the target, fault, recorded injection,
+detection window and reviewed first tests. A timeout, missing join or ambiguous match produces
+one incomplete result and exit code 3. The hub retains its full history. Keep the observer and
+hub clocks synchronized and review the saved episode against the recovery criterion.
 
 `make test-evaluation` runs fault 1 end to end against the real hub API and the fake X9, with a stand-in for the person who approves.
 

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 
@@ -407,6 +408,15 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertEqual(code, 5)
         self.assertIn("ADDR is auto", reply["error"])
 
+        # restore is the startup path: with no lease it waits, but that wait is bounded.
+        os.environ["ISCSI_LUNS_ADDRESS_WAIT"] = "0.1"
+        self.addCleanup(os.environ.pop, "ISCSI_LUNS_ADDRESS_WAIT", None)
+        started = time.monotonic()
+        code, reply = self.run_helper("restore")
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(code, 5)
+        self.assertIn("ADDR is auto", reply["error"])
+
         (run / "http-host").write_text("192.168.66.7:8001\n")
         code, reply = self.run_helper("create", "auto-disk", "64")
         self.assertEqual(code, 0, reply)
@@ -414,7 +424,18 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertTrue(reply["target"].startswith("iscsi:hub:::1:"), reply["target"])
         self.assertIn("192.168.66.7:3260", self.tgt()["portals"])
 
-        # A new lease: kvm-netboot restarts, and kvm-iscsi (PartOf it) runs restore, which waits
+        # Once kvm-netboot publishes the next lease there is a short startup window before
+        # kvm-iscsi's restore runs. The desired portal is already 192.168.66.9, but tgt still
+        # listens on 192.168.66.7: list must say so instead of advertising the new one as healthy.
+        (run / "http-host").write_text("192.168.66.9:8001\n")
+        code, listing = self.run_helper("list")
+        self.assertEqual(code, 0)
+        self.assertEqual(listing["portal"], "192.168.66.9:3260")
+        self.assertEqual(listing["actualPortals"], ["192.168.66.7:3260"])
+        self.assertIn("192.168.66.7:3260", listing["problem"])
+        self.assertIn("192.168.66.9:3260", listing["problem"])
+
+        # kvm-netboot restarts after the loss, and kvm-iscsi (PartOf it) runs restore, which waits
         # for the new address and moves tgt's portal there.
         (run / "http-host").unlink()
         threading.Timer(0.6, lambda: (run / "http-host").write_text("192.168.66.9:8001\n")).start()
@@ -424,6 +445,9 @@ class IscsiLunsTest(unittest.TestCase):
         self.assertEqual(code, 0, reply)
         self.assertEqual(reply["portal"], "192.168.66.9:3260")
         self.assertEqual(self.tgt()["portals"], ["192.168.66.9:3260"])
+        code, listing = self.run_helper("list")
+        self.assertEqual((code, listing["problem"], listing["actualPortals"]),
+                         (0, "", ["192.168.66.9:3260"]))
 
     def test_rejects_a_config_others_can_change_and_ignores_linked_files(self):
         self.config.write_text("ISCSI_ENABLE=1\n")

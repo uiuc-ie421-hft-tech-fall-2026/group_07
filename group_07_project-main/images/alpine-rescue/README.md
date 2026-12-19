@@ -61,7 +61,7 @@ The target needs only the Pi's boot-network HTTP and NFS services. It does not d
 
 Optional `serial_console` (for example `ttyS1,115200`, the X9's COM2 behind its serial over LAN) adds `console=tty0 console=ttyS1,115200` to the kernel line and a login on that port: the overlay then carries Alpine's own `/etc/inittab` with one more `getty` line, and an `/etc/securetty` that also lists the port, so root can log in there as on `tty1`. Without it the overlay leaves both files as Alpine ships them. `scripts/rescue_nfs_test.py apply --serial-console ttyS1,115200` sets it (`off` removes it).
 
-`boot.ipxe` takes the hub's address from kvm-web's menu (`boot-server`, `boot-host`) when chained from it, and passes `kvm_rescue_server=${boot-host}` to the kernel; `rescue-work` mounts from that address instead of `NFS_SERVER`, so a new hub lease (netboot `ADDR=auto`) needs no rebuild.
+`boot.ipxe` takes the hub's address from kvm-web's menu (`boot-server`, `boot-host`) when chained from it, and passes `kvm_rescue_server=${boot-host}` to the kernel; `rescue-work` mounts from that address instead of `NFS_SERVER`, so a new hub lease (netboot `ADDR=auto`) needs no rebuild. The inventory and bench report helpers use the same kernel value for their verified HTTPS posts. For the chain itself, register the rescue while the boot listener is current: kvm-web stores hub-served `.ipxe` scripts as `http://hub/...` and expands that alias to the menu's current `boot-server`. A pre-alias literal is migrated at startup while it still matches the listener; if the lease already moved, re-import it once.
 
 | Output | Purpose |
 | --- | --- |

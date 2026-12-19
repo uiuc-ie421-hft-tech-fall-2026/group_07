@@ -39,11 +39,97 @@
       ]
     },
     {
+      "name": "legacy gadget status with UDC not attached",
+      "state": {"observation": {"input": {"transport": "gadget", "ready": false},
+                                "hardware": {"usb_udc_state": "not attached"}}},
+      "expected": [
+        ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The hub USB device port is not attached to a target."]
+      ]
+    },
+    {
+      "name": "bound gadget without an attached host",
+      "state": {"observation": {"input": {"transport": "gadget", "ready": false, "evidence": {
+        "transport": "gadget",
+        "configured_binding": {"state": "bound", "controller_available": true},
+        "host_attachment": {"state": "not attached", "attached": false, "configured": false, "suspended": false},
+        "local_transport": {"open": true, "keyboard_open": true, "mouse_open": true},
+        "transport_ready": false,
+        "last_valid_emulator_report": null,
+        "target_effect": {"keystroke": "unobserved", "evidence": null}
+      }}}},
+      "expected": [["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The bound USB gadget reports no attached host; this does not prove that the cable is absent."]]
+    },
+    {
+      "name": "USB device controller unavailable",
+      "state": {"observation": {"input": {"transport": "gadget", "ready": false, "evidence": {
+        "transport": "gadget",
+        "configured_binding": {"state": "unconfigured", "controller_available": false},
+        "host_attachment": {"state": "unavailable", "attached": false, "configured": false, "suspended": false},
+        "local_transport": {"open": false, "keyboard_open": false, "mouse_open": false},
+        "transport_ready": false,
+        "last_valid_emulator_report": null,
+        "target_effect": {"keystroke": "unobserved", "evidence": null}
+      }}}},
+      "expected": [["input_unavailable", "warn", "Keyboard and mouse output unavailable", "No USB device controller is available on the hub for keyboard and mouse output."]]
+    },
+    {
+      "name": "USB host suspended the gadget",
+      "state": {"observation": {"input": {"transport": "gadget", "ready": false, "evidence": {
+        "transport": "gadget",
+        "configured_binding": {"state": "bound", "controller_available": true},
+        "host_attachment": {"state": "suspended", "attached": true, "configured": false, "suspended": true},
+        "local_transport": {"open": true, "keyboard_open": true, "mouse_open": true},
+        "transport_ready": false,
+        "last_valid_emulator_report": null,
+        "target_effect": {"keystroke": "unobserved", "evidence": null}
+      }}}},
+      "expected": [["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The USB host has suspended the gadget, so input reports cannot flow now."]]
+    },
+    {
+      "name": "unknown USB host state leaves gadget readiness unproven",
+      "state": {"observation": {"input": {"transport": "gadget", "ready": false, "evidence": {
+        "transport": "gadget",
+        "configured_binding": {"state": "bound", "controller_available": true},
+        "host_attachment": {"state": "driver specific future state", "attached": null, "configured": null, "suspended": null},
+        "local_transport": {"open": true, "keyboard_open": true, "mouse_open": true},
+        "transport_ready": null,
+        "last_valid_emulator_report": null,
+        "target_effect": {"keystroke": "unobserved", "evidence": null}
+      }}}},
+      "expected": [["input_unavailable", "warn", "Keyboard and mouse output readiness unproven", "The USB host state is unknown, so input readiness is unproven."]]
+    },
+    {
+      "name": "configured gadget transport is not an observed keystroke but needs no alert",
+      "state": {"observation": {"input": {"transport": "gadget", "ready": true, "evidence": {
+        "transport": "gadget",
+        "configured_binding": {"state": "bound", "controller_available": true},
+        "host_attachment": {"state": "configured", "attached": true, "configured": true, "suspended": false},
+        "local_transport": {"open": true, "keyboard_open": true, "mouse_open": true},
+        "transport_ready": true,
+        "last_valid_emulator_report": null,
+        "target_effect": {"keystroke": "unobserved", "evidence": null}
+      }}}},
+      "expected": []
+    },
+    {
       "name": "input emulator link open but no status, as with firmware 1.0",
       "state": {"observation": {"power": {"state": "off"}, "input": {"transport": "uart", "ready": false, "state": "no_status", "emulator": null}}},
       "expected": [
         ["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The input emulator sends no status. Check that it is powered, that its GP0 is wired to the hub's RX, and that it runs firmware 1.1 or later."]
       ]
+    },
+    {
+      "name": "UART selected without status leaves readiness unproven",
+      "state": {"observation": {"input": {"transport": "uart", "ready": false, "state": "no_status", "emulator": null, "evidence": {
+        "transport": "uart",
+        "configured_binding": {"state": "selected", "controller_available": null},
+        "host_attachment": {"state": "unknown", "attached": null, "configured": null, "suspended": null},
+        "local_transport": {"open": true},
+        "transport_ready": null,
+        "last_valid_emulator_report": null,
+        "target_effect": {"keystroke": "unobserved", "evidence": null}
+      }}}},
+      "expected": [["input_unavailable", "warn", "Keyboard and mouse output readiness unproven", "The input emulator sends no status. Check that it is powered, that its GP0 is wired to the hub's RX, and that it runs firmware 1.1 or later."]]
     },
     {
       "name": "input emulator status stopped",
@@ -105,6 +191,19 @@
       "name": "BMC not verified is ignored",
       "state": {"capabilities": {"bmc": false}, "bmc": null},
       "expected": []
+    },
+    {
+      "name": "CMOS battery warning from the BMC",
+      "state": {
+        "capabilities": {"bmc": true},
+        "bmc": {"reachable": true, "stale": false},
+        "bmcSensors": {"sensors": [
+          {"id": "vbat", "name": "VBAT", "value": 2.9, "unit": "Volts", "status": "warning"}
+        ]}
+      },
+      "expected": [
+        ["sensor:vbat", "warn", "VBAT warning", "BMC reports 2.9 Volts."]
+      ]
     },
     {
       "name": "flagged sensors, faults first, integer readings and missing values",

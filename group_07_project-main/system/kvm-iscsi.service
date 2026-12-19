@@ -6,6 +6,8 @@ Documentation=file:///opt/pikvm/docs/ISCSI.md
 Requires=tgt.service
 After=tgt.service kvm-netboot.service
 # kvm-netboot restarts after a new lease (ADDR=auto): run again, so tgt listens on the new address.
+# The install edge below also makes an enabled kvm-iscsi start whenever kvm-netboot starts, so
+# netboot_control does not lose iSCSI across a disable/enable cycle.
 PartOf=tgt.service kvm-netboot.service
 
 [Service]
@@ -15,4 +17,4 @@ EnvironmentFile=-/etc/pikvm/netboot.conf
 ExecStart=/opt/pikvm/scripts/iscsi_luns.py restore
 
 [Install]
-WantedBy=multi-user.target tgt.service
+WantedBy=multi-user.target tgt.service kvm-netboot.service

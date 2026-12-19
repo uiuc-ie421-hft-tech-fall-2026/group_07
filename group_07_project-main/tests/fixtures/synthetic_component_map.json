@@ -1,0 +1,21 @@
+{
+  "machine_id": "synthetic-01",
+  "model": "Synthetic ExampleBoard 1000",
+  "reviewed_source": "Synthetic service manual SYN-1 page 7 and synthetic bench photograph P12; fixture only, not physical evidence",
+  "frus": [
+    {
+      "id": "dimm-a2",
+      "label": "Synthetic DIMM A2",
+      "slot_label": "A2",
+      "source_locator": "CPU0 DIMM A2",
+      "region": {"x": 120, "y": 300, "width": 80, "height": 240}
+    },
+    {
+      "id": "fan-1",
+      "label": "Synthetic fan header 1",
+      "slot_label": "FAN1",
+      "source_locator": "FAN1",
+      "region": {"x": 760, "y": 120, "width": 120, "height": 90}
+    }
+  ]
+}

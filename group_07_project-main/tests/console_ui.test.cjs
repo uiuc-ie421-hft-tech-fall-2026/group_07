@@ -16,13 +16,22 @@ function pure(...names) {
 }
 
 test("console triage rules agree with the shared agent cases", () => {
-  const { triageRecommend } = pure("triage_rules.js");
-  const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, "../agent/triage-cases.json"), "utf8"));
-  assert.ok(cases.length >= 8);
+  const context = pure("triage_rules.js");
+  const { triageRecommend } = context;
+  const { cases, catalog } = JSON.parse(fs.readFileSync(path.join(__dirname, "../agent/triage-cases.json"), "utf8"));
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(vm.runInContext("TRIAGE_TESTS", context)), catalog);
+  assert.deepEqual([...new Set(cases.map(item => item.next_test))].sort(), Object.keys(catalog).sort());
   for (const item of cases) {
     const result = triageRecommend(item.observation);
-    assert.equal(result.hypotheses[0].cause, item.cause, item.name);
-    assert.equal(result.next_test.id, item.next_test, item.name);
+    assert.deepEqual(Array.from(result.hypotheses, h => h.cause), item.causes, item.name);
+    const evidence = result.hypotheses[0].evidence;
+    if (item.evidence_prefix === null) assert.equal(evidence.length, 0, item.name);
+    else assert.ok(evidence[0].startsWith(item.evidence_prefix), item.name);
+    assert.ok(Object.hasOwn(catalog, item.next_test), item.name);
+    assert.deepEqual(plain(result.next_test), {
+      id: item.next_test, ...catalog[item.next_test], approval_required: false,
+    }, item.name);
     assert.equal(result.automatic_actions.length, 0, item.name);
     assert.equal(result.destructive_actions_enabled, false, item.name);
     assert.equal(result.next_test.approval_required, false, item.name);
@@ -305,15 +314,154 @@ test("overview explains absent capture, USB target, and netboot interface", () =
   assert.match(titles({ ...state, netboot: { enabled: true, imageCount: 0 } }), /Netboot interface missing/);
 });
 
+test("input evidence separates binding, host state, transport readiness and target effect", () => {
+  const { overviewRows, consoleAlerts, consoleInputEvidence } = pure("triage_rules.js", "console_status.js", "overview.js");
+  const rows = (input) => Object.fromEntries(overviewRows({ observation: { input } }).map((row) => [row.id, row]));
+  const gadgetInput = ({ controllerAvailable = true, binding = "bound", hostState = "configured",
+                        attached = true, configured = true, suspended = false, localOpen = true,
+                        transportReady = true, ready = true } = {}) => ({
+    transport: "gadget", ready,
+    evidence: {
+      transport: "gadget",
+      configured_binding: { state: binding, controller_available: controllerAvailable },
+      host_attachment: { state: hostState, attached, configured, suspended },
+      local_transport: { open: localOpen, keyboard_open: localOpen, mouse_open: localOpen },
+      transport_ready: transportReady,
+      last_valid_emulator_report: null,
+      target_effect: { keystroke: "unobserved", evidence: null },
+    },
+  });
+
+  const detached = gadgetInput({ hostState: "not attached", attached: false, configured: false,
+                                 transportReady: false, ready: false });
+  let input = rows(detached).input;
+  assert.equal(input.value, "Unavailable");
+  assert.match(input.detail, /no attached host; this does not prove that the cable is absent/);
+  assert.match(input.detail, /No target input effect is attested/);
+  assert.match(consoleAlerts({ observation: { input: detached } })[0].detail, /no attached host/);
+
+  const noController = gadgetInput({ controllerAvailable: false, binding: "unconfigured", hostState: "unavailable",
+                                     attached: false, configured: false, localOpen: false,
+                                     transportReady: false, ready: false });
+  input = rows(noController).input;
+  assert.match(input.detail, /No USB device controller is available/);
+  assert.match(consoleAlerts({ observation: { input: noController } })[0].detail,
+               /No USB device controller is available/);
+
+  const suspended = gadgetInput({ hostState: "suspended", configured: false, suspended: true,
+                                  transportReady: false, ready: false });
+  input = rows(suspended).input;
+  assert.equal(input.value, "Unavailable");
+  assert.match(input.detail, /host has suspended the gadget/);
+
+  const unknown = gadgetInput({ hostState: "driver specific future state", attached: null, configured: null,
+                                suspended: null, transportReady: null, ready: false });
+  input = rows(unknown).input;
+  assert.deepEqual([input.value, input.tone], ["Unproven", "unknown"]);
+  assert.match(input.detail, /host state is unknown/);
+  assert.equal(consoleAlerts({ observation: { input: unknown } })[0].title,
+               "Keyboard and mouse output readiness unproven");
+
+  const configuredInput = gadgetInput();
+  input = rows(configuredInput).input;
+  assert.deepEqual([input.value, input.tone], ["Transport ready", "ok"]);
+  assert.match(input.detail, /bound and the host has configured it/);
+  assert.match(input.detail, /no target input effect attested/);
+  assert.doesNotMatch(input.detail, /keystroke accepted|input works|firmware support/i);
+  assert.equal(consoleInputEvidence(configuredInput).targetEffect, "unobserved");
+});
+
+test("UART evidence keeps fresh and expired emulator reports separate from input effect", () => {
+  const { overviewRows, consoleAlerts, consoleInputEvidence } = pure("triage_rules.js", "console_status.js", "overview.js");
+  const rows = (input) => Object.fromEntries(overviewRows({ observation: { input } }).map((row) => [row.id, row]));
+  const report = { firmware: "1.1", status_age_s: 0.2, sequence: 5, usb_configured: true, hears_hub: true,
+                   send_failed: false, absolute_pointer: true, rx_errors: 0,
+                   leds: { num_lock: true, caps_lock: false, scroll_lock: false } };
+  const uartInput = ({ state, ready, emulator, hostState, attached, configured, transportReady }) => ({
+    transport: "uart", ready, state, emulator,
+    evidence: {
+      transport: "uart",
+      configured_binding: { state: "selected", controller_available: null },
+      host_attachment: { state: hostState, attached, configured, suspended: null },
+      local_transport: { open: true },
+      transport_ready: transportReady,
+      last_valid_emulator_report: emulator,
+      target_effect: { keystroke: "unobserved", evidence: null },
+    },
+  });
+
+  const fresh = uartInput({ state: "ready", ready: true, emulator: report, hostState: "configured",
+                            attached: true, configured: true, transportReady: true });
+  let input = rows(fresh).input;
+  assert.deepEqual([input.value, input.tone], ["Transport ready", "ok"]);
+  assert.match(input.detail, /reports USB enumeration and hub contact/);
+  assert.match(input.detail, /Num Lock on/);
+  assert.match(input.detail, /no target input effect attested/);
+  assert.equal(consoleInputEvidence(fresh).emulatorReport.sequence, 5);
+
+  const noStatus = uartInput({ state: "no_status", ready: false, emulator: null, hostState: "unknown",
+                               attached: null, configured: null, transportReady: null });
+  input = rows(noStatus).input;
+  assert.deepEqual([input.value, input.tone], ["Unproven", "unknown"]);
+  assert.match(input.detail, /sends no status/);
+  assert.match(input.detail, /no target input effect attested/);
+  const noStatusAlert = consoleAlerts({ observation: { input: noStatus } })[0];
+  assert.equal(noStatusAlert.title, "Keyboard and mouse output readiness unproven");
+  assert.match(noStatusAlert.detail, /firmware 1\.1 or later/);
+
+  const staleReport = { ...report, status_age_s: 61.6 };
+  const stale = uartInput({ state: "stale", ready: false, emulator: staleReport, hostState: "unknown",
+                            attached: null, configured: null, transportReady: null });
+  input = rows(stale).input;
+  assert.deepEqual([input.value, input.tone], ["Unproven", "unknown"]);
+  assert.match(input.detail, /stopped reporting 62 s ago/);
+  assert.equal(consoleInputEvidence(stale).emulatorReport.sequence, 5);
+  assert.match(consoleAlerts({ observation: { input: stale } })[0].detail, /stopped sending status/);
+});
+
 test("BMC video source suppresses HDMI and USB gadget warnings", () => {
   const { overviewRows, overviewTriage, consoleAlerts, consolePills } = pure("triage_rules.js", "console_status.js", "overview.js");
+  const unavailableGadget = { transport: "gadget", ready: false, evidence: {
+    transport: "gadget",
+    configured_binding: { state: "unconfigured", controller_available: false },
+    host_attachment: { state: "unavailable", attached: false, configured: false, suspended: false },
+    local_transport: { open: false, keyboard_open: false, mouse_open: false },
+    transport_ready: false,
+    last_valid_emulator_report: null,
+    target_effect: { keystroke: "unobserved", evidence: null },
+  } };
   const state = { bmcVideoSource: true, observation: { video_health: { ok: false },
-    hardware: { capture_device: false, usb_udc_state: "not attached" }, input: { ready: false } } };
+    hardware: { capture_device: false, usb_udc_state: "unavailable" }, input: unavailableGadget } };
   assert.equal(consolePills(state).find((item) => item.id === "video").value, "BMC link");
   assert.equal(overviewRows(state).find((item) => item.id === "video").value, "BMC iKVM");
   assert.equal(consoleAlerts(state).some((item) => /video|keyboard/i.test(item.title)), false);
   assert.equal(overviewTriage(state).testId, "check_target_display");
+  assert.equal(overviewRows(state).find((item) => item.id === "input").value, "BMC iKVM");
   assert.match(overviewRows(state).find((item) => item.id === "input").detail, /sent through the BMC session/);
+
+  // The BMC console remains the selectable input path for every gadget host
+  // state, including the ones whose transport readiness is only unknown.
+  const boundGadget = (hostAttachment, transportReady) => ({
+    ...unavailableGadget,
+    evidence: {
+      ...unavailableGadget.evidence,
+      configured_binding: { state: "bound", controller_available: true },
+      host_attachment: hostAttachment,
+      local_transport: { open: true, keyboard_open: true, mouse_open: true },
+      transport_ready: transportReady,
+    },
+  });
+  const fallbackState = (gadget) => ({ ...state, observation: { ...state.observation, input: gadget } });
+  for (const gadget of [
+    boundGadget({ state: "not attached", attached: false, configured: false, suspended: false }, false),
+    boundGadget({ state: "suspended", attached: true, configured: false, suspended: true }, false),
+    boundGadget({ state: "driver specific future state", attached: null, configured: null, suspended: null }, null),
+  ]) {
+    const fallback = fallbackState(gadget);
+    assert.equal(overviewRows(fallback).find((item) => item.id === "input").value, "BMC iKVM");
+    assert.equal(consoleAlerts(fallback).some((item) => item.id === "input_unavailable"), false);
+  }
+
   // A read-only server's console is not described as taking input.
   const input = overviewRows({ ...state, bmcVideoViewOnly: true }).find((item) => item.id === "input");
   assert.equal(input.value, "View only");

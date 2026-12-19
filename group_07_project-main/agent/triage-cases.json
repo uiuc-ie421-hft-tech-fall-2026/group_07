@@ -1,5 +1,27 @@
 {
   "comment": "Shared expectations for agent/triage.py and web/triage_rules.js. Fixtures only, not target readings.",
+  "catalog": {
+    "check_power_state": {
+      "method": "GET",
+      "path": "/api/power/state",
+      "risk": "low"
+    },
+    "read_bmc_events": {
+      "method": "GET",
+      "path": "/api/bmc/events",
+      "risk": "low"
+    },
+    "read_bmc_sensors": {
+      "method": "GET",
+      "path": "/api/bmc/sensors",
+      "risk": "low"
+    },
+    "collect_edac": {
+      "method": "manual",
+      "command": "rescue-edac",
+      "risk": "low"
+    }
+  },
   "cases": [
     {
       "name": "power reported off",
@@ -13,8 +35,9 @@
           "last_frame_age_s": null
         }
       },
-      "cause": "power_path",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["power_path"],
+      "evidence_prefix": "power state reported off"
     },
     {
       "name": "stale video with unknown power",
@@ -28,8 +51,9 @@
           "last_frame_age_s": 12.5
         }
       },
-      "cause": "no_signal_capture",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["no_signal_capture"],
+      "evidence_prefix": "video frame heartbeat stale"
     },
     {
       "name": "confident memory finding without BMC",
@@ -48,8 +72,9 @@
           ]
         }
       },
-      "cause": "dimm_ecc",
-      "next_test": "collect_edac"
+      "next_test": "collect_edac",
+      "causes": ["dimm_ecc"],
+      "evidence_prefix": "recorded memory finding"
     },
     {
       "name": "confident memory finding with live BMC",
@@ -71,8 +96,9 @@
           "stale": false
         }
       },
-      "cause": "dimm_ecc",
-      "next_test": "read_bmc_events"
+      "next_test": "read_bmc_events",
+      "causes": ["dimm_ecc"],
+      "evidence_prefix": "recorded memory finding"
     },
     {
       "name": "confident memory finding with stale BMC",
@@ -91,8 +117,9 @@
           "stale": true
         }
       },
-      "cause": "dimm_ecc",
-      "next_test": "collect_edac"
+      "next_test": "collect_edac",
+      "causes": ["dimm_ecc"],
+      "evidence_prefix": "recorded memory finding"
     },
     {
       "name": "low-confidence memory finding is not acted on",
@@ -110,8 +137,9 @@
           ]
         }
       },
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "memory finding without evidence is not acted on",
@@ -124,8 +152,9 @@
           "evidence": []
         }
       },
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "boolean confidence is not a number",
@@ -140,8 +169,9 @@
           ]
         }
       },
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "healthy observation",
@@ -157,18 +187,19 @@
         },
         "memory_finding": null
       },
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "empty observation",
       "observation": {},
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "critical fan on a live BMC",
-      "cause": "fan_failure",
       "next_test": "read_bmc_events",
       "observation": {
         "power": {
@@ -201,11 +232,12 @@
             "status": "crit"
           }
         ]
-      }
+      },
+      "causes": ["fan_failure"],
+      "evidence_prefix": "BMC sensor "
     },
     {
       "name": "temperature warning on a live BMC",
-      "cause": "overtemp",
       "next_test": "read_bmc_sensors",
       "observation": {
         "power": {
@@ -232,11 +264,12 @@
             "status": "warn"
           }
         ]
-      }
+      },
+      "causes": ["overtemp"],
+      "evidence_prefix": "BMC sensor "
     },
     {
       "name": "critical voltage rail",
-      "cause": "power_supply",
       "next_test": "read_bmc_events",
       "observation": {
         "video_health": {
@@ -254,11 +287,12 @@
             "status": "Critical"
           }
         ]
-      }
+      },
+      "causes": ["power_supply"],
+      "evidence_prefix": "BMC sensor "
     },
     {
       "name": "critical temperature outranks a fan warning",
-      "cause": "overtemp",
       "next_test": "read_bmc_sensors",
       "observation": {
         "bmc_health": {
@@ -279,11 +313,12 @@
             "status": "crit"
           }
         ]
-      }
+      },
+      "causes": ["overtemp"],
+      "evidence_prefix": "BMC sensor "
     },
     {
       "name": "flagged sensors from a stale BMC are not trusted",
-      "cause": "unknown",
       "next_test": "check_power_state",
       "observation": {
         "video_health": {
@@ -301,11 +336,12 @@
             "status": "crit"
           }
         ]
-      }
+      },
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "flagged sensors without BMC health are not trusted",
-      "cause": "unknown",
       "next_test": "check_power_state",
       "observation": {
         "video_health": {
@@ -319,11 +355,12 @@
             "status": "crit"
           }
         ]
-      }
+      },
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "stopped fans are expected when power is off",
-      "cause": "power_path",
       "next_test": "check_power_state",
       "observation": {
         "power": {
@@ -341,11 +378,12 @@
             "status": "crit"
           }
         ]
-      }
+      },
+      "causes": ["power_path"],
+      "evidence_prefix": "power state reported off"
     },
     {
       "name": "sensor evidence outranks stale video",
-      "cause": "fan_failure",
       "next_test": "read_bmc_events",
       "observation": {
         "power": {
@@ -367,23 +405,35 @@
             "status": "crit"
           }
         ]
-      }
+      },
+      "causes": ["fan_failure"],
+      "evidence_prefix": "BMC sensor "
     },
     {
       "name": "live VBAT warning checks current sensors",
-      "cause": "power_supply",
       "next_test": "read_bmc_sensors",
       "observation": {
-        "power": { "state": "unknown" },
-        "bmc_health": { "reachable": true, "stale": false },
+        "power": {
+          "state": "unknown"
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
         "bmc_sensors": [
-          { "name": "VBAT", "value": 2.9, "unit": "V", "status": "warning" }
+          {
+            "name": "VBAT",
+            "value": 2.9,
+            "unit": "V",
+            "status": "warning"
+          }
         ]
-      }
+      },
+      "causes": ["power_supply"],
+      "evidence_prefix": "BMC sensor "
     },
     {
       "name": "healthy sensors change nothing",
-      "cause": "unknown",
       "next_test": "check_power_state",
       "observation": {
         "power": {
@@ -411,51 +461,276 @@
           "junk",
           null
         ]
-      }
+      },
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "fresh firmware boot failure",
       "observation": {
-        "power": {"state": "on"},
-        "video_health": {"ok": true},
-        "bmc_health": {"reachable": true, "stale": false},
-        "screen": {"state": "error_screen", "text_lines": ["No bootable device found."]}
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "screen": {
+          "state": "error_screen",
+          "text_lines": [
+            "No bootable device found."
+          ]
+        }
       },
-      "cause": "boot_device",
-      "next_test": "read_bmc_events"
+      "next_test": "read_bmc_events",
+      "causes": ["boot_device"],
+      "evidence_prefix": "firmware reports no bootable device"
     },
     {
       "name": "old firmware reading",
       "observation": {
-        "power": {"state": "on"},
-        "video_health": {"ok": true},
-        "bmc_health": {"reachable": true, "stale": false},
-        "screen": {"state": "error_screen", "text_lines": ["No bootable device found."], "stale": true}
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "screen": {
+          "state": "error_screen",
+          "text_lines": [
+            "No bootable device found."
+          ],
+          "stale": true
+        }
       },
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "unrelated firmware error",
       "observation": {
-        "power": {"state": "on"},
-        "video_health": {"ok": true},
-        "bmc_health": {"reachable": true, "stale": false},
-        "screen": {"state": "error_screen", "text_lines": ["CMOS checksum error"]}
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "screen": {
+          "state": "error_screen",
+          "text_lines": [
+            "CMOS checksum error"
+          ]
+        }
       },
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     },
     {
       "name": "boot failure with stale BMC",
       "observation": {
-        "power": {"state": "on"},
-        "video_health": {"ok": true},
-        "bmc_health": {"reachable": true, "stale": true},
-        "screen": {"state": "error_screen", "text_lines": ["No bootable device found."]}
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": true
+        },
+        "screen": {
+          "state": "error_screen",
+          "text_lines": [
+            "No bootable device found."
+          ]
+        }
       },
-      "cause": "unknown",
-      "next_test": "check_power_state"
+      "next_test": "check_power_state",
+      "causes": ["unknown"],
+      "evidence_prefix": null
+    },
+    {
+      "name": "old heat alarm with current memory counters",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": true
+        },
+        "bmc_sensors": [
+          {
+            "name": "CPU Temp",
+            "unit": "C",
+            "status": "critical"
+          }
+        ],
+        "memory_finding": {
+          "confidence": 0.9,
+          "evidence": [
+            "EDAC corrected count increased by 8"
+          ]
+        }
+      },
+      "next_test": "collect_edac",
+      "rationale": "The stale sensor report cannot explain a fresh counter increase. Inspect local counters.",
+      "causes": ["dimm_ecc"],
+      "evidence_prefix": "recorded memory finding"
+    },
+    {
+      "name": "fresh benign reading after an old alarm",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "CPU Temp",
+            "unit": "C",
+            "status": "ok"
+          }
+        ],
+        "memory_finding": {
+          "confidence": 0.9,
+          "evidence": [
+            "EDAC corrected count increased by 8"
+          ]
+        }
+      },
+      "next_test": "read_bmc_events",
+      "rationale": "The current temperature is normal. Compare the counter increase with the event log.",
+      "causes": ["dimm_ecc"],
+      "evidence_prefix": "recorded memory finding"
+    },
+    {
+      "name": "fresh heat alarm competes with memory counters",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "bmc_sensors": [
+          {
+            "name": "CPU Temp",
+            "unit": "C",
+            "status": "critical"
+          }
+        ],
+        "memory_finding": {
+          "confidence": 0.9,
+          "evidence": [
+            "EDAC corrected count increased by 8"
+          ]
+        }
+      },
+      "next_test": "read_bmc_sensors",
+      "rationale": "Verify current temperatures and fans before investigating corrected errors.",
+      "causes": ["overtemp"],
+      "evidence_prefix": "BMC sensor "
+    },
+    {
+      "name": "blank panel with power on",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "screen": {
+          "state": "blank_or_asleep",
+          "stale": false
+        }
+      },
+      "next_test": "check_power_state",
+      "rationale": "A sleeping panel alone does not establish a host fault.",
+      "causes": ["unknown"],
+      "evidence_prefix": null
+    },
+    {
+      "name": "boot label conflicts with power off",
+      "observation": {
+        "power": {
+          "state": "off"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "screen": {
+          "state": "error_screen",
+          "text_lines": [
+            "No bootable device"
+          ]
+        }
+      },
+      "next_test": "check_power_state",
+      "rationale": "Check the reported power state before interpreting firmware text.",
+      "causes": ["power_path"],
+      "evidence_prefix": "power state reported off"
+    },
+    {
+      "name": "noisy boot message with working video",
+      "observation": {
+        "power": {
+          "state": "on"
+        },
+        "video_health": {
+          "ok": true
+        },
+        "bmc_health": {
+          "reachable": true,
+          "stale": false
+        },
+        "screen": {
+          "state": "error_screen",
+          "text_lines": [
+            "Last error: No bootable device found. Cleared.",
+            "Linux kernel"
+          ]
+        }
+      },
+      "next_test": "check_power_state",
+      "rationale": "Historical text is insufficient to identify a current boot fault.",
+      "causes": ["unknown"],
+      "evidence_prefix": null
     }
   ]
 }

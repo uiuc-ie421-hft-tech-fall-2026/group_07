@@ -42,13 +42,24 @@ class TriageTest(unittest.TestCase):
 
     def test_shared_cases_match_the_console_rules(self):
         # web/triage_rules.js is checked against the same file by the frontend tests.
-        cases = json.loads((SCRIPT.parent / "triage-cases.json").read_text())["cases"]
-        self.assertGreaterEqual(len(cases), 8)
+        fixture = json.loads((SCRIPT.parent / "triage-cases.json").read_text())
+        cases = fixture["cases"]
+        self.assertEqual(triage.TESTS, fixture["catalog"])
+        self.assertEqual({case["next_test"] for case in cases}, set(triage.TESTS))
+        self.assertEqual(len({case["name"] for case in cases}), len(cases))
         for case in cases:
             with self.subTest(case["name"]):
                 result = triage.recommend(case["observation"])
-                self.assertEqual(result["hypotheses"][0]["cause"], case["cause"])
-                self.assertEqual(result["next_test"]["id"], case["next_test"])
+                self.assertEqual([h["cause"] for h in result["hypotheses"]], case["causes"])
+                evidence = result["hypotheses"][0]["evidence"]
+                if case["evidence_prefix"] is None:
+                    self.assertEqual(evidence, [])
+                else:
+                    self.assertTrue(evidence[0].startswith(case["evidence_prefix"]))
+                first = case["next_test"]
+                self.assertIn(first, fixture["catalog"])
+                self.assertEqual(result["next_test"], {"id": first, **fixture["catalog"][first],
+                                                       "approval_required": False})
                 self.assertEqual(result["automatic_actions"], [])
                 self.assertFalse(result["destructive_actions_enabled"])
 

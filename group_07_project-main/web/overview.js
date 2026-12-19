@@ -25,15 +25,30 @@ function overviewInputEmulator(input) {
   const emulator = input.emulator;
   const name = emulator?.firmware ? `Input emulator ${emulator.firmware}` : "Input emulator";
   const age = typeof emulator?.status_age_s === "number" ? emulator.status_age_s : null;
+  const evidenced = input.evidence !== undefined;
+  let detail;
   switch (input.state) {
-    case "ready": return `${name} enumerated by the target · ${overviewLockKeys(emulator?.leds)}`;
-    case "no_status": return "Serial link open, but the emulator sends no status (firmware 1.0, unpowered or its TX not wired)";
-    case "stale": return `${name} stopped reporting${age === null ? "" : ` ${Math.round(age)} s ago`}`;
-    case "not_enumerated": return `${name} is running; the target has not enumerated its keyboard and mouse`;
-    case "not_receiving": return `${name} does not receive the hub's frames (hub TX to GP1)`;
+    case "ready":
+      detail = evidenced
+        ? `${name} reports USB enumeration and hub contact · ${overviewLockKeys(emulator?.leds)}`
+        : `${name} enumerated by the target · ${overviewLockKeys(emulator?.leds)}`;
+      break;
+    case "no_status":
+      detail = "Serial link open, but the emulator sends no status (firmware 1.0, unpowered or its TX not wired)";
+      break;
+    case "stale":
+      detail = `${name} stopped reporting${age === null ? "" : ` ${Math.round(age)} s ago`}`;
+      break;
+    case "not_enumerated":
+      detail = `${name} is running; the target has not enumerated its keyboard and mouse`;
+      break;
+    case "not_receiving":
+      detail = `${name} does not receive the hub's frames (hub TX to GP1)`;
+      break;
     default:  // a hub from before the status channel reports only whether its port opened
-      return `Input emulator over serial${input.ready ? "; its USB side is not reported" : " could not be opened"}`;
+      detail = `Input emulator over serial${input.ready ? "; its USB side is not reported" : " could not be opened"}`;
   }
+  return evidenced ? `${detail} · ${consoleInputEffectFragment(input)}` : detail;
 }
 
 function overviewRows(state) {
@@ -73,19 +88,27 @@ function overviewRows(state) {
   });
 
   const input = state.observation?.input;
-  rows.push({
-    id: "input", label: "Input", tab: "control",
-    tone: state.bmcVideoSource ? "unknown" : !input ? "unknown" : input.ready ? "ok" : "warn",
-    value: state.bmcVideoSource ? (state.bmcVideoViewOnly ? "View only" : "BMC iKVM") : !input ? "Unknown" : input.ready ? "Ready" : "Unavailable",
-    detail: state.bmcVideoSource ? (state.bmcVideoViewOnly
-      ? "This server is view only (access = read): its keyboard and mouse are not sent."
-      : "Keyboard and mouse are sent through the BMC session.")
-      : !input ? "Input status unavailable"
-      : input.transport === "uart" ? overviewInputEmulator(input)
-        : input.ready ? "USB gadget on the hub is open"
-        : hardware?.usb_udc_state === "not attached" ? "USB device link is not attached to a target"
-        : `USB gadget on the hub is not open (controller: ${hardware?.usb_udc_state || "unknown"})`,
-  });
+  const inputEvidence = input?.evidence !== undefined ? consoleInputEvidence(input) : null;
+  let inputTone = state.bmcVideoSource ? "unknown" : !input ? "unknown" : input.ready ? "ok" : "warn";
+  let inputValue = state.bmcVideoSource ? (state.bmcVideoViewOnly ? "View only" : "BMC iKVM")
+    : !input ? "Unknown" : input.ready ? "Ready" : "Unavailable";
+  let inputDetail = state.bmcVideoSource ? (state.bmcVideoViewOnly
+    ? "This server is view only (access = read): its keyboard and mouse are not sent."
+    : "Keyboard and mouse are sent through the BMC session.")
+    : !input ? "Input status unavailable"
+    : input.transport === "uart" ? overviewInputEmulator(input)
+      : input.ready ? "USB gadget on the hub is open"
+      : hardware?.usb_udc_state === "not attached" ? "USB device link is not attached to a target"
+      : `USB gadget on the hub is not open (controller: ${hardware?.usb_udc_state || "unknown"})`;
+  if (!state.bmcVideoSource && inputEvidence) {
+    const transportReady = inputEvidence.transportReady === true;
+    inputValue = transportReady ? "Transport ready" : inputEvidence.transportReady === null ? "Unproven" : "Unavailable";
+    inputTone = transportReady ? "ok" : inputEvidence.transportReady === null ? "unknown" : "warn";
+    inputDetail = input.transport === "uart" ? overviewInputEmulator(input)
+      : transportReady ? `USB gadget is bound and the host has configured it · ${consoleInputEffectFragment(input)}`
+      : `${consoleInputProblem(input)} No target input effect is attested.`;
+  }
+  rows.push({ id: "input", label: "Input", tab: "control", tone: inputTone, value: inputValue, detail: inputDetail });
 
   const netboot = state.netboot;
   const current = netboot?.current;

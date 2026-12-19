@@ -8,7 +8,37 @@ import unittest
 from server_fixture import ServerFixture
 
 
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "synthetic_component_map.json"
+
+
 class ComponentMapApiTest(unittest.TestCase):
+    def test_synthetic_fixture_loads_through_existing_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            maps = Path(directory) / "maps"
+            maps.mkdir()
+            (maps / "synthetic-01.json").write_bytes(FIXTURE.read_bytes())
+            server = ServerFixture(extra_env={"KVM_COMPONENT_MAP_DIR": str(maps)}).start()
+            self.addCleanup(server.stop)
+            status, _, body = server.request("/api/component-map/synthetic-01")
+            self.assertEqual(status, 200)
+            loaded = json.loads(body)
+            self.assertEqual(loaded["model"], "Synthetic ExampleBoard 1000")
+            self.assertEqual(loaded["frus"][0]["region"], {"x": 120, "y": 300, "width": 80, "height": 240})
+
+    def test_missing_and_invalid_maps_have_distinct_error_messages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            maps = Path(directory) / "maps"
+            maps.mkdir()
+            (maps / "target-01.json").write_text("{not json")
+            server = ServerFixture(extra_env={"KVM_COMPONENT_MAP_DIR": str(maps)}).start()
+            self.addCleanup(server.stop)
+            missing = server.request("/api/component-map/absent")
+            self.assertEqual(missing[0], 404)
+            self.assertEqual(json.loads(missing[2])["error"], "component_map_not_found")
+            invalid = server.request("/api/component-map/target-01")
+            self.assertEqual(invalid[0], 422)
+            self.assertEqual(json.loads(invalid[2])["error"], "invalid_component_map")
+
     def test_exact_reviewed_map_and_missing_fallback(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -40,7 +70,9 @@ class ComponentMapApiTest(unittest.TestCase):
             file.write_text(json.dumps(data))
             server = ServerFixture(extra_env={"KVM_COMPONENT_MAP_DIR": str(maps)}).start()
             self.addCleanup(server.stop)
-            self.assertEqual(server.request("/api/component-map/target-01")[0], 422)
+            wrong_identity = server.request("/api/component-map/target-01")
+            self.assertEqual(wrong_identity[0], 422)
+            self.assertEqual(json.loads(wrong_identity[2])["error"], "invalid_component_map")
             data["machine_id"] = "target-01"
             data["frus"].append(data["frus"][0])
             file.write_text(json.dumps(data))
@@ -55,7 +87,9 @@ class ComponentMapApiTest(unittest.TestCase):
             self.assertEqual(server.request("/api/component-map/target-01")[0], 422)
             file.unlink()
             file.symlink_to(root / "outside")
-            self.assertEqual(server.request("/api/component-map/target-01")[0], 404)
+            symlinked = server.request("/api/component-map/target-01")
+            self.assertEqual(symlinked[0], 404)
+            self.assertEqual(json.loads(symlinked[2])["error"], "component_map_not_found")
 
 
 if __name__ == "__main__":
