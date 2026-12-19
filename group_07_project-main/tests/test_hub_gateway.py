@@ -1472,6 +1472,87 @@ class HubApiTest(GatewayCase):
         self.assertEqual(len([call for call in media.trace() if call[0] == "mount"]), 1)
         self.assertEqual(len([call for call in media.trace() if call[0] == "power"]), 1)
 
+    def test_memtest_requires_confirmed_powered_down_target(self):
+        media, path, _ = self.install_boot_media()
+        memtest_url = "smb://10.0.0.1/vmedia/memtest86plus.iso"
+        hub = self.service.hub
+        target = hub.targets["x9-lab"]
+        confirm = {"server": "x9-lab", "image": memtest_url}
+        request = {"action": "memtest", "confirm": confirm}
+
+        self.assertEqual(self.json_request("POST", path, request)[0], 401)
+        self.assertEqual(self.json_request("POST", path, request, headers={"Cookie": "session=view"}),
+                         (403, {"error": "operator role required"}))
+        status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual(status, 409)
+        self.assertIn("no memtest image is configured", reply["error"])
+        self.assertEqual(media.trace(), [])
+
+        target["memtest_image"] = memtest_url
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        entry = next(item for item in fleet["servers"] if item["name"] == "x9-lab")
+        self.assertEqual(entry["memtest_image"], memtest_url)
+
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest", "image": "smb://10.0.0.1/vmedia/other.iso",
+                                                          "confirm": confirm}, headers=self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest", "persistent": True,
+                                                          "confirm": confirm}, headers=self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest", "efi": "yes",
+                                                          "confirm": confirm}, headers=self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, {"action": "memtest",
+                                                          "confirm": {"server": "x10", "image": memtest_url}},
+                                           headers=self.OPERATOR)[0], 409)
+        target["access"] = "read"
+        status, _ = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual(status, 403)
+        target["access"] = "control"
+        self.assertEqual(media.trace(), [])
+
+        # Power on: refused with 409 before mounting, arming, or sending any power/reset command.
+        media.state = "on"
+        status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual((status, reply["step"]), (409, "power_state"))
+        self.assertIn("power down this server before running memtest", reply["error"])
+        self.assertEqual(media.trace(), [("power_state", "on")])
+
+        # Unknown / transitional power states: refused with 409 before any write.
+        for bad_state in (None, "unknown", "powering-on"):
+            media.clear_calls()
+            media.state = bad_state
+            status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+            self.assertEqual((status, reply["step"]), (409, "power_state"))
+            self.assertIn("confirm this server is powered off", reply["error"])
+            self.assertEqual(media.trace(), [("power_state", bad_state)])
+
+        # Power turns on or unknown between initial check and post-mount check: 409 + rollback, no power write.
+        for late_state in ("on", "unknown"):
+            media.clear_calls()
+            media.state = "off"
+            media.inserted = False
+            media.image = None
+            media.state_after_mount = late_state
+            status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+            self.assertEqual((status, reply["step"]), (409, "power_state"))
+            self.assertTrue(reply["rollback"]["ok"])
+            self.assertFalse(any(call[0] == "power" for call in media.trace()))
+            self.assertFalse(media.inserted)
+        media.state_after_mount = None
+
+        # Confirmed off: mounts configured image, arms one-time CD boot override, and powers on once.
+        media.clear_calls()
+        media.state = "off"
+        media.inserted = False
+        media.image = None
+        status, reply = self.json_request("POST", path, request, headers=self.OPERATOR)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["image"], memtest_url)
+        self.assertEqual(reply["power_before"], "off")
+        self.assertEqual(reply["power"], {"server": "x9-lab", "action": "on", "power_before": "off", "bmc_reply": "ok"})
+        self.assertEqual(media.trace(), [
+            ("power_state", "off"), ("media_status", False, None), ("mount", memtest_url),
+            ("boot", "cdrom", False, False), ("power_state", "off"), ("power", "on", "off"),
+        ])
+
     def test_ca_download_and_connect_details(self):
         status, headers, raw = self.request("GET", "/ca.crt")
         self.assertEqual(status, 200)
