@@ -60,7 +60,7 @@
 
 <a id="rel01"></a>
 
-- [ ] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
+- [x] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
   - **Open** — [`../.github/workflows/tests.yml`](../.github/workflows/tests.yml) · [`tests/README.md`](../group_07_project-main/tests/README.md) · [Short card](AGENT-TASKS-2026-12-19.md#rel01)
   - **Baseline** — `gh run list --limit 10 --json databaseId,headSha,status,conclusion`
   - **Implement** — Read `../.github/workflows/{linux-upload,tests,rescue}.yml` and the check annotations for the reviewed SHA. Add a short CI troubleshooting section to `tests/README.md` with job-start, step and skip checks. Do not change billing.
@@ -137,7 +137,7 @@
 
 <a id="rel08"></a>
 
-- [ ] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
+- [x] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
   - **Open** — [`../.gitattributes`](../.gitattributes) · [`tests/test_repo_hygiene.py`](../group_07_project-main/tests/test_repo_hygiene.py) → `RepositoryIgnoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel08)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_repo_hygiene.RepositoryIgnoreTest`
   - **Implement** — Reproduce archive line endings from Windows and Linux. Add narrowly scoped LF rules to `../.gitattributes` for unit, timer and Linux config inputs. Avoid bulk rewriting unrelated files or binaries. Extend `tests/test_repo_hygiene.py`.
@@ -248,7 +248,7 @@
 
 <a id="ui03"></a>
 
-- [ ] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
+- [x] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
   - **Open** — [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `usb_ncm_configured` · [`web/console_status.js`](../group_07_project-main/web/console_status.js) → `refreshFast` · [Short card](AGENT-TASKS-2026-12-19.md#ui03)
   - **Baseline** — `node --test tests/console_ui.test.cjs`
   - **Implement** — Follow `src/main.cpp` into `web/console_status.js`, `web/bmc_monitoring.js`, `web/thermal_camera.js` and Hub settings. Inventory each flag and consumer in `docs/CAPABILITIES.md`. Distinguish status indicators from settings that must stay reachable when off.
@@ -256,6 +256,7 @@
   - **Check the result** — Feed a missing key, false, true with a disconnected device and true with fresh telemetry. Compare the visible explanation and enabled controls for each. A true configuration alone must never paint a connected device.
   - **Verify** — Search for actual readers of `usb_ncm`, `agent`, `wireguard`, `iscsi` and `bmc`. Add frontend fixtures for missing, false, true and contradictory live health. `make test-frontend`.
   - **Write up** — Flag-to-panel table and a list of observed omissions.
+  - **Result · 2026-12-19** — [Issue #69](https://github.com/ShadoHax/ie421fa26/issues/69) records the nine backend predicates, direct readers and seven omissions in [`docs/CAPABILITIES.md`](../group_07_project-main/docs/CAPABILITIES.md). Browser fixtures cover missing, false, true without observed health and true with fresh health. UI04 and R03 remain open.
 
 <a id="ui04"></a>
 
@@ -342,7 +343,7 @@
 
 <a id="con04"></a>
 
-- [ ] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
+- [x] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
   - **Open** — [`services/kvm-bmc-video/main.py`](../group_07_project-main/services/kvm-bmc-video/main.py) · [`tests/test_bmc_video.py`](../group_07_project-main/tests/test_bmc_video.py) → `ReloadTest` · [Short card](AGENT-TASKS-2026-12-19.md#con04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ReloadTest`
   - **Implement** — Use `services/kvm-bmc-video/main.py` and `tests/test_bmc_video.py`. Cover a viewer during unrelated reload, access narrowing, password-file rotation and zero-target idle to first eligible target. Preserve last-good behavior on malformed config.
@@ -353,7 +354,7 @@
 
 <a id="con05"></a>
 
-- [ ] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
+- [x] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
   - **Open** — [`services/kvm-hub/hub.py`](../group_07_project-main/services/kvm-hub/hub.py) → `serial_api` · [`tests/test_serial_api.py`](../group_07_project-main/tests/test_serial_api.py) → `SerialTest` · [Short card](AGENT-TASKS-2026-12-19.md#con05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_serial_api.SerialTest`
   - **Implement** — Trace `services/kvm-mcp/sol.py`, `services/kvm-hub/hub.py` and `web/serial.js`. Add stale selection, endpoint replacement, revoked role after panel open, truncation, busy and timeout tests. Retain explicit one-shot input confirmation and no takeover.
@@ -425,7 +426,7 @@
 
 <a id="vid05"></a>
 
-- [ ] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
+- [x] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
   - **Open** — [`evaluation/screen_replay.py`](../group_07_project-main/evaluation/screen_replay.py) → `metrics` · [`tests/test_screen_replay.py`](../group_07_project-main/tests/test_screen_replay.py) · [Short card](AGENT-TASKS-2026-12-19.md#vid05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_screen_replay`
   - **Implement** — Extend `evaluation/screen_replay.py` and `tests/test_screen_replay.py` with per-state counts for local, saved response, invalid reply and abstention. Keep digest pairing strict. Do not invoke a remote model by default.
@@ -503,8 +504,8 @@
 
 <a id="boot01"></a>
 
-- [ ] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
-  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
+- [x] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
+  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [`tests/test_netboot_toggle_api.py`](../group_07_project-main/tests/test_netboot_toggle_api.py) → `NetbootToggleApiTest` · [`tests/test_boot_asset_server.py`](../group_07_project-main/tests/test_boot_asset_server.py) → `BootAssetServerTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_netboot_api.NetbootApiTest`
   - **Implement** — In `src/netboot.cpp` and `tests/test_netboot_api.py` trace catalog mutations, default selection and actual firmware fetch separately. Document which identity is observable at each stage. Never attribute an anonymous firmware GET to the last signed-in user.
   - **First step** — Use a fixture with two distinct catalog IDs. Record the events produced by adding an entry, choosing a default and serving the generated menu. Inspect the asset server separately for visibility of the eventual client fetch.
@@ -680,7 +681,7 @@
 
 <a id="usb02"></a>
 
-- [ ] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
+- [x] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
   - **Open** — [`firmware/pico-hid/code.py`](../group_07_project-main/firmware/pico-hid/code.py) · [`src/hid_link.cpp`](../group_07_project-main/src/hid_link.cpp) → `hid_uart_release_all` · [`tests/test_pico_hid_protocol.py`](../group_07_project-main/tests/test_pico_hid_protocol.py) → `EmulatorTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_pico_hid_protocol.EmulatorTest`
   - **Implement** — Use `firmware/pico-hid/code.py`, `src/hid_link.cpp` and `tests/test_pico_hid_protocol.py`. Exercise held modifiers and buttons through silence, UART corruption, close, reconnect and concurrent slow HTTP actions. Cover firmware 1.1 status and absolute pointer.
@@ -791,7 +792,7 @@
 
 <a id="inv01"></a>
 
-- [ ] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
+- [x] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
   - **Open** — [`services/kvm-hub/inventory_merge.py`](../group_07_project-main/services/kvm-hub/inventory_merge.py) → `candidates` · [`tests/test_hardware_profile.py`](../group_07_project-main/tests/test_hardware_profile.py) → `InventoryTest` · [Short card](AGENT-TASKS-2026-12-19.md#inv01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hardware_profile.InventoryTest`
   - **Implement** — Use `services/kvm-hub/inventory_merge.py`, `hardware_profile.py` and `web/inventory_ui.js`. Add missing ID, duplicate identity, disagreement between FRU and SMBIOS and profile timeout cases. Preserve the source and age of each value and require an explicit link.
@@ -1095,7 +1096,7 @@
 
 <a id="ag01"></a>
 
-- [ ] **AG01 · Specify one-server playbook context** · P0 · No preceding task
+- [x] **AG01 · Specify one-server playbook context** · P0 · No preceding task
   - **Open** — [`services/kvm-hub/diagnostic_run.py`](../group_07_project-main/services/kvm-hub/diagnostic_run.py) → `DiagnosticRun` · [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `preview` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — In `../plans/API-CATALOG.md` specify an additive selected target for preview and start, bound to a validated machine and endpoint revision. Compare `services/kvm-hub/diagnostic_run.py` with `playbook.py`. Explicitly separate hub-local power/LED evidence from selected BMC evidence.
@@ -1139,7 +1140,7 @@
 
 <a id="ag05"></a>
 
-- [ ] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
+- [x] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
   - **Open** — [`services/kvm-hub/recovery.py`](../group_07_project-main/services/kvm-hub/recovery.py) → `_recheck` · [`tests/test_recovery.py`](../group_07_project-main/tests/test_recovery.py) → `ApprovalTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_recovery.ApprovalTest`
   - **Implement** — Use `services/kvm-hub/recovery.py` and `tests/test_recovery.py`. Model failed versus unknown OS probes, incomplete audit window, other hosts down, target identity drift and an operator action between suggestion and approval. Preserve the fresh recheck before dispatch.
@@ -1147,6 +1148,7 @@
   - **Check the result** — An unavailable audit window, recent human action, changed identity or indeterminate probe must stop dispatch. In the control case count one approved fake call and require independent OS evidence before marking recovered.
   - **Verify** — `make test-recovery test-hub-gateway`. Assert no proposal or reset for insufficient evidence, no repeat on ambiguous outcome, one approved fake dispatch and postcondition from the OS check.
   - **Write up** — Timeline for blocked, declined, failed and recovered cases.
+  - **Result · 2026-12-19** — [Issue #66](https://github.com/ShadoHax/ie421fa26/issues/66) adds approval-time target binding and peer reachability checks. `ApprovalTest` covers changed host, check, access, removed target, failed or unknown peer, blocked and successful fake dispatch. See the [offline timeline](RECOVERY-EVIDENCE-2026-12-19.md); R13 remains open.
 
 <a id="ag06"></a>
 

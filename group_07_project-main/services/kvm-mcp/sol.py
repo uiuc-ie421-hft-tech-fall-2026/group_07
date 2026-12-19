@@ -195,7 +195,7 @@ def session(ipmitool, keys=None, text=None, seconds=5.0, settle=1.5, takeover=Fa
                 return
             if not data:
                 return
-            output.extend(data)
+            output.extend(data[:max_bytes - len(output)])
             if until_active and banner in output:
                 return
 

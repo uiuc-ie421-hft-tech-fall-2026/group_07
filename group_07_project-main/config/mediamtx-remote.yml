@@ -16,8 +16,10 @@ paths:
     # WHEP proxy for browsers. Both connect from loopback. Caddy must stay out of
     # webrtcTrustedProxies, or MediaMTX would judge each viewer by the browser's address.
     readIPs: ['127.0.0.1', '::1']
-    # Who may publish is publishIPs, which scripts/start_stream.sh sets from KVM_CAPTURE_NODE_IP
-    # in /etc/kvm/capture-hub.env (as MTX_PATHS_HDMI_PUBLISHIPS). Unset, any address may publish.
+    # Who may publish is publishIPs, which scripts/start_stream.sh sets as
+    # MTX_PATHS_HDMI_PUBLISHIPS from KVM_CAPTURE_NODE_IP in /etc/kvm/capture-hub.env. The script
+    # refuses to launch this receiver when that allowlist is absent or malformed, because unset
+    # would admit anyone.
     #
     # MediaMTX 1.15 logs these per-path settings as deprecated in favour of authInternalUsers.
     # They stay because an environment variable cannot fill that list on the bundled 1.15.3,

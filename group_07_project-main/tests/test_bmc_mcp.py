@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -661,6 +662,62 @@ class SolSessionTest(unittest.TestCase):
         with self.assertRaises(ipmi.IpmiError):
             sol.session(ipmitool, seconds=0.1, settle=0.2, takeover=True, spawn=self.spawn_refused)
         self.assertIn(("sol", "deactivate"), ipmitool.runs)
+
+    def test_output_stops_at_the_byte_cap_and_closes_once(self):
+        class Running:
+            pid = 42
+            waits = 0
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                self.waits += 1
+                return 0
+
+        process = Running()
+
+        def spawn(argv, env):
+            read_fd, write_fd = os.pipe()
+            os.write(write_fd, b"[SOL Session operational.]\n" + b"A" * 128)
+            os.close(write_fd)
+            return process, read_fd
+
+        tool = self.Ipmitool()
+        with patch.object(sol.os, "killpg") as kill:
+            result = sol.session(tool, settle=0, seconds=0.01, max_bytes=64, spawn=spawn)
+        self.assertEqual(result["bytes"], 64)
+        self.assertTrue(result["truncated"])
+        self.assertLessEqual(len(result["text"]), 64)
+        kill.assert_called_once()
+        self.assertEqual(process.waits, 1)
+        self.assertEqual(tool.runs, [("sol", "deactivate")])
+
+    def test_timeout_without_activation_closes_once_and_sends_nothing(self):
+        class Running:
+            pid = 43
+            waits = 0
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                self.waits += 1
+                return 0
+
+        process = Running()
+        read_fd, write_fd = os.pipe()
+        tool = self.Ipmitool()
+        try:
+            with patch.object(sol.os, "killpg") as kill:
+                with self.assertRaises(ipmi.IpmiError):
+                    sol.session(tool, keys=["enter"], settle=0.01, seconds=0.01,
+                                spawn=lambda argv, env: (process, read_fd))
+            kill.assert_called_once()
+        finally:
+            os.close(write_fd)
+        self.assertEqual(process.waits, 1)
+        self.assertEqual(tool.runs, [])
 
 
 class TargetsTest(unittest.TestCase):

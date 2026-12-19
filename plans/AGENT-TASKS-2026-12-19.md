@@ -46,7 +46,7 @@
 
 <a id="rel01"></a>
 
-- [ ] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
+- [x] **REL01 · Separate CI capacity from test failures** · P0 · No preceding task
   - **Implement** — Read `../.github/workflows/{linux-upload,tests,rescue}.yml` and the check annotations for the reviewed SHA. Add a short CI troubleshooting section to `tests/README.md` with job-start, step and skip checks. Do not change billing.
   - **Verify** — Use `gh run view` on one zero-step failure and one started job. Show distinct classifications even if both conclude failure.
   - **Write up** — Run IDs, started steps and owner-only blocker.
@@ -102,7 +102,7 @@
 
 <a id="rel08"></a>
 
-- [ ] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
+- [x] **REL08 · Normalize Linux-only release text** · P1 · No preceding task
   - **Implement** — Reproduce archive line endings from Windows and Linux. Add narrowly scoped LF rules to `../.gitattributes` for unit, timer and Linux config inputs. Avoid bulk rewriting unrelated files or binaries. Extend `tests/test_repo_hygiene.py`.
   - **Verify** — `make test-repo` with isolated archives under autocrlf on and off. Compare release sample hashes and confirm binary downloads unchanged.
   - **Write up** — Exact-match counts, exceptions and proposed deployment impact.
@@ -186,10 +186,11 @@
 
 <a id="ui03"></a>
 
-- [ ] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
+- [x] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
   - **Implement** — Follow `src/main.cpp` into `web/console_status.js`, `web/bmc_monitoring.js`, `web/thermal_camera.js` and Hub settings. Inventory each flag and consumer in `docs/CAPABILITIES.md`. Distinguish status indicators from settings that must stay reachable when off.
   - **Verify** — Search for actual readers of `usb_ncm`, `agent`, `wireguard`, `iscsi` and `bmc`. Add frontend fixtures for missing, false, true and contradictory live health. `make test-frontend`.
   - **Write up** — Flag-to-panel table and a list of observed omissions.
+  - **Result · 2026-12-19** — [Issue #69](https://github.com/ShadoHax/ie421fa26/issues/69) maps all nine flags in [`docs/CAPABILITIES.md`](../group_07_project-main/docs/CAPABILITIES.md). Seven have no direct browser flag reader. Explicit GPIO true is now required for pin controls, and configured GPIO alone no longer marks an active IP-KVM path. UI04 owns refresh and additional consumers; R03 remains open.
   - [Specific instructions for UI03](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui03)
 
 <a id="ui04"></a>
@@ -256,7 +257,7 @@
 
 <a id="con04"></a>
 
-- [ ] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
+- [x] **CON04 · Finish bridge reload edge cases** · P1 · No preceding task
   - **Implement** — Use `services/kvm-bmc-video/main.py` and `tests/test_bmc_video.py`. Cover a viewer during unrelated reload, access narrowing, password-file rotation and zero-target idle to first eligible target. Preserve last-good behavior on malformed config.
   - **Verify** — `make test-bmc-video` with a real loopback WebSocket dependency. Verify revoked input stops, unaffected session survival, correct reconnect credentials and idle readiness. No secret in output.
   - **Write up** — Session continuity results and hardware observations still owed under #2.
@@ -264,7 +265,7 @@
 
 <a id="con05"></a>
 
-- [ ] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
+- [x] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
   - **Implement** — Trace `services/kvm-mcp/sol.py`, `services/kvm-hub/hub.py` and `web/serial.js`. Add stale selection, endpoint replacement, revoked role after panel open, truncation, busy and timeout tests. Retain explicit one-shot input confirmation and no takeover.
   - **Verify** — `make test-hub-gateway test-bmc-mcp` and `node --test tests/serial_ui.test.cjs`. No prior host text survives selection. Busy session remains with its owner.
   - **Write up** — SOL read versus input authorization and exact R05 evidence needed.
@@ -318,7 +319,7 @@
 
 <a id="vid05"></a>
 
-- [ ] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
+- [x] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
   - **Implement** — Extend `evaluation/screen_replay.py` and `tests/test_screen_replay.py` with per-state counts for local, saved response, invalid reply and abstention. Keep digest pairing strict. Do not invoke a remote model by default.
   - **Verify** — `make test-screen-read` and `python3 evaluation/screen_replay.py`. Reproduce the 12-frame local baseline. Check missing, duplicate and unrelated saved replies separately.
   - **Write up** — Counts by state, coverage and denominator. No claim about real VLM performance.
@@ -378,7 +379,7 @@
 
 <a id="boot01"></a>
 
-- [ ] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
+- [x] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
   - **Implement** — In `src/netboot.cpp` and `tests/test_netboot_api.py` trace catalog mutations, default selection and actual firmware fetch separately. Document which identity is observable at each stage. Never attribute an anonymous firmware GET to the last signed-in user.
   - **Verify** — `make test-netboot test-netboot-toggle test-audit`. Change default, fail validation, disable, restore and fetch a fixture menu. Check actor/result and no collision with USB files.
   - **Write up** — Event examples for change, boot request and unknown client.
@@ -510,7 +511,7 @@
 
 <a id="usb02"></a>
 
-- [ ] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
+- [x] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
   - **Implement** — Use `firmware/pico-hid/code.py`, `src/hid_link.cpp` and `tests/test_pico_hid_protocol.py`. Exercise held modifiers and buttons through silence, UART corruption, close, reconnect and concurrent slow HTTP actions. Cover firmware 1.1 status and absolute pointer.
   - **Verify** — `make test-pico-hid test-kvm-api test-system`. Verify all-up before the next client can act, stale status clears and no stale pointer move survives. Measure simulated release latency separately.
   - **Write up** — Host test traces and on-device W07 criteria.
@@ -594,7 +595,7 @@
 
 <a id="inv01"></a>
 
-- [ ] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
+- [x] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
   - **Implement** — Use `services/kvm-hub/inventory_merge.py`, `hardware_profile.py` and `web/inventory_ui.js`. Add missing ID, duplicate identity, disagreement between FRU and SMBIOS and profile timeout cases. Preserve the source and age of each value and require an explicit link.
   - **Verify** — `make test-inventory test-hardware-profile` and `node --test tests/inventory_ui.test.cjs`. An ambiguous match must remain unlinked. A failed scan cannot erase manual values.
   - **Write up** — Field-level precedence and one conflicting sample.
@@ -826,7 +827,7 @@
 
 <a id="ag01"></a>
 
-- [ ] **AG01 · Specify one-server playbook context** · P0 · No preceding task
+- [x] **AG01 · Specify one-server playbook context** · P0 · No preceding task
   - **Implement** — In `../plans/API-CATALOG.md` specify an additive selected target for preview and start, bound to a validated machine and endpoint revision. Compare `services/kvm-hub/diagnostic_run.py` with `playbook.py`. Explicitly separate hub-local power/LED evidence from selected BMC evidence.
   - **Verify** — Write request/response fixtures for two targets, single compatible legacy target, no default, endpoint drift, absent physical link and missing target. Review against `tests/test_playbook.py`.
   - **Write up** — Contract diff with legacy behavior and error states.
@@ -858,10 +859,11 @@
 
 <a id="ag05"></a>
 
-- [ ] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
+- [x] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
   - **Implement** — Use `services/kvm-hub/recovery.py` and `tests/test_recovery.py`. Model failed versus unknown OS probes, incomplete audit window, other hosts down, target identity drift and an operator action between suggestion and approval. Preserve the fresh recheck before dispatch.
   - **Verify** — `make test-recovery test-hub-gateway`. Assert no proposal or reset for insufficient evidence, no repeat on ambiguous outcome, one approved fake dispatch and postcondition from the OS check.
   - **Write up** — Timeline for blocked, declined, failed and recovered cases.
+  - **Result · 2026-12-19** — [Issue #66](https://github.com/ShadoHax/ie421fa26/issues/66) binds target route and access through approval and requires a fresh healthy peer check when multiple OS checks exist. Offline [timeline](RECOVERY-EVIDENCE-2026-12-19.md); R13 live evidence remains open.
   - [Specific instructions for AG05](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag05)
 
 <a id="ag06"></a>

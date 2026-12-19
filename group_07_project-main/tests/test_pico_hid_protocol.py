@@ -24,15 +24,27 @@ def frame(kind, payload=b""):
     return bytes([firmware.SYNC]) + body + bytes([firmware.crc8(body)])
 
 
+def apply_stream(emulator, parser, data):
+    """Run every complete frame in data through the emulator; return how many."""
+    frames = parser.feed(data)
+    for kind, payload in frames:
+        emulator.handle(kind, payload)
+    return len(frames)
+
+
 class Device:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, clock=None):
         self.reports = []
+        self.times = []
         self.fail = fail
+        self.clock = clock
 
     def send_report(self, report):
         if self.fail:
             raise OSError("USB not ready")
         self.reports.append(bytes(report))
+        if self.clock is not None:
+            self.times.append(self.clock())
 
 
 class ParserTest(unittest.TestCase):
@@ -129,6 +141,95 @@ class EmulatorTest(unittest.TestCase):
         self.emulator.tick()
         self.assertEqual(len(self.keyboard.reports), 1)
 
+    def test_explicit_all_up_is_not_released_again_after_silence(self):
+        press = bytes([2, 0, 4, 0, 0, 0, 0, 0])
+        button_down = bytes([1, 0, 0, 0])
+        self.emulator.handle(firmware.KEYBOARD, press)
+        self.emulator.handle(firmware.MOUSE, button_down)
+        self.emulator.handle(firmware.KEYBOARD, bytes(8))
+        self.emulator.handle(firmware.MOUSE, bytes(4))
+        self.now += firmware.SILENCE_S + 0.01
+        self.assertFalse(self.emulator.tick())
+        self.assertEqual(self.keyboard.reports, [press, bytes(8)])
+        self.assertEqual(self.mouse.reports, [button_down, bytes(4)])
+
+    def test_corrupt_frames_do_not_keep_held_inputs_alive_across_reconnect(self):
+        parser = firmware.FrameParser()
+        press = bytes([2, 0, 4, 0, 0, 0, 0, 0])  # Shift+A held
+        button_down = bytes([1, 0, 0, 0])
+        valid = frame(firmware.KEYBOARD, press) + frame(firmware.MOUSE, button_down)
+        self.assertEqual(apply_stream(self.emulator, parser, valid), 2)
+        self.assertTrue(self.emulator.held)
+
+        corrupt_keepalive = bytearray(frame(firmware.KEEPALIVE))
+        corrupt_keepalive[-1] ^= 0xFF
+        corrupt_key = bytearray(frame(firmware.KEYBOARD, press))
+        corrupt_key[5] ^= 0xFF
+        # No valid frame arrives after the press. Corruption neither counts as
+        # traffic nor wedges the parser, so the watchdog still owns the input.
+        self.now += 0.4
+        self.assertEqual(apply_stream(self.emulator, parser, bytes(corrupt_keepalive)), 0)
+        self.assertTrue(self.emulator.tick())
+        self.now += 0.4
+        self.assertEqual(apply_stream(self.emulator, parser, bytes(corrupt_key)), 0)
+        self.assertTrue(self.emulator.tick())
+        self.now += 0.3
+        self.assertEqual(apply_stream(self.emulator, parser, bytes(corrupt_keepalive)), 0)
+        self.assertFalse(self.emulator.tick())
+
+        self.assertEqual(parser.errors, 3)
+        self.assertEqual(self.keyboard.reports, [press, bytes(8)])
+        self.assertEqual(self.mouse.reports, [button_down, bytes(4)])
+        self.assertEqual(self.keyboard.reports.count(bytes(8)), 1)
+        self.assertEqual(self.mouse.reports.count(bytes(4)), 1)
+        self.assertFalse(self.emulator.held)
+
+        # A fresh link starts from the released state. A keepalive alone cannot
+        # resurrect the old press, and the next real press is strictly after all-up.
+        reconnect = firmware.FrameParser()
+        self.now += 0.1
+        self.assertEqual(apply_stream(self.emulator, reconnect, frame(firmware.KEEPALIVE)), 1)
+        self.emulator.tick()
+        self.assertEqual(self.keyboard.reports, [press, bytes(8)])
+        self.assertEqual(self.mouse.reports, [button_down, bytes(4)])
+        new_press = bytes([0, 0, 30, 0, 0, 0, 0, 0])
+        self.assertEqual(apply_stream(self.emulator, reconnect, frame(firmware.KEYBOARD, new_press)), 1)
+        self.assertEqual(self.keyboard.reports, [press, bytes(8), new_press])
+        self.assertEqual(self.mouse.reports, [button_down, bytes(4)])
+
+    def test_release_latency_is_measured_from_the_last_valid_frame(self):
+        clock = lambda: self.now
+        keyboard = Device(clock=clock)
+        mouse = Device(clock=clock)
+        absolute = Device(clock=clock)
+        emulator = firmware.Emulator(keyboard, mouse, clock, absolute)
+        for device in (keyboard, mouse, absolute):
+            device.reports.clear()
+            device.times.clear()
+
+        self.now = 0.2
+        press_at = self.now
+        emulator.handle(firmware.KEYBOARD, bytes([1, 0, 4, 0, 0, 0, 0, 0]))
+        emulator.handle(firmware.MOUSE, bytes([1, 0, 0, 0]))
+        drag = bytes([1, 0x00, 0x40, 0xFF, 0x1F, 0])
+        emulator.handle(firmware.MOUSE_ABSOLUTE, drag)
+        self.now = press_at + firmware.SILENCE_S - 0.001
+        self.assertTrue(emulator.tick())
+        self.assertEqual((keyboard.reports, mouse.reports, absolute.reports),
+                         ([bytes([1, 0, 4, 0, 0, 0, 0, 0])], [bytes([1, 0, 0, 0])], [drag]))
+
+        self.now += 0.002
+        self.assertFalse(emulator.tick())
+        latency = keyboard.times[-1] - press_at
+        self.assertAlmostEqual(latency, firmware.SILENCE_S + 0.001)
+        self.assertAlmostEqual(mouse.times[-1] - press_at, latency)
+        self.assertAlmostEqual(absolute.times[-1] - press_at, latency)
+        self.assertEqual(keyboard.reports[-1], bytes(8))
+        self.assertEqual(mouse.reports[-1], bytes(4))
+        self.assertEqual(absolute.reports[-1], bytes([0, 0x00, 0x40, 0xFF, 0x1F, 0]))
+        print(f"\n  simulated HID release latency: {latency:.3f}s from the last valid frame "
+              f"({latency - firmware.SILENCE_S:.3f}s after the watchdog)")
+
     def test_usb_not_ready_does_not_stop_the_loop(self):
         emulator = firmware.Emulator(Device(fail=True), Device(fail=True), lambda: self.now)
         emulator.handle(firmware.KEYBOARD, bytes([2, 0, 4, 0, 0, 0, 0, 0]))
@@ -154,6 +255,9 @@ class EmulatorTest(unittest.TestCase):
         self.assertEqual((self.keyboard.reports, self.mouse.reports), ([], []))
         self.now = 1.5
         self.assertTrue(self.emulator.tick())  # still counts as the hub talking
+        self.now += firmware.SILENCE_S + 0.1
+        self.assertFalse(self.emulator.tick())
+        self.assertEqual((self.keyboard.reports, self.mouse.reports), ([], []))
 
     def test_status_flags(self):
         self.assertEqual(self.emulator.status_flags(True, True), firmware.STATUS_USB | firmware.STATUS_HUB)
@@ -168,6 +272,7 @@ class EmulatorTest(unittest.TestCase):
 
 class StatusTest(unittest.TestCase):
     def test_status_frame_layout(self):
+        self.assertEqual(firmware.FIRMWARE_VERSION, (1, 1))  # the status/capability contract under test
         status = firmware.encode_status(0x1FE, firmware.STATUS_USB | firmware.STATUS_HUB, 0x02, 70000)
         self.assertEqual(len(status), firmware.STATUS_LENGTH + 4)
         self.assertEqual(status[:3], bytes([0xA5, firmware.STATUS, firmware.STATUS_LENGTH]))

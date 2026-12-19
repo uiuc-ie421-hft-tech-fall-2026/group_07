@@ -29,6 +29,8 @@ static const char *nbd_stand_in(const char *path) {
 
 int __real_open(const char *path, int flags, ...);
 int __real_open64(const char *path, int flags, ...);
+int __real_access(const char *path, int mode);
+int __real_usleep(useconds_t usec);
 
 /* KVM_TEST_GPIO_DIR stands in for the GPIO character devices: a file named
  * gpiochipN there is /dev/gpiochipN, one kernel line name per text line, and
@@ -206,8 +208,6 @@ int __wrap_open64(const char *path, int flags, ...) {
     return shim_open(__real_open64, path, flags, mode);
 }
 
-int __real_access(const char *path, int mode);
-
 /* A test binary must see a predictable missing NBD device even when run on a
  * real Pi with /dev/nbd0. The production binary never links this shim. */
 int __real_stat64(const char *path, struct stat64 *buf);
@@ -278,7 +278,20 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
     return -1;
 }
 
-int __wrap_usleep(useconds_t usec) { (void) usec; return 0; }
+/* Tests normally skip delays. KVM_TEST_USLEEP_BLOCK names a file instead: a
+ * delay that starts while it exists waits in short slices until the test removes
+ * it (bounded, so a broken test cannot hang the server forever). That gives the
+ * concurrency tests a deterministic slow hardware action without making the
+ * ordinary suite slow. */
+int __wrap_usleep(useconds_t usec) {
+    (void) usec;
+    const char *block = getenv("KVM_TEST_USLEEP_BLOCK");
+    if (block && *block && __real_access(block, F_OK) == 0) {
+        for (int slice = 0; slice < 500 && __real_access(block, F_OK) == 0; ++slice)
+            __real_usleep(10000);
+    }
+    return 0;
+}
 
 /* The disk client's NBD server listens on the fixed port 10809, which parallel
  * test runs would share. KVM_TEST_NBD_PORT names the port the test's stand-in

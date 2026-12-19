@@ -43,6 +43,14 @@ kvm.lab {
 		}
 	}
 
+	# Experiment bench reports use the same boot-network bearer and trusted client address;
+	# they must not pass through the browser-session gate.
+	handle /api/experiment/report {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up X-KVM-Boot-IP {remote_host}
+		}
+	}
+
 	# Local services append audit records to kvm-web directly over loopback with
 	# their own token; the route is never reachable through Caddy (kvm-web also
 	# refuses anything carrying X-Forwarded-For there).

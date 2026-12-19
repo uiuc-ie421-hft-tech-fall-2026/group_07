@@ -85,7 +85,7 @@ function consoleControlPath(state) {
                detail: "Power and health are read through the BMC. Remote video, input and power controls need separate setup." };
     }
     const ready = state.observation?.video_health?.ok === true ||
-      state.observation?.input?.ready === true || state.capabilities?.gpio === true;
+      state.observation?.input?.ready === true;
     return ready ? { id: "ipkvm", label: "IP-KVM", tone: "ok",
       detail: "The hub has at least one configured capture or control path." }
       : { id: "none", label: "No active control path", tone: "warn",

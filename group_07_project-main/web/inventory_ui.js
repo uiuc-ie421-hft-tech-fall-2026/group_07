@@ -19,6 +19,15 @@ document.addEventListener("DOMContentLoaded", () => {
           if (servers.ok) linked = (await servers.json()).servers || [];
         } catch { /* DMI records still render if the hub is unavailable. */ }
       }
+      const inventoryOwners = new Map();
+      for (const server of linked) {
+        if (!server.inventory_id) continue;
+        const owners = inventoryOwners.get(server.inventory_id) || [];
+        owners.push(server.name);
+        inventoryOwners.set(server.inventory_id, owners);
+      }
+      const duplicateInventoryIds = new Set([...inventoryOwners.entries()]
+        .filter(([, owners]) => owners.length > 1).map(([machineId]) => machineId));
       for (const machine of machines) {
         const item = document.createElement("li");
         const product = machine?.system?.product || machine?.board?.name || "Unknown model";
@@ -28,6 +37,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const meta = document.createElement("span");
         meta.className = "record-meta";
         meta.textContent = `observed ${machine?.observed_at || "time unavailable"}` +
+          (machine?.recorded_at ? ` · recorded ${machine.recorded_at}` : "") +
           (machine?.recorded_by ? ` · imported by ${machine.recorded_by}` : "") +
           (machine?.status && machine.status !== "observed" ? ` · ${machine.status}` : "");
         const fields = document.createElement("dl");
@@ -47,7 +57,17 @@ document.addEventListener("DOMContentLoaded", () => {
           fields.append(term, data);
         }
         item.append(heading, meta, fields);
-        for (const server of linked.filter((entry) => entry.inventory_id === machine.machine_id)) {
+        const boundServers = linked.filter((entry) => entry.inventory_id === machine.machine_id);
+        if (boundServers.length > 1 || duplicateInventoryIds.has(machine.machine_id)) {
+          const warning = document.createElement("p");
+          warning.className = "record-meta";
+          const owners = boundServers.map((server) => server.name).join(", ");
+          warning.textContent = `inventory_id ${machine.machine_id} is configured on multiple BMC targets` +
+            (owners ? ` (${owners})` : "") +
+            ". Inventory evidence is unresolved until exactly one explicit server link remains.";
+          item.append(warning);
+        } else if (boundServers.length === 1) {
+          const server = boundServers[0];
           const compare = document.createElement("button");
           compare.type = "button";
           compare.className = "btn btn-quiet";
@@ -63,8 +83,16 @@ document.addEventListener("DOMContentLoaded", () => {
               if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
               const merged = await reply.json();
               const lines = Object.entries(merged.fields || {}).filter(([, field]) => field.value).map(
-                ([label, field]) => `${label.replaceAll("_", " ")}: ${field.value} (${field.source})` +
-                  (field.conflict ? `; conflict with BMC: ${field.bmc}` : ""));
+                ([label, field]) => {
+                  const provenance = merged.field_provenance?.[label] || {};
+                  const times = [];
+                  if (provenance.dmi?.observed_at) times.push(`DMI observed ${provenance.dmi.observed_at}`);
+                  if (provenance.dmi?.recorded_at) times.push(`DMI recorded ${provenance.dmi.recorded_at}`);
+                  if (provenance.bmc?.observed_at) times.push(`BMC observed ${provenance.bmc.observed_at}`);
+                  return `${label.replaceAll("_", " ")}: ${field.value} (${field.source})` +
+                    (field.conflict ? `; conflict with BMC: ${field.bmc}` : "") +
+                    (times.length ? ` [${times.join("; ")}]` : "");
+                });
               comparison.textContent = lines.join(" · ") || "No comparable identity fields returned.";
             } catch (error) {
               comparison.textContent = `BMC comparison unavailable: ${error.message}`;
@@ -117,6 +145,13 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           });
           item.append(button, result);
+          if (server.inventory_id && duplicateInventoryIds.has(server.inventory_id)) {
+            const warning = document.createElement("p");
+            warning.className = "record-meta";
+            warning.textContent = `inventory_id ${server.inventory_id} is duplicated across BMC targets; ` +
+              "rescue-inventory evidence stays inactive until the explicit binding is unique.";
+            item.append(warning);
+          }
           if (!server.inventory_id) {
             const review = document.createElement("button");
             review.type = "button";
@@ -139,12 +174,32 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
                 for (const candidate of data.candidates || []) {
                   const line = document.createElement("li");
-                  const evidence = Object.entries(candidate.fields || {}).map(([field, values]) =>
-                    `${field.replaceAll("_", " ")}: DMI ${values.dmi}, BMC ${values.bmc}` +
-                    (values.conflict ? " (conflict)" : " (match)"));
+                  const evidence = Object.entries(candidate.fields || {}).map(([field, values]) => {
+                    const provenance = candidate.field_provenance?.[field] || {};
+                    const times = [];
+                    if (provenance.dmi?.observed_at) times.push(`DMI observed ${provenance.dmi.observed_at}`);
+                    if (provenance.dmi?.recorded_at) times.push(`DMI recorded ${provenance.dmi.recorded_at}`);
+                    return `${field.replaceAll("_", " ")}: DMI ${values.dmi}, BMC ${values.bmc}` +
+                      (values.conflict ? " (conflict)" : " (match)") +
+                      (times.length ? ` [${times.join("; ")}]` : "");
+                  });
+                  const notices = [];
+                  if (candidate.status === "ambiguous" || candidate.duplicate_identity?.length) {
+                    notices.push("another snapshot claims the same unique identity");
+                  }
+                  if (candidate.status === "unresolved") {
+                    notices.push("records with this machine ID disagree");
+                  } else if (candidate.duplicate_id) {
+                    notices.push("duplicate records for this ID were consistent; the newest timestamp was used");
+                  }
+                  const times = [];
+                  if (candidate.observed_at) times.push(`snapshot observed ${candidate.observed_at}`);
+                  if (candidate.recorded_at) times.push(`snapshot recorded ${candidate.recorded_at}`);
                   line.textContent = `${candidate.machine_id}: ${candidate.status}. ` +
                     (evidence.join("; ") || "No comparable identity fields.") +
-                    " Review identity before setting inventory_id in protected BMC configuration.";
+                    (times.length ? ` ${times.join("; ")}.` : "") +
+                    (notices.length ? ` ${notices.join("; ")}.` : "") +
+                    " No automatic link was made; review identity before setting inventory_id in protected BMC configuration.";
                   candidates.append(line);
                 }
               } catch (error) {
