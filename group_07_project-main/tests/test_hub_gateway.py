@@ -645,6 +645,172 @@ class PlaybookPreviewApiTest(GatewayCase):
         self.assertEqual(seen, [("p1", "read_bmc_events", "session=op", "bob")])
 
 
+class PlaybookTargetBindingApiTest(GatewayCase):
+    """End-to-end AG01/AG02 target-binding routes through the real Playbook and Hub HTTP API."""
+
+    def _install_fake_bmc_calls(self, warning_servers=("lab-a", "lab-b")):
+        calls = []
+
+        def fake_call(name, arguments, caller=None):
+            server = arguments["server"]
+            host = (self.service.hub.targets.get(server) or {}).get("host")
+            calls.append((name, dict(arguments), dict(caller or {}), host))
+            if name == "server_overview":
+                problems = ([{"name": "VBAT", "unit": "V", "status": "warning"}]
+                            if server in warning_servers else [])
+                return {"sensors": {"problems": problems}}, []
+            if name == "get_sensors":
+                return {"sensors": [{"name": "VBAT", "unit": "V", "status": "warning"}]}, []
+            if name == "get_event_log":
+                return {"events": [{"event": f"{server} VBAT low"}]}, []
+            raise AssertionError(f"unexpected tool {name}")
+
+        self.service.hub.call = fake_call
+        return calls
+
+    @staticmethod
+    def _patch_observation(payload):
+        real_urlopen = urllib.request.urlopen
+
+        class _Resp:
+            def __init__(self, data):
+                self._buf = io.BytesIO(json.dumps(data).encode())
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, size=-1):
+                return self._buf.read(size)
+
+        def intercept(request, *args, **kwargs):
+            url = request.full_url if hasattr(request, "full_url") else str(request)
+            if url.endswith("/api/agent/observation"):
+                return _Resp(payload)
+            return real_urlopen(request, *args, **kwargs)
+
+        return mock.patch("urllib.request.urlopen", side_effect=intercept)
+
+    def test_zero_one_two_missing_drift_switch_and_unlinked_local_routes(self):
+        calls = self._install_fake_bmc_calls()
+        op_headers = {"Cookie": "session=op"}
+        viewer_headers = {"Cookie": "session=view"}
+
+        # 1. Zero configured targets -> 409 select_target, 0 BMC calls.
+        self.service.hub.targets = {}
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview", headers=viewer_headers)
+        self.assertEqual((status, body["error"]), (409, "select_target"))
+        status, body = self.json_request("POST", "/hub/api/agent/playbook", {}, op_headers)
+        self.assertEqual((status, body["error"]), (409, "select_target"))
+        self.assertEqual(calls, [])
+
+        # 2. One legacy target (inventory_id omitted) allows omission and separates evidence scopes.
+        self.service.hub.targets = {"lab-a": {"host": "192.0.2.1", "access": "read"}}
+        with self._patch_observation({"power": {"state": "off", "source": "gpio_led"}}):
+            status, body = self.json_request("GET", "/hub/api/agent/playbook/preview", headers=viewer_headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["target"]["server"], "lab-a")
+        self.assertIsNone(body["target"]["inventory_id"])
+        self.assertEqual(body["evidence_scope"], ["selected-bmc", "hub-console-unlinked"])
+        self.assertFalse(body["local_led_attributed_to_target"])
+        self.assertEqual(body["expected_test"], "read_bmc_sensors")
+
+        # 3. Two targets without ?server= -> 409 select_target; missing alias -> 404 target_missing; blank -> 400.
+        self.service.hub.targets = {
+            "lab-a": {"host": "192.0.2.1", "access": "read"},
+            "lab-b": {"host": "192.0.2.2", "access": "read", "inventory_id": "inv-b"},
+        }
+        before = len(calls)
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview", headers=op_headers)
+        self.assertEqual((status, body["error"]), (409, "select_target"))
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview?server=gone", headers=op_headers)
+        self.assertEqual((status, body["error"]), (404, "target_missing"))
+        status, body = self.json_request("GET", "/hub/api/agent/playbook/preview?server=", headers=op_headers)
+        self.assertEqual(status, 400)
+        self.assertEqual(len(calls), before)
+
+        # 4. Explicit two-target preview -> start -> continue -> verify keeps every BMC call on lab-b.
+        with self._patch_observation({"power": {"state": "on"}}):
+            status, preview = self.json_request("GET", "/hub/api/agent/playbook/preview?server=lab-b",
+                                                headers=op_headers)
+            self.assertEqual(status, 200)
+            rev_b = preview["target"]["endpoint_revision"]
+
+            # Viewer cannot start a playbook.
+            v_status, _ = self.json_request(
+                "POST", "/hub/api/agent/playbook",
+                {"server": "lab-b", "endpoint_revision": rev_b, "expected_test": preview["expected_test"]},
+                viewer_headers,
+            )
+            self.assertEqual(v_status, 403)
+
+            # Endpoint drift before start -> 409 preview_stale with zero BMC calls.
+            self.service.hub.targets["lab-b"]["host"] = "192.0.2.22"
+            before_drift = len(calls)
+            d_status, d_body = self.json_request(
+                "POST", "/hub/api/agent/playbook",
+                {"server": "lab-b", "endpoint_revision": rev_b, "expected_test": preview["expected_test"]},
+                op_headers,
+            )
+            self.assertEqual((d_status, d_body["error"]), (409, "preview_stale"))
+            self.assertEqual(len(calls), before_drift)
+
+            # Restore endpoint and start validly.
+            self.service.hub.targets["lab-b"]["host"] = "192.0.2.2"
+            s_status, s_body = self.json_request(
+                "POST", "/hub/api/agent/playbook",
+                {"server": "lab-b", "endpoint_revision": rev_b, "expected_test": preview["expected_test"]},
+                op_headers,
+            )
+        self.assertEqual(s_status, 200)
+        session = s_body["session"]
+        self.assertEqual(session["target"]["server"], "lab-b")
+        self.assertEqual(session["state"], "awaiting_next_test")
+
+        # 5. Follow-up cannot switch target to lab-a -> 409 target_changed, 0 BMC calls.
+        before_switch = len(calls)
+        sw_status, sw_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/continue",
+            {"id": session["id"], "server": "lab-a", "expected_test": "read_bmc_events"},
+            op_headers,
+        )
+        self.assertEqual((sw_status, sw_body["error"]), (409, "target_changed"))
+        self.assertEqual(len(calls), before_switch)
+
+        # Valid continue + verify on lab-b.
+        c_status, c_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/continue",
+            {"id": session["id"], "server": "lab-b", "endpoint_revision": rev_b, "expected_test": "read_bmc_events"},
+            op_headers,
+        )
+        self.assertEqual((c_status, c_body["session"]["state"]), (200, "observed"))
+        v_status, v_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/verify",
+            {"id": session["id"], "server": "lab-b", "endpoint_revision": rev_b},
+            op_headers,
+        )
+        self.assertEqual((v_status, v_body["session"]["outcome"]["status"]), (200, "unchanged"))
+
+        # In-place replacement refuses inspect-image -> 409 target_changed.
+        self.service.hub.targets["lab-b"]["host"] = "192.0.2.99"
+        i_status, i_body = self.json_request(
+            "POST", "/hub/api/agent/playbook/inspect-image",
+            {"id": session["id"]},
+            op_headers,
+        )
+        self.assertEqual((i_status, i_body["error"]), (409, "target_changed"))
+        self.assertEqual([c for c in calls if c[3] in ("192.0.2.22", "192.0.2.99")], [])
+        lab_b_calls = [c[0] for c in calls if c[1]["server"] == "lab-b"]
+        self.assertEqual(lab_b_calls, [
+            "server_overview", "server_overview",
+            "get_sensors", "get_sensors",
+            "get_event_log", "get_event_log",
+            "get_sensors",
+        ])
+
+
 class RecoveryApiTest(GatewayCase):
     """The hung-host playbook through the Hub API, resetting the fake X9 after an operator approves."""
 
@@ -671,6 +837,25 @@ class RecoveryApiTest(GatewayCase):
     def check(self, check):
         self.assertEqual(check, {"kind": "ssh", "host": "127.0.0.1", "port": 22})
         return {"ok": self.reset_sent(), "detail": "banner" if self.reset_sent() else "timed out"}
+
+    def test_agent_decision_rechecks_a_cached_operator_session(self):
+        approved = []
+        conversation = self.service.agents.open_proposal(
+            "Reset x9-lab", "Approve the reset", {"name": "power", "arguments": {"server": "x9-lab", "action": "reset"}},
+            lambda approve, user, current: approved.append((approve, user)))
+        awaiting = conversation.awaiting
+        decide = {"conversation": conversation.id, "approve": True,
+                  "proposal": awaiting["id"], "digest": awaiting["digest"]}
+        op = {"Cookie": "session=op"}
+        self.assertEqual(self.json_request("GET", f"/hub/api/agent/conversations/{conversation.id}", headers=op)[0], 200)
+        original = dict(FakeConsole.USERS["session=op"])
+        self.addCleanup(lambda: FakeConsole.USERS.__setitem__("session=op", original))
+
+        FakeConsole.USERS["session=op"] = {"user": "bob", "role": "viewer"}
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 403)
+        FakeConsole.USERS.pop("session=op")
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 401)
+        self.assertEqual(approved, [])
 
     def test_operator_approves_a_reset_and_the_run_is_recorded(self):
         op, viewer = {"Cookie": "session=op"}, {"Cookie": "session=view"}

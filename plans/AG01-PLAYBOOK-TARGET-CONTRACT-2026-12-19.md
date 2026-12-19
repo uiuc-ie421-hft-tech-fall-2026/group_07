@@ -18,8 +18,11 @@ replacement. `inventory_id` may be absent on a legacy BMC-only target; in that
 case the playbook cannot claim that hub-local or OS evidence belongs to it.
 
 The preview returns a target reference and a test recommendation. Start echoes
-`server`, `endpoint_revision`, and `expected_test`; the hub revalidates all
-three and the actor's target read permission immediately before any BMC call.
+`server`, `endpoint_revision`, and `expected_test`; the hub revalidates the
+target, revision and actor's target read permission before any BMC call. A
+fresh read-only observation is still required to compare `expected_test` with
+the current recommendation; that comparison happens before the first test,
+follow-up, verification or mutation.
 The durable session stores the validated target reference, evidence scope and
 actor. Follow-up and outcome checks use the stored target and reject a caller's
 different server or stale revision. A missing or changed endpoint invalidates
@@ -30,7 +33,7 @@ the old preview or session; it never selects another target by list position.
 | Route | Additive request | Proposed response or rejection |
 | --- | --- | --- |
 | `GET /hub/api/agent/playbook/preview` | `?server=<configured alias>`; omission allowed only with exactly one eligible target | Recommendation plus `target`, `evidence_scope` and `expected_test`. Zero or multiple eligible targets without a choice return 409 `select_target`; an unknown alias returns 404 `target_missing`. No session or BMC mutation. |
-| `POST /hub/api/agent/playbook` | Existing `expected_test`, plus `server` and `endpoint_revision` from preview. Omission remains compatible only with exactly one eligible target and no endpoint drift. | `session.target` and first result are bound to the selected server. Mismatched test or revision returns 409 `preview_stale` with zero BMC calls. |
+| `POST /hub/api/agent/playbook` | Existing `expected_test`, plus `server` and `endpoint_revision` from preview. Omission remains compatible only with exactly one eligible target and no endpoint drift. | `session.target` and first result are bound to the selected server. Endpoint drift returns 409 `preview_stale` with zero BMC calls. Test drift also returns 409 `preview_stale`; because freshness cannot be known from a stale identifier alone, the hub may make the same read-only observation as a preview before rejecting, but never runs the test, follow-up, verification or a mutation. |
 | `POST /hub/api/agent/playbook/continue` | Existing `id`, `expected_test`; optional echoed `server` and `endpoint_revision` must match the session if supplied. | Use the stored target. Changed or removed endpoint returns 409 `target_changed`; no fallback. |
 | `POST /hub/api/agent/playbook/verify` | Existing `id`; optional target echo follows the same rule. | Re-read the original evidence source on the original target or report an inconclusive result. |
 
