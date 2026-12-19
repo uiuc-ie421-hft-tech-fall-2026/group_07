@@ -222,10 +222,11 @@
 
 <a id="ui07"></a>
 
-- [ ] **UI07 · Exercise upload failure and cleanup** · P1 · After [UI01](#ui01)
+- [x] **UI07 · Exercise upload failure and cleanup** · P1 · After [UI01](#ui01)
   - **Implement** — In `tests/test_upload.py` cover loss of client, low disk and a second queued request while status polls continue. Use disposable directories and the existing loopback server. Keep the optional stress test explicit.
   - **Verify** — `make test-upload test-integration` then `make test-upload STRESS_MIB=2048` if space permits. Verify bounded memory, no orphan partial file, continued polling and one audit result per attempt.
   - **Write up** — Peak usage, maximum poll delay and skipped size.
+  - **Result · 2026-12-19** — [Issue #86](https://github.com/ShadoHax/ie421fa26/issues/86) extends `tests/test_upload.py` with concurrent disconnect + polling + audit, 4-slot disconnect + `503` queued retry + polling + audit, and simulated storage-full (`RLIMIT_FSIZE`/`EFBIG` -> `507`) + concurrent upload + polling + audit. Verified `make test-upload` (55/55 OK, 1 skipped: `STRESS_MIB=2048`; adapter 3/3 OK; peak RSS `3.8 MiB`, max poll delay `1.5 ms` HTTP / `0.4 ms` WS across 27–54 polls; `/tmp` had `945G` free) plus full WSL hook `test-integration`.
   - [Specific instructions for UI07](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui07)
 
 <a id="con"></a>
@@ -393,10 +394,11 @@
 
 <a id="boot02"></a>
 
-- [ ] **BOOT02 · Close the utility-image recipe gaps** · P1 · No preceding task
+- [x] **BOOT02 · Close the utility-image recipe gaps** · P1 · No preceding task
   - **Implement** — Write one boot recipe per Debian Live, memtest86+ and Clonezilla in `../plans/01-network-boot/`. Match loader mode, RAM dependency, approved source digest and success screen. If a format cannot be represented, specify the narrow catalog change before coding.
   - **Verify** — Use `make test-netboot` with URL/chain/menu fixtures. Check unsupported firmware, absent assets and escape to normal disk. Keep installer, Live OS and utility evidence separate.
   - **Write up** — Three reproducible menu recipes and per-image R07 criteria.
+  - **Result · 2026-12-19** — [Issue #87](https://github.com/ShadoHax/ie421fa26/issues/87) adds reproducible Debian Live, memtest86+, and Clonezilla recipes in [05-utility-image-recipes.md](01-network-boot/05-utility-image-recipes.md) (operator-supplied signed digests, firmware split, stop screens, narrow `src/netboot.cpp`/`boot_asset_server.py` catalog-gap spec, per-image R07 criteria) and `test_utility_recipe_ipxe_chains_and_missing_asset_gap` in `tests/test_netboot_api.py` (`make test-netboot` 47/47 OK, `make test-repo` 8/8 OK). Runtime `src/netboot.cpp` unchanged; R07 live boot remains open.
   - [Specific instructions for BOOT02](AGENT-TASKS-SPECIFIC-2026-12-19.md#boot02)
 
 <a id="boot03"></a>
@@ -409,10 +411,11 @@
 
 <a id="boot04"></a>
 
-- [ ] **BOOT04 · Trace rescue shell and boot timing** · P1 · No preceding task
+- [x] **BOOT04 · Trace rescue shell and boot timing** · P1 · No preceding task
   - **Implement** — Extend `images/alpine-rescue/tests/test_builder.py` and bundle documentation for target-specific serial console and `kvm_rescue_server`. Provide a timing worksheet for power, firmware, menu decision, first/last transfer and prompt.
   - **Verify** — `make test-rescue` with serial enabled, disabled, invalid input and a changed boot host. Capture the existing overlay warning as a reproduction target, not a boot failure.
   - **Write up** — Rendered kernel arguments and timing boundaries.
+  - **Result · 2026-12-19** — [Issue #84](https://github.com/ShadoHax/ie421fa26/issues/84) adds 4 `BuilderTests` methods (serial diff, independent `boot-server`/`boot-host` precedence through packaged `rescue-work`, CLI rejection of 7 malformed `serial_console` values, HTTP-overlay warning trigger and `hardware_validated: false`) and documents rendered kernel args, precedence, reproduction-target warning, and T0–T5 boot timing worksheet in `images/alpine-rescue/README.md` (`make test-rescue` 112+13 OK, `make test-repo` 8/8 OK, 0 skips). Live timed boot trace remains open for BOOT05/RUN04.
   - [Specific instructions for BOOT04](AGENT-TASKS-SPECIFIC-2026-12-19.md#boot04)
 
 <a id="boot05"></a>
@@ -489,10 +492,11 @@
 
 <a id="disk08"></a>
 
-- [ ] **DISK08 · Document the alternate kernel decision** · P2 · No preceding task
+- [x] **DISK08 · Document the alternate kernel decision** · P2 · No preceding task
   - **Implement** — Update the T9 procedure in `../plans/07-diskless-netboot/`. Detect NFSD and file-handle support before any changes. Explain the failed Ganesha path and the conditions for an isolated alternate boot-medium trial. Keep production kernel untouched.
   - **Verify** — `make test-rescue` with both features absent, only file handles and a capable kernel fixture. Verify NFS undo restores RPC masking, exports and timers. No successful status based only on package installation.
   - **Write up** — Decision, evidence and rollback conditions.
+  - **Result · 2026-12-19** — [Issue #81](https://github.com/ShadoHax/ie421fa26/issues/81) adds the 5-row kernel/export decision table, Ganesha `ENOSYS`/`CONFIG_FHANDLE` failure cause, iSCSI alternative link, package-install caveat, and rollback conditions to [04-t9-live-test.md](07-diskless-netboot/04-t9-live-test.md); `test_rescue_nfs_test.py` adds both-absent and `FHANDLE`-only refusal fixtures plus an `edac` timer undo assertion (`make test-rescue` 108+15 OK, `make test-repo` 8/8 OK, 0 skips). Production kernel untouched; live T9/M4 remains open.
   - [Specific instructions for DISK08](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk08)
 
 <a id="disk09"></a>
@@ -620,10 +624,11 @@
 
 <a id="inv03"></a>
 
-- [ ] **INV03 · Join EDAC, SEL and memtest without guessing** · P1 · After [INV02](#inv02)
+- [x] **INV03 · Join EDAC, SEL and memtest without guessing** · P1 · After [INV02](#inv02)
   - **Implement** — Add fixtures in `tests/test_memtest.py` and `tests/memtest_ui.test.cjs` for the parser in `services/kvm-mcp/memtest.py` and `web/memtest.js`. Match only fresh evidence for one machine and an exact reviewed locator. Preserve manual review.
   - **Verify** — `make test-memory-findings` and `node --test tests/memtest_ui.test.cjs tests/component_map_ui.test.cjs`. Address-only, multiple locators, zero errors and wrong board must never highlight a definitive bad slot.
   - **Write up** — Evidence-to-draft table and uncertainty messages.
+  - **Result · 2026-12-19** — [Issue #88](https://github.com/ShadoHax/ie421fa26/issues/88) extends `tests/test_memtest.py` and `tests/memtest_ui.test.cjs` with `host-a` (transcript, SEL, EDAC) vs `host-b` (same `slot_label: "A1"`) fixtures verifying exact reviewed locators draft only after confirmation and unresolved/ambiguous/out-of-band/stale cases never highlight or auto-save (`test_memtest` 6/6 OK, Node UI 6/6 pass). `memtest.py`/`web/memtest.js` unchanged; timestamp/window correlation remains outside the single-transcript API.
   - [Specific instructions for INV03](AGENT-TASKS-SPECIFIC-2026-12-19.md#inv03)
 
 <a id="inv04"></a>
@@ -660,10 +665,11 @@
 
 <a id="inv08"></a>
 
-- [ ] **INV08 · Prove DIMM temperature attribution** · P2 · No preceding task
+- [x] **INV08 · Prove DIMM temperature attribution** · P2 · No preceding task
   - **Implement** — Use `services/kvm-bmc/probe.py` and `web/bmc_monitoring.js` to map populated and missing per-DIMM sensors alongside generic board sensors. Carry units, age, original label and any verified locator separately.
   - **Verify** — `make test-bmc test-bmc-sidecar` and `node --test tests/bmc_monitoring_ui.test.cjs`. Chassis-only readings cannot create DIMM values. Cover stale, duplicate and unparseable sensors.
   - **Write up** — Fixture sensor matrix and the missing real sensor source.
+  - **Result · 2026-12-19** — [Issue #91](https://github.com/ShadoHax/ie421fa26/issues/91) adds offline DIMM-vs-chassis attribution, reordering, dropped-mapping, duplicate, and invalid/unparseable sensor fixtures in `tests/test_bmc_probe.py` and `tests/bmc_monitoring_ui.test.cjs` (`test_bmc_probe` 19/19 OK, `bmc_monitoring_ui.test.cjs` 12/12 pass). `probe.py`/`bmc_monitoring.js` unchanged. Remaining gap: X9 exposes no per-DIMM temperature sensor; real Redfish `RelatedItem` path untested on hardware.
   - [Specific instructions for INV08](AGENT-TASKS-SPECIFIC-2026-12-19.md#inv08)
 
 <a id="ops"></a>
@@ -698,18 +704,20 @@
 
 <a id="ops04"></a>
 
-- [ ] **OPS04 · Surface routine outcomes clearly** · P1 · After [OPS03](#ops03)
+- [x] **OPS04 · Surface routine outcomes clearly** · P1 · After [OPS03](#ops03)
   - **Implement** — Use `web/routine.js` and `web/hub.js` for stale timer, archived only, pending admin, declined, blocked and cleared on the correct machine. Keep prior findings and distinguish missing report from no faults.
   - **Verify** — `node --test tests/routine_ui.test.cjs tests/hub_ui.test.cjs` plus repeated `make test-routine` on Linux. Trace a failed API response without promoting a transient Windows fixture error to a product bug.
   - **Write up** — UI states and reproducible failures with timestamps.
+  - **Result · 2026-12-19** — [Issue #89](https://github.com/ShadoHax/ie421fa26/issues/89) updates `web/routine.js` (54 h stale-timer warning, missing-report vs zero-finding states, archive-only rows, independent `data-archive`/`data-decision`/`data-postcondition` fields with target/report row keys, role-gated pending links, `loadGen` race guard, preserved action errors, HTTP status tracing, 401/403 control hiding) and `web/hub.js` (`pollGen` guard in `openFromLink()`). Verified Node `routine_ui` + `hub_ui` (27/27 pass) and baseline `RoutineIntegrationTest` (3/3 OK). Offline only; not deployed or live-verified.
   - [Specific instructions for OPS04](AGENT-TASKS-SPECIFIC-2026-12-19.md#ops04)
 
 <a id="ops05"></a>
 
-- [ ] **OPS05 · Budget storage and test stale SMART reports** · P1 · No preceding task
+- [x] **OPS05 · Budget storage and test stale SMART reports** · P1 · No preceding task
   - **Implement** — Follow `scripts/storage_status.py`, the storage timer and `docs/STORAGE.md`. Report unavailable SMART separately from healthy, track release, upload, image and data filesystem capacity without deleting anything, and flag stale collection.
   - **Verify** — `make test-storage-status test-monitor` with shared mount, missing SSD, full filesystem, absent smartctl and delayed timer. Avoid counting the same volume twice.
   - **Write up** — Capacity assumptions, warning thresholds and user-owned retention choices.
+  - **Result · 2026-12-19** — [Issue #92](https://github.com/ShadoHax/ie421fa26/issues/92) extends `scripts/storage_status.py` (`smart_state`, `st_dev`-deduplicated `collect_filesystems()`, `evaluate_report_age()`/`evaluate_report()`, zero deletion), expands `tests/test_storage_status.py` (`make test-storage-status` 8/8 OK, 0 skips), and updates `docs/STORAGE.md` with monitored paths, thresholds, capacity assumptions, and user-owned retention. Live hub verification of `/run/kvm/storage.json` and `GET /api/device/storage` remains open.
   - [Specific instructions for OPS05](AGENT-TASKS-SPECIFIC-2026-12-19.md#ops05)
 
 <a id="fan"></a>
@@ -878,10 +886,11 @@
 
 <a id="ag06"></a>
 
-- [ ] **AG06 · Recheck approval invariants as a single workflow** · P1 · No preceding task
+- [x] **AG06 · Recheck approval invariants as a single workflow** · P1 · No preceding task
   - **Implement** — Use `tests/test_hosted_agent_approvals.py` and `web/hub.js`. Combine duplicate provider IDs, outdated digest, literal boolean checks, policy edits, role revocation, decline, restart and budgeted resumes. Extend existing coverage where combinations are absent.
   - **Verify** — `make test-hub-gateway` and `node --test tests/hub_ui.test.cjs`. Check one-use decision, no widened permissions on resume, bounded job and no unattended memory write.
   - **Write up** — Which A1–A11 findings have tests and any remaining reproducer.
+  - **Result · 2026-12-19** — [Issue #90](https://github.com/ShadoHax/ie421fa26/issues/90) adds `CombinedWorkflowTest` in `tests/test_hosted_agent_approvals.py` exercising A1–A4, A7, A10, and restart invalidation as two combined HTTP workflows (`test_hosted_agent_approvals` 23/23 OK, `hub_ui.test.cjs` 16/16 pass; A5/A6/A11 remain covered by existing suites). Remaining open reproducer filed as [#107](https://github.com/ShadoHax/ie421fa26/issues/107): `services/kvm-hub/hub.py:979` omits `agent/decide` from `fresh=True`, allowing a cached demoted cookie HTTP 200 within 15 s (not fixed here).
   - [Specific instructions for AG06](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag06)
 
 <a id="ag07"></a>
@@ -1000,10 +1009,11 @@
 
 <a id="par01"></a>
 
-- [ ] **PAR01 · Reconcile the #18 inventory with integrated code** · P1 · No preceding task
+- [x] **PAR01 · Reconcile the #18 inventory with integrated code** · P1 · No preceding task
   - **Implement** — Update the [parity matrix](IPMI-CONSOLE-PARITY-2026-12-18.md) in a dated addendum. Check existing tool specs, web routes, SOL, UID, fan mode, boot device and LAN/users against main. Record generation, driver, read/write, UI, test and live evidence separately.
   - **Verify** — Compare `services/kvm-mcp/server.py` with `web/servers.js` and the route table. One matrix row per capability, no duplicate implementation for #6/#7, no inferred writes from a read.
   - **Write up** — Delta table and smallest unclaimed follow-up.
+  - **Result · 2026-12-19** — [Issue #82](https://github.com/ShadoHax/ie421fa26/issues/82) appends the [2026-12-19 UTC Reconciliation Addendum](IPMI-CONSOLE-PARITY-2026-12-18.md#reconciliation-2026-12-19) against `e577e17`, reconciling `#6`, `#7`/`CON05`, `CON01`, `f0fdd43`, `bios.py`, `routine.js`, and the 197-row `role_route_matrix.json`. Flags reads with no panel (`get_boot_device`, `get_bmc_users`, `get_bmc_network`) and panels with no target proof (`#serial-panel`; partial/absent proof on `#inventory-bmc`, `powerControls`, `#fan-control`, `#vmedia-boot`). Docs only (`38/38` links ok, `make test-repo` 8/8 OK). Next unclaimed `#18` slice: [PAR02](#par02).
   - [Specific instructions for PAR01](AGENT-TASKS-SPECIFIC-2026-12-19.md#par01)
 
 <a id="par02"></a>
@@ -1261,10 +1271,11 @@
 
 <a id="opt05"></a>
 
-- [ ] **OPT05 · Keep debug probing evidence-bound** · P3 · No preceding task
+- [x] **OPT05 · Keep debug probing evidence-bound** · P3 · No preceding task
   - **Implement** — Use `docs/JTAG-FEASIBILITY.md`, `scripts/jtag_probe.py` and the alternative dashboard plan. Record supported probe identification versus actual diagnostic capability. Retain a defer decision when no approved debug interface exists.
   - **Verify** — `make test-jtag-probe` with absent probe, supported fixture and unknown device. No hardware writes. Recheck the science-primer links while preparing the report.
   - **Write up** — R2 decision and any clock/JTAG demonstration still missing.
+  - **Result · 2026-12-19** — [Issue #83](https://github.com/ShadoHax/ie421fa26/issues/83) updates `docs/JTAG-FEASIBILITY.md` (allowlist vs capability table, empty shipped example, `0403:6010` fixture-only, R2 defer decision, missing clock/PTP and JTAG demos, primer link check 7/7 HTTP 200 and 127 relative links ok) and extends `test_jtag_probe.py` (4/4 OK, 0 writes, no leaked descriptors or implied session). `make test-repo` 8/8 OK; R2 remains deferred.
   - [Specific instructions for OPT05](AGENT-TASKS-SPECIFIC-2026-12-19.md#opt05)
 
 <a id="run"></a>
