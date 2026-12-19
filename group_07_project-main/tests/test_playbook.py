@@ -386,11 +386,23 @@ class PlaybookTest(unittest.TestCase):
             def open_request(request, timeout):
                 return Response({"power": {"state": "off"}})
 
-            playbook = Playbook(PowerBmcHub(["off", "off", "unknown"]), "http://127.0.0.1:8000", directory)
+            playbook = Playbook(PowerBmcHub(["off", "off", "on"]), "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", side_effect=open_request):
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(session["verification"]["status"], "changed")
-            self.assertEqual(session["verification"]["data"], {"state": "unknown", "source": "selected-bmc"})
+            self.assertEqual(session["verification"]["data"], {"state": "on", "source": "selected-bmc"})
+
+    def test_unknown_power_is_not_confirmed_as_a_reading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def open_request(request, timeout):
+                return Response({"power": {"state": "off"}})
+
+            playbook = Playbook(PowerBmcHub(["off", "off", "unknown"]), "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen", side_effect=open_request):
+                session = playbook.start("sid=local", "operator")
+            self.assertEqual(session["result"]["data"], {"state": "off", "source": "selected-bmc"})
+            self.assertEqual(session["verification"]["status"], "inconclusive")
+            self.assertIn("did not report chassis power", session["verification"]["detail"])
 
     def test_zero_or_multiple_targets_require_explicit_selection_with_zero_bmc_calls(self):
         with tempfile.TemporaryDirectory() as directory:

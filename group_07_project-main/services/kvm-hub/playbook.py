@@ -197,9 +197,9 @@ class Playbook:
                                     caller={"name": "playbook:" + actor, "access": "read"})
         chassis = overview.get("chassis") if isinstance(overview, dict) else None
         state = chassis.get("power") if isinstance(chassis, dict) else None
-        if not isinstance(state, str) or not state:
+        if not isinstance(state, str) or not state.strip() or state.strip().lower() == "unknown":
             raise ValueError("selected BMC did not report chassis power")
-        return {"state": state, "source": "selected-bmc"}
+        return {"state": state.strip().lower(), "source": "selected-bmc"}
 
     def _verify(self, test, result, cookie, actor, target):
         """Repeat a read after the first test; never infer that a fault was repaired."""
