@@ -64,7 +64,7 @@ Configured in `/etc/kvm/monitor.conf` (from `config/monitor.conf.example`):
 
 With `SMTP_STARTTLS=1` (the default) the mail server's certificate must be valid for `SMTP_HOST` and trusted by the hub's system certificates; otherwise nothing is sent, the login included, and the channel reports `failed: SSLCertVerificationError`. For a mail server with a private CA, add that CA to the system certificates.
 
-Check a channel with `sudo python3 /opt/pikvm/services/kvm-monitor/monitor.py --test-notify`, and print the current alerts once with `--once`. The service starts only with `ENABLED=1`; rerun the installer after enabling it.
+Check a channel with `sudo python3 /opt/pikvm/services/kvm-monitor/monitor.py --test-notify`, and print the current alerts once with `--once`. The long-running service stays up only with `ENABLED=1`; whenever the unit is invoked with `ENABLED=0`, it writes one explicit disabled state record and exits. Rerun the installer after enabling it.
 
 ## How it reaches kvm-web
 
@@ -72,7 +72,25 @@ kvm-web writes a fresh random token to `/run/kvm/monitor.token` (mode 0600) ever
 
 ## What the console shows
 
-The monitor rewrites `/run/kvm/alerts.json` on every check and kvm-web serves it as `GET /api/alerts` (`KVM_ALERTS_PATH`). The Overview's Monitor row says whether it is running, which channels it uses and whether the last delivery failed; alerts on the attention list show when they opened; and the Activity tab lists recent raised and cleared events. Events are also appended to `/var/lib/kvm/alerts/history.jsonl`, rotated at 1 MB.
+The monitor rewrites `/run/kvm/alerts.json` on every check and kvm-web serves it as `GET /api/alerts` (`KVM_ALERTS_PATH`). The state is redacted: it names channel types and exception classes only, never webhook URLs, mail addresses, credentials or free-form delivery errors. Alert events on the attention list show when they opened, and the Activity tab lists recent raised and cleared events. Events are also appended to `/var/lib/kvm/alerts/history.jsonl`, rotated at 1 MB.
+
+The Overview's Monitor row keeps collection and delivery separate:
+
+| Displayed state | Meaning |
+|---|---|
+| **Disabled** | The last monitor process read `ENABLED=0` and wrote an explicit disabled record before exiting. It is not a live heartbeat; if the configuration changed afterward, the current daemon state is unknown. |
+| **Not running** | There is no usable state file or it says the monitor is not running. |
+| **Stopped** | The state file is older than the freshness window (or has an impossible timestamp). An old healthy file is evidence only of the last write, not of a running daemon. |
+| **Checks failing** | The daemon is writing state but its latest check failed; the last successful poll is shown separately. |
+| **Checks and notifications failing** | The latest collection and the most recent delivery attempt are both failing. |
+| **Watching, no destination** | Collection is not failing, but no webhook or email destination is configured, so alerts are only recorded locally. |
+| **Watching, delivery unproven** | Collection is not failing and a destination exists, but no notification batch has been accepted yet. Healthy polling does not prove that notification delivery works. |
+| **Notifications failing** | The most recent delivery attempt failed. The detail gives only the safe failure class and distinguishes batches still waiting for retry from batches dropped after the five-attempt cap. |
+| **Watching, retrying notifications** | The newest attempt was accepted, but at least one earlier batch is still waiting for retry. Acceptance of a later batch does not erase the backlog. |
+| **Watching, delivery recovered** | A later batch was accepted after one or more batches were dropped at the retry cap. Dropped batches remain loss evidence, not a healthy all-clear. |
+| **Watching** | The most recent batch was accepted by every configured channel. If an earlier failure was retried successfully without loss, the detail says that delivery recovered. |
+
+`delivery.last_attempt` is the newest try, while `delivery.last_success` is the newest batch every configured channel accepted; they are deliberately different fields. A channel missing from a result is a failure (`failed: NoResult`), never success by omission. Delivery ages are derived from the monitor's monotonic clock, not from comparing mutable wall clocks. **Accepted is not received.** A webhook 2xx or SMTP acceptance means only that the endpoint accepted the message. It cannot prove routing, mute rules, a mail inbox, a phone notification or a person's receipt. That still requires an external witness, such as the manual raise-and-clear receipt check.
 
 ## Limits
 

@@ -70,11 +70,27 @@ class ServerTests(unittest.TestCase):
         self.pin_log = self.root / "pin.log"
         self.led_file = self.root / "led.state"
         self.led_file.write_text("lo\n")
+        self.pin_count = self.root / "pin.count"
+        self.pin_block = self.root / "pin.block"
+        self.pin_block_at = self.root / "pin.block-at"
         fake_pin = self.root / "bin/pinctrl"
         fake_pin.write_text(
             "#!/bin/sh\n"
             'printf "%s\\n" "$*" >> "$KVM_TEST_PIN_LOG"\n'
             'if [ "$1" = get ]; then\n'
+            '  count=0\n'
+            '  if [ -f "$KVM_TEST_PIN_COUNT" ]; then\n'
+            '    IFS= read -r count < "$KVM_TEST_PIN_COUNT" || count=0\n'
+            "  fi\n"
+            '  case "$count" in ""|*[!0-9]*) count=0 ;; esac\n'
+            '  count=$((count + 1))\n'
+            '  printf "%s\\n" "$count" > "$KVM_TEST_PIN_COUNT"\n'
+            '  if [ -f "$KVM_TEST_PIN_BLOCK" ] && [ -f "$KVM_TEST_PIN_BLOCK_AT" ]; then\n'
+            '    IFS= read -r block_at < "$KVM_TEST_PIN_BLOCK_AT" || block_at=0\n'
+            '    if [ "$count" -eq "$block_at" ] 2>/dev/null; then\n'
+            '      while [ -f "$KVM_TEST_PIN_BLOCK" ]; do sleep 0.01; done\n'
+            "    fi\n"
+            "  fi\n"
             '  IFS= read -r level < "$KVM_TEST_LED_STATE"\n'
             '  case "$level" in\n'
             '    hi|lo) printf "%s: ip | %s\\n" "$2" "$level" ;;\n'
@@ -99,6 +115,9 @@ class ServerTests(unittest.TestCase):
             "KVM_SESSION_RECHECK_S": "1",
             "KVM_TEST_PIN_LOG": str(self.pin_log),
             "KVM_TEST_LED_STATE": str(self.led_file),
+            "KVM_TEST_PIN_COUNT": str(self.pin_count),
+            "KVM_TEST_PIN_BLOCK": str(self.pin_block),
+            "KVM_TEST_PIN_BLOCK_AT": str(self.pin_block_at),
             "KVM_USB_GADGET_ROOT": str(self.root / "gadget"),
             "KVM_AGENT_CONF": str(self.root / "agent.conf"),
             "KVM_UPLINK_CONF": str(self.root / "uplink.conf"),
@@ -142,6 +161,7 @@ class ServerTests(unittest.TestCase):
             stdout=self.log, stderr=subprocess.STDOUT,
         )
         self.addCleanup(self.stop_server)
+        self.addCleanup(self.release_pin_block)  # runs before stop_server if a race test fails
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
@@ -205,16 +225,94 @@ class ServerTests(unittest.TestCase):
     def audit(self, include_logins=False):
         """Audit records; sign-ins are left out unless a test is about them."""
         path = self.root / "audit/actions.jsonl"
+        if not path.exists():
+            return []
         records = [json.loads(line) for line in path.read_text().splitlines() if line]
         return [record for record in records if include_logins or record["action"] != "login"]
 
     def pin_commands(self):
         return self.pin_log.read_text().splitlines()
 
-    def confirm(self, cookie, action="cmos_clear"):
-        status, _, body = self.request("POST", "/api/auth/confirm", {
-            "action": action,
-        }, cookie)
+    def pin_sets(self, pin=None):
+        prefix = "set " if pin is None else f"set {pin} "
+        return [command for command in self.pin_commands() if command.startswith(prefix)]
+
+    def arm_pin_block(self, at):
+        """Block the fake LED read numbered `at` until release_pin_block()."""
+        self.pin_log.write_text("")
+        self.pin_count.write_text("0\n")
+        self.pin_block_at.write_text(f"{at}\n")
+        self.pin_block.write_text("blocked\n")
+
+    def release_pin_block(self):
+        try:
+            self.pin_block.unlink()
+        except FileNotFoundError:
+            pass
+
+    def wait_for_pin_gets(self, count, timeout=3):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if sum(1 for command in self.pin_commands() if command == "get 20") >= count:
+                return
+            time.sleep(0.01)
+        self.fail(f"timed out waiting for fake GPIO read {count}: {self.pin_commands()}")
+
+    def start_request(self, method, path, body=None, cookie=None, headers=None, timeout=3):
+        outcome = {}
+
+        def call():
+            try:
+                outcome["response"] = self.request(method, path, body, cookie, headers, timeout)
+            except Exception as exc:  # stored and re-raised on the test thread
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=call)
+        worker.start()
+
+        def cleanup():
+            self.release_pin_block()
+            worker.join(8)
+            if worker.is_alive():
+                raise RuntimeError(f"{method} {path} test request did not finish")
+
+        self.addCleanup(cleanup)
+        return worker, outcome
+
+    def finish_request(self, worker, outcome, timeout=8):
+        worker.join(timeout)
+        self.assertFalse(worker.is_alive(), "timed out waiting for asynchronous request")
+        if "error" in outcome:
+            raise outcome["error"]
+        self.assertIn("response", outcome)
+        return outcome["response"]
+
+    def post_without_reading(self, path, payload, cookie):
+        body = json.dumps(payload).encode()
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+        self.addCleanup(sock.close)
+        sock.sendall((
+            f"POST {path} HTTP/1.1\r\nHost: localhost:{self.port}\r\n"
+            f"Cookie: {cookie}\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        ).encode() + body)
+        return sock
+
+    def wait_for_audit(self, action, result, timeout=3):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            matches = [row for row in self.audit()
+                       if row["action"] == action and row["result"] == result]
+            if matches:
+                return matches[0]
+            time.sleep(0.01)
+        self.fail(f"timed out waiting for audit {action}/{result}: {self.audit()}")
+
+    def confirm(self, cookie, action="cmos_clear", ttl_s=None):
+        payload = {"action": action}
+        if ttl_s is not None:
+            payload["ttl_s"] = ttl_s
+        status, _, body = self.request("POST", "/api/auth/confirm", payload, cookie)
         self.assertEqual(status, 200, body)
         return json.loads(body)["confirm_token"]
 
@@ -888,6 +986,178 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([record["result"] for record in self.audit()], [
             "denied_power_on", "denied_state_unknown", "ok", "denied_token",
         ])
+
+    def test_power_on_rejects_a_state_that_turns_on_during_worker_validation(self):
+        cookie = self.login()
+        self.arm_pin_block(3)
+        worker, outcome = self.start_request("POST", "/api/power", {"action": "on"}, cookie)
+        self.wait_for_pin_gets(3)
+        self.led_file.write_text("hi\n")
+        self.release_pin_block()
+
+        status, _, body = self.finish_request(worker, outcome)
+        self.assertEqual((status, json.loads(body)["error"]), (409, "already_on"), body)
+        self.assertEqual(self.pin_sets(17), [])
+
+    def test_cmos_rejects_a_state_that_turns_on_during_worker_validation(self):
+        cookie = self.login()
+        token = self.confirm(cookie)
+        self.arm_pin_block(3)  # two off samples, then hold the worker inside the fresh read
+        worker, outcome = self.start_request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, cookie)
+        self.wait_for_pin_gets(3)
+        self.led_file.write_text("hi\n")
+        self.release_pin_block()
+
+        status, _, body = self.finish_request(worker, outcome)
+        self.assertEqual((status, json.loads(body)["error"]), (409, "power_led_on"), body)
+        self.assertEqual(self.pin_sets(), [])
+        self.assertEqual([row["result"] for row in self.audit()], ["denied_power_on"])
+
+    def test_cmos_revalidates_the_actor_session_after_state_sampling(self):
+        cookie = self.login()
+        token = self.confirm(cookie)
+        self.arm_pin_block(3)
+        worker, outcome = self.start_request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, cookie)
+        self.wait_for_pin_gets(3)
+        # The request was valid when accepted. End that session while the hardware
+        # worker is still paused; final dispatch must not rely on the stale check.
+        self.assertEqual(self.request("POST", "/api/auth/logout", cookie=cookie)[0], 200)
+        self.release_pin_block()
+
+        status, _, body = self.finish_request(worker, outcome)
+        self.assertEqual((status, json.loads(body)["error"]), (403, "forbidden"), body)
+        self.assertEqual(self.pin_sets(), [])
+        self.assertEqual(
+            [(row["user"], row["action"], row["result"]) for row in self.audit()],
+            [("admin", "cmos_clear", "denied_identity")])
+
+    def test_cmos_revalidates_the_admin_role_after_state_sampling(self):
+        cookie = self.login()
+        token = self.confirm(cookie)
+        self.arm_pin_block(3)
+        worker, outcome = self.start_request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, cookie)
+        self.wait_for_pin_gets(3)
+        conf = self.root / "config/auth.conf"
+        lines = conf.read_text().splitlines()
+        lines[0] = lines[0].rsplit(":", 1)[0] + ":viewer"
+        conf.write_text("\n".join(lines) + "\n")
+        self.release_pin_block()
+
+        status, _, body = self.finish_request(worker, outcome)
+        self.assertEqual((status, json.loads(body)["error"]), (403, "forbidden"), body)
+        self.assertEqual(self.pin_sets(), [])
+        self.assertEqual(
+            [(row["user"], row["action"], row["result"]) for row in self.audit()],
+            [("admin", "cmos_clear", "denied_identity")])
+
+    def test_cmos_token_expiry_is_rechecked_before_final_dispatch(self):
+        cookie = self.login()
+        token = self.confirm(cookie, ttl_s=5)
+        minted_before = time.time()
+        self.arm_pin_block(3)
+        worker, outcome = self.start_request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, cookie, timeout=8)
+        self.wait_for_pin_gets(3)
+        remaining = minted_before + 5.3 - time.time()
+        if remaining > 0:
+            time.sleep(remaining)
+        self.release_pin_block()
+
+        status, _, body = self.finish_request(worker, outcome)
+        self.assertEqual((status, json.loads(body)["error"]), (403, "confirm_required"), body)
+        self.assertEqual(self.pin_sets(), [])
+        self.assertEqual([row["result"] for row in self.audit()], ["denied_token"])
+
+    def test_busy_worker_neither_pulses_nor_consumes_the_cmos_token(self):
+        cookie = self.login()
+        conf = self.root / "config/auth.conf"
+        first_admin = conf.read_text().splitlines()[0]
+        conf.write_text(conf.read_text() + first_admin.replace("admin:", "second:", 1) + "\n")
+        second = self.login("second")
+        self.led_file.write_text("hi\n")  # a cycle presses twice with a real 2 s settle
+        self.pin_log.write_text("")
+        worker, outcome = self.start_request("POST", "/api/power", {"action": "cycle"},
+                                             cookie, timeout=8)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and "set 17 dh" not in self.pin_commands():
+            time.sleep(0.01)
+        self.assertIn("set 17 dh", self.pin_commands())
+
+        token = self.confirm(second)
+        gets_before = sum(1 for command in self.pin_commands() if command == "get 20")
+        status, _, body = self.request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, second)
+        reply = json.loads(body)
+        self.assertEqual((status, reply["error"], reply["running"]), (409, "busy", "power cycle"), body)
+        self.assertEqual(sum(1 for command in self.pin_commands() if command == "get 20"), gets_before)
+        self.assertEqual(self.pin_sets(19), [])
+
+        status, _, body = self.finish_request(worker, outcome)
+        self.assertEqual((status, json.loads(body)["action"]), (200, "cycle"), body)
+        self.led_file.write_text("lo\n")
+        status, _, body = self.request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, second)
+        self.assertEqual((status, json.loads(body)["action"]), (200, "cmos_clear"), body)
+
+        commands = self.pin_commands()
+        self.assertEqual(self.pin_sets(19), ["set 19 op dh", "set 19 dl", "set 19 dh"])
+        self.assertGreater(commands.index("set 19 op dh"), len(commands) - 1 - commands[::-1].index("set 17 dh"))
+        power_rows = [row for row in self.audit() if row["action"] == "power"]
+        cmos_rows = [row for row in self.audit() if row["action"] == "cmos_clear"]
+        self.assertEqual([row["result"] for row in power_rows], ["ok", "ok"])
+        self.assertEqual([(row["user"], row["result"]) for row in cmos_rows], [("second", "ok")])
+
+    def test_cmos_token_is_bound_to_the_original_actor_not_just_the_admin_role(self):
+        admin = self.login()
+        conf = self.root / "config/auth.conf"
+        first_admin = conf.read_text().splitlines()[0]
+        conf.write_text(conf.read_text() + first_admin.replace("admin:", "second:", 1) + "\n")
+        second = self.login("second")
+        token = self.confirm(admin)
+        self.pin_log.write_text("")
+
+        status, _, body = self.request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, second)
+        self.assertEqual((status, json.loads(body)["error"]), (403, "confirm_required"), body)
+        self.assertEqual(self.pin_commands(), [])
+        self.assertEqual(
+            [(row["user"], row["action"], row["result"]) for row in self.audit()],
+            [("second", "cmos_clear", "denied_token")])
+
+        # A cross-actor probe does not consume the original actor's one-time grant.
+        status, _, body = self.request("POST", "/api/cmos-clear", {
+            "confirm_token": token,
+        }, admin)
+        self.assertEqual((status, json.loads(body)["action"]), (200, "cmos_clear"), body)
+        self.assertEqual(self.pin_sets(19), ["set 19 op dh", "set 19 dl", "set 19 dh"])
+        self.assertEqual([row["result"] for row in self.audit()], ["denied_token", "ok"])
+
+    def test_cmos_disconnect_still_finishes_once_and_audits_once(self):
+        cookie = self.login()
+        token = self.confirm(cookie)
+        self.arm_pin_block(3)
+        sock = self.post_without_reading("/api/cmos-clear", {"confirm_token": token}, cookie)
+        self.wait_for_pin_gets(3)
+        # The connection is gone after validation but before dispatch. The accepted
+        # hardware action must finish safely rather than being dropped halfway or repeated.
+        sock.close()
+        self.release_pin_block()
+
+        row = self.wait_for_audit("cmos_clear", "ok")
+        self.assertEqual(row["user"], "admin")
+        self.assertEqual(self.pin_commands(), ["get 20"] * 5 +
+                         ["set 19 op dh", "set 19 dl", "set 19 dh"])
+        self.assertEqual([record["result"] for record in self.audit()], ["ok"])
 
 
 def main():

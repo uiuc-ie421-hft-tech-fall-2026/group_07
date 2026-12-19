@@ -302,7 +302,9 @@ class MonitorServiceTest(unittest.TestCase):
     def test_poll_writes_state_and_history_and_retries_delivery(self):
         client, notifier = FakeClient(), FakeNotifier(ok=False)
         ticks = [1000.0]
-        service = monitor.Monitor(self.config, client, notifier, clock=lambda: ticks[0])
+        monotonic = [200.0]
+        service = monitor.Monitor(self.config, client, notifier, clock=lambda: ticks[0],
+                                  monotonic_clock=lambda: monotonic[0])
         client.state = {"observation": None}
         service.poll_once()
         state = json.loads((self.root / "alerts.json").read_text())
@@ -310,17 +312,30 @@ class MonitorServiceTest(unittest.TestCase):
         self.assertEqual(state["updated_at_unix_ms"], 1000000)
         self.assertEqual([item["id"] for item in state["active"]], ["hub_status"])
         self.assertFalse(state["last_check_ok"])
+        self.assertEqual(state["last_poll"]["ok"], False)
+        self.assertIsNone(state["last_successful_poll"])
         self.assertEqual(state["undelivered_batches"], 1)
         self.assertEqual(state["last_delivery"]["results"], {"webhook": "failed: URLError"})
+        self.assertEqual(state["delivery"]["last_attempt"]["age_s"], 0)
+        self.assertIsNone(state["delivery"]["last_success"])
+        self.assertEqual(state["delivery"]["last_failure"]["results"], {"webhook": "failed: URLError"})
+        self.assertEqual(state["delivery"]["external_receipt"], "unconfirmed")
 
         notifier.ok = True
         ticks[0] += 15
+        monotonic[0] += 9     # delivery ages follow the monotonic clock, not the wall clock
         client.state = {"observation": {"power": {"state": "on"}}}
         service.poll_once()
-        # The failed batch is retried, then the clear goes out.
+        # The failed batch is retried, then the clear goes out. Recovery does not erase
+        # the evidence that the first attempt failed, and ages use the monotonic clock.
         self.assertEqual(notifier.batches, [["raised"], ["raised"], ["cleared"]])
         state = json.loads((self.root / "alerts.json").read_text())
         self.assertEqual(state["undelivered_batches"], 0)
+        self.assertEqual(state["last_poll"]["ok"], True)
+        self.assertEqual(state["last_successful_poll"]["ok"], True)
+        self.assertEqual(state["delivery"]["last_success"]["results"], {"webhook": "ok"})
+        self.assertEqual(state["delivery"]["last_failure"]["age_s"], 9)
+        self.assertEqual(state["delivery"]["last_attempt"]["results"], {"webhook": "ok"})
         self.assertEqual([event["event"] for event in state["recent"]], ["cleared", "raised"])
         history = (self.root / "h/history.jsonl").read_text().splitlines()
         self.assertEqual([json.loads(line)["event"] for line in history], ["raised", "cleared"])
@@ -328,11 +343,19 @@ class MonitorServiceTest(unittest.TestCase):
     def test_clears_can_be_kept_quiet_and_retries_are_bounded(self):
         notifier = FakeNotifier(ok=False)
         client = FakeClient()
-        service = monitor.Monitor({**self.config, "notify_cleared": False}, client, notifier, clock=lambda: 0.0)
+        config = {**self.config, "notify_cleared": False, "tracking_path": str(self.root / "lib/tracking.json")}
+        service = monitor.Monitor(config, client, notifier, clock=lambda: 0.0)
         client.state = {"observation": None}
         for _ in range(8):
             service.poll_once()
         self.assertEqual(len(notifier.batches), 5)   # one batch, tried five times, then dropped
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual(state["delivery"]["retry_exhausted_batches"], 1)
+        self.assertEqual(state["delivery"]["last_retry_exhausted"]["results"], {"webhook": "failed: URLError"})
+        self.assertEqual(state["delivery"]["last_attempt"]["ok"], False)
+        restarted = monitor.Monitor(config, client, notifier, clock=lambda: 15.0)
+        self.assertEqual(restarted.retry_exhausted_batches, 1)
+        self.assertIsNotNone(restarted.last_retry_exhausted)
         client.state = {}
         service.poll_once()
         self.assertEqual(len(notifier.batches), 5)   # the clear is recorded but not sent
@@ -437,6 +460,175 @@ class MonitorServiceTest(unittest.TestCase):
                                  ({}, {}, [], []))
                 fresh.poll_once()
                 self.assertEqual(json.loads((self.root / "lib/tracking.json").read_text())["active"], {})
+
+    def test_a_poll_exception_still_writes_a_fresh_failed_check(self):
+        class BrokenClient:
+            def collect(self):
+                raise RuntimeError("broken read")
+
+        service = monitor.Monitor(self.config, BrokenClient(), FakeNotifier(), clock=lambda: 1000.0,
+                                  monotonic_clock=lambda: 20.0)
+        with self.assertRaises(RuntimeError):
+            service.poll_once()
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertTrue(state["running"])
+        self.assertEqual(state["updated_at_unix_ms"], 1000000)
+        self.assertFalse(state["last_check_ok"])
+        self.assertFalse(state["last_poll"]["ok"])
+        self.assertIsNone(state["last_successful_poll"])
+
+    def test_successful_poll_failed_delivery_and_unproven_delivery_are_distinct(self):
+        wall = [5000.0]
+        monotonic = [50.0]
+        client, notifier = FakeClient(), FakeNotifier(ok=False)
+        service = monitor.Monitor(self.config, client, notifier, clock=lambda: wall[0],
+                                  monotonic_clock=lambda: monotonic[0])
+        # The observation read succeeds while a netboot fault gives the monitor something to send.
+        client.state = {"observation": {"power": {"state": "on"}},
+                        "netboot": {"controlStatus": "failed", "controlError": "synthetic failure"}}
+        service.poll_once()
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertTrue(state["last_check_ok"])
+        self.assertTrue(state["last_poll"]["ok"])
+        self.assertTrue(state["last_successful_poll"]["ok"])
+        self.assertTrue(state["delivery"]["configured"])
+        self.assertFalse(state["delivery"]["last_attempt"]["ok"])
+        self.assertIsNone(state["delivery"]["last_success"])
+        self.assertEqual(state["delivery"]["last_failure"]["results"], {"webhook": "failed: URLError"})
+
+        # A quiet healthy poll with the same configured channel has no delivery evidence at all.
+        quiet_config = {**self.config, "state_path": str(self.root / "quiet-alerts.json")}
+        quiet_client = FakeClient()
+        quiet_client.state = {"observation": {"power": {"state": "on"}}}
+        quiet = monitor.Monitor(quiet_config, quiet_client, FakeNotifier(), clock=lambda: wall[0],
+                                monotonic_clock=lambda: monotonic[0])
+        quiet.poll_once()
+        quiet_state = json.loads((self.root / "quiet-alerts.json").read_text())
+        self.assertTrue(quiet_state["last_check_ok"])
+        self.assertTrue(quiet_state["delivery"]["configured"])
+        self.assertIsNone(quiet_state["delivery"]["last_attempt"])
+        self.assertIsNone(quiet_state["delivery"]["last_success"])
+
+    def test_state_and_tracking_redact_private_endpoint_sentinels(self):
+        sentinel = "https://private-endpoint.example/webhook/token=ops01-secret-sentinel"
+
+        class LeakyNotifier:
+            def channels(self):
+                return ["webhook:json", sentinel]
+
+            def send(self, events):
+                return {sentinel: f"failed: URLError while posting to {sentinel}",
+                        "webhook": "failed: URLError"}
+
+        config = {**self.config, "tracking_path": str(self.root / "lib/tracking.json")}
+        client = FakeClient()
+        client.state = {"observation": {"power": {"state": "on"}},
+                        "netboot": {"controlStatus": "failed", "controlError": "synthetic failure"}}
+        service = monitor.Monitor(config, client, LeakyNotifier(), clock=lambda: 1000.0,
+                                  monotonic_clock=lambda: 10.0)
+        service.poll_once()
+        state_text = (self.root / "alerts.json").read_text()
+        tracking_text = (self.root / "lib/tracking.json").read_text()
+        self.assertNotIn(sentinel, state_text)
+        self.assertNotIn(sentinel, tracking_text)
+        self.assertNotIn('"monotonic"', state_text)     # only derived ages are public
+        state = json.loads(state_text)
+        self.assertEqual(state["channels"], ["webhook:json", "channel"])
+        self.assertEqual(state["delivery"]["last_attempt"]["results"]["channel"], "failed: DeliveryError")
+        self.assertEqual(state["delivery"]["last_attempt"]["results"]["webhook"], "failed: URLError")
+
+    def test_a_missing_channel_result_is_not_delivery_success(self):
+        class PartialNotifier:
+            def channels(self):
+                return ["webhook:json", "email"]
+
+            def send(self, events):
+                return {"webhook": "ok"}
+
+        client = FakeClient()
+        client.state = {"observation": {"power": {"state": "on"}},
+                        "netboot": {"controlStatus": "failed", "controlError": "synthetic failure"}}
+        service = monitor.Monitor(self.config, client, PartialNotifier(), clock=lambda: 1000.0,
+                                  monotonic_clock=lambda: 10.0)
+        service.poll_once()
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertFalse(state["delivery"]["last_attempt"]["ok"])
+        self.assertEqual(state["delivery"]["last_attempt"]["results"],
+                         {"webhook": "ok", "email": "failed: NoResult"})
+        self.assertIsNone(state["delivery"]["last_success"])
+
+        class EmptyNotifier(PartialNotifier):
+            def send(self, events):
+                return {}
+
+        empty = monitor.Monitor(self.config, client, EmptyNotifier(), clock=lambda: 1015.0,
+                                monotonic_clock=lambda: 25.0)
+        empty.poll_once()
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual(state["delivery"]["last_attempt"]["results"],
+                         {"webhook": "failed: NoResult", "email": "failed: NoResult"})
+
+    def test_delivery_evidence_survives_restart_without_inventing_receipt(self):
+        config = {**self.config, "tracking_path": str(self.root / "lib/tracking.json")}
+        wall = [1000.0]
+        monotonic = [20.0]
+        client = FakeClient()
+        client.state = {"observation": {"power": {"state": "on"}},
+                        "netboot": {"controlStatus": "failed", "controlError": "synthetic failure"}}
+        first = monitor.Monitor(config, client, FakeNotifier(), clock=lambda: wall[0],
+                                monotonic_clock=lambda: monotonic[0])
+        first.poll_once()
+        wall[0] += 15
+        monotonic[0] += 15
+        second = monitor.Monitor(config, client, FakeNotifier(), clock=lambda: wall[0],
+                                 monotonic_clock=lambda: monotonic[0])
+        second.poll_once()
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertEqual(state["delivery"]["last_success"]["age_s"], 15)
+        self.assertEqual(state["delivery"]["last_success"]["results"], {"webhook": "ok"})
+        self.assertEqual(state["delivery"]["external_receipt"], "unconfirmed")
+        self.assertIn("cannot prove a person received", state["delivery"]["receipt_note"])
+
+    def test_a_saved_batch_with_no_configured_destination_is_not_delivered(self):
+        tracking = self.root / "lib/tracking.json"
+        tracking.parent.mkdir(parents=True)
+        tracking.write_text(json.dumps({"version": 2, "outbox": [[[EVENT], 0]], "recent": []}))
+
+        class NoChannels(FakeNotifier):
+            def channels(self):
+                return []
+
+            def send(self, events):
+                return {}
+
+        config = {**self.config, "tracking_path": str(tracking)}
+        client = FakeClient()
+        client.state = {"observation": {"power": {"state": "on"}}}
+        service = monitor.Monitor(config, client, NoChannels(), clock=lambda: 1000.0,
+                                  monotonic_clock=lambda: 20.0)
+        service.poll_once()
+        state = json.loads((self.root / "alerts.json").read_text())
+        self.assertFalse(state["delivery"]["configured"])
+        self.assertEqual(state["delivery"]["last_attempt"]["results"], {"send": "failed: NoDestination"})
+        self.assertFalse(state["delivery"]["last_attempt"]["ok"])
+        self.assertEqual(state["delivery"]["undelivered_batches"], 1)
+
+    def test_disabled_config_writes_an_explicit_disabled_state(self):
+        state_path = self.root / "disabled-alerts.json"
+        state_path.write_text(json.dumps({"running": True, "enabled": True, "last_check_ok": True,
+                                          "updated_at_unix_ms": 1, "channels": ["webhook:json"]}))
+        config_path = self.root / "monitor.conf"
+        config_path.write_text(f"ENABLED=0\nSTATE_PATH={state_path}\nTRACKING_PATH=\nHISTORY_PATH=\n")
+        with contextlib.redirect_stderr(io.StringIO()):
+            result = monitor.main(["--config", str(config_path)])
+        self.assertEqual(result, 0)
+        state = json.loads(state_path.read_text())
+        self.assertFalse(state["running"])
+        self.assertFalse(state["enabled"])
+        self.assertEqual(state["stopped_reason"], "disabled")
+        self.assertIsNone(state["last_check_ok"])
+        self.assertEqual(state["active"], [])
+        self.assertFalse(state["delivery"]["configured"])
 
     def test_config(self):
         path = self.root / "monitor.conf"

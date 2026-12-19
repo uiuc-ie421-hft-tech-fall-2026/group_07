@@ -1191,16 +1191,42 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 memset(tok, 0, strlen(tok));
                 mg_free(tok);
             }
-            if (!auth_consume_confirm_token(confirm, session.user, "cmos_clear")) {
+            // Preflight only: a valid token is not consumed here. A busy hardware
+            // worker must not burn it, and the worker rechecks actor, role and
+            // expiry immediately before dispatch.
+            if (!auth_confirm_token_valid(confirm, session.user, "cmos_clear")) {
                 audit_log(audit_user, "cmos_clear", "", "gpio", "denied_token");
                 reply_json_error(c, 403, "confirm_required",
                                  "valid confirm_token required");
                 return;
             }
             const std::string user = audit_user;
-            run_hardware_action(c, "CMOS clear", [user] {
-                // The interlock reads the LED fresh, right before the pulse.
+            const std::string session_token = auth_session_token(hm);
+            run_hardware_action(c, "CMOS clear", [user, session_token, confirm] {
+                auto identity_valid = [&user, &session_token](AuthUser *fresh) {
+                    return auth_session_token_valid(session_token, fresh) &&
+                           fresh->user == user && auth_is_admin(*fresh);
+                };
+                auto denied_identity = [&user] {
+                    audit_log(user, "cmos_clear", "", "gpio", "denied_identity");
+                    return action_error(403, "forbidden", "admin session is no longer valid");
+                };
+
+                AuthUser fresh;
+                if (!identity_valid(&fresh)) return denied_identity();
+
+                // The interlock reads the LED inside the hardware worker, never a
+                // cached status value. Identity and the one-time token are then
+                // checked again after that read and immediately before the pulse:
+                // logout, demotion, expiry or replay while the read was in progress
+                // leaves the line untouched.
                 PowerStateResult st = gpio_read_power_state(g_gpio);
+                if (!identity_valid(&fresh)) return denied_identity();
+                if (!auth_consume_confirm_token(confirm, fresh.user, "cmos_clear")) {
+                    audit_log(fresh.user, "cmos_clear", "", "gpio", "denied_token");
+                    return action_error(403, "confirm_required",
+                                        "valid confirm_token required");
+                }
                 if (st.state == PowerLedState::On) {
                     audit_log(user, "cmos_clear", "", "gpio", "denied_power_on");
                     return action_error(409, "power_led_on", "CMOS clear refused while powered on");

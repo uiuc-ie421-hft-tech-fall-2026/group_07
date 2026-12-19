@@ -85,7 +85,7 @@
 
 <a id="rel06"></a>
 
-- [ ] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
+- [x] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
   - **Implement** — Add a read-only local report in `scripts/` and tests using injected systemctl output. Return release, service active/enabled/substate, timer trigger/result, presence of an expected heartbeat and missing optional dependencies. Never echo environment, command lines or secrets.
   - **Verify** — Feed active-disabled BMC, successful exited USB, inactive timer job, missing standalone fan unit, disabled optional monitor, failed timer and running stream without heartbeat. Report each distinctly.
   - **Write up** — Sanitized fixture report and restart-risk list.
@@ -123,7 +123,7 @@
 
 <a id="net01"></a>
 
-- [ ] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
+- [x] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
   - **Implement** — Extend the reporting path in `services/kvm-mcp/hub_network.py` to report IPv4 and IPv6 forwarding, interface role and whether isolation is established, unknown or contradicted. Treat missing permissions and firewall data as unknown. Do not modify host routing.
   - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard` with enabled forwarding, explicit isolation, unreadable settings and VPN overlap. Reproduce both flags on without claiming packet reachability.
   - **Write up** — Decision table, including what needs an isolated packet test.
@@ -663,7 +663,7 @@
 
 <a id="ops01"></a>
 
-- [ ] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
+- [x] **OPS01 · Distinguish a silent monitor from a healthy one** · P0 · No preceding task
   - **Implement** — Trace `services/kvm-monitor/monitor.py` health publication and `web/console_status.js`. Expose last successful poll, last delivery, disabled, unset destination, stale and failed delivery distinctly. Never render endpoint secrets.
   - **Verify** — `make test-monitor test-frontend` with stopped daemon, old healthy state file, retry exhaustion, success and recovery. Healthy polling must not imply received notifications.
   - **Write up** — Displayed state and what still requires external receipt.

@@ -178,12 +178,13 @@ def uplink_status():
 class BootIncomplete(Exception):
     """A boot sequence that stopped part-way; completed says what the BMC already accepted."""
 
-    def __init__(self, error, step, completed, rollback=None):
+    def __init__(self, error, step, completed, rollback=None, details=None):
         super().__init__(str(error))
         self.error = error
         self.step = step
         self.completed = completed
         self.rollback = rollback
+        self.details = details or {}
 
 
 def boot_power_action(server, state):
@@ -205,15 +206,88 @@ def virtual_cd_inserted(status):
     return bool(devices and devices[0].get("inserted"))
 
 
+def virtual_cd_snapshot(status):
+    """The exact virtual-CD attachment a boot must preserve, or an explicit unavailable result.
+
+    The drivers normalize three differently-shaped statuses (X9 ATEN, standard Redfish and the
+    X10 OEM VM1 tree) into `devices`, sometimes plus `share`.  A boolean inserted/not-inserted
+    answer is not enough to roll back safely: an empty/malformed status is evidence of nothing,
+    and an inserted disc whose image cannot be named must never be treated as expendable.  The
+    result is deliberately small and JSON-serializable:
+
+    - available: whether the status is complete enough to base rollback on;
+    - inserted: True/False for a usable status, None when unavailable;
+    - device: the exact CD/DVD device identifier involved (the empty device when none is inserted);
+    - image: the exact image URL when the BMC reports one, else None;
+    - image_known: whether the attachment's image identity is known.  For a verifiably empty
+      drive this is True (the exact state is "no image"); for an inserted disc it is true only
+      when `image` names that disc.
+
+    `virtual_cd_inserted` remains for older callers, but orchestrated boot uses this strict form.
+    """
+    method = status.get("method") if isinstance(status, dict) and isinstance(status.get("method"), str) else None
+
+    def unavailable(reason):
+        return {"available": False, "inserted": None, "device": None, "image": None,
+                "image_known": False, "method": method, "reason": reason}
+
+    if not isinstance(status, dict):
+        return unavailable("the virtual media status is not an object")
+    devices = status.get("devices")
+    if not isinstance(devices, list) or not devices:
+        return unavailable("the virtual media status lists no devices")
+    cds = []
+    for device in devices:
+        if not isinstance(device, dict):
+            return unavailable("a virtual media device entry is not an object")
+        kinds = device.get("media_types")
+        if not isinstance(kinds, list) or any(not isinstance(kind, str) or not kind for kind in kinds):
+            return unavailable("a virtual media device has no usable media type list")
+        if not any(kind.upper() in ("CD", "DVD") for kind in kinds):
+            continue
+        identifier = device.get("id")
+        if not isinstance(identifier, str) or not identifier:
+            return unavailable("a virtual CD/DVD device has no usable identifier")
+        if not isinstance(device.get("inserted"), bool):
+            return unavailable(f"virtual CD/DVD device {identifier!r} has no boolean inserted state")
+        cds.append(device)
+    if not cds:
+        return unavailable("the virtual media status lists no CD/DVD device")
+    inserted = [device for device in cds if device["inserted"]]
+    if len(inserted) > 1:
+        return unavailable("more than one virtual CD/DVD device reports inserted media")
+    share = status.get("share") if isinstance(status.get("share"), dict) else {}
+    if inserted:
+        device = inserted[0]
+        image = next((value for value in (device.get("image"), share.get("image"))
+                      if isinstance(value, str) and value), None)
+        return {"available": True, "inserted": True, "device": device["id"], "image": image,
+                "image_known": image is not None, "method": method}
+    return {"available": True, "inserted": False, "device": cds[0]["id"], "image": None,
+            "image_known": True, "method": method}
+
+
 def boot_lock(hub, server):
     """The per-server lock for one orchestrated boot at a time (not the driver cache lock)."""
     with hub.lock:
         return hub.vmedia_boot_locks.setdefault(server, threading.Lock())
 
 
-def rollback_boot(hub, server, caller, media_was_inserted, clear_override=True, eject_media=True):
-    """Undo what a failed boot sequence changed: clear an override it may have armed, and where
-    safe eject an image the virtual CD did not hold before. Every rollback outcome is reported."""
+def rollback_boot(hub, server, caller, media_before, clear_override=True, eject_media=True):
+    """Undo what a failed boot sequence changed, using the exact pre-boot media evidence.
+
+    A CD override may be cleared whenever this sequence may have armed it.  Media is different:
+    an image that was already attached is never ejected, whether it is the requested image or a
+    different one.  Only a verifiably empty original drive justifies an eject, because the media
+    being removed can then be the image this sequence inserted.  After an uncertain power dispatch
+    the caller passes eject_media=False: the host may already be booting that image.
+    """
+    if isinstance(media_before, bool):  # compatibility with the original boolean helper
+        media_before = {"available": True, "inserted": media_before, "device": None, "image": None,
+                        "image_known": not media_before}
+    media_before = dict(media_before or {"available": False, "inserted": None, "image_known": False})
+    media_was_inserted = media_before.get("inserted") is True
+    media_available = media_before.get("available") is True
     actions = {}
     if clear_override:
         try:
@@ -221,14 +295,56 @@ def rollback_boot(hub, server, caller, media_was_inserted, clear_override=True, 
             actions["boot_override"] = {"ok": True, "result": result}
         except Exception as error:
             actions["boot_override"] = {"ok": False, "error": str(error) or type(error).__name__}
-    if eject_media and not media_was_inserted:
+    if eject_media and media_available and not media_was_inserted:
         try:
             result, _ = hub.call("unmount_virtual_media", {"server": server}, caller=caller)
             actions["media"] = {"ok": True, "result": result}
         except Exception as error:
             actions["media"] = {"ok": False, "error": str(error) or type(error).__name__}
+
+    media_action = actions.get("media") or {}
+    if not eject_media:
+        media_decision, media_left = "left_inserted_after_uncertain_power", True
+    elif media_was_inserted:
+        media_decision, media_left = "left_preexisting_image", True
+    elif not media_available:
+        media_decision, media_left = "not_ejected_unknown_original", None
+    elif media_action.get("ok") is True:
+        media_decision, media_left = "ejected_image_inserted_by_boot", False
+    elif media_action:
+        media_decision, media_left = "eject_failed", None
+    else:
+        media_decision, media_left = "no_media_change", False
     return {"ok": all(action["ok"] for action in actions.values()), "actions": actions,
-            "media_was_inserted": media_was_inserted}
+            "media_was_inserted": media_was_inserted, "media_before": media_before,
+            "media_decision": media_decision, "media_left_inserted": media_left}
+
+
+def uncertain_power_details(action, image):
+    """Machine-readable state after a power command whose acknowledgement was lost.
+
+    The power write is deliberately not repeated and the image deliberately not ejected: either
+    automatic action can turn an accepted-but-unacknowledged reset into a second destructive
+    action or cut away the disk of the boot that reset started.
+    """
+    return {
+        "outcome": "uncertain",
+        "power_result": "uncertain",
+        "action": action,
+        "power_command_reached_bmc": "uncertain",
+        "second_reset_sent": False,
+        "second_power_command_sent": False,
+        "media_left_inserted": True,
+        "media_speculatively_ejected": False,
+        "media": {"image": image, "left_inserted": True, "speculatively_ejected": False},
+        "reconciliation_steps": [
+            "Treat the power command as possibly delivered; do not retry it automatically.",
+            "Read the current BMC power state and inspect the host console or video independently.",
+            "If the host is resetting or booting the image, leave the virtual CD inserted until the boot no longer needs it.",
+            "If independent evidence proves the command never reached the BMC, restore or eject the media deliberately before any new boot attempt.",
+            "Check the audit record for exactly one power dispatch before authorizing another power action."
+        ],
+    }
 
 
 def boot_virtual_media_locked(hub, server, image, efi, persistent, actor):
@@ -236,7 +352,9 @@ def boot_virtual_media_locked(hub, server, image, efi, persistent, actor):
 
     Power is read once before changing anything (a transitional state stops before any write)
     and again immediately before the action: a host can change power while a slow virtual-media
-    mount is still running.
+    mount is still running.  The media snapshot is exact, not a boolean: rollback may eject only
+    media this sequence inserted into a verifiably empty drive and must preserve any preexisting
+    attachment.
     """
     target = hub.target(server)
     if not target_config.allows(target, "control"):
@@ -252,38 +370,60 @@ def boot_virtual_media_locked(hub, server, image, efi, persistent, actor):
         why = "; ".join(notes.get(capability) or f"{capability} is not supported by the {driver.family} driver"
                         for capability in missing)
         raise mcp.ToolError(f"booting {server!r} from virtual media is unsupported: {why}", "unsupported")
-    # Refuse a host already in transition before changing anything; the action itself is chosen later.
-    boot_power_action(server, driver.power_state())
-    media_was_inserted = virtual_cd_inserted(driver.virtual_media_status())
     caller = {"name": actor, "access": "control"}
     completed = {}
+    # Refuse a host already in transition before changing anything; the action itself is chosen later.
+    try:
+        boot_power_action(server, driver.power_state())
+    except Exception as error:
+        raise BootIncomplete(error, "power_state", dict(completed)) from error
+    try:
+        media_before = virtual_cd_snapshot(driver.virtual_media_status())
+    except Exception as error:
+        raise BootIncomplete(error, "media_snapshot", dict(completed)) from error
+    if not media_before["available"]:
+        reason = media_before.get("reason") or "the virtual media status is unusable"
+        error = mcp.ToolError(f"cannot boot {server!r} from virtual media safely: {reason}; the exact original "
+                              "attachment is unknown, so rollback cannot be proven safe", "unavailable")
+        raise BootIncomplete(error, "media_snapshot", dict(completed))
+    if media_before["inserted"] and not media_before["image_known"]:
+        error = mcp.ToolError(f"cannot boot {server!r} from virtual media safely: virtual CD/DVD device "
+                              f"{media_before['device']!r} reports inserted media but does not identify the image; "
+                              "refusing to risk a preexisting attachment", "unavailable")
+        raise BootIncomplete(error, "media_snapshot", dict(completed))
     steps = (("mount", "mount_virtual_media", {"server": server, "image": parsed["url"]}),
              ("boot_device", "set_boot_device", {"server": server, "device": "cdrom",
                                                  "persistent": persistent, "efi": efi}))
     for key, tool, args in steps:
         try:
             completed[key], _ = hub.call(tool, args, caller=caller)
-            if key == "mount" and completed[key].get("inserted") is not True:
-                raise mcp.ToolError("the BMC accepted the mount but did not confirm insertion", "failed")
+            if key == "mount":
+                if completed[key].get("inserted") is not True:
+                    raise mcp.ToolError("the BMC accepted the mount but did not confirm insertion", "failed")
+                attached = completed[key].get("image")
+                if attached != parsed["url"]:
+                    raise mcp.ToolError(f"the BMC confirmed {attached or 'an unknown image'} as inserted, not the "
+                                        f"requested {parsed['url']}", "failed")
         except Exception as error:
-            # A failed write can still have reached the BMC; do not leave the image or an armed CD boot behind.
-            rollback = rollback_boot(hub, server, caller, media_was_inserted, clear_override=key == "boot_device")
+            # A failed write can still have reached the BMC; undo only what this sequence may have changed.
+            rollback = rollback_boot(hub, server, caller, media_before, clear_override=key == "boot_device")
             raise BootIncomplete(error, key, dict(completed), rollback=rollback) from error
     try:
         action = boot_power_action(server, driver.power_state())
     except Exception as error:
         # No power command was sent, so removing the image cannot cut it away during a boot.
-        rollback = rollback_boot(hub, server, caller, media_was_inserted)
-        raise BootIncomplete(error, "power", dict(completed), rollback=rollback) from error
+        rollback = rollback_boot(hub, server, caller, media_before)
+        raise BootIncomplete(error, "power_state", dict(completed), rollback=rollback) from error
     try:
         completed["power"], _ = hub.call("power", {"server": server, "action": action}, caller=caller)
     except Exception as error:
         # A lost answer can mean the BMC accepted the reset. Clear the armed override, but leave the
         # image in place: if the reset is happening anyway, ejecting now would cut its boot disk away.
-        rollback = rollback_boot(hub, server, caller, media_was_inserted, eject_media=False)
-        raise BootIncomplete(error, "power", dict(completed), rollback=rollback) from error
+        rollback = rollback_boot(hub, server, caller, media_before, eject_media=False)
+        details = uncertain_power_details(action, parsed["url"])
+        raise BootIncomplete(error, "power_dispatch", dict(completed), rollback=rollback, details=details) from error
     return {"server": server, "image": parsed["url"], "power_before": completed["power"].get("power_before"),
-            **completed}
+            "media_before": media_before, **completed}
 
 
 def boot_virtual_media(hub, server, image, efi, persistent, actor):
@@ -763,7 +903,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif mount:
                     message += ("; the image remains inserted" if mount.get("inserted") is True else
                                 "; the BMC accepted the mount but did not confirm insertion")
-            payload.update(error=message, step=stopped.step)
+            if stopped.step == "power_dispatch":
+                message += ("; it is uncertain whether the power command reached the BMC; no second reset was sent; "
+                            "the media was not speculatively ejected")
+            payload.update(stopped.details)
+            payload.update(error=message, step=stopped.step, phase=stopped.step)
             if stopped.completed:
                 payload["completed"] = stopped.completed
             return self.send_json(error_status(stopped.error), payload)

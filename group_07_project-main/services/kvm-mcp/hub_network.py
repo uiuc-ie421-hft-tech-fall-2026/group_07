@@ -11,7 +11,8 @@ dual    Two ports. The uplink (often the PoE port) faces people and the web;
         hub is the DHCP server. Nothing routes between the two, so the BMCs are
         reachable only through the hub.
 
-    hub_network.py status          JSON: mode, interfaces, addresses, leases, warnings
+    hub_network.py status          JSON: mode, interfaces, addresses, leases, forwarding-policy
+                                   evidence (read-only) and warnings
     hub_network.py sites --host H  the HTTPS names/addresses Caddy should answer to
     hub_network.py apply           (root, dual mode) address the management port and
                                    run DHCP for the BMCs in the foreground
@@ -47,6 +48,14 @@ DEFAULTS = {
     "EXTRA_HOSTS": "",         # more names/addresses for the HTTPS certificate, space separated
 }
 VIRTUAL_PREFIXES = ("lo", "docker", "veth", "br-", "virbr", "tailscale", "wg", "tun", "tap", "zt", "dummy")
+# Interfaces that can carry the same addresses around the physical uplink/management pair.
+# The list intentionally errs on the side of naming tunnels and VPN-like devices: their presence
+# does not prove traffic uses them, but it means interface-scoped firewall evidence is ambiguous.
+OVERLAY_PREFIXES = ("tailscale", "wg", "tun", "tap", "zt", "vpn", "ppp", "nebula", "zerotier",
+                    "wireguard", "openvpn", "ovpn", "ipsec", "xfrm", "l2tp", "pptp",
+                    "vxlan", "gre", "ipip", "ip6tnl", "sit")
+IP_FORWARD_PATH = Path("/proc/sys/net/ipv4/ip_forward")
+IPV6_FORWARD_PATH = Path("/proc/sys/net/ipv6/conf/all/forwarding")
 IFNAME_RE = re.compile(r"[A-Za-z0-9_.:@-]{1,15}")
 MAC_RE = re.compile(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
 
@@ -102,7 +111,7 @@ def interface_kind(name, sysfs=SYSFS_NET):
 
 
 def interfaces(runner=default_runner, sysfs=SYSFS_NET):
-    """Every interface with its kind, state, MAC and IPv4 addresses (from `ip -j addr`)."""
+    """Every interface with its kind, state, MAC and IPv4/IPv6 addresses (from `ip -j addr`)."""
     try:
         raw = json.loads(runner(["ip", "-j", "addr", "show"]) or "[]")
     except ValueError:
@@ -112,11 +121,18 @@ def interfaces(runner=default_runner, sysfs=SYSFS_NET):
         name = item.get("ifname", "")
         if not name or name == "lo":
             continue
-        addresses = [f"{info['local']}/{info['prefixlen']}" for info in item.get("addr_info", [])
-                     if info.get("family") == "inet" and "local" in info]
+        ipv4, ipv6 = [], []
+        for info in item.get("addr_info", []):
+            if "local" not in info or "prefixlen" not in info:
+                continue
+            address = f"{info['local']}/{info['prefixlen']}"
+            if info.get("family") == "inet":
+                ipv4.append(address)
+            elif info.get("family") == "inet6":
+                ipv6.append(address)
         found.append({"name": name, "kind": interface_kind(name, sysfs), "mac": item.get("address"),
                       "state": (item.get("operstate") or "UNKNOWN").lower(),
-                      "carrier": "LOWER_UP" in item.get("flags", []), "ipv4": addresses})
+                      "carrier": "LOWER_UP" in item.get("flags", []), "ipv4": ipv4, "ipv6": ipv6})
     return found
 
 
@@ -158,11 +174,423 @@ def read_leases(path):
     return leases
 
 
-def ip_forwarding():
+def read_ipv4_forwarding():
+    return IP_FORWARD_PATH.read_text()
+
+
+def read_ipv6_forwarding():
+    return IPV6_FORWARD_PATH.read_text()
+
+
+def forwarding_switch(reader):
+    """Normalize one forwarding sysctl without treating an unreadable/invalid value as off."""
     try:
-        return Path("/proc/sys/net/ipv4/ip_forward").read_text().strip() == "1"
+        raw = reader()
     except OSError:
+        return {"state": "unknown", "raw": None, "error": "unreadable"}
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode()
+        except UnicodeDecodeError:
+            return {"state": "unknown", "raw": None, "error": "invalid"}
+    text = str(raw).strip()
+    if text == "1":
+        return {"state": "enabled", "raw": text}
+    if text == "0":
+        return {"state": "disabled", "raw": text}
+    return {"state": "unknown", "raw": text, "error": "invalid"}
+
+
+def ip_forwarding(reader=None):
+    state = forwarding_switch(reader or read_ipv4_forwarding)["state"]
+    return {"enabled": True, "disabled": False}.get(state)
+
+
+# --- read-only forwarding-policy evidence -----------------------------------------
+
+def _read_only_output(runner, argv):
+    try:
+        return runner(list(argv)) or ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _json_list_command(runner, argv):
+    output = _read_only_output(runner, argv)
+    if not output.strip():
+        return None, "unreadable"
+    try:
+        data = json.loads(output)
+    except ValueError:
+        return None, "unreadable"
+    if not isinstance(data, list):
+        return None, "unreadable"
+    return data, "readable"
+
+
+def _interface_pattern_matches(pattern, interface):
+    if not pattern or not interface:
+        return False
+    if pattern == "+":
+        return True
+    if pattern.endswith("+"):
+        return interface.startswith(pattern[:-1])
+    return pattern == interface
+
+
+def _rule_parts(tokens):
+    """Split one iptables rule into interface constraints, its target and other conditions.
+
+    Anything beyond interface constraints, a comment and the target is a match condition. Such a
+    rule may be important, but it is not unconditional evidence for the whole direction.
+    """
+    parts = {"input": [], "output": [], "not_input": [], "not_output": [], "target": None,
+             "conditional": []}
+    i = 0
+    while i < len(tokens):
+        negated = False
+        token = tokens[i]
+        if token == "!" and i + 1 < len(tokens):
+            negated = True
+            i += 1
+            token = tokens[i]
+        if token in ("-i", "-o") and i + 1 < len(tokens):
+            key = ("not_" if negated else "") + ("input" if token == "-i" else "output")
+            parts[key].append(tokens[i + 1])
+            i += 2
+            continue
+        if token in ("-j", "-g") and i + 1 < len(tokens) and not negated:
+            parts["target"] = tokens[i + 1]
+            i += 2
+            continue
+        if token == "-m" and i + 1 < len(tokens) and tokens[i + 1] == "comment":
+            i += 2
+            continue
+        if token == "--comment" and i + 1 < len(tokens):
+            i += 2
+            continue
+        if token == "--reject-with" and i + 1 < len(tokens):
+            i += 2  # a REJECT target option, not an additional packet-match condition
+            continue
+        if negated:
+            parts["conditional"].append("!")
+        parts["conditional"].append(token)
+        i += 1
+    return parts
+
+
+def _constraint_matches(patterns, negated, interface):
+    if patterns:
+        return all(_interface_pattern_matches(pattern, interface) for pattern in patterns)
+    return not any(_interface_pattern_matches(pattern, interface) for pattern in negated)
+
+
+def forward_filter_verdict(output, source_interface, target_interface):
+    """A conservative verdict for one direction through the filter table's FORWARD chain.
+
+    `denied` means an unconditional terminating deny or a DROP policy covers the direction;
+    `allowed` means the same for ACCEPT. Conditional rules and user-chain jumps are evidence we
+    cannot resolve statically, so they produce `unknown` rather than a comforting answer.
+    """
+    empty = {"verdict": "unknown", "policy": None, "basis": None, "uncertainties": []}
+    if not (output or "").strip():
+        return dict(empty, verdict="unreadable", basis="the FORWARD chain could not be read",
+                    uncertainties=["firewall data is unreadable (missing permission or command)"])
+    policy, rules, malformed = None, [], []
+    for line_number, line in enumerate(output.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            malformed.append(str(line_number))
+            continue
+        if len(tokens) >= 3 and tokens[:2] == ["-P", "FORWARD"]:
+            policy = tokens[2]
+        elif len(tokens) >= 2 and tokens[:2] == ["-A", "FORWARD"]:
+            rules.append((len(rules) + 1, tokens[2:]))
+    direction = f"{source_interface} -> {target_interface}"
+    if malformed:
+        return dict(empty, policy=policy,
+                    uncertainties=["some firewall lines could not be parsed: " + ",".join(malformed)])
+    if policy is None and not rules:
+        return dict(empty, uncertainties=["the firewall output has no FORWARD chain"])
+    nonterminating = {"LOG", "NFLOG", "MARK", "CONNMARK", "SECMARK", "CONNSECMARK", "NOTRACK", "TRACE"}
+    for number, spec in rules:
+        parts = _rule_parts(spec)
+        target = parts["target"]
+        if target is None:
+            continue  # a match with no target does not terminate the chain
+        if not _constraint_matches(parts["input"], parts["not_input"], source_interface):
+            continue
+        if not _constraint_matches(parts["output"], parts["not_output"], target_interface):
+            continue
+        upper = target.upper()
+        if upper in ("ACCEPT", "DROP", "REJECT"):
+            if parts["conditional"]:
+                return dict(empty, policy=policy,
+                            uncertainties=[f"FORWARD rule {number} can match {direction} but has additional "
+                                           "match conditions, so it is not unconditional evidence"])
+            verdict = "allowed" if upper == "ACCEPT" else "denied"
+            return {"verdict": verdict, "policy": policy,
+                    "basis": f"FORWARD rule {number} is the first unconditional {upper} for {direction}",
+                    "uncertainties": []}
+        if upper in nonterminating:
+            continue
+        return dict(empty, policy=policy,
+                    uncertainties=[f"FORWARD rule {number} jumps to {target}; that target is not decoded"])
+    if policy == "ACCEPT":
+        return {"verdict": "allowed", "policy": policy,
+                "basis": f"no unconditional FORWARD rule decides {direction}; the chain policy is ACCEPT",
+                "uncertainties": []}
+    if policy == "DROP":
+        return {"verdict": "denied", "policy": policy,
+                "basis": f"no unconditional FORWARD rule decides {direction}; the chain policy is DROP",
+                "uncertainties": []}
+    return dict(empty, policy=policy,
+                uncertainties=["the FORWARD chain policy is missing or not a deciding target"])
+
+
+def _networks_of(entry, family):
+    key = "ipv4" if family == "ipv4" else "ipv6"
+    networks = []
+    for address in (entry or {}).get(key, []):
+        try:
+            interface = ipaddress.ip_interface(address)
+        except ValueError:
+            continue
+        if interface.ip.is_link_local or interface.ip.is_unspecified:
+            continue
+        if interface.network not in networks:
+            networks.append(interface.network)
+    return networks
+
+
+def _configured_network(text, family):
+    if not text:
         return None
+    try:
+        network = ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        return None
+    version = 4 if family == "ipv4" else 6
+    return network if network.version == version else None
+
+
+def is_overlay_interface(name):
+    return bool(name) and str(name).lower().startswith(OVERLAY_PREFIXES)
+
+
+def _route_network(route, family):
+    version = 4 if family == "ipv4" else 6
+    destination = route.get("dst") or "default"
+    if not isinstance(destination, str):
+        return None
+    destination = destination.strip()
+    if destination == "default":
+        return ipaddress.ip_network("0.0.0.0/0" if version == 4 else "::/0")
+    if not destination or destination.startswith(("local ", "broadcast ", "multicast ")):
+        return None
+    if "/" not in destination:
+        destination += "/32" if version == 4 else "/128"
+    try:
+        network = ipaddress.ip_network(destination, strict=False)
+    except ValueError:
+        return None
+    return network if network.version == version else None
+
+
+def _route_interfaces(route):
+    """Every egress interface named by a route, including multipath nexthops."""
+    names = []
+    direct = str(route.get("dev") or "")
+    if direct:
+        names.append(direct)
+    nexthops = route.get("nexthops")
+    if isinstance(nexthops, list):
+        for hop in nexthops:
+            if not isinstance(hop, dict):
+                continue
+            name = str(hop.get("dev") or "")
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def _overlay_ambiguities(routes, role_networks, family):
+    """Overlay routes overlapping either role network. Each item names the ambiguous interface."""
+    items, seen = [], set()
+    for route in routes or []:
+        if not isinstance(route, dict):
+            continue
+        interfaces = [name for name in _route_interfaces(route) if is_overlay_interface(name)]
+        if not interfaces:
+            continue
+        network = _route_network(route, family)
+        overlaps = []
+        if network is None:
+            overlaps.append("destination unreadable")
+            route_text = "unreadable"
+        else:
+            route_text = str(network)
+            if network.prefixlen == 0:
+                overlaps.append("default route")
+            for role in ("uplink", "management"):
+                for role_network in role_networks[role]:
+                    if network.overlaps(role_network):
+                        overlaps.append(f"{role} {role_network}")
+        if overlaps:
+            for interface in interfaces:
+                key = (interface, route_text)
+                if key not in seen:
+                    seen.add(key)
+                    items.append({"interface": interface, "route": route_text, "overlaps": overlaps})
+    return items
+
+
+def _overlapping_pair(first, second):
+    for left in first:
+        for right in second:
+            if left.overlaps(right):
+                return left, right
+    return None
+
+
+def _assess_direction(family, source_role, target_role, source_interface, target_interface,
+                      switch, filter_info, same_interface, overlapping_networks,
+                      routes_state, ambiguities):
+    basis, uncertainties = [], []
+    topology_contradiction = False
+    if same_interface:
+        basis.append(f"uplink and management are the same interface ({source_interface})")
+        topology_contradiction = True
+    elif overlapping_networks:
+        left, right = overlapping_networks
+        basis.append(f"the uplink network {left} overlaps the management network {right}")
+        topology_contradiction = True
+    else:
+        basis.append("uplink and management are distinct interfaces with no overlapping role network")
+    basis.append(f"{family} forwarding is {switch['state']}")
+    if filter_info.get("basis"):
+        basis.append(filter_info["basis"])
+    uncertainties.extend(filter_info.get("uncertainties", []))
+    if routes_state != "readable":
+        uncertainties.append(f"{family} routes are unreadable; overlay paths cannot be excluded")
+    elif ambiguities:
+        names = ", ".join(sorted({item["interface"] for item in ambiguities}))
+        uncertainties.append(f"ambiguous overlay interface(s) overlap this family: {names}")
+    if switch["state"] == "unknown":
+        uncertainties.append(f"the {family} forwarding switch is {switch.get('error', 'unknown')}")
+
+    if topology_contradiction:
+        isolation = "contradicted"
+        basis.append("the shared interface/LAN contradicts isolation independently of forwarding or filtering")
+    elif switch["state"] == "disabled":
+        isolation = "established"
+        basis.append("distinct interfaces plus disabled forwarding establish isolation for this family")
+    elif switch["state"] == "enabled":
+        if filter_info["verdict"] == "allowed":
+            isolation = "contradicted"
+            basis.append("enabled forwarding plus an allowed filter verdict contradicts isolation as configuration evidence")
+        elif filter_info["verdict"] == "denied":
+            if routes_state == "readable" and not ambiguities:
+                isolation = "established"
+                basis.append("enabled forwarding is offset by an explicit compatible deny with no route/overlay ambiguity")
+            else:
+                isolation = "unknown"
+        else:
+            isolation = "unknown"
+    else:
+        isolation = "unknown"
+    return {"source_role": source_role, "target_role": target_role,
+            "source_interface": source_interface, "target_interface": target_interface,
+            "forwarding_switch": switch["state"], "filter_verdict": filter_info["verdict"],
+            "filter_policy": filter_info.get("policy"), "isolation": isolation,
+            "basis": basis, "uncertainties": uncertainties, "packet_reachability": "untested"}
+
+
+def forwarding_policy(uplink_interface, management_interface, found, runner=default_runner,
+                      ipv4_reader=None, ipv6_reader=None, management_network=None):
+    """Explain the effective uplink/management forwarding policy without changing the host.
+
+    The report is policy evidence only. It never sends probe packets, so packet reachability is
+    always `untested`; NET02's disposable-network test is the boundary for that proof.
+    """
+    ipv4_reader = ipv4_reader or read_ipv4_forwarding
+    ipv6_reader = ipv6_reader or read_ipv6_forwarding
+    by_name = {entry.get("name"): entry for entry in found}
+    role_names = {"uplink": uplink_interface, "management": management_interface}
+    role_entries = {role: by_name.get(name) or {} for role, name in role_names.items()}
+    networks = {}
+    for family in ("ipv4", "ipv6"):
+        per_role = {role: _networks_of(role_entries[role], family) for role in ("uplink", "management")}
+        configured = _configured_network(management_network, family)
+        if configured is not None and configured not in per_role["management"]:
+            per_role["management"].append(configured)
+        networks[family] = per_role
+
+    interface_roles = {}
+    for role, name in role_names.items():
+        entry = role_entries[role]
+        interface_roles[role] = {
+            "interface": name, "present": bool(entry), "kind": entry.get("kind"),
+            "state": entry.get("state"), "carrier": entry.get("carrier"),
+            "ipv4": list(entry.get("ipv4", [])), "ipv6": list(entry.get("ipv6", [])),
+            "networks": {family: [str(network) for network in networks[family][role]]
+                         for family in ("ipv4", "ipv6")},
+        }
+
+    switches = {}
+    for family, reader, path in (("ipv4", ipv4_reader, IP_FORWARD_PATH),
+                                 ("ipv6", ipv6_reader, IPV6_FORWARD_PATH)):
+        switches[family] = dict(forwarding_switch(reader), path=str(path))
+
+    filter_commands = {"ipv4": ["iptables", "-w", "-S"], "ipv6": ["ip6tables", "-w", "-S"]}
+    route_commands = {"ipv4": ["ip", "-j", "-4", "route", "show"],
+                      "ipv6": ["ip", "-j", "-6", "route", "show"]}
+    filter_output = {family: _read_only_output(runner, argv) for family, argv in filter_commands.items()}
+    routes, route_states = {}, {}
+    for family, argv in route_commands.items():
+        routes[family], route_states[family] = _json_list_command(runner, argv)
+    ambiguities = {family: _overlay_ambiguities(routes[family], networks[family], family)
+                   for family in ("ipv4", "ipv6")}
+
+    families, states = {}, []
+    for family in ("ipv4", "ipv6"):
+        overlapping = _overlapping_pair(networks[family]["uplink"], networks[family]["management"])
+        same_interface = uplink_interface == management_interface
+        directions = {}
+        for source_role, target_role in (("uplink", "management"), ("management", "uplink")):
+            source_interface = role_names[source_role]
+            target_interface = role_names[target_role]
+            filter_info = forward_filter_verdict(filter_output[family], source_interface, target_interface)
+            key = f"{source_role}_to_{target_role}"
+            directions[key] = _assess_direction(
+                family, source_role, target_role, source_interface, target_interface,
+                switches[family], filter_info, same_interface, overlapping,
+                route_states[family], ambiguities[family])
+            states.append(directions[key]["isolation"])
+        families[family] = {
+            "forwarding": switches[family],
+            "filter_command": " ".join(filter_commands[family]),
+            "routes": {"command": " ".join(route_commands[family]), "state": route_states[family]},
+            "topology": {"same_interface": same_interface,
+                         "overlapping_networks": [str(item) for item in overlapping] if overlapping else None},
+            "directions": directions,
+        }
+    if "contradicted" in states:
+        summary = "contradicted"
+    elif states and all(state == "established" for state in states):
+        summary = "established"
+    else:
+        summary = "unknown"
+    ambiguous_interfaces = []
+    for family in ("ipv4", "ipv6"):
+        ambiguous_interfaces.extend(dict({"family": family}, **item) for item in ambiguities[family])
+    return {"packet_reachability": "untested", "summary": summary,
+            "interface_roles": interface_roles, "ambiguous_interfaces": ambiguous_interfaces,
+            "families": families,
+            "note": "policy evidence only; packet reachability requires an isolated packet test"}
 
 
 # --- deciding the layout ---------------------------------------------------------
@@ -276,7 +704,8 @@ def netboot_conflict(layout, netboot_path=NETBOOT_CONFIG_PATH):
 
 # --- reporting -------------------------------------------------------------------
 
-def status(config, runner=default_runner, sysfs=SYSFS_NET, bmc_hosts=()):
+def status(config, runner=default_runner, sysfs=SYSFS_NET, bmc_hosts=(),
+           ipv4_reader=None, ipv6_reader=None):
     found = interfaces(runner, sysfs)
     defaults = default_route_interfaces(runner)
     try:
@@ -300,9 +729,6 @@ def status(config, runner=default_runner, sysfs=SYSFS_NET, bmc_hosts=()):
                                      "leases": read_leases(config["LEASE_FILE"])})
         if layout["management_address"] not in mgmt_if.get("ipv4", []):
             report["warnings"].append("the management port does not have its address yet; is kvm-hub-net running?")
-        if ip_forwarding():
-            report["warnings"].append("IPv4 forwarding is on (Docker or a router package?); the BMC network "
-                                      "may be reachable from the uplink")
         conflict = netboot_conflict(layout)
         if conflict:
             report["warnings"].append(conflict)
@@ -329,6 +755,13 @@ def status(config, runner=default_runner, sysfs=SYSFS_NET, bmc_hosts=()):
                 report["management"]["vlan"] = vlan_of(device)
     if uplink.get("kind") == "wifi":
         report["warnings"].append("the uplink is Wi-Fi; video and SOL are smoother over Ethernet")
+    forwarding = forwarding_policy(report["uplink"]["interface"], report["management"]["interface"], found, runner,
+                                   ipv4_reader=ipv4_reader, ipv6_reader=ipv6_reader,
+                                   management_network=report["management"].get("network"))
+    report["forwarding"] = forwarding
+    if layout["mode"] == "dual" and forwarding["families"]["ipv4"]["forwarding"]["state"] == "enabled":
+        report["warnings"].append("IPv4 forwarding is on (Docker or a router package?); the BMC network "
+                                  "may be reachable from the uplink")
     return report
 
 
