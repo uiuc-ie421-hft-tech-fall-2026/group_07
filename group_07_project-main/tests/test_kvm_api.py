@@ -774,6 +774,9 @@ class NetworkDriveFixture(unittest.TestCase):
     """A server with a stand-in /dev/nbd0 and NBD server, and a connected disk client."""
 
     extra_env = {}
+    # What the stand-in disk client offers; a path it did not list cannot be mounted.
+    drives = [{"path": "/dev/sdb", "label": "Fixture disk B"}, {"path": "/dev/sdc", "label": "Fixture disk C"},
+              {"path": 'E:\\ "x"', "label": "Fixture volume"}]
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="kvm-nbd-")
@@ -788,6 +791,12 @@ class NetworkDriveFixture(unittest.TestCase):
         self.client = WebSocket(self.server.port, "/ws/client")
         self.addCleanup(self.client.close)
         self.assertEqual(self.client.receive(), {"cmd": "list"})
+        self.list_drives(self.drives)
+
+    def list_drives(self, drives, client=None):
+        """Answer the server's list request, and wait until it has the answer."""
+        (client or self.client).send({"type": "drives", "data": drives})
+        self.wait_for(lambda: self.json_request("/api/drives")[1]["drives"] == drives)
 
     def json_request(self, *args, **kwargs):
         status, _, body = self.server.request(*args, **kwargs)
@@ -828,6 +837,53 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": 'E:\\ "x"'}),
                          (200, {"status": "init"}))
         self.assertEqual(self.command(), {"cmd": "serve", "path": 'E:\\ "x"'})
+
+    def test_only_a_drive_the_client_listed_is_mounted(self):
+        # The client opens the path it is sent read-write, as root or Administrator: a path it did
+        # not offer could be any file on that PC.
+        unlisted = (409, {"error": "unlisted",
+                          "message": "That drive is not in the disk client's list; refresh the drive list"})
+        for path in ("/etc/shadow", "/dev/sd", "/dev/sdbb", "/dev/sdb/", "/DEV/SDB", " /dev/sdb", "path", "label",
+                     "Fixture disk B", "[", "/dev/sdb\"}, {\"path\": \"/etc/shadow"):
+            with self.subTest(path=path):
+                self.assertEqual(self.json_request("/api/mount", "POST", {"path": path}), unlisted)
+        # A refusal does not take the device: none of those reached the client, and a listed drive
+        # is still mounted, under exactly the name the client gave it.
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}), (200, {"status": "init"}))
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdb"})
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+        records = [json.loads(line) for line in Path(self.server.env["KVM_AUDIT_PATH"]).read_text().splitlines()]
+        refused = [record for record in records if record["action"] == "mount" and record["result"] == "unlisted"]
+        self.assertEqual(len(refused), 11)
+        self.assertEqual(refused[0]["target"], "/etc/shadow")
+
+        # The list is the client's latest: a drive it no longer offers is refused, a new one is not.
+        self.list_drives([{"path": "/dev/sdd", "label": "Another disk"}])
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}), unlisted)
+        self.wait_for(lambda: self.json_request("/api/mount", "POST", {"path": "/dev/sdd"})[0] == 200)
+        self.assertEqual(self.command(), {"cmd": "serve", "path": "/dev/sdd"})
+        self.assertEqual(self.json_request("/api/unmount", "POST"), (200, {"status": "ok"}))
+        self.assertEqual(self.command(), {"cmd": "stop"})
+
+        # A list that is not a list of drives offers nothing.
+        for drives in ([], {"path": "/dev/sdb"}, [["/dev/sdb"]], ["/dev/sdb"], [{"path": 5}, {"label": "/dev/sdb"}],
+                       "/dev/sdb"):
+            with self.subTest(drives=drives):
+                self.list_drives(drives)
+                self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}), unlisted)
+
+    def test_a_client_that_has_not_listed_its_drives_serves_nothing(self):
+        successor = WebSocket(self.server.port, "/ws/client")
+        self.addCleanup(successor.close)
+        self.assertEqual(successor.receive(), {"cmd": "list"})
+        # The previous client's list went with it.
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 409)
+        self.list_drives([{"path": "/dev/sdb"}], successor)
+        self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"}), (200, {"status": "init"}))
+        while (message := successor.receive()) == {"cmd": "list"}:
+            pass
+        self.assertEqual(message, {"cmd": "serve", "path": "/dev/sdb"})
 
     def test_second_mount_is_refused_while_a_drive_is_active(self):
         busy = (409, {"error": "busy",
@@ -903,6 +959,7 @@ class NetworkDriveSessionTest(NetworkDriveFixture):
         self.addCleanup(replacement.close)
         self.assertEqual(replacement.receive(), {"cmd": "list"})
         self.wait_for(lambda: self.json_request("/api/drives")[1]["connected"])
+        self.list_drives(self.drives, replacement)
         self.assertEqual(self.json_request("/api/mount", "POST", {"path": "/dev/sdb"})[0], 200)
 
 
@@ -994,6 +1051,13 @@ class NetworkDriveAddressTest(unittest.TestCase):
         client = WebSocket(server.port, "/ws/client", headers=headers)
         self.addCleanup(client.close)
         self.assertEqual(client.receive(), {"cmd": "list"})
+        drives = [{"path": "/dev/sdb", "label": "Fixture disk"}]
+        client.send({"type": "drives", "data": drives})
+        deadline = time.monotonic() + 10
+        while json.loads(server.request("/api/drives")[2])["drives"] != drives:
+            if time.monotonic() > deadline:
+                self.fail("the server never took the client's drive list")
+            time.sleep(0.02)
         status, _, _ = server.request("/api/mount", "POST", {"path": "/dev/sdb"})
         self.assertEqual(status, 200)
         while (message := client.receive()) == {"cmd": "list"}:

@@ -140,6 +140,7 @@ g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
   #include <netdb.h>
   #include <arpa/inet.h>
   #include <fcntl.h>
+  #include <sys/stat.h>
   
   static int g_fd = -1;
   static bool has_admin_rights() { return geteuid() == 0; }
@@ -156,6 +157,12 @@ g_hDrive = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
   }
 
   static void close_drive() { if (g_fd >= 0) { close(g_fd); g_fd = -1; } }
+
+  // Whether the open drive is a disk, as opposed to a file or anything else.
+  static bool open_drive_is_block_device() {
+    struct stat st{};
+    return g_fd >= 0 && fstat(g_fd, &st) == 0 && S_ISBLK(st.st_mode);
+  }
 
   static int read_sector(uint64_t off, void *buf, uint32_t len) {
     if (lseek(g_fd, (off_t) off, SEEK_SET) < 0) return 0;
@@ -191,6 +198,15 @@ static bool g_hub_opened = false;
 static std::string g_active_drive;
 // --drive: offer only this drive, instead of the ones the scan finds.
 static std::string g_configured_drive;
+// The paths in the drive list last sent to the hub. The hub may ask for one of
+// these and for nothing else: a served path is opened read-write with this
+// program's rights (root or Administrator, for real disks), so any other path
+// would let whoever controls the hub read and overwrite files on this PC.
+static std::vector<std::string> g_offered_drives;
+
+static bool drive_was_offered(const std::string &path) {
+  return std::find(g_offered_drives.begin(), g_offered_drives.end(), path) != g_offered_drives.end();
+}
 static struct mg_connection *g_nbd_listener = nullptr;
 static struct mg_connection *g_nbd_listener6 = nullptr;
 // Listen on 0.0.0.0 so WSL can connect, and on [::] (IPv6 only: mongoose is
@@ -452,6 +468,14 @@ static char *scan_drives_json() {
 
   printf("--- Found %d drives ---\n", found_count);
 
+  // This list is what the hub may now ask for (drive_was_offered).
+  g_offered_drives.clear();
+  const cJSON *offered = nullptr;
+  cJSON_ArrayForEach(offered, arr) {
+    const cJSON *path = cJSON_GetObjectItemCaseSensitive(offered, "path");
+    if (cJSON_IsString(path) && path->valuestring) g_offered_drives.push_back(path->valuestring);
+  }
+
   cJSON *msg = cJSON_CreateObject();
   cJSON_AddStringToObject(msg, "type", "drives");
   cJSON_AddItemToObject(msg, "data", arr);
@@ -674,6 +698,8 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
   if (ev == MG_EV_CLOSE) g_client_done = true;
   if (ev == MG_EV_WS_OPEN) {
     g_hub_opened = true;
+    // This connection has been sent no drive list yet; the hub asks for one first.
+    g_offered_drives.clear();
     printf("Connected to the hub.\n");
   }
   if (ev == MG_EV_CONNECT && g_use_tls) {
@@ -700,14 +726,22 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
 
     } else if (mg_strcmp(cmd, mg_str("serve")) == 0) {
       char *p = mg_json_get_str(wm->data, "$.path");
-      
-      if (p) {
-        g_active_drive = p;
-        std::free(p);
-      } else {
+      if (!p) {
         printf("[ERROR] Could not parse 'path' from JSON\n");
         return;
       }
+      const std::string requested = p;
+      std::free(p);
+
+      // Only a drive from the list this client sent is served (see
+      // g_offered_drives). A refused request changes nothing: a session
+      // already running goes on.
+      if (!drive_was_offered(requested)) {
+        printf("[ERROR] Refusing to serve [%s]: not a drive this client offered\n", requested.c_str());
+        send_serve_error(c, "That path is not a drive this PC offered; refresh the drive list");
+        return;
+      }
+      g_active_drive = requested;
 
       printf("[DEBUG] Serving path: [%s]\n", g_active_drive.c_str());
 
@@ -721,6 +755,16 @@ static void ws_handler(struct mg_connection *c, int ev, void *ev_data) {
         send_serve_error(c, "Cannot open the drive: it is in use on this PC, missing, or not permitted");
         return;
       }
+#ifndef _WIN32
+      // A drive the scan found is a disk. Only a path this PC's own user named
+      // with --drive may be something else, such as a disk image file.
+      if (!serving_mock_drive() && g_active_drive != g_configured_drive && !open_drive_is_block_device()) {
+        printf("[ERROR] Refusing to serve [%s]: not a disk\n", g_active_drive.c_str());
+        close_session_drive();
+        send_serve_error(c, "That path is not a disk on this PC");
+        return;
+      }
+#endif
 
       // One listener per address family serves every session; each is
       // opened by the first request. The hub connects back over the family

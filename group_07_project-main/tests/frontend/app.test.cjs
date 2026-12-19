@@ -1209,6 +1209,28 @@ test("network drive mount names the client it listed and re-lists once another c
   assert.equal(h.byId("mount-drive").disabled, true);
 });
 
+test("network drive mount re-lists when the client no longer offers the drive", async () => {
+  let drives = [{ path: "/dev/sdb", label: "Backup disk" }, { path: "/dev/sdc", label: "Stick" }];
+  const h = createHarness((url) => {
+    if (url === "/api/drives") return response({ available: true, connected: true, mounted: false, pending: false,
+      client: 1, drives });
+    if (url === "/api/mount") return response({ error: "unlisted",
+      message: "That drive is not in the disk client's list; refresh the drive list" }, { ok: false, status: 409 });
+    return undefined;
+  });
+  await h.settle();
+  // The stick is unplugged while the page still shows it.
+  drives = [{ path: "/dev/sdb", label: "Backup disk" }];
+  h.byId("drive-select").value = "/dev/sdc";
+  await h.byId("mount-drive").fire("click");
+  await h.settle();
+  assert.deepEqual(JSON.parse(requestCalls(h, "/api/mount")[0].options.body), { path: "/dev/sdc", client: 1 });
+  assert.equal(h.alerts.length, 1);
+  assert.match(h.alerts[0], /no longer in the disk client's list/);
+  assert.equal(requestCalls(h, "/api/drives").length, 2);
+  assert.deepEqual(h.byId("drive-select").options.map((option) => option.value), ["/dev/sdb"]);
+});
+
 test("network drive mount says so when another drive is already mounted", async () => {
   const h = createHarness((url) => {
     if (url === "/api/drives") return response({ available: true, connected: true, mounted: true, pending: false,

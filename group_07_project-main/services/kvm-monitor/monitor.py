@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import smtplib
+import ssl
 import sys
 import time
 import urllib.error
@@ -443,7 +444,9 @@ class Notifier:
         port = int(self.config.get("smtp_port", 587))
         with self.smtp_factory(self.config["smtp_host"], port, timeout=15) as smtp:
             if self.config.get("smtp_starttls", True):
-                smtp.starttls()
+                # smtplib's own default context checks neither the certificate nor the host
+                # name, so anyone on the path could take the login that follows.
+                smtp.starttls(context=ssl.create_default_context())
             if self.config.get("smtp_user"):
                 smtp.login(self.config["smtp_user"], self.config.get("smtp_password", ""))
             smtp.send_message(message)

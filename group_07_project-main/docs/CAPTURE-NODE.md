@@ -7,11 +7,25 @@ MediaMTX locally. On the 3B+, run `sudo scripts/install_capture_node.sh`, set
 `sudo systemctl enable --now kvm-capture-node`.
 
 On the hub, copy `config/capture-hub.env.example` to
-`/etc/kvm/capture-hub.env`, then restart `kvm-stream` and enable
+`/etc/kvm/capture-hub.env`, set `KVM_CAPTURE_NODE_IP` in it to the address the
+capture node connects from, then restart `kvm-stream` and enable
 `kvm-remote-snapshot`. This selects `config/mediamtx-remote.yml`, which accepts
-RTSP/TCP publishers on port 8554 without launching local capture. Restrict
-that port to the capture node on a private network; this receiver configuration
-does not authenticate publishers.
+RTSP/TCP publishers on port 8554 without launching local capture.
+
+The receiver checks addresses, not passwords:
+
+- Only the hub itself can read the stream from MediaMTX: the snapshot service,
+  and Caddy for signed-in browsers. A reader from any other address is refused.
+- Only `KVM_CAPTURE_NODE_IP` may publish. It is one address, or a
+  comma-separated list of addresses and ranges such as
+  `192.168.50.2,10.0.0.0/24`. A host name is not accepted, and a value MediaMTX
+  cannot parse stops `kvm-stream` with the reason in its journal.
+- While `KVM_CAPTURE_NODE_IP` is empty, any host that can reach port 8554 can
+  publish the console video, and `kvm-stream` logs a warning each time it
+  starts.
+
+The stream is not encrypted, and an address is weak proof of who is sending on a
+shared network, so still keep port 8554 on a private link to the capture node.
 
 The node writes its own heartbeat and snapshot locally. The hub's
 `kvm-remote-snapshot` process independently reads the incoming RTSP stream and

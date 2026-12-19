@@ -193,6 +193,13 @@ test-video-health: $(BUILD_DIR)/kvm-web-test
 test-video-snapshot: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_video_snapshot
 
+# Remote capture mode: who may publish the console video to the hub and who may read it. The checks
+# against the bundled MediaMTX skip where bin/mediamtx cannot run (it is built for the Pi).
+.PHONY: test-capture-receiver
+test: test-capture-receiver
+test-capture-receiver:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_capture_receiver
+
 test-agent-observation: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_agent_observation
 

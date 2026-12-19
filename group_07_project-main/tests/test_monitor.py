@@ -5,11 +5,19 @@ import http.client
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import socket
+import ssl
+import subprocess
 import tempfile
+import threading
 import unittest
+from unittest import mock
 import urllib.error
 
+from required import needs
 from server_fixture import ServerFixture
 
 
@@ -149,8 +157,11 @@ class NotifierTest(unittest.TestCase):
             def __exit__(self, *_):
                 return False
 
-            def starttls(self):
-                sent.append(("starttls",))
+            def starttls(self, context=None):
+                # The mail server must prove who it is before the login is sent.
+                verified = (context is not None and context.verify_mode == ssl.CERT_REQUIRED
+                            and context.check_hostname)
+                sent.append(("starttls",) if verified else ("starttls", "unverified"))
 
             def login(self, user, password):
                 sent.append(("login", user))
@@ -166,6 +177,97 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual(sent[:3], [("connect", "mail.example", 587), ("starttls",), ("login", "hub")])
         self.assertEqual(sent[3][1:3], ("[rack-a] FAN4 critical", "ops@example.com"))
         self.assertIn("BMC reports 0 RPM.", sent[3][3])
+
+
+@needs(shutil.which("openssl"), "needs the openssl command for a self-signed certificate")
+class MailServerCertificateTest(unittest.TestCase):
+    """Email over STARTTLS, against a mail server whose certificate is self-signed for "localhost"."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.certificate = os.path.join(directory.name, "cert.pem")
+        self.key = os.path.join(directory.name, "key.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-out", self.certificate,
+                        "-keyout", self.key, "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                        "-days", "1"], check=True, capture_output=True)
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(self.listener.close)
+        self.after_tls = []     # the SMTP commands sent once TLS was up: the login is one of them
+        thread = threading.Thread(target=self.serve, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 10)
+
+    @staticmethod
+    def line(stream):
+        data = b""
+        while not data.endswith(b"\n"):
+            byte = stream.recv(1)
+            if not byte:
+                return None
+            data += byte
+        return data.strip()
+
+    def serve(self):
+        """One SMTP conversation: STARTTLS is offered, and everything after it is accepted."""
+        try:
+            connection, _ = self.listener.accept()
+        except OSError:
+            return
+        with connection:
+            connection.settimeout(10)
+            stream, encrypted = connection, False
+            try:
+                stream.sendall(b"220 mail.test ESMTP\r\n")
+                while (command := self.line(stream)) is not None:
+                    verb = command.split()[0].upper() if command else b""
+                    if encrypted:
+                        self.after_tls.append(verb.decode())
+                    if verb == b"EHLO":
+                        stream.sendall(b"250-mail.test\r\n" + (b"250 AUTH PLAIN\r\n" if encrypted else b"250 STARTTLS\r\n"))
+                    elif verb == b"STARTTLS":
+                        stream.sendall(b"220 go ahead\r\n")
+                        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                        context.load_cert_chain(self.certificate, self.key)
+                        stream = context.wrap_socket(connection, server_side=True)
+                        encrypted = True
+                    elif verb == b"AUTH":
+                        stream.sendall(b"235 accepted\r\n")
+                    elif verb == b"DATA":
+                        stream.sendall(b"354 send it\r\n")
+                        while self.line(stream) not in (b".", None):
+                            pass
+                        stream.sendall(b"250 queued\r\n")
+                    elif verb == b"QUIT":
+                        stream.sendall(b"221 bye\r\n")
+                        return
+                    else:
+                        stream.sendall(b"250 ok\r\n")
+            except OSError:     # the client refused the certificate, or went away
+                return
+            finally:
+                stream.close()  # wrap_socket took the connection over
+
+    def send(self, host):
+        notifier = monitor.Notifier({"hub_name": "rack-a", "smtp_host": host,
+                                     "smtp_port": self.listener.getsockname()[1], "smtp_user": "hub",
+                                     "smtp_password": "pw", "smtp_to": "ops@example.com"}, Opener())
+        return notifier.send([EVENT])
+
+    def test_a_certificate_the_hub_does_not_trust_stops_before_the_login(self):
+        self.assertEqual(self.send("localhost"), {"email": "failed: SSLCertVerificationError"})
+        self.assertEqual(self.after_tls, [])
+
+    def test_a_certificate_for_another_name_stops_before_the_login(self):
+        # Trusted, but issued to "localhost": the hub was told to reach the server as 127.0.0.1.
+        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": self.certificate}):
+            self.assertEqual(self.send("127.0.0.1"), {"email": "failed: SSLCertVerificationError"})
+        self.assertEqual(self.after_tls, [])
+
+    def test_a_trusted_certificate_delivers(self):
+        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": self.certificate}):
+            self.assertEqual(self.send("localhost"), {"email": "ok"})
+        self.assertEqual(self.after_tls, ["EHLO", "AUTH", "MAIL", "RCPT", "DATA", "QUIT"])
 
 
 class FakeClient:
@@ -247,7 +349,7 @@ class MonitorServiceTest(unittest.TestCase):
             def __exit__(self, *_):
                 return False
 
-            def starttls(self):
+            def starttls(self, context=None):
                 pass
 
             def login(self, user, password):
