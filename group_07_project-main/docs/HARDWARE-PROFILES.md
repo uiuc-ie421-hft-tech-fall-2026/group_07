@@ -57,9 +57,12 @@ this order:
 The intended installed count is different: it is the reviewed deployment choice stored as
 `psu_desired`. Enter 2 when both supplies are required for redundancy, or 1 when one supply is
 intentional. It is never inferred from a Redfish slot list, SMBIOS population or an AI chassis
-guess. When both facts are known, the profile rejects an intended count greater than the bay count
-before saving; a multi-field edit is checked atomically. Unknown values stay null rather than being
-invented.
+guess. The power-supply question stays open until the intent is answered or skipped, even when the
+bay count is already known; saving only the intent does not turn an untouched bay estimate into a
+manual override. When both facts are known, the profile rejects an edit that introduces an intended
+count greater than the bay count before saving; a multi-field edit is checked atomically. If a later
+scan creates that conflict, unrelated profile edits remain possible while the PSU mismatch is still
+unresolved. Unknown values stay null rather than being invented.
 
 ## Reading the supplies
 
