@@ -1,0 +1,594 @@
+"""Experiment run orchestration (EXP03, issue #49): the state machine end to end against fakes.
+
+The sidecar is the real kvm-bmc HTTP handler on loopback with the real fan controller fed sensor
+snapshots on a shared fake clock (so /identity and the new /thermal-samples are exercised for
+real); approvals go through the real AgentHost; power, boot-device and the netboot menu are
+fakes that record everything. Nothing here touches a machine: the whole point of the slice is
+that every machine-touching step is a proposal a person approves, and these tests prove the
+orchestrator cannot actuate anything without one.
+"""
+
+from http.server import ThreadingHTTPServer
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "services/kvm-bmc"))
+sys.path.insert(0, str(ROOT / "services/kvm-mcp"))
+sys.path.insert(0, str(ROOT / "services/kvm-hub"))
+
+import fans  # noqa: E402
+import agent as hosted  # noqa: E402
+import server as mcp  # noqa: E402
+import experiment as domain  # noqa: E402
+import experiment_orchestrator as orchestration  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("bmc_sidecar_for_experiments", ROOT / "services/kvm-bmc/main.py")
+sidecar_main = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sidecar_main)
+
+START = 1_800_000_000.0
+X9 = {"bmc": {"manufacturer": "Supermicro", "guid": "a9a9a9a9-0000-4000-8000-000000000009"},
+      "fru": {"Board Mfg": "Supermicro", "Board Product": "X9DRi-LN4+", "Board Serial": "VM12AS000111"}}
+X10 = {"bmc": {"manufacturer": "Supermicro", "guid": "a10a10a1-0000-4000-8000-000000000010"},
+       "fru": {"Board Mfg": "Supermicro", "Board Product": "X10DRU-i+", "Board Serial": "ZM15BS000222"}}
+HOSTS = {"x9": "10.0.0.9", "x10": "10.0.0.10"}
+MACHINE_ID = {"x9": "a9a9a9a9-0000-4000-8000-000000000009"}
+
+
+class Clock:
+    def __init__(self, now=START):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+class InventoryClient:
+    def __init__(self, inventory):
+        self.inventory = inventory
+
+    def dump_sections(self):
+        return [("inventory", lambda: self.inventory)]
+
+
+def sensor(sensor_id, value, unit="Cel", status="ok", name=None):
+    return {"id": sensor_id, "name": name or sensor_id, "value": value, "unit": unit, "status": status}
+
+
+class Feed:
+    """The real fan controller fed one snapshot per tick on the shared fake clock."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        config = {"enabled": True, "fan_control": True, "fan_min_duty": 20,
+                  "fan_zones": fans.parse_zones(None)}
+        self.controller = fans.FanController(config, backend=fans.DryRunBackend(),
+                                             clock=self.clock, wall=self.clock, state_path="")
+        self.cpu = 45.0
+
+    def tick(self):
+        self.controller.tick({"reachable": True, "stale": False, "observed_at": "now", "sensors": [
+            sensor("cpu1", self.cpu, name="CPU1 Temp"), sensor("dimm", 40, name="P1-DIMMA1 Temp"),
+            sensor("sys", 28, name="System Temp"), sensor("fan1", 2000, unit="RPM", name="FAN1"),
+            sensor("fana", 2000, unit="RPM", name="FANA")]})
+
+
+class FakeDriver:
+    """Power and boot-device commands, recording everything."""
+
+    family = "fake"
+    fan_zones = ()
+
+    def __init__(self, state="off"):
+        self.state = state
+        self.power_calls = []
+        self.boot_devices = []
+
+    def capabilities(self):
+        return {"power": True, "boot_device": True}
+
+    def power_state(self):
+        return self.state
+
+    def power(self, action):
+        before = self.state
+        self.power_calls.append(action)
+        self.state = {"on": "on", "reset": "on", "off": "off", "cycle": "off", "soft": "off"}.get(action, before)
+        return {"power_before": before, "action": action}
+
+    def set_boot_device(self, device, persistent=False, efi=False):
+        self.boot_devices.append((device, persistent, efi))
+        return {"device": device, "persistent": persistent}
+
+
+class FakeNetboot:
+    """The kvm-web netboot menu: a selection, registered images, and optional write refusal."""
+
+    def __init__(self, images=("alpine-bench",), selected="debian-installer"):
+        self.images = set(images) | {"debian-installer"}
+        self.selected = selected
+        self.refuse_writes = False
+        self.writes = []
+
+    def current(self):
+        return self.selected
+
+    def select(self, image_id):
+        if self.refuse_writes:
+            raise orchestration.ExperimentError("kvm-web refused the netboot POST (403: forbidden)")
+        if image_id not in self.images:
+            raise orchestration.ExperimentError("kvm-web refused the netboot POST (404: image unknown)")
+        self.selected = image_id
+        self.writes.append(image_id)
+
+
+def iso(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def report_line(machine_id, workload, recorded, monotonic=True, offset_s=0.0, outcome="completed"):
+    """One reports.jsonl record as the ingestion endpoint stores it: the catalog workload's phases
+    ending at `recorded`, with epoch windows wrong by offset_s when the target's clock is off."""
+    definition = domain.WORKLOADS[workload]
+    phases = {}
+    end_mono = float(sum(phase["seconds"] for phase in definition["phases"]))
+    end_epoch = recorded + offset_s
+    mono, epoch = end_mono, end_epoch
+    for phase in reversed(definition["phases"]):
+        seconds = phase["seconds"]
+        entry = {"start": epoch - seconds, "end": epoch, "interrupted": outcome == "aborted"}
+        if monotonic:
+            entry["monotonic"] = [mono - seconds, mono]
+        if phase["kind"] == "load":
+            entry.update(work=12300.0, units_per_s=20.5, load_kind=definition["load"]["kind"])
+        phases[phase["kind"]] = entry
+        mono -= seconds
+        epoch -= seconds
+    if outcome == "aborted":
+        del phases["recovery"]
+    return {"machine_id": machine_id, "runner": "rescue-bench/1", "workload": workload,
+            "outcome": outcome, "finished_at": iso(recorded + offset_s), "phases": phases,
+            "recorded_at": iso(recorded)}
+
+
+class OrchestratorCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.clock = Clock()
+        self.feed = Feed(self.clock)
+        self.board = "x9"
+        cache = sidecar_main.SnapshotCache(
+            {"enabled": True, "poll_interval_s": 3, "prefer": "ipmi", "host": HOSTS["x9"]},
+            client_factory=lambda _config: InventoryClient(X9))
+        self.cache = cache
+
+        def point(name):
+            cache.config["host"] = HOSTS[name]
+            cache.client.inventory = {"x9": X9, "x10": X10}[name]
+        cache.point = point
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sidecar_main.handler_for(cache, self.feed.controller))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.sidecar_url = f"http://127.0.0.1:{server.server_port}"
+        targets = {"x9": {"host": HOSTS["x9"], "access": "control", "driver": "auto", "description": ""},
+                   "x10": {"host": HOSTS["x10"], "access": "control", "driver": "auto", "description": ""}}
+        self.hub = mcp.Hub({"hub": {"audit_log": str(self.dir / "audit.jsonl")}, "targets": targets})
+        self.hub.console_audit = None
+        self.driver = self.hub.drivers["x9"] = FakeDriver()
+        self.config = hosted.AgentConfig(self.dir / "agent.conf", keys_path=self.dir / "keys.json")
+        self.agents = hosted.AgentHost(self.hub, self.config, state_dir=self.dir / "agent")
+        self.netboot = FakeNetboot()
+        self.reports_path = self.dir / "reports.jsonl"
+        self.orchestrator = self.make()
+
+    def make(self):
+        return orchestration.ExperimentOrchestrator(
+            self.hub, self.agents, self.dir / "agent",
+            sidecar=orchestration.Sidecar(self.sidecar_url),
+            netboot=self.netboot,
+            telemetry=orchestration.SidecarTelemetry(orchestration.Sidecar(self.sidecar_url)),
+            reports=orchestration.ReportStore(self.reports_path),
+            clock=self.clock, boot_window_s=600, report_slack_s=120, stale_telemetry_s=90)
+
+    # Helpers -------------------------------------------------------------
+
+    def advance(self, seconds, feed=True, poll=True):
+        """Move the shared clock in 30 s steps, feeding telemetry and polling like the deployment."""
+        for _ in range(int(seconds // 30)):
+            self.clock.now += 30
+            if feed:
+                self.feed.tick()
+            if poll:
+                self.orchestrator.poll_once()
+
+    def audit(self):
+        try:
+            return [json.loads(line) for line in (self.dir / "audit.jsonl").read_text().splitlines()]
+        except OSError:
+            return []
+
+    def post_report(self, record):
+        with self.reports_path.open("a") as handle:
+            handle.write(json.dumps(record) + "\n")
+
+    def experiment(self, experiment_id):
+        return self.orchestrator.get(experiment_id)
+
+    def create(self, **kwargs):
+        self.advance(60, poll=False)   # telemetry history exists and is fresh
+        options = {"server": "x9", "workload": "cpu-burn/1", "image": "alpine-bench",
+                   "change": {"kind": "manual", "description": "CPU target 70 -> 65 C"}, "actor": "alice"}
+        options.update(kwargs)
+        return self.orchestrator.create(**options)
+
+    def approve_pending(self, experiment_id, user="alice", role="admin", approve=True):
+        experiment = self.experiment(experiment_id)
+        conversation = (experiment.get("pending") or {}).get("conversation")
+        self.assertIsNotNone(conversation, "no proposal is waiting")
+        return self.agents.decide(conversation, approve, user=user, wait=True, role=role)
+
+    def boot_and_report(self, experiment_id, clock_offset=0.0):
+        """Approve the waiting boot, run the clock through the bench, post its report, poll it in."""
+        self.approve_pending(experiment_id)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual((experiment["pending"] or {}).get("stage"), "in-flight", experiment.get("detail"))
+        self.advance(1500)     # the bench runs; telemetry is continuous
+        recorded = self.clock.now
+        self.post_report(report_line(self.experiment(experiment_id)["target_id"],
+                                     "cpu-burn/1", recorded, offset_s=clock_offset))
+        self.orchestrator.poll_once()
+        return recorded
+
+
+class AssemblerTest(unittest.TestCase):
+    """The slice's first step: one reports.jsonl line plus a telemetry series in, a validated run
+    record out — including the clock cross-check for a target whose clock was wrong."""
+
+    def series(self, start, end, interval=30):
+        out = []
+        t = start
+        while t < end:
+            out.append({"t": float(t), "zones": [{"zone": 0, "duty": 35.0, "rpm": 2100.0}],
+                        "classes": {"cpu": {"value": 55.0, "target": 70.0, "limit": 85.0}}})
+            t += interval
+        return out
+
+    def machine(self):
+        return {"board": "X9DRi-LN4+", "serial": "VM12AS000111", "guid": MACHINE_ID["x9"]}
+
+    def test_a_correct_clock_assembles_a_valid_completed_run(self):
+        recorded = START + 2000
+        record = report_line("x9", "cpu-burn/1", recorded)
+        samples = self.series(recorded - 1300, recorded + 60)
+        run, problems = orchestration.assemble_run(record, samples, self.machine(), "cpu-burn/1")
+        self.assertEqual(problems, [])
+        self.assertEqual(run["outcome"], "completed")
+        self.assertTrue(run["clock"]["crosschecked"])
+        self.assertFalse(run["clock"]["corrected"])
+        self.assertAlmostEqual(run["clock"]["offset_s"], 0.0, places=1)
+        # The monotonic-anchored windows end at recorded_at and span the catalog durations.
+        self.assertEqual(run["phases"]["recovery"][1], float(recorded))
+        self.assertEqual(run["phases"]["settle"][0], float(recorded - 1200))
+        self.assertGreater(len(run["telemetry"]), 20)
+
+    def test_a_wrong_target_clock_is_diagnosed_and_corrected(self):
+        recorded = START + 2000
+        record = report_line("x9", "cpu-burn/1", recorded, offset_s=3600.0)   # the target is an hour fast
+        samples = self.series(recorded - 1300, recorded + 60)
+        run, problems = orchestration.assemble_run(record, samples, self.machine(), "cpu-burn/1")
+        self.assertEqual(problems, [])
+        self.assertTrue(run["clock"]["corrected"])
+        self.assertAlmostEqual(run["clock"]["offset_s"], 3600.0, places=1)
+        # The windows follow the monotonic anchor, not the wrong epoch: coverage holds.
+        self.assertEqual(run["phases"]["recovery"][1], float(recorded))
+
+    def test_without_monotonic_the_epoch_windows_are_used_uncrosschecked(self):
+        recorded = START + 2000
+        record = report_line("x9", "cpu-burn/1", recorded, monotonic=False)
+        samples = self.series(recorded - 1300, recorded + 60)
+        run, problems = orchestration.assemble_run(record, samples, self.machine(), "cpu-burn/1")
+        self.assertFalse(run["clock"]["crosschecked"])
+        self.assertEqual(problems, [])
+        self.assertEqual(run["phases"]["recovery"][1], float(recorded))
+
+    def test_missing_coverage_is_invalid_with_the_reason(self):
+        recorded = START + 2000
+        record = report_line("x9", "cpu-burn/1", recorded)
+        run, problems = orchestration.assemble_run(record, [], self.machine(), "cpu-burn/1")
+        self.assertEqual(run["outcome"], "invalid")
+        self.assertTrue(any("telemetry" in problem for problem in problems), problems)
+        self.assertIn("reason", run)
+
+    def test_provision_spec_is_key_value_never_sourced(self):
+        spec_text = orchestration.provision_spec("cpu-burn/1", domain.WORKLOADS["cpu-burn/1"])
+        self.assertIn("WORKLOAD=cpu-burn/1", spec_text)
+        self.assertIn("PHASE=settle:300", spec_text)
+        self.assertIn("PHASE=load:600", spec_text)
+        self.assertIn("LOAD_KIND=cpu", spec_text)
+
+
+class LifecycleTest(OrchestratorCase):
+    def test_happy_path_full_lifecycle(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.assertEqual(experiment["state"], "proposed")
+        pending = experiment["pending"]
+        self.assertEqual((pending["kind"], pending["arm"], pending["run"]), ("boot", "baseline", 1))
+        # The proposal is a real approval of the real tool call: nothing has happened yet.
+        conversation = self.agents.get(pending["conversation"])
+        self.assertEqual(conversation.kind, "experiment")
+        self.assertEqual(conversation.awaiting["name"], "experiment_boot")
+        self.assertEqual(conversation.awaiting["arguments"],
+                         {"experiment": experiment_id, "arm": "baseline", "run": 1})
+        self.assertEqual(self.driver.power_calls, [])
+        self.assertEqual(self.netboot.selected, "debian-installer")
+        # The tool refuses before approval.
+        with self.assertRaises(Exception):
+            self.hub.call("experiment_boot", {"experiment": experiment_id, "arm": "baseline", "run": 1},
+                          caller={"name": "x", "access": "control"})
+        # Boot the baseline run; the composite happened in order.
+        self.boot_and_report(experiment_id)
+        self.assertEqual(self.netboot.writes[0], "alpine-bench")
+        self.assertEqual(self.driver.boot_devices, [("pxe", False, False)])
+        self.assertEqual(self.driver.power_calls, ["on"])   # the fake host started off
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(len(experiment["arms"]["baseline"]), 1)
+        run = experiment["arms"]["baseline"][0]
+        self.assertEqual(run["outcome"], "completed")
+        self.assertEqual(domain.validate_run(run), [])
+        self.assertGreater(len(run["telemetry"]), 10)
+        # The baseline arm is complete: the change gate proposal is waiting, nothing booted further.
+        self.assertEqual(experiment["state"], "awaiting-change")
+        self.assertEqual((experiment["pending"] or {}).get("kind"), "change")
+        self.assertEqual(len(self.driver.power_calls), 1)
+        # The menu was disarmed back to what it was once the report arrived.
+        self.assertEqual(self.netboot.selected, "debian-installer")
+        # Confirm the change (the person applied it); the batch boot is proposed.
+        self.approve_pending(experiment_id)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["state"], "collecting-batch")
+        self.assertEqual((experiment["pending"] or {}).get("kind"), "boot")
+        self.assertEqual((experiment["pending"] or {}).get("arm"), "batch")
+        self.assertEqual(len(self.driver.power_calls), 1)   # the approval itself booted nothing
+        # Boot the batch run; comparing follows immediately.
+        self.boot_and_report(experiment_id)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["state"], "awaiting-decision", experiment.get("detail"))
+        self.assertIsNotNone(experiment["comparison"])
+        self.assertIn("result", experiment["summary"])
+        self.assertEqual(experiment["problems"], [])
+        # The person decides; the state is final.
+        decided = self.orchestrator.decide(experiment_id, "keep", "alice")
+        self.assertEqual(decided["state"], "kept")
+        self.assertEqual(decided["decision"]["by"], "alice")
+        tools = [entry["tool"] for entry in self.audit()]
+        for expected in ("experiment_create", "experiment_booted", "experiment_run",
+                         "experiment_change", "experiment_compare", "experiment_decision"):
+            self.assertIn(expected, tools, expected)
+
+    def test_noop_change_passes_without_a_proposal(self):
+        experiment = self.create(change={"kind": "none"})
+        self.boot_and_report(experiment["id"])
+        experiment = self.experiment(experiment["id"])
+        # No change proposal: straight into the batch arm.
+        self.assertEqual(experiment["state"], "collecting-batch")
+        self.assertEqual((experiment["pending"] or {}).get("kind"), "boot")
+
+    def test_approval_rejected_at_a_power_step(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id, approve=False)
+        experiment = self.experiment(experiment_id)
+        self.assertIsNone(experiment["pending"])
+        self.assertEqual(experiment["attempts"][-1]["outcome"], "declined")
+        # Nothing touched anything: no power, no boot device, the menu never moved.
+        self.assertEqual(self.driver.power_calls, [])
+        self.assertEqual(self.driver.boot_devices, [])
+        self.assertEqual(self.netboot.writes, [])
+        self.assertEqual(self.netboot.selected, "debian-installer")
+        # The experiment waits for a person, and retry proposes again.
+        retried = self.orchestrator.retry(experiment_id, "alice")
+        self.assertEqual((retried["pending"] or {}).get("kind"), "boot")
+
+    def test_report_deadline_expiry_aborts_with_the_reason(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)
+        self.assertEqual((self.experiment(experiment_id)["pending"] or {})["stage"], "in-flight")
+        # Never a report: boot window 600 + workload 1200 + slack 120, then some.
+        self.advance(2000)
+        experiment = self.experiment(experiment_id)
+        self.assertIsNone(experiment["pending"])
+        attempt = experiment["attempts"][-1]
+        self.assertEqual(attempt["outcome"], "report_missing")
+        self.assertIn("report never arrived", attempt["reason"])
+        self.assertIn("aborted", experiment["detail"])
+        # The deadline abort never enters any arm, and the menu is disarmed.
+        self.assertEqual(experiment["arms"]["baseline"], [])
+        self.assertEqual(self.netboot.selected, "debian-installer")
+
+    def test_stale_telemetry_mid_run_aborts(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)
+        self.assertEqual((self.experiment(experiment_id)["pending"] or {})["stage"], "in-flight")
+        # Telemetry stops (the fan controller dies): three missed samples and the run is aborted.
+        self.advance(150, feed=False)
+        experiment = self.experiment(experiment_id)
+        self.assertIsNone(experiment["pending"])
+        attempt = experiment["attempts"][-1]
+        self.assertEqual(attempt["outcome"], "telemetry_stale")
+        self.assertIn("stale", attempt["reason"])
+        self.assertEqual(experiment["arms"]["baseline"], [])
+
+    def test_identity_mismatch_at_the_change_gate_abandons(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.boot_and_report(experiment_id)
+        self.assertEqual(self.experiment(experiment_id)["state"], "awaiting-change")
+        self.cache.point("x10")   # the sidecar is pointed at another machine, as a re-cable would
+        self.approve_pending(experiment_id)
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["state"], "abandoned")
+        self.assertIn("no longer the one", experiment["detail"])
+        self.assertEqual(len(self.driver.power_calls), 1)   # the batch never booted
+
+    def test_identity_mismatch_at_assembly_keeps_the_evidence_out(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)
+        self.cache.point("x10")
+        self.advance(1500)
+        recorded = self.clock.now
+        self.post_report(report_line("x9", "cpu-burn/1", recorded))
+        # The assembling poll runs while the sidecar is still pointed at the other machine.
+        self.orchestrator.poll_once()
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(experiment["arms"]["baseline"], [])
+        outcomes = [attempt["outcome"] for attempt in experiment["attempts"]]
+        self.assertIn("identity_mismatch", outcomes)
+        self.cache.point("x9")
+
+    def test_a_report_outside_the_window_never_matches(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)
+        booted = self.clock.now
+        self.advance(300)
+        # A stale report from before this boot (a previous session's) must not count.
+        self.post_report(report_line("x9", "cpu-burn/1", booted - 500))
+        self.orchestrator.poll_once()
+        self.assertEqual((self.experiment(experiment_id)["pending"] or {})["stage"], "in-flight")
+        # Nor one for another machine, or another workload.
+        self.post_report(report_line("someone-else", "cpu-burn/1", self.clock.now))
+        self.post_report(report_line("x9", "mem-burn/1", self.clock.now))
+        self.orchestrator.poll_once()
+        self.assertEqual((self.experiment(experiment_id)["pending"] or {})["stage"], "in-flight")
+        # The real one lands and is consumed exactly once.
+        recorded = self.clock.now + 1200
+        self.advance(1200)
+        self.post_report(report_line("x9", "cpu-burn/1", recorded))
+        self.orchestrator.poll_once()
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(len(experiment["arms"]["baseline"]), 1)
+        before = len(experiment["arms"]["baseline"])
+        self.orchestrator.poll_once()
+        self.assertEqual(len(self.experiment(experiment_id)["arms"]["baseline"]), before)
+
+    def test_netboot_refusal_aborts_the_attempt_before_any_power(self):
+        self.netboot.refuse_writes = True
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)
+        experiment = self.experiment(experiment_id)
+        self.assertIsNone(experiment["pending"])
+        attempt = experiment["attempts"][-1]
+        self.assertEqual(attempt["outcome"], "boot_failed")
+        self.assertIn("netboot", attempt["reason"])
+        self.assertEqual(self.driver.power_calls, [])
+        self.assertEqual(self.driver.boot_devices, [])
+
+    def test_one_live_experiment_per_server(self):
+        self.create()
+        with self.assertRaises(orchestration.ExperimentError) as caught:
+            self.orchestrator.create(server="x9", workload="cpu-burn/1", image="alpine-bench",
+                                     change={"kind": "manual", "description": "x"}, actor="alice")
+        self.assertIn("already running", str(caught.exception))
+
+    def test_experiments_bind_to_the_sidecars_server_only(self):
+        self.advance(60, poll=False)
+        with self.assertRaises(orchestration.ExperimentError) as caught:
+            self.orchestrator.create(server="x10", workload="cpu-burn/1", image="alpine-bench",
+                                     change={"kind": "manual", "description": "x"}, actor="alice")
+        self.assertIn("fan controller watches", str(caught.exception))
+
+
+class PersistenceTest(OrchestratorCase):
+    def test_state_survives_a_reload_mid_flight(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)
+        self.assertEqual((self.experiment(experiment_id)["pending"] or {})["stage"], "in-flight")
+        # The hub restarts: a new orchestrator over the same state dir. The run is still owed.
+        self.orchestrator = self.make()
+        experiment = self.experiment(experiment_id)
+        self.assertEqual((experiment["pending"] or {})["stage"], "in-flight")
+        self.advance(1500)
+        recorded = self.clock.now
+        self.post_report(report_line("x9", "cpu-burn/1", recorded))
+        self.orchestrator.poll_once()
+        experiment = self.experiment(experiment_id)
+        self.assertEqual(len(experiment["arms"]["baseline"]), 1)
+        self.assertEqual(experiment["state"], "awaiting-change")
+
+    def test_an_undecided_proposal_is_dropped_on_reload(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.assertEqual((experiment["pending"] or {}).get("stage"), "awaiting_approval")
+        self.orchestrator = self.make()
+        experiment = self.experiment(experiment_id)
+        self.assertIsNone(experiment["pending"])
+        self.assertEqual(experiment["attempts"][-1]["outcome"], "expired")
+        self.assertEqual(self.driver.power_calls, [])
+        # And the experiment can be retried afterwards.
+        retried = self.orchestrator.retry(experiment_id, "alice")
+        self.assertEqual((retried["pending"] or {}).get("kind"), "boot")
+
+    def test_a_boot_interrupted_by_the_restart_is_recorded_and_disarmed(self):
+        experiment = self.create()
+        experiment_id = experiment["id"]
+        self.approve_pending(experiment_id)
+        # Kill it mid-flight: the reload drops the in-flight-executing states only, so fake the
+        # executing stage by hand-editing the state the way a crash during the composite leaves it.
+        state = json.loads((self.dir / "agent" / "experiments.json").read_text())
+        state["experiments"][0]["pending"]["stage"] = "executing"
+        (self.dir / "agent" / "experiments.json").write_text(json.dumps(state))
+        self.orchestrator = self.make()
+        experiment = self.experiment(experiment_id)
+        self.assertIsNone(experiment["pending"])
+        self.assertEqual(experiment["attempts"][-1]["outcome"], "interrupted")
+        # The poller still disarms what the interrupted boot armed.
+        self.orchestrator.poll_once()
+        self.assertEqual(self.netboot.selected, "debian-installer")
+
+
+class RouteTest(OrchestratorCase):
+    def test_routes_gate_roles_and_shape(self):
+        status, payload = self.orchestrator.route("GET", "experiments", lambda: {}, "alice", "viewer")
+        self.assertEqual(status, 200)
+        self.assertIn("experiments", payload)
+        status, _ = self.orchestrator.route("POST", "experiments", lambda: {}, "alice", "viewer")
+        self.assertEqual(status, 403)
+        self.advance(60, poll=False)
+        status, payload = self.orchestrator.route(
+            "POST", "experiments",
+            lambda: {"server": "x9", "workload": "cpu-burn/1", "image": "alpine-bench",
+                     "change": {"kind": "manual", "description": "test"}},
+            "alice", "operator")
+        self.assertEqual(status, 201)
+        experiment_id = payload["experiment"]["id"]
+        status, payload = self.orchestrator.route("GET", f"experiments/{experiment_id}",
+                                                  lambda: {}, "alice", "viewer")
+        self.assertEqual((status, payload["experiment"]["id"]), (200, experiment_id))
+        status, _ = self.orchestrator.route("POST", f"experiments/{experiment_id}/decide",
+                                            lambda: {"decision": "keep"}, "alice", "operator")
+        self.assertEqual(status, 409)   # nothing to decide yet — and it is an honest error, not a crash
+        status, payload = self.orchestrator.route("POST", f"experiments/{experiment_id}/abandon",
+                                                  lambda: {"reason": "done testing"}, "alice", "operator")
+        self.assertEqual((status, payload["experiment"]["state"]), (200, "abandoned"))
+        status, _ = self.orchestrator.route("GET", "experiments/nope", lambda: {}, "alice", "viewer")
+        self.assertEqual(status, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

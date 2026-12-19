@@ -308,7 +308,7 @@ test-bios-optimize:
 .PHONY: test-experiment
 test: test-experiment
 test-experiment: $(BUILD_DIR)/kvm-web-test
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_report_api
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_orchestrator test_experiment_report_api
 
 # Uplink failover (S5): the rule with fake commands; as root, a real switch-over between network namespaces.
 .PHONY: test-uplink

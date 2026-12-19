@@ -36,6 +36,9 @@ Before an approved reset is sent the playbook looks again, and does nothing
 unless a fresh OS check fails outright (not passes, not unknown) in the same
 outage the proposal was made for, the BMC reports power on, and the audit log
 shows no power action on the server since the proposal or within GRACE_S.
+The target route and access must still match the proposal. When multiple OS
+checks are configured, another host must still answer to distinguish a target
+failure from a hub-side outage.
 
 Every proposal is kept in recovery.json in the agent's state directory with
 the times the evaluation needs (docs/eval-methodology.md); `evaluation()`
@@ -102,6 +105,12 @@ def describe_check(check):
         return None
     host = f"[{check['host']}]" if ":" in check["host"] else check["host"]
     return f"{check['kind']}:{host}" + (f":{check['port']}" if check.get("port") else "")
+
+
+def target_binding(target):
+    """Non-secret route and authority fields that must still identify the proposed target."""
+    return {key: target.get(key) for key in ("host", "driver", "interface", "ipmi_port",
+                                             "os_check", "access", "inventory_id", "recovery_timeout")}
 
 
 class HistoryUnavailable(Exception):
@@ -429,6 +438,7 @@ class HungHostRecovery:
         title = f"BMC power reset of {name}"
         session = {
             "id": f"r{time.time_ns():x}", "server": name, "fault": FAULT, "state": "awaiting_approval",
+            "target_binding": target_binding(target),
             "detected_at": now, "first_failed_check_at": entry["first_failure"], "failed_checks": entry["failed"],
             "os_check": check, "recovery_criterion": f"{check} passes again",
             "recovery_timeout_s": target.get("recovery_timeout") or 600,
@@ -535,6 +545,14 @@ class HungHostRecovery:
             self.agents.note(session["conversation"], f"ACCESS is now {values['ACCESS']}, so the reset was not "
                              "sent.", kind="error")
             return
+        target = self.hub.targets.get(name)
+        if (target is None or session.get("target_binding") != target_binding(target)
+                or not target_config.allows(target, "control")):
+            self._update(session_id, state="not_run", outcome="not_run", approval=approval,
+                         detail="The target configuration changed since the proposal; nothing was done.")
+            self.agents.note(session["conversation"], "The target configuration changed; nothing was done.",
+                             kind="error")
+            return
         # The situation may have changed while the proposal waited: look again before acting. A reset needs
         # fresh evidence from both sides (the OS check failing outright in the same outage, the BMC reporting
         # power on) and no sign in the audit log that someone acted on the server meanwhile.
@@ -561,6 +579,9 @@ class HungHostRecovery:
         elif power != "on":
             detail = (f"The BMC did not answer before the reset ({power_error}); nothing was done."
                       if power is None else f"Power is now {power}; nothing was done.")
+        elif len(self.checked()) > 1 and not any(
+                self._check(other)["ok"] is True for other in self.checked() if other != name):
+            detail = "No other configured OS checks passed before the reset; hub reachability is uncertain; nothing was done."
         else:
             try:  # last, right before acting: has anyone used power on it since the proposal?
                 recent = self._recent_power_action(name, self.clock(), since=session["detected_at"])

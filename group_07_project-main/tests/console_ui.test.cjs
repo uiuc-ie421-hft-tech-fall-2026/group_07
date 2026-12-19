@@ -192,6 +192,37 @@ test("status pills and machine title reflect observed state without guessing", (
   assert.equal(byId({ ...healthy, bmc: { reachable: true, stale: true } }).bmc.tone, "warn");
 });
 
+test("configured GPIO alone does not claim an active IP-KVM path", () => {
+  const { consoleControlPath } = pure("console_status.js");
+  const noSignal = { observation: { video_health: { ok: false }, input: { ready: false } } };
+  for (const capabilities of [undefined, {}, { gpio: false }, { gpio: true }]) {
+    const path = consoleControlPath({ ...noSignal, capabilities });
+    assert.equal(path.id, "none");
+    assert.equal(path.tone, "warn");
+  }
+  assert.equal(consoleControlPath({ ...noSignal, capabilities: { gpio: true },
+    observation: { video_health: { ok: true }, input: { ready: false } } }).id, "ipkvm");
+  assert.equal(consoleControlPath({ ...noSignal, capabilities: { gpio: true },
+    observation: { video_health: { ok: false }, input: { ready: true } } }).id, "ipkvm");
+});
+
+test("BMC configuration and live health remain separate panel states", () => {
+  const { consolePills, consoleControlPath } = pure("console_status.js");
+  const base = { observation: { video_health: { ok: false }, input: { ready: false } } };
+  const cases = [
+    [undefined, undefined, "none", undefined],
+    [{ bmc: false }, undefined, "none", undefined],
+    [{ bmc: true }, undefined, "pending", "Checking"],
+    [{ bmc: true }, { reachable: false, stale: false }, "fallback", "Unreachable"],
+    [{ bmc: true }, { reachable: true, stale: false }, "bmc", "Reachable"],
+  ];
+  for (const [capabilities, bmc, path, pill] of cases) {
+    const state = { ...base, capabilities, bmc };
+    assert.equal(consoleControlPath(state).id, path);
+    assert.equal(consolePills(state).find((item) => item.id === "bmc")?.value, pill);
+  }
+});
+
 test("overview rows describe each subsystem and feed BMC and memory into triage", () => {
   const { overviewRows, overviewTriage } = pure("triage_rules.js", "console_status.js", "overview.js");
   const rows = (state) => Object.fromEntries(overviewRows(state).map((row) => [row.id, row]));
@@ -949,6 +980,9 @@ test("power controls wait for the hub to say what it can do", async () => {
   assert.ok(["on", "off", "cycle", "reset", "pulse"].every((name) => h.button(name).disabled));
   assert.equal(h.nodes["cmos-clear-btn"].disabled, true);
   assert.match(h.nodes["power-state-note"].textContent, /Checking which power controls/);
+  h.setPower("on", { capabilities: {} });
+  assert.ok(["on", "off", "cycle", "reset", "pulse"].every((name) => h.button(name).disabled));
+  assert.equal(h.nodes["cmos-clear-btn"].disabled, true);
   h.setPower("on", { capabilities: { bmc: false, gpio: true } });
   assert.equal(h.button("off").disabled, false);
 });

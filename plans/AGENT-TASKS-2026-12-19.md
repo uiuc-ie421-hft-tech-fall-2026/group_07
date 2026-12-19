@@ -186,10 +186,11 @@
 
 <a id="ui03"></a>
 
-- [ ] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
+- [x] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
   - **Implement** — Follow `src/main.cpp` into `web/console_status.js`, `web/bmc_monitoring.js`, `web/thermal_camera.js` and Hub settings. Inventory each flag and consumer in `docs/CAPABILITIES.md`. Distinguish status indicators from settings that must stay reachable when off.
   - **Verify** — Search for actual readers of `usb_ncm`, `agent`, `wireguard`, `iscsi` and `bmc`. Add frontend fixtures for missing, false, true and contradictory live health. `make test-frontend`.
   - **Write up** — Flag-to-panel table and a list of observed omissions.
+  - **Result · 2026-12-19** — [Issue #69](https://github.com/ShadoHax/ie421fa26/issues/69) maps all nine flags in [`docs/CAPABILITIES.md`](../group_07_project-main/docs/CAPABILITIES.md). Seven have no direct browser flag reader. Explicit GPIO true is now required for pin controls, and configured GPIO alone no longer marks an active IP-KVM path. UI04 owns refresh and additional consumers; R03 remains open.
   - [Specific instructions for UI03](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui03)
 
 <a id="ui04"></a>
@@ -780,10 +781,10 @@
 
 <a id="exp03"></a>
 
-- [ ] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
-  - **Implement** — New orchestration module in `services/kvm-hub`: the experiment states from the design doc, boot arming and power actions as proposals through the existing approval machinery, workload spec provisioning (KEY=VALUE from the catalog), telemetry window capture, report deadline and abort paths, assembly of run records from `reports.jsonl` plus telemetry with the clock cross-checks (`monotonic` versus `recorded_at`).
-  - **Verify** — Fake end-to-end: fake sensors, fake netboot and power state, injected reports; abandonment, abort and timeout paths. Register in `make test-experiment`.
-  - **Write up** — State machine diagram as implemented, including every path that still requires a person.
+- [x] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
+  - **Implement** — `services/kvm-hub/experiment_orchestrator.py` + the `experiment_boot`/`experiment_apply_change` MCP tools (`services/kvm-mcp/experiment_ops.py`) + the `/thermal-samples` sidecar endpoint; every machine-touching step is an approval-gated proposal, failures park for the person's retry, run assembly cross-checks target clocks in monotonic space.
+  - **Verify** — `make test-experiment` includes `test_experiment_orchestrator` (20 fake end-to-end tests: lifecycle, deadline, staleness, identity mismatch, persistence, route gating).
+  - **Write up** — Merged 2026-12-19, issue #62; the as-implemented section of [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) has the state machine diagram and the person-required paths. No live component: the netboot write is refused in production (no service-write grant yet), honestly recorded as a boot failure.
   - [Specific instructions for EXP03](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp03)
 
 <a id="exp04"></a>
@@ -858,10 +859,11 @@
 
 <a id="ag05"></a>
 
-- [ ] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
+- [x] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
   - **Implement** — Use `services/kvm-hub/recovery.py` and `tests/test_recovery.py`. Model failed versus unknown OS probes, incomplete audit window, other hosts down, target identity drift and an operator action between suggestion and approval. Preserve the fresh recheck before dispatch.
   - **Verify** — `make test-recovery test-hub-gateway`. Assert no proposal or reset for insufficient evidence, no repeat on ambiguous outcome, one approved fake dispatch and postcondition from the OS check.
   - **Write up** — Timeline for blocked, declined, failed and recovered cases.
+  - **Result · 2026-12-19** — [Issue #66](https://github.com/ShadoHax/ie421fa26/issues/66) binds target route and access through approval and requires a fresh healthy peer check when multiple OS checks exist. Offline [timeline](RECOVERY-EVIDENCE-2026-12-19.md); R13 live evidence remains open.
   - [Specific instructions for AG05](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag05)
 
 <a id="ag06"></a>

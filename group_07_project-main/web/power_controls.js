@@ -222,7 +222,7 @@ if (typeof document !== "undefined") {
       // Until the hub has said what it can do, offer no power actions: routing them to the pins
       // would only fail on a BMC-only hub, and the console keeps asking until it gets an answer.
       const known = Boolean(state.capabilities);
-      gpioReady = known && state.capabilities.gpio !== false;
+      gpioReady = state.capabilities?.gpio === true;
       const fleet = Array.isArray(state.fleet?.servers) && state.fleet.servers.length === 1
         ? state.fleet.servers[0] : null;
       const observed = state.observation?.power;

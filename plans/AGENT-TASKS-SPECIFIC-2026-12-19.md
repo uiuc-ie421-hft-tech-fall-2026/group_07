@@ -248,7 +248,7 @@
 
 <a id="ui03"></a>
 
-- [ ] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
+- [x] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
   - **Open** — [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `usb_ncm_configured` · [`web/console_status.js`](../group_07_project-main/web/console_status.js) → `refreshFast` · [Short card](AGENT-TASKS-2026-12-19.md#ui03)
   - **Baseline** — `node --test tests/console_ui.test.cjs`
   - **Implement** — Follow `src/main.cpp` into `web/console_status.js`, `web/bmc_monitoring.js`, `web/thermal_camera.js` and Hub settings. Inventory each flag and consumer in `docs/CAPABILITIES.md`. Distinguish status indicators from settings that must stay reachable when off.
@@ -256,6 +256,7 @@
   - **Check the result** — Feed a missing key, false, true with a disconnected device and true with fresh telemetry. Compare the visible explanation and enabled controls for each. A true configuration alone must never paint a connected device.
   - **Verify** — Search for actual readers of `usb_ncm`, `agent`, `wireguard`, `iscsi` and `bmc`. Add frontend fixtures for missing, false, true and contradictory live health. `make test-frontend`.
   - **Write up** — Flag-to-panel table and a list of observed omissions.
+  - **Result · 2026-12-19** — [Issue #69](https://github.com/ShadoHax/ie421fa26/issues/69) records the nine backend predicates, direct readers and seven omissions in [`docs/CAPABILITIES.md`](../group_07_project-main/docs/CAPABILITIES.md). Browser fixtures cover missing, false, true without observed health and true with fresh health. UI04 and R03 remain open.
 
 <a id="ui04"></a>
 
@@ -1036,14 +1037,14 @@
 
 <a id="exp03"></a>
 
-- [ ] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
+- [x] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
   - **Open** — [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) states section · [`services/kvm-hub/experiment.py`](../group_07_project-main/services/kvm-hub/experiment.py) → `validate_run` · [`services/kvm-hub/bios_optimize.py`](../group_07_project-main/services/kvm-hub/bios_optimize.py) for the approval/apply/verify machinery to reuse · [Short card](AGENT-TASKS-2026-12-19.md#exp03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_experiment test_experiment_report_api`
-  - **Implement** — New orchestration module in `services/kvm-hub`. Drive the states proposed → collecting-baseline → awaiting-change → collecting-batch → comparing → awaiting-decision → kept/reverted/inconclusive/abandoned. Provision the KEY=VALUE spec from the catalog, capture telemetry windows from the sidecar history or `get_sensors` polls, assemble run records from `reports.jsonl` plus telemetry, enforce the report deadline and abort paths. Every boot/power/change step is a proposal in the existing machinery.
-  - **First step** — The run-record assembler with fake inputs: one `reports.jsonl` line plus a synthetic telemetry series in, validated run record out — including the clock cross-check (`monotonic` versus `recorded_at`) for a target whose clock was wrong.
-  - **Check the result** — A run whose report never arrives aborts with the reason recorded. A run whose telemetry goes stale mid-load aborts. No state transition ever actuates anything itself.
-  - **Verify** — Fake end-to-end registered in `make test-experiment`.
-  - **Write up** — State machine diagram as implemented, including every path that still requires a person.
+  - **Implement** — Done: `services/kvm-hub/experiment_orchestrator.py` drives the full state machine; the KEY=VALUE spec is provisioned from the catalog; telemetry comes from the fan controller's tuning history via the new `/thermal-samples` sidecar endpoint; reports correlate by machine-id slug + workload + receive window and are consumed exactly once. Every boot/change step is a proposal in the existing machinery (kind `experiment`).
+  - **First step** — Done: `assemble_run` rebuilds monotonic-anchored phase windows, records the target's clock offset as evidence and validates with `experiment.validate_run` before anything enters an arm.
+  - **Check the result** — Done in fakes: a missed report deadline aborts with the reason recorded; stale telemetry mid-run aborts; no state transition actuates anything; a failure parks the experiment until the person's explicit retry.
+  - **Verify** — `test_experiment_orchestrator` (20 tests) registered in `make test-experiment`.
+  - **Write up** — As-implemented section in [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md): diagram, person-required paths, integration gaps (netboot write grant, local-boot restore, single-server binding).
 
 <a id="exp04"></a>
 
@@ -1140,7 +1141,7 @@
 
 <a id="ag05"></a>
 
-- [ ] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
+- [x] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
   - **Open** — [`services/kvm-hub/recovery.py`](../group_07_project-main/services/kvm-hub/recovery.py) → `_recheck` · [`tests/test_recovery.py`](../group_07_project-main/tests/test_recovery.py) → `ApprovalTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_recovery.ApprovalTest`
   - **Implement** — Use `services/kvm-hub/recovery.py` and `tests/test_recovery.py`. Model failed versus unknown OS probes, incomplete audit window, other hosts down, target identity drift and an operator action between suggestion and approval. Preserve the fresh recheck before dispatch.
@@ -1148,6 +1149,7 @@
   - **Check the result** — An unavailable audit window, recent human action, changed identity or indeterminate probe must stop dispatch. In the control case count one approved fake call and require independent OS evidence before marking recovered.
   - **Verify** — `make test-recovery test-hub-gateway`. Assert no proposal or reset for insufficient evidence, no repeat on ambiguous outcome, one approved fake dispatch and postcondition from the OS check.
   - **Write up** — Timeline for blocked, declined, failed and recovered cases.
+  - **Result · 2026-12-19** — [Issue #66](https://github.com/ShadoHax/ie421fa26/issues/66) adds approval-time target binding and peer reachability checks. `ApprovalTest` covers changed host, check, access, removed target, failed or unknown peer, blocked and successful fake dispatch. See the [offline timeline](RECOVERY-EVIDENCE-2026-12-19.md); R13 remains open.
 
 <a id="ag06"></a>
 
