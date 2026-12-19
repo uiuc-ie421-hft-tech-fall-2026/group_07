@@ -635,6 +635,90 @@ static std::string trim_copy(const std::string &value) {
     return value.substr(first, last - first + 1);
 }
 
+struct CaptureModeObservation {
+    std::string mode;
+    std::string state;
+};
+
+// The capture mode is operator configuration, never inferred from a local /dev/video probe.
+// kvm-web reads the same root-owned capture-hub.env file as kvm-stream on each request; a process
+// environment value wins for tests and for an explicitly supervised non-systemd process.
+static CaptureModeObservation capture_mode_observation() {
+    const char *environment = std::getenv("KVM_CAPTURE_MODE");
+    std::string value = environment ? trim_copy(environment) : "";
+    if (value.empty()) {
+        const char *override = std::getenv("KVM_CAPTURE_HUB_ENV");
+        value = capability_setting(override && *override ? override : "/etc/kvm/capture-hub.env",
+                                   "KVM_CAPTURE_MODE");
+    }
+    if (value.empty()) return {"unknown", "missing"};
+    if (value == "local" || value == "remote" || value == "webcam") return {value, "configured"};
+    return {"unknown", "invalid"};
+}
+
+struct FrameHealthObservation {
+    bool fresh = false;
+    bool have_age = false;
+    double age = 0.0;
+    std::string freshness = "missing";
+};
+
+static FrameHealthObservation frame_health_observation() {
+    const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
+    const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
+    struct stat frame{};
+    struct timespec now{};
+    const bool exists = stat(path, &frame) == 0 && S_ISREG(frame.st_mode);
+    if (!exists) return {};
+    FrameHealthObservation health;
+    const bool have_time = clock_gettime(CLOCK_REALTIME, &now) == 0;
+    if (have_time) {
+        health.age = static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
+                     static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9;
+        health.have_age = health.age >= 0;
+    }
+    if (!health.have_age) {
+        health.freshness = "unknown";
+        return health;
+    }
+    health.fresh = health.age <= 2.5;
+    health.freshness = health.fresh ? "fresh" : "stale";
+    return health;
+}
+
+static bool capture_device_present() {
+    const char *override = std::getenv("KVM_DEV_ROOT");
+    const char *root = override && *override ? override : "/dev";
+    bool capture = false;
+    if (DIR *devices = opendir(root)) {
+        while (dirent *entry = readdir(devices)) {
+            if (std::strncmp(entry->d_name, "video", 5) == 0 &&
+                entry->d_name[5] >= '0' && entry->d_name[5] <= '9') {
+                capture = true;
+                break;
+            }
+        }
+        closedir(devices);
+    }
+    return capture;
+}
+
+static std::string video_health_json() {
+    const CaptureModeObservation mode = capture_mode_observation();
+    const FrameHealthObservation health = frame_health_observation();
+    char age[32];
+    if (health.have_age) {
+        std::snprintf(age, sizeof(age), "%.3f", health.age);
+    } else {
+        std::snprintf(age, sizeof(age), "null");
+    }
+    return std::string("{\"ok\":") + (health.fresh ? "true" : "false") +
+        ",\"last_frame_age_s\":" + age +
+        ",\"capture_mode\":" + json_string(mode.mode) +
+        ",\"capture_mode_state\":" + json_string(mode.state) +
+        ",\"frame_freshness\":" + json_string(health.freshness) + "}";
+}
+
 static std::string canonical_udc_state(std::string value) {
     value = trim_copy(value);
     std::string result;
@@ -1084,15 +1168,8 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             }
             PowerStateResult power = power_led_current();
             const std::string running_action = deferred_hardware_label();
-            const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
-            const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
-            struct stat frame{};
             struct timespec now{};
-            bool have_time = clock_gettime(CLOCK_REALTIME, &now) == 0;
-            bool have_frame = have_time && stat(path, &frame) == 0 && S_ISREG(frame.st_mode);
-            double age = have_frame ? static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
-                                      static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9 : 0.0;
-            if (age < 0) have_frame = false;
+            const bool have_time = clock_gettime(CLOCK_REALTIME, &now) == 0;
             // The latest recorded finding keeps its recorded_at/recorded_by provenance;
             // it is stored evidence, not a live measurement.
             char head[256];
@@ -1100,15 +1177,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                           "{\"observed_at_unix_ms\":%lld,\"power\":{\"state\":\"%s\",\"source\":\"%s\"},",
                           have_time ? static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000 : 0LL,
                           power_led_state_str(power.state), power.source);
-            char video[96];
-            if (have_frame) {
-                std::snprintf(video, sizeof(video),
-                              "\"video_health\":{\"ok\":%s,\"last_frame_age_s\":%.3f},",
-                              age <= 2.5 ? "true" : "false", age);
-            } else {
-                std::snprintf(video, sizeof(video),
-                              "\"video_health\":{\"ok\":false,\"last_frame_age_s\":null},");
-            }
+            const std::string video = "\"video_health\":" + video_health_json() + ",";
             // Input readiness is transport evidence only. The nested evidence
             // keeps binding, host attachment and target-side effect separate.
             const std::string input = hid_uart_enabled()
@@ -1117,17 +1186,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             std::string body = std::string(head) + video +
                                "\"input\":" + input + "," +
                                "\"hardware\":" + []() {
-                                   bool capture = false;
-                                   if (DIR *devices = opendir("/dev")) {
-                                       while (dirent *entry = readdir(devices)) {
-                                           if (std::strncmp(entry->d_name, "video", 5) == 0 &&
-                                               entry->d_name[5] >= '0' && entry->d_name[5] <= '9') {
-                                               capture = true;
-                                               break;
-                                           }
-                                       }
-                                       closedir(devices);
-                                   }
+                                   const bool capture = capture_device_present();
                                    const std::string udc_state = usb_udc_state_summary();
                                    std::string iface;
                                    std::ifstream config("/etc/pikvm/netboot.conf");
@@ -1155,22 +1214,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                 reply_json_error(c, 405, "method_not_allowed", "GET required");
                 return;
             }
-            const char *configured = std::getenv("KVM_FRAME_HEARTBEAT");
-            const char *path = configured && *configured ? configured : "/run/kvm/last_frame";
-            struct stat frame{};
-            struct timespec now{};
-            bool have_frame = stat(path, &frame) == 0 && S_ISREG(frame.st_mode) &&
-                              clock_gettime(CLOCK_REALTIME, &now) == 0;
-            double age = have_frame ? static_cast<double>(now.tv_sec - frame.st_mtim.tv_sec) +
-                                      static_cast<double>(now.tv_nsec - frame.st_mtim.tv_nsec) / 1e9 : 0.0;
-            if (age < 0) have_frame = false;
-            if (have_frame) {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
-                              "{\"ok\":%s,\"last_frame_age_s\":%.3f}\n", age <= 2.5 ? "true" : "false", age);
-            } else {
-                mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
-                              "{\"ok\":false,\"last_frame_age_s\":null}\n");
-            }
+            const std::string health = video_health_json();
+            mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+                          "%s\n", health.c_str());
             return;
         }
 
