@@ -147,7 +147,7 @@ test("the page tells the dashboard each step, and once a viewer draws, with its 
   page.viewers[0].fire("connect");
   assert.deepEqual(page.posted, [message("connecting"), message("connected")]);
   page.viewers[0].fire("videoframe", { full: false });
-  assert.equal(page.posted.length, 2);
+  assert.deepEqual(page.posted, [message("connecting"), message("connected"), message("active")]);
   page.viewers[0].fire("videoframe", { full: true });
   assert.deepEqual(page.posted, [message("connecting"), message("connected"), message("active")]);
 });
@@ -184,16 +184,25 @@ test("the bridge's close code says which step failed", () => {
   assert.equal(page.posted.at(-1).data.detail, "it connected but sent no picture in 20 s");
 });
 
-test("a connected viewer that never draws a full frame releases the X9 slot", () => {
+test("a connected viewer that never draws releases the X9 slot", () => {
   const page = loadPage();
   page.viewers[0].fire("connect");
-  page.viewers[0].fire("videoframe", { full: false });
   assert.deepEqual(page.delays(), [20000]);
   page.runTimer();
   assert.equal(page.viewers[0].disconnected, true);
   assert.deepEqual(page.states(), ["no-frame"]);
   page.viewers[0].fire("videoframe", { full: true });
   assert.deepEqual(page.states(), ["no-frame"]);
+});
+
+test("painted subrect updates activate video without marking a shareable full frame", () => {
+  const { page, canvas, viewer } = pageWithCanvas();
+  viewer.fire("connect");
+  viewer.fire("videoframe", { full: false });
+  assert.deepEqual(page.states(), ["active"]);
+  assert.match(page.element("state").textContent, /video active/);
+  assert.equal(canvas.kvmCompleteFrame, undefined);
+  assert.deepEqual(page.delays(), []);
 });
 
 test("a viewer taken over or turned away tells the dashboard the BMC is busy", () => {

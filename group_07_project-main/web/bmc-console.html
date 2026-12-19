@@ -216,7 +216,9 @@
         }
         // Avoid changing the DOM on each decoded tile.
         if (drew && wake.hidden && wakeNote.hidden) return;
-        if (!event.detail.full) return;
+        // A new session can paint subrects indefinitely without a raw full-frame packet.
+        // After a disconnect, keep the buffered old picture until a complete new one arrives.
+        if (!waiting.hidden && !event.detail.full) return;
         clearPause();
         current.viewOnly = viewOnly;
         liveCanvas = document.getElementById("screen").querySelector?.("canvas");
