@@ -60,7 +60,7 @@ void hid_uart_close();
 
 // Reads any status frames waiting on the link, without blocking.
 void hid_uart_poll();
-// The last status frame, if one arrived since kvm-web started.
+// The last status frame on the current link, if one arrived since it opened.
 bool hid_uart_status(HidEmulatorStatus &status);
 // The "input" object of /api/agent/observation for the UART transport.
 std::string hid_uart_observation_json();
@@ -68,6 +68,7 @@ std::string hid_uart_observation_json();
 bool hid_uart_keyboard(uint8_t modifiers, const uint8_t keys[6]);
 bool hid_uart_mouse(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel);
 // x and y run from 0 (left, top) to 32767 (right, bottom) of the target's screen.
+// Dropped unless a fresh firmware >=1.1 status attests to the absolute pointer.
 bool hid_uart_mouse_absolute(uint8_t buttons, uint16_t x, uint16_t y, int8_t wheel);
 bool hid_uart_release_all();
 bool hid_uart_keepalive();

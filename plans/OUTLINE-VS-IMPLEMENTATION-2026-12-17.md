@@ -37,7 +37,7 @@ rest of this document measures.
 | Images run from RAM, no residual dependency | **Live** | For the rescue bundle (T8d). |
 | Pick image via `/api/boot-images` + Boot tab | **Live** | Catalog used in the live December boots. |
 | Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live; NFS blocked — vendor kernel has no NFSD. |
-| Boot select audit-logged | **Built** | Mutating-API audit coverage. |
+| Boot select audit-logged | **Built** | Mutating-API audit coverage. [BOOT01 #58](https://github.com/ShadoHax/ie421fa26/issues/58) offline fixtures show `netboot_request`/`submitted` is a receipt rather than an outcome; anonymous firmware fetches carry no user identity. |
 | `GET\|PATCH /api/netboot` without colliding with `/api/files` | **Live** | In the baseline table, proxy-mode live boots used it. |
 
 **Verdict: the boot-and-catalog core is live; the persistence half is blocked on the kernel decision (M4 in the companion).**
@@ -51,7 +51,7 @@ rest of this document measures.
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
 | Serial-over-LAN available in UI | **Built**, backend partially live | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool. A bounded per-server browser surface is now merged — short sessions, role-gated input, no takeover — but it is offline-tested only and has not driven a real target through the UI path. |
 | BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
-| Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) |
+| Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) [INV01 #60](https://github.com/ShadoHax/ie421fa26/issues/60) offline fixtures now cover explicit unique binding, missing or duplicated IDs, FRU/SMBIOS conflict evidence and scan-timeout preservation; no deployment or live capture is claimed. |
 
 **Verdict: beyond-specification complete on Supermicro; the SOL UI surface is built but still needs live browser-path verification. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
 
@@ -191,7 +191,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 |---|---|---|---|
 | Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592`, then `807646bb02c2` at 07:22 UTC. The active BMC sidecar remained disabled at startup. |
 | Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
-| Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. |
+| Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. USB02 `0c556ec` adds host-only release and capability-loss evidence; W07 remains the hardware gate. |
 | Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity; packet reachability remains NET02. |
 | D1 BMC-as-preferred-control-path | direction item | **Built**, partially live | See feature 2 — power live, console deployed, vmedia live on X9. |
 | D2 hub-side monitor + notifications | direction item | **Live** (local webhook) | Local raise/clear on 2026-12-15. The monitor was inactive and disabled on 2026-12-19 UTC. Delivery to an external recipient still needs verification. |

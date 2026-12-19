@@ -412,6 +412,10 @@ static std::string effective_http_host(std::string *error) {
     return host;
 }
 
+// Identity stops at this generation step: the authenticated API actor chooses the default here,
+// while the menu and image bytes are later fetched by firmware with no session. Such a fetch can
+// show at most the network peer in the boot asset server's access log; it neither inherits the
+// selector's identity nor proves that firmware executed the menu or that a target booted.
 static std::string build_menu(const std::string &host) {
     std::ostringstream out;
     out << "#!ipxe\n";
