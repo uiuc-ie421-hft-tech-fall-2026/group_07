@@ -124,9 +124,34 @@
     return !(target && typeof target.closest === "function" && target.closest(CARD_CONTROLS));
   }
 
+  function observedPower(power) {
+    const value = String(power || "").toLowerCase();
+    return value === "on" || value === "off" ? value : "unknown";
+  }
+
+  function bmcPowerAvailability(power) {
+    const state = observedPower(power);
+    return {
+      on: state === "off",
+      soft: state === "on",
+      reset: state === "on",
+      cycle: state === "on",
+      off: state === "on",
+    };
+  }
+
+  function powerUnavailableReason(action, power) {
+    const state = observedPower(power);
+    if (state === "unknown") return "The BMC has not reported whether the server is on or off.";
+    if (action === "on" && state === "on") return "The server is already on.";
+    if (action !== "on" && state === "off") return "The server is already off.";
+    return "";
+  }
+
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink,
-      focusFrom, mentions, focusedSummary, summaryQuestion, selectsCard };
+      focusFrom, mentions, focusedSummary, summaryQuestion, selectsCard, observedPower, bmcPowerAvailability,
+      powerUnavailableReason };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -419,25 +444,40 @@
 
   const powerActions = [
     ["on", "Power on", "Start the server."],
-    ["soft", "Shut down", "Ask the operating system to shut down."],
-    ["reset", "Reboot", "Reset immediately without a clean shutdown. Unsaved data may be lost."],
-    ["cycle", "Power cycle", "Cut power and turn it back on. Unsaved data may be lost."],
+    ["soft", "Shut down", "Ask the operating system to shut down. The operating system can delay or decline the request."],
+    ["reset", "Hard reset", "Restart immediately without cutting power or shutting the operating system down cleanly. Unsaved data may be lost."],
+    ["cycle", "Power cycle", "Cut power, then restore it and start the server. This is deeper than a hard reset. Unsaved data may be lost."],
     ["off", "Force off", "Cut power immediately. Unsaved data may be lost."],
   ];
   // Keep pending actions and replies with their target across polls and navigation.
   const powerState = new Map();
 
+  function powerStateNote(power) {
+    const state = observedPower(power);
+    if (state === "on") return "Hard reset keeps power applied; power cycle removes power first.";
+    if (state === "off") return "Only Power on is available while the server is off.";
+    return "Power actions stay disabled until the BMC reports whether the server is on or off.";
+  }
+
   function powerControls(server) {
     const group = el("div", { class: "fleet-power", role: "group", "aria-label": "Power for " + server.name });
     const state = powerState.get(server.name);
     const route = server.endpoint;
+    const power = observedPower(server.power);
+    const available = bmcPowerAvailability(server.power);
     const destination = server.host + ", IPMI port " + route.ipmi_port +
       (route.redfish !== "off" ? ", Redfish " + route.redfish : "");
+    group.appendChild(el("span", { class: "status-badge fleet-power-state",
+      "data-tone": power === "on" ? "ok" : power === "off" ? "off" : "warn",
+      title: "Latest power state reported by the BMC" }, "Power: " + power));
     for (const [action, label, warning] of powerActions) {
       const button = el("button", { class: action === "off" ? "btn btn-danger-text" : "btn", type: "button" }, label);
-      button.disabled = !!state?.busy;
+      button.title = warning;
+      button.disabled = !!state?.busy || !available[action];
+      if (state?.busy) button.title = "A power action is already in progress.";
+      else if (!available[action]) button.title = powerUnavailableReason(action, server.power);
       button.addEventListener("click", async () => {
-        if (powerState.get(server.name)?.busy) return;
+        if (powerState.get(server.name)?.busy || !bmcPowerAvailability(server.power)[action]) return;
         if (!root.confirm(label + " " + server.name + " (BMC " + destination + ")?\n\n" + warning)) return;
         powerState.set(server.name, { busy: true, message: label + " requested…" });
         renderPage(page.data);
@@ -454,7 +494,8 @@
       });
       group.appendChild(button);
     }
-    if (state) group.appendChild(el("span", { class: state.error ? "fleet-error" : "summary-meta",
+    group.appendChild(el("span", { class: "summary-meta fleet-power-note" }, powerStateNote(server.power)));
+    if (state) group.appendChild(el("span", { class: state.error ? "fleet-error fleet-power-result" : "summary-meta fleet-power-result",
       role: state.error ? "alert" : "status" }, state.message));
     return group;
   }
