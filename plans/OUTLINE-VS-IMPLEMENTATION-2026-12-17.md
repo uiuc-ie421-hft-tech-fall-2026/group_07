@@ -83,9 +83,9 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness — never a live frame. |
+| Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness. VID05 ([#40](https://github.com/ShadoHax/ie421fa26/issues/40)) reports coverage and conditional accuracy by state and source; live-frame acceptance remains open. |
 | Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. |
-| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. |
+| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. AG01 ([#48](https://github.com/ShadoHax/ie421fa26/issues/48)) specifies one-server binding; AG02 implementation remains open. |
 | Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS hardware proof remains blocked by the service requirements in W08. |
 | All agent actions audit-logged with rationale | **Built** | |
 | Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. |
@@ -189,7 +189,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 
 | Later goal | Origin | Degree | Notes |
 |---|---|---|---|
-| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592`, then `807646bb02c2` at 07:22 UTC. The active BMC sidecar remained disabled at startup. |
+| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592`, then `807646bb02c2` at 07:22 UTC. The active BMC sidecar remained disabled at startup. REL01/REL08 improve CI diagnosis and release-text checks; REL02 requires a real WebSocket test, with hosted execution pending [R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01). |
 | Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
 | Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. USB02 `0c556ec` adds host-only release and capability-loss evidence; W07 remains the hardware gate. |
 | Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity; packet reachability remains NET02. |
@@ -211,7 +211,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Console frame sharing to hub (agents see what the operator sees) | post-pivot growth | **Deployed** | Frame pipeline hardened 2026-12-17 (ordering, staleness). |
 | Screen snapshots feeding the dashboard | post-pivot growth | **Deployed** | The close-time copy + generation-ordered publication merged 2026-12-17. |
 | Orchestrated virtual-media boot (select ISO → mount → arm CD boot → power, with rollback) | user direction 2026-12-17 | **Live** (bounded) | Merged and live-verified same-day 2026-12-18: the X10 booted a RAM-disk image through the product API path — eject, mount, arm, reset — with the result visible in the post-reset BMC screenshot. Bounds: the physical Servers-page button click, rollback-on-real-failure, and persistent overrides are untested live; rejection/rollback paths are fake-verified. |
-| Console-bridge eligibility unification (register #10) | issue register | **Live** (core mechanism) | Merged 2026-12-18 (bbb5278). Live-verified on the production hub same day: config edits reload without restart in both directions, invalid edits fail closed keeping the last-good config, the kvmconf group grant serves the targets — dated record in ledger issue #2. Not yet live-proven: console-session survival across reload, password-rotation detection, zero-target idle mode. |
+| Console-bridge eligibility unification (register #10) | issue register | **Live** (core mechanism) | Merged 2026-12-18 (bbb5278). Live-verified on the production hub same day: config edits reload without restart in both directions, invalid edits fail closed keeping the last-good config, the kvmconf group grant serves the targets — dated record in ledger issue #2. CON04 ([#52](https://github.com/ShadoHax/ie421fa26/issues/52)) tests access narrowing, unrelated reloads and credential rotation offline. Not yet live-proven: console-session survival across reload, password-rotation detection, zero-target idle mode. |
 
 ## The one-paragraph version
 

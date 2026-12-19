@@ -4,8 +4,10 @@ Runs where the repository root is present (CI, the pre-commit snapshot); a
 release copy of group_07_project-main has no root .gitignore and skips.
 """
 import os
+import io
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,6 +80,62 @@ class RepositoryIgnoreTest(unittest.TestCase):
         for ignorecase in ("false", "true"):
             with self.subTest(ignorecase=ignorecase):
                 self.assertEqual(self.ignored(ignorecase), set(IGNORED))
+
+    def test_release_archive_and_linux_inputs_ignore_checkout_line_endings(self):
+        text_paths = (
+            "group_07_project-main/system/kvm-hub.service",
+            "group_07_project-main/system/kvm-routine.timer",
+            "group_07_project-main/system/capture-node/kvm-capture-node.service",
+            "group_07_project-main/config/Caddyfile",
+            "group_07_project-main/config/netboot.conf",
+        )
+        binary_paths = ("group_07_project-main/web/usb_client",
+                        "group_07_project-main/web/usb_client.exe")
+
+        with tempfile.TemporaryDirectory() as scratch:
+            env = git_env(scratch)
+            origin = Path(scratch, "origin")
+            subprocess.run(["git", "init", "-q", "--template=", str(origin)],
+                           check=True, env=env)
+            samples = {name: (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
+                       for name in text_paths}
+            samples.update({name: (ROOT / name).read_bytes() for name in binary_paths})
+            samples["probe.txt"] = b"line one\nline two\n"
+            samples[".gitattributes"] = (ROOT / ".gitattributes").read_bytes()
+            for name, content in samples.items():
+                path = origin / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            subprocess.run(["git", "-C", str(origin), "-c", "core.autocrlf=false",
+                            "add", "--all"], check=True, env=env)
+            subprocess.run(["git", "-C", str(origin), "-c", "user.name=Test",
+                            "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture"],
+                           check=True, env=env)
+
+            archives = []
+            for setting in ("false", "true"):
+                clone = Path(scratch, setting)
+                subprocess.run(["git", "clone", "-q", "--no-checkout", str(origin), str(clone)],
+                               check=True, env=env)
+                subprocess.run(["git", "-C", str(clone), "config", "core.autocrlf", setting],
+                               check=True, env=env)
+                subprocess.run(["git", "-C", str(clone), "checkout", "-q", "HEAD"],
+                               check=True, env=env)
+                for name in text_paths:
+                    self.assertEqual((clone / name).read_bytes(), samples[name], name)
+                for name in binary_paths:
+                    self.assertEqual((clone / name).read_bytes(), samples[name], name)
+                self.assertEqual((clone / "probe.txt").read_bytes(),
+                                 samples["probe.txt"] if setting == "false"
+                                 else samples["probe.txt"].replace(b"\n", b"\r\n"))
+                archive = subprocess.run(["git", "-C", str(clone), "archive", "--format=tar",
+                                          "HEAD", "group_07_project-main"],
+                                         check=True, capture_output=True, env=env).stdout
+                with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                    for name in text_paths + binary_paths:
+                        self.assertEqual(tar.extractfile(name).read(), samples[name], name)
+                archives.append(archive)
+            self.assertEqual(archives[0], archives[1])
 
 
 if __name__ == "__main__":

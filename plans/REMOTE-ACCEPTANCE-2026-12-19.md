@@ -58,7 +58,7 @@ These are follow-ups, **outside** the 12-hour budget unless needed to pass a W s
 
 <a id="r01"></a>
 
-- [ ] **R01 · Restore the CI service.** The repository owner should inspect GitHub Actions billing and available budget. Do not change spending without a decision. After resolution rerun both failing workflows on a known commit. Confirm actual build and test steps began and inspect skipped tests. See REL01–REL02.
+- [ ] **R01 · Restore the CI service.** The repository owner should inspect GitHub Actions billing and available budget. Do not change spending without a decision. After resolution rerun both failing workflows on a known commit. Confirm actual build and test steps began and inspect skipped tests. REL01 supplies the CI triage procedure; REL02's mandatory loopback WebSocket test remains awaiting a started hosted run.
 <a id="r02"></a>
 
 - [ ] **R02 · Release change window.** Confirm current main, conflicts, staged WSL gate, prior release and private backup. Review `scripts/activate_release.sh` watch paths and expected disruptions. Avoid active viewers, boot transfers, disk sessions and thermal ownership. Warn the operator, deploy only the agreed committed ref via [the runbook](../AGENTS.md) and confirm the release pointer, TLS, login, service states, timer results, console, no new faults and unchanged fan ownership. Compare enabled and optional units separately. If readiness or identity regresses, invoke the runbook rollback in the authorized window and retest. A stage-only copy does not activate anything. Rebuild/deploy rescue assets separately.
