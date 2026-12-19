@@ -454,6 +454,7 @@ class GpioChardevTest(unittest.TestCase):
         for number, names in (chips or {0: self.CHIP}).items():
             (gpio / f"gpiochip{number}").write_text("\n".join(names) + "\n")
         (gpio / "level").write_text(level)
+        self.gpio_dir = gpio
         self.gpio_log = temp / "gpio.log"
         env = {"KVM_TEST_GPIO_DIR": str(gpio), "KVM_TEST_GPIO_LOG": str(self.gpio_log)}
         if fail:
@@ -470,9 +471,36 @@ class GpioChardevTest(unittest.TestCase):
             self.gpio_log.unlink()
         return lines
 
-    def post(self, path):
-        status, _, body = self.server.request(path, "POST")
+    def post(self, path, data=None):
+        status, _, body = self.server.request(path, "POST", data)
         return status, json.loads(body)
+
+    def start_cmos(self, level="0", fail=None):
+        self.start("GPIO_BACKEND=chardev\n"
+                   "CMOS_CLEAR_PIN=gpiochip0:4\n"
+                   "POWER_LED_PIN=gpiochip0:5\n"
+                   "POWER_LED_ACTIVE_HIGH=1\n"
+                   "CMOS_PULSE_MS=1\n",
+                   level=level, fail=fail)
+
+    def confirm(self):
+        status, body = self.post("/api/auth/confirm", {"action": "cmos_clear"})
+        self.assertEqual(status, 200, body)
+        return body["confirm_token"]
+
+    def audit_records(self):
+        path = Path(self.server.env["KVM_AUDIT_PATH"])
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines() if line]
+
+    def set_events(self):
+        return [event for event in self.events() if event.startswith("set ")]
+
+    def write_level(self, level):
+        replacement = self.gpio_dir / "level.next"
+        replacement.write_text(level)
+        replacement.replace(self.gpio_dir / "level")
 
     def test_outputs_are_held_released_and_pulsed_by_chip_and_line(self):
         self.start("GPIO_BACKEND=chardev\nGPIO_CHIP=gpiochip1\nPOWER_PIN=4\nRESET_PIN=gpiochip0:2\n",
@@ -524,6 +552,61 @@ class GpioChardevTest(unittest.TestCase):
                 self.assertEqual(events.count("request gpiochip0:5 in"), 1)
                 self.assertIn("get gpiochip0:5", events)
                 self.assertFalse([event for event in events if event.startswith("set ")])
+
+    def test_cmos_denies_on_and_unknown_before_any_pulse(self):
+        for level, error, result in (("1", "power_led_on", "denied_power_on"),
+                                     ("not-a-level", "power_state_unknown", "denied_state_unknown")):
+            with self.subTest(level=level):
+                self.start_cmos(level=level)
+                self.events(clear=True)
+                status, body = self.post("/api/cmos-clear", {"confirm_token": self.confirm()})
+                self.assertEqual((status, body["error"]), (409, error), body)
+                self.assertEqual(self.events().count("get gpiochip0:5"), 5)
+                self.assertEqual(self.set_events(), [])
+                self.assertEqual(
+                    [(row["user"], row["action"], row["result"]) for row in self.audit_records()],
+                    [("lab", "cmos_clear", result)])
+
+    def test_cmos_success_is_single_use_and_audited_once(self):
+        self.start_cmos(level="0")
+        self.events(clear=True)
+        token = self.confirm()
+        status, body = self.post("/api/cmos-clear", {"confirm_token": token})
+        self.assertEqual((status, body["action"]), (200, "cmos_clear"), body)
+        expected = ["get gpiochip0:5"] * 5 + ["set gpiochip0:4 0", "set gpiochip0:4 1"]
+        self.assertEqual(self.events(), expected)
+
+        status, body = self.post("/api/cmos-clear", {"confirm_token": token})
+        self.assertEqual((status, body["error"]), (403, "confirm_required"), body)
+        self.assertEqual(self.events(), expected)  # the replay is refused before another read or pulse
+        self.assertEqual(
+            [(row["user"], row["action"], row["result"]) for row in self.audit_records()],
+            [("lab", "cmos_clear", "ok"), ("lab", "cmos_clear", "denied_token")])
+
+    def test_cmos_error_releases_the_line_and_is_not_retried(self):
+        self.start_cmos(level="0", fail="set gpiochip0:4 1")
+        self.events(clear=True)
+        status, body = self.post("/api/cmos-clear", {"confirm_token": self.confirm()})
+        self.assertEqual((status, body["error"]), (500, "gpio_error"), body)
+        gets = ["get gpiochip0:5"] * 5
+        self.assertEqual(self.events(), gets + ["set gpiochip0:4 0", "set gpiochip0:4 1",
+                                                "request gpiochip0:4 out=1"])
+        self.assertEqual(
+            [(row["action"], row["result"]) for row in self.audit_records()],
+            [("cmos_clear", "error")])
+
+    def test_cmos_uses_a_fresh_state_not_a_stale_cached_off(self):
+        self.start_cmos(level="0")
+        self.events(clear=True)
+        status, _, body = self.server.request("/api/power/state")
+        self.assertEqual((status, json.loads(body)["state"]), (200, "off"))
+        # The status cache can still hold that off sample. Replace the input level
+        # atomically and make the interlock sample again instead of trusting it.
+        self.write_level("1")
+        status, body = self.post("/api/cmos-clear", {"confirm_token": self.confirm()})
+        self.assertEqual((status, body["error"]), (409, "power_led_on"), body)
+        self.assertEqual(self.set_events(), [])
+        self.assertEqual([row["result"] for row in self.audit_records()], ["denied_power_on"])
 
     def test_pinctrl_backend_refuses_chip_pins(self):
         self.start("GPIO_BACKEND=pinctrl\nPOWER_PIN=gpiochip0:3\n")
