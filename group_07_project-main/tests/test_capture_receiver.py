@@ -1,10 +1,11 @@
 """Remote capture mode: who may publish the console video to the hub, and who may read it.
 
-scripts/start_stream.sh hands KVM_CAPTURE_NODE_IP to MediaMTX as the publishers of the hdmi path,
-and config/mediamtx-remote.yml keeps readers to the hub itself. StartScriptTest runs the script with
-a stand-in MediaMTX, so it runs anywhere. ReceiverTest starts the bundled MediaMTX on loopback and
-asks it over RTSP from other loopback addresses, which Linux answers on; bin/mediamtx is built for
-the Pi, so that class skips on a machine that cannot run it.
+scripts/start_stream.sh requires a valid publisher allowlist before it hands it to MediaMTX for
+the hdmi path, and config/mediamtx-remote.yml keeps readers to the hub itself. StartScriptTest runs
+the script with a stand-in MediaMTX, so its launch/no-launch evidence runs anywhere. ReceiverTest
+starts the bundled MediaMTX on loopback and asks it over RTSP from other loopback addresses, which
+Linux answers on; bin/mediamtx is built for the Pi, so that real receiver accept/deny evidence is
+a separate platform skip on a machine that cannot run it.
 """
 import os
 import re
@@ -22,6 +23,7 @@ MEDIAMTX = ROOT / "bin" / "mediamtx"
 REMOTE_CONFIG = ROOT / "config" / "mediamtx-remote.yml"
 
 STAND_IN = r"""#!/bin/bash
+printf 'called\n' >> "${STAND_IN_INVOCATIONS:?}"
 printf 'config=%s\npublishers=%s\n' "$1" "${MTX_PATHS_HDMI_PUBLISHIPS-unset}"
 """
 
@@ -51,47 +53,111 @@ class StartScriptTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        for folder in ("scripts", "config", "bin"):
+        for folder in ("scripts", "config", "bin", "fakebin"):
             (self.tmp / folder).mkdir()
         shutil.copy(ROOT / "scripts" / "start_stream.sh", self.tmp / "scripts")
         shutil.copy(REMOTE_CONFIG, self.tmp / "config")
+        shutil.copy(ROOT / "config" / "mediamtx.yml", self.tmp / "config")
         stand_in = self.tmp / "bin" / "mediamtx"
         stand_in.write_text(STAND_IN)
         stand_in.chmod(0o755)
+        self.invocations = self.tmp / "stand-in-invocations"
 
-    def start(self, **settings):
-        """Run start_stream.sh in remote mode; (publishers MediaMTX was given, config it was given, stderr)."""
-        env = {"PATH": os.environ["PATH"], "KVM_CAPTURE_MODE": "remote", **settings}
+        # Local mode initializes the CSI bridge through sudo. Both are stand-ins here; the test is
+        # only proving that the new remote allowlist validation did not change the local path.
+        init_csi = self.tmp / "scripts" / "init_csi.sh"
+        init_csi.write_text("#!/bin/bash\nexit 0\n")
+        init_csi.chmod(0o755)
+        sudo = self.tmp / "fakebin" / "sudo"
+        sudo.write_text('#!/bin/bash\nexec "$@"\n')
+        sudo.chmod(0o755)
+        self.path = str(self.tmp / "fakebin") + os.pathsep + os.environ["PATH"]
+
+    def invocation_count(self):
+        if not self.invocations.exists():
+            return 0
+        return len(self.invocations.read_text().splitlines())
+
+    def run_script(self, mode="remote", **settings):
+        """Run start_stream.sh once; (completed process, stand-in output as a dict, invocation count)."""
+        self.invocations.unlink(missing_ok=True)
+        env = {"PATH": self.path, "STAND_IN_INVOCATIONS": str(self.invocations), **settings}
+        if mode is not None:
+            env["KVM_CAPTURE_MODE"] = mode
         result = subprocess.run(["bash", str(self.tmp / "scripts" / "start_stream.sh")], env=env,
                                 capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
         said = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        return said["publishers"], Path(said["config"]), result.stderr
+        return result, said, self.invocation_count()
+
+    def start(self, **settings):
+        """Run a valid remote mode start; (publishers, config, stderr, invocation count)."""
+        result, said, count = self.run_script("remote", **settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(count, 1)
+        return said["publishers"], Path(said["config"]), result.stderr, count
 
     def test_the_named_capture_node_is_the_only_publisher(self):
-        publishers, config, warning = self.start(KVM_CAPTURE_NODE_IP="192.168.50.2")
+        publishers, config, stderr, count = self.start(KVM_CAPTURE_NODE_IP="192.168.50.2")
         self.assertEqual(publishers, "192.168.50.2")
         self.assertEqual(config.resolve(), (self.tmp / "config" / "mediamtx-remote.yml").resolve())
-        self.assertEqual(warning, "")
+        self.assertEqual((stderr, count), ("", 1))
 
     def test_a_list_of_addresses_and_ranges_is_passed_without_its_spaces(self):
-        publishers, _, warning = self.start(KVM_CAPTURE_NODE_IP=" 192.168.50.2, fd00::2,\t10.0.0.0/24 ")
+        publishers, _, stderr, count = self.start(
+            KVM_CAPTURE_NODE_IP=" 192.168.50.2, fd00::2,\t10.0.0.0/24 ")
         self.assertEqual(publishers, "192.168.50.2,fd00::2,10.0.0.0/24")
-        self.assertEqual(warning, "")
+        self.assertEqual((stderr, count), ("", 1))
 
-    def test_an_unnamed_capture_node_is_warned_about(self):
-        for settings in ({}, {"KVM_CAPTURE_NODE_IP": ""}, {"KVM_CAPTURE_NODE_IP": "  "}):
-            with self.subTest(settings=settings):
-                publishers, _, warning = self.start(**settings)
-                # MediaMTX is told nothing, which leaves the path open to any publisher.
-                self.assertEqual(publishers, "unset")
-                self.assertRegex(warning, r"WARNING: KVM_CAPTURE_NODE_IP is not set.*8554.*publish")
+    def test_an_unnamed_or_whitespace_capture_node_is_refused_before_launch(self):
+        for label, settings in (("absent", {}),
+                                ("empty", {"KVM_CAPTURE_NODE_IP": ""}),
+                                ("whitespace", {"KVM_CAPTURE_NODE_IP": "  \t "})):
+            with self.subTest(label=label):
+                result, said, count = self.run_script("remote", **settings)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((count, said), (0, {}))
+                self.assertIn("ERROR: remote capture requires a publisher allowlist", result.stderr)
+                self.assertIn("KVM_CAPTURE_NODE_IP", result.stderr)
+                self.assertIn("refusing to open port 8554", result.stderr)
 
-    def test_a_named_capture_node_replaces_a_publisher_set_for_mediamtx_directly(self):
-        publishers, _, warning = self.start(MTX_PATHS_HDMI_PUBLISHIPS="10.0.0.9")
-        self.assertEqual((publishers, warning), ("10.0.0.9", ""))
-        publishers, _, warning = self.start(MTX_PATHS_HDMI_PUBLISHIPS="10.0.0.9", KVM_CAPTURE_NODE_IP="192.168.50.2")
-        self.assertEqual((publishers, warning), ("192.168.50.2", ""))
+    def test_a_malformed_capture_node_list_is_refused_before_launch(self):
+        for value in ("capture-node.local", "192.168.50.2,", "192.168.50.300",
+                      "10.0.0.0/33", "fd00::/129", "10.0.0.0/255.255.255.0", "fe80::1%end0"):
+            with self.subTest(value=value):
+                result, said, count = self.run_script("remote", KVM_CAPTURE_NODE_IP=value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((count, said), (0, {}))
+                self.assertIn("must be a comma-separated list of IP addresses or CIDR ranges", result.stderr)
+                self.assertIn("refusing to start the remote receiver", result.stderr)
+
+    def test_a_direct_mediamtx_allowlist_is_validated_and_the_documented_list_wins(self):
+        publishers, _, stderr, count = self.start(MTX_PATHS_HDMI_PUBLISHIPS="10.0.0.9,fd00::9")
+        self.assertEqual((publishers, stderr, count), ("10.0.0.9,fd00::9", "", 1))
+
+        publishers, _, stderr, count = self.start(MTX_PATHS_HDMI_PUBLISHIPS="10.0.0.9",
+                                                  KVM_CAPTURE_NODE_IP="192.168.50.2")
+        self.assertEqual((publishers, stderr, count), ("192.168.50.2", "", 1))
+
+        for override in ("capture-node.local", "10.0.0.9, fd00::9"):
+            with self.subTest(override=override):
+                result, said, count = self.run_script("remote", MTX_PATHS_HDMI_PUBLISHIPS=override)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((count, said), (0, {}))
+                self.assertIn("MTX_PATHS_HDMI_PUBLISHIPS", result.stderr)
+
+        publishers, _, stderr, count = self.start(MTX_PATHS_HDMI_PUBLISHIPS="capture-node.local",
+                                                  KVM_CAPTURE_NODE_IP="192.168.50.2")
+        self.assertEqual((publishers, stderr, count), ("192.168.50.2", "", 1))
+
+    def test_local_mode_still_starts_without_a_remote_publisher_list(self):
+        for mode in (None, "local"):
+            with self.subTest(mode=mode):
+                result, said, count = self.run_script(mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(count, 1)
+                self.assertEqual(said["publishers"], "unset")
+                self.assertEqual(Path(said["config"]).resolve(), (self.tmp / "config" / "mediamtx.yml").resolve())
+                self.assertEqual(result.stderr, "")
 
     def test_the_receiver_config_lets_only_the_hub_read(self):
         top, hdmi = remote_config()
@@ -126,8 +192,11 @@ class ReceiverTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not (mediamtx_runs_here() and other_loopback_addresses_answer()):
-            raise unittest.SkipTest("bin/mediamtx is built for the Pi and does not run on this machine")
+        if not mediamtx_runs_here():
+            raise unittest.SkipTest(
+                "real receiver accept/deny evidence requires a machine that can run the Pi-built bin/mediamtx")
+        if not other_loopback_addresses_answer():
+            raise unittest.SkipTest("this system does not answer RTSP fixture connections from other loopback addresses")
 
     def start(self, **settings):
         with socket.socket() as free:
@@ -205,6 +274,7 @@ class ReceiverTest(unittest.TestCase):
     def test_only_the_named_node_publishes_and_only_the_hub_reads(self):
         said = self.start(KVM_CAPTURE_NODE_IP=self.NODE)
         self.assertNotIn("WARNING", said())
+        self.assertNotIn("ERROR", said())
         self.assertEqual(self.publish(self.HUB), 401)
         self.assertEqual(self.publish(self.STRANGER), 401)
         self.assertEqual(self.publish(self.NODE), 200)
@@ -212,24 +282,6 @@ class ReceiverTest(unittest.TestCase):
         self.assertEqual(self.read(self.STRANGER), 401)
         # Publishing does not let the capture node watch the console.
         self.assertEqual(self.read(self.NODE), 401)
-
-    def test_with_no_node_named_anyone_publishes_but_still_only_the_hub_reads(self):
-        said = self.start()
-        self.assertIn("WARNING: KVM_CAPTURE_NODE_IP is not set", said())
-        self.assertEqual(self.publish(self.STRANGER), 200)
-        self.assertEqual(self.read(self.HUB), 200)
-        self.assertEqual(self.read(self.STRANGER), 401)
-
-    def test_an_address_mediamtx_cannot_read_stops_the_receiver(self):
-        log = tempfile.TemporaryFile()
-        self.addCleanup(log.close)
-        env = {"PATH": os.environ["PATH"], "KVM_CAPTURE_MODE": "remote", "MTX_WEBRTC": "no",
-               "MTX_RTSPADDRESS": f"{self.HUB}:0", "KVM_CAPTURE_NODE_IP": "capture-node.local"}
-        result = subprocess.run(["bash", str(ROOT / "scripts" / "start_stream.sh")], env=env,
-                                stdout=log, stderr=subprocess.STDOUT, timeout=30)
-        log.seek(0)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("unable to parse IP/CIDR 'capture-node.local'", log.read().decode(errors="replace"))
 
 
 if __name__ == "__main__":
