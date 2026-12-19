@@ -78,7 +78,7 @@ This maps the reviewed `1e451cf` code and the `a19176d14592` deployment. Task li
 | S3 · reviewed SVG | Needs the physical label-to-map link and a real finding. | [INV02](AGENT-TASKS-2026-12-19.md#inv02) [INV03](AGENT-TASKS-2026-12-19.md#inv03) [INV04](AGENT-TASKS-2026-12-19.md#inv04) | W09 R09 |
 | S4 · thermal image | Shelved. Simulated software remains on main. | [OPT01](AGENT-TASKS-2026-12-19.md#opt01) [OPT02](AGENT-TASKS-2026-12-19.md#opt02) | Later |
 | S5 · 5G and WireGuard | Namespace tests only. Require real tunnel recovery to a working dashboard. | [NET05](AGENT-TASKS-2026-12-19.md#net05) | R14 |
-| S6 · remote vision | Synthetic replay exists. Real model and hardware evidence outstanding. | [VID05](AGENT-TASKS-2026-12-19.md#vid05) [VID06](AGENT-TASKS-2026-12-19.md#vid06) [RUN05](AGENT-TASKS-2026-12-19.md#run05) | R10 |
+| S6 · remote vision | Synthetic replay reports coverage and conditional accuracy by state and source (VID05). Real model and hardware evidence outstanding. | [VID05](AGENT-TASKS-2026-12-19.md#vid05) [VID06](AGENT-TASKS-2026-12-19.md#vid06) [RUN05](AGENT-TASKS-2026-12-19.md#run05) | R10 |
 | S7 · BIOS optimize | Software with review gate. Require reliable retained settings. | [FAN06](AGENT-TASKS-2026-12-19.md#fan06) | R12 |
 | S8 · site map | Physical layout and navigation proof pending. | [INV07](AGENT-TASKS-2026-12-19.md#inv07) | W09 R09 |
 | S9 · USB extras | Dual gadget LUN and serial ACM are unbuilt optional work. | [USB06](AGENT-TASKS-2026-12-19.md#usb06) [USB07](AGENT-TASKS-2026-12-19.md#usb07) | Later |

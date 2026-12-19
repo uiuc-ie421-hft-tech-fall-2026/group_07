@@ -424,7 +424,7 @@
 
 <a id="vid05"></a>
 
-- [ ] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
+- [x] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
   - **Open** — [`evaluation/screen_replay.py`](../group_07_project-main/evaluation/screen_replay.py) → `metrics` · [`tests/test_screen_replay.py`](../group_07_project-main/tests/test_screen_replay.py) · [Short card](AGENT-TASKS-2026-12-19.md#vid05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_screen_replay`
   - **Implement** — Extend `evaluation/screen_replay.py` and `tests/test_screen_replay.py` with per-state counts for local, saved response, invalid reply and abstention. Keep digest pairing strict. Do not invoke a remote model by default.

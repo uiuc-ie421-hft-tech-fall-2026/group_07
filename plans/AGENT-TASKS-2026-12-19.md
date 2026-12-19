@@ -317,7 +317,7 @@
 
 <a id="vid05"></a>
 
-- [ ] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
+- [x] **VID05 · Separate screen-reading availability from accuracy** · P1 · No preceding task
   - **Implement** — Extend `evaluation/screen_replay.py` and `tests/test_screen_replay.py` with per-state counts for local, saved response, invalid reply and abstention. Keep digest pairing strict. Do not invoke a remote model by default.
   - **Verify** — `make test-screen-read` and `python3 evaluation/screen_replay.py`. Reproduce the 12-frame local baseline. Check missing, duplicate and unrelated saved replies separately.
   - **Write up** — Counts by state, coverage and denominator. No claim about real VLM performance.
