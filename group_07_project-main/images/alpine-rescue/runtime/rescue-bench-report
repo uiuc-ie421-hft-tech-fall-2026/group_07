@@ -1,0 +1,68 @@
+#!/bin/sh
+# Post a rescue-bench report over verified HTTPS from the isolated boot network.
+# Reads the report from the file named in $1, or from stdin:
+#   rescue-bench | tee /work/target-01/last-report.json | rescue-bench-report
+#   rescue-bench-report /work/target-01/last-report.json     # retry after a post failure
+# A bench run takes minutes; keeping the file means a failed post never loses it.
+set -eu
+umask 077
+
+CONFIG=/etc/kvm-rescue.conf
+TOKEN=/run/kvm/boot_token
+CA=/etc/kvm-hub-ca.crt
+if [ "${RESCUE_REPORT_TEST_MODE:-0}" = 1 ]; then
+    CONFIG=${RESCUE_REPORT_TEST_CONFIG:?}
+    TOKEN=${RESCUE_REPORT_TEST_TOKEN:?}
+    CA=${RESCUE_REPORT_TEST_CA:?}
+fi
+[ -r "$CONFIG" ] && [ -r "$TOKEN" ] && [ -r "$CA" ] || {
+    echo 'rescue-bench-report: config, boot token, or trusted hub CA is missing' >&2
+    exit 1
+}
+server=
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in NFS_SERVER=*) server=${line#NFS_SERVER=} ;; esac
+done < "$CONFIG"
+case "$server" in
+    ''|*[!0-9.]*) echo 'rescue-bench-report: invalid boot server' >&2; exit 1 ;;
+esac
+token=$(cat "$TOKEN")
+case "$token" in
+    ''|*[!a-fA-F0-9]*) echo 'rescue-bench-report: invalid token' >&2; exit 1 ;;
+esac
+[ "${#token}" -ge 32 ] && [ "${#token}" -le 128 ] || {
+    echo 'rescue-bench-report: invalid token length' >&2; exit 1;
+}
+body=$(mktemp)
+reply=$(mktemp)
+trap 'rm -f -- "$body" "$reply"' EXIT HUP INT TERM
+if [ "${1:-}" ]; then
+    [ -r "$1" ] || { echo 'rescue-bench-report: cannot read the report file' >&2; exit 1; }
+    cat -- "$1" > "$body"
+else
+    cat > "$body"
+fi
+[ -s "$body" ] && [ "$(wc -c < "$body")" -le 16384 ] || {
+    echo 'rescue-bench-report: report is empty or exceeds 16384 bytes' >&2; exit 1;
+}
+# Cheap shape check only; the hub validates for real. stdin mistakes and truncated
+# tee output are caught here instead of after a round trip.
+case "$(head -c 1 "$body")" in
+    '{') ;;
+    *) echo 'rescue-bench-report: report is not a JSON object' >&2; exit 1 ;;
+esac
+length=$(wc -c < "$body" | tr -d ' ')
+{
+    printf 'POST /api/experiment/report HTTP/1.1\r\n'
+    printf 'Host: %s\r\n' "$server"
+    printf 'Authorization: Bearer %s\r\n' "$token"
+    printf 'Content-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$length"
+    cat "$body"
+} | openssl s_client -quiet -verify_return_error -verify_ip "$server" \
+        -CAfile "$CA" -connect "$server:443" > "$reply" 2>/dev/null || {
+    echo 'rescue-bench-report: verified HTTPS connection failed' >&2; exit 1;
+}
+case "$(head -n 1 "$reply" | tr -d '\r')" in
+    'HTTP/1.1 201 '*|'HTTP/2 201 '*) echo 'Bench report accepted' ;;
+    *) echo 'rescue-bench-report: hub refused bench report' >&2; exit 1 ;;
+esac

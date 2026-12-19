@@ -4,7 +4,7 @@
 
 [Progress and first dispatch](PROJECT-PROGRESS-2026-12-19.md) · [Feature crosswalk](FEATURE-MAP-2026-12-19.md) · [Manual and apartment gates](MANUAL-CHECKLIST-2026-12-19.md) · [Fabrication only](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**138 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
+**145 proposed assignments.** P0 protects access, recovery, release integrity or evaluation evidence. P1 closes a core workflow. P2 expands coverage. P3 is optional, research or parked. These are engineering priorities, independent of what fits in 12 hours. None of these cards assigns ownership on GitHub.
 
 - Claim one small result at a time through `gh` under [AGENTS.md](../AGENTS.md). Re-fetch first. Respect #4 and PR #20, claim #12 for target records and coordinate #18 via one active owner and separate scoped issues. A prerequisite means the named result must be available. It does not authorize work on a claimed file.
 - Paths and commands start in `group_07_project-main/` unless marked `../`. Run Python in Ubuntu 22.04 WSL. Register new test modules in the applicable Make target. Strip **all** `GIT_*` variables from fixture Git subprocesses. The staged full hook remains required. Use temporary fake services and non-sensitive fixtures by default.
@@ -29,6 +29,7 @@
 | [INV · Inventory, memory localization and rack views](#inv) | 8 | W09, R09 |
 | [OPS · Notifications, routine maintenance and evidence retention](#ops) | 5 | W09, R11 |
 | [FAN · Fan control, Redfish and BIOS changes](#fan) | 6 | W01, W04, R12 |
+| [EXP · Experiment loop and measured validation](#exp) | 7 | R12 |
 | [AG · Supervised diagnosis and recovery](#ag) | 8 | R10, R13 |
 | [EV · M8 evaluation and reproducible evidence](#ev) | 6 | W10, R13 |
 | [DEL · Optional delegation beyond supervised workflows](#del) | 4 | Owner opt-in only, R14 |
@@ -754,6 +755,68 @@
   - **Verify** — `make test-bios-optimize` and `node --test tests/bios_ui.test.cjs`. Reject changed or stale batch, do not reboot on apply, verify actual values only on fresh post-boot evidence.
   - **Write up** — Before/pending/verified table and exact manual reboot gate.
   - [Specific instructions for FAN06](AGENT-TASKS-SPECIFIC-2026-12-19.md#fan06)
+
+<a id="exp"></a>
+
+## EXP · Experiment loop and measured validation
+
+*Acceptance route · R12. The design and slice breakdown live in [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md); live x9-lab use is coordinated in umbrella issue #49 before and after each session. Nothing in this group is automatic: every boot, power action and change application is a separately approved proposal.*
+
+<a id="exp01"></a>
+
+- [x] **EXP01 · Experiment domain model and noise-aware comparison** · P1 · No preceding task
+  - **Implement** — `services/kvm-hub/experiment.py`: versioned workload catalog, run validation (identity, windows, coverage, load-parameter echo cross-check), per-phase metric extraction, noise-aware comparison, per-metric verdicts.
+  - **Verify** — `make test-experiment` (offline, fakes only).
+  - **Write up** — Merged 2026-12-19 in `9e25c79` (implementation `ccdd522`), issue #50. No live component.
+  - [Specific instructions for EXP01](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp01)
+
+<a id="exp02"></a>
+
+- [x] **EXP02 · rescue-bench workload runner and hub report ingestion** · P1 · After [EXP01](#exp01)
+  - **Implement** — `images/alpine-rescue/runtime/rescue-bench` + `rescue-bench-report` (busybox-only RAM load, honest aborts), builder overlay wiring, `/api/experiment/report` in `src/experiment_report.cpp` with the shared boot-ingress module `src/boot_report.cpp` factored out of `inventory.cpp`.
+  - **Verify** — `make test-experiment test-rescue` (offline; includes a real-runner-against-real-endpoint cross test).
+  - **Write up** — Merged 2026-12-19, issue #57. No live component; the runner has never executed on a target.
+  - [Specific instructions for EXP02](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp02)
+
+<a id="exp03"></a>
+
+- [ ] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
+  - **Implement** — New orchestration module in `services/kvm-hub`: the experiment states from the design doc, boot arming and power actions as proposals through the existing approval machinery, workload spec provisioning (KEY=VALUE from the catalog), telemetry window capture, report deadline and abort paths, assembly of run records from `reports.jsonl` plus telemetry with the clock cross-checks (`monotonic` versus `recorded_at`).
+  - **Verify** — Fake end-to-end: fake sensors, fake netboot and power state, injected reports; abandonment, abort and timeout paths. Register in `make test-experiment`.
+  - **Write up** — State machine diagram as implemented, including every path that still requires a person.
+  - [Specific instructions for EXP03](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp03)
+
+<a id="exp04"></a>
+
+- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Implement** — Web surface to propose an experiment, watch runs, read the per-metric verdicts with their numbers, and take the keep/revert decision through the approval machinery.
+  - **Verify** — `node --test` frontend fixtures plus hub gateway tests; role gating assertions.
+  - **Write up** — Operator flow notes, including how inconclusive is presented as an outcome rather than a failure.
+  - [Specific instructions for EXP04](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp04)
+
+<a id="exp05"></a>
+
+- [ ] **EXP05 · Thermal tuning integration** · P2 · After [EXP04](#exp04)
+  - **Implement** — `services/kvm-hub/thermal_tuning.py` suggestions validated by measurement through the experiment loop instead of rules alone; the tuning plan becomes the experiment's change-set.
+  - **Verify** — `make test-experiment` plus thermal tuning tests, offline.
+  - **Write up** — Which rule-based suggestions measurement replaced, and which it did not.
+  - [Specific instructions for EXP05](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp05)
+
+<a id="exp06"></a>
+
+- [ ] **EXP06 · x9-lab live validation** · P1 · After [EXP03](#exp03)
+  - **Implement** — Coordinated live runs on x9-lab per umbrella issue #49: no-op batches first (measurement variance study), then real change batches. Thermal time constants validated against the catalog durations.
+  - **Verify** — Dated acceptance record: one no-op experiment end to end through the product path, then one real change with per-metric verdicts.
+  - **Write up** — The variance study and the dated acceptance record.
+  - [Specific instructions for EXP06](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp06)
+
+<a id="exp07"></a>
+
+- [ ] **EXP07 · POST-failure auto-revert and SOL checklist automation** · P2 · After [EXP06](#exp06)
+  - **Implement** — Boot-failure detection (screen reading exists) gating automatic rollback of a change batch; automation of the X9 recorded-checklist path over SOL.
+  - **Verify** — Offline simulation first; live only with explicit per-action owner approval.
+  - **Write up** — Failure-injection matrix and the exact moments a person is still required.
+  - [Specific instructions for EXP07](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp07)
 
 <a id="ag"></a>
 

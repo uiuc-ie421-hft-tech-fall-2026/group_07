@@ -35,6 +35,8 @@ SRCS_CPP := $(SRC_DIR)/main.cpp \
 			$(SRC_DIR)/bmc_proxy.cpp \
 			$(SRC_DIR)/thermal_camera.cpp \
 			$(SRC_DIR)/inventory.cpp \
+			$(SRC_DIR)/experiment_report.cpp \
+			$(SRC_DIR)/boot_report.cpp \
 			$(SRC_DIR)/component_map.cpp \
 			$(SRC_DIR)/hid_link.cpp \
 			$(SRC_DIR)/deferred.cpp
@@ -301,11 +303,12 @@ test: test-bios-optimize
 test-bios-optimize:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bios_optimize
 
-# The experiment loop (EXP01): workload/run validation, metric extraction, noise-aware comparison.
+# The experiment loop (EXP01/EXP02): workload/run validation, metric extraction, noise-aware
+# comparison, and the bench report ingestion endpoint (the latter needs the server binary).
 .PHONY: test-experiment
 test: test-experiment
-test-experiment:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment
+test-experiment: $(BUILD_DIR)/kvm-web-test
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment test_experiment_report_api
 
 # Uplink failover (S5): the rule with fake commands; as root, a real switch-over between network namespaces.
 .PHONY: test-uplink
