@@ -158,6 +158,38 @@ class EvaluationTest(unittest.TestCase):
             self.assertEqual(report["runs"][0]["time_to_recovery_s"], 90)
             self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
 
+    def test_realistic_boot_traces_use_triage_and_only_fresh_os_evidence(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            import replay_boot
+        for name, trace in replay_boot.TRACES.items():
+            with self.subTest(name=name), patch.object(replay_boot.triage, "recommend",
+                                                       wraps=replay_boot.triage.recommend) as recommend:
+                document = replay_boot.replay(trace, name)
+                self.assertEqual(recommend.call_count, len(trace))
+                report = evaluation.score(document)
+                self.assertEqual(report["summary"]["hardware_run_count"], 0)
+                if name in ("baseline", "healthy"):
+                    row, = report["runs"]
+                    self.assertEqual(row["mode"], "replay")
+                    self.assertEqual(row["time_to_recovery_s"], 90)
+                    self.assertEqual(row["agent_first_test"], "read_bmc_events")
+                    self.assertEqual(row["intervals_s"]["detection_s"], 5)
+                else:
+                    self.assertEqual(report["runs"], [])
+                    item, = document["incomplete"]
+                    self.assertEqual(item["record"]["mode"], "replay")
+                    self.assertNotIn("recovered_at", item["record"])
+                    if name in ("blank", "unrelated", "stale-error"):
+                        self.assertNotIn("detected_at", item["record"])
+                        self.assertEqual(document["replay_trace"][0]["cause"], "unknown")
+                    else:
+                        self.assertEqual(item["record"]["agent_first_test"], "read_bmc_events")
+        with self.assertRaisesRegex(ValueError, "increasing"):
+            replay_boot.replay([replay_boot.TRACE[1], replay_boot.TRACE[0]])
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            replay_boot.replay([(*replay_boot.TRACE[0], "false")])
+
     def test_replay_requires_detection_then_an_os_banner(self):
         import unittest.mock
         with unittest.mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
