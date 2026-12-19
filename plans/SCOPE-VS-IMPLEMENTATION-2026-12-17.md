@@ -90,7 +90,7 @@ both **Live** today.
 
 | ID | Topic | Degree |
 |---|---|---|
-| R1 | Chip sparing / PPR map-out | Notes only — correctly so for research |
+| R1 | Chip sparing / PPR map-out | Notes only — correctly so for research; [OPT04 #78](https://github.com/ShadoHax/ie421fa26/issues/78) cross-checked against `memtest.py`/`server.py`/`web/memtest.js` (evidence ladder + R1 revisit criteria, zero repair tools) |
 | R2 | JTAG-as-gadget | Feasibility doc + probe script only; deferral expected |
 | R3 | Android IR emulator | Notes only |
 | R4 | Datacenter-science primer | **Done** — written and cross-linked from every feature README |

@@ -124,7 +124,7 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Documented memtest→physical-slot method | **Partial** | EDAC/SEL/locator pipeline into Diagnose exists, and a synthetic-only offline validator now checks reviewed-map candidates before installation. Physical-slot proof still needs a reviewed real board map — none installed. |
-| Research note: page-offline vs DIMM vs chip sparing | **Built** | Research notes exist (R1 stays notes-only, correctly). |
+| Research note: page-offline vs DIMM vs chip sparing | **Built** | Research notes exist (R1 stays notes-only, correctly; [OPT04 #78](https://github.com/ShadoHax/ie421fa26/issues/78) added the evidence ladder, boundary examples, and revisit criteria in [02-chip-sparing-mapout.md](08-memory-diagnostics/02-chip-sparing-mapout.md)). |
 | Agent playbook: memtest → parse → highlight slot | **Partial** | `analyze_memtest` and the Diagnose review form can parse one transcript and draft a finding only for an exact reviewed-map locator, but no playbook boots/runs memtest or closes parse→highlight end-to-end. |
 | Honesty about impossibility without MCA logs | **Done** | Documented in the feature docs and UI empty states. |
 

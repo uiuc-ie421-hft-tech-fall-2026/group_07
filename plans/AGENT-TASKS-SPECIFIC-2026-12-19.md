@@ -1657,7 +1657,7 @@
 
 <a id="opt04"></a>
 
-- [ ] **OPT04 · Preserve chip sparing as research** · P3 · No preceding task
+- [x] **OPT04 · Preserve chip sparing as research** · P3 · No preceding task
   - **Open** — [`../plans/08-memory-diagnostics/02-chip-sparing-mapout.md`](08-memory-diagnostics/02-chip-sparing-mapout.md) · [`services/kvm-mcp/memtest.py`](../group_07_project-main/services/kvm-mcp/memtest.py) → `analyze` · [Short card](AGENT-TASKS-2026-12-19.md#opt04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_memtest.MemtestTest`
   - **Implement** — Cross-check `../plans/08-memory-diagnostics/02-chip-sparing-mapout.md` against the reviewed diagnostic workflow. Separate page offlining, DIMM replacement, firmware repair and platform-only sparing. Keep unsupported repair actions out of agent tools.
@@ -1665,6 +1665,7 @@
   - **Check the result** — For a missing locator, ambiguous rank and confirmed slot compare the highest justified conclusion. Even the last permits no automatic chip identification. Confirm that the resulting research note introduces no repair command or tool.
   - **Verify** — Review examples with no MCA data, ambiguous rank and an exact locator. None justifies an inferred chip or repair command.
   - **Write up** — R1 limits and any evidence required to revisit.
+  - **Result · 2026-12-19** — [Issue #78](https://github.com/ShadoHax/ie421fa26/issues/78) updated [02-chip-sparing-mapout.md](08-memory-diagnostics/02-chip-sparing-mapout.md) with the remediation separation, four-level evidence ladder, worked boundary examples (no MCA data, ambiguous locator/rank, exact reviewed slot), `03-slot-reporting-pipeline.md` draft-schema note, and R1 revisit criteria. Code search across `services/kvm-mcp/`, `services/kvm-hub/`, `src/`, and `web/` confirmed zero sparing/PPR/page-offlining/DIMM-disable tools (`analyze_memtest` is read-only and `web/memtest.js` only drafts an unsaved form after confirmation). `test_memtest.MemtestTest` passed 3/3 in Ubuntu-22.04 WSL. R1 stays research only; hardware capability matrix remains open.
 
 <a id="opt05"></a>
 
