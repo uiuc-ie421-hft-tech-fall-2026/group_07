@@ -152,9 +152,26 @@
       parts.push("one power action was dispatched, but whether it reached the BMC is uncertain");
     }
     if (!parts.length) {
-      return "Command accepted: no write is confirmed before the stop. The failing command may still have reached the BMC; use the restoration evidence below rather than assuming a clean state.";
+      return "Command evidence: no write is confirmed before the stop. The failing command may still have reached the BMC; use the restoration evidence below rather than assuming a clean state.";
     }
-    return "Command accepted: " + parts.join("; ") + ".";
+    return "Command evidence: " + parts.join("; ") + ".";
+  }
+
+  function uncertainBootLine(payload) {
+    const reached = payload.power_command_reached_bmc === "uncertain" ?
+      "the power command may have been delivered" :
+      "whether the power command reached the BMC is not proven";
+    const noSecond = payload.second_reset_sent === false && payload.second_power_command_sent === false;
+    const second = noSecond ? "No second reset or power command was sent" :
+      "The response does not prove that only one power action was sent";
+    return "Boot result unknown: " + reached + ". " + second +
+      ", and this response cannot prove whether the image is booting.";
+  }
+
+  function reconciliationLine(payload) {
+    const steps = Array.isArray(payload.reconciliation_steps) ?
+      payload.reconciliation_steps.filter((step) => typeof step === "string" && step.trim()) : [];
+    return steps.length ? "Reconciliation: " + steps.join(" ") : null;
   }
 
   function bootPhaseEvidence(payload, context) {
@@ -172,16 +189,19 @@
       restorationFailed ? "Boot stopped; restoration failed or is incomplete" :
       "Boot stopped while " + label;
     const phaseLine = "Phase: " + phase + " (" + label + ") — " + summary + ".";
-    const bootLine = uncertain ?
-      "Boot result unknown: the power command may have been delivered. No second reset or power command was sent, and this response cannot prove whether the image is booting." :
+    const bootLine = uncertain ? uncertainBootLine(payload) :
       "Boot result unknown: the sequence stopped before a successful boot could be established; do not treat the stop as proof of either boot or non-boot.";
-    return makeEvidence(headline, restorationFailed ? "fault" : uncertain ? "warn" : "fault", [
+    const lines = [
       phaseLine,
       commandLine(phase, completed),
       bootLine,
       restore,
-      "Retry: no automatic retry was sent. Read the drive and power state afresh, inspect the console and audit, then deliberately confirm any new attempt.",
-    ], { phase, bootResult: "unknown", restorationFailed, uncertain });
+    ];
+    const reconciliation = reconciliationLine(payload);
+    if (reconciliation) lines.push(reconciliation);
+    lines.push("Retry: no automatic retry was sent. Read the drive and power state afresh, inspect the console and audit, then deliberately confirm any new attempt.");
+    return makeEvidence(headline, restorationFailed ? "fault" : uncertain ? "warn" : "fault",
+      lines, { phase, bootResult: "unknown", restorationFailed, uncertain });
   }
 
   function bootRejectionEvidence(payload, context) {
@@ -189,7 +209,7 @@
     const message = payload.error || "the hub rejected the boot request";
     return makeEvidence("Boot request rejected before an orchestrated phase", "fault", [
       "Phase: rejection — " + message + ".",
-      "Command accepted: no orchestrated boot phase is confirmed by this response.",
+      "Command evidence: no orchestrated boot phase is confirmed by this response.",
       "Boot result unknown: this response is not evidence about the server's current boot state.",
       "Restoration: no partial orchestration phase was reported, so there is no rollback result to display.",
       "Retry: no automatic retry was sent. Correct the rejected input or permission, read fresh state, then deliberately confirm any new attempt.",
@@ -200,7 +220,7 @@
     const detail = error && error.message ? " (" + error.message + ")" : "";
     return makeEvidence("Boot response lost; command and restoration unknown", "fault", [
       "Phase: response — the browser did not receive the hub's answer" + detail + ".",
-      "Command accepted: unknown — the request may or may not have reached the hub; do not treat it as safely rejected.",
+      "Command evidence: unknown — the request may or may not have reached the hub; do not treat it as safely rejected.",
       "Boot result unknown: the server may be unchanged, resetting, or booting the image.",
       "Restoration unknown: no phase/error fields were returned, so no rollback state is available.",
       "Retry: no automatic retry was sent. Read the drive and power state afresh, inspect the console and audit, then deliberately confirm any new attempt.",
@@ -210,7 +230,12 @@
   function bootFailureEvidence(error, context) {
     const payload = error && error.data && typeof error.data === "object" ? error.data : null;
     if (payload && (payload.phase || payload.step)) return bootPhaseEvidence(payload, context);
-    if (payload && payload.error) return bootRejectionEvidence(payload, context);
+    // A flat hub ToolError is pre-orchestration evidence only for a client-side denial or
+    // validation/contention response. A 5xx proxy/hub envelope may instead mean the real
+    // answer was lost while work continued, so it must stay in the unknown-response path.
+    if (payload && payload.error && error && typeof error.status === "number" && error.status < 500) {
+      return bootRejectionEvidence(payload, context);
+    }
     return lostResponseEvidence(error, context);
   }
 

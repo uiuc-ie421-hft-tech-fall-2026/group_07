@@ -155,6 +155,8 @@ test("unknown boot after a power-dispatch reply loss keeps acceptance, boot and 
   assert.match(evidence, /Restoration deliberately limited/);
   assert.match(evidence, /CD boot override was cleared/);
   assert.match(evidence, /deliberately left inserted because the power command may have been delivered/);
+  assert.match(evidence, /Reconciliation: Treat the power command as possibly delivered/);
+  assert.match(evidence, /Check the audit record for exactly one power dispatch/);
   assert.match(evidence, /no automatic retry/);
   assert.doesNotMatch(evidence, /booted successfully|boot success/i);
   assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
@@ -179,7 +181,7 @@ test("restoration failure evidence keeps the partial rollback and final media un
   assert.equal(nodes["bmc-vmedia-status"].dataset.tone, "fault");
   const evidence = evidenceText(nodes);
   assert.match(evidence, /Phase: power_state \(checking power state\)/);
-  assert.match(evidence, /Command accepted: image insertion was confirmed/);
+  assert.match(evidence, /Command evidence: image insertion was confirmed/);
   assert.match(evidence, /CD boot override for the next boot only was confirmed/);
   assert.match(evidence, /Boot result unknown/);
   assert.match(evidence, /Restoration failed or incomplete/);
@@ -188,6 +190,20 @@ test("restoration failure evidence keeps the partial rollback and final media un
   assert.match(evidence, /final media insertion state is unknown/);
   assert.match(evidence, /no automatic retry/);
   assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
+});
+
+test("a cancelled BMC-tab confirmation sends nothing and does not create stale boot state", async () => {
+  const { nodes, requests, confirmations, controls } = await readyBmcTab();
+  controls.allowBoot = false;
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
+  const postsBefore = requests.filter(([, method]) => method === "POST").length;
+  await nodes["bmc-vmedia-insert"].listeners.click();
+  await nodes["bmc-vmedia-boot"].listeners.click();
+  assert.equal(confirmations.length, 2);
+  assert.equal(requests.filter(([, method]) => method === "POST").length, postsBefore);
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, false);
+  assert.equal(nodes["bmc-vmedia-evidence"].hidden, true);
 });
 
 test("double-clicking the BMC tab boot button submits once", async () => {

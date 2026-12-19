@@ -32,6 +32,30 @@ test("the form starts at the first source and explains why it is hidden", () => 
   assert.match(controlHint({ server: "x9", sources: ["smb://a/v/"] }, true, true), /Read the drive completes successfully/);
 });
 
+test("flat rejections and lost 5xx envelopes are not the same evidence", () => {
+  const denied = new Error("denied");
+  denied.status = 403;
+  denied.data = { error: "denied" };
+  assert.equal(evidenceApi.bootFailureEvidence(denied).headline,
+    "Boot request rejected before an orchestrated phase");
+
+  const unavailable = new Error("bmc_unavailable");
+  unavailable.status = 503;
+  unavailable.data = { error: "bmc_unavailable" };
+  const lost = evidenceApi.bootFailureEvidence(unavailable);
+  assert.equal(lost.headline, "Boot response lost; command and restoration unknown");
+  assert.match(lost.lines.join("\n"), /Command evidence: unknown/);
+  assert.doesNotMatch(lost.lines.join("\n"), /no orchestrated boot phase/);
+});
+
+test("uncertain-power wording follows the structured no-second-dispatch fields", () => {
+  const missing = { ...fixtures.powerDispatchUnknown };
+  delete missing.second_reset_sent;
+  const evidence = evidenceApi.bootPhaseEvidence(missing);
+  assert.match(evidence.lines.join("\n"), /The response does not prove that only one power action was sent/);
+  assert.doesNotMatch(evidence.lines.join("\n"), /No second reset or power command was sent/);
+});
+
 test("confirmation and accepted-command evidence separate acceptance from boot success", () => {
   const confirmation = bootConfirmation("x9", fixtures.IMAGE, true, false);
   assert.match(confirmation, /Boot x9 .* NOW\?/);
@@ -81,7 +105,7 @@ function installServersPage(options = {}) {
       const method = (fetchOptions && fetchOptions.method) || "GET";
       requests.push([url, method, fetchOptions && fetchOptions.body]);
       if (url === "/hub/api/vmedia") {
-        return { ok: true, status: 200, json: async () => ({ can_mount: true,
+        return { ok: true, status: 200, json: async () => ({ can_mount: options.canMount !== false,
           servers: [{ server: "a", sources: [] }, { server: "x9", sources: [SOURCE] }] }) };
       }
       if (method === "GET") {
@@ -202,7 +226,7 @@ test("partial rollback evidence names the phase, accepted step, restoration fail
   assert.equal(nodes["vmedia-status"].textContent, "Boot stopped; restoration failed or is incomplete");
   const evidence = evidenceText(nodes);
   assert.match(evidence, /Phase: boot_device \(setting the CD boot override\)/);
-  assert.match(evidence, /Command accepted: image insertion was confirmed/);
+  assert.match(evidence, /Command evidence: image insertion was confirmed/);
   assert.match(evidence, /Boot result unknown/);
   assert.match(evidence, /Restoration failed or incomplete/);
   assert.match(evidence, /clearing the CD boot override failed/);
@@ -223,7 +247,7 @@ test("a lost browser response is unknown, not a safe failure, and is never retri
   assert.equal(bootPosts(requests).length, 1);
   assert.equal(nodes["vmedia-status"].textContent, "Boot response lost; command and restoration unknown");
   const evidence = evidenceText(nodes);
-  assert.match(evidence, /Command accepted: unknown/);
+  assert.match(evidence, /Command evidence: unknown/);
   assert.match(evidence, /Boot result unknown/);
   assert.match(evidence, /Restoration unknown/);
   assert.match(evidence, /no phase\/error fields were returned/);
@@ -265,6 +289,25 @@ test("focus switches discard a late boot callback without rebinding the confirme
 
   await nodes["vmedia-read"].listeners.click();
   assert.equal(nodes["vmedia-boot"].disabled, false, "only the later successful read restores the action");
+});
+
+test("a cancelled boot confirmation sends no command and leaves actions usable", async () => {
+  const { nodes, requests, confirmations, controls } = await readyServersPage();
+  controls.allowBoot = false;
+  nodes["vmedia-image"].value = fixtures.IMAGE;
+  nodes["vmedia-image"].listeners.input();
+  const postsBefore = requests.filter(([, method]) => method === "POST").length;
+  await nodes["vmedia-boot"].listeners.click();
+  assert.equal(confirmations.length, 1);
+  assert.equal(requests.filter(([, method]) => method === "POST").length, postsBefore);
+  assert.equal(nodes["vmedia-boot"].disabled, false);
+  assert.equal(nodes["vmedia-evidence"].hidden, true);
+});
+
+test("without the hub's mount permission the Servers-page controls stay hidden", async () => {
+  const { nodes } = await readyServersPage({ canMount: false });
+  assert.equal(nodes["vmedia-form"].hidden, true);
+  assert.match(nodes["vmedia-hint"].textContent, /Only operators and admins/);
 });
 
 test("operators still insert and eject an image from the Servers page", async () => {
