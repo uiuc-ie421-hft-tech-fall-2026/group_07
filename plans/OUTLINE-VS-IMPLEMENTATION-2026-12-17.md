@@ -36,7 +36,7 @@ rest of this document measures.
 | PXE/UEFI-HTTP boot into Alpine diskless, Debian Live, memtest86+, Clonezilla | **Partial**, partially live | Alpine rescue RAM bundle live-booted on the X9 (T8d); internet Debian installer and Ubuntu 26.04 installer booted live (T8b/T8c). memtest86+ and Clonezilla not yet live-booted. |
 | Images run from RAM, no residual dependency | **Live** | For the rescue bundle (T8d). |
 | Pick image via `/api/boot-images` + Boot tab | **Live** | Catalog used in the live December boots. |
-| Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live; NFS blocked — vendor kernel has no NFSD. |
+| Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live (DISK02 [#56](https://github.com/ShadoHax/ie421fa26/issues/56) offline LUN verification complete; DISK01 [#55](https://github.com/ShadoHax/ie421fa26/issues/55) hosted Alpine CI blocked on [R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01)); NFS blocked — vendor kernel has no NFSD. |
 | Boot select audit-logged | **Built** | Mutating-API audit coverage. [BOOT01 #58](https://github.com/ShadoHax/ie421fa26/issues/58) offline fixtures show `netboot_request`/`submitted` is a receipt rather than an outcome; anonymous firmware fetches carry no user identity. |
 | `GET\|PATCH /api/netboot` without colliding with `/api/files` | **Live** | In the baseline table, proxy-mode live boots used it. |
 
@@ -60,7 +60,7 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Remote reset pulse | **Partial** | Software complete; never wired to a target. |
-| CMOS clear interlock (only when off) | **Partial** | Software gate exists. [Board instructions in W08](MANUAL-CHECKLIST-2026-12-19.md#gpio) require physical isolation from AC and additional service steps. Leave the output disabled. |
+| CMOS clear interlock (only when off) | **Partial** | Software gate exists; PIN02 ([#54](https://github.com/ShadoHax/ie421fa26/issues/54)) offline shim tests cover worker-boundary races, actor/role/token revalidation and line release. [Board instructions in W08](MANUAL-CHECKLIST-2026-12-19.md#gpio) require physical isolation from AC and additional service steps. Leave the output disabled. |
 | Power state from LED as `GET /api/power/state` | **Partial** | Backend written, untested on hardware. |
 | Opto-isolated wiring documented in pin map | **Built** | `config/gpio_pinout.conf` + `docs/GPIO.md` exist; pins ship disabled. |
 | Actions audit-logged | **Built** | Same audit path as everything else. |
@@ -147,7 +147,7 @@ rest of this document measures.
 |---|---|---|
 | Scripted probes producing normalized JSON | **Built** | Sidecar probe pipeline. |
 | One-click BMC inventory/schema dump | **Built** | Dump route added 2026-12-15 (67081a9). FAN04 `6d0d5ea` offline fixtures evidence per-section origins, degradation on missing, redirected or non-local resources and sentinel redaction through the real kvm-web binary; never run against a real Redfish BMC. |
-| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17, target-bound restore-confirmation evidence added 2026-12-19. Raw mode/duty writes verified live on the X10 2026-12-18 (acceptance pass, with restoration); the controller itself never ran live; X9 refuses duty writes. |
+| Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17, FAN01 ([#27](https://github.com/ShadoHax/ie421fa26/issues/27)) ownership-loss evidence and FAN02 target-bound restore-confirmation evidence added 2026-12-19. Raw mode/duty writes verified live on the X10 2026-12-18 (acceptance pass, with restoration); the controller itself never ran live; X9 refuses duty writes. |
 | Agent suggests but never silently disables protection | **Built** | Approval flow with 30-min recheck and revert-on-limit. |
 
 **Verdict: built end-to-end; the X10DRU live fan test is the single most valuable next step here.**

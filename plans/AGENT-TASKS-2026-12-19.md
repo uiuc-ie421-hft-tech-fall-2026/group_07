@@ -58,6 +58,7 @@
   - **Implement** — In `../.github/workflows/tests.yml` install a reviewed compatible websockets release into the actual test interpreter. Require the exact `websockets.asyncio.server` import and execute `ServedReadinessTest` alongside the full suite. Keep the lightweight fallback for local tests.
   - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_video.ServedReadinessTest` must run a test. Remove the dependency in an isolated environment and confirm CI's preflight fails instead of turning green on a skip.
   - **Write up** — Interpreter, dependency version and non-skipped result.
+  - **Offline result / Blocker · 2026-12-19** — [Issue #30](https://github.com/ShadoHax/ie421fa26/issues/30) / PR #31 (`de0ec16`) merged the workflow install/preflight and passed local `websockets` 13.1 `ServedReadinessTest` (1/1, 0 skips). Kept unchecked: hosted GitHub Actions execution is blocked by the repository billing/spending limit ([R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01)).
   - [Specific instructions for REL02](AGENT-TASKS-SPECIFIC-2026-12-19.md#rel02)
 
 <a id="rel03"></a>
@@ -310,6 +311,7 @@
   - **Implement** — Review `config/mediamtx-remote.yml`, `config/capture-hub.env.example` and `scripts/start_stream.sh`. Propose an explicit allowlist requirement with a migration note. Keep local mode unchanged. Validate input before starting the remote receiver.
   - **Verify** — `make test-capture-receiver`. Empty, whitespace, malformed, approved and unapproved publishers. Check loopback reader still works. Confirm behavior with the shipped MediaMTX version on supported lab architecture.
   - **Write up** — What changed from warning-only behavior and the migration prerequisite.
+  - **Offline result / Blocker · 2026-12-19** — [Issue #61](https://github.com/ShadoHax/ie421fa26/issues/61) (`d31a58b` / `d130fca`) merged fail-closed `KVM_CAPTURE_NODE_IP` allowlist validation and migration docs (`make test-capture-receiver` on `1aeed44`: 7 tests, 6 pass, 1 platform skip on x86_64). Kept unchecked: shipped `bin/mediamtx` v1.15.3 is ARM `aarch64`, so real-binary accept/deny verification requires supported ARM lab architecture.
   - [Specific instructions for VID03](AGENT-TASKS-SPECIFIC-2026-12-19.md#vid03)
 
 <a id="vid04"></a>
@@ -344,10 +346,11 @@
 
 <a id="med01"></a>
 
-- [ ] **MED01 · Preserve boot rollback under uncertain power** · P0 · No preceding task
+- [x] **MED01 · Preserve boot rollback under uncertain power** · P0 · No preceding task
   - **Implement** — Extend `tests/test_bmc_vmedia.py` and hub boot tests around `services/kvm-hub/hub.py`. Use both already-on and off states, a competing request, mount error, flag error and lost power response. Preserve the boot lock and exact original attachment.
   - **Verify** — `make test-bmc-mcp test-hub-gateway`. Assert 409 for contention, safe reversal before dispatch and no eject or repeat reset after ambiguous dispatch.
   - **Write up** — Ordered call trace and unknown-state reconciliation steps.
+  - **Offline result · 2026-12-19** — [Issue #29](https://github.com/ShadoHax/ie421fa26/issues/29) (`97192e0` / `f094976`), re-verified on `1aeed44`: WSL `make test-bmc-mcp` (179/179) and `make test-hub-gateway` (168/168) passed with 0 skips. Offline/fakes only; [R04](REMOTE-ACCEPTANCE-2026-12-19.md#r04)/[R07](REMOTE-ACCEPTANCE-2026-12-19.md#r07) live acceptance remains open.
   - [Specific instructions for MED01](AGENT-TASKS-SPECIFIC-2026-12-19.md#med01)
 
 <a id="med02"></a>
@@ -432,14 +435,16 @@
   - **Implement** — Extend `../.github/workflows/rescue.yml` with distinct package directories and manifests for default NFS and `RESCUE_ISCSI=1`. Provide an explicit fixture IQN to the second bundle. Preserve pinned package validation and offline installation.
   - **Verify** — `make test-rescue` plus both Alpine staging jobs. Assert iscsistart in the opt-in root, correct `meta.json`, no iSCSI dependency in the default case and failure if the required initiator is absent.
   - **Write up** — Digests, package delta and untested kernel modules.
+  - **Offline result / Blocker · 2026-12-19** — [Issue #55](https://github.com/ShadoHax/ie421fa26/issues/55) (`f094976`) merged the split workflow and builder isolation checks (`make test-rescue`: 108/108 + 13/13 on `1aeed44`). Kept unchecked: hosted GitHub Actions Alpine staging jobs are blocked by the repository billing/spending limit ([R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01)).
   - [Specific instructions for DISK01](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk01)
 
 <a id="disk02"></a>
 
-- [ ] **DISK02 · Verify the intended LUN before every operation** · P0 · No preceding task
+- [x] **DISK02 · Verify the intended LUN before every operation** · P0 · No preceding task
   - **Implement** — Expand `images/alpine-rescue/tests/test_runtime.py` around `runtime/rescue-work`. Model a wrong portal, wrong IQN, LUN 0, multiple sessions, delayed sysfs block creation, stacked mounts, read-only ext4, remap after mount and lost storage.
   - **Verify** — `make test-rescue`. Every ambiguous case must refuse reads and writes before touching local storage. One exact LUN permits write, clean remount and token check. Confirm no auto-formatting.
   - **Write up** — Fake device tree and refusal matrix.
+  - **Offline result · 2026-12-19** — [Issue #56](https://github.com/ShadoHax/ie421fa26/issues/56) (`9986096` / `f094976`), re-verified on `1aeed44`: WSL `make test-rescue` passed (108/108 + 13/13, 0 skips). Offline/fakes only; [W05](MANUAL-CHECKLIST-2026-12-19.md#w05)/[W06](MANUAL-CHECKLIST-2026-12-19.md#w06)/[R06](REMOTE-ACCEPTANCE-2026-12-19.md#r06) live storage acceptance remains open.
   - [Specific instructions for DISK02](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk02)
 
 <a id="disk03"></a>
@@ -576,10 +581,11 @@
 
 <a id="pin02"></a>
 
-- [ ] **PIN02 · Prove the off-state interlock survives races** · P0 · No preceding task
+- [x] **PIN02 · Prove the off-state interlock survives races** · P0 · No preceding task
   - **Implement** — Extend fake GPIO coverage in `tests/test_kvm_api.py` and the system suite. Drive on, unknown, stale-off then on, busy, expired confirmation, repeated token, second actor and disconnect between validation and action. Recheck the worker boundary in `src/gpio.cpp` and `src/main.cpp`.
   - **Verify** — `make test-kvm-api test-system test-audit`. Invalid path emits no pulse. A permitted fake pulse releases on error, with one audited outcome, no replay and no concurrent action.
   - **Write up** — State/role/token matrix and residual physical failure modes.
+  - **Offline result · 2026-12-19** — [Issue #54](https://github.com/ShadoHax/ie421fa26/issues/54) (`f094976`), re-verified on `1aeed44`: WSL `make test-kvm-api` (70/70), `make test-system` (37/37) and `make test-audit` (5/5) passed with 0 skips. Offline shim only; [W08](MANUAL-CHECKLIST-2026-12-19.md#gpio) hardware/AC-removal rules remain open and JBT1 stays disconnected.
   - [Specific instructions for PIN02](AGENT-TASKS-SPECIFIC-2026-12-19.md#pin02)
 
 <a id="pin03"></a>
@@ -714,10 +720,11 @@
 
 <a id="fan01"></a>
 
-- [ ] **FAN01 · Test loss of fan ownership evidence** · P0 · No preceding task
+- [x] **FAN01 · Test loss of fan ownership evidence** · P0 · No preceding task
   - **Implement** — Extend `tests/test_bmc_fans.py` around `services/kvm-bmc/fans.py`. Exercise intentional full mode, crash before takeover, failed file and directory sync, damaged state, restart with changed identity and failed hand-back. Preserve existing durable-intent logic.
   - **Verify** — `make test-bmc-fans`. Verify no takeover after failed persistence, correct saved mode when known and an explicit unresolved fault when restore cannot be confirmed.
   - **Write up** — Ownership and recovery matrix, including BMC network loss.
+  - **Offline result · 2026-12-19** — [Issue #27](https://github.com/ShadoHax/ie421fa26/issues/27) (`f7c4b8c`), re-verified on `1aeed44`: WSL `make test-bmc-fans` passed (82/82, 0 skips) with the ownership/recovery matrix recorded on #27. Offline/fakes only; [W01](MANUAL-CHECKLIST-2026-12-19.md#w01)/[W04](MANUAL-CHECKLIST-2026-12-19.md#w04)/[R12](REMOTE-ACCEPTANCE-2026-12-19.md#r12) live fan acceptance remains open.
   - [Specific instructions for FAN01](AGENT-TASKS-SPECIFIC-2026-12-19.md#fan01)
 
 <a id="fan02"></a>
