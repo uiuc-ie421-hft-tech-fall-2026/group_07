@@ -31,7 +31,7 @@ Over UART, `ready` is true only while the Pico's last status is less than 1.5 s 
 | `stale` | Status frames stopped arriving (Pico unplugged, reset or hung). |
 | `not_enumerated` | The Pico runs but the target has not configured its USB device (target off, in a power state without USB, or cable). |
 | `not_receiving` | The Pico has seen no valid frame from the hub for a second: check the hub TX to GP1 wire. |
-| `ready` | All of the above are fine. |
+| `ready` | Fresh status shows that this transport can carry input toward the target; it is still not an observed target effect. |
 
 `emulator` is `null` until a status frame arrives, then the last one: `firmware` (`"1.1"`), `status_age_s`, `sequence`, `usb_configured`, `hears_hub`, `send_failed` (its last HID report could not be handed to USB), `absolute_pointer`, `rx_errors` (hub frames it dropped for a bad checksum) and `leds` (`num_lock`, `caps_lock`, `scroll_lock`, from the target's keyboard output report). A status that went stale is still shown, with its age, but it is diagnostic only: the hub stops treating its capabilities or state as current once it crosses the staleness limit.
 
@@ -91,7 +91,7 @@ Some firmware setup screens use only the boot-protocol mouse and will not move w
 | UART RX | GP0 (UART0 TX), status frames |
 | GND | GND |
 
-The Pico's USB port goes to the target, which also powers it. Do not connect the hub's 5 V to the Pico's VBUS while it is plugged into the target. Without the RX wire, input still works but the hub reports `no_status` and never `ready`.
+The Pico's USB port goes to the target, which also powers it. Do not connect the hub's 5 V to the Pico's VBUS while it is plugged into the target. Without the RX wire, the hub can still send input frames toward the Pico, but it reports `no_status` and never `ready`; whether those frames affect the target remains unobserved.
 
 ## Not done
 

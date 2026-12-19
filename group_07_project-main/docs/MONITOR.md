@@ -10,7 +10,7 @@ It polls the same read-only status the console uses: `/api/capabilities`, `/api/
 |---|---|
 | Hub status unavailable (kvm-web did not answer) | fault |
 | No fresh video while the target is not known to be off | warn |
-| Keyboard and mouse output unavailable | warn |
+| Keyboard and mouse output unavailable or readiness unproven | warn |
 | Netboot change failed | fault |
 | Boot catalog not loaded (kvm-web left a damaged catalog unchanged) | fault |
 | BMC unreachable / BMC readings stale | fault / warn |

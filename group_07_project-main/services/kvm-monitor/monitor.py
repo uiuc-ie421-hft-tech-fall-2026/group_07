@@ -100,7 +100,7 @@ def input_problem(link):
     if evidence["host_state"] == "not attached":
         return "The bound USB gadget reports no attached host; this does not prove that the cable is absent."
     if evidence["host_suspended"] is True:
-        return "The USB host has suspended the gadget, so input reports are not being accepted now."
+        return "The USB host has suspended the gadget, so input reports cannot flow now."
     if evidence["host_configured"] is False:
         return "The attached USB host has not configured the keyboard and mouse gadget."
     if evidence["transport_ready"] is None:

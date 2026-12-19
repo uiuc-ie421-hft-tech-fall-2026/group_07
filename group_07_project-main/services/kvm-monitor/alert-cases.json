@@ -83,7 +83,7 @@
         "last_valid_emulator_report": null,
         "target_effect": {"keystroke": "unobserved", "evidence": null}
       }}}},
-      "expected": [["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The USB host has suspended the gadget, so input reports are not being accepted now."]]
+      "expected": [["input_unavailable", "warn", "Keyboard and mouse output unavailable", "The USB host has suspended the gadget, so input reports cannot flow now."]]
     },
     {
       "name": "unknown USB host state leaves gadget readiness unproven",

@@ -173,7 +173,7 @@ function consoleInputProblem(input) {
     return "The bound USB gadget reports no attached host; this does not prove that the cable is absent.";
   }
   if (evidence.hostSuspended === true) {
-    return "The USB host has suspended the gadget, so input reports are not being accepted now.";
+    return "The USB host has suspended the gadget, so input reports cannot flow now.";
   }
   if (evidence.hostConfigured === false) {
     return "The attached USB host has not configured the keyboard and mouse gadget.";
