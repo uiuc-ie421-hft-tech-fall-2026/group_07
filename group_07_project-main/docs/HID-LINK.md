@@ -8,8 +8,19 @@ The hub sends keyboard and mouse reports to an RP2040 Pi Pico over a serial line
 
 | `KVM_HID_UART` | Transport | Reported by `/api/agent/observation` |
 |---|---|---|
-| unset | USB gadget on this board | `"input":{"transport":"gadget","ready":…}` |
-| a serial device, for example `/dev/ttyS1` | Pico over UART | `"input":{"transport":"uart","ready":…,"state":…,"emulator":…}` |
+| unset | USB gadget on this board | `"input":{"transport":"gadget","ready":…,"evidence":…}` |
+| a serial device, for example `/dev/ttyS1` | Pico over UART | `"input":{"transport":"uart","ready":…,"state":…,"emulator":…,"evidence":…}` |
+
+`transport` only names the selected transport; it is not a readiness claim. Both transports also carry an `evidence` table separating:
+
+- `configured_binding` — for the gadget, whether configfs is unconfigured, unbound or bound, and whether a USB device controller is available; for UART, that the emulator link is the selected binding;
+- `host_attachment` — the current host state when there is current evidence, with `attached`, `configured` and `suspended` as tri-state booleans (`null` means unknown);
+- `local_transport` — whether the hub's end of the selected transport is open;
+- `transport_ready` — whether the transport is currently ready to carry input toward the target (`null` means unproven);
+- `last_valid_emulator_report` — the last valid UART status frame even after it expires, or `null` for the gadget and before any status;
+- `target_effect` — currently always `{"keystroke":"unobserved","evidence":null}`.
+
+The last separation is deliberate: USB enumeration, an open `/dev/hidg*` endpoint, a written HID report and even a fresh emulator status are transport evidence, not proof that target firmware or an OS accepted a keystroke. `input.ready` is true only when `transport_ready` is affirmatively true; it still must not be read as an observed target-side input effect.
 
 Over UART, `ready` is true only while the Pico's last status is less than 1.5 s old, says the target has configured its USB device, and says the Pico is receiving the hub's frames. `state` names the first thing that is missing:
 
@@ -23,6 +34,8 @@ Over UART, `ready` is true only while the Pico's last status is less than 1.5 s 
 | `ready` | All of the above are fine. |
 
 `emulator` is `null` until a status frame arrives, then the last one: `firmware` (`"1.1"`), `status_age_s`, `sequence`, `usb_configured`, `hears_hub`, `send_failed` (its last HID report could not be handed to USB), `absolute_pointer`, `rx_errors` (hub frames it dropped for a bad checksum) and `leds` (`num_lock`, `caps_lock`, `scroll_lock`, from the target's keyboard output report). A status that went stale is still shown, with its age, but it is diagnostic only: the hub stops treating its capabilities or state as current once it crosses the staleness limit.
+
+For the USB gadget transport, the hub reads configfs `UDC` binding and the bound controller's `/sys/class/udc/*/state`. Kernel state strings are normalized to lowercase space-separated form. `not attached`, `configured` and `suspended` are distinct evidence. Linux has no separate `resumed` UDC state: a resumed configured link is observed when the controller reports `configured` again. Not every controller implements every state, so an unreadable or unfamiliar state is `unknown`/null rather than treated as either attached or detached. Even a `configured` gadget is only transport-ready; it says nothing about firmware or OS support for the input that follows.
 
 The service user needs read and write access to the serial device (usually the `dialout` group).
 
