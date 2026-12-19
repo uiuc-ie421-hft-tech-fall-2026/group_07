@@ -907,7 +907,7 @@
 
 <a id="ops03"></a>
 
-- [ ] **OPS03 · Require a fresh archive before SEL clear** · P1 · No preceding task
+- [x] **OPS03 · Require a fresh archive before SEL clear** · P1 · No preceding task
   - **Open** — [`services/kvm-hub/routine.py`](../group_07_project-main/services/kvm-hub/routine.py) → `_archive` · [`tests/test_routine.py`](../group_07_project-main/tests/test_routine.py) → `ActionTest` · [Short card](AGENT-TASKS-2026-12-19.md#ops03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_routine.ActionTest`
   - **Implement** — In `services/kvm-hub/routine.py` inspect the save/propose/approve path. Add a digest and source recheck if missing. Bind archive, server and current log generation to the approval. Keep the narrow routine grant separate from chat.

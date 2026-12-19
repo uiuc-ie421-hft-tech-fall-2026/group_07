@@ -680,7 +680,7 @@
 
 <a id="ops03"></a>
 
-- [ ] **OPS03 · Require a fresh archive before SEL clear** · P1 · No preceding task
+- [x] **OPS03 · Require a fresh archive before SEL clear** · P1 · No preceding task
   - **Implement** — In `services/kvm-hub/routine.py` inspect the save/propose/approve path. Add a digest and source recheck if missing. Bind archive, server and current log generation to the approval. Keep the narrow routine grant separate from chat.
   - **Verify** — `make test-routine test-hub-gateway`. Simulate failed archive, newly arrived event, changed identity, revoked admin, decline and repeated approval. No clear on drift. Use a fake SEL only.
   - **Write up** — Archive evidence and exact clear-call count in each case.
