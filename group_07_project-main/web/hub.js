@@ -920,7 +920,10 @@
     const id = params.get("conversation");
     const ask = params.get("ask");
     if (id && /^[0-9a-f]{12}$/.test(id)) {
-      state.conversation = await api("agent/conversations/" + id).catch(showError) || null;
+      const gen = stopPolling();
+      const next = await api("agent/conversations/" + id).catch(showError) || null;
+      if (gen !== state.pollGen) return;
+      state.conversation = next;
       renderConversationList();
       renderConversation();
       pollConversation();
