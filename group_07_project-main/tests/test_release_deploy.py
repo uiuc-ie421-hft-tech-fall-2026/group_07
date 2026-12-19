@@ -30,6 +30,21 @@ if [[ "$1" == is-active ]]; then
     for s in $ACTIVE; do [[ "$s" == "${@: -1}" ]] && exit 0; done
     exit 3
 fi
+if [[ "$1" == show && "$2" == --all ]]; then
+    [[ "$FAIL_LOOKUP" == 1 ]] && exit 1
+    echo "Id=kvm-stream.service"
+    echo "MainPID=${STREAM_PID:-0}"
+    if [[ -n "$STREAM_PID" ]]; then
+        echo ActiveState=active
+        echo SubState=running
+        echo ControlGroup=/system.slice/kvm-stream.service
+    else
+        echo ActiveState=inactive
+        echo SubState=dead
+        echo ControlGroup=
+    fi
+    exit 0
+fi
 if [[ "$1" == show && "$2" == -p ]]; then
     # Asked only of a service that is not active: stopped after a clean exit, or failed.
     if [[ "$CLEAN_EXIT" == "${@: -1} ${release##*/}" ]]; then
@@ -103,6 +118,9 @@ class ActivateReleaseTest(unittest.TestCase):
             SYSTEMD_TMPFILES=str(fake_tmpfiles),
             SYSTEMCTL=str(fake),
             SYSTEMCTL_LOG=str(self.log),
+            KVM_PROC_ROOT=str(self.tmp / "proc"),
+            KVM_CGROUP_ROOT=str(self.tmp / "cgroups"),
+            STREAM_PID="", FAIL_LOOKUP="",
             GROUPADD=str(fake_groupadd),
             CHOWN=str(fake_chown),
             PERMISSIONS_LOG=str(self.permissions_log),
@@ -732,6 +750,63 @@ class ActivateReleaseTest(unittest.TestCase):
         result = self.run_script(str(self.make_tree(self.tmp / "in-a2")), "aaa")
         self.assertIn("already built", result.stdout)
         self.assertEqual(self.digests(self.tmp / "state" / "uploads"), self.digests(self.old / "uploads"))
+
+    def fake_stream(self, cwd, exe):
+        self.env["STREAM_PID"] = "123"
+        proc = self.tmp / "proc/123"
+        proc.mkdir(parents=True)
+        (proc / "cwd").symlink_to(cwd)
+        (proc / "exe").symlink_to(exe)
+        group = self.tmp / "cgroups/system.slice/kvm-stream.service"
+        group.mkdir(parents=True)
+        (group / "cgroup.procs").write_text("123\n")
+        return group
+
+    def test_pruning_protects_unchanged_stream_and_reclaims_after_stop(self):
+        self.env["ACTIVE"] += " kvm-stream"
+        self.env["KEEP_RELEASES"] = "3"
+        for name in ("A", "A-long", "B"):
+            self.run_script(self.stream_tree(name), name)
+        releases = self.tmp / "releases"
+        self.fake_stream(releases / "A/scripts", releases / "C/bin/mediamtx")
+        self.env["KEEP_RELEASES"] = "2"
+        result = self.run_script(self.stream_tree("C"), "C")
+        self.assertEqual(self.releases(), ["A", "B", "C"])
+        self.assertIn("Keeping in-use release A", result.stdout)
+        self.assertIn("KiB", result.stdout)
+        self.assertEqual(self.restarted(), [])
+        self.env.update(STREAM_PID="", ACTIVE="kvm-web kvm-hub kvm-usb")
+        self.run_script(self.stream_tree("D"), "D")
+        self.assertEqual(self.releases(), ["C", "D"])
+        self.run_script("--rollback")
+        self.assertEqual(self.running(), releases / "C")
+
+    def test_pruning_protects_worker_executable_and_main_cwd(self):
+        self.env["KEEP_RELEASES"] = "3"
+        for name in ("A", "B", "C"):
+            self.run_script(self.stream_tree(name), name)
+        releases = self.tmp / "releases"
+        group = self.fake_stream(releases / "A", releases / "C/bin/mediamtx")
+        worker = self.tmp / "proc/456"
+        worker.mkdir()
+        (worker / "cwd").symlink_to(self.tmp)
+        (worker / "exe").symlink_to(releases / "B/bin/mediamtx")
+        (group / "cgroup.procs").write_text("123\n456\n")
+        self.env["KEEP_RELEASES"] = "2"
+        self.run_script(self.stream_tree("D"), "D")
+        self.assertEqual(self.releases(), ["A", "B", "C", "D"])
+
+    def test_unknown_process_ownership_skips_all_pruning(self):
+        for name in ("A", "B"):
+            self.run_script(self.stream_tree(name), name)
+        self.env["FAIL_LOOKUP"] = "1"
+        result = self.run_script(self.stream_tree("C"), "C")
+        self.assertIn("Skipping release pruning", result.stderr)
+        self.env["FAIL_LOOKUP"] = ""
+        self.fake_stream(self.tmp, self.tmp / "missing-exe")
+        result = self.run_script(self.stream_tree("D"), "D")
+        self.assertIn("Skipping release pruning", result.stderr)
+        self.assertEqual(self.releases(), ["A", "B", "C", "D"])
 
     def test_old_releases_pruned_but_running_and_previous_kept(self):
         for i, name in enumerate(["r1", "r2", "r3", "r4"]):

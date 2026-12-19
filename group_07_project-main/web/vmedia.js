@@ -4,6 +4,9 @@
 (function (root) {
   "use strict";
 
+  const evidenceApi = root.KvmVmediaBootEvidence ||
+    (typeof require === "function" ? require("./vmedia_boot_evidence.js") : null);
+
   // ---- pure helpers (exported for tests) --------------------------------------------------
 
   function cdDevice(status) {
@@ -16,6 +19,11 @@
   function statusLine(status) {
     const cd = cdDevice(status);
     if (!cd) return "This BMC reports no virtual CD drive.";
+    if (cd.inserted !== true && cd.inserted !== false) {
+      const state = typeof cd.state === "string" && cd.state ? cd.state : "uncertain";
+      const reason = typeof cd.state_reason === "string" && cd.state_reason ? ": " + cd.state_reason : "";
+      return "The virtual CD state is " + state + reason + ".";
+    }
     if (!cd.inserted) return "The virtual CD is empty.";
     const image = cd.image || (status.share && status.share.image);
     return "The virtual CD holds " + (image || "an image") + ".";
@@ -39,36 +47,33 @@
       "Boot this image now does both after confirmation.";
   }
 
-  function bootConfirmation(server, image, efi, persistent) {
-    return "Boot " + server + " from " + image + " NOW?\n\n" +
-      "The hub will insert the image, set a " + (persistent ? "persistent" : "one-time") + " CD boot override" +
-      (efi ? " (UEFI requested)" : "") + ", then power the server on if it is off or HARD RESET it if it is on. " +
-      "Any running operating system will be interrupted. The hub does not write the server's disk; " +
-      "what the image does after it boots is the image's own behavior.";
+  function controlHint(server, canMount, freshStateRequired) {
+    const base = mountHint(server, canMount);
+    if (!freshStateRequired) return base;
+    const requirement = "A boot attempt was submitted for this server. Insert, eject and boot stay disabled " +
+      "until Read the drive completes successfully; independently check power and console state before any retry.";
+    return base ? base + " " + requirement : requirement;
   }
 
-  // The answer means the BMC accepted the commands, never that the ISO actually booted: only the screen shows that.
-  function bootLine(result) {
-    const mount = (result && result.mount) || {};
-    const boot = (result && result.boot_device) || {};
-    const power = (result && result.power) || {};
-    const image = mount.image || result && result.image || "the image";
-    const media = mount.inserted === true ? image + " is inserted" : "the BMC did not confirm the image is inserted";
-    const override = (boot.persistent ? "a persistent" : "a one-time") + " CD boot override" +
-      (boot.efi ? " with UEFI requested" : "") + " is set";
-    const action = power.action === "on" ? "power-on" : power.action || "power action";
-    const before = power.power_before || result && result.power_before || "unknown";
-    return "The BMC accepted the boot sequence: " + media + ", " + override + ", and power was " + before +
-      " before the " + action + ". Watch the server's screen to confirm that the image actually boots.";
-  }
+  const bootConfirmation = (...args) => evidenceApi.bootConfirmation(...args);
+  const bootLine = (...args) => evidenceApi.bootLine(...args);
+  const bootIntentLine = (...args) => evidenceApi.bootIntentLine(...args);
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { cdDevice, statusLine, suggestedImage, mountHint, bootConfirmation, bootLine };
+    module.exports = { cdDevice, statusLine, suggestedImage, mountHint, controlHint,
+      bootConfirmation, bootLine, bootIntentLine };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
   const $ = (id) => document.getElementById(id);
-  const state = { servers: [], canMount: false, busy: false };
+  const state = {
+    servers: [],
+    canMount: false,
+    busy: false,
+    intentVersion: 0,
+    staleBoot: {},
+    bootEvidenceActive: false,
+  };
 
   async function api(path, options) {
     const response = await fetch("/hub/api/" + path, Object.assign({
@@ -77,6 +82,7 @@
     if (!response.ok) {
       const error = new Error(data.error || "HTTP " + response.status);
       error.status = response.status;
+      error.data = data;
       throw error;
     }
     return data;
@@ -91,35 +97,109 @@
     return state.servers.find((server) => server.server === $("vmedia-server").value) || state.servers[0] || null;
   }
 
+  function freshStateRequired(server) {
+    return !!(server && state.staleBoot[server.server]);
+  }
+
+  function renderEvidence(evidence) {
+    const list = $("vmedia-evidence");
+    if (!list) return;
+    list.replaceChildren();
+    if (!evidence) {
+      list.hidden = true;
+      delete list.dataset.tone;
+      return;
+    }
+    evidence.lines.forEach((line) => {
+      const item = document.createElement("li");
+      item.textContent = line;
+      list.appendChild(item);
+    });
+    list.dataset.tone = evidence.tone;
+    list.hidden = false;
+  }
+
+  function clearBootEvidence() {
+    if (!state.bootEvidenceActive) return;
+    state.bootEvidenceActive = false;
+    renderEvidence(null);
+    $("vmedia-status").textContent = "";
+  }
+
+  function applyBootEvidence(evidence) {
+    state.bootEvidenceActive = true;
+    $("vmedia-status").textContent = evidence.headline;
+    renderEvidence(evidence);
+    showError(null);
+  }
+
   function renderControls() {
     const server = selected();
     const mountable = !!server && state.canMount && (server.sources || []).length > 0;
+    const needsFresh = freshStateRequired(server);
     $("vmedia-form").hidden = !mountable;
-    $("vmedia-hint").textContent = mountHint(server, state.canMount);
-    ["vmedia-mount", "vmedia-eject", "vmedia-read", "vmedia-boot"].forEach((id) => { $(id).disabled = state.busy; });
+    $("vmedia-hint").textContent = controlHint(server, state.canMount, needsFresh);
+    const intent = $("vmedia-intent");
+    if (intent) {
+      intent.hidden = !mountable;
+      intent.textContent = mountable ? bootIntentLine(server.server, $("vmedia-image").value.trim(),
+        $("vmedia-efi").checked === true, $("vmedia-persistent").checked === true) : "";
+    }
+    $("vmedia-read").disabled = state.busy || !server;
+    ["vmedia-mount", "vmedia-eject", "vmedia-boot"].forEach((id) => {
+      $(id).disabled = state.busy || !mountable || needsFresh;
+    });
+  }
+
+  function noteIntentChanged() {
+    state.intentVersion += 1;
+    clearBootEvidence();
+    renderControls();
+  }
+
+  function ticketFor(extra) {
+    return Object.assign({ version: state.intentVersion }, extra || {});
+  }
+
+  function isCurrent(ticket) {
+    return ticket && ticket.version === state.intentVersion;
   }
 
   async function readStatus() {
     const server = selected();
-    if (!server) return;
+    if (!server || state.busy) return;
+    const ticket = ticketFor({ server: server.server });
     state.busy = true;
     renderControls();
     $("vmedia-status").textContent = "Asking " + server.server + "'s BMC…";
     try {
-      $("vmedia-status").textContent = statusLine(await api("vmedia/" + encodeURIComponent(server.server)));
+      const status = await api("vmedia/" + encodeURIComponent(server.server));
+      if (!isCurrent(ticket)) return;
+      state.bootEvidenceActive = false;
+      renderEvidence(null);
+      $("vmedia-status").textContent = statusLine(status);
+      delete state.staleBoot[server.server];
       showError(null);
     } catch (error) {
+      if (!isCurrent(ticket)) return;
       $("vmedia-status").textContent = "";
       showError(error);
+    } finally {
+      state.busy = false;
+      renderControls();
     }
-    state.busy = false;
-    renderControls();
   }
 
   async function act(action) {
     const server = selected();
-    if (!server) return;
-    const body = action === "mount" ? { action, image: $("vmedia-image").value.trim() } : { action };
+    if (!server || state.busy) return;
+    if (freshStateRequired(server)) {
+      showError(new Error("Read the drive successfully before another media change or boot attempt on " + server.server + "."));
+      return;
+    }
+    const image = $("vmedia-image").value.trim();
+    const body = action === "mount" ? { action, image } : { action };
+    const ticket = ticketFor({ server: server.server, action, image });
     state.busy = true;
     renderControls();
     $("vmedia-status").textContent = action === "mount"
@@ -127,21 +207,26 @@
     try {
       const result = await api("vmedia/" + encodeURIComponent(server.server),
         { method: "POST", body: JSON.stringify(body) });
+      if (!isCurrent(ticket)) return;
+      state.bootEvidenceActive = false;
+      renderEvidence(null);
       $("vmedia-status").textContent = action === "mount"
         ? "Inserted " + (result.image || body.image) + (result.note ? " (" + result.note + ")" : "") + "."
         : (result.note ? "Nothing to eject: " + result.note + "." : "Ejected.");
       showError(null);
     } catch (error) {
+      if (!isCurrent(ticket)) return;
       $("vmedia-status").textContent = "";
       showError(error);
+    } finally {
+      state.busy = false;
+      renderControls();
     }
-    state.busy = false;
-    renderControls();
   }
 
   async function boot() {
     const server = selected();
-    if (!server) return;
+    if (!server || state.busy) return;
     const image = $("vmedia-image").value.trim();
     const efi = $("vmedia-efi").checked === true;
     const persistent = $("vmedia-persistent").checked === true;
@@ -149,27 +234,57 @@
       showError(new Error("Enter an ISO URL first."));
       return;
     }
-    if (!root.confirm(bootConfirmation(server.server, image, efi, persistent))) return;
+    if (freshStateRequired(server)) {
+      showError(new Error("Read the drive successfully before another boot attempt on " + server.server +
+        "; never retry an uncertain boot automatically."));
+      return;
+    }
+    const ticket = ticketFor({ server: server.server, image, efi, persistent });
+    // The confirmation and the submitted body use this same captured ticket.  A later server,
+    // image or intent edit cannot silently rebind the mutation to different displayed values.
+    if (!root.confirm(bootConfirmation(ticket.server, ticket.image, ticket.efi, ticket.persistent))) return;
     state.busy = true;
+    state.staleBoot[ticket.server] = true;
+    state.bootEvidenceActive = false;
+    renderEvidence(null);
     renderControls();
     showError(null);
-    $("vmedia-status").textContent = "Inserting the image, setting CD boot, and powering on or resetting " +
-      server.server + "…";
+    $("vmedia-status").textContent = "Submitting one boot command for " + ticket.server +
+      "; no automatic retry will follow.";
+    let discarded = false;
     try {
-      const result = await api("vmedia/" + encodeURIComponent(server.server), { method: "POST",
-        body: JSON.stringify({ action: "boot", image, efi, persistent }) });
-      $("vmedia-status").textContent = bootLine(result);
+      const result = await api("vmedia/" + encodeURIComponent(ticket.server), { method: "POST",
+        body: JSON.stringify({ action: "boot", image: ticket.image, efi: ticket.efi, persistent: ticket.persistent }) });
+      if (!isCurrent(ticket)) {
+        discarded = true;
+        return;
+      }
+      applyBootEvidence(evidenceApi.bootAcceptedEvidence(result, ticket));
     } catch (error) {
-      $("vmedia-status").textContent = "";
-      showError(error);
+      if (!isCurrent(ticket)) {
+        discarded = true;
+        return;
+      }
+      applyBootEvidence(evidenceApi.bootFailureEvidence(error, ticket));
+    } finally {
+      state.busy = false;
+      if (discarded) {
+        $("vmedia-status").textContent = "The previous virtual-media action finished after the displayed server " +
+          "or boot intent changed; its outcome was discarded. Read the drive before acting.";
+      }
+      renderControls();
     }
-    state.busy = false;
-    renderControls();
   }
 
   function chooseServer() {
+    state.intentVersion += 1;
+    clearBootEvidence();
     $("vmedia-image").value = suggestedImage(selected());
     renderControls();
+    if (state.busy) {
+      $("vmedia-status").textContent = "A virtual-media action is still finishing; read this server after it completes.";
+      return;
+    }
     readStatus();
   }
 
@@ -199,6 +314,9 @@
   document.addEventListener("DOMContentLoaded", () => {
     if (!$("vmedia-card")) return;
     $("vmedia-server").addEventListener("change", chooseServer);
+    $("vmedia-image").addEventListener("input", noteIntentChanged);
+    $("vmedia-efi").addEventListener("change", noteIntentChanged);
+    $("vmedia-persistent").addEventListener("change", noteIntentChanged);
     $("vmedia-read").addEventListener("click", readStatus);
     $("vmedia-mount").addEventListener("click", () => act("mount"));
     $("vmedia-eject").addEventListener("click", () => act("unmount"));

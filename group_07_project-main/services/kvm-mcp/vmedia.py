@@ -94,6 +94,29 @@ def allowed(image, sources):
     return False
 
 
+def insertion_state(inserted, image=None, *, inserted_present=True, presence_implies_inserted=False,
+                    image_field_present=False):
+    """Normalize insertion evidence to (inserted, state, reason).
+
+    `inserted` is True/False only for an exact answer. Missing or malformed evidence has state
+    "uncertain", and evidence that cannot agree with itself has state "contradictory"; both use
+    None rather than guessing that the drive is empty. Some interfaces (Supermicro's VM1) expose
+    a device member only while media is attached: for those, `presence_implies_inserted` makes
+    the member's existence positive inserted evidence unless an explicitly empty image field
+    contradicts it."""
+    if isinstance(inserted, bool):
+        if inserted is False and image:
+            return None, "contradictory", "Inserted is false while an image is still reported"
+        return inserted, None, None
+    if inserted_present:
+        return None, "uncertain", "Inserted is present but not a boolean"
+    if presence_implies_inserted:
+        if image_field_present and not image:
+            return None, "contradictory", "the device member exists but its image field is empty while Inserted is missing"
+        return True, None, None
+    return None, "uncertain", "Inserted is missing"
+
+
 # --- Supermicro X9 (ATEN web CGI) ---------------------------------------------
 
 # The X9 web page's own check of the image path (js/utils.js CheckPath in Supermicro's GPL SDK
