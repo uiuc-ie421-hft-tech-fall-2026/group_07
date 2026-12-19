@@ -297,6 +297,17 @@ bool route_delete(struct mg_connection *c, struct mg_http_message *hm, const std
 
 bool iscsi_configured() { return not_configured_reason().empty(); }
 
+void iscsi_rescue_status(struct mg_connection *c,
+                         std::function<void(struct mg_connection *, const cJSON *)> done) {
+    run_deferred(c, {"list", "--rescue"}, [done](struct mg_connection *conn, const HelperResult &result) {
+        if (!conn) return;
+        std::string message;
+        cJSON *listing = result.exit_code == 0 ? parse_output(result, &message) : nullptr;
+        done(conn, listing);
+        cJSON_Delete(listing);
+    });
+}
+
 bool iscsi_handle_http(struct mg_connection *c, struct mg_http_message *hm, bool have_session,
                        const AuthUser &session, const std::string &audit_user) {
     const std::string uri(hm->uri.buf ? hm->uri.buf : "", hm->uri.len);

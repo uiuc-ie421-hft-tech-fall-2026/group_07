@@ -141,7 +141,29 @@ Hardware acceptance remains: BIOS/UEFI PXE, Alpine login, NIC/module discovery, 
 
 ## Integration status
 
-The authenticated boot catalog can register the bundle's `meta.json` boot URL and emits `chain` for it. The isolated `kvm-boot-http` listener serves the script, kernel, modloop, overlay, and package repository at port 8001 when the bundle is deployed to `NETBOOT_RESCUE_ROOT`. Registration is manual and reachability is marked unverified until an operator tests the target boot. `GET /api/netdisk/status` reports the selected backend in `rescue.backend` using the bundle’s `meta.json`. Legacy bundles without metadata use NFS. The rescue checks require a boot bundle with its overlay and either an NFS export configuration or a configured iSCSI service. Verify the actual export or dedicated LUN, mount and reboot persistence separately.
+The authenticated boot catalog can register the bundle's `meta.json` boot URL and emits `chain` for it. The isolated `kvm-boot-http` listener serves the script, kernel, modloop, overlay, and package repository at port 8001 when the bundle is deployed to `NETBOOT_RESCUE_ROOT`. Registration is manual and reachability is marked unverified until an operator tests the target boot.
+
+### Reading the rescue storage checks
+
+Open **Boot → Rescue work storage**. The overview and `GET /api/netdisk/status`
+identify the first missing prerequisite. Checks after a failure remain unknown.
+The hub reads local files and, for a complete iSCSI bundle, runs the helper's
+read-only `list --rescue` query. It never logs in, mounts, formats or writes a marker.
+
+| Observation | What to verify next |
+|---|---|
+| Legacy NFS | A bundle without `meta.json` falls back to NFS. No initiator package evidence is inferred. Check the NFS export and kernel separately. |
+| Invalid manifest | Inspect the backend selector and target configuration. A malformed manifest does not fall back to NFS. |
+| Missing bundle or overlay | Install all boot assets, the repository index and the overlay from the same build. |
+| Missing or unknown initiator package | Verify the build manifest lists an open-iscsi APK and that the file exists. This check does not verify package integrity or kernel support. |
+| Storage configuration or backing unavailable | Check the configured tools, single client and dedicated volume. A configured mount guard must pass. Confirm the actual physical disk independently. |
+| Service or portal unavailable | The daemon must respond and listen only on the boot portal. Check the current address after a lease change. |
+| LUN or initiator mismatch | Confirm the bundle IQN exports the intended backing file as LUN 1 and allows only the designated client. |
+| Exported without a matching session | Check the booted client's source address and rescue initiator identity. A generic boot session cannot satisfy this check. |
+| Ready to validate | Confirm the target mount and the two-boot marker procedure below. Session evidence alone establishes neither. |
+
+Only the approved operator can complete [R06](../../../plans/REMOTE-ACCEPTANCE-2026-12-19.md#r06).
+Keep the writable volume single-writer throughout the trial.
 
 ## Upstream references
 
