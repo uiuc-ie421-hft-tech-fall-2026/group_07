@@ -230,10 +230,33 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertEqual(self.restarted(), ["kvm-web"])
 
     def test_pin_map_change_restarts_web(self):
-        # kvm-web reads config/gpio_pinout.conf from its working directory when it starts.
+        # kvm-web reads config/gpio_pinout.conf from its working directory when it starts
+        # unless the release-independent override exists.
         self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
         self.run_script(str(self.make_tree(self.tmp / "in-b", pins="POWER_PIN=27\n")), "bbb")
         self.assertEqual(self.restarted(), ["kvm-web"])
+
+    def test_gpio_override_stays_outside_releases_and_survives_rollback(self):
+        self.run_script(str(self.make_tree(self.tmp / "in-a")), "aaa")
+        override = self.tmp / "etc-kvm" / "gpio_pinout.conf"
+        self.assertFalse(override.exists(), "activation must not seed a local pinout")
+        contents = "GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:4\nPOWER_PRESS_MS=200\n"
+        override.write_text(contents)
+        override.chmod(0o644)
+
+        self.run_script(str(self.make_tree(self.tmp / "in-b", hub="v2")), "bbb")
+        self.assertEqual(override.read_text(), contents)
+        self.assertEqual(stat.S_IMODE(override.stat().st_mode), 0o600)
+        self.assertIn(f"chown root:root {override}", self.permissions_log.read_text())
+        for name in ("aaa", "bbb"):
+            packaged = self.tmp / "releases" / name / "config" / "gpio_pinout.conf"
+            self.assertNotEqual(packaged.read_text(), contents,
+                                "local pin values must not be copied into a release")
+
+        self.run_script("--rollback")
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual(override.read_text(), contents)
+        self.assertEqual(stat.S_IMODE(override.stat().st_mode), 0o600)
 
     def test_usb_gadget_change_restarts_web_after_usb(self):
         # usb_gadget.sh rebuilds the keyboard and mouse that kvm-web opened when it started.

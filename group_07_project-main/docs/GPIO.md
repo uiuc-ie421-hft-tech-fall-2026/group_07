@@ -2,18 +2,31 @@
 
 Contracts: `plans/API-CATALOG.md`, `plans/03-bios-level-control/`.
 
-## Config (`config/gpio_pinout.conf`)
+## Configuration files and precedence
+
+kvm-web chooses **one complete pinout** at startup:
+
+1. `/etc/kvm/gpio_pinout.conf`, the locally managed override, when the path exists; or
+2. `config/gpio_pinout.conf` under the current release's working directory, when the override is absent.
+
+There is no merge. A present override wins wholesale, even when it disables every pin. This keeps a verified deployment mapping outside the release stream: upgrades, rollback and release pruning neither copy nor overwrite it. Conversely, a malformed override never falls back to packaged example or legacy lines. `KVM_GPIO_PINOUT_OVERRIDE` may point at a different override path for tests and nonstandard offline layouts; production uses `/etc/kvm/gpio_pinout.conf`.
+
+The packaged file is only a default and ships with every pin disabled. Never commit or copy a real site's pin selection into Git. The local override is operator state; `install.sh` and `scripts/activate_release.sh` leave its contents alone and normalize an existing regular file to `root:root` mode `0600`.
+
+### Strict format
+
+The format is one `KEY=VALUE` per line. Blank lines and comments whose first non-space character is `#` are ignored. Inline comments are not part of the grammar. Keys are optional; an omitted pin is disabled, and `PIN=-1` is the explicit disabled form. Keys may appear at most once.
 
 | Key | Meaning |
 |-----|---------|
 | `GPIO_BACKEND` | `auto` (default): `pinctrl` if that tool is on PATH, else `chardev`. `pinctrl`: the Raspberry Pi tool. `chardev`: the Linux GPIO character device, used on the Orange Pi hub. |
 | `GPIO_CHIP` | Chip for bare line numbers with `chardev` (default `gpiochip0`) |
-| `POWER_PIN` | ATX power-button opto (−1 or absent = not wired; there is no default pin) |
-| `RESET_PIN` | Reset button opto (−1 = disabled) |
-| `CMOS_CLEAR_PIN` | CMOS clear opto (−1 = disabled) |
-| `POWER_LED_PIN` | Power-LED sense input (−1 = state always `unknown`) |
-| `POWER_LED_ACTIVE_HIGH` | `1` if LED GPIO reads high when powered on |
-| `POWER_PRESS_MS` / `RESET_PULSE_MS` / `CMOS_PULSE_MS` | Pulse widths |
+| `POWER_PIN` | ATX power-button opto (`-1` or omitted = not wired; there is no default pin) |
+| `RESET_PIN` | Reset button opto (`-1` or omitted = disabled) |
+| `CMOS_CLEAR_PIN` | CMOS clear opto (`-1` or omitted = disabled) |
+| `POWER_LED_PIN` | Power-LED sense input (`-1` or omitted = state always `unknown`) |
+| `POWER_LED_ACTIVE_HIGH` | `1`/`true` if LED GPIO reads high when powered on; `0`/`false` otherwise |
+| `POWER_PRESS_MS` / `RESET_PULSE_MS` / `CMOS_PULSE_MS` | Whole pulse widths from 1 to 5000 ms |
 
 A pin is written one of three ways:
 
@@ -21,7 +34,32 @@ A pin is written one of three ways:
 |---|---|---|
 | Number | `23` | With `pinctrl`, BCM GPIO 23. With `chardev`, line 23 of `GPIO_CHIP`. |
 | Chip and line | `gpiochip1:12` | Line 12 of `/dev/gpiochip1` (`chardev` only) |
-| Line name | `PH9` | The line the kernel names `PH9`, on whichever chip has it (`chardev` only). The name must appear exactly once; a missing or repeated name leaves the pin unusable, and its actions fail with `gpio_error`. |
+| Line name | `PH9` | The line the kernel names `PH9`, on whichever chip has it (`chardev` only). The name must appear exactly once. |
+
+The complete chosen file is parsed before any output is requested. Unknown keys, duplicate keys, empty or truncated values, malformed numbers, an unknown backend, a malformed chip reference, duplicate use of one electrical line, a named line that is missing or ambiguous, and pin forms incompatible with the selected backend all reject the mapping. Rejection disables every GPIO control and sense input; the HTTP actions return `not_configured` and no example or fallback line is pulsed. This fail-closed behavior is deliberate: never "correct" a bad pinout by substituting another line.
+
+### Migrating an existing site pinout
+
+Older installs could only keep deployment wiring by editing `config/gpio_pinout.conf` inside the running checkout or release. Move those values only after the physical mapping has been verified, and only in an approved local service window:
+
+1. Privately save the current effective file outside Git.
+2. Create the override atomically. For example, copy the current effective file to `/etc/kvm/.gpio_pinout.conf.new`, remove comments or lines that do not belong to the verified mapping with a local editor, then:
+
+   ```bash
+   sudo chmod 0600 /etc/kvm/.gpio_pinout.conf.new
+   sudo mv -T /etc/kvm/.gpio_pinout.conf.new /etc/kvm/gpio_pinout.conf
+   ```
+
+   Do not paste real pin numbers into shell history, tickets, commits or chat. The file needs no packaged example lines; omit every disabled pin or set it explicitly to `-1`.
+3. Restart only `kvm-web` in the approved window and inspect its journal. The log must name `local override` as the GPIO config source and must not report a rejected mapping. A rejection leaves controls disabled, so fix the file and restart again rather than editing a release file.
+4. Once the override is proven, remove deployment-specific values from old checkouts and obsolete release trees according to the site's backup policy. Keep the private backup outside Git.
+
+### Upgrade and rollback behavior
+
+- Activating, upgrading, pruning or rolling back a release does not create, copy, delete or rewrite `/etc/kvm/gpio_pinout.conf`. Between releases that understand the override, the same mapping therefore survives unchanged.
+- Rollback to a release **older** than this mechanism is fail-closed unless that old release still contains its own historical local edits: the old software ignores `/etc/kvm/gpio_pinout.conf` and reads only the release's `config/gpio_pinout.conf`. An unmodified old package means every pin is disabled. Verify which behavior the rollback target has before relying on GPIO, and keep BMC/out-of-band recovery available.
+- Rolling back between override-aware releases with different schemas is also fail-closed. If the persistent file uses a key the older parser does not know, that parser rejects the whole file and disables GPIO. Use only keys supported by every override-aware rollback target, or move the override aside before such a rollback.
+- To remove the override, rename `/etc/kvm/gpio_pinout.conf` aside and restart `kvm-web` in an approved window. The packaged file then applies; with the shipped package that means disabled pins. If a checkout or old release still has local edits, those edits become effective again in software that reads the packaged path, so scrub them first when that is not intended.
 
 Idle outputs are driven **high** (button released). Pulses drive **low** then release.
 Every attempted pulse also attempts release after setup, drive-low, or wait errors.

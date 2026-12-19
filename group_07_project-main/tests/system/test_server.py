@@ -121,6 +121,7 @@ class ServerTests(unittest.TestCase):
             "KVM_USB_GADGET_ROOT": str(self.root / "gadget"),
             "KVM_AGENT_CONF": str(self.root / "agent.conf"),
             "KVM_UPLINK_CONF": str(self.root / "uplink.conf"),
+            "KVM_GPIO_PINOUT_OVERRIDE": str(self.root / "etc-kvm" / "gpio_pinout.conf"),
             "LOG_LEVEL": "error",
         })
         env.update(self.SERVER_ENV.get(self._testMethodName, {}))

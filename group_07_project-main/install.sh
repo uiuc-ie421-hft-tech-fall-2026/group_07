@@ -43,6 +43,14 @@ if sudo test -f /etc/kvm/bmc-targets.ini && ! sudo test -L /etc/kvm/bmc-targets.
     sudo chown root:kvmconf /etc/kvm/bmc-targets.ini
     sudo chmod 0640 /etc/kvm/bmc-targets.ini
 fi
+# /etc/kvm/gpio_pinout.conf is the operator's release-independent GPIO override.
+# Never seed or overwrite its site wiring here; only keep an existing regular
+# file private to root, since kvm-web runs as root and release files must stay
+# free of deployment-specific pin numbers.
+if sudo test -f /etc/kvm/gpio_pinout.conf && ! sudo test -L /etc/kvm/gpio_pinout.conf; then
+    sudo chown root:root /etc/kvm/gpio_pinout.conf
+    sudo chmod 0600 /etc/kvm/gpio_pinout.conf
+fi
 sudo find /etc/kvm/secrets -type d -exec chown root:kvmconf {} +
 sudo find /etc/kvm/secrets -type d -exec chmod 2750 {} +
 sudo find /etc/kvm/secrets -type f -exec chown root:kvmconf {} +
