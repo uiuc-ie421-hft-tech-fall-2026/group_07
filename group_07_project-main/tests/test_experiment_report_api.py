@@ -6,10 +6,14 @@ by bench-booted machines, so the tests are about what never gets through.
 
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
 from server_fixture import ServerFixture
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def report(**overrides):
@@ -61,6 +65,38 @@ class ExperimentReportApiTest(unittest.TestCase):
         self.assertEqual(self.post(payload)[0], 201)
         self.token.chmod(0o644)
         self.assertEqual(self.post(payload)[0], 401)
+
+    def test_caddy_mirrors_the_inventory_boot_report_route(self):
+        """The HTTPS entrypoint must reach kvm-web without a browser session and with a trusted client address."""
+        caddy = (ROOT / "config" / "Caddyfile").read_text()
+        for route in ("/api/inventory/report", "/api/experiment/report"):
+            with self.subTest(route=route):
+                match = re.search(rf"(?ms)^\thandle {re.escape(route)} \{{\n(.*?)^\t\}}", caddy)
+                self.assertIsNotNone(match, f"{route} has no unauthenticated Caddy handle")
+                block = match.group(1)
+                self.assertIn("reverse_proxy 127.0.0.1:8000", block)
+                self.assertIn("header_up X-KVM-Boot-IP {remote_host}", block)
+                self.assertNotIn("forward_auth", block)
+
+    def test_activation_creates_the_default_report_store_directory(self):
+        """The default JSONL path must exist on an upgraded hub, not only in tests with an override."""
+        source = (ROOT / "src" / "experiment_report.cpp").read_text()
+        match = re.search(r'"(/var/lib/kvm/[^"]+/reports\.jsonl)"', source)
+        self.assertIsNotNone(match, "experiment_report.cpp has no bounded default store path")
+        directory = str(Path(match.group(1)).parent).replace("\\", "/")
+        declared = set()
+        for line in (ROOT / "system" / "tmpfiles.d" / "kvm.conf").read_text().splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[0] in ("d", "D"):
+                declared.add(fields[1].rstrip("/"))
+        self.assertIn(directory, declared)
+
+    def test_rescue_bench_helpers_keep_linux_line_endings(self):
+        """Extensionless POSIX shell helpers must stay LF-only when WSL runs them from this checkout."""
+        for name in ("rescue-bench", "rescue-bench-report"):
+            with self.subTest(helper=name):
+                data = (ROOT / "images/alpine-rescue/runtime" / name).read_bytes()
+                self.assertNotIn(b"\r\n", data)
 
     def test_rate_limit_applies_per_endpoint(self):
         for _ in range(10):
