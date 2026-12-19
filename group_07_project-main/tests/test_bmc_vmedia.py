@@ -233,6 +233,10 @@ class X9VirtualMediaTest(unittest.TestCase):
             self.driver.mount_virtual_media(vmedia.parse_image("smb://192.168.50.2/vmedia/other.iso"))
         self.assertEqual(caught.exception.kind, "busy")
         self.assertIn(IMAGE, str(caught.exception))
+        # The refusal is not a state change: the exact original attachment is still visible afterwards.
+        status = self.driver.virtual_media_status()
+        self.assertTrue(status["devices"][0]["inserted"])
+        self.assertEqual(status["share"]["image"], IMAGE)
 
     def test_unmount(self):
         self.assertEqual(self.driver.unmount_virtual_media()["note"], "nothing was inserted")
@@ -378,6 +382,9 @@ class RedfishVirtualMediaTest(unittest.TestCase):
         with self.assertRaises(IpmiError) as caught:
             redfish.insert_media(client, vmedia.parse_image("https://10.0.0.5/isos/b.iso"))
         self.assertEqual(caught.exception.kind, "busy")
+        status = redfish.virtual_media_status(client)
+        cd = next(device for device in status["devices"] if device["id"] == "CD1")
+        self.assertEqual((cd["inserted"], cd["image"]), (True, url))
         ejected = redfish.eject_media(client)
         self.assertEqual((ejected["ejected"], ejected["inserted"]), (url, False))
         self.assertEqual(session.writes[-1][1:], ("/redfish/v1/Managers/1/VirtualMedia/CD1/Actions/"
@@ -567,6 +574,10 @@ class X10OemVirtualMediaTest(unittest.TestCase):
         self.assertEqual(caught.exception.kind, "busy")
         self.assertIn(IMAGE, str(caught.exception))
         self.assertEqual(len(session.writes), writes)
+        # The X10 OEM status must still expose the exact original image after the refusal.
+        status = driver.virtual_media_status()
+        self.assertEqual([(device["id"], device["inserted"]) for device in status["devices"]], [("CD1", True)])
+        self.assertEqual(status["share"]["image"], IMAGE)
 
     def test_wrong_path_or_share_is_refused(self):
         session = FakeX10Session(x10_tree())
