@@ -788,10 +788,10 @@
 
 <a id="exp04"></a>
 
-- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
-  - **Implement** — Web surface to propose an experiment, watch runs, read the per-metric verdicts with their numbers, and take the keep/revert decision through the approval machinery.
-  - **Verify** — `node --test` frontend fixtures plus hub gateway tests; role gating assertions.
-  - **Write up** — Operator flow notes, including how inconclusive is presented as an outcome rather than a failure.
+- [x] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Implement** — `web/experiments.html` + `web/experiments.js`: propose form prefilled from the watched machine, run watch with phase progress, per-metric verdicts with median/spread/delta numbers, keep/revert through the same proposal-approval machinery as every other machine action. Viewers see the gated inert form; operators and admins can propose.
+  - **Verify** — 19 fixture and DOM-level tests in `tests/experiments.test.cjs` (one fixture per state, verdict rendering, viewer/operator role gating); the page passes the repository-wide header/id consistency invariants; hub gateway tests green.
+  - **Write up** — [EXPERIMENTS.md](../group_07_project-main/docs/EXPERIMENTS.md): operator flow including how inconclusive is a measurement outcome (noise exceeding the effect), never a failure.
   - [Specific instructions for EXP04](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp04)
 
 <a id="exp05"></a>

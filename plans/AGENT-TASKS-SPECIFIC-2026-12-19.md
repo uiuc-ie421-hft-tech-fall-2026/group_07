@@ -1047,14 +1047,13 @@
 
 <a id="exp04"></a>
 
-- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
-  - **Open** — [`web/servers.js`](../group_07_project-main/web/servers.js) for the per-server surface conventions · [`tests/servers_ui.test.cjs`](../group_07_project-main/tests/servers_ui.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#exp04)
-  - **Baseline** — `node --test tests/servers_ui.test.cjs`
-  - **Implement** — Propose-watch-decide flow with per-metric verdicts and their numbers; inconclusive presented as an outcome, never a failure.
-  - **First step** — Fixture-driven rendering of one experiment in each state before any wiring.
-  - **Check the result** — Viewer/operator/admin role gating; the keep/revert decision reuses the approval machinery rather than a parallel one.
-  - **Verify** — `make test-frontend` plus hub gateway tests.
-  - **Write up** — Operator flow notes.
+- [x] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Open** — [`web/experiments.js`](../group_07_project-main/web/experiments.js) (render logic pure and exported) · [`tests/experiments.test.cjs`](../group_07_project-main/tests/experiments.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#exp04)
+  - **Implement** — Propose-watch-decide flow with per-metric verdicts and their numbers (median, spread, delta, floor); inconclusive rendered as a measurement outcome with an explanation, never a failure. The decision buttons file ordinary proposals (kind `experiment`), so keep/revert rides the existing approval machinery.
+  - **First step** — Fixture-driven rendering of one experiment in each state before any wiring — done: the fixtures drove the render functions before the page logic existed.
+  - **Check the result** — Viewer/operator/admin role gating asserted in DOM-level tests: viewers see an inert gated form, operators the active one; decision buttons carry the machine identity.
+  - **Verify** — `node --test tests/experiments.test.cjs` (19 tests) plus hub gateway tests; the page satisfies the repository-wide topbar/id invariants.
+  - **Write up** — [EXPERIMENTS.md](../group_07_project-main/docs/EXPERIMENTS.md) operator flow notes.
 
 <a id="exp05"></a>
 

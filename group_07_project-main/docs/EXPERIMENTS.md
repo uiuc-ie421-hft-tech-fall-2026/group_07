@@ -1,0 +1,64 @@
+# Measurement experiments: the operator flow
+
+An experiment answers one question about the server the hub's fan controller watches: *does this
+change improve the numbers under a defined workload?* This is the operator-facing flow of the
+experiment loop — the design and its honesty rules live in
+`plans/EXPERIMENT-LOOP-2026-12-19.md`, the bench runner in `images/alpine-rescue/runtime/BENCH.md`.
+Nothing here has run on hardware yet; the flow below is what the product implements, verified
+offline against fakes.
+
+## The shape of it
+
+The Experiments page (`/experiments.html`, linked from the Servers and Hub topbars) is where you
+propose an experiment, watch its runs, read the comparison and take the decision. The machine-touching
+steps — every run's boot, and the confirmation that the change is in effect — are **not** decided
+here: they are proposals on the Hub page, the same approval machinery as BIOS plans and fan tuning.
+The experiments page points there; it never reimplements approvals.
+
+## Proposing
+
+You pick the workload (cpu-burn, mem-burn or idle), the bench image (a netboot image id), how many
+runs per arm (1–4; more runs separate signal from noise better), and what the change is — manual
+(a person applies it), a BIOS or fan-tuning plan, or none (a no-op experiment measuring run-to-run
+variance — the right first experiment on any machine). The server field is prefilled with the one
+server experiments can bind to: the one the hub's fan controller watches, because its telemetry is
+the measurement channel.
+
+## What happens, step by step
+
+1. **Baseline runs.** For each run the hub opens a boot proposal on the Hub page. Approving it arms
+   the netboot menu with the bench image (the menu is hub-wide — the proposal text says exactly what
+   that means), points the server's next boot at the network and power-cycles it. On the booted
+   machine **you still start the runner at the console** — the rescue image has no automated launcher
+   yet; the workload spec the run needs is in the experiment record and the proposal text. When the
+   run's report arrives, the hub assembles it with the BMC-side telemetry over the same time windows
+   and validates it before it counts.
+2. **The change.** When the baseline arm is complete, a confirmation proposal waits on the Hub page.
+   You apply the change (or approve it in the plan machinery, which asks its own approval) and then
+   approve the confirmation: the experiment never mutates anything itself.
+3. **Batch runs.** Same boot cycle, now measuring with the change in effect.
+4. **The comparison.** Per-metric verdicts with their numbers: each arm's median, spread and run
+   count, the delta, the noise floor applied, and the verdict — improvement, regression, inconclusive
+   or no-data. Inconclusive is an outcome of a measurement, not a failure. If the experiment record
+   has validation problems the page says so before the verdicts, because they must not be acted on.
+5. **The decision.** Keep, revert or inconclusive — recorded as exactly that: a record. Reverting
+   does not itself roll anything back; the rollback belongs to the change's own machinery, which
+   asks its own approvals.
+
+## When things go wrong
+
+A run whose report never arrives before its deadline, or whose telemetry goes stale mid-run, is
+aborted with the reason recorded — aborted runs never enter comparisons but stay visible in the
+attempt history, evidence attached. After any failure the experiment **parks**: nothing re-asks or
+re-boots on its own. You read what happened, then retry the step or abandon the experiment. There is
+no automatic retry anywhere in the loop, because after something went wrong the honest question is
+whether trying again even makes sense.
+
+## What is not built yet
+
+- In production the netboot write is refused by kvm-web (the monitor token is read-only by design
+  and there is no service-write grant for it). The refusal aborts the boot attempt with the exact
+  reason recorded — experiments cannot actually boot anything until that grant exists.
+- Experiments bind to the single fan-controlled server. Multi-server experiments need per-server
+  telemetry first.
+- Thermal tuning integration (suggestions validated by measurement) is EXP05, after this UI.
