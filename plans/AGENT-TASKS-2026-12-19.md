@@ -371,10 +371,11 @@
 
 <a id="med04"></a>
 
-- [ ] **MED04 · Test a second vendor without promising console support** · P2 · After [MED03](#med03)
+- [x] **MED04 · Test a second vendor without promising console support** · P2 · After [MED03](#med03)
   - **Implement** — Use `services/kvm-mcp/dell.py`, `redfish.py` and `tests/test_bmc_fallbacks.py` for a sanitized non-Supermicro fixture. Exercise discovery, power state, inventory, SEL and media capability selection. Leave unsupported console dialects unavailable.
   - **Verify** — `make test-bmc-mcp test-bmc-video`. No ATEN traffic to a configured incompatible driver. Missing links degrade one capability only.
   - **Write up** — Supported methods, unsupported rows and physical vendor needed for acceptance.
+  - **Result · 2026-12-19** — [#105](https://github.com/ShadoHax/ie421fa26/issues/105) adds a sanitized Dell-like fixture with one system, one manager and one SEL event. Discovery selects the Dell driver without a console endpoint; unreachable IPMI now falls back to Redfish inventory as it already did for power, sensors and SEL, with Redfish inventory/log reads labeled `source: "redfish"` and hardware profiles preserving that label instead of misclassifying the fallback as FRU. Standard media keeps the collection-supplied `CD` identity without reading system-owned media unnecessarily; a missing collection is unsupported and a malformed member is unavailable while power, inventory and SEL remain readable. The incompatible driver produces zero ATEN logins or sessions. `make test-bmc-mcp` passed 185 tests, `make test-bmc-video` passed 107 and `test_hardware_profile` passed 32. No physical non-Supermicro vendor actuation or acceptance is claimed.
   - [Specific instructions for MED04](AGENT-TASKS-SPECIFIC-2026-12-19.md#med04)
 
 <a id="boot"></a>

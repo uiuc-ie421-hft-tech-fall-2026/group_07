@@ -149,6 +149,19 @@ class InventoryTest(ProfileCase):
         self.now += hw.OBSERVE_EVERY_S
         self.assertEqual(self.profiles.supply_inventory("bare"), ([], None))
 
+    def test_redfish_fallback_inventory_keeps_its_source(self):
+        def call(name, arguments, caller=None):
+            self.assertEqual(name, "get_inventory")
+            return {"server": "x9", "source": "redfish",
+                    "fru": {"Product Manufacturer": "Dell Inc.", "Product Name": "PowerEdge R730xd"}}, []
+
+        self.hub.call = call
+        self.hub.drivers["x9"] = types.SimpleNamespace(family="dell")
+        self.profiles.after_check("x9", {"state": "ok"})
+        field = self.profiles.view("x9")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"], field["state"]),
+                         ("PowerEdge R730xd", "redfish", "known"))
+
     def test_population_never_sets_slot_limits_and_manual_edits_win(self):
         info = supermicro.parse_smbios(populated_xml())
         self.hub.call = lambda *a, **kw: ({"smbios": info}, [])

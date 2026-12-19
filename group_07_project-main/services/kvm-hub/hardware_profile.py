@@ -828,8 +828,9 @@ class HardwareProfiles:
         identity = found.get("identity") or {}
         fru = {**(identity.get("fru") or {}), **(result.get("fru") or {})}
         info = result.get("smbios") or {}
-        source = "redfish" if (self.hub.drivers.get(server) and
-                               getattr(self.hub.drivers[server], "family", "") == "redfish") else "fru"
+        source = result.get("source") or ("redfish" if (self.hub.drivers.get(server) and
+                                                        getattr(self.hub.drivers[server], "family", "") == "redfish")
+                                          else "fru")
         add("board_model", clean_text(fru.get("Board Product")) or clean_text(fru.get("Board Part Number")),
             source, **read_now)
         add("chassis_model", clean_text(fru.get("Chassis Part Number")), source, **read_now)

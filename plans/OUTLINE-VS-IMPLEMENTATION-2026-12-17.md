@@ -53,7 +53,7 @@ rest of this document measures.
 | BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
 | Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) [INV01 #60](https://github.com/ShadoHax/ie421fa26/issues/60) offline fixtures now cover explicit unique binding, missing or duplicated IDs, FRU/SMBIOS conflict evidence and scan-timeout preservation; no deployment or live capture is claimed. |
 
-**Verdict: beyond-specification complete on Supermicro; the SOL UI surface is built but still needs live browser-path verification. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
+**Verdict: beyond-specification complete on Supermicro; the SOL UI surface is built but still needs live browser-path verification. MED04 ([#105](https://github.com/ShadoHax/ie421fa26/issues/105)) proves offline that Dell-like Redfish fallback keeps power/inventory/SEL readable while missing or malformed media degrades only media and no ATEN console session is attempted. Multi-vendor remains fixture-backed, not hardware-accepted (Dell management exists, no console dialect).**
 
 ### 3. BIOS-Level GPIO — *"Opto-isolated GPIO for power, reset, CMOS-clear; power-LED read; software interlock."*
 
