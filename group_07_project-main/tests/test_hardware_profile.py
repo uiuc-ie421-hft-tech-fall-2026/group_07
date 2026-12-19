@@ -163,6 +163,18 @@ class InventoryTest(ProfileCase):
         self.assertEqual((field["value"], field["source"], field["state"]),
                          ("PowerEdge R730xd", "redfish", "known"))
 
+    def test_blank_product_name_falls_back_to_the_part_number(self):
+        def call(name, arguments, caller=None):
+            self.assertEqual(name, "get_inventory")
+            return {"server": "x9", "source": "redfish",
+                    "fru": {"Product Name": "  ", "Product Part Number": "0TEST"}}, []
+
+        self.hub.call = call
+        self.profiles.after_check("x9", {"state": "ok"})
+        field = self.profiles.view("x9")["fields"]["system_model"]
+        self.assertEqual((field["value"], field["source"], field["state"]),
+                         ("0TEST", "redfish", "known"))
+
     def test_redfish_fallback_does_not_relabel_cached_fru_evidence(self):
         def call(name, arguments, caller=None):
             self.assertEqual(name, "get_inventory")

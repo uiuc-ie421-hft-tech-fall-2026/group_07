@@ -838,10 +838,12 @@ class HardwareProfiles:
             # The current scan wins for a key it really returned. Keys it did not return keep
             # their cached detection provenance instead of borrowing the current scan's source.
             for key in keys:
-                if key in result_fru:
-                    return clean_text(result_fru.get(key)), source
-                if key in identity_fru:
-                    return clean_text(identity_fru.get(key)), identity_source
+                value = clean_text(result_fru.get(key))
+                if value:
+                    return value, source
+                value = clean_text(identity_fru.get(key))
+                if value:
+                    return value, identity_source
             return None, source
 
         board, board_source = fru_reading("Board Product", "Board Part Number")
