@@ -409,12 +409,17 @@ def parse_targets(text):
     current = None
     section = ""
     lun = None
+    lun_readonly = None
+    lun_swp = None
     for line in text.splitlines():
         header = re.match(r"^Target (\d+): (\S+)\s*$", line)
         if header:
             current = {"tid": int(header.group(1)), "sessions": 0, "acl": [], "backing": [],
-                       "lun_numbers": [], "clients": [], "peers": [], "duplicate": header.group(2) in targets}
+                       "lun_numbers": [], "write_protected": [], "clients": [], "peers": [],
+                       "duplicate": header.group(2) in targets}
             lun = None
+            lun_readonly = None
+            lun_swp = None
             targets[header.group(2)] = current
             section = ""
             continue
@@ -433,6 +438,12 @@ def parse_targets(text):
             current["peers"].append(stripped.partition(":")[2].strip())
         elif section == "LUN information:" and stripped.startswith("LUN:"):
             lun = stripped.partition(":")[2].strip()
+            lun_readonly = None
+            lun_swp = None
+        elif section == "LUN information:" and stripped.startswith("Readonly:"):
+            lun_readonly = stripped.rpartition(":")[2].strip() == "Yes"
+        elif section == "LUN information:" and stripped.startswith("SWP:"):
+            lun_swp = stripped.rpartition(":")[2].strip() == "Yes"
         elif section == "ACL information:":
             current["acl"].append(stripped)
         elif section == "LUN information:" and stripped.startswith("Backing store path:"):
@@ -440,6 +451,7 @@ def parse_targets(text):
             if path and path != "None":
                 current["backing"].append(path)
                 current["lun_numbers"].append(lun)
+                current["write_protected"].append(lun_readonly is not False or lun_swp is not False)
     return targets
 
 

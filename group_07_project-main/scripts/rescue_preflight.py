@@ -90,7 +90,8 @@ def inventory():
         target = targets.get(iqn)
         if not target or not info.st_size or info.st_nlink != 1 or backings[info.st_dev, info.st_ino] != 1:
             continue
-        if target["backing"] == [str(path)] and target["lun_numbers"] == [str(iscsi.DISK_LUN)]:
+        if (target["backing"] == [str(path)] and target["lun_numbers"] == [str(iscsi.DISK_LUN)]
+                and target.get("write_protected") == [False]):
             observed["exports"][iqn] = target
     return observed
 

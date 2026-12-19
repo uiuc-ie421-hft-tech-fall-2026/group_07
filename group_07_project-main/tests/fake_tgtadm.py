@@ -55,7 +55,10 @@ def main(argv):
             print("    LUN information:\n        LUN: 0\n            Type: controller")
             print("            Backing store type: null\n            Backing store path: None")
             for lun, path in sorted(item["luns"].items()):
-                print(f"        LUN: {lun}\n            Type: disk\n            Backing store type: rdwr")
+                readonly = "Yes" if item.get("readonly") else "No"
+                swp = "Yes" if item.get("swp") else "No"
+                print(f"        LUN: {lun}\n            Type: disk\n            Readonly: {readonly}\n            SWP: {swp}")
+                print(f"            Backing store type: rdwr")
                 print(f"            Backing store path: {path}")
             print("    Account information:\n    ACL information:")
             for address in item["acl"]:

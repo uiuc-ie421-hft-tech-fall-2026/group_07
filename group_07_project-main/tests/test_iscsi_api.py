@@ -256,7 +256,8 @@ class IscsiApiTest(unittest.TestCase):
         run("backing", dict(plan, backing_uuid=ROOT_UUID))
         run("lun", dict(plan, lun=True))
         for key, value, reason in (("acl", [client, "192.168.66.21"], "initiator"), ("sessions", 1, "idle"),
-                                   ("luns", {"2": str(image)}, "lun"), ("iqn", iqn + "-other", "lun")):
+                                   ("luns", {"2": str(image)}, "lun"), ("iqn", iqn + "-other", "lun"),
+                                   ("readonly", True, "lun"), ("swp", True, "lun")):
             self.state.write_text(json.dumps({**state, "targets": {"1": {**target, key: value}}}))
             run(reason)
         self.state.write_text(json.dumps({"down": True}))
