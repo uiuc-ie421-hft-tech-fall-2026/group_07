@@ -57,7 +57,7 @@ both **Live** today.
 
 | ID | Deliverable | Degree | Notes |
 |---|---|---|---|
-| P1 | Hub services on the Orange Pi 4 Pro | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) found release `a19176d14592` active, including the configured capability code. BMC sidecar running but disabled at startup. Verify reboot recovery separately. |
+| P1 | Hub services on the Orange Pi 4 Pro | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) found release `a19176d14592` active, including the configured capability code. BMC sidecar running but disabled at startup. Verify reboot recovery separately. [REL03 #33](https://github.com/ShadoHax/ie421fa26/issues/33) Offline cleanup fixtures retained release A (128 KiB) for an unchanged service, reclaimed it after stop and deferred pruning on lookup failure. |
 | P2 | Capture node publishing video to hub | **Partial** | Pi 3B+ node software and mediamtx relay exist; receiver is unauthenticated by design-for-now; capture hardware absent — this is the single most blocking hardware gap (gates M5/M7/M8). |
 | P3 | Pico UART HID transport | **Partial** | Firmware 1.1 with status frames + absolute pointer written and host-tested; never run on a Pico; needs GP0 wired to hub RX. T1 (hub's own USB device mode) may obsolete it. |
 | P4 | Motherboard pins with release-on-silence | **Partial** | Backend written, untested on the hub. |

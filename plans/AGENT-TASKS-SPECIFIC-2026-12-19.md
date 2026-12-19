@@ -81,7 +81,7 @@
 
 <a id="rel03"></a>
 
-- [ ] **REL03 · Detect services stranded on pruned releases** · P0 · No preceding task
+- [x] **REL03 · Detect services stranded on pruned releases** · P0 · No preceding task
   - **Open** — [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `prune` · [`tests/test_release_deploy.py`](../group_07_project-main/tests/test_release_deploy.py) → `ActivateReleaseTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`
   - **Implement** — In `scripts/activate_release.sh` separate release selection from pruning. Protect a release referenced by a managed live process working directory or executable, with exact resolved paths. Warn and preserve on uncertain ownership. Keep selective restarts.

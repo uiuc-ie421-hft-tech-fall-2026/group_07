@@ -61,7 +61,7 @@
 
 <a id="rel03"></a>
 
-- [ ] **REL03 · Detect services stranded on pruned releases** · P0 · No preceding task
+- [x] **REL03 · Detect services stranded on pruned releases** · P0 · No preceding task
   - **Implement** — In `scripts/activate_release.sh` separate release selection from pruning. Protect a release referenced by a managed live process working directory or executable, with exact resolved paths. Warn and preserve on uncertain ownership. Keep selective restarts.
   - **Verify** — `make test-release-deploy` with fake process roots, retention exceeded, stopped service, similarly prefixed paths, rollback and unchanged stream. Assert no unrelated restart and eventual reclamation.
   - **Write up** — Protected IDs and retained disk cost. The deleted stream cwd is a symptom, not proof of failed video.

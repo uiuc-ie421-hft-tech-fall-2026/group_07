@@ -188,7 +188,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 
 | Later goal | Origin | Degree | Notes |
 |---|---|---|---|
-| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) confirmed release `a19176d14592`. The running BMC sidecar was disabled at startup. |
+| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) confirmed release `a19176d14592`. The running BMC sidecar was disabled at startup. [REL03 #33](https://github.com/ShadoHax/ie421fa26/issues/33) Offline cleanup fixtures retained release A (128 KiB) for an unchanged service, reclaimed it after stop and deferred pruning on lookup failure. |
 | Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
 | Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. |
 | Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. |
