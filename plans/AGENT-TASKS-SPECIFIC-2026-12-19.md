@@ -609,14 +609,14 @@
 
 <a id="disk05"></a>
 
-- [ ] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
-  - **Open** — [`scripts/import_rescue_inventory.py`](../group_07_project-main/scripts/import_rescue_inventory.py) → `import_snapshots` · [`tests/test_rescue_t9_pipeline.py`](../group_07_project-main/tests/test_rescue_t9_pipeline.py) → `T9Pipeline` · [Short card](AGENT-TASKS-2026-12-19.md#disk05)
+- [x] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
+  - **Open** — [`scripts/export_rescue_report.sh`](../group_07_project-main/scripts/export_rescue_report.sh) · [`scripts/import_rescue_report_archive.py`](../group_07_project-main/scripts/import_rescue_report_archive.py) → `validate_transfer` / `stage_transfer` · [`tests/test_rescue_t9_pipeline.py`](../group_07_project-main/tests/test_rescue_t9_pipeline.py) → `T9Pipeline` · [Short card](AGENT-TASKS-2026-12-19.md#disk05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_rescue_t9_pipeline.T9Pipeline`
-  - **Implement** — Design a single-target export of completed inventory, EDAC and clock snapshots from the running rescue to separate staging. Reuse `scripts/import_rescue_inventory.py`, `import_rescue_edac.py` and `import_rescue_clock.py` validation. Start with a manually transferred bounded archive and explicit manifest. Avoid a second mount of the writable LUN.
-  - **First step** — Specify an offline handoff directory with target alias, observation time, relative filenames, sizes and digests. Stage completed files under a new run ID. Validate the whole manifest before calling any of the three importers.
-  - **Check the result** — Feed a partial report, duplicate name, out-of-directory member, wrong digest and a mixed-target bundle. All fail before publication. Import a good set twice and compare the resulting history. No active LUN is mounted by this path.
-  - **Verify** — Test a directory fixture with partial, duplicate, cross-target, symlink and oversized entries. Ensure only completed files reach a new staging tree and no source can choose a destination path.
-  - **Write up** — Manifest schema, exact transfer boundary and retention procedure.
+  - **Implement** — Done: the shell packager reads only canonical completed snapshot files, copies them outside the work tree and seals an uncompressed tar with an explicit manifest; the Python intake validates the whole single-target manifest, exact member set, sizes, digests and reused inventory/EDAC/clock schemas before publishing `<staging>/<run-id>/export/<target>` and invoking the three importers. It performs no mount or block-device access.
+  - **First step** — Done: `kvm-rescue-report/v1` carries `target_alias`, seal `observed_at`, and exactly one relative path, byte size and lowercase SHA-256 for each of inventory, EDAC and clock. Locally generated run IDs and canonical destination names keep the source from choosing a destination.
+  - **Check the result** — Done in the T9 fixture: partial reports, duplicate names, traversal members, wrong digests, mixed targets, symlinks and oversized entries all fail with no staging run or store write; a good archive imported twice appends history only once; nested source names cannot shape the destination.
+  - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_rescue_t9_pipeline.T9Pipeline`; `make test-rescue` for the surrounding suite.
+  - **Write up** — Done in [docs/INVENTORY.md](../group_07_project-main/docs/INVENTORY.md#manual-archive-intake-for-a-block-backed-rescue): schema, exact manual boundary and whole-run retention. Provenance remains DISK06 and live/manual acceptance remains R09.
 
 <a id="disk06"></a>
 

@@ -36,7 +36,7 @@ rest of this document measures.
 | PXE/UEFI-HTTP boot into Alpine diskless, Debian Live, memtest86+, Clonezilla | **Partial**, partially live | Alpine rescue RAM bundle live-booted on the X9 (T8d); internet Debian installer and Ubuntu 26.04 installer booted live (T8b/T8c). memtest86+ and Clonezilla not yet live-booted. |
 | Images run from RAM, no residual dependency | **Live** | For the rescue bundle (T8d). |
 | Pick image via `/api/boot-images` + Boot tab | **Live** | Catalog used in the live December boots. |
-| Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live; NFS blocked — vendor kernel has no NFSD. |
+| Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live; NFS blocked — vendor kernel has no NFSD. DISK05 adds offline-tested manual export/intake of completed inventory, EDAC and clock report archives without mounting the active writable LUN; automated transfer, provenance and hardware acceptance remain open. |
 | Boot select audit-logged | **Built** | Mutating-API audit coverage. [BOOT01 #58](https://github.com/ShadoHax/ie421fa26/issues/58) offline fixtures show `netboot_request`/`submitted` is a receipt rather than an outcome; anonymous firmware fetches carry no user identity. |
 | `GET\|PATCH /api/netboot` without colliding with `/api/files` | **Live** | In the baseline table, proxy-mode live boots used it. |
 

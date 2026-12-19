@@ -457,10 +457,10 @@
 
 <a id="disk05"></a>
 
-- [ ] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
-  - **Implement** — Design a single-target export of completed inventory, EDAC and clock snapshots from the running rescue to separate staging. Reuse `scripts/import_rescue_inventory.py`, `import_rescue_edac.py` and `import_rescue_clock.py` validation. Start with a manually transferred bounded archive and explicit manifest. Avoid a second mount of the writable LUN.
-  - **Verify** — Test a directory fixture with partial, duplicate, cross-target, symlink and oversized entries. Ensure only completed files reach a new staging tree and no source can choose a destination path.
-  - **Write up** — Manifest schema, exact transfer boundary and retention procedure.
+- [x] **DISK05 · Transport completed reports off a block-backed rescue** · P1 · After [DISK02](#disk02)
+  - **Implement** — `scripts/export_rescue_report.sh` seals the three canonical completed snapshots into a bounded uncompressed tar without writing work storage; `scripts/import_rescue_report_archive.py` validates the explicit single-target manifest, member set, sizes, digests and payload schemas before publishing a locally named staging run and calling the three existing importers. The transfer remains manual; nothing mounts the active or a second writable LUN.
+  - **Verify** — `PYTHONPATH=tests python3 -m unittest -v test_rescue_t9_pipeline.T9Pipeline` covers a good archive imported twice, nested source names forced to canonical destinations, partial reports, duplicate members, traversal, wrong digests, mixed targets, symlinks, oversized entries, and packaging refusal for partial reports or output inside work storage. Publication is empty after each rejection.
+  - **Write up** — [Manual archive intake](../group_07_project-main/docs/INVENTORY.md#manual-archive-intake-for-a-block-backed-rescue) records the manifest schema, transfer boundary and retention procedure. Provenance remains DISK06; manual/hardware acceptance remains R09.
   - [Specific instructions for DISK05](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk05)
 
 <a id="disk06"></a>

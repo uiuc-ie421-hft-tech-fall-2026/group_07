@@ -69,6 +69,57 @@ On the hub, mount the matching rescue export at its reviewed server path (normal
 
 The importer reads only regular `inventory.json` files in slug-named target directories, refuses symlinks and oversized files, validates the target ID and bounded DMI fields, and appends only observations newer than the latest stored observation for that machine. Imported records have `recorded_by: rescue_nfs`. Manual imports remain available; a newer manual review is not replaced by an older rescue snapshot. NFS `sec=sys` and the isolated boot network do not independently authenticate a target, so treat the imported fields as observations.
 
+## Manual archive intake for a block-backed rescue
+
+When `/work` is a dedicated iSCSI ext4 LUN, the hub must not mount that active writable LUN just to read reports. The first block-backed transport is therefore an explicit, manually transferred tar archive. The archive is the complete transfer boundary: no network listener, SSH service, hub-side mount, target power action or write to the active LUN is part of this path.
+
+`scripts/export_rescue_report.sh` is the packaging helper. Run it as
+
+```sh
+sh /tmp/export_rescue_report.sh /work <target-alias> /tmp/<target-alias>-report.tar
+```
+
+after copying the helper into the rescue through a reviewed manual channel, or run the same script from a checkout against a reviewed offline copy whose layout is `<work>/<target-alias>/`. It reads only the three canonical completed files `inventory.json`, `edac.json` and `clock.json`; those names are the completion boundary because `rescue-work` publishes each one by renaming a temporary file. Run `rescue-work status` first and do not rerun a collector while packaging: the tiny copy is consistent only because the operator keeps that manual quiescent boundary. The helper copies the files into `/tmp`, writes a manifest there, creates one uncompressed tar archive of at most 65536 bytes, and refuses a missing file, symlink, empty or oversized snapshot, unsafe target or output path, and any output inside the work tree. It never creates a mount and never writes the work tree. The helper is not yet integrated into the Alpine runtime or any network transfer mechanism; copying the helper or the loose files into position and copying the resulting archive to the hub are deliberate manual steps outside the product path.
+
+The archive contains exactly `manifest.json` plus the three listed payload members. Manifest version `kvm-rescue-report/v1` has exactly these top-level keys:
+
+```json
+{
+  "format": "kvm-rescue-report/v1",
+  "target_alias": "x9-lab",
+  "observed_at": "2026-12-19T12:00:03Z",
+  "files": [
+    {"kind": "inventory", "path": "inventory.json", "size": 700, "sha256": "64 lowercase hex digits"},
+    {"kind": "edac", "path": "edac.json", "size": 700, "sha256": "64 lowercase hex digits"},
+    {"kind": "clock", "path": "clock.json", "size": 700, "sha256": "64 lowercase hex digits"}
+  ]
+}
+```
+
+`observed_at` is the UTC time when the complete triple was sealed. The `observed_at` inside each payload remains the observation time used for history. A payload path is a relative archive member name of at most four ASCII-safe components; it is only a lookup key, never a destination. Each payload is 1–8192 bytes. The intake rejects extra or missing members, duplicate names, directory/link/device members, sparse or traversal paths, malformed JSON with duplicate object keys, wrong sizes or digests, oversized entries, unsupported manifest versions, mixed target IDs, and timestamps more than a day ahead of the hub. It validates the complete manifest and all three payloads with the same validators used by the NFS importers before publishing anything.
+
+On the hub, copy only the archive into a reviewed handoff location and run, for example,
+
+```sh
+sudo python3 /opt/pikvm/scripts/import_rescue_report_archive.py /root/x9-lab-report.tar \
+  --staging-root /var/lib/kvm/rescue-report-staging
+```
+
+The importer never opens the source work directory or block device. After validation it creates a locally generated run directory shaped as
+
+```text
+<staging-root>/<run-id>/
+  intake.json
+  manifest.json
+  export/<target-alias>/inventory.json
+  export/<target-alias>/edac.json
+  export/<target-alias>/clock.json
+```
+
+The staging tree appears only after all payload files have been written under intake-controlled names. `intake.json` records the run ID, archive and manifest digests, source member names and canonical destinations. The three existing importers then read only this new `export` directory. Reimporting the same archive creates another retained run for audit but appends no duplicate history because the importers accept only newer observation times.
+
+There is no automated retention or systemd timer for this manual path yet. Keep a run directory until its intake receipt, imported histories and operator review have been checked; then prune whole run directories by age or space policy. Do not delete individual payload files from a retained run. Provenance is intentionally still incomplete: the current store writers mark these records `rescue_nfs` until the follow-on provenance work distinguishes the archive transport, so this path is suitable only for offline validation and supervised manual use until that distinction lands.
+
 ## Read-only BMC comparison
 
 An authenticated `GET /hub/api/inventory/bmc/<server>` reads the configured

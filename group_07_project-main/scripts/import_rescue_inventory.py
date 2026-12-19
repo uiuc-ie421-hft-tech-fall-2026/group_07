@@ -33,6 +33,10 @@ def snapshot(root_fd, machine_id):
     finally:
         os.close(directory)
     raw = json.loads(payload)
+    return validate(raw, machine_id)
+
+
+def validate(raw, machine_id):
     if not isinstance(raw, dict) or raw.get("machine_id") != machine_id or raw.get("source") != "linux_dmi":
         raise ValueError("snapshot identity or source does not match its directory")
     observed = raw.get("observed_at")
