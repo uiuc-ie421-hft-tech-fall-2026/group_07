@@ -860,7 +860,7 @@
 
 <a id="inv07"></a>
 
-- [ ] **INV07 · Exercise real rack layout round trips** · P2 · No preceding task
+- [x] **INV07 · Exercise real rack layout round trips** · P2 · No preceding task
   - **Open** — [`services/kvm-hub/racks.py`](../group_07_project-main/services/kvm-hub/racks.py) → `parse_version` · [`web/rack.js`](../group_07_project-main/web/rack.js) · [`tests/test_racks.py`](../group_07_project-main/tests/test_racks.py) · [Short card](AGENT-TASKS-2026-12-19.md#inv07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_racks`
   - **Implement** — In `services/kvm-hub/racks.py`, `web/rack.js` and `web/rack_3d.js` test one shared physical layout, two BMCs, peripherals and legacy `@console`. Respect revision conflicts and admin-only edits. Preserve explicit target on navigation.

@@ -645,7 +645,7 @@
 
 <a id="inv07"></a>
 
-- [ ] **INV07 · Exercise real rack layout round trips** · P2 · No preceding task
+- [x] **INV07 · Exercise real rack layout round trips** · P2 · No preceding task
   - **Implement** — In `services/kvm-hub/racks.py`, `web/rack.js` and `web/rack_3d.js` test one shared physical layout, two BMCs, peripherals and legacy `@console`. Respect revision conflicts and admin-only edits. Preserve explicit target on navigation.
   - **Verify** — `make test-hub-gateway` and `node --test tests/rack_ui.test.cjs`. Test overlapping U ranges, simultaneous saves, unplaced count and 2D/3D click-through. The shortcut is never a third server.
   - **Write up** — Layout version, visible counts and R09 walkthrough.
