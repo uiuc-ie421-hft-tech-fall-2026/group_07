@@ -74,7 +74,7 @@ rest of this document measures.
 | HTTPS only, HTTP redirects | **Live** | Caddy TLS fronting everything. |
 | Unauthenticated clients cannot actuate | **Live** | No-cookie sweep and viewer-role 403 sweep passed live. |
 | Every mutation audit-recorded | **Live** | Including interrupted-upload audits and actor attribution. |
-| Site failure → 5G + WireGuard still reaches dashboard | **Partial** | kvm-uplink software built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
+| Site failure → 5G + WireGuard still reaches dashboard | **Partial** | kvm-uplink software built; stale-evidence replay and service-path namespace tests pass offline; never tested with a real modem, VPS, WireGuard handshake or dashboard path. |
 | Dashboard composition (video+power+boot+history) | **Deployed** | Exists and exceeds the sketch (fleet grid, rack views, per-server focus). |
 
 **Verdict: security half fully live; uplink half is untested software waiting on a modem/VPS decision.**
@@ -160,7 +160,7 @@ rest of this document measures.
 | Quick-test catalog wired to tools | **Built** | LED/sensors/memtest/PXE/SEL test wiring exists. |
 | Opt-in optimization mode with snapshots + per-batch approval | **Built** | The one criterion the feature README itself checks off (2026-12-15, fakes only). |
 | Fan/thermal awareness integrated in both modes | **Built** | Optimize mode reads the identity-checked controller policy and faults into plan warnings; fake-tested only, with no live plan run. |
-| Supervised experiment loop: snapshot, small batch, benchmark measurement, keep/revert | **Not built**, first slices landing | The design's step 4 — the part that makes it optimization rather than static comparison. Being built as the experiment loop ([EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md), issue #49): EXP01 domain model + comparison engine, EXP02 bench workload runner + report ingestion and EXP03 approval-gated run orchestration landed 2026-12-19, all offline-tested only — the loop exists end to end against fakes. No UI, no kvm-web netboot-write grant, no live runs yet — the acceptance criterion remains unreachable until those land. |
+| Supervised experiment loop: snapshot, small batch, benchmark measurement, keep/revert | **Built**, offline only | The design's step 4 — the part that makes it optimization rather than static comparison. Being built as the experiment loop ([EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md), issue #49): EXP01 domain model + comparison engine, EXP02 bench workload runner + report ingestion, EXP03 approval-gated run orchestration and EXP04 propose/watch/decide web UI landed 2026-12-19, all offline-tested only — the loop exists end to end against fakes, operator surface included. No kvm-web netboot-write grant, no live runs yet — the acceptance criterion remains unreachable until those land. |
 
 **Verdict: the approval/apply/verify scaffolding is the most complete agent feature, but the optimization core — measured before/after evidence — only started landing 2026-12-19 and has no live runs.**
 

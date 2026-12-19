@@ -567,6 +567,8 @@ class RouteTest(OrchestratorCase):
         status, payload = self.orchestrator.route("GET", "experiments", lambda: {}, "alice", "viewer")
         self.assertEqual(status, 200)
         self.assertIn("experiments", payload)
+        # The propose form's server prefill: the fan-controlled machine the experiments bind to.
+        self.assertEqual((payload.get("watches") or {}).get("target"), "x9")
         status, _ = self.orchestrator.route("POST", "experiments", lambda: {}, "alice", "viewer")
         self.assertEqual(status, 403)
         self.advance(60, poll=False)

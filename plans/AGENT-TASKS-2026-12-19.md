@@ -156,10 +156,10 @@
 
 <a id="net05"></a>
 
-- [ ] **NET05 · Verify failover with a stale status file** · P2 · No preceding task
-  - **Implement** — Extend `tests/test_uplink_failover.py` around `scripts/uplink_failover.py`. Replay external route change, dead tunnel peer, stale handshake, recovery hysteresis and restart. Check health rather than link carrier alone.
-  - **Verify** — `make test-uplink` including the isolated namespace case. Time switch and restoration independently, report any skipped privileged case. Preserve the primary management route.
-  - **Write up** — Namespace timing and exact remaining modem/peer experiment.
+- [x] **NET05 · Verify failover with a stale status file** · P2 · No preceding task
+  - **Implement** — `scripts/uplink_failover.py` now discards restart-stale hysteresis counts, reconciles saved selections with the real endpoint route and requires a fresh path-qualified WireGuard handshake before reporting configured-tunnel health. `tests/test_uplink_failover.py` replays external route change, dead tunnel peer, stale handshake, recovery hysteresis and restart with independent clock/probe/gateway/route/handshake evidence.
+  - **Verify** — `make test-uplink` passed 14/14 in the mandatory Ubuntu-22.04 hook, including the isolated namespace case. Switch and restoration were timed independently against real TCP services; no privileged case skipped and the primary management route was unchanged.
+  - **Write up** — [UPLINK-FAILOVER.md](../group_07_project-main/docs/UPLINK-FAILOVER.md) records the semantics and tested boundary. Real modem/peer recovery remains R14.
   - [Specific instructions for NET05](AGENT-TASKS-SPECIFIC-2026-12-19.md#net05)
 
 <a id="ui"></a>
@@ -789,10 +789,10 @@
 
 <a id="exp04"></a>
 
-- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
-  - **Implement** — Web surface to propose an experiment, watch runs, read the per-metric verdicts with their numbers, and take the keep/revert decision through the approval machinery.
-  - **Verify** — `node --test` frontend fixtures plus hub gateway tests; role gating assertions.
-  - **Write up** — Operator flow notes, including how inconclusive is presented as an outcome rather than a failure.
+- [x] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Implement** — `web/experiments.html` + `web/experiments.js`: propose form prefilled from the watched machine, run watch with phase progress, per-metric verdicts with median/spread/delta numbers, keep/revert through the same proposal-approval machinery as every other machine action. Viewers see the gated inert form; operators and admins can propose.
+  - **Verify** — 19 fixture and DOM-level tests in `tests/experiments.test.cjs` (one fixture per state, verdict rendering, viewer/operator role gating); the page passes the repository-wide header/id consistency invariants; hub gateway tests green.
+  - **Write up** — [EXPERIMENTS.md](../group_07_project-main/docs/EXPERIMENTS.md): operator flow including how inconclusive is a measurement outcome (noise exceeding the effect), never a failure.
   - [Specific instructions for EXP04](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp04)
 
 <a id="exp05"></a>

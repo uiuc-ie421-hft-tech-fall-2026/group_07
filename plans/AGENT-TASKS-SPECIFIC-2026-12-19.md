@@ -209,14 +209,14 @@
 
 <a id="net05"></a>
 
-- [ ] **NET05 · Verify failover with a stale status file** · P2 · No preceding task
-  - **Open** — [`scripts/uplink_failover.py`](../group_07_project-main/scripts/uplink_failover.py) → `once` · [`tests/test_uplink_failover.py`](../group_07_project-main/tests/test_uplink_failover.py) → `RuleTest` · [Short card](AGENT-TASKS-2026-12-19.md#net05)
-  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_uplink_failover.RuleTest`
-  - **Implement** — Extend `tests/test_uplink_failover.py` around `scripts/uplink_failover.py`. Replay external route change, dead tunnel peer, stale handshake, recovery hysteresis and restart. Check health rather than link carrier alone.
-  - **First step** — Inject a clock and script probe, gateway, active route and handshake age independently. Seed a saved backup selection while the actual route is primary. Step across the configured failure and recovery counts one tick at a time.
-  - **Check the result** — The first transient failure should cause no oscillation. A stale backup handshake must not count as recovery. Verify exactly one transition per sustained state change and report elapsed time to an actually reachable service.
-  - **Verify** — `make test-uplink` including the isolated namespace case. Time switch and restoration independently, report any skipped privileged case. Preserve the primary management route.
-  - **Write up** — Namespace timing and exact remaining modem/peer experiment.
+- [x] **NET05 · Verify failover with a stale status file** · P2 · No preceding task
+  - **Open** — [`scripts/uplink_failover.py`](../group_07_project-main/scripts/uplink_failover.py) → `load`/`once` · [`tests/test_uplink_failover.py`](../group_07_project-main/tests/test_uplink_failover.py) → `InjectedEvidenceTest` and `NamespaceFailoverTest` · [Short card](AGENT-TASKS-2026-12-19.md#net05)
+  - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_uplink_failover.RuleTest`; those original rule cases remain in force.
+  - **Implement** — Clock, probe, gateway, active route and handshake age are independently injectable. Restarted services discard saved consecutive failure/recovery counts, reconcile a saved backup selection against the actual primary route, and count a WireGuard handshake as tunnel evidence only when it is fresh and newer than the last path change.
+  - **First step** — Done: the replay seeds a saved backup selection while the real route is primary and steps across configured failure/recovery counts one tick at a time.
+  - **Check the result** — A transient failure causes no oscillation; a dead tunnel peer is unhealthy without flapping; a fresh-looking pre-failover or stale backup handshake is not service recovery; each sustained change writes exactly one transition; only the endpoint `/32` route is written.
+  - **Verify** — `make test-uplink` passed 14/14 in the mandatory Ubuntu-22.04 hook. The privileged namespace case ran, timed backup and primary TCP-service reachability independently, found exactly one transition per sustained change and left the default routes unchanged.
+  - **Write up** — [UPLINK-FAILOVER.md](../group_07_project-main/docs/UPLINK-FAILOVER.md) records the namespace timing method and exact remaining modem/peer experiment boundary.
 
 <a id="ui"></a>
 
@@ -1048,14 +1048,13 @@
 
 <a id="exp04"></a>
 
-- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
-  - **Open** — [`web/servers.js`](../group_07_project-main/web/servers.js) for the per-server surface conventions · [`tests/servers_ui.test.cjs`](../group_07_project-main/tests/servers_ui.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#exp04)
-  - **Baseline** — `node --test tests/servers_ui.test.cjs`
-  - **Implement** — Propose-watch-decide flow with per-metric verdicts and their numbers; inconclusive presented as an outcome, never a failure.
-  - **First step** — Fixture-driven rendering of one experiment in each state before any wiring.
-  - **Check the result** — Viewer/operator/admin role gating; the keep/revert decision reuses the approval machinery rather than a parallel one.
-  - **Verify** — `make test-frontend` plus hub gateway tests.
-  - **Write up** — Operator flow notes.
+- [x] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Open** — [`web/experiments.js`](../group_07_project-main/web/experiments.js) (render logic pure and exported) · [`tests/experiments.test.cjs`](../group_07_project-main/tests/experiments.test.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#exp04)
+  - **Implement** — Propose-watch-decide flow with per-metric verdicts and their numbers (median, spread, delta, floor); inconclusive rendered as a measurement outcome with an explanation, never a failure. The decision buttons file ordinary proposals (kind `experiment`), so keep/revert rides the existing approval machinery.
+  - **First step** — Fixture-driven rendering of one experiment in each state before any wiring — done: the fixtures drove the render functions before the page logic existed.
+  - **Check the result** — Viewer/operator/admin role gating asserted in DOM-level tests: viewers see an inert gated form, operators the active one; decision buttons carry the machine identity.
+  - **Verify** — `node --test tests/experiments.test.cjs` (19 tests) plus hub gateway tests; the page satisfies the repository-wide topbar/id invariants.
+  - **Write up** — [EXPERIMENTS.md](../group_07_project-main/docs/EXPERIMENTS.md) operator flow notes.
 
 <a id="exp05"></a>
 

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Experiments · Management Hub</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script src="ui_prefs.js?v=wake1"></script>
+    <link rel="stylesheet" href="styles.css?v=wake1" />
+    <script src="poll.js?v=snap2" defer></script>
+    <script src="experiments.js?v=exp1" defer></script>
+    <style>
+      body.exp-page { overflow: auto; height: auto; min-height: 100vh; }
+      .exp-main { max-width: 1100px; margin: 0 auto; padding: var(--space-5) var(--space-4) 64px; display: grid; gap: var(--space-4); }
+      .exp-section { background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); display: grid; gap: var(--space-3); }
+      .exp-section h2 { font-size: 15px; font-weight: 600; }
+      .exp-section h3 { font-size: 13px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
+      .exp-lede { color: var(--text-dim); max-width: 75ch; }
+      .exp-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; }
+      .exp-field { display: grid; gap: var(--space-1); color: var(--text-dim); }
+      .exp-field select, .exp-field input, .exp-field textarea {
+        height: var(--control-h); padding: 0 var(--space-2); background: var(--bg-input); color: var(--text);
+        border: 1px solid var(--border); border-radius: var(--radius); font: inherit; min-width: 0; }
+      .exp-card { border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-2); }
+      .exp-card[data-tone="ok"] { border-left-color: var(--ok); }
+      .exp-card[data-tone="warn"] { border-left-color: var(--warn); }
+      .exp-card[data-tone="fault"] { border-left-color: var(--fault); }
+      .exp-card-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+      .exp-card-title { background: none; border: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; padding: 0; }
+      .exp-card-title:hover { text-decoration: underline; }
+      .exp-pill { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap; }
+      .exp-pill[data-tone="ok"] { border-color: var(--ok); color: var(--ok); }
+      .exp-pill[data-tone="warn"] { border-color: var(--warn); color: var(--warn); }
+      .exp-pill[data-tone="fault"] { border-color: var(--fault); color: var(--fault); }
+      .exp-line, .exp-note { color: var(--text-dim); margin: 0; }
+      .exp-pending { color: var(--warn); margin: 0; }
+      .exp-detail-head { display: flex; align-items: center; gap: var(--space-3); }
+      .exp-detail-head h2 { margin: 0; }
+      .exp-detail-note { color: var(--text-dim); margin: 0; }
+      .exp-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--space-3); margin: 0; }
+      .exp-facts dt { color: var(--text-faint); }
+      .exp-facts dd { margin: 0; }
+      .exp-table { width: 100%; border-collapse: collapse; }
+      .exp-table th, .exp-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+      .exp-table th { color: var(--text-faint); font-weight: 500; }
+      .exp-table td[data-tone="ok"] { color: var(--ok); }
+      .exp-table td[data-tone="fault"] { color: var(--fault); }
+      .exp-summary { margin: 0; }
+      .exp-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+      .exp-error { color: var(--fault); }
+      .exp-topbar-link { color: var(--text-dim); text-decoration: none; margin-left: var(--space-3); }
+      .exp-topbar-link:hover { color: var(--text); }
+      .exp-list { display: grid; gap: var(--space-3); }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body class="exp-page" data-page="experiments">
+    <header class="topbar">
+      <div class="brand">
+        <a id="brand-home" class="brand-home" href="/#rack" title="Home: the rack view">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="8" rx="1.5"/>
+          <rect x="2" y="13" width="20" height="8" rx="1.5"/>
+          <line x1="6" y1="7" x2="6.01" y2="7"/>
+          <line x1="6" y1="17" x2="6.01" y2="17"/>
+        </svg>
+        <span class="brand-name">Management Hub</span></a>
+        <span class="machine-title">Experiments</span>
+      </div>
+      <div class="topbar-session">
+        <a class="exp-topbar-link" href="/servers.html">Servers</a>
+        <a class="exp-topbar-link" href="/hub.html">Hub</a>
+        <a class="exp-topbar-link" href="/#console">Back to console</a>
+        <button id="ui-settings-btn" class="icon-btn ui-settings-btn" type="button" title="Settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8-2.8l-.1.1a1.7 1.7 0 0 0-.3-1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+    <main class="exp-main">
+      <p class="exp-lede">A measurement experiment asks one question about the server the hub's fan
+      controller watches: does a change improve the numbers under a defined workload? The hub measures
+      baseline runs and batch runs in a controlled bench image and compares them with explicit noise
+      handling. Every step that touches the machine waits for a person's approval on the Hub page;
+      nothing is automatic. Inconclusive is an outcome of a measurement, never a failure.</p>
+      <p id="experiments-error" class="exp-error" hidden></p>
+
+      <section class="exp-section">
+        <h2>Propose an experiment</h2>
+        <form id="experiment-propose" class="exp-row">
+          <label class="exp-field">Server
+            <input id="exp-server" required maxlength="64" placeholder="the fan-controlled server" />
+          </label>
+          <label class="exp-field">Workload
+            <select id="exp-workload">
+              <option value="cpu-burn/1">cpu-burn/1 — CPU load, power/thermal answer</option>
+              <option value="mem-burn/1">mem-burn/1 — memory bandwidth</option>
+              <option value="idle/1">idle/1 — no load; idle power and thermals</option>
+            </select>
+          </label>
+          <label class="exp-field">Bench image
+            <input id="exp-image" required maxlength="128" placeholder="netboot image id" />
+          </label>
+          <label class="exp-field">Runs per arm
+            <input id="exp-runs" type="number" min="1" max="4" value="2" />
+          </label>
+          <label class="exp-field">Machine id slug
+            <input id="exp-target" maxlength="63" placeholder="as the image reports it" />
+          </label>
+          <label class="exp-field">Change kind
+            <select id="exp-change-kind">
+              <option value="manual">Manual — a person applies it</option>
+              <option value="bios-plan">BIOS plan</option>
+              <option value="thermal-plan">Fan tuning plan</option>
+              <option value="none">None — measure the variance</option>
+            </select>
+          </label>
+          <label class="exp-field" id="exp-change-plan-row" hidden>Plan id
+            <input id="exp-change-plan" maxlength="64" />
+          </label>
+          <label class="exp-field">Change description
+            <input id="exp-change-description" maxlength="500" placeholder="what the person applies" />
+          </label>
+          <label class="exp-field">Note
+            <input id="exp-note" maxlength="500" placeholder="why this experiment" />
+          </label>
+          <button id="exp-propose" type="submit">Propose</button>
+        </form>
+      </section>
+
+      <section class="exp-section">
+        <h2>Experiments</h2>
+        <div id="experiments-list" class="exp-list"></div>
+      </section>
+
+      <section class="exp-section" id="experiment-detail" hidden></section>
+    </main>
+  </body>
+</html>
