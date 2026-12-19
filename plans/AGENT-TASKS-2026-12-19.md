@@ -763,7 +763,7 @@
 
 <a id="ag01"></a>
 
-- [ ] **AG01 · Specify one-server playbook context** · P0 · No preceding task
+- [x] **AG01 · Specify one-server playbook context** · P0 · No preceding task
   - **Implement** — In `../plans/API-CATALOG.md` specify an additive selected target for preview and start, bound to a validated machine and endpoint revision. Compare `services/kvm-hub/diagnostic_run.py` with `playbook.py`. Explicitly separate hub-local power/LED evidence from selected BMC evidence.
   - **Verify** — Write request/response fixtures for two targets, single compatible legacy target, no default, endpoint drift, absent physical link and missing target. Review against `tests/test_playbook.py`.
   - **Write up** — Contract diff with legacy behavior and error states.

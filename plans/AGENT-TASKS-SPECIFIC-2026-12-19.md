@@ -1017,7 +1017,7 @@
 
 <a id="ag01"></a>
 
-- [ ] **AG01 · Specify one-server playbook context** · P0 · No preceding task
+- [x] **AG01 · Specify one-server playbook context** · P0 · No preceding task
   - **Open** — [`services/kvm-hub/diagnostic_run.py`](../group_07_project-main/services/kvm-hub/diagnostic_run.py) → `DiagnosticRun` · [`services/kvm-hub/playbook.py`](../group_07_project-main/services/kvm-hub/playbook.py) → `preview` · [`tests/test_playbook.py`](../group_07_project-main/tests/test_playbook.py) → `PlaybookTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_playbook.PlaybookTest`
   - **Implement** — In `../plans/API-CATALOG.md` specify an additive selected target for preview and start, bound to a validated machine and endpoint revision. Compare `services/kvm-hub/diagnostic_run.py` with `playbook.py`. Explicitly separate hub-local power/LED evidence from selected BMC evidence.
