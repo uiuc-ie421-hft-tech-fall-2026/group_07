@@ -1256,10 +1256,11 @@
 
 <a id="opt03"></a>
 
-- [ ] **OPT03 · Bound the Android IR alternative** · P3 · No preceding task
+- [x] **OPT03 · Bound the Android IR alternative** · P3 · No preceding task
   - **Implement** — Review `../plans/09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md` only for a chosen camera lacking native support. Compare USB passthrough, radiometric access, app permissions and export controls. Keep an unsupported result valid.
   - **Verify** — Using documented capabilities or an isolated fixture, distinguish an image preview from actual temperature samples. No app account or external upload assumed.
   - **Write up** — R3 feasibility or stop decision.
+  - **Result · 2026-12-19** — [Issue #126](https://github.com/ShadoHax/ie421fa26/issues/126) rewrites [04-android-ir-emulator-stretch.md](09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md) as an evidence-bound R3 stop decision: Android Studio's emulator lists USB as unsupported, Genymotion USB passthrough is VirtualBox/x86-limited and account/Internet-dependent, the closed vendor app is not a product dependency, and open physical-Android Tiny1-C apps remain conditional side channels pending source and camera validation. `test_thermal_camera.SourceTest` passed 5/5 offline; no camera, Android device, deployment or live status is claimed.
   - [Specific instructions for OPT03](AGENT-TASKS-SPECIFIC-2026-12-19.md#opt03)
 
 <a id="opt04"></a>

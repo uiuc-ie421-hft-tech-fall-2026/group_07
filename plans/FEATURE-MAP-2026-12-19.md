@@ -84,7 +84,7 @@ This maps the reviewed `1e451cf` code and the `a19176d14592` deployment. Task li
 | S9 · USB extras | Dual gadget LUN and serial ACM are unbuilt optional work. | [USB06](AGENT-TASKS-2026-12-19.md#usb06) [USB07](AGENT-TASKS-2026-12-19.md#usb07) | Later |
 | R1 · chip sparing | Research only. [OPT04 #78](https://github.com/ShadoHax/ie421fa26/issues/78) adds the evidence ladder, remediation separation, and R1 revisit criteria in [02-chip-sparing-mapout.md](08-memory-diagnostics/02-chip-sparing-mapout.md); zero repair tools exist. Avoid unsupported component diagnoses. | [OPT04](AGENT-TASKS-2026-12-19.md#opt04) | None |
 | R2 · JTAG | Feasibility and discovery only; R2 deferred with empty shipped allowlist and offline fake-device checks ([OPT05 #83](https://github.com/ShadoHax/ie421fa26/issues/83)). No real adapter, debug session, or JTAG API exists. | [OPT05](AGENT-TASKS-2026-12-19.md#opt05) | Conditional |
-| R3 · Android IR | Notes only and shelved with S4. | [OPT03](AGENT-TASKS-2026-12-19.md#opt03) | Later |
+| R3 · Android IR | Emulator path stopped and physical-Android side channel deferred by [OPT03 #126](https://github.com/ShadoHax/ie421fa26/issues/126); native Linux capture remains the only product path if S4 reopens. | [OPT03](AGENT-TASKS-2026-12-19.md#opt03) | None unless S4 reopens |
 | R4 · datacenter science | Complete [primer](../group_07_project-main/docs/datacenter-science.md) and [references](../group_07_project-main/docs/references.md). Links rechecked 2026-12-19 ([OPT05 #83](https://github.com/ShadoHax/ie421fa26/issues/83)): 7/7 external URLs HTTP 200, 127 relative links ok. | [OPT05](AGENT-TASKS-2026-12-19.md#opt05) | None |
 
 ## Additional goals beyond the numbered targets
