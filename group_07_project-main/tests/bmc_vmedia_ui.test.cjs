@@ -3,12 +3,36 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { element, documentDouble, settle } = require("./dom_double.cjs");
+const { element, text, documentDouble, settle } = require("./dom_double.cjs");
+const fixtures = require("./vmedia_boot_fixtures.cjs");
 
-test("the BMC tab sends confirmed virtual CD actions through kvm-web", async () => {
-  const ids = ["bmc-vmedia-server", "bmc-vmedia-status", "bmc-vmedia-image", "bmc-vmedia-hint",
-    "bmc-vmedia-insert", "bmc-vmedia-eject", "bmc-vmedia-boot", "bmc-vmedia-efi", "bmc-vmedia-persistent",
-    "bmc-vmedia-refresh"];
+const SOURCE = "smb://hub-vmedia.example/";
+const SERVER = fixtures.SERVER;
+const OTHER = "x10-lab";
+
+function bootPosts(requests) {
+  return requests.filter(([, method, body]) => {
+    if (method !== "POST" || !body) return false;
+    try { return JSON.parse(body).action === "boot"; } catch { return false; }
+  });
+}
+
+function acceptedFor(payload) {
+  return {
+    ...fixtures.acceptedOneTimeReset,
+    server: payload.server,
+    image: payload.image,
+    mount: { ...fixtures.acceptedOneTimeReset.mount, image: payload.image },
+    boot_device: { ...fixtures.acceptedOneTimeReset.boot_device,
+      server: payload.server, persistent: payload.persistent, efi: payload.efi },
+    power: { ...fixtures.acceptedOneTimeReset.power, server: payload.server },
+  };
+}
+
+function installBmcTab(options = {}) {
+  const ids = ["bmc-vmedia-server", "bmc-vmedia-status", "bmc-vmedia-evidence", "bmc-vmedia-image",
+    "bmc-vmedia-intent", "bmc-vmedia-hint", "bmc-vmedia-insert", "bmc-vmedia-eject", "bmc-vmedia-boot",
+    "bmc-vmedia-efi", "bmc-vmedia-persistent", "bmc-vmedia-refresh"];
   const nodes = Object.fromEntries(ids.map((id) => [id, element()]));
   nodes["bmc-vmedia-server"].add = function (option) {
     this.children.push(option);
@@ -17,48 +41,195 @@ test("the BMC tab sends confirmed virtual CD actions through kvm-web", async () 
   const document = documentDouble(nodes);
   const requests = [];
   const confirmations = [];
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/bmc_vmedia.js"), "utf8"), {
+  const controls = {
+    allowBoot: true,
+    bootResponder: options.bootResponder || null,
+  };
+  const sandbox = {
     document,
-    Option: function (label, value) { return { label, value }; },
-    confirm: (text) => { confirmations.push(text); return true; },
-    fetch: async (url, options) => {
-      const method = (options && options.method) || "GET";
-      requests.push([url, method, options && options.body]);
-      let body;
-      if (url === "/hub/api/vmedia") body = { can_mount: true, servers: [{ server: "x9", sources: ["smb://hub/vmedia/"] }] };
-      else if (method === "GET") body = { devices: [{ media_types: ["CD"], inserted: false }] };
-      else {
-        const payload = JSON.parse(options.body);
-        body = payload.action === "boot" ? { image: payload.image,
-          mount: { image: payload.image, inserted: true },
-          boot_device: { device: "cdrom", persistent: payload.persistent, efi: payload.efi },
-          power: { action: "reset", power_before: "on" }, power_before: "on" } : { inserted: payload.action === "mount" };
+    confirm: (text) => { confirmations.push(text); return controls.allowBoot; },
+    fetch: async (url, fetchOptions) => {
+      const method = (fetchOptions && fetchOptions.method) || "GET";
+      requests.push([url, method, fetchOptions && fetchOptions.body]);
+      if (url === "/hub/api/vmedia") {
+        return { ok: true, status: 200, json: async () => ({ can_mount: true,
+          servers: [{ server: SERVER, sources: [SOURCE] }, { server: OTHER, sources: [SOURCE] }] }) };
       }
-      return { ok: true, status: 200, json: async () => body };
+      if (method === "GET") {
+        return { ok: true, status: 200, json: async () => ({ devices: [{ id: "CD1", media_types: ["CD"], inserted: false }] }) };
+      }
+      const payload = JSON.parse(fetchOptions.body);
+      if (payload.action === "mount") return { ok: true, status: 200, json: async () => ({ inserted: true, image: payload.image }) };
+      if (payload.action === "unmount") return { ok: true, status: 200, json: async () => ({ inserted: false }) };
+      if (payload.action === "boot") {
+        if (controls.bootResponder) return controls.bootResponder(payload, url);
+        return { ok: true, status: 200, json: async () => acceptedFor(payload) };
+      }
+      throw new Error("unexpected request " + url);
     },
-  });
-  await document.ready();
-  await settle();
-  assert.equal(nodes["bmc-vmedia-server"].value, "x9");
-  assert.equal(nodes["bmc-vmedia-image"].value, "smb://hub/vmedia/");
-  assert.ok(requests.some(([url]) => url === "/api/bmc/virtual-media?server=x9"));
+  };
+  for (const file of ["vmedia_boot_evidence.js", "bmc_vmedia.js"]) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web", file), "utf8"), sandbox, { filename: file });
+  }
+  return { nodes, document, requests, confirmations, controls };
+}
 
-  nodes["bmc-vmedia-image"].value = "smb://hub/vmedia/rescue.iso";
+async function readyBmcTab(options) {
+  const harness = installBmcTab(options);
+  await harness.document.ready();
+  await settle();
+  return harness;
+}
+
+function evidenceText(nodes) {
+  return text(nodes["bmc-vmedia-evidence"]);
+}
+
+test("the BMC tab sends confirmed media actions and explains an accepted boot without claiming boot success", async () => {
+  const { nodes, requests, confirmations } = await readyBmcTab();
+  assert.equal(nodes["bmc-vmedia-server"].value, SERVER);
+  assert.equal(nodes["bmc-vmedia-image"].value, SOURCE);
+  assert.ok(requests.some(([url]) => url === "/api/bmc/virtual-media?server=" + SERVER));
+  assert.match(nodes["bmc-vmedia-intent"].textContent, new RegExp("server " + SERVER));
+  assert.match(nodes["bmc-vmedia-intent"].textContent, /one-time CD boot override \(next boot only\)/);
+
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
   await nodes["bmc-vmedia-insert"].listeners.click();
   assert.ok(requests.some(([url, method, body]) => url === "/api/bmc/virtual-media" && method === "POST" &&
-    body === JSON.stringify({ server: "x9", action: "mount", image: "smb://hub/vmedia/rescue.iso" })));
+    body === JSON.stringify({ server: SERVER, action: "mount", image: fixtures.IMAGE })));
   await nodes["bmc-vmedia-eject"].listeners.click();
   assert.ok(requests.some(([url, method, body]) => url === "/api/bmc/virtual-media" && method === "POST" &&
-    body === JSON.stringify({ server: "x9", action: "unmount" })));
+    body === JSON.stringify({ server: SERVER, action: "unmount" })));
 
   nodes["bmc-vmedia-efi"].checked = true;
+  nodes["bmc-vmedia-efi"].listeners.change();
   nodes["bmc-vmedia-persistent"].checked = true;
+  nodes["bmc-vmedia-persistent"].listeners.change();
+  assert.match(nodes["bmc-vmedia-intent"].textContent, /persistent CD boot override \(every boot until changed\) with UEFI requested/);
   await nodes["bmc-vmedia-boot"].listeners.click();
-  assert.ok(requests.some(([url, method, body]) => url === "/api/bmc/virtual-media" && method === "POST" &&
-    body === JSON.stringify({ server: "x9", action: "boot", image: "smb://hub/vmedia/rescue.iso", efi: true, persistent: true })));
+  const posts = bootPosts(requests);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(JSON.parse(posts[0][2]), {
+    server: SERVER, action: "boot", image: fixtures.IMAGE, efi: true, persistent: true });
+  assert.match(confirmations.at(-1), new RegExp("Server: " + SERVER));
+  assert.match(confirmations.at(-1), new RegExp("Image: " + fixtures.IMAGE.replace(/[/.:]/g, "\\$&")));
+  assert.match(confirmations.at(-1), /persistent CD boot override \(every boot until changed\) with UEFI requested/);
   assert.match(confirmations.at(-1), /HARD RESET/);
-  assert.match(confirmations.at(-1), /persistent CD boot override \(UEFI requested\)/);
-  assert.match(nodes["bmc-vmedia-status"].textContent, /rescue\.iso is inserted/);
-  assert.match(nodes["bmc-vmedia-status"].textContent, /persistent CD boot override with UEFI requested/);
-  assert.match(nodes["bmc-vmedia-status"].textContent, /power was on before the reset/);
+  assert.equal(nodes["bmc-vmedia-status"].textContent, "Command accepted; boot result unknown");
+  assert.equal(nodes["bmc-vmedia-status"].dataset.tone, "warn");
+  const evidence = evidenceText(nodes);
+  assert.match(evidence, /Command accepted: .*rescue\.iso is inserted/);
+  assert.match(evidence, /persistent CD boot override/);
+  assert.match(evidence, /Boot result unknown/);
+  assert.match(evidence, /Restoration: no rollback ran/);
+  assert.match(evidence, /no automatic retry/);
+  assert.doesNotMatch(evidence, /booted successfully|boot success/i);
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
+  assert.equal(nodes["bmc-vmedia-eject"].disabled, true);
+  assert.equal(nodes["bmc-vmedia-refresh"].disabled, false);
+
+  await nodes["bmc-vmedia-refresh"].listeners.click();
+  assert.equal(nodes["bmc-vmedia-status"].textContent, "The virtual CD is empty.");
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, false, "a successful fresh read permits a deliberate later attempt");
+});
+
+test("unknown boot after a power-dispatch reply loss keeps acceptance, boot and restoration separate", async () => {
+  const { nodes, requests, confirmations } = await readyBmcTab({
+    bootResponder: async () => ({ ok: false, status: 503, json: async () => fixtures.powerDispatchUnknown }),
+  });
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
+  await nodes["bmc-vmedia-boot"].listeners.click();
+  assert.equal(bootPosts(requests).length, 1);
+  assert.equal(confirmations.length, 1);
+  assert.equal(nodes["bmc-vmedia-status"].textContent, "Boot result unknown after a lost power response");
+  assert.equal(nodes["bmc-vmedia-status"].dataset.tone, "warn");
+  const evidence = evidenceText(nodes);
+  assert.match(evidence, /Phase: power_dispatch \(dispatching the power action\)/);
+  assert.match(evidence, /image insertion was confirmed/);
+  assert.match(evidence, /one-time CD boot override for the next boot only was confirmed/);
+  assert.match(evidence, /one power action was dispatched, but whether it reached the BMC is uncertain/);
+  assert.match(evidence, /Boot result unknown/);
+  assert.match(evidence, /No second reset or power command was sent/);
+  assert.match(evidence, /Restoration deliberately limited/);
+  assert.match(evidence, /CD boot override was cleared/);
+  assert.match(evidence, /deliberately left inserted because the power command may have been delivered/);
+  assert.match(evidence, /no automatic retry/);
+  assert.doesNotMatch(evidence, /booted successfully|boot success/i);
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
+  assert.equal(nodes["bmc-vmedia-eject"].disabled, true, "even manual eject waits for fresh state after uncertain power");
+
+  await nodes["bmc-vmedia-boot"].listeners.click();
+  assert.equal(bootPosts(requests).length, 1, "the uncertain boot is not retried");
+  assert.equal(confirmations.length, 1);
+  await nodes["bmc-vmedia-refresh"].listeners.click();
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, false);
+});
+
+test("restoration failure evidence keeps the partial rollback and final media uncertainty visible", async () => {
+  const { nodes, requests } = await readyBmcTab({
+    bootResponder: async () => ({ ok: false, status: 503, json: async () => fixtures.restorationFailureMediaLeft }),
+  });
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
+  await nodes["bmc-vmedia-boot"].listeners.click();
+  assert.equal(bootPosts(requests).length, 1);
+  assert.equal(nodes["bmc-vmedia-status"].textContent, "Boot stopped; restoration failed or is incomplete");
+  assert.equal(nodes["bmc-vmedia-status"].dataset.tone, "fault");
+  const evidence = evidenceText(nodes);
+  assert.match(evidence, /Phase: power_state \(checking power state\)/);
+  assert.match(evidence, /Command accepted: image insertion was confirmed/);
+  assert.match(evidence, /CD boot override for the next boot only was confirmed/);
+  assert.match(evidence, /Boot result unknown/);
+  assert.match(evidence, /Restoration failed or incomplete/);
+  assert.match(evidence, /CD boot override was cleared/);
+  assert.match(evidence, /ejecting the image during rollback failed: unmount reply lost/);
+  assert.match(evidence, /final media insertion state is unknown/);
+  assert.match(evidence, /no automatic retry/);
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
+});
+
+test("double-clicking the BMC tab boot button submits once", async () => {
+  const { nodes, requests, confirmations } = await readyBmcTab();
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
+  const first = nodes["bmc-vmedia-boot"].listeners.click();
+  const second = nodes["bmc-vmedia-boot"].listeners.click();
+  await Promise.all([first, second]);
+  await settle();
+  assert.equal(confirmations.length, 1);
+  assert.equal(bootPosts(requests).length, 1);
+});
+
+test("a stale BMC-tab callback is discarded after server focus changes", async () => {
+  let releaseBoot;
+  const pending = new Promise((resolve) => { releaseBoot = resolve; });
+  const { nodes, requests } = await readyBmcTab({
+    bootResponder: () => pending.then(() => ({ ok: true, status: 200,
+      json: async () => fixtures.acceptedOneTimeReset })),
+  });
+  nodes["bmc-vmedia-image"].value = fixtures.IMAGE;
+  nodes["bmc-vmedia-image"].listeners.input();
+  const click = nodes["bmc-vmedia-boot"].listeners.click();
+  await settle();
+  assert.equal(bootPosts(requests).length, 1);
+  assert.deepEqual(JSON.parse(bootPosts(requests)[0][2]), {
+    server: SERVER, action: "boot", image: fixtures.IMAGE, efi: false, persistent: false });
+
+  nodes["bmc-vmedia-server"].value = OTHER;
+  nodes["bmc-vmedia-server"].listeners.change();
+  nodes["bmc-vmedia-server"].value = SERVER;
+  nodes["bmc-vmedia-server"].listeners.change();
+  releaseBoot();
+  await click;
+  await settle();
+
+  assert.equal(bootPosts(requests).length, 1);
+  assert.equal(nodes["bmc-vmedia-evidence"].hidden, true, "the late success evidence is not rendered");
+  assert.doesNotMatch(nodes["bmc-vmedia-status"].textContent, /Command accepted/);
+  assert.match(nodes["bmc-vmedia-status"].textContent, /outcome was discarded/);
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, true);
+  await nodes["bmc-vmedia-refresh"].listeners.click();
+  assert.equal(nodes["bmc-vmedia-boot"].disabled, false);
 });
