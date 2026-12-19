@@ -539,7 +539,7 @@
 
 <a id="boot04"></a>
 
-- [ ] **BOOT04 · Trace rescue shell and boot timing** · P1 · No preceding task
+- [x] **BOOT04 · Trace rescue shell and boot timing** · P1 · No preceding task
   - **Open** — [`images/alpine-rescue/rescue.py`](../group_07_project-main/images/alpine-rescue/rescue.py) → `serial_parts` · [`images/alpine-rescue/tests/test_builder.py`](../group_07_project-main/images/alpine-rescue/tests/test_builder.py) → `BuilderTests` · [Short card](AGENT-TASKS-2026-12-19.md#boot04)
   - **Baseline** — `PYTHONPATH=images/alpine-rescue/tests python3 -m unittest -v test_builder.BuilderTests`
   - **Implement** — Extend `images/alpine-rescue/tests/test_builder.py` and bundle documentation for target-specific serial console and `kvm_rescue_server`. Provide a timing worksheet for power, firmware, menu decision, first/last transfer and prompt.
@@ -547,6 +547,7 @@
   - **Check the result** — Set distinct built-in and menu-provided server values. The menu value wins when present, the default survives omission, and a malformed serial option fails the build. A transfer ending without a prompt must remain incomplete.
   - **Verify** — `make test-rescue` with serial enabled, disabled, invalid input and a changed boot host. Capture the existing overlay warning as a reproduction target, not a boot failure.
   - **Write up** — Rendered kernel arguments and timing boundaries.
+  - **Result · 2026-12-19** — [Issue #84](https://github.com/ShadoHax/ie421fa26/issues/84) adds 4 `BuilderTests` methods (serial diff, independent `boot-server`/`boot-host` precedence through packaged `rescue-work`, CLI rejection of 7 malformed `serial_console` values, HTTP-overlay warning trigger and `hardware_validated: false`) plus rendered kernel args, precedence table, reproduction-target warning, and T0–T5 boot timing worksheet in `images/alpine-rescue/README.md` (`rescue.py` unchanged). `make test-rescue` (112+13 OK, 0 skips) and `make test-repo` (8/8 OK) passed in Ubuntu-22.04 WSL; live timed boot capture remains open for BOOT05/RUN04.
 
 <a id="boot05"></a>
 
@@ -644,7 +645,7 @@
 
 <a id="disk08"></a>
 
-- [ ] **DISK08 · Document the alternate kernel decision** · P2 · No preceding task
+- [x] **DISK08 · Document the alternate kernel decision** · P2 · No preceding task
   - **Open** — [`../plans/07-diskless-netboot/04-t9-live-test.md`](07-diskless-netboot/04-t9-live-test.md) · [`tests/test_rescue_nfs_test.py`](../group_07_project-main/tests/test_rescue_nfs_test.py) → `RescueNfsTestScript` · [Short card](AGENT-TASKS-2026-12-19.md#disk08)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_rescue_nfs_test.RescueNfsTestScript`
   - **Implement** — Update the T9 procedure in `../plans/07-diskless-netboot/`. Detect NFSD and file-handle support before any changes. Explain the failed Ganesha path and the conditions for an isolated alternate boot-medium trial. Keep production kernel untouched.
@@ -652,6 +653,7 @@
   - **Check the result** — Walk the table with both symbols absent, both supported and configuration unknown. Only confirmed support should lead to an isolated trial. Give each other outcome a stop reason and preserve the original boot medium.
   - **Verify** — `make test-rescue` with both features absent, only file handles and a capable kernel fixture. Verify NFS undo restores RPC masking, exports and timers. No successful status based only on package installation.
   - **Write up** — Decision, evidence and rollback conditions.
+  - **Result · 2026-12-19** — [Issue #81](https://github.com/ShadoHax/ie421fa26/issues/81) adds the 5-row decision table, Ganesha `ENOSYS`/`CONFIG_FHANDLE` failure explanation, iSCSI alternative link, package-install caveat, and rollback conditions to [04-t9-live-test.md](07-diskless-netboot/04-t9-live-test.md), plus both-absent and `FHANDLE`-only refusal fixtures and an `edac` timer undo assertion in `test_rescue_nfs_test.py` (`rescue_nfs_test.py` unchanged). `make test-rescue` (108+15 OK, 0 skips) and `make test-repo` (8/8 OK) passed in Ubuntu-22.04 WSL (one earlier timing flake in `test_bench.test_cpu_run_completes_with_consistent_report` passed on rerun); live T9/M4 remains open.
 
 <a id="disk09"></a>
 
@@ -1315,7 +1317,7 @@
 
 <a id="par01"></a>
 
-- [ ] **PAR01 · Reconcile the #18 inventory with integrated code** · P1 · No preceding task
+- [x] **PAR01 · Reconcile the #18 inventory with integrated code** · P1 · No preceding task
   - **Open** — [`../plans/IPMI-CONSOLE-PARITY-2026-12-18.md`](IPMI-CONSOLE-PARITY-2026-12-18.md) · [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `tool_get_boot_device` · [`web/servers.js`](../group_07_project-main/web/servers.js) · [Short card](AGENT-TASKS-2026-12-19.md#par01)
   - **Baseline** — `rg -n "get_boot_device|get_bmc_users|get_bmc_network" services/kvm-mcp/server.py services/kvm-hub/hub.py web/servers.js`
   - **Implement** — Update the [parity matrix](IPMI-CONSOLE-PARITY-2026-12-18.md) in a dated addendum. Check existing tool specs, web routes, SOL, UID, fan mode, boot device and LAN/users against main. Record generation, driver, read/write, UI, test and live evidence separately.
@@ -1323,6 +1325,7 @@
   - **Check the result** — Choose one existing read with no panel and one panel with no target proof. Confirm neither is labeled absent end to end or Live. Check the same operation is not being reassigned under a different generation name.
   - **Verify** — Compare `services/kvm-mcp/server.py` with `web/servers.js` and the route table. One matrix row per capability, no duplicate implementation for #6/#7, no inferred writes from a read.
   - **Write up** — Delta table and smallest unclaimed follow-up.
+  - **Result · 2026-12-19** — [Issue #82](https://github.com/ShadoHax/ie421fa26/issues/82) appends the [2026-12-19 UTC Reconciliation Addendum](IPMI-CONSOLE-PARITY-2026-12-18.md#reconciliation-2026-12-19) against `e577e17`, reconciling `#6`, `#7`/`CON05`, `CON01`, `f0fdd43`, `bios.py`, `routine.js`, and the 197-row `role_route_matrix.json`. Also notes `test_bmc_mcp.py` has no `identify_led` test and `smbios_inventory()` lacks direct test coverage. `38/38` relative links ok, `git diff --check` clean, `make test-repo` 8/8 OK in Ubuntu-22.04 WSL. Next unclaimed `#18` slice: [PAR02](#par02).
 
 <a id="par02"></a>
 
@@ -1669,7 +1672,7 @@
 
 <a id="opt05"></a>
 
-- [ ] **OPT05 · Keep debug probing evidence-bound** · P3 · No preceding task
+- [x] **OPT05 · Keep debug probing evidence-bound** · P3 · No preceding task
   - **Open** — [`scripts/jtag_probe.py`](../group_07_project-main/scripts/jtag_probe.py) → `load_allowlist` · [`tests/test_jtag_probe.py`](../group_07_project-main/tests/test_jtag_probe.py) → `JtagProbeTest` · [Short card](AGENT-TASKS-2026-12-19.md#opt05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_jtag_probe.JtagProbeTest`
   - **Implement** — Use `docs/JTAG-FEASIBILITY.md`, `scripts/jtag_probe.py` and the alternative dashboard plan. Record supported probe identification versus actual diagnostic capability. Retain a defer decision when no approved debug interface exists.
@@ -1677,6 +1680,7 @@
   - **Check the result** — Remove the allowlist, present a known fixture and substitute an unknown ID. None may imply an attached debug session. Confirm the result contains no unreviewed device details and record whether the platform remains deferred.
   - **Verify** — `make test-jtag-probe` with absent probe, supported fixture and unknown device. No hardware writes. Recheck the science-primer links while preparing the report.
   - **Write up** — R2 decision and any clock/JTAG demonstration still missing.
+  - **Result · 2026-12-19** — [Issue #83](https://github.com/ShadoHax/ie421fa26/issues/83) updates `docs/JTAG-FEASIBILITY.md` with the allowlist-vs-capability table (`config/jtag-probes.json.example` recognizes 0 IDs; `0403:6010` is a synthetic fixture only), R2 defer decision, missing clock/PTP and JTAG demonstrations, and science-primer link check (7/7 HEAD HTTP 200, 127 relative links ok). `test_jtag_probe.py` adds absent-allowlist, empty shipped example, absent sysfs root, unknown ID + unreviewed descriptor, and zero-write checks (`make test-jtag-probe` 4/4 OK, `make test-repo` 8/8 OK, 0 skips in Ubuntu-22.04 WSL). R2 remains deferred.
 
 <a id="run"></a>
 

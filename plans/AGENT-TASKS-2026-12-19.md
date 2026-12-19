@@ -405,10 +405,11 @@
 
 <a id="boot04"></a>
 
-- [ ] **BOOT04 · Trace rescue shell and boot timing** · P1 · No preceding task
+- [x] **BOOT04 · Trace rescue shell and boot timing** · P1 · No preceding task
   - **Implement** — Extend `images/alpine-rescue/tests/test_builder.py` and bundle documentation for target-specific serial console and `kvm_rescue_server`. Provide a timing worksheet for power, firmware, menu decision, first/last transfer and prompt.
   - **Verify** — `make test-rescue` with serial enabled, disabled, invalid input and a changed boot host. Capture the existing overlay warning as a reproduction target, not a boot failure.
   - **Write up** — Rendered kernel arguments and timing boundaries.
+  - **Result · 2026-12-19** — [Issue #84](https://github.com/ShadoHax/ie421fa26/issues/84) extends `BuilderTests` (serial diff, independent `boot-server`/`boot-host` precedence into `rescue-work`, CLI rejection of 7 malformed `serial_console` values, HTTP-overlay warning trigger and `hardware_validated: false`) and documents rendered kernel args, precedence, the reproduction-target warning, and a T0–T5 boot timing worksheet in `images/alpine-rescue/README.md`. `make test-rescue` (112+13 OK, 0 skips) and `make test-repo` (8/8 OK) passed in Ubuntu-22.04 WSL; live timed boot trace remains open for BOOT05/RUN04.
   - [Specific instructions for BOOT04](AGENT-TASKS-SPECIFIC-2026-12-19.md#boot04)
 
 <a id="boot05"></a>
@@ -483,10 +484,11 @@
 
 <a id="disk08"></a>
 
-- [ ] **DISK08 · Document the alternate kernel decision** · P2 · No preceding task
+- [x] **DISK08 · Document the alternate kernel decision** · P2 · No preceding task
   - **Implement** — Update the T9 procedure in `../plans/07-diskless-netboot/`. Detect NFSD and file-handle support before any changes. Explain the failed Ganesha path and the conditions for an isolated alternate boot-medium trial. Keep production kernel untouched.
   - **Verify** — `make test-rescue` with both features absent, only file handles and a capable kernel fixture. Verify NFS undo restores RPC masking, exports and timers. No successful status based only on package installation.
   - **Write up** — Decision, evidence and rollback conditions.
+  - **Result · 2026-12-19** — [Issue #81](https://github.com/ShadoHax/ie421fa26/issues/81) adds the 5-row kernel/export decision table, Ganesha `ENOSYS`/`CONFIG_FHANDLE` explanation, iSCSI alternative link, package-install caveat, and rollback conditions to [04-t9-live-test.md](07-diskless-netboot/04-t9-live-test.md); `test_rescue_nfs_test.py` adds both-absent and `FHANDLE`-only refusal fixtures plus an `edac` timer undo assertion. `make test-rescue` (108+15 OK, 0 skips) and `make test-repo` (8/8 OK) passed in Ubuntu-22.04 WSL (one earlier timing flake in `test_bench.test_cpu_run_completes_with_consistent_report` passed on rerun). Production kernel untouched; live T9/M4 remains open.
   - [Specific instructions for DISK08](AGENT-TASKS-SPECIFIC-2026-12-19.md#disk08)
 
 <a id="disk09"></a>
@@ -992,10 +994,11 @@
 
 <a id="par01"></a>
 
-- [ ] **PAR01 · Reconcile the #18 inventory with integrated code** · P1 · No preceding task
+- [x] **PAR01 · Reconcile the #18 inventory with integrated code** · P1 · No preceding task
   - **Implement** — Update the [parity matrix](IPMI-CONSOLE-PARITY-2026-12-18.md) in a dated addendum. Check existing tool specs, web routes, SOL, UID, fan mode, boot device and LAN/users against main. Record generation, driver, read/write, UI, test and live evidence separately.
   - **Verify** — Compare `services/kvm-mcp/server.py` with `web/servers.js` and the route table. One matrix row per capability, no duplicate implementation for #6/#7, no inferred writes from a read.
   - **Write up** — Delta table and smallest unclaimed follow-up.
+  - **Result · 2026-12-19** — [Issue #82](https://github.com/ShadoHax/ie421fa26/issues/82) appends the [2026-12-19 UTC Reconciliation Addendum](IPMI-CONSOLE-PARITY-2026-12-18.md#reconciliation-2026-12-19) against `e577e17`: reconciles `#6`, `#7`/`CON05`, `CON01`, `f0fdd43`, `bios.py`, `routine.js`, and the 197-row `role_route_matrix.json` without duplicating `#6`/`#7` or inferring writes from reads. Flags reads with no panel (`get_boot_device`, `get_bmc_users`, `get_bmc_network`) and panels with no target proof (`#serial-panel`, plus partial/absent proof on `#inventory-bmc`, `powerControls`, `#fan-control`, `#vmedia-boot`). Smallest unclaimed follow-up: [PAR02](#par02). `make test-repo` passed 8/8 in Ubuntu-22.04 WSL; docs only.
   - [Specific instructions for PAR01](AGENT-TASKS-SPECIFIC-2026-12-19.md#par01)
 
 <a id="par02"></a>
@@ -1253,10 +1256,11 @@
 
 <a id="opt05"></a>
 
-- [ ] **OPT05 · Keep debug probing evidence-bound** · P3 · No preceding task
+- [x] **OPT05 · Keep debug probing evidence-bound** · P3 · No preceding task
   - **Implement** — Use `docs/JTAG-FEASIBILITY.md`, `scripts/jtag_probe.py` and the alternative dashboard plan. Record supported probe identification versus actual diagnostic capability. Retain a defer decision when no approved debug interface exists.
   - **Verify** — `make test-jtag-probe` with absent probe, supported fixture and unknown device. No hardware writes. Recheck the science-primer links while preparing the report.
   - **Write up** — R2 decision and any clock/JTAG demonstration still missing.
+  - **Result · 2026-12-19** — [Issue #83](https://github.com/ShadoHax/ie421fa26/issues/83) updates `docs/JTAG-FEASIBILITY.md` (allowlist vs diagnostic capability table, empty shipped example, `0403:6010` fixture-only, R2 defer decision, missing clock/JTAG demos) and extends `test_jtag_probe.py` (4/4 OK in Ubuntu-22.04 WSL, 0 writes, no leaked descriptors or implied session). `make test-repo` passed 8/8; all 7 science-primer URLs returned HTTP 200 and 127 relative links checked ok. R2 stays deferred.
   - [Specific instructions for OPT05](AGENT-TASKS-SPECIFIC-2026-12-19.md#opt05)
 
 <a id="run"></a>
