@@ -92,7 +92,7 @@
 
 <a id="rel04"></a>
 
-- [ ] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
+- [x] **REL04 · Refresh both disk-client downloads** · P0 · No preceding task
   - **Open** — [`scripts/build_usb_clients.sh`](../group_07_project-main/scripts/build_usb_clients.sh) · [`client/clientside_usb.cpp`](../group_07_project-main/client/clientside_usb.cpp) · [Short card](AGENT-TASKS-2026-12-19.md#rel04)
   - **Baseline** — `make test-usb-client`
   - **Implement** — Compare `client/clientside_usb.cpp` at `719a3df` against the last `web/usb_client` and `web/usb_client.exe` updates. Rebuild with `scripts/build_usb_clients.sh` on x86-64 Linux plus MinGW. Use an isolated `USB_CLIENT_OUT_DIR` before updating both artifacts together.
@@ -585,7 +585,7 @@
 
 <a id="disk03"></a>
 
-- [ ] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
+- [x] **DISK03 · Prevent fallback to removable system storage** · P0 · No preceding task
   - **Open** — [`scripts/iscsi_luns.py`](../group_07_project-main/scripts/iscsi_luns.py) → `prepare_root` · [`tests/test_iscsi_luns.py`](../group_07_project-main/tests/test_iscsi_luns.py) → `IscsiLunsTest` · [Short card](AGENT-TASKS-2026-12-19.md#disk03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_iscsi_luns.IscsiLunsTest`
   - **Implement** — In `scripts/iscsi_luns.py` propose an opt-in expected mount identity for external backing. Verify before create/restore, report unavailable through `src/iscsi.cpp` and keep existing small lab setups compatible. Never initialize the volume.
