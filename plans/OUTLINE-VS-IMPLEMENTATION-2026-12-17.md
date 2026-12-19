@@ -60,12 +60,12 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Remote reset pulse | **Partial** | Software complete; never wired to a target. |
-| CMOS clear interlock (only when off) | **Partial** | Software interlock written; no physical pins to enforce against. |
+| CMOS clear interlock (only when off) | **Partial** | Software gate exists. [Board instructions in W08](MANUAL-CHECKLIST-2026-12-19.md#gpio) require physical isolation from AC and additional service steps. Leave the output disabled. |
 | Power state from LED as `GET /api/power/state` | **Partial** | Backend written, untested on hardware. |
 | Opto-isolated wiring documented in pin map | **Built** | `config/gpio_pinout.conf` + `docs/GPIO.md` exist; pins ship disabled. |
 | Actions audit-logged | **Built** | Same audit path as everything else. |
 
-**Verdict: software done, hardware acceptance zero — pure wiring-and-testing work remains (T5). Nothing here is a software problem.**
+**Verdict.** No hardware acceptance. Test isolated button outputs and LED sense separately. An off reading cannot satisfy the boards’ CMOS service requirements.
 
 ### 4. Security & Uplink — *"5G fallback + WireGuard; authenticated TLS everywhere; audit every control action; redesigned dashboard."*
 
@@ -86,7 +86,7 @@ rest of this document measures.
 | Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness — never a live frame. |
 | Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. |
 | Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. |
-| Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS gate untested only because GPIO is unwired. |
+| Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS hardware proof remains blocked by the service requirements in W08. |
 | All agent actions audit-logged with rationale | **Built** | |
 | Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. |
 
@@ -188,7 +188,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 
 | Later goal | Origin | Degree | Notes |
 |---|---|---|---|
-| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) confirmed release `a19176d14592`. The running BMC sidecar was disabled at startup. |
+| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592`, then `807646bb02c2` at 07:22 UTC. The active BMC sidecar remained disabled at startup. |
 | Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
 | Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. |
 | Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. |
