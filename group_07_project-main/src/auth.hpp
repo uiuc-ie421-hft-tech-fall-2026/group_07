@@ -40,6 +40,10 @@ std::string auth_clear_cookie_header(bool secure);
 bool auth_request_is_secure(const struct mg_http_message *hm);
 
 // One-time confirm tokens (CMOS / destructive). Never log the token value.
+// auth_confirm_token_valid is the non-consuming preflight check; final dispatch must
+// still use auth_consume_confirm_token so expiry, actor, action and replay are rechecked.
+bool auth_confirm_token_valid(const std::string &token, const std::string &user,
+                              const std::string &action);
 // Returns false if missing/expired/wrong user/action (does not consume on mismatch).
 bool auth_consume_confirm_token(const std::string &token, const std::string &user,
                                 const std::string &action);

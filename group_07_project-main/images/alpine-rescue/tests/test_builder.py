@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path, PurePosixPath
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -88,6 +89,15 @@ class BuilderTests(unittest.TestCase):
         write_json(self.packages / "packages.json", self.packages_manifest)
         write_json(self.config_path, self.config)
 
+    def add_initiator_package(self, packages=None, manifest=None):
+        packages = self.packages if packages is None else packages
+        manifest = self.packages_manifest if manifest is None else manifest
+        package = packages / ARCH / "open-iscsi-2.1.13-r0.apk"
+        package.write_bytes(b"fixture")
+        manifest["files"][f"{ARCH}/{package.name}"] = sha256(package)
+        write_json(packages / "packages.json", manifest)
+        return package
+
     def build(self, succeeds=True):
         result = subprocess.run(
             [sys.executable, str(BUILDER), "build", "--assets", str(self.assets),
@@ -104,10 +114,11 @@ class BuilderTests(unittest.TestCase):
 
     def assert_build_rejected_cleanly(self):
         before = {path.relative_to(self.root) for path in self.root.rglob("*")}
-        self.build(succeeds=False)
+        result = self.build(succeeds=False)
         self.assertFalse(self.output.exists(), "Failed build published a partial bundle")
         after = {path.relative_to(self.root) for path in self.root.rglob("*")}
         self.assertEqual(after, before, "Failed build left staging files behind")
+        return result
 
     def overlay(self):
         result = {}
@@ -123,21 +134,39 @@ class BuilderTests(unittest.TestCase):
         return result
 
     def test_iscsi_requires_an_initiator_and_does_not_publish_nfs_exports(self):
-        self.config["iscsi_iqn"] = "iqn.2026-12.lan.kvm-hub:rescue"
+        fixture_iqn = "iqn.2026-12.invalid.kvm-rescue:ci-fixture"
+        self.config["iscsi_iqn"] = fixture_iqn
         self.save_inputs()
+
         self.assert_build_rejected_cleanly()
-        package = self.packages / ARCH / "open-iscsi-2.1.13-r0.apk"
-        package.write_bytes(b"fixture")
-        self.packages_manifest["files"][f"{ARCH}/{package.name}"] = sha256(package)
-        self.save_inputs()
+
+        self.add_initiator_package()
         self.build()
         overlay = self.overlay()
         self.assertIn(b"open-iscsi", overlay["etc/apk/world"][0])
-        self.assertIn(b"ISCSI_IQN=iqn.2026-12.lan.kvm-hub:rescue", overlay["etc/kvm-rescue.conf"][0])
+        self.assertIn(f"ISCSI_IQN={fixture_iqn}".encode(), overlay["etc/kvm-rescue.conf"][0])
         self.assertFalse((self.output / "nfs").exists())
-        self.assertEqual(json.loads((self.output / "meta.json").read_text())["persistence"], "iscsi-work")
+        metadata = json.loads((self.output / "meta.json").read_text())
+        self.assertEqual(metadata["persistence"], "iscsi-work")
+        self.assertEqual(metadata["config"]["iscsi_iqn"], fixture_iqn)
+        self.assertEqual(metadata["sources"]["packages"]["files"], self.packages_manifest["files"])
         with self.assertRaises(ValueError):
             builder_module().configuration(dict(self.config, iscsi_iqn="bad\nWORK_DIR=/tmp"))
+
+    def test_another_package_cache_cannot_supply_the_missing_initiator(self):
+        # Variant jobs stage independent package directories. Even when a sibling cache
+        # has open-iscsi, an iSCSI build pointed at a cache without it must fail.
+        other_packages = self.root / "packages-other"
+        shutil.copytree(self.packages, other_packages)
+        other_manifest = json.loads(json.dumps(self.packages_manifest))
+        self.add_initiator_package(other_packages, other_manifest)
+
+        self.config["iscsi_iqn"] = "iqn.2026-12.invalid.kvm-rescue:ci-fixture"
+        self.save_inputs()
+        rejection = self.assert_build_rejected_cleanly()
+        self.assertIn("Restage packages with RESCUE_ISCSI=1", rejection.stderr)
+        self.assertTrue((other_packages / ARCH / "open-iscsi-2.1.13-r0.apk").is_file())
+        self.assertFalse((self.packages / ARCH / "open-iscsi-2.1.13-r0.apk").exists())
 
     def test_build_contains_verified_local_artifacts_and_repository(self):
         self.build()
@@ -225,10 +254,17 @@ class BuilderTests(unittest.TestCase):
         world = contents["etc/apk/world"][0].decode().splitlines()
         self.assertIn("alpine-base", world)
         self.assertIn("nfs-utils", world)
+        self.assertNotIn("open-iscsi", world)
         config = contents["etc/kvm-rescue.conf"][0].decode()
         self.assertEqual(config.splitlines(), [
             "NFS_SERVER=192.168.66.1", "NFS_EXPORT=/srv/kvm-rescue", "WORK_DIR=/work",
             "TARGET_ID=lab-target-01", "TARGET_IP=192.168.66.10"])
+        self.assertNotIn("ISCSI_IQN", config)
+        self.assertFalse(any("open-iscsi" in name for name in self.packages_manifest["files"]))
+        self.assertFalse(any("open-iscsi" in path.name for path in (self.output / "repository" / ARCH).iterdir()))
+        metadata = json.loads((self.output / "meta.json").read_text())
+        self.assertEqual(metadata["persistence"], "nfs-work")
+        self.assertNotIn("iscsi_iqn", metadata["config"])
         runtime, member = contents["usr/local/sbin/rescue-work"]
         self.assertTrue(member.mode & 0o111, "rescue-work must be executable")
         self.assertTrue(runtime.startswith(b"#!"))
