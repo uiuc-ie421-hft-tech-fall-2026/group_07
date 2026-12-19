@@ -475,7 +475,7 @@
 
 <a id="disk07"></a>
 
-- [ ] **DISK07 · Provide a non-destructive iSCSI acceptance preflight** · P1 · After [DISK03](#disk03), [DISK04](#disk04)
+- [x] **DISK07 · Provide a non-destructive iSCSI acceptance preflight** · P1 · After [DISK03](#disk03), [DISK04](#disk04)
   - **Implement** — Add a read-only checker under `scripts/` and follow the [bundle procedure](../group_07_project-main/images/alpine-rescue/README.md). Require a single intended initiator, correct portal, matching bundle and acknowledged pre-provisioned disposable filesystem. Do not log in, mount or format.
   - **Verify** — Inject simulated tgt and bundle metadata. Refuse ambiguous initiators, wrong LUN, unavailable mount and missing recovery route. Show manual steps separately from observed facts.
   - **Write up** — Sanitized preflight sample and R06 capture sheet.

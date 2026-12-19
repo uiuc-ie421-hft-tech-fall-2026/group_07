@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -182,6 +184,106 @@ class IscsiApiTest(unittest.TestCase):
             self.state.write_text(json.dumps(state))
             self.assertNotIn("sessionConfirmed", check("portal"))
             self.assertTrue(all("--op show" in line for line in (self.root / "tgtadm.log").read_text().splitlines()))
+
+    def test_read_only_rescue_preflight(self):
+        seed, manifest, apk = self.iscsi_bundle()
+        config = dict(manifest["config"], boot_cidr="192.168.66.0/24")
+        release = json.loads((PROJECT / "images/alpine-rescue/release.json").read_text())["release"]
+
+        def source(files):
+            return {"release": release, "arch": "x86_64",
+                    "files": {key: hashlib.sha256(b"fixture").hexdigest() for key in files}}
+
+        manifest["sources"] = {"assets": source(["vmlinuz-lts", "initramfs-lts", "modloop-lts"]),
+                               "packages": source(["x86_64/APKINDEX.tar.gz", str(apk.relative_to(seed / "repository"))])}
+        (seed / "meta.json").write_text(json.dumps(manifest))
+        (seed / "config.json").write_text(json.dumps(config))
+        bundle = self.root / "built"
+        subprocess.run([sys.executable, PROJECT / "images/alpine-rescue/rescue.py", "build", "--from-bundle", seed,
+                        "--config", seed / "config.json", "--output", bundle], capture_output=True, check=True)
+        portal = config["boot_server"] + ":3260"
+        iqn = config["iscsi_iqn"]
+        client = config["target_ip"]
+        owner = {"iqn": iqn, "lun": 1, "filesystem": "ext4", "whole_device": True, "preprovisioned": True,
+                 "disposable": True, "exclusive": True, "isolated": True, "recovery": "bmc", "normal_boot": True}
+        plan = {"target_id": "fixture", "target_ip": client, "iqn": iqn, "lun": 1, "portal": portal,
+                "bundle_sha256": hashlib.sha256((bundle / "meta.json").read_bytes()).hexdigest(),
+                "backing_uuid": EXPECTED_UUID, "owner": owner}
+        volume = self.root.resolve() / "volume"
+        volume.mkdir()
+        image = volume / "disk.img"
+        image.write_bytes(b"never change this")
+        mounts = self.root / "mounts"
+        mounts.write_text(f"{EXTERNAL_SOURCE} {volume} ext4 rw 0 0\n")
+        uuids = self.root / "by-uuid"
+        uuids.mkdir()
+        (uuids / EXPECTED_UUID).symlink_to(EXTERNAL_SOURCE)
+        self.settings.update(ISCSI_ROOT=str(volume), ISCSI_EXPECTED_MOUNT=f"UUID={EXPECTED_UUID} {volume} ext4",
+                             ADDR="auto")
+        self.write_config()
+        (self.root / "http-host").write_text(config["boot_server"] + ":8001")
+        target = {"iqn": iqn, "acl": [client], "luns": {"1": str(image)}}
+        state = {"portals": [portal], "targets": {"1": target}}
+        self.state.write_text(json.dumps(state))
+        for tool in ("mount", "umount", "iscsiadm", "iscsistart", "mkfs", "mkfs.ext4", "losetup"):
+            executable = self.root / tool
+            executable.write_text('#!/bin/sh\necho "$0" >> "$FAKE_TGTADM_LOG"\nexit 9\n')
+            executable.chmod(0o755)
+        env = dict(os.environ, **self.env, ISCSI_LUNS_TEST_MOUNTS=str(mounts), ISCSI_LUNS_TEST_UUID_DIR=str(uuids),
+                   ISCSI_LUNS_TEST_RUN_DIR=str(self.root), PATH=str(self.root))
+
+        def run(expected=None, intent=plan):
+            record = self.root / "plan.json"
+            record.write_text(json.dumps(intent))
+            result = subprocess.run([sys.executable, "-B", PROJECT / "scripts/rescue_preflight.py",
+                                     "--plan", record, "--bundle", bundle], env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, int(expected is not None), result.stderr + result.stdout)
+            self.assertIn("BLOCK " + expected if expected else "PASS preflight", result.stdout)
+            self.assertIn("MANUAL", result.stdout)
+            for private in (client, iqn, portal, EXPECTED_UUID, str(self.root)):
+                self.assertNotIn(private, result.stdout + result.stderr)
+
+        run()
+        for key, value, reason in (("recovery", "", "recovery"), ("normal_boot", False, "recovery"),
+                                   ("filesystem", "unknown", "filesystem"), ("preprovisioned", "yes", "filesystem"),
+                                   ("disposable", False, "filesystem"), ("exclusive", False, "filesystem"),
+                                   ("whole_device", False, "filesystem"), ("iqn", "other", "filesystem"),
+                                   ("isolated", False, "isolation")):
+            run(reason, dict(plan, owner={**owner, key: value}))
+        run("bundle", dict(plan, target_id="other"))
+        run("bundle", dict(plan, bundle_sha256=None))
+        run("bundle", dict(plan, bundle_sha256="0" * 64))
+        run("backing", dict(plan, backing_uuid=ROOT_UUID))
+        run("lun", dict(plan, lun=True))
+        for key, value, reason in (("acl", [client, "192.168.66.21"], "initiator"), ("sessions", 1, "idle"),
+                                   ("luns", {"2": str(image)}, "lun"), ("iqn", iqn + "-other", "lun")):
+            self.state.write_text(json.dumps({**state, "targets": {"1": {**target, key: value}}}))
+            run(reason)
+        self.state.write_text(json.dumps({"down": True}))
+        run("inventory")
+        alias = self.root / "alias"
+        alias.symlink_to(image)
+        other = {**target, "iqn": iqn + "-other", "luns": {"1": str(alias)}}
+        self.state.write_text(json.dumps({**state, "targets": {"1": target, "2": other}}))
+        run("lun")
+        self.state.write_text(json.dumps({**state, "portals": [portal, "0.0.0.0:3260"]}))
+        run("portal")
+        self.state.write_text(json.dumps(state))
+        (self.root / "http-host").write_text("192.168.66.2:8001")
+        run("portal")
+        (self.root / "http-host").write_text(config["boot_server"] + ":8001")
+        self.settings["ISCSI_ALLOWED_INITIATORS"] += " 192.168.66.21"
+        self.write_config()
+        run("initiator")
+        self.settings["ISCSI_ALLOWED_INITIATORS"] = client
+        self.write_config()
+        (bundle / "rescue.apkovl.tar.gz").write_bytes(b"changed")
+        run("bundle")
+        mounts.write_text("")
+        run("backing")
+        self.assertEqual(image.read_bytes(), b"never change this")
+        calls = (self.root / "tgtadm.log").read_text().splitlines()
+        self.assertEqual(set(calls), {"--lld iscsi --mode target --op show", "--lld iscsi --mode portal --op show"})
 
     def test_not_configured_lists_nothing_and_refuses_changes(self):
         with ServerFixture() as server:

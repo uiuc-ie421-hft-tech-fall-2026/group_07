@@ -633,8 +633,8 @@
 
 <a id="disk07"></a>
 
-- [ ] **DISK07 · Provide a non-destructive iSCSI acceptance preflight** · P1 · After [DISK03](#disk03), [DISK04](#disk04)
-  - **Open** — [`scripts/iscsi_luns.py`](../group_07_project-main/scripts/iscsi_luns.py) → `published_boot_address` · [`tests/test_iscsi_api.py`](../group_07_project-main/tests/test_iscsi_api.py) → `IscsiApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#disk07)
+- [x] **DISK07 · Provide a non-destructive iSCSI acceptance preflight** · P1 · After [DISK03](#disk03), [DISK04](#disk04)
+  - **Open** — [Read-only preflight](../group_07_project-main/scripts/rescue_preflight.py) · [Fixture](../group_07_project-main/tests/test_iscsi_api.py) → `IscsiApiTest.test_read_only_rescue_preflight` · [Sample and capture sheet](../group_07_project-main/docs/ISCSI.md#rescue-preflight) · [Short card](AGENT-TASKS-2026-12-19.md#disk07)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_iscsi_api.IscsiApiTest`
   - **Implement** — Add a read-only checker under `scripts/` and follow the [bundle procedure](../group_07_project-main/images/alpine-rescue/README.md). Require a single intended initiator, correct portal, matching bundle and acknowledged pre-provisioned disposable filesystem. Do not log in, mount or format.
   - **First step** — Implement a pure comparison of the intended tuple, bundle metadata, export listing and owner-provided filesystem evidence. Print one result per prerequisite. Keep the collection adapter restricted to read-only inputs.
