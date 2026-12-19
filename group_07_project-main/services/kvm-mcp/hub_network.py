@@ -52,6 +52,7 @@ VIRTUAL_PREFIXES = ("lo", "docker", "veth", "br-", "virbr", "tailscale", "wg", "
 # The list intentionally errs on the side of naming tunnels and VPN-like devices: their presence
 # does not prove traffic uses them, but it means interface-scoped firewall evidence is ambiguous.
 OVERLAY_PREFIXES = ("tailscale", "wg", "tun", "tap", "zt", "vpn", "ppp", "nebula", "zerotier",
+                    "wireguard", "openvpn", "ovpn", "ipsec", "xfrm", "l2tp", "pptp",
                     "vxlan", "gre", "ipip", "ip6tnl", "sit")
 IP_FORWARD_PATH = Path("/proc/sys/net/ipv4/ip_forward")
 IPV6_FORWARD_PATH = Path("/proc/sys/net/ipv6/conf/all/forwarding")
@@ -268,6 +269,9 @@ def _rule_parts(tokens):
         if token == "--comment" and i + 1 < len(tokens):
             i += 2
             continue
+        if token == "--reject-with" and i + 1 < len(tokens):
+            i += 2  # a REJECT target option, not an additional packet-match condition
+            continue
         if negated:
             parts["conditional"].append("!")
         parts["conditional"].append(token)
@@ -396,14 +400,31 @@ def _route_network(route, family):
     return network if network.version == version else None
 
 
+def _route_interfaces(route):
+    """Every egress interface named by a route, including multipath nexthops."""
+    names = []
+    direct = str(route.get("dev") or "")
+    if direct:
+        names.append(direct)
+    nexthops = route.get("nexthops")
+    if isinstance(nexthops, list):
+        for hop in nexthops:
+            if not isinstance(hop, dict):
+                continue
+            name = str(hop.get("dev") or "")
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
 def _overlay_ambiguities(routes, role_networks, family):
     """Overlay routes overlapping either role network. Each item names the ambiguous interface."""
     items, seen = [], set()
     for route in routes or []:
         if not isinstance(route, dict):
             continue
-        interface = str(route.get("dev") or "")
-        if not is_overlay_interface(interface):
+        interfaces = [name for name in _route_interfaces(route) if is_overlay_interface(name)]
+        if not interfaces:
             continue
         network = _route_network(route, family)
         overlaps = []
@@ -419,10 +440,11 @@ def _overlay_ambiguities(routes, role_networks, family):
                     if network.overlaps(role_network):
                         overlaps.append(f"{role} {role_network}")
         if overlaps:
-            key = (interface, route_text)
-            if key not in seen:
-                seen.add(key)
-                items.append({"interface": interface, "route": route_text, "overlaps": overlaps})
+            for interface in interfaces:
+                key = (interface, route_text)
+                if key not in seen:
+                    seen.add(key)
+                    items.append({"interface": interface, "route": route_text, "overlaps": overlaps})
     return items
 
 

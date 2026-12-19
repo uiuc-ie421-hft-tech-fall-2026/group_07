@@ -229,6 +229,21 @@ class ForwardingPolicyTest(unittest.TestCase):
         mutating = ("-I", "-A", "-D", "-F", "-X", "add", "del", "replace", "set")
         self.assertFalse(any(token in mutating for argv in runner.calls for token in argv), runner.calls)
 
+    def test_reject_options_and_multipath_overlay_routes_stay_conservative(self):
+        reject = (forward_output() +
+                  "-A FORWARD -i end0 -o enx1 -j REJECT --reject-with icmp-port-unreachable\n"
+                  "-A FORWARD -i enx1 -o end0 -j REJECT --reject-with icmp-port-unreachable\n")
+        ipv4_routes = ({"dst": "198.51.100.0/24",
+                        "nexthops": ({"dev": "end0"}, {"dev": "ovpn0"})},)
+        ipv6_routes = ({"dst": "2001:db8:2::/64",
+                        "nexthops": ({"dev": "end0"}, {"dev": "xfrm0"})},)
+        report = self.report(PolicyRunner(reject, reject, ipv4_routes, ipv6_routes))
+        self.assertEqual(report["summary"], "unknown")
+        self.assert_directions(report, "denied", "unknown")
+        self.assertEqual({item["interface"] for item in report["ambiguous_interfaces"]}, {"ovpn0", "xfrm0"})
+        item = self.direction(report, "ipv4", "uplink_to_management")
+        self.assertTrue(any("unconditional REJECT" in line for line in item["basis"]), item)
+
     def test_disabled_forwarding_establishes_isolation_even_when_firewall_and_routes_are_unreadable(self):
         runner = PolicyRunner("", "", None, None)
         report = self.report(runner, ipv4="0", ipv6="0")
