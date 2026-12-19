@@ -1,8 +1,12 @@
 # Persistent rescue work directory
 
 `rescue-work` mounts the configured NFSv4 export manually and verifies that
-`/work` has the expected server, export, version and mount options. It never
-falls back to local RAM storage. A hard NFS mount can wait while its server is
+`/work` has the expected server, export, version and mount options. When the
+bundle sets `ISCSI_IQN`, it instead uses the boot server as the TCP 3260 portal,
+requires exactly one matching session with exactly one whole block device on
+LUN 1, and accepts only one writable ext4 mount whose kernel device number,
+filesystem root and source agree with that verified topology. It never falls
+back to local RAM storage. A hard NFS mount can wait while its server is
 unavailable; this helper is intentionally not started automatically during boot.
 
 The image builder installs `/etc/kvm-rescue.conf` as root-controlled data:
@@ -27,6 +31,16 @@ digits, `/`, `.`, `_` and `-`, without dot segments or redundant slashes.
 Target IDs and probe tokens contain 1–64 letters, digits, `_` or `-`, starting
 with a letter or digit. `/srv/kvm-rescue` is the default export; `/work` is the
 only production mount directory.
+
+For iSCSI work storage, LUN 0 is treated as the target controller and never as
+data. Discovery waits briefly for the one intended LUN 1 block device, then
+rechecks the same portal/IQN/LUN and kernel device number immediately before
+mounting. Every later status, snapshot or probe operation verifies the topology
+and mount again before reading or creating anything. Wrong portals or IQNs,
+multiple matching sessions, multiple LUN 1 devices, stacked or nested mounts,
+read-only ext4, a changed device number or source after mounting, and lost
+storage all refuse without a local fallback. An unformatted or otherwise
+unmountable device is a provisioning failure: the helper never formats it.
 
 From the target console:
 
@@ -63,11 +77,12 @@ intended identity; shell path checks are not a defense against a concurrent
 privileged actor replacing filesystem entries.
 
 Host tests use explicit `RESCUE_WORK_TEST_MODE=1` with
-`RESCUE_WORK_TEST_CONFIG`, `RESCUE_WORK_TEST_MOUNTS`, `RESCUE_WORK_TEST_MOUNT`,
-`RESCUE_WORK_TEST_SYNC` and `RESCUE_WORK_TEST_WORK_DIR` (and optionally
-`RESCUE_WORK_TEST_ADDRESSES`, a fake `ip`). These replace only test
-fixtures/commands and must not be set in the rescue image. The tests do not mount
-filesystems or contact an NFS server:
+`RESCUE_WORK_TEST_CONFIG`, `RESCUE_WORK_TEST_MOUNTS`, `RESCUE_WORK_TEST_MOUNTINFO`,
+`RESCUE_WORK_TEST_MOUNT`, `RESCUE_WORK_TEST_SYNC` and `RESCUE_WORK_TEST_WORK_DIR`
+(and optionally `RESCUE_WORK_TEST_ADDRESSES`, a fake `ip`). iSCSI fixtures also
+provide `RESCUE_WORK_TEST_SYS` and `RESCUE_WORK_TEST_LOGIN`. These replace only
+test fixtures/commands and must not be set in the rescue image. The tests do not
+mount filesystems, contact an NFS server or log in to an iSCSI target:
 
 ```sh
 python3 images/alpine-rescue/tests/test_runtime.py
