@@ -30,6 +30,7 @@ sys.path.insert(0, str(SERVICE))
 
 import detect  # noqa: E402
 import ipmi  # noqa: E402
+import read_adapter  # noqa: E402
 import server  # noqa: E402
 import sol  # noqa: E402
 import supermicro  # noqa: E402
@@ -273,6 +274,162 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(ipmi.classify_stderr("RAKP 2 message indicates an error : unauthorized name\n"
                                               "Error: Unable to establish IPMI v2 / RMCP+ session")[0], "auth")
         self.assertEqual(ipmi.classify_stderr("Get Auth Capabilities error")[0], "unreachable")
+
+
+class ReadAdapterTest(unittest.TestCase):
+    RESULT_KEYS = {"status", "operation", "provenance", "observed_at", "fields", "reason", "missing"}
+    FIXTURES = Path(__file__).resolve().parent / "fixtures" / "read_adapter"
+
+    class PowerDriver:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        def power_state(self):
+            self.calls += 1
+            if isinstance(self.value, Exception):
+                raise self.value
+            return self.value
+
+    def fixture(self, name):
+        return json.loads((self.FIXTURES / name).read_text())
+
+    def power_result(self, fixture, **overrides):
+        driver = self.PowerDriver(fixture.get("raw", "on"))
+        result = read_adapter.read_power_state(
+            driver,
+            server=fixture["server"],
+            driver_family=fixture["driver"],
+            supported=fixture.get("supported", True),
+            clock=lambda: 1700000000.25,
+            **overrides,
+        )
+        return result, driver
+
+    def assert_exact_result_shape(self, result):
+        self.assertEqual(set(result), self.RESULT_KEYS)
+        self.assertEqual(set(result["provenance"]), {"operation", "server", "driver", "source"})
+        self.assertEqual(result["observed_at"], 1700000000.25)
+
+    def test_x9_fixture_complete_read_is_supported_with_exact_keys(self):
+        fixture = self.fixture("x9-power.json")
+        result, driver = self.power_result(fixture)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], "supported")
+        self.assertEqual(output["operation"], fixture["operation"])
+        self.assertEqual(output["fields"], fixture["expected_fields"])
+        self.assertIsNone(output["reason"])
+        self.assertEqual(output["missing"], [])
+        self.assertEqual(driver.calls, 1)
+
+    def test_x10_fixture_complete_read_is_supported(self):
+        fixture = self.fixture("x10-power.json")
+        result, _driver = self.power_result(fixture)
+        self.assertEqual(result.as_dict()["fields"], fixture["expected_fields"])
+        self.assertEqual(result.status, "supported")
+
+    def test_unsupported_fixture_is_classified_before_driver_invocation(self):
+        fixture = self.fixture("unsupported-power.json")
+        result, driver = self.power_result(fixture)
+        output = result.as_dict()
+        self.assert_exact_result_shape(output)
+        self.assertEqual(output["status"], fixture["expected_status"])
+        self.assertEqual(output["reason"], fixture["expected_reason"])
+        self.assertEqual(output["fields"], {})
+        self.assertEqual(driver.calls, 0)
+
+    def test_policy_denial_is_classified_before_driver_invocation(self):
+        fixture = self.fixture("x9-power.json")
+        result, driver = self.power_result(fixture, permitted=False)
+        self.assertEqual((result.status, result.reason), ("denied", "policy_denied"))
+        self.assertEqual(driver.calls, 0)
+
+    def test_missing_required_property_is_partial_and_preserves_safe_fields(self):
+        result = read_adapter.adapt_read(
+            "inventory",
+            lambda: {"board": "X9DRi-LN4+", "firmware": "3.91"},
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"board": True, "firmware": True, "system": True},
+            required=("board", "system"), clock=lambda: 1700000000.25,
+        )
+        output = result.as_dict()
+        self.assertEqual((output["status"], output["reason"]), ("partial", "missing_fields"))
+        self.assertEqual(output["missing"], ["system"])
+        self.assertEqual(output["fields"], {"board": "X9DRi-LN4+", "firmware": "3.91"})
+
+    def test_an_empty_supported_list_is_still_supported(self):
+        result = read_adapter.adapt_read(
+            "users",
+            lambda: {"users": []},
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"users": [{"name": True}]}, required=("users",), clock=lambda: 1700000000.25,
+        )
+        self.assertEqual(result.status, "supported")
+        self.assertEqual(result.fields, {"users": []})
+
+    def test_a_malformed_top_level_object_is_unavailable(self):
+        result = read_adapter.adapt_read(
+            "inventory", lambda: ["not", "an", "object"],
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"board": True}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((result.status, result.reason, result.fields), ("unavailable", "malformed_response", {}))
+
+    def test_driver_timeout_and_transport_failure_are_distinct(self):
+        timeout = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("timed out", "timeout")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        unreachable = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("no answer", "unreachable")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((timeout.status, timeout.reason), ("unavailable", "transport_timeout"))
+        self.assertEqual((unreachable.status, unreachable.reason), ("unavailable", "transport_error"))
+
+    def test_driver_unsupported_and_privilege_denial_have_bounded_reasons(self):
+        unsupported = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("no command", "unsupported")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        denied = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError("denied", "privilege")),
+            server="x9-lab", driver="supermicro-x9", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((unsupported.status, unsupported.reason), ("unsupported", "driver_unsupported"))
+        self.assertEqual((denied.status, denied.reason), ("denied", "bmc_denied"))
+
+    def test_unexpected_nested_sentinel_is_not_copied(self):
+        sentinel = "PAR02_SECRET_SENTINEL"
+        result = read_adapter.adapt_read(
+            "inventory",
+            lambda: {"board": "X10DRU", "debug": {"token": sentinel},
+                     "system": {"model": "6059", "password": sentinel}},
+            server="x10-lab", driver="supermicro", source="fixture",
+            allowlist={"board": True, "system": {"model": True}}, clock=lambda: 1700000000.25,
+        )
+        rendered = json.dumps(result.as_dict())
+        self.assertNotIn(sentinel, rendered)
+        self.assertEqual(result.fields, {"board": "X10DRU", "system": {"model": "6059"}})
+
+    def test_error_text_with_a_sentinel_is_reduced_to_a_reason_code(self):
+        sentinel = "PAR02_SECRET_SENTINEL"
+        result = read_adapter.adapt_read(
+            "power_state", lambda: (_ for _ in ()).throw(ipmi.IpmiError(f"transport failed for {sentinel}", "unreachable")),
+            server="x10-lab", driver="supermicro", source="fixture", allowlist={}, clock=lambda: 1700000000.25,
+        )
+        self.assertNotIn(sentinel, json.dumps(result.as_dict()))
+        self.assertEqual(result.reason, "transport_error")
+
+    def test_malformed_allowlisted_field_type_is_partial(self):
+        result = read_adapter.adapt_read(
+            "inventory", lambda: {"board": {"unexpected": "object"}},
+            server="x9-lab", driver="supermicro-x9", source="fixture",
+            allowlist={"board": True}, clock=lambda: 1700000000.25,
+        )
+        self.assertEqual((result.status, result.reason), ("partial", "malformed_fields"))
+        self.assertEqual(result.fields, {})
 
 
 class UnauthenticatedProbeTest(unittest.TestCase):

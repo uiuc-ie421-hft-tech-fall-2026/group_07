@@ -1018,10 +1018,11 @@
 
 <a id="par02"></a>
 
-- [ ] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
+- [x] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
   - **Implement** — Under `services/kvm-mcp/` add a typed result for supported, unsupported, partial, denied and unavailable with provenance, sample time and an allowlisted field set. Add scrubbed X9, X10 and unsupported fixtures. Keep generic request forwarding out of the interface.
   - **Verify** — Use a fake driver with valid, missing, empty, malformed, extra-sensitive and timed-out responses. Verify allowlisted fields only and no request on denied access.
   - **Write up** — Fixture contract for PAR03–PAR10 and example refusal.
+  - **Result · 2026-12-19** — [Issue #118](https://github.com/ShadoHax/ie421fa26/issues/118) implements the shared typed read boundary in `services/kvm-mcp/read_adapter.py`: stable result keys, provenance/sample time, recursive allowlisting, sentinel-safe bounded errors, pre-driver policy/capability refusals, and distinct timeout/transport/malformed/missing outcomes. Scrubbed X9/X10/unsupported fixtures and `docs/BMC-READ-ADAPTER.md` define the PAR03–PAR10 contract. Offline `ReadAdapterTest` (12/12) and `make test-bmc-mcp` (194/194) passed.
   - [Specific instructions for PAR02](AGENT-TASKS-SPECIFIC-2026-12-19.md#par02)
 
 <a id="par03"></a>

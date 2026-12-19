@@ -1344,14 +1344,15 @@
 
 <a id="par02"></a>
 
-- [ ] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
-  - **Open** — [`services/kvm-mcp/server.py`](../group_07_project-main/services/kvm-mcp/server.py) → `section` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ParserTest` · [Short card](AGENT-TASKS-2026-12-19.md#par02)
+- [x] **PAR02 · Define the shared read adapter** · P1 · After [PAR01](#par01)
+  - **Open** — [`services/kvm-mcp/read_adapter.py`](../group_07_project-main/services/kvm-mcp/read_adapter.py) → `adapt_read` · [`tests/test_bmc_mcp.py`](../group_07_project-main/tests/test_bmc_mcp.py) → `ReadAdapterTest` · [Short card](AGENT-TASKS-2026-12-19.md#par02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_mcp.ParserTest`
   - **Implement** — Under `services/kvm-mcp/` add a typed result for supported, unsupported, partial, denied and unavailable with provenance, sample time and an allowlisted field set. Add scrubbed X9, X10 and unsupported fixtures. Keep generic request forwarding out of the interface.
   - **First step** — Draft a named result object with status, source, observed time, safe fields and bounded reason code. Implement one pure converter for a single read. Classify policy denial before calling the driver and transport failure separately from absence of support.
   - **Check the result** — Use a complete record, empty supported list, missing property, malformed object, denial and timeout. Assert exact output keys. Include a sentinel in an unexpected nested field and check that neither result nor error text contains it.
   - **Verify** — Use a fake driver with valid, missing, empty, malformed, extra-sensitive and timed-out responses. Verify allowlisted fields only and no request on denied access.
   - **Write up** — Fixture contract for PAR03–PAR10 and example refusal.
+  - **Result · 2026-12-19** — [Issue #118](https://github.com/ShadoHax/ie421fa26/issues/118) adds [`read_adapter.py`](../group_07_project-main/services/kvm-mcp/read_adapter.py) with typed `supported`/`unsupported`/`partial`/`denied`/`unavailable` results, stable output keys, provenance, sample time, recursive field allowlists and bounded reason codes. `convert_power_state` is the first pure converter; policy denial and capability absence return before a driver call, while timeout, transport failure, malformed data and missing fields are distinct. Scrubbed X9, X10 and unsupported fixtures plus the [fixture contract](../group_07_project-main/docs/BMC-READ-ADAPTER.md) are in place. `ReadAdapterTest` (12/12) and `make test-bmc-mcp` (194/194) passed offline; no live BMC or deployment is claimed.
 
 <a id="par03"></a>
 
