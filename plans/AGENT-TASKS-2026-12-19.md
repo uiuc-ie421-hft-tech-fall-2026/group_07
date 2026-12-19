@@ -565,7 +565,7 @@
 
 <a id="pin01"></a>
 
-- [ ] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
+- [x] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
   - **Implement** — Trace the default `config/gpio_pinout.conf` lookup from `src/main.cpp`. Add an explicit locally managed override with strict validation and disabled defaults. Keep private site values out of Git. Document migration and rollback in `docs/GPIO.md`.
   - **Verify** — `make test-system test-install-scripts test-release-deploy`. Test absent override, malformed values, duplicate lines and old release rollback. Config errors must not activate example pins.
   - **Write up** — Chosen precedence and upgrade behavior.

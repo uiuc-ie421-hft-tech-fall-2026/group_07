@@ -753,13 +753,13 @@
 
 <a id="pin01"></a>
 
-- [ ] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
-  - **Open** — [`src/gpio.cpp`](../group_07_project-main/src/gpio.cpp) → `gpio_load_config` · [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `run_hardware_action` · [Short card](AGENT-TASKS-2026-12-19.md#pin01)
+- [x] **PIN01 · Preserve deployment-specific pin selection** · P1 · No preceding task
+  - **Open** — [`src/gpio.cpp`](../group_07_project-main/src/gpio.cpp) → `gpio_load_config`/`gpio_init_pins` · [`src/main.cpp`](../group_07_project-main/src/main.cpp) → `gpio_configure_at_startup` · [`docs/GPIO.md`](../group_07_project-main/docs/GPIO.md) · [Short card](AGENT-TASKS-2026-12-19.md#pin01)
   - **Baseline** — `make test-kvm-api`
-  - **Implement** — Trace the default `config/gpio_pinout.conf` lookup from `src/main.cpp`. Add an explicit locally managed override with strict validation and disabled defaults. Keep private site values out of Git. Document migration and rollback in `docs/GPIO.md`.
-  - **First step** — Document precedence between a proposed site file and packaged defaults. Parse the entire chosen mapping before initializing outputs. Treat a present but invalid override as an error with controls disabled. Do not silently substitute a different line.
-  - **Check the result** — Use synthetic line names and a fake chip. Test missing override, duplicate mapping, truncated stanza and an explicitly disabled output. Check the fake request log for zero actuation on every rejected configuration.
-  - **Verify** — `make test-system test-install-scripts test-release-deploy`. Test absent override, malformed values, duplicate lines and old release rollback. Config errors must not activate example pins.
+  - **Implement** — `/etc/kvm/gpio_pinout.conf` is the locally managed override. When present it is the complete pinout; when absent `config/gpio_pinout.conf` supplies disabled packaged defaults. There is no merge or invalid-override fallback. `KVM_GPIO_PINOUT_OVERRIDE` isolates tests and nonstandard offline layouts, while production uses the fixed path.
+  - **First step** — Parse the entire chosen file into a temporary mapping before assigning it. Accept each known key at most once, reject unknown keys, empty or malformed `KEY=VALUE` lines, invalid booleans and pulse widths outside 1–5000 ms, and support only the documented pin forms. Preserve power-only and explicitly disabled configurations.
+  - **Check the result** — Resolve line names before requesting any output, require every configured input or output to identify a distinct electrical line, and reject forms incompatible with the selected backend. In `GpioChardevTest` use synthetic chips and lines for missing override, override precedence, duplicate mapping/key/line, malformed or truncated assignments, backend mismatch, missing or repeated names and explicitly disabled output. Every rejected configuration must produce zero fake GPIO requests and zero `pinctrl` commands.
+  - **Verify** — `make test-system test-install-scripts test-release-deploy` (or the full staged regression). Activation and install fixtures must prove an existing override is preserved and permissions normalized without seeding or copying it into a release, including across rollback. Config errors must not activate example pins.
   - **Write up** — Chosen precedence and upgrade behavior.
 
 <a id="pin02"></a>

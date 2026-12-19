@@ -525,6 +525,18 @@ class GpioChardevTest(unittest.TestCase):
         self.assertFalse(Path(self.server.env["KVM_GPIO_PINOUT_OVERRIDE"]).exists())
         self.assertEqual(self.events(), ["request gpiochip0:1 out=1"])
 
+    def test_the_shipped_packaged_defaults_are_valid_and_disabled(self):
+        packaged = Path(__file__).resolve().parents[1] / "config" / "gpio_pinout.conf"
+        self.start(packaged.read_text())
+        status, body = self.post("/api/power")
+        self.assertEqual((status, body["error"]), (503, "not_configured"), body)
+        self.assertEqual(self.events(), [])
+        commands = self.server.command_log.read_text() if self.server.command_log.exists() else ""
+        self.assertEqual(commands, "")
+        log = (self.server.root / "kvm-web.log").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("GPIO config source: packaged default", log)
+        self.assertNotIn("GPIO config error", log)
+
     def test_local_override_replaces_the_packaged_mapping_wholesale(self):
         self.start("GPIO_BACKEND=chardev\nPOWER_PIN=gpiochip0:1\nRESET_PIN=gpiochip0:3\n")
         self.events(clear=True)
