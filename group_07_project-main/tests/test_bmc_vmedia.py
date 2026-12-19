@@ -392,9 +392,11 @@ class RedirectingVirtualMediaSession(VirtualMediaSession):
             if not path.endswith("/"):
                 return 301, {"Location": "https://10.0.0.9" + path + "/"}, b""
             return super().request(path[:-1] or "/", data, headers=headers, timeout=timeout, method=method)
-        if method == "PATCH" and path.endswith("/"):
+        if method == "PATCH":
             body = json.loads(data)
             self.writes.append((method, path, body))
+            if not path.endswith("/"):
+                return 301, {"Location": "https://10.0.0.9" + path + "/"}, b""
             self.tree[path[:-1]].update(body)
             return 204, {}, b""
         return super().request(path, data, headers=headers, timeout=timeout, method=method)
@@ -548,11 +550,14 @@ class RedfishVirtualMediaTest(unittest.TestCase):
         client = rf_client(session)
         image = "http://10.0.0.5/a.iso"
         redfish.insert_media(client, vmedia.parse_image(image))
-        self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1/",
-                                              {"Image": image, "Inserted": True}))
+        original = "/redfish/v1/Managers/1/VirtualMedia/CD1"
+        self.assertEqual(session.writes[-2:], [
+            ("PATCH", original, {"Image": image, "Inserted": True}),
+            ("PATCH", original + "/", {"Image": image, "Inserted": True})])
         redfish.eject_media(client)
-        self.assertEqual(session.writes[-1], ("PATCH", "/redfish/v1/Managers/1/VirtualMedia/CD1/",
-                                              {"Image": None, "Inserted": False}))
+        self.assertEqual(session.writes[-2:], [
+            ("PATCH", original, {"Image": None, "Inserted": False}),
+            ("PATCH", original + "/", {"Image": None, "Inserted": False})])
         status = redfish.virtual_media_status(client)
         cd = next(device for device in status["devices"] if device["id"] == "CD1")
         self.assertEqual(cd["resource"], "/redfish/v1/Managers/1/VirtualMedia/CD1")
@@ -833,6 +838,16 @@ class X10OemVirtualMediaTest(unittest.TestCase):
         member_reads = [path for path in session.reads if path.startswith(cd)]
         self.assertEqual(member_reads, [cd, cd + "/", cd, cd + "/"])
         self.assertEqual(session.writes, [])
+
+    def test_x10_patch_stays_on_the_collection_path_when_the_bmc_accepts_it(self):
+        session = RedirectingX10Session(x10_tree())
+        driver = x10_driver(session)
+        result = driver.mount_virtual_media(vmedia.parse_image(IMAGE))
+        self.assertTrue(result["inserted"])
+        patch = session.writes[0]
+        self.assertEqual(patch[:3], ("PATCH", CFGCD, {"Host": "192.168.50.2", "Path": "\\vmedia\\ubuntu-live.iso",
+                                                      "Username": "", "Password": ""}))
+        self.assertNotIn(CFGCD + "/", [write[1] for write in session.writes])
 
     def test_x10_redirect_without_a_final_member_state_is_unavailable_not_empty(self):
         resources = x10_tree()

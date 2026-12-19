@@ -117,7 +117,7 @@ class RedfishClient:
             if status not in (301, 302, 303, 307, 308):
                 break
             if data is not None or method not in (None, "GET"):
-                raise IpmiError(f"Redfish {method or 'POST'} {path} redirected a write", "failed")
+                raise IpmiError(f"Redfish {method or 'POST'} {path} redirected a write", "write_redirect")
             location = next((value for key, value in response_headers.items()
                              if str(key).lower() == "location"), None)
             source = urlsplit(self.base + path)
@@ -178,16 +178,24 @@ class RedfishClient:
         """PATCH, adding If-Match only when the BMC asks for it (HTTP 428): Supermicro X11 and later
         refuse a PATCH of Bios settings, and some account and boot resources, without one. The
         ETag comes from a fresh GET; with none, If-Match: * (any version), which those BMCs accept.
-        When a prior safe GET exposed the resource's same-origin canonical address, write there
-        directly rather than replaying the PATCH through a redirect."""
-        path = self.read_redirects.get(path, path)
-        try:
-            return self._send(path, body, method="PATCH")
-        except IpmiError as error:
-            if error.kind != "precondition":
-                raise
-        self.cache.pop(path, None)
-        return self._send(path, body, method="PATCH", extra_headers={"If-Match": self.etag(path) or "*"})
+        Try the collection's spelling first. Only when the BMC redirects that write may a prior
+        safe GET's same-origin canonical spelling be used as the fallback."""
+        canonical = self.read_redirects.get(path)
+        attempts = [path]
+        if canonical and canonical != path:
+            attempts.append(canonical)
+        for index, attempt in enumerate(attempts):
+            try:
+                return self._send(attempt, body, method="PATCH")
+            except IpmiError as error:
+                if error.kind == "write_redirect" and index + 1 < len(attempts):
+                    continue
+                if error.kind != "precondition":
+                    raise
+            self.cache.pop(attempt, None)
+            return self._send(attempt, body, method="PATCH",
+                              extra_headers={"If-Match": self.etag(attempt) or "*"})
+        raise AssertionError("unreachable")
 
     def members(self, path, max_age=0):
         """The member resources of a collection (at most MAX_MEMBERS). A missing collection is empty."""
