@@ -62,7 +62,7 @@ rest of this document measures.
 | Remote reset pulse | **Partial** | Software complete; never wired to a target. |
 | CMOS clear interlock (only when off) | **Partial** | Software gate exists; PIN02 ([#54](https://github.com/ShadoHax/ie421fa26/issues/54)) offline shim tests cover worker-boundary races, actor/role/token revalidation and line release. [Board instructions in W08](MANUAL-CHECKLIST-2026-12-19.md#gpio) require physical isolation from AC and additional service steps. Leave the output disabled. |
 | Power state from LED as `GET /api/power/state` | **Partial** | Backend written, untested on hardware. |
-| Opto-isolated wiring documented in pin map | **Built** | `config/gpio_pinout.conf` + `docs/GPIO.md` exist; pins ship disabled. PIN01 adds an offline-tested release-independent local override and fail-closed validation; deployment migration remains open under W08. |
+| Opto-isolated wiring documented in pin map | **Built** | `config/gpio_pinout.conf` + `docs/GPIO.md` exist; pins ship disabled. PIN01 ([#111](https://github.com/ShadoHax/ie421fa26/issues/111)) adds an offline-tested release-independent local override and fail-closed validation; deployment migration remains open under W08. |
 | Actions audit-logged | **Built** | Same audit path as everything else. |
 
 **Verdict.** No hardware acceptance. Test isolated button outputs and LED sense separately. An off reading cannot satisfy the boards’ CMOS service requirements.
