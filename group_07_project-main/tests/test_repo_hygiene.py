@@ -41,6 +41,20 @@ def git_env(home):
     return env
 
 
+@needs((ROOT / ".gitattributes").is_file(), "needs the repository root")
+class RepositoryLineEndingTest(unittest.TestCase):
+    def test_extensionless_rescue_bench_helpers_are_linux_text(self):
+        entries = set()
+        for line in (ROOT / ".gitattributes").read_text().splitlines():
+            fields = line.split()
+            if len(fields) >= 3:
+                entries.add((fields[0], " ".join(fields[1:])))
+        for path in ("group_07_project-main/images/alpine-rescue/runtime/rescue-bench",
+                     "group_07_project-main/images/alpine-rescue/runtime/rescue-bench-report"):
+            with self.subTest(path=path):
+                self.assertIn((path, "text eol=lf"), entries)
+
+
 @needs(shutil.which("git") and (ROOT / ".gitignore").is_file(), "needs git and the repository root")
 class RepositoryIgnoreTest(unittest.TestCase):
     def ignored(self, ignorecase):

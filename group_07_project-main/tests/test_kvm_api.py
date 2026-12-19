@@ -688,6 +688,50 @@ class GadgetMediaSwitchTest(unittest.TestCase):
         self.assertTrue(self.input_ready())
         self.assertTrue(self.key_reaches_keyboard())
 
+    def test_close_releases_the_gadget_before_a_reconnected_client_acts(self):
+        keyboard = self.hid / "hidg0"
+        mouse = self.hid / "hidg1"
+        press = bytes([2, 0, 4, 5, 0, 0, 0, 0])
+        button_down = bytes([3, 5, 0xFB, 1])
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        ws.send({"type": "keyboard", "modifiers": 2, "keys": [4, 5]})
+        ws.send({"type": "mouse", "buttons": 3, "movementX": 5, "movementY": -5, "deltaY": 1})
+
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and (len(keyboard.read_bytes()) < 8 or len(mouse.read_bytes()) < 4):
+            time.sleep(0.02)
+        self.assertEqual(keyboard.read_bytes()[:8], press)
+        self.assertEqual(mouse.read_bytes()[:4], button_down)
+
+        # Close the only client. The gadget transport has no firmware watchdog,
+        # so the all-up reports themselves must be written before a later client
+        # is allowed to build on the input state.
+        ws.close()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and (len(keyboard.read_bytes()) < 16 or len(mouse.read_bytes()) < 8):
+            time.sleep(0.02)
+        self.assertEqual(keyboard.read_bytes()[:16], press + bytes(8))
+        self.assertEqual(mouse.read_bytes()[:8], button_down + bytes(4))
+
+        idle_sizes = (len(keyboard.read_bytes()), len(mouse.read_bytes()))
+        time.sleep(0.15)
+        self.assertEqual((len(keyboard.read_bytes()), len(mouse.read_bytes())), idle_sizes)
+        reconnected = WebSocket(self.server.port, "/control")
+        self.addCleanup(reconnected.close)
+        time.sleep(0.15)
+        self.assertEqual((len(keyboard.read_bytes()), len(mouse.read_bytes())), idle_sizes)
+
+        new_press = bytes([0, 0, 30, 0, 0, 0, 0, 0])
+        new_move = bytes([0, 2, 0, 0])
+        reconnected.send({"type": "keyboard", "modifiers": 0, "keys": [30]})
+        reconnected.send({"type": "mouse", "buttons": 0, "movementX": 2})
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and (len(keyboard.read_bytes()) < 24 or len(mouse.read_bytes()) < 12):
+            time.sleep(0.02)
+        self.assertEqual(keyboard.read_bytes(), press + bytes(8) + new_press)
+        self.assertEqual(mouse.read_bytes(), button_down + bytes(4) + new_move)
+
     def test_board_without_a_usb_gadget_refuses_the_switch_and_keeps_input(self):
         self.server.env["KVM_TEST_NO_USB_GADGET"] = "1"
         self.server.restart()
@@ -1335,7 +1379,35 @@ class InputEmulatorLinkTest(unittest.TestCase):
             last = max(index for index, (kind, _) in enumerate(items) if kind in (0x01, 0x02))
             return (0x03, b"") in items[last + 1:]
 
-        self.assertTrue(released(self.frames(released)))
+        frames = self.frames(released)
+        self.assertTrue(released(frames))
+        input_types = {0x01, 0x02, 0x05}
+        last_input = max(index for index, (kind, _) in enumerate(frames) if kind in input_types)
+        release_index = min(index for index, (kind, _) in enumerate(frames[last_input + 1:], last_input + 1)
+                            if kind == 0x03)
+
+        # A quiet reconnect does not replay the old press or pointer motion.
+        time.sleep(0.2)
+        frames = hid_frames(self.link.read_bytes())
+        self.assertFalse(any(kind in input_types for kind, _ in frames[release_index + 1:]))
+        reconnected = WebSocket(self.server.port, "/control")
+        self.addCleanup(reconnected.close)
+        time.sleep(0.2)
+        frames = hid_frames(self.link.read_bytes())
+        self.assertFalse(any(kind in input_types for kind, _ in frames[release_index + 1:]))
+
+        # Once all-up has happened, the next client's first report is new input,
+        # strictly after the release rather than a resurrected stale report.
+        new_press = bytes([0, 0, 30, 0, 0, 0, 0, 0])
+        reconnected.send({"type": "keyboard", "modifiers": 0, "keys": [30]})
+        reconnected.send({"type": "mouse", "buttons": 0, "movementX": 2})
+        frames = self.frames(lambda items: (0x01, new_press) in items[release_index + 1:] and
+                             (0x02, bytes([0, 2, 0, 0])) in items[release_index + 1:])
+        after_release = frames[release_index + 1:]
+        inputs = [frame for frame in after_release if frame[0] in input_types]
+        self.assertEqual(inputs, [(0x01, new_press), (0x02, bytes([0, 2, 0, 0]))])
+        self.assertNotIn((0x01, bytes([2, 0, 4, 5, 0, 0, 0, 0])), inputs)
+        self.assertNotIn((0x02, bytes([1, 127, 0x81, 3])), inputs)
 
     def test_out_of_range_numbers_are_clamped(self):
         # 1e999 parses as infinity; converting that to an integer is undefined, and on
@@ -1354,6 +1426,102 @@ class InputEmulatorLinkTest(unittest.TestCase):
                                    (0x02, bytes([0, 0x81, 12, 0x81]))])
 
 
+class InputEmulatorSlowActionTest(unittest.TestCase):
+    """A slow hardware HTTP action must not postpone input release on socket close."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="kvm-hid-slow-action-")
+        self.addCleanup(directory.cleanup)
+        self.link = Path(directory.name) / "uart"
+        self.link.write_bytes(b"")
+        self.block = Path(directory.name) / "usleep.block"
+        self.block.write_text("blocked\n")
+        self.server = ServerFixture(extra_env={
+            "KVM_HID_UART": str(self.link),
+            "KVM_TEST_USLEEP_BLOCK": str(self.block),
+        }).start()
+        self.addCleanup(self.server.stop)
+        self.addCleanup(self.unblock)
+        config = self.server.work / "config"
+        config.mkdir(exist_ok=True)
+        (config / "gpio_pinout.conf").write_text(
+            "GPIO_BACKEND=pinctrl\nPOWER_PIN=23\nPOWER_PRESS_MS=500\n")
+        self.server.restart()
+
+    def unblock(self):
+        try:
+            self.block.unlink()
+        except FileNotFoundError:
+            pass
+
+    def frames(self, wanted, timeout=5):
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                frames = hid_frames(self.link.read_bytes())
+            except AssertionError:
+                frames = None  # caught the server mid-write; read again
+            if (frames is not None and wanted(frames)) or time.monotonic() > deadline:
+                return frames if frames is not None else hid_frames(self.link.read_bytes())
+            time.sleep(0.02)
+
+    def test_control_close_releases_while_a_slow_http_hardware_action_runs(self):
+        self.server.command_log.write_text("")
+        outcome = {}
+
+        def post_power():
+            try:
+                outcome["response"] = self.server.request("/api/power", "POST")
+            except BaseException as exc:  # re-raised on the test thread below
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=post_power)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                commands = self.server.command_log.read_text().splitlines()
+                if "pinctrl set 23 dl" in commands:
+                    break
+                time.sleep(0.02)
+            self.assertIn("pinctrl set 23 dl", self.server.command_log.read_text().splitlines())
+
+            ws = WebSocket(self.server.port, "/control")
+            self.addCleanup(ws.close)
+            ws.send({"type": "keyboard", "modifiers": 2, "keys": [4]})
+            ws.send({"type": "mouse", "buttons": 1})
+            input_types = {0x01, 0x02, 0x05}
+            frames = self.frames(lambda items: any(kind == 0x01 for kind, _ in items) and
+                                 any(kind == 0x02 for kind, _ in items), timeout=2)
+            self.assertTrue(any(kind == 0x01 for kind, _ in frames))
+            self.assertTrue(any(kind == 0x02 for kind, _ in frames))
+
+            closed_at = time.monotonic()
+            ws.close()
+
+            def release_after_input(items):
+                inputs = [index for index, (kind, _) in enumerate(items) if kind in input_types]
+                if not inputs:
+                    return False
+                return any(kind == 0x03 for kind, _ in items[inputs[-1] + 1:])
+
+            frames = self.frames(release_after_input, timeout=1)
+            latency = time.monotonic() - closed_at
+            self.assertTrue(release_after_input(frames))
+            print(f"\n  close-to-release latency during a blocked power action: {latency * 1000:.1f} ms")
+            self.assertLess(latency, 1.0)
+            self.assertTrue(worker.is_alive(), "the power action finished before the release was measured")
+        finally:
+            self.unblock()
+            worker.join(6)
+
+        self.assertFalse(worker.is_alive(), "the power request did not finish after the test delay was released")
+        self.assertNotIn("error", outcome)
+        self.assertIn("response", outcome)
+        status, _, body = outcome["response"]
+        self.assertEqual((status, json.loads(body)), (200, {"status": "triggered"}))
+
+
 class InputEmulatorStatusTest(unittest.TestCase):
     """Status frames from the emulator, over a pty standing in for the UART.
 
@@ -1362,19 +1530,41 @@ class InputEmulatorStatusTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self.master, slave = pty.openpty()
-        self.addCleanup(os.close, self.master)
-        self.addCleanup(os.close, slave)  # kept open so the line never hangs up
-        tty.setraw(slave)
-        os.set_blocking(self.master, False)
+        self.master = None
+        self.slave = None
+        self.addCleanup(self.close_test_uart)
         # The test binary refuses every /dev path (tests/hardware_shim.c), so the
         # hub is pointed at this test's own pty through a link elsewhere.
         directory = tempfile.TemporaryDirectory(prefix="kvm-hid-pty-")
         self.addCleanup(directory.cleanup)
-        link = Path(directory.name) / "uart"
-        link.symlink_to(os.ttyname(slave))
-        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(link)}).start()
+        self.work = Path(directory.name)
+        self.link = self.work / "uart"
+        self.replace_test_uart()
+        self.server = ServerFixture(extra_env={"KVM_HID_UART": str(self.link)}).start()
         self.addCleanup(self.server.stop)
+
+    def close_test_uart(self):
+        for name in ("master", "slave"):
+            fd = getattr(self, name)
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                setattr(self, name, None)
+
+    def replace_test_uart(self):
+        self.close_test_uart()
+        self.master, self.slave = pty.openpty()
+        tty.setraw(self.slave)
+        os.set_blocking(self.master, False)
+        replacement = self.work / "uart.next"
+        try:
+            replacement.unlink()
+        except FileNotFoundError:
+            pass
+        replacement.symlink_to(os.ttyname(self.slave))
+        os.replace(replacement, self.link)
         self.parser = pico_firmware.FrameParser()
         self.received = []
 
@@ -1400,8 +1590,27 @@ class InputEmulatorStatusTest(unittest.TestCase):
                 time.sleep(0.02)
         return self.received
 
-    def emulator_says(self, sequence, flags, leds=0, errors=0):
-        os.write(self.master, pico_firmware.encode_status(sequence, flags, leds, errors))
+    def emulator_says(self, sequence, flags, leds=0, errors=0, version=None):
+        if version is None:
+            status = pico_firmware.encode_status(sequence, flags, leds, errors)
+        else:
+            errors = min(errors, 0xFFFF)
+            payload = bytes((sequence & 0xFF, flags & 0xFF, leds & 0xFF,
+                             version[0] & 0xFF, version[1] & 0xFF,
+                             errors & 0xFF, errors >> 8, 0))
+            status = pico_firmware.encode_frame(pico_firmware.STATUS, payload)
+        os.write(self.master, status)
+
+    def read_hub_for(self, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                self.received += self.parser.feed(os.read(self.master, 4096))
+            except BlockingIOError:
+                time.sleep(0.02)
+
+    def frame_count(self, kind):
+        return sum(1 for frame_kind, _ in self.received if frame_kind == kind)
 
     def test_no_status_is_not_ready(self):
         self.assertEqual(self.hub_frames(bool)[0], (pico_firmware.RELEASE_ALL, b""))
@@ -1419,6 +1628,46 @@ class InputEmulatorStatusTest(unittest.TestCase):
             "firmware": "%d.%d" % pico_firmware.FIRMWARE_VERSION, "sequence": 5,
             "usb_configured": True, "hears_hub": True, "send_failed": False, "absolute_pointer": True,
             "rx_errors": 2, "leds": {"num_lock": True, "caps_lock": True, "scroll_lock": False}})
+
+    def test_reconnect_invalidates_status_and_release_precedes_input(self):
+        ready = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB
+        self.emulator_says(1, ready | pico_firmware.STATUS_ABSOLUTE)
+        self.assertTrue(self.wait_for(lambda value: value["ready"])["ready"])
+
+        # Make the UART end disappear before replacing it. The state must close
+        # promptly, not keep trusting the pre-loss firmware 1.1 status.
+        self.close_test_uart()
+        # Do not depend on devpts removal timing: the configured link itself is
+        # dangling until the replacement UART is installed below.
+        self.link.unlink()
+        self.link.symlink_to(str(self.work / "missing-uart"))
+        observed = self.wait_for(lambda value: value["state"] == "closed")
+        self.assertEqual(observed["state"], "closed")
+        self.assertIsNone(observed["emulator"])
+
+        self.replace_test_uart()
+        ws = WebSocket(self.server.port, "/control")
+        self.addCleanup(ws.close)
+        key_report = bytes([0, 0, 4, 0, 0, 0, 0, 0])
+        ws.send({"type": "keyboard", "keys": [4]})
+        ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+        frames = self.hub_frames(lambda items: (pico_firmware.KEYBOARD, key_report) in items, timeout=2)
+        self.assertEqual(frames[0], (pico_firmware.RELEASE_ALL, b""))
+        key_index = frames.index((pico_firmware.KEYBOARD, key_report))
+        self.assertGreater(key_index, 0)
+        self.assertEqual(self.frame_count(pico_firmware.MOUSE_ABSOLUTE), 0)
+
+        # The same capability must be proven again on the new link before an
+        # absolute position is forwarded; all-up remains before that first use.
+        self.emulator_says(2, ready | pico_firmware.STATUS_ABSOLUTE)
+        self.wait_for(lambda value: value["emulator"] is not None and value["emulator"]["sequence"] == 2)
+        ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+        frames = self.hub_frames(lambda items: self.frame_count(pico_firmware.MOUSE_ABSOLUTE) >= 1)
+        absolute_index = next(index for index, (kind, _) in enumerate(frames)
+                              if kind == pico_firmware.MOUSE_ABSOLUTE)
+        self.assertGreater(absolute_index, key_index)
+        self.assertEqual(frames[absolute_index],
+                         (pico_firmware.MOUSE_ABSOLUTE, bytes([1, 100, 0, 100, 0, 0])))
 
     def test_garbage_partial_and_corrupt_frames(self):
         ready = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB
@@ -1455,16 +1704,67 @@ class InputEmulatorStatusTest(unittest.TestCase):
     def test_absolute_pointer_frames(self):
         ws = WebSocket(self.server.port, "/control")
         self.addCleanup(ws.close)
+        absolute = pico_firmware.MOUSE_ABSOLUTE
+        ready = pico_firmware.STATUS_USB | pico_firmware.STATUS_HUB
+        # Drain the startup release and the first keepalive, then prove the
+        # transport does not use an absolute position merely because a client sent one.
+        self.hub_frames(lambda items: any(kind == pico_firmware.KEEPALIVE for kind, _ in items))
+        self.received.clear()
+        ws.send({"type": "mouse_abs", "x": 16384, "y": 40000, "buttons": 1, "deltaY": -3})
+        self.read_hub_for(0.3)
+        self.assertEqual(self.frame_count(absolute), 0)
+
+        # Even a well-formed status is not capability evidence when its version
+        # predates the absolute device, or when the absolute flag is absent.
+        self.emulator_says(1, ready | pico_firmware.STATUS_ABSOLUTE, version=(1, 0))
+        self.wait_for(lambda value: value["emulator"] is not None and value["emulator"]["sequence"] == 1)
+        ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+        self.read_hub_for(0.2)
+        self.assertEqual(self.frame_count(absolute), 0)
+        self.emulator_says(2, ready)
+        self.wait_for(lambda value: value["emulator"] is not None and value["emulator"]["sequence"] == 2)
+        ws.send({"type": "mouse_abs", "x": 100, "y": 100, "buttons": 1})
+        self.read_hub_for(0.2)
+        self.assertEqual(self.frame_count(absolute), 0)
+
+        # Firmware 1.1 carrying the absolute-pointer flag is the capability evidence.
+        self.emulator_says(3, ready | pico_firmware.STATUS_ABSOLUTE)
+        self.wait_for(lambda value: value["emulator"] is not None and value["emulator"]["sequence"] == 3)
         ws.send({"type": "mouse_abs", "x": 16384, "y": 40000, "buttons": 1, "deltaY": -3})
         ws.send_text('{"type": "mouse_abs", "x": -1e999, "y": 1e999, "buttons": 1e300}')
-        absolute = pico_firmware.MOUSE_ABSOLUTE
         frames = self.hub_frames(lambda items: sum(kind == absolute for kind, _ in items) >= 2)
         self.assertEqual([payload for kind, payload in frames if kind == absolute],
                          [bytes([1, 0x00, 0x40, 0xFF, 0x7F, 0xFD]), bytes([255, 0, 0, 0xFF, 0x7F, 0])])
-        # Closing the last control socket releases everything, the absolute button included.
+
+        # Once the status is stale the capability is gone with it: a client can
+        # still send the message, but no stale pointer position reaches the emulator.
+        # The held button is instead released with the positionless release-all.
+        time.sleep(1.6)
+        self.assertEqual(self.observe()["state"], "stale")
+        accepted = self.frame_count(absolute)
+        self.hub_frames(lambda items: self.frame_count(pico_firmware.RELEASE_ALL) >= 1, timeout=1)
+        self.assertGreaterEqual(self.frame_count(pico_firmware.RELEASE_ALL), 1)
+        ws.send({"type": "mouse_abs", "x": 1, "y": 1, "buttons": 1})
+        self.read_hub_for(0.3)
+        self.assertEqual(self.frame_count(absolute), accepted)
+
+        # Closing the last control socket still emits its own all-up even though
+        # the capability-loss release already happened.
+        releases_before_close = self.frame_count(pico_firmware.RELEASE_ALL)
         ws.close()
-        frames = self.hub_frames(lambda items: items[-1] == (pico_firmware.RELEASE_ALL, b""))
-        self.assertEqual(frames[-1], (pico_firmware.RELEASE_ALL, b""))
+        frames = self.hub_frames(
+            lambda items: self.frame_count(pico_firmware.RELEASE_ALL) > releases_before_close)
+        release_indexes = [index for index, (kind, _) in enumerate(frames)
+                           if kind == pico_firmware.RELEASE_ALL]
+        self.assertGreater(len(release_indexes), releases_before_close)
+        release_index = release_indexes[releases_before_close]
+        input_types = {pico_firmware.KEYBOARD, pico_firmware.MOUSE, absolute}
+        last_input = max(index for index, (kind, _) in enumerate(frames) if kind in input_types)
+        self.assertGreater(release_index, last_input)
+        self.read_hub_for(0.2)
+        frames = self.received
+        self.assertFalse(any(kind in input_types for kind, _ in frames[release_index + 1:]))
+        self.assertEqual(self.frame_count(absolute), accepted)
 
 
 if __name__ == "__main__":

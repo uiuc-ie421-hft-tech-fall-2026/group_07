@@ -6,21 +6,63 @@ set -e
 # 1. Get the true Project Root (Go up one level from scripts/)
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Print nothing when every comma-separated entry is an IP address or CIDR range MediaMTX can
+# parse. Print the first problem otherwise. Python's ipaddress matches Go's syntax closely here:
+# no host names, zones, dotted netmasks, empty entries, or prefix lengths outside the address family.
+publisher_list_error() {
+    python3 - "$1" <<'PY'
+import ipaddress
+import sys
+
+for entry in sys.argv[1].split(","):
+    problem = None
+    if not entry:
+        problem = "empty entry in comma-separated list"
+    elif "%" in entry:
+        problem = f"invalid IP/CIDR {entry!r}"
+    else:
+        address, slash, bits = entry.partition("/")
+        try:
+            parsed = ipaddress.ip_address(address)
+            if slash and (not bits.isascii() or not bits.isdecimal() or int(bits) > parsed.max_prefixlen):
+                problem = f"invalid IP/CIDR {entry!r}"
+        except ValueError:
+            problem = f"invalid IP/CIDR {entry!r}"
+    if problem:
+        print(problem)
+        raise SystemExit(1)
+PY
+}
+
 echo "----------------------------------------"
 
 if [[ "${KVM_CAPTURE_MODE:-local}" == "remote" ]]; then
     echo "Remote capture mode: starting hub receiver"
-    # mediamtx-remote.yml lets only this hub read the stream. Who may publish it comes from
-    # /etc/kvm/capture-hub.env, handed to MediaMTX as its override for the hdmi path's publishIPs.
+    # mediamtx-remote.yml lets only this hub read the stream. Remote publishing must fail closed:
+    # without an explicit, parseable allowlist MediaMTX would accept every host that can reach 8554.
     publishers="${KVM_CAPTURE_NODE_IP:-}"
     publishers="${publishers//[[:space:]]/}"
-    if [[ -n "$publishers" ]]; then
-        echo "Only $publishers may publish the console video (KVM_CAPTURE_NODE_IP)"
-        export MTX_PATHS_HDMI_PUBLISHIPS="$publishers"
-    elif [[ -z "${MTX_PATHS_HDMI_PUBLISHIPS:-}" ]]; then
-        echo "WARNING: KVM_CAPTURE_NODE_IP is not set in /etc/kvm/capture-hub.env:" \
-             "any host that can reach port 8554 can publish the console video" >&2
+    publisher_source="KVM_CAPTURE_NODE_IP"
+    if [[ -z "$publishers" && -n "${MTX_PATHS_HDMI_PUBLISHIPS:-}" ]]; then
+        # Compatibility for an installation that already made the MediaMTX override explicit.
+        # Unlike the documented setting, this override is passed exactly as MediaMTX would receive it.
+        # The documented setting above wins whenever both are present.
+        publishers="${MTX_PATHS_HDMI_PUBLISHIPS}"
+        publisher_source="MTX_PATHS_HDMI_PUBLISHIPS"
     fi
+    if [[ -z "$publishers" ]]; then
+        echo "ERROR: remote capture requires a publisher allowlist." \
+             "Set KVM_CAPTURE_NODE_IP in /etc/kvm/capture-hub.env before upgrading or restarting;" \
+             "refusing to open port 8554 to every publisher." >&2
+        exit 1
+    fi
+    if ! publisher_error=$(publisher_list_error "$publishers"); then
+        echo "ERROR: $publisher_source must be a comma-separated list of IP addresses or CIDR ranges" \
+             "(${publisher_error:-validation failed}); refusing to start the remote receiver." >&2
+        exit 1
+    fi
+    echo "Only $publishers may publish the console video ($publisher_source)"
+    export MTX_PATHS_HDMI_PUBLISHIPS="$publishers"
     exec "$PROJECT_ROOT/bin/mediamtx" "$PROJECT_ROOT/config/mediamtx-remote.yml"
 fi
 
