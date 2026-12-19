@@ -436,8 +436,8 @@ class QuestionTest(ProfileCase):
         self.assertEqual(self.profiles.view("bare")["fields"]["board_model"]["state"], "unknown")
 
     def test_set_confirm_skip_and_reopen(self):
-        view, names = self.profiles.answer("x9", "psu_expected", "set", {"psu_expected": "2"}, 0, "alice")
-        self.assertEqual(names, ["psu_expected"])
+        view, names = self.profiles.answer("x9", "psu_expected", "set", {"psu_expected": "2", "psu_desired": 2}, 0, "alice")
+        self.assertEqual(sorted(names), ["psu_desired", "psu_expected"])
         self.assertEqual((view["fields"]["psu_expected"]["value"], view["fields"]["psu_expected"]["source"],
                           view["fields"]["psu_expected"]["state"], view["version"]), (2, "manual", "known", 1))
         view, _ = self.profiles.answer("x9", "fans", "confirm", None, 1, "alice")
@@ -489,6 +489,18 @@ class QuestionTest(ProfileCase):
         self.assertEqual((view["fields"]["psu_expected"]["value"], view["fields"]["psu_desired"]["value"]), (1, 1))
         view, _ = self.profiles.edit("x9", {"psu_expected": 2}, view["version"], "bob")
         self.assertEqual((view["fields"]["psu_expected"]["value"], view["fields"]["psu_desired"]["value"]), (2, 1))
+
+    def test_known_bays_leave_the_intent_question_open_until_answered_or_skipped(self):
+        view, _ = self.profiles.answer("x9", "psu_expected", "set", {"psu_expected": 2}, 0, "alice")
+        question = next(question for question in view["questions"] if question["id"] == "psu_expected")
+        self.assertEqual((question["state"], question["guess"]), ("unknown", None))
+        self.assertEqual(question["fields"][1]["field"], "psu_desired")
+        view, _ = self.profiles.answer("x9", "psu_expected", "set", {"psu_desired": 1}, view["version"], "alice")
+        self.assertNotIn("psu_expected", [question["id"] for question in view["questions"]])
+
+        view, _ = self.profiles.answer("twin", "psu_expected", "set", {"psu_expected": 2}, 0, "alice")
+        view, _ = self.profiles.answer("twin", "psu_expected", "skip", None, view["version"], "alice")
+        self.assertNotIn("psu_expected", [question["id"] for question in view["questions"]])
 
     def test_version_check(self):
         with self.assertRaises(hw.HardwareError) as caught:

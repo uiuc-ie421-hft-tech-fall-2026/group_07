@@ -493,7 +493,13 @@ class HardwareProfiles:
         open_, skipped = [], []
         for question in QUESTIONS:
             first = fields[question["fields"][0]]
-            if first["state"] == "known":
+            answered = first["state"] == "known"
+            subject = first
+            if question["id"] == "psu_expected":
+                answered = answered and fields["psu_desired"]["state"] == "known"
+                if first["state"] == "known":
+                    subject = fields["psu_desired"]
+            if answered:
                 continue
             entry = {"id": question["id"], "prompt": question["prompt"], "help": question["help"],
                      "fields": [{"field": name, "label": FIELDS[name]["label"], "type": FIELDS[name]["type"],
@@ -502,11 +508,11 @@ class HardwareProfiles:
                                     if FIELDS[name]["type"] == "int" else {}),
                                  "value": fields[name]["value"], "source": fields[name]["source"],
                                  "state": fields[name]["state"]} for name in question["fields"]],
-                     "guess": first["value"], "guess_source": first["source"],
-                     "state": first["state"]}
+                     "guess": subject["value"], "guess_source": subject["source"],
+                     "state": subject["state"]}
             for key in ("confidence", "reason", "model"):
-                if first.get(key) is not None:
-                    entry[key] = first[key]
+                if subject.get(key) is not None:
+                    entry[key] = subject[key]
             if question["id"] == "psu_expected":
                 hint = chassis_hint(fields["chassis_model"]["value"])
                 if hint:
