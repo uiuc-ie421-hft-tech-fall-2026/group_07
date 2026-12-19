@@ -264,7 +264,7 @@
 
 <a id="con05"></a>
 
-- [ ] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
+- [x] **CON05 · Verify bounded serial sessions across host changes** · P1 · No preceding task
   - **Implement** — Trace `services/kvm-mcp/sol.py`, `services/kvm-hub/hub.py` and `web/serial.js`. Add stale selection, endpoint replacement, revoked role after panel open, truncation, busy and timeout tests. Retain explicit one-shot input confirmation and no takeover.
   - **Verify** — `make test-hub-gateway test-bmc-mcp` and `node --test tests/serial_ui.test.cjs`. No prior host text survives selection. Busy session remains with its owner.
   - **Write up** — SOL read versus input authorization and exact R05 evidence needed.
