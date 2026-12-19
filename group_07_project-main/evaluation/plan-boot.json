@@ -1,0 +1,11 @@
+{
+  "scenario_id": "wont-boot-1",
+  "fault": "wont_boot",
+  "server": "fixture-b",
+  "scope_ref": "synthetic-review-2",
+  "observer": "observer-b",
+  "reviewed_at": "2026-12-16T09:30:00Z",
+  "expected_first_tests": ["check_power_state"],
+  "recovery_criterion": "Login prompt answers over SSH.",
+  "abort_condition": "Stop if the original boot selection cannot be restored."
+}

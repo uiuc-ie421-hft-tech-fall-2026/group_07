@@ -1,0 +1,11 @@
+{
+  "scenario_id": "sample-hang-1",
+  "fault": "hung_os",
+  "server": "fixture-a",
+  "scope_ref": "synthetic-review-1",
+  "observer": "observer-a",
+  "reviewed_at": "2026-12-16T08:30:00Z",
+  "expected_first_tests": ["check_power_state", "read_bmc_events"],
+  "recovery_criterion": "Two consecutive successful OS checks after detection.",
+  "abort_condition": "Stop if independent console access is lost."
+}

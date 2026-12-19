@@ -88,7 +88,7 @@ rest of this document measures.
 | Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. |
 | Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS gate untested only because GPIO is unwired. |
 | All agent actions audit-logged with rationale | **Built** | |
-| Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. |
+| Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. [EV01 #35](https://github.com/ShadoHax/ie421fa26/issues/35) Offline runs now check a frozen plan against the target and triage catalog. |
 
 **Verdict: the machinery exists end-to-end in software; the two-playbook live proof and all measurement are unearned.**
 

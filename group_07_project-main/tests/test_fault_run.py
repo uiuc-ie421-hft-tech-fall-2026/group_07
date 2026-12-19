@@ -22,6 +22,11 @@ import targets  # noqa: E402
 from test_hub_gateway import GatewayCase  # noqa: E402
 
 
+def freeze(source, folder):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fault_run.main(["plan", "--plan", str(source), "--out", str(folder)])
+
+
 class HungOsRunTest(GatewayCase):
     def setUp(self):
         super().setUp()
@@ -37,6 +42,11 @@ class HungOsRunTest(GatewayCase):
         self.service.recovery.poll_once()   # the check passes before the run
         self.lines = []
         self.approvals = []
+        self.source = self.temp / "review.json"
+        plan = json.loads((ROOT / "evaluation/plan-hung-os.json").read_text())
+        self.source.write_text(json.dumps(dict(plan, server="x9-lab", reviewed_at=fault_run.utc(self.now[0] - 60))))
+        self.out = self.temp / "t12-hung-os"
+        self.assertEqual(freeze(self.source, self.out), 0)
 
     def reset_sent(self):
         try:
@@ -76,8 +86,8 @@ class HungOsRunTest(GatewayCase):
         time.sleep(0.05)
 
     def run_script(self, *extra, out=None):
-        out = out or self.temp / "t12-hung-os"
-        argv = ["hung-os", "--hub", self.base, "--server", "x9-lab", "--expect", "check_power_state,read_bmc_events",
+        out = out or self.out
+        argv = ["hung-os", "--hub", self.base, "--server", "x9-lab", "--plan", str(self.source),
                 "--inject", "ssh x9 'echo c | sudo tee /proc/sysrq-trigger'", "--out", str(out), "--poll", "0",
                 "--timeout", "60", *extra]
         with unittest.mock.patch.dict("os.environ", {"KVM_SESSION_COOKIE": "session=op"}):
@@ -88,8 +98,23 @@ class HungOsRunTest(GatewayCase):
         self.assertEqual(code, 0)
         self.assertTrue(self.healthy)
         self.assertEqual(self.service.recovery.status()["plans"], {})
-        self.assertFalse(out.exists())
+        self.assertEqual([p.name for p in out.iterdir()], ["reviewed-plan.json"])
+        self.assertEqual(self.approvals, [])
+        self.assertFalse(self.reset_sent())
         self.assertTrue(any(line.startswith("Dry run") for line in self.lines))
+
+    def test_changed_expectations_or_wrong_target_prevent_injection(self):
+        original = json.loads(self.source.read_text())
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.source.write_text(json.dumps(dict(original, expected_first_tests=["collect_edac"])))
+            self.assertEqual(self.run_script("--yes")[0], 1)
+            self.assertIn("mismatch", errors.getvalue())
+            self.source.write_text(json.dumps(original))
+            self.assertEqual(self.run_script("--yes", "--server", "other")[0], 1)
+            self.assertIn("wrong target", errors.getvalue())
+        self.assertTrue(self.healthy)
+        self.assertEqual(self.service.recovery.status()["plans"], {})
+        self.assertEqual(self.approvals, [])
 
     def test_one_command_runs_fault_one_and_saves_scorable_records(self):
         code, out = self.run_script("--yes")
@@ -99,7 +124,10 @@ class HungOsRunTest(GatewayCase):
         runs = json.loads((out / "runs.json").read_text())
         self.assertEqual([run["outcome"] for run in runs["runs"]], ["recovered"])
         self.assertEqual(runs["runs"][0]["expected_first_tests"], ["check_power_state", "read_bmc_events"])
-        self.assertEqual(json.loads((out / "meta.json").read_text())["final_state"], "recovered")
+        metadata = json.loads((out / "meta.json").read_text())
+        self.assertEqual(metadata["final_state"], "recovered")
+        self.assertEqual(metadata["plan_id"], json.loads((out / "reviewed-plan.json").read_text())["plan_id"])
+        self.assertNotIn("inject", metadata)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual(fault_run.main(["score", str(out / "runs.json"), "--output", str(out / "report.json")]), 0)
@@ -121,14 +149,52 @@ class HungOsRunTest(GatewayCase):
 
 
 class RecordAndScoreTest(unittest.TestCase):
+    def test_plan_normalization_is_stable_and_rejects_invalid_input(self):
+        plan = json.loads((ROOT / "evaluation/plan-hung-os.json").read_text())
+        catalog = fault_run.score.known_test_ids()
+        variant = dict(plan, fault=" Hung-OS ", expected_first_tests=["Read-BMC-Events", "check_power_state"])
+        self.assertEqual(fault_run.validate_plan(variant, catalog), plan)
+        self.assertEqual(variant["fault"], " Hung-OS ")
+        for field, value in (("expected_first_tests", ["imaginary_test"]), ("observer", None),
+                             ("recovery_criterion", " "), ("reviewed_at", "yesterday"),
+                             ("abort_condition", ""), ("scope_ref", ""), ("inject", "secret")):
+            with self.subTest(field=field), self.assertRaises((fault_run.RunError, fault_run.score.EvaluationError)):
+                fault_run.validate_plan(dict(plan, **{field: value}), catalog)
+        del plan["observer"]
+        with self.assertRaises(fault_run.RunError):
+            fault_run.validate_plan(plan, catalog)
+
+    def test_frozen_plan_is_create_only_and_checked_before_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "run"
+            source = Path(directory) / "review.json"
+            original = json.loads((ROOT / "evaluation/plan-boot.json").read_text())
+            source.write_text(json.dumps(original))
+            self.assertEqual(freeze(source, folder), 0)
+            saved = folder / "reviewed-plan.json"
+            before = saved.read_bytes()
+            self.assertEqual(saved.stat().st_mode & 0o222, 0)
+            self.assertRegex(json.loads(before)["plan_id"], r"^sha256:[a-f0-9]{64}$")
+            source.write_text(json.dumps(dict(original, expected_first_tests=["read_bmc_events"])))
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(freeze(source, folder), 1)
+                self.assertEqual(fault_run.main(["record", "--runs", str(folder / "runs.json"),
+                    "--plan", str(source), "--scenario", "wont-boot-1", "--server", "fixture-b",
+                    "--injected", "now", "--recovered", "now", "--evidence", "notes.md"]), 1)
+            self.assertIn("mismatch", errors.getvalue())
+            self.assertEqual(before, saved.read_bytes())
+            self.assertFalse((folder / "runs.json").exists())
+
     def test_hand_timed_runs_merge_with_hub_runs_and_score(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            manual = folder / "manual.json"
+            manual = folder / "boot" / "manual.json"
+            source = ROOT / "evaluation/plan-boot.json"
+            self.assertEqual(freeze(source, manual.parent), 0)
             argv = ["record", "--runs", str(manual), "--scenario", "wont-boot-1",
                     "--injected", "2026-12-16T10:00:00Z", "--recovered", "2026-12-16T10:07:30Z",
-                    "--expect", "check_power_state", "--first-test", "check_power_state",
-                    "--criterion", "login prompt answers over SSH", "--evidence", "notes/wont-boot-1.md"]
+                    "--plan", str(source), "--server", "fixture-b", "--first-test", "check_power_state",
+                    "--evidence", "notes/wont-boot-1.md"]
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(fault_run.main(argv), 0)
             errors = io.StringIO()
