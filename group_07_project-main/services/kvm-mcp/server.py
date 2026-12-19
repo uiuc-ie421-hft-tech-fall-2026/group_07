@@ -42,6 +42,7 @@ import memtest  # noqa: E402
 import sol  # noqa: E402
 import targets as target_config  # noqa: E402
 import thermal  # noqa: E402
+import experiment_ops  # noqa: E402
 import thermal_camera  # noqa: E402
 import vmedia  # noqa: E402
 import console_audit  # noqa: E402
@@ -291,6 +292,7 @@ TOOLS = [
 TOOLS += bios.tool_specs(tool)  # BIOS optimize mode: profiles, settings, plans (bios.py)
 TOOLS += thermal.tool_specs(tool)  # fan tuning: suggestion, proposal, approved apply (thermal.py)
 TOOLS += thermal_camera.tool_specs(tool)  # the hub's thermal camera, read only (thermal_camera.py)
+TOOLS += experiment_ops.tool_specs(tool)  # experiment runs: approved boot and change steps (experiment_ops.py)
 TOOLS_BY_NAME = {entry["name"]: entry for entry in TOOLS}
 
 
@@ -336,7 +338,8 @@ def validate(schema, arguments):
 
 # --- the hub -----------------------------------------------------------------
 
-class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTools):
+class Hub(bios.BiosTools, thermal.ThermalTools, thermal_camera.ThermalCameraTools,
+          experiment_ops.ExperimentOps):
     # A detection that found no BMC is probed again after this long, so a BMC that was still
     # booting (after a power cut or reset_bmc) is picked up without detect_bmc refresh=true.
     DETECT_RETRY_S = 30

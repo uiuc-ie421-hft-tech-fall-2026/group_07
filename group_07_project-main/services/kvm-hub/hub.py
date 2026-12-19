@@ -61,6 +61,7 @@ from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
 from bios_optimize import BiosOptimizer  # noqa: E402
 from thermal_tuning import ThermalTuner  # noqa: E402
+from experiment_orchestrator import ExperimentOrchestrator  # noqa: E402
 from playbook import Playbook  # noqa: E402
 from diagnostic_run import DiagnosticRun  # noqa: E402
 from recovery import HungHostRecovery, evaluation_from_file  # noqa: E402
@@ -320,6 +321,7 @@ class HubService:
         # The dashboard's screen pictures: the screen reader's frames, never its model (snapshots.py).
         self.snapshots = Snapshots(hub, self.screen)
         self.thermal = ThermalTuner(hub, agents, agents.state_dir)
+        self.experiments = ExperimentOrchestrator(hub, agents, agents.state_dir)
         self.racks = rack_layout.RackStore(agents.state_dir)
         # Hub-wide console settings from the Settings menu (console_settings.py).
         self.console_settings = ConsoleSettings(agents.state_dir)
@@ -854,6 +856,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.routine_api(method, path, user, rank)
             if path == "thermal" or path.startswith("thermal/"):  # fan tuning (thermal_tuning.py)
                 return self.send_json(*service.thermal.route(method, path, self.read_json, name, user["role"]))
+            if path == "experiments" or path.startswith("experiments/"):  # measurement experiments
+                return self.send_json(*service.experiments.route(method, path, self.read_json, name, user["role"]))
             if path == "ai-status" and method == "GET":
                 # The sign-in banner: whether any model provider is usable. Never key material.
                 return self.send_json(200, dict(hardware_profile.ai_status(service.agents), role=user["role"],
@@ -1384,6 +1388,7 @@ def main(argv=None):
     threading.Thread(target=service.recovery.poll_forever, daemon=True).start()
     threading.Thread(target=service.routine.poll_forever, daemon=True).start()
     threading.Thread(target=service.thermal.poll_forever, daemon=True).start()
+    threading.Thread(target=service.experiments.poll_forever, daemon=True).start()
     print(f"kvm-hub listening on {host}:{port}", file=sys.stderr, flush=True)
     try:
         httpd.serve_forever()
