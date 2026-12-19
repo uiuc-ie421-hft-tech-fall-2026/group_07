@@ -655,8 +655,15 @@ async def main():
         consoles = {}
         for name, target in loaded.items():
             old = previous.get(name)
-            consoles[name] = (old if old is not None and old.target == target
-                              else Console(name, target, state))
+            current = (old if old is not None and old.target == target
+                       else Console(name, target, state))
+            if old is not None and not old.view_only and current.view_only and old.active is not None:
+                # The in-flight bridge captured its former write permission.
+                # End it before another input frame can use that permission.
+                task, websocket = old.active
+                asyncio.create_task(websocket.close(code=4003, reason="BMC access changed"))
+                task.cancel()
+            consoles[name] = current
         configured = loaded
         default = selected
 

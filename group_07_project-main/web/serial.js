@@ -41,11 +41,24 @@
     if (!current || buttons[0].disabled) return;
     if (Object.keys(body).length && (el("serial-controls").hidden ||
         !root.confirm("Send " + (body.key || "text") + " to " + current.name + " (" + current.host + ", IPMI port " + current.endpoint.ipmi_port + ")?"))) return;
+    if (current !== target) return;
     buttons.forEach(button => { button.disabled = true; });
-    status.textContent = "Waiting for " + current.name + "…";
+    status.textContent = "Checking " + current.name + "…";
     el("serial-screen").hidden = el("serial-history").hidden = true;
-    if (body.text) input.value = "";
     try {
+      if (Object.keys(body).length) {
+        const session = await fetch("/api/auth/me", { credentials: "same-origin" });
+        const user = session.ok ? await session.json() : {};
+        if (current !== target) return;
+        role = user.role || "viewer";
+        permissions();
+        if (el("serial-controls").hidden) {
+          status.textContent = "Operator role required";
+          return;
+        }
+      }
+      status.textContent = "Waiting for " + current.name + "…";
+      if (body.text) input.value = "";
       const response = await fetch("/hub/api/bmc/" + encodeURIComponent(current.name) + "/serial", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ host: current.host, endpoint: current.endpoint, ...body })

@@ -37,7 +37,7 @@ rest of this document measures.
 | Images run from RAM, no residual dependency | **Live** | For the rescue bundle (T8d). |
 | Pick image via `/api/boot-images` + Boot tab | **Live** | Catalog used in the live December boots. |
 | Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live; NFS blocked — vendor kernel has no NFSD. |
-| Boot select audit-logged | **Built** | Mutating-API audit coverage. |
+| Boot select audit-logged | **Built** | Mutating-API audit coverage. [BOOT01 #58](https://github.com/ShadoHax/ie421fa26/issues/58) offline fixtures show `netboot_request`/`submitted` is a receipt rather than an outcome; anonymous firmware fetches carry no user identity. |
 | `GET\|PATCH /api/netboot` without colliding with `/api/files` | **Live** | In the baseline table, proxy-mode live boots used it. |
 
 **Verdict: the boot-and-catalog core is live; the persistence half is blocked on the kernel decision (M4 in the companion).**
@@ -49,9 +49,9 @@ rest of this document measures.
 | Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). The Servers-panel power endpoint's authorization chain — session, role, per-target access, exact-match confirmation, audit — verified live on production 2026-12-18 (issue #6 record); actuation itself was already proven in the X10 acceptance pass. |
 | Sensors into the dashboard | **Live** | X9 temperatures/fans/voltages in the Monitoring panel. |
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
-| Serial-over-LAN available in UI | **Built**, backend partially live | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool. A bounded per-server browser surface is now merged — short sessions, role-gated input, no takeover — but it is offline-tested only and has not driven a real target through the UI path. |
+| Serial-over-LAN available in UI | **Built**, backend partially live | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool. A bounded per-server browser surface is now merged — short sessions, role-gated input, no takeover. CON05 ([#64](https://github.com/ShadoHax/ie421fa26/issues/64)) tests current selection, authorization, endpoint drift, exact output cap and cleanup offline; the UI path still needs R05 on hardware. |
 | BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
-| Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) |
+| Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) [INV01 #60](https://github.com/ShadoHax/ie421fa26/issues/60) offline fixtures now cover explicit unique binding, missing or duplicated IDs, FRU/SMBIOS conflict evidence and scan-timeout preservation; no deployment or live capture is claimed. |
 
 **Verdict: beyond-specification complete on Supermicro; the SOL UI surface is built but still needs live browser-path verification. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
 
@@ -83,9 +83,9 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness — never a live frame. |
+| Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness. VID05 ([#40](https://github.com/ShadoHax/ie421fa26/issues/40)) reports coverage and conditional accuracy by state and source; live-frame acceptance remains open. |
 | Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. |
-| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. |
+| Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. AG01 ([#48](https://github.com/ShadoHax/ie421fa26/issues/48)) specifies one-server binding; AG02 implementation remains open. |
 | Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS hardware proof remains blocked by the service requirements in W08. |
 | All agent actions audit-logged with rationale | **Built** | |
 | Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. |
@@ -189,9 +189,9 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 
 | Later goal | Origin | Degree | Notes |
 |---|---|---|---|
-| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592`, then `807646bb02c2` at 07:22 UTC. The active BMC sidecar remained disabled at startup. |
+| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592`, then `807646bb02c2` at 07:22 UTC. The active BMC sidecar remained disabled at startup. REL01/REL08 improve CI diagnosis and release-text checks; REL02 requires a real WebSocket test, with hosted execution pending [R01](REMOTE-ACCEPTANCE-2026-12-19.md#r01). |
 | Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
-| Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. |
+| Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. USB02 `0c556ec` adds host-only release and capability-loss evidence; W07 remains the hardware gate. |
 | Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. [NET01 #26](https://github.com/ShadoHax/ie421fa26/issues/26) offline fixtures cover read-only IPv4/IPv6 forwarding-policy evidence and named overlay ambiguity; packet reachability remains NET02. |
 | D1 BMC-as-preferred-control-path | direction item | **Built**, partially live | See feature 2 — power live, console deployed, vmedia live on X9. |
 | D2 hub-side monitor + notifications | direction item | **Live** (local webhook) | Local raise/clear on 2026-12-15. The monitor was inactive and disabled on 2026-12-19 UTC. Delivery to an external recipient still needs verification. |
@@ -211,7 +211,7 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 | Console frame sharing to hub (agents see what the operator sees) | post-pivot growth | **Deployed** | Frame pipeline hardened 2026-12-17 (ordering, staleness). |
 | Screen snapshots feeding the dashboard | post-pivot growth | **Deployed** | The close-time copy + generation-ordered publication merged 2026-12-17. |
 | Orchestrated virtual-media boot (select ISO → mount → arm CD boot → power, with rollback) | user direction 2026-12-17 | **Live** (bounded) | Merged and live-verified same-day 2026-12-18: the X10 booted a RAM-disk image through the product API path — eject, mount, arm, reset — with the result visible in the post-reset BMC screenshot. Bounds: the physical Servers-page button click, rollback-on-real-failure, and persistent overrides are untested live; rejection/rollback paths are fake-verified. |
-| Console-bridge eligibility unification (register #10) | issue register | **Live** (core mechanism) | Merged 2026-12-18 (bbb5278). Live-verified on the production hub same day: config edits reload without restart in both directions, invalid edits fail closed keeping the last-good config, the kvmconf group grant serves the targets — dated record in ledger issue #2. Not yet live-proven: console-session survival across reload, password-rotation detection, zero-target idle mode. |
+| Console-bridge eligibility unification (register #10) | issue register | **Live** (core mechanism) | Merged 2026-12-18 (bbb5278). Live-verified on the production hub same day: config edits reload without restart in both directions, invalid edits fail closed keeping the last-good config, the kvmconf group grant serves the targets — dated record in ledger issue #2. CON04 ([#52](https://github.com/ShadoHax/ie421fa26/issues/52)) tests access narrowing, unrelated reloads and credential rotation offline. Not yet live-proven: console-session survival across reload, password-rotation detection, zero-target idle mode. |
 
 ## The one-paragraph version
 

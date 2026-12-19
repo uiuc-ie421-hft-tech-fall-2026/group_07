@@ -46,12 +46,30 @@ class NetbootToggleApiTest(unittest.TestCase):
             self.assertFalse(result["enabled"])
             self.assertEqual(log.read_text().splitlines(), ["disable"])
 
-            fail.touch()
             status, _, _ = server.request("/api/netboot", "PATCH", {"enabled": True})
             self.assertEqual(status, 202)
+            result = wait_for_status("succeeded")
+            self.assertTrue(result["enabled"])
+            self.assertEqual(log.read_text().splitlines(), ["disable", "enable"])
+
+            fail.touch()
+            status, _, _ = server.request("/api/netboot", "PATCH", {"enabled": False})
+            self.assertEqual(status, 202)
             result = wait_for_status("failed")
-            self.assertFalse(result["enabled"])
+            self.assertTrue(result["enabled"])
             self.assertIn("Service control failed", result["controlError"])
+            self.assertEqual(log.read_text().splitlines(), ["disable", "enable", "disable"])
+
+            audit_events = [json.loads(line)
+                            for line in (server.root / "audit.jsonl").read_text().splitlines()
+                            if line.strip()]
+            netboot_events = [event for event in audit_events if event["action"] == "netboot_request"]
+            # The invalid 400, the concurrent 409, and all three accepted transitions share one
+            # receipt-oriented audit shape; `controlStatus` carries success or failure instead.
+            self.assertEqual(len(netboot_events), 5)
+            for event in netboot_events:
+                self.assertEqual((event["user"], event["target"], event["via"], event["result"]),
+                                 ("lab", "/api/netboot", "api", "submitted"))
 
 
 if __name__ == "__main__":

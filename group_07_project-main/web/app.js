@@ -2002,7 +2002,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("console:status", (event) => {
     const input = event.detail?.observation?.input;
     const emulator = input?.transport === "uart" ? input.emulator : null;
-    const available = emulator?.absolute_pointer === true;
+    const available = input?.state === "ready" && emulator?.absolute_pointer === true;
     if (absolutePointerCheckbox) absolutePointerCheckbox.disabled = !available;
     if (absolutePointerNote) {
       absolutePointerNote.textContent = available
