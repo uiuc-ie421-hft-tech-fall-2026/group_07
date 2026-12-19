@@ -11,21 +11,23 @@ zone at or below its target. It runs in one of three modes:
 
 In auto mode the hub first saves the BMC's current mode and its takeover
 intent, then switches the BMC to its "full" fan mode so it does not fight the
-hub. Any of these hands control back to the saved BMC mode: leaving auto,
-stale telemetry, a failed write, the sidecar stopping, and (from the state
-file) the sidecar starting after a crash.
+hub. Any of these hands control back to the saved BMC mode when write and
+readback confirm it: leaving auto, stale telemetry, a failed write, the
+sidecar stopping, and (from the state file) the sidecar starting after a
+crash. An unknown original mode or mismatched BMC identity is left visibly
+unresolved instead of guessing or touching a replacement.
 A sensor at its limit, a critical sensor or a failed fan sends every zone to
 100 % before anything else is considered. So does, for its own zones, a
 temperature sensor that stops reading while the server is on. Auto mode is
-refused up front where the board's duty write is unknown or has been refused
-(fan_duty_unsupported).
+refused up front where the board's duty write is unknown or has been refused,
+or where its fan mode cannot be read back (fan_duty_unsupported).
 
 The controller also keeps a bounded history (six hours, one sample per 30 s) of
 every zone and sensor class, and a list of incidents, which tuning.py reads to
 suggest thermal-policy changes for an admin to approve.
 
-`python3 fans.py --restore` hands control back from the state file; systemd
-runs it after kvm-bmc stops, however it stopped.
+`python3 fans.py --restore` attempts the recorded hand-back from the state
+file; systemd runs it after kvm-bmc stops, however it stopped.
 """
 
 import argparse
@@ -86,6 +88,28 @@ CRITICAL_STATUSES = ("crit", "critical", "non-recoverable")
 # Tuning history: one sample of every zone and sensor class this often, this many kept (6 h).
 HISTORY_INTERVAL_S = 30
 HISTORY_POINTS = 720
+
+# BMC/FRU fields often ship with placeholders. They are not machine identity.
+EMPTY_IDENTITY_VALUES = {"", "0", "none", "n/a", "na", "unknown", "not specified", "not available",
+                         "default string", "to be filled by o.e.m.", "to be filled by oem", "0123456789",
+                         "1234567890", "system serial number", "system product name",
+                         "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"}
+
+
+def identity_text(value):
+    """A bounded non-placeholder identity string, or None."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text[:128] if text and text.lower() not in EMPTY_IDENTITY_VALUES else None
+
+
+def first_identity(*values):
+    for value in values:
+        found = identity_text(value)
+        if found:
+            return found
+    return None
 
 
 class FanError(Exception):
@@ -204,7 +228,7 @@ class SupermicroIpmiBackend:
         for name, number in self.MODES.items():
             if number == value:
                 return name
-        return "standard"
+        raise FanError(f"the BMC reported an unknown fan mode (0x{value:02x})")
 
     def set_mode(self, mode):
         self._raw("0x30", "0x45", "0x01", f"0x{self.MODES[mode]:02x}")
@@ -244,6 +268,7 @@ class DriverBackend:
         self.detector = detector
         self.clock = clock
         self._driver = None
+        self._detection = None
         self._failed = None     # (when, message) of the latest failed detection
 
     def driver(self):
@@ -280,17 +305,23 @@ class DriverBackend:
         caps = driver.capabilities()
         if not (caps.get("fan_mode") and caps.get("fan_duty")):
             raise FanError(f"the {driver.family} driver has no fan commands; use dry-run or advise mode")
+        self._detection = found if isinstance(found, dict) else None
         return driver
 
     def check_control(self):
-        """Raise FanError unless this BMC is known to take both fan mode and duty writes: detection must
-        have found a driver with fan commands, and the BMC must not have refused a duty write already
-        (the X9 test board's firmware answers 0x82)."""
+        """Raise FanError unless this BMC is known to take both fan mode and duty writes and to
+        report its current mode. Without that readback the controller cannot preserve the mode
+        it took over from, so even a working duty write is not safe ownership evidence."""
         driver = self.driver()
         caps = driver.capabilities()
         if not (caps.get("fan_mode") and caps.get("fan_duty")):
             note = getattr(driver, "capability_notes", lambda: {})().get("fan_duty")
             raise FanError(note or f"the {driver.family} driver cannot set the fan duty")
+        try:
+            self.read_mode()
+        except FanError as error:
+            raise FanError(f"the current fan mode cannot be read, so ownership cannot be restored: {error}") \
+                from error
 
     def _call(self, function):
         _, ipmi, _ = _mcp()
@@ -300,9 +331,17 @@ class DriverBackend:
             raise FanError(str(error)) from error
 
     def read_mode(self):
-        mode = self._call(lambda driver: driver.fan_mode().get("mode"))
-        # Dell's iDRAC cannot report its mode; an unknown mode hands back to automatic control.
-        return mode if mode in ("standard", "full", "optimal", "pue", "heavy_io") else "standard"
+        report = self._call(lambda driver: driver.fan_mode())
+        mode = report.get("mode") if isinstance(report, dict) else None
+        note = report.get("note", "") if isinstance(report, dict) else ""
+        if "cannot report" in note:
+            raise FanError("the BMC cannot report its fan mode")
+        if mode in ("standard", "full", "optimal", "pue", "heavy_io"):
+            return mode
+        raise FanError(f"the BMC reported an unknown fan mode ({mode or 'nothing'})")
+
+    def supports_mode(self, mode):
+        return mode in self.driver().fan_modes
 
     def set_mode(self, mode):
         self._call(lambda driver: driver.set_fan_mode(mode if mode in driver.fan_modes else "standard"))
@@ -318,6 +357,43 @@ class DriverBackend:
     def describe(self):
         driver = self._driver
         return driver.family if driver else None
+
+    def ownership_identity(self):
+        """Best-effort hardware identity from detection or a fresh read-only inventory.
+
+        This is evidence for the fan ownership record only; it is never a credential and may be
+        empty when the BMC reports no useful FRU/GUID fields or cannot be reached.
+        """
+        try:
+            self.driver()
+        except FanError:
+            pass      # the host boundary remains; the write itself will report the network failure
+
+        def extract(inventory):
+            inventory = inventory if isinstance(inventory, dict) else {}
+            bmc = inventory.get("bmc") if isinstance(inventory.get("bmc"), dict) else {}
+            fru = inventory.get("fru") if isinstance(inventory.get("fru"), dict) else {}
+            return {
+                "guid": identity_text(bmc.get("guid")),
+                "serial": first_identity(fru.get("Board Serial"), fru.get("Product Serial"),
+                                         fru.get("Chassis Serial")),
+                "board": first_identity(inventory.get("board"), fru.get("Board Product"),
+                                        fru.get("Product Name"), fru.get("Board Part Number")),
+                "manufacturer": first_identity(fru.get("Board Mfg"), fru.get("Product Manufacturer"),
+                                               bmc.get("manufacturer")),
+            }
+
+        detection = self._detection or {}
+        result = extract(detection.get("identity"))
+        if self._driver is not None and not (result.get("guid") and result.get("serial")):
+            try:
+                inventory = self._call(lambda driver: driver.inventory())
+            except FanError:
+                inventory = {}
+            for key, value in extract(inventory).items():
+                if value and not result.get(key):
+                    result[key] = value
+        return {key: value for key, value in result.items() if value}
 
 
 BACKENDS = ("auto", "supermicro-ipmi", "dry-run")
@@ -433,6 +509,10 @@ class FanController:
         self.profile = "balanced"
         self.engaged = False        # the hub owns, or is about to take, the BMC's full mode
         self.saved_mode = None      # the BMC's mode before the hub engaged
+        self.owner = None           # identity of the BMC named by an engaged recovery record
+        self.ownership_blocked = False  # a recovered record names another BMC: never write here
+        self.restore_pending = False    # a hand-back was attempted but has no confirming readback
+        self.restore_fault = None       # the unresolved-restore fault currently shown in fault
         self.fault = None
         self.last_tick = None
         self.stale_ticks = 0
@@ -458,6 +538,74 @@ class FanController:
 
     # Persistence keeps the chosen mode across restarts and lets a restart
     # (or --restore) hand control back if the sidecar died while engaged.
+    def _ownership(self):
+        """Serializable identity evidence for the BMC this controller would write.
+
+        A host address is the always-available boundary. Detection may add board, serial
+        number or system GUID evidence, which lets the comparison catch a different server
+        behind the same address without ever storing credentials.
+        """
+        owner = {"host": identity_text(self.config.get("host")),
+                 "backend": identity_text(getattr(self.backend, "name", None))}
+        identify = getattr(self.backend, "ownership_identity", None)
+        machine = None
+        if callable(identify):
+            machine = identify()
+        elif isinstance(identify, dict):
+            machine = identify
+        if isinstance(machine, dict):
+            for key in ("guid", "serial", "board", "manufacturer"):
+                owner[key] = identity_text(machine.get(key))
+        describe = getattr(self.backend, "describe", None)
+        if callable(describe):
+            owner["driver"] = identity_text(describe())
+        return {key: value for key, value in owner.items() if value}
+
+    @staticmethod
+    def _same_owner(saved, current):
+        """Whether ownership evidence admits that two records are the same BMC.
+
+        Shared GUID/serial evidence wins over an address change, as in thermal tuning. Any
+        contradiction in GUID, serial or board is fatal. Without shared hardware evidence the
+        BMC host is the only safe boundary; when neither side has even that (test/dry-run rigs),
+        there is no contrary evidence and legacy behavior is preserved.
+        """
+        if not isinstance(saved, dict) or not saved:
+            return True       # legacy records predate owner evidence
+        current = current if isinstance(current, dict) else {}
+
+        def value(owner, key):
+            found = owner.get(key)
+            return found.strip().lower() if isinstance(found, str) and found.strip() else None
+
+        shared = [key for key in ("guid", "serial", "board") if value(saved, key) and value(current, key)]
+        if any(value(saved, key) != value(current, key) for key in shared):
+            return False
+        if {"guid", "serial"} & set(shared):
+            return True
+        saved_host, current_host = value(saved, "host"), value(current, "host")
+        if saved_host or current_host:
+            return bool(saved_host and saved_host == current_host)
+        return True
+
+    def _ownership_mismatch(self):
+        self.ownership_blocked = True
+        self.restore_pending = True
+        self.fault = ("The fan recovery state belongs to a different BMC; not touching this one; "
+                      "check the original BMC directly")
+        self.restore_fault = self.fault
+        self._record("fault", self.fault)
+        self._incident("ownership_mismatch", self.fault)
+
+    def _ownership_invalid(self):
+        self.ownership_blocked = True
+        self.restore_pending = True
+        self.fault = ("The fan recovery ownership evidence is damaged; not touching this BMC; "
+                      "check the original BMC directly")
+        self.restore_fault = self.fault
+        self._record("fault", self.fault)
+        self._incident("ownership_invalid", self.fault)
+
     def _load(self):
         if not self.state_path or not self.state_path.exists():
             return
@@ -467,7 +615,7 @@ class FanController:
             saved = None
         if not isinstance(saved, dict):
             # A power cut can leave the file empty or half written. The hub may still
-            # have held the fans, so hand them back rather than trust nothing changed.
+            # have held the fans, but the pre-takeover mode is unknown: do not guess it.
             self.engaged = True
             self.release("the fan state file was damaged, so the hub may still have held the fans")
             return
@@ -477,6 +625,9 @@ class FanController:
             self.profile = saved["profile"]
         if saved.get("saved_mode") in SupermicroIpmiBackend.MODES:
             self.saved_mode = saved["saved_mode"]
+        owner_invalid = "owner" in saved and not isinstance(saved.get("owner"), dict)
+        if isinstance(saved.get("owner"), dict):
+            self.owner = saved["owner"]
         # A saved target outside today's bounds is dropped, not clamped.
         targets = saved.get("targets")
         if isinstance(targets, dict):
@@ -487,7 +638,12 @@ class FanController:
                         self.targets[name] = value
         if saved.get("engaged"):
             self.engaged = True
-            self.release("the sidecar restarted with the fans recorded under hub control")
+            if owner_invalid:
+                self._ownership_invalid()
+            elif self.owner and not self._same_owner(self.owner, self._ownership()):
+                self._ownership_mismatch()
+            else:
+                self.release("the sidecar restarted with the fans recorded under hub control")
 
     def _save(self):
         """Persist the controller state atomically; return False after reporting a failure."""
@@ -499,6 +655,7 @@ class FanController:
             with open(temporary, "w") as stream:
                 stream.write(json.dumps({"mode": self.mode, "profile": self.profile,
                                          "engaged": self.engaged, "saved_mode": self.saved_mode,
+                                         "owner": self.owner if self.engaged else None,
                                          "targets": self.targets}))
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -512,10 +669,12 @@ class FanController:
                 finally:
                     os.close(directory)
         except OSError as error:
-            self.fault = (f"Could not save the fan recovery state to {self.state_path} ({error}); "
-                          "a restart may not know how to hand the fans back")
-            self._record("fault", self.fault)
-            self._incident("state_save_failed", self.fault)
+            message = (f"Could not save the fan recovery state to {self.state_path} ({error}); "
+                       "a restart may not know how to hand the fans back")
+            if not (self.restore_pending and self.restore_fault):
+                self.fault = message  # unresolved ownership is the more important visible fault
+            self._record("fault", message)
+            self._incident("state_save_failed", message)
             return False
         return True
 
@@ -549,7 +708,8 @@ class FanController:
                 previous = self.mode
                 self.mode = mode
                 self.policy_at = int(self.wall())
-                self.fault = None
+                if not self.restore_pending:
+                    self.fault = None  # an unresolved restore fault survives until readback resolves it
                 # A person chose this mode with the sensors as they are: one that has gone for
                 # good (a drive that was pulled) no longer holds its zone at full speed.
                 self.reading = {}
@@ -635,8 +795,9 @@ class FanController:
                                "limit_margin": LIMIT_MARGIN}}
 
     def check_control(self):
-        """Refuse auto mode where the duty write is unknown or refused: a BMC whose driver has no fan
-        commands, one detection could not identify, or one that already refused a duty write."""
+        """Refuse auto mode where ownership cannot be evidenced: a BMC whose driver has no fan
+        commands or no mode readback, one detection could not identify, or one that already
+        refused a duty write."""
         check = getattr(self.backend, "check_control", None)
         if not callable(check):
             return
@@ -647,10 +808,14 @@ class FanController:
             raise FanError("fan_duty_unsupported", str(error)) from error
 
     def engage(self):
+        if self.restore_pending:
+            raise FanError("the previous fan hand-back has not been confirmed")
         if self.engaged:
             return
         self.saved_mode = self.backend.read_mode()
+        owner = self._ownership()
         self.engaged = True
+        self.owner = owner
         self._forget_writes()
         # The state file is the ownership record. Write the intent before touching the BMC:
         # a crash after this point can always be handed back, while a crash before the mode
@@ -659,24 +824,70 @@ class FanController:
         # back first; otherwise full was the operator's own setting and is restored as such.
         if not self._save():
             self.engaged = False
+            self.owner = None
             raise FanError(STATE_SAVE_FAILED)
         self.backend.set_mode("full")
+        try:
+            confirmed = self.backend.read_mode()
+        except FanError as error:
+            raise FanError(f"the fan takeover could not be confirmed ({error})") from error
+        if confirmed != "full":
+            raise FanError(f"the fan takeover could not be confirmed (the BMC reads {confirmed}, not full)")
+        self.restore_pending = False
         self._record("engage", f"Took over the fans (BMC mode was {self.saved_mode})")
 
     def release(self, reason):
-        """Hand the fans back to the BMC's saved mode. Safe to call at any time."""
+        """Hand the fans back to the BMC's saved mode, only when readback confirms it."""
         with self.lock:
             if not self.engaged:
                 return True
-            target = self.saved_mode or "standard"
+            if self.ownership_blocked:
+                if not self.fault:
+                    self._ownership_mismatch()
+                return False
+            self.restore_pending = True
+            target = self.saved_mode
+            if target not in SupermicroIpmiBackend.MODES:
+                # Damaged or partial recovery evidence is not permission to guess. In particular,
+                # never rewrite an operator's deliberate full mode to a lower automatic mode.
+                self.fault = ("The original BMC fan mode is unknown or was not recorded; not guessing "
+                              "a lower mode; check the BMC directly")
+                self.restore_fault = self.fault
+                self._record("fault", self.fault)
+                self._incident("restore_unresolved", self.fault)
+                return False
             try:
+                supports = getattr(self.backend, "supports_mode", None)
+                if callable(supports) and not supports(target):
+                    raise FanError(f"the BMC does not support {target} mode")
                 self.backend.set_mode(target)
-            except FanError:
-                self.fault = "Could not hand the fans back to the BMC; check it directly"
+            except FanError as error:
+                self.fault = f"Could not hand the fans back to the BMC ({error}); check it directly"
+                self.restore_fault = self.fault
                 self._record("fault", self.fault)
                 self._incident("hand_back_failed", self.fault)
                 return False
+            try:
+                confirmed = self.backend.read_mode()
+            except FanError:
+                self.fault = "The fan hand-back could not be confirmed; check the BMC directly"
+                self.restore_fault = self.fault
+                self._record("fault", self.fault)
+                self._incident("hand_back_unconfirmed", self.fault)
+                return False
+            if confirmed != target:
+                self.fault = (f"The fan hand-back could not be confirmed (the BMC reads {confirmed}, "
+                              f"not {target}); check the BMC directly")
+                self.restore_fault = self.fault
+                self._record("fault", self.fault)
+                self._incident("hand_back_unconfirmed", self.fault)
+                return False
             self.engaged = False
+            self.owner = None
+            self.restore_pending = False
+            if self.restore_fault and self.fault == self.restore_fault:
+                self.fault = None      # the decision/incident log keeps the earlier failure
+            self.restore_fault = None
             self._forget_writes()
             self._save()
             self._record("release", f"Handed the fans back to the BMC ({target} mode): {reason}")
@@ -875,6 +1086,16 @@ class FanController:
         return tuple(zones()) if callable(zones) else ()
 
     def _apply(self):
+        if self.ownership_blocked:
+            # A recovered record names another BMC. Neither its hand-back nor a fresh takeover
+            # may touch the replacement; the constructor's fault explains the unresolved state.
+            return
+        if self.restore_pending:
+            # Resolve the earlier hand-back first. Duty writes before this readback would act on
+            # uncertain ownership, and re-saving the current mode could turn a failed restoration
+            # into the new "original" mode.
+            self.release("the previous fan hand-back is unconfirmed")
+            return
         try:
             self.engage()
             board = self._board_zones()
@@ -883,7 +1104,7 @@ class FanController:
                 if zone.duty is None:
                     continue
                 # A zone the board does not have rides on its first zone, at the higher duty,
-                # so a one-zone board (Dell) still cools whatever FAN_ZONES assigned to zone 1.
+                # so a one-zone board still cools whatever FAN_ZONES assigned to zone 1.
                 target = zone.zone if not board or zone.zone in board else board[0]
                 if target != zone.zone and zone.zone not in self.folded:
                     self.folded.add(zone.zone)
@@ -909,6 +1130,8 @@ class FanController:
             else:
                 self.fault = f"A fan command failed ({error}); switched to advise mode" + \
                     ("" if handed_back else ", but the fans could not be handed back; check the BMC directly")
+            if not handed_back and self.restore_fault:
+                self.restore_fault = self.fault  # the combined message is now the visible restore fault
             self._record("fault", self.fault)
             if not state_save_failed:
                 self._incident("command_failed", self.fault)
@@ -989,14 +1212,14 @@ class FanController:
 
 
 def restore_from_state(config):
-    """Hand the fans back if the state file says the hub still has them."""
+    """Attempt the recorded hand-back if the state file says the hub still has the fans."""
     path = Path(config.get("fan_state_path") or "")
     if not path.is_file():
         return 0
     try:
         saved = json.loads(path.read_text())
     except (OSError, ValueError) as error:
-        print(f"fans: cannot read {path} ({error}); handing the fans back to the BMC", file=sys.stderr)
+        print(f"fans: cannot read {path} ({error}); fan recovery is unresolved", file=sys.stderr)
         saved = None
     if isinstance(saved, dict) and not saved.get("engaged"):
         return 0

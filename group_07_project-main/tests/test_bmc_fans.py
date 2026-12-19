@@ -101,11 +101,14 @@ class Clock:
 
 
 class Harness:
-    def __init__(self, control=True, state_path=None, backend=None):
+    def __init__(self, control=True, state_path=None, backend=None, host=None):
         self.clock = Clock()
         self.backend = backend or fans.DryRunBackend()
         config = {"enabled": True, "fan_control": control, "fan_min_duty": 20,
                   "fan_zones": fans.parse_zones(None)}
+        if host is not None:
+            config["host"] = host
+        self.config = config
         self.controller = fans.FanController(config, backend=self.backend, clock=self.clock,
                                              wall=lambda: 1_800_000_000, state_path=state_path or "")
 
@@ -113,6 +116,37 @@ class Harness:
         self.clock.now += seconds
         self.controller.tick(data)
         return self.controller.state()
+
+
+class RecordingBackend(fans.DryRunBackend):
+    """A dry-run board that records reads, writes and injectable read/write failures."""
+
+    def __init__(self, mode="standard"):
+        super().__init__()
+        self.mode = mode
+        self.events = []
+        self.fail_reads = False
+        self.fail_writes = False
+        self.read_error = "mode read failed"
+        self.write_error = "mode write failed"
+        self.reported_mode = None
+
+    def read_mode(self):
+        mode = self.reported_mode or self.mode
+        self.events.append(("read_mode", mode))
+        if self.fail_reads:
+            raise fans.FanError(self.read_error)
+        return mode
+
+    def set_mode(self, mode):
+        self.events.append(("set_mode", mode))
+        if self.fail_writes:
+            raise fans.FanError(self.write_error)
+        super().set_mode(mode)
+
+    def set_duty(self, zone, duty):
+        self.events.append(("set_duty", zone, duty))
+        super().set_duty(zone, duty)
 
 
 class ConfigTest(unittest.TestCase):
@@ -403,6 +437,115 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(h.backend.mode, "standard")
         self.assertRegex(state["fault"], "switched to advise mode")
 
+    def test_a_failed_hand_back_write_stays_engaged_and_recorded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            backend = RecordingBackend("optimal")
+            h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            backend.fail_writes = True
+            self.assertFalse(h.controller.release("test hand-back"))
+            self.assertTrue(h.controller.engaged)
+            self.assertIn("Could not hand the fans back", h.controller.fault)
+            saved = json.loads(path.read_text())
+            self.assertEqual((saved["engaged"], saved["saved_mode"]), (True, "optimal"))
+
+    def test_bmc_network_loss_during_handback_stays_unresolved_until_it_returns(self):
+        backend = RecordingBackend("optimal")
+        h = Harness(backend=backend, host="bmc-one")
+        h.controller.configure(mode="auto")
+        h.tick(cool_server())
+        backend.write_error = "ipmitool could not reach the BMC"
+        backend.fail_writes = True
+        self.assertFalse(h.controller.release("BMC network loss"))
+        self.assertTrue(h.controller.engaged)
+        self.assertIn("Could not hand the fans back", h.controller.fault)
+        self.assertFalse(any(write[0] == "mode" and write[1] == "optimal"
+                             for write in backend.writes))
+
+        backend.fail_writes = False
+        state = h.tick(cool_server())
+        self.assertFalse(state["engaged"])
+        self.assertEqual(backend.writes[-1], ("mode", "optimal"))
+        self.assertEqual(backend.events[-2:], [("set_mode", "optimal"), ("read_mode", "optimal")])
+
+    def test_a_hand_back_read_failure_is_explicitly_unconfirmed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            backend = RecordingBackend("optimal")
+            h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            backend.fail_reads = True
+            self.assertFalse(h.controller.release("test hand-back"))
+            self.assertTrue(h.controller.engaged)
+            self.assertIn("hand-back could not be confirmed", h.controller.fault)
+            self.assertIn("hand_back_unconfirmed",
+                          [item["kind"] for item in h.controller.tuning_data()["incidents"]])
+            self.assertTrue(json.loads(path.read_text())["engaged"])
+
+    def test_a_hand_back_mode_mismatch_is_explicitly_unconfirmed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            backend = RecordingBackend("optimal")
+            h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            backend.reported_mode = "full"  # the write answers, but the board never leaves full mode
+            self.assertFalse(h.controller.release("test hand-back"))
+            self.assertTrue(h.controller.engaged)
+            self.assertIn("hand-back could not be confirmed", h.controller.fault)
+            self.assertTrue(json.loads(path.read_text())["engaged"])
+
+    def test_an_unconfirmed_hand_back_blocks_duty_until_readback_confirms_it(self):
+        backend = RecordingBackend("optimal")
+        h = Harness(backend=backend, host="bmc-one")
+        h.controller.configure(mode="auto")
+        h.tick(cool_server())
+        backend.fail_reads = True
+        self.assertFalse(h.controller.release("test hand-back"))
+        backend.fail_reads = False
+
+        before = list(backend.events)
+        state = h.tick(cool_server())
+        new_events = backend.events[len(before):]
+        self.assertEqual(new_events, [("set_mode", "optimal"), ("read_mode", "optimal")])
+        self.assertFalse(state["engaged"])
+        self.assertIsNone(state["fault"])  # confirmed now; the failure remains only in the history
+        self.assertFalse(any(event[0] == "set_duty" for event in new_events))
+
+        # Only the next control step may take ownership again, with a fresh mode read,
+        # durable intent and full-mode readback. The failed restoration is not reused as
+        # the new original mode.
+        state = h.tick(cool_server())
+        self.assertTrue(state["engaged"])
+        self.assertEqual(state["bmc_mode"], "optimal")
+        self.assertIn(("set_mode", "full"), backend.events[len(before):])
+        self.assertTrue(any(event[0] == "set_duty" for event in backend.events[len(before):]))
+
+    def test_an_unconfirmed_takeover_writes_no_duty_and_remains_unresolved(self):
+        class ConfirmFails(RecordingBackend):
+            def set_mode(self, mode):
+                super().set_mode(mode)
+                if mode == "full":
+                    self.fail_reads = True
+
+        backend = ConfirmFails("optimal")
+        h = Harness(backend=backend, host="bmc-one")
+        h.controller.configure(mode="auto")
+        state = h.tick(cool_server())
+        self.assertEqual(state["mode"], "advise")
+        self.assertTrue(state["engaged"])
+        self.assertFalse(any(event[0] == "set_duty" for event in backend.events))
+        self.assertIn("could not be handed back", state["fault"])
+
+        backend.fail_reads = False
+        state = h.tick(cool_server())
+        self.assertFalse(state["engaged"])
+        self.assertIsNone(state["fault"])
+        self.assertEqual(backend.events[-2:], [("set_mode", "optimal"), ("read_mode", "optimal")])
+
     def test_state_survives_restart_and_a_crash_is_handed_back(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fans/state.json"
@@ -423,26 +566,165 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual((restarted.mode, restarted.profile), ("auto", "cool"))
             self.assertFalse(json.loads(path.read_text())["engaged"])
 
-    def test_a_damaged_state_file_hands_the_fans_back(self):
+    def test_partial_recovery_state_without_a_known_mode_is_not_a_permission_to_guess(self):
+        for saved in ({"engaged": True}, {"engaged": True, "saved_mode": "unexpected"}):
+            with self.subTest(saved=saved), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "state.json"
+                path.write_text(json.dumps(saved))
+                backend = RecordingBackend("full")
+                controller = fans.FanController({"enabled": True}, backend=backend, state_path=str(path))
+                self.assertTrue(controller.engaged)
+                self.assertEqual(backend.writes, [])
+                self.assertNotIn(("set_mode", "standard"), backend.events)
+                self.assertIn("not guessing", controller.fault)
+                self.assertIn("restore_unresolved",
+                              [item["kind"] for item in controller.tuning_data()["incidents"]])
+
+    def test_a_saved_mode_the_backend_cannot_write_is_not_rewritten_as_standard(self):
+        class NoOptimal(RecordingBackend):
+            def supports_mode(self, mode):
+                return mode != "optimal"
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"engaged": True, "saved_mode": "optimal"}))
+            backend = NoOptimal("full")
+            controller = fans.FanController({"enabled": True}, backend=backend, state_path=str(path))
+            self.assertTrue(controller.engaged)
+            self.assertEqual(backend.writes, [])
+            self.assertNotIn(("set_mode", "standard"), backend.events)
+            self.assertIn("does not support optimal", controller.fault)
+
+    def test_damaged_owner_evidence_is_unresolved_instead_of_legacy_trust(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"mode": "auto", "engaged": True, "saved_mode": "optimal",
+                                        "owner": "not-an-object"}))
+            backend = RecordingBackend("full")
+            controller = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                            backend=backend, state_path=str(path))
+            self.assertTrue(controller.engaged)
+            self.assertEqual(backend.writes, [])
+            self.assertEqual(backend.events, [])
+            self.assertIn("ownership evidence is damaged", controller.fault)
+            controller.tick(cool_server())
+            self.assertEqual(backend.writes, [])
+
+    def test_restart_identity_uses_hardware_evidence_when_present(self):
+        def take_over(path, backend, host):
+            harness = Harness(state_path=str(path), backend=backend, host=host)
+            harness.controller.configure(mode="auto")
+            harness.tick(cool_server())
+
+        identity_one = {"guid": "guid-one", "serial": "serial-one", "board": "BOARD-X"}
+        identity_two = {"guid": "guid-two", "serial": "serial-two", "board": "BOARD-X"}
+        with tempfile.TemporaryDirectory() as directory:
+            # Same address, different hardware: contradiction is a mismatch even though the host matches.
+            path = Path(directory) / "different.json"
+            original = RecordingBackend("optimal")
+            original.ownership_identity = identity_one
+            take_over(path, original, "bmc-one")
+            replacement = RecordingBackend("full")
+            replacement.ownership_identity = identity_two
+            restarted = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                           backend=replacement, state_path=str(path))
+            self.assertTrue(restarted.engaged)
+            self.assertEqual(replacement.writes, [])
+            self.assertIn("different BMC", restarted.fault)
+
+        with tempfile.TemporaryDirectory() as directory:
+            # Same hardware at a new management address: shared GUID and serial prove ownership.
+            path = Path(directory) / "same.json"
+            original = RecordingBackend("optimal")
+            original.ownership_identity = identity_one
+            take_over(path, original, "bmc-old")
+            replacement = RecordingBackend("full")
+            replacement.ownership_identity = dict(identity_one)
+            restarted = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-new"},
+                                           backend=replacement, state_path=str(path))
+            self.assertFalse(restarted.engaged)
+            self.assertEqual(replacement.writes, [("mode", "optimal")])
+
+    def test_restart_with_changed_identity_does_not_touch_the_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            original = RecordingBackend("optimal")
+            h = Harness(state_path=str(path), backend=original, host="bmc-one")
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["owner"]["host"], "bmc-one")
+
+            # The process restarts with bmc.conf pointed at a different BMC. The old board may
+            # still be hub-owned; writing its saved mode to this replacement would be cross-control.
+            replacement = RecordingBackend("full")
+            restarted = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-two"},
+                                           backend=replacement, state_path=str(path))
+            self.assertTrue(restarted.engaged)
+            self.assertEqual(replacement.writes, [])
+            self.assertEqual(replacement.events, [])
+            self.assertIn("different BMC", restarted.fault)
+            saved = json.loads(path.read_text())
+            self.assertTrue(saved["engaged"])
+            self.assertEqual(saved["owner"]["host"], "bmc-one")
+
+            # The recovered mode was auto, but the unresolved ownership suppresses a fresh takeover
+            # of the replacement as well as the cross-board hand-back.
+            restarted.tick(cool_server())
+            self.assertEqual(replacement.writes, [])
+            self.assertEqual(replacement.events, [])
+            self.assertIn("different BMC", restarted.fault)
+
+            # Operator setting changes do not erase the unresolved ownership fault; only matching
+            # hand-back readback on the original BMC can resolve it.
+            self.assertIn("different BMC", restarted.configure(mode="advise")["fault"])
+            self.assertIn("different BMC", restarted.configure(mode="bmc")["fault"])
+            with mock.patch("builtins.open", side_effect=OSError("disk full")):
+                state = restarted.configure(profile="cool")
+            self.assertIn("different BMC", state["fault"])
+            self.assertIn("state_save_failed",
+                          [item["kind"] for item in restarted.tuning_data()["incidents"]])
+            self.assertEqual(replacement.writes, [])
+            self.assertEqual(replacement.events, [])
+
+            # The same identity is the control case: it may restore the recorded mode.
+            same = RecordingBackend("full")
+            recovered = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                           backend=same, state_path=str(path))
+            self.assertFalse(recovered.engaged)
+            self.assertEqual(same.mode, "optimal")
+            self.assertEqual(same.writes, [("mode", "optimal")])
+
+    def test_a_damaged_state_file_is_unresolved_instead_of_guessing_standard(self):
         # After a power cut the file can be empty or half written while the BMC is still
-        # in full mode at the hub's last duty, so a damaged file is treated as engaged.
+        # in full mode at the hub's last duty. With the pre-takeover mode lost, rewriting
+        # full to standard would be a guess: an operator may have chosen full deliberately.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
             for text in ("", "{", "[]", "null", "{not json", '"auto"'):
                 path.write_text(text)
-                backend = fans.DryRunBackend()
-                backend.mode = "full"
+                backend = RecordingBackend("full")
                 controller = fans.FanController({"enabled": True}, backend=backend,
                                                 state_path=str(path))
                 self.assertEqual(controller.mode, "advise")
-                self.assertFalse(controller.engaged)
-                self.assertEqual(backend.writes, [("mode", "standard")], text)
-                self.assertFalse(json.loads(path.read_text())["engaged"])
-                path.write_text(text)
-                with contextlib.redirect_stderr(io.StringIO()):
-                    restored = fans.restore_from_state({"fan_state_path": str(path), "fan_backend": "dry-run"})
-                self.assertEqual(restored, 0)
-                self.assertFalse(json.loads(path.read_text())["engaged"])
+                self.assertTrue(controller.engaged)
+                self.assertEqual(backend.mode, "full")
+                self.assertEqual(backend.writes, [], text)
+                self.assertNotIn(("set_mode", "standard"), backend.events)
+                self.assertRegex(controller.fault, "original .*mode.*(unknown|not recorded)")
+                self.assertRegex(controller.fault, "not guessing")
+                self.assertEqual(path.read_text(), text, "an unresolved record is not overwritten")
+
+                errors = io.StringIO()
+                restore_backend = RecordingBackend("full")
+                with mock.patch.object(fans, "DryRunBackend", side_effect=lambda: restore_backend):
+                    with contextlib.redirect_stderr(errors):
+                        restored = fans.restore_from_state({"fan_state_path": str(path),
+                                                            "fan_backend": "dry-run"})
+                self.assertEqual(restored, 1)
+                self.assertIn("not guessing", errors.getvalue())
+                self.assertEqual(restore_backend.writes, [])
+                self.assertEqual(path.read_text(), text)
 
     def test_a_state_write_failure_is_reported_in_the_result_and_log(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -502,6 +784,63 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(replacement.mode, "optimal")
             self.assertEqual(replacement.writes, [("mode", "optimal")])
 
+    def test_ownership_evidence_orders_intent_takeover_readback_and_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+
+            class StateSeeing(RecordingBackend):
+                def set_mode(self, mode):
+                    if mode == "full" and not any(event[0] == "state" for event in self.events):
+                        self.events.append(("state", json.loads(path.read_text())))
+                    super().set_mode(mode)
+
+            backend = StateSeeing("optimal")
+            h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            h.controller.configure(mode="auto")
+            h.tick(cool_server())
+
+            self.assertEqual(backend.events[0], ("read_mode", "optimal"))
+            self.assertEqual(backend.events[1][0], "state")
+            intended = backend.events[1][1]
+            self.assertEqual((intended["engaged"], intended["saved_mode"]), (True, "optimal"))
+            self.assertEqual(backend.events[2:5], [("set_mode", "full"), ("read_mode", "full"),
+                                                    ("set_duty", 0, 30)])
+
+            h.controller.configure(mode="advise")
+            self.assertEqual(backend.events[-2:], [("set_mode", "optimal"), ("read_mode", "optimal")])
+            self.assertFalse(h.controller.engaged)
+
+    def test_a_crash_before_the_takeover_write_leaves_only_the_recorded_intent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+
+            class InterruptedBeforeWrite(RecordingBackend):
+                def set_mode(self, mode):
+                    if mode == "full":
+                        self.events.append(("crash_before_write", mode))
+                        raise RuntimeError("interrupted before the BMC write")
+                    super().set_mode(mode)
+
+            backend = InterruptedBeforeWrite("optimal")
+            h = Harness(state_path=str(path), backend=backend, host="bmc-one")
+            h.controller.configure(mode="auto")
+            with self.assertRaises(RuntimeError):
+                h.tick(cool_server())
+            self.assertEqual(backend.mode, "optimal")
+            self.assertFalse(any(event[0] == "set_duty" for event in backend.events))
+            saved = json.loads(path.read_text())
+            self.assertEqual((saved["engaged"], saved["saved_mode"]), (True, "optimal"))
+
+            # Nothing reached full mode. The replacement still performs the recorded, harmless
+            # hand-back to the mode that was read before the interrupted takeover.
+            replacement = RecordingBackend("optimal")
+            restarted = fans.FanController({"enabled": True, "fan_control": True, "host": "bmc-one"},
+                                           backend=replacement, state_path=str(path))
+            self.assertFalse(restarted.engaged)
+            self.assertEqual(replacement.mode, "optimal")
+            self.assertEqual(replacement.writes, [("mode", "optimal")])
+            self.assertNotIn(("set_mode", "full"), replacement.events)
+
     def test_a_failed_state_write_prevents_takeover(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
@@ -512,6 +851,30 @@ class ControllerTest(unittest.TestCase):
                 state = h.tick(cool_server())
             self.assertEqual(h.backend.mode, "standard")
             self.assertEqual(h.backend.writes, [])
+            self.assertEqual(state["mode"], "advise")
+            self.assertIn("fan recovery state", state["fault"])
+            self.assertFalse(json.loads(path.read_text())["engaged"])
+
+    def test_a_failed_state_file_sync_prevents_takeover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            backend = RecordingBackend()
+            h = Harness(state_path=str(path), backend=backend)
+            h.controller.configure(mode="auto")
+            backend.events.clear()
+            backend.writes.clear()
+            real_fsync = fans.os.fsync
+
+            def fsync(descriptor):
+                if stat.S_ISREG(fans.os.fstat(descriptor).st_mode):
+                    raise OSError("file sync failed")
+                return real_fsync(descriptor)
+
+            with mock.patch.object(fans.os, "fsync", fsync):
+                state = h.tick(cool_server())
+            self.assertEqual(backend.mode, "standard")
+            self.assertEqual(backend.events, [("read_mode", "standard")])
+            self.assertEqual(backend.writes, [])
             self.assertEqual(state["mode"], "advise")
             self.assertIn("fan recovery state", state["fault"])
             self.assertFalse(json.loads(path.read_text())["engaged"])
@@ -540,6 +903,22 @@ class ControllerTest(unittest.TestCase):
                     status = fans.restore_from_state({"fan_state_path": str(path), "fan_backend": "dry-run"})
             self.assertEqual(status, 1)
             self.assertIn("fan recovery state", errors.getvalue())
+
+    def test_restore_reports_network_loss_before_handback_readback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"engaged": True, "saved_mode": "optimal"}))
+            backend = RecordingBackend("full")
+            backend.read_error = "ipmitool could not reach the BMC"
+            backend.fail_reads = True
+            errors = io.StringIO()
+            with mock.patch.object(fans, "DryRunBackend", side_effect=lambda: backend):
+                with contextlib.redirect_stderr(errors):
+                    status = fans.restore_from_state({"fan_state_path": str(path), "fan_backend": "dry-run"})
+            self.assertEqual(status, 1)
+            self.assertIn("hand-back could not be confirmed", errors.getvalue())
+            self.assertEqual(backend.writes, [("mode", "optimal")])
+            self.assertTrue(json.loads(path.read_text())["engaged"])
 
     @unittest.skipIf(fans.os.name == "nt", "Windows cannot fsync a directory")
     def test_a_failed_state_directory_sync_prevents_takeover(self):
@@ -686,6 +1065,16 @@ class SupermicroBackendTest(unittest.TestCase):
         with self.assertRaises(fans.FanError):
             failing.set_mode("standard")
 
+    def test_an_unknown_mode_reply_is_not_saved_as_standard(self):
+        class Result:
+            stdout, returncode = " 7f\n", 0
+
+        backend = fans.SupermicroIpmiBackend({"host": "h", "user": "u", "password": "p"},
+                                             runner=lambda *_a, **_k: Result())
+        with self.assertRaises(fans.FanError) as caught:
+            backend.read_mode()
+        self.assertIn("unknown fan mode", str(caught.exception))
+
 
 class FakeBmcTool:
     """The kvm-mcp ipmitool runner, answering fan commands like an X9 or a Dell iDRAC 8."""
@@ -735,10 +1124,62 @@ class DriverBackendTest(unittest.TestCase):
         backend.set_duty(0, 40)
         self.assertEqual(tool.raw[-1], ["0x30", "0x70", "0x66", "0x01", "0x00", "0x28"])
 
+    def test_ownership_identity_uses_detection_hardware_and_drops_placeholders(self):
+        detection = {"driver": "supermicro", "identity": {
+            "bmc": {"guid": "00000000-0000-0000-0000-000000000000", "manufacturer": "Supermicro"},
+            "fru": {"Board Serial": "0123456789", "Product Serial": "product-serial",
+                    "Board Product": "To be filled by O.E.M.", "Product Name": "X10DRU-i+",
+                    "Board Mfg": "Supermicro"}}}
+        backend = fans.DriverBackend(self.CONFIG, runner=FakeBmcTool(),
+                                     detector=lambda target, runner=None: detection)
+        self.assertEqual(backend.ownership_identity(), {
+            "serial": "product-serial", "board": "X10DRU-i+", "manufacturer": "Supermicro"})
+
+    def test_ownership_identity_falls_back_to_inventory_when_detection_has_none(self):
+        backend = self.backend("supermicro", FakeBmcTool())
+        driver = backend.driver()  # an explicit/pinned driver has no detection identity to reuse
+        driver.inventory = lambda: {"bmc": {"guid": "guid-one"},
+                                    "fru": {"Product Serial": "serial-one", "Product Name": "X10DRU-i+"}}
+        self.assertEqual(backend.ownership_identity(), {
+            "guid": "guid-one", "serial": "serial-one", "board": "X10DRU-i+"})
+
+    def test_driver_hardware_identity_decides_recovery_across_an_address_change(self):
+        def detection(guid, serial):
+            return {"driver": "supermicro", "identity": {
+                "bmc": {"guid": guid}, "fru": {"Product Serial": serial, "Product Name": "X10DRU-i+"}}}
+
+        def recover(current_identity, owner_identity, owner_host, current_host):
+            directory = tempfile.TemporaryDirectory()
+            self.addCleanup(directory.cleanup)
+            path = Path(directory.name) / "state.json"
+            owner = {"host": owner_host, **owner_identity}
+            path.write_text(json.dumps({"mode": "auto", "engaged": True, "saved_mode": "optimal",
+                                        "owner": owner}))
+            tool = FakeBmcTool()
+            backend = fans.DriverBackend({**self.CONFIG, "host": current_host}, runner=tool,
+                                         detector=lambda target, runner=None: detection(**current_identity))
+            controller = fans.FanController({**self.CONFIG, "host": current_host, "fan_control": True},
+                                            backend=backend, state_path=str(path))
+            return controller, tool
+
+        same = {"guid": "guid-one", "serial": "serial-one"}
+        controller, tool = recover(same, same, "bmc-old", "bmc-new")
+        self.assertFalse(controller.engaged)
+        self.assertIn(["0x30", "0x45", "0x01", "0x02"], tool.raw)  # optimal restored
+        self.assertNotIn(["0x30", "0x45", "0x01", "0x01"], tool.raw)  # never forced to full
+
+        other = {"guid": "guid-two", "serial": "serial-two"}
+        controller, tool = recover(same, other, "bmc-one", "bmc-one")
+        self.assertTrue(controller.engaged)
+        self.assertEqual(tool.raw, [])
+        self.assertIn("different BMC", controller.fault)
+
     def test_dell_and_an_idrac9_refusal(self):
         tool = FakeBmcTool()
         backend = self.backend("dell", tool)
-        self.assertEqual(backend.read_mode(), "standard")    # the iDRAC cannot report its mode
+        with self.assertRaises(fans.FanError) as unknown:
+            backend.read_mode()
+        self.assertIn("cannot report its fan mode", str(unknown.exception))
         backend.set_mode("full")
         backend.set_duty(0, 50)
         backend.set_mode("optimal")                          # not a Dell mode: hands back to automatic
@@ -766,27 +1207,42 @@ class DriverBackendTest(unittest.TestCase):
         controller.configure(mode="auto")
         controller.tick(cool_server(cpu=80))
         self.assertEqual(controller.state()["mode"], "advise")
-        self.assertEqual(tool.raw[-1], ["0x30", "0x45", "0x01", "0x00"])   # handed back to standard
+        self.assertEqual(tool.raw[-2:], [["0x30", "0x45", "0x01", "0x00"], ["0x30", "0x45", "0x00"]])
+        # handed back to standard, then confirmed by readback
 
     def controller(self, family, tool, clock):
         return fans.FanController({**self.CONFIG, "fan_control": True, "fan_backend": "auto",
                                    "fan_zones": fans.parse_zones(None), "fan_state_path": None},
                                   backend=self.backend(family, tool), clock=clock, wall=lambda: 1_800_000_000)
 
-    def test_a_one_zone_dell_takes_the_hotter_of_both_configured_zones(self):
+    def test_a_dell_without_mode_readback_is_refused_before_anything_is_written(self):
         tool = FakeBmcTool()
         controller = self.controller("dell", tool, Clock())
+        with self.assertRaises(fans.FanError) as refused:
+            controller.configure(mode="auto")
+        self.assertEqual(str(refused.exception), "fan_duty_unsupported")
+        self.assertIn("current fan mode cannot be read", refused.exception.detail)
+        self.assertEqual(tool.raw, [])  # no takeover, mode write or duty write
+
+    def test_a_one_zone_board_takes_the_hotter_of_both_configured_zones(self):
+        class OneZone(RecordingBackend):
+            def zones(self):
+                return (0,)
+
+        backend = OneZone()
+        controller = fans.FanController({"enabled": True, "fan_control": True, "fan_min_duty": 20,
+                                         "fan_zones": fans.parse_zones(None), "fan_state_path": None},
+                                        backend=backend, clock=Clock(), wall=lambda: 1_800_000_000)
         controller.configure(mode="auto")
         controller.tick(cool_server(cpu=50, disk=80))        # zone 1 (disks) is the hot one
         state = controller.state()
         self.assertEqual(state["mode"], "auto")
         self.assertIsNone(state["fault"])
-        duties = [command for command in tool.raw if command[:3] == ["0x30", "0x30", "0x02"]]
+        duties = [write for write in backend.writes if write[0] == "duty"]
         self.assertEqual(len(duties), 1)                    # one write, to zone 0 only
-        self.assertEqual(duties[0][3], "0xff")
-        self.assertEqual(int(duties[0][4], 16), max(zone["duty"] for zone in state["zones"]))
+        self.assertEqual(duties[0][1:], (0, max(zone["duty"] for zone in state["zones"])))
         self.assertTrue(any("no fan zone 1" in item["text"] for item in state["decisions"]))
-        self.assertEqual({zone["written"] for zone in state["zones"]}, {int(duties[0][4], 16)})
+        self.assertEqual({zone["written"] for zone in state["zones"]}, {duties[0][2]})
 
     def test_a_failed_detection_is_not_retried_at_once(self):
         calls = []
