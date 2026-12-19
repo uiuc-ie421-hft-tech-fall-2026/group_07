@@ -46,7 +46,7 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). |
+| Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). The Servers-panel power endpoint's authorization chain — session, role, per-target access, exact-match confirmation, audit — verified live on production 2026-12-18 (issue #6 record); actuation itself was already proven in the X10 acceptance pass. |
 | Sensors into the dashboard | **Live** | X9 temperatures/fans/voltages in the Monitoring panel. |
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
 | Serial-over-LAN available in UI | **Partial** | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool — but there is no UI surface for it. |
