@@ -41,7 +41,8 @@ VBAT non-recoverable warning was unchanged.
 
 | Check | Live result | Limit |
 |---|---|---|
-| Fan mode set and readback | `set_fan_mode full` succeeded; a fresh `get_fan_status` read `full` and both zones at 100%. `set_fan_mode optimal` succeeded; fresh readback returned `optimal` and the original 44%/50% duties. | Zone duty was read but no explicit `set_fan_duty` write was made. |
+| Fan mode set and readback | `set_fan_mode full` succeeded; a fresh `get_fan_status` read `full` and both zones at 100%. `set_fan_mode optimal` succeeded; fresh readback returned `optimal` and the original 44%/50% duties. | This checked the mode transition on the real X10. |
+| Fan zone duty write | In `full` mode, `set_fan_duty` wrote 100% to zones 0 and 1; a fresh read returned 100% for both. `optimal` was then restored and the original 44%/50% duties read back. | 100% was chosen so this live test could not reduce cooling. Lower manual duty was not tested. |
 | Console bridge | An authenticated client completed the X10 ATEN RFB handshake, received an RFB framebuffer update, and sent a pointer move plus Shift press/release. | This verifies the live bridge transport. A person's browser view and the host's reaction to input/Wake were not observed. |
 | Media and image boot | Through the same authenticated `/hub/api/vmedia/x10` route used by the Servers page, the original ISO was ejected, `hello-x10.iso` mounted, a one-time legacy CD boot armed, and a reset accepted. The BMC preview then showed **“HELLO WORLD From X10 RAM disk.”** | The actual Servers-page button was not clicked; the live route it invokes passed. |
 | Reset persistence and restoration | After reset, the test ISO remained inserted and the one-time boot flag read invalid (consumed). The test ISO was ejected and the original ISO remounted through the hub API. Final state: power on, `optimal` fan mode, 44%/50% zone duties, hottest sensor 54°C, no cooling fault. | A second reboot and a persistent boot override were not tested. |
@@ -53,7 +54,6 @@ no boot override is armed.
 
 ### Remaining issue #4 acceptance
 
-- Explicit zone-duty write/readback, if the issue requires more than mode-driven 100% duty.
 - Human browser observation of moving console video and a visible response to benign
   input/Wake. The automated bridge client established the transport but not that effect.
 - A physical click of the Servers-page “Boot this image now” button, if UI activation
