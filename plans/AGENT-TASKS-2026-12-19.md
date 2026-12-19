@@ -232,10 +232,11 @@
 
 <a id="con01"></a>
 
-- [ ] **CON01 · Reconcile PR #20 with the current viewer** · P0 · No preceding task
+- [x] **CON01 · Reconcile PR #20 with the current viewer** · P0 · No preceding task
   - **Implement** — **Existing #4 owner only.** Compare `098fc76` with main in `web/bmc-console.html` and `tests/frontend/bmc_console.test.cjs`. Preserve main's partial-frame report and timeout diagnostic. Allow a visibly painted first session without marking a partial canvas complete. Keep reconnect buffering until a complete frame.
   - **Verify** — `node --test tests/frontend/bmc_console.test.cjs tests/frontend/app.test.cjs tests/console_ui.test.cjs`. Fresh partial-only stream, blank timeout, old buffer, sleep/wake and full replacement must each have distinct results.
   - **Write up** — Conflict resolutions and the separate predicates for visible video and shareable frames.
+  - **Result · 2026-12-19** — [PR #20](https://github.com/ShadoHax/ie421fa26/pull/20), integrated under [#67](https://github.com/ShadoHax/ie421fa26/issues/67), preserves the partial diagnostic and reconnect buffer while activating fresh painted video. The three focused frontend suites passed 111 tests. Read the [dated reconciliation](X10-LIVE-VERIFICATION-2026-12-18.md#offline-reconciliation-2026-12-19); R04 remains open with the #4 owner.
   - [Specific instructions for CON01](AGENT-TASKS-SPECIFIC-2026-12-19.md#con01)
 
 <a id="con02"></a>
@@ -858,10 +859,11 @@
 
 <a id="ag05"></a>
 
-- [ ] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
+- [x] **AG05 · Prove recovery stops on incomplete evidence** · P0 · No preceding task
   - **Implement** — Use `services/kvm-hub/recovery.py` and `tests/test_recovery.py`. Model failed versus unknown OS probes, incomplete audit window, other hosts down, target identity drift and an operator action between suggestion and approval. Preserve the fresh recheck before dispatch.
   - **Verify** — `make test-recovery test-hub-gateway`. Assert no proposal or reset for insufficient evidence, no repeat on ambiguous outcome, one approved fake dispatch and postcondition from the OS check.
   - **Write up** — Timeline for blocked, declined, failed and recovered cases.
+  - **Result · 2026-12-19** — [Issue #66](https://github.com/ShadoHax/ie421fa26/issues/66) binds target route and access through approval and requires a fresh healthy peer check when multiple OS checks exist. Offline [timeline](RECOVERY-EVIDENCE-2026-12-19.md); R13 live evidence remains open.
   - [Specific instructions for AG05](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag05)
 
 <a id="ag06"></a>
