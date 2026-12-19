@@ -164,7 +164,7 @@
 
 <a id="net01"></a>
 
-- [ ] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
+- [x] **NET01 · Explain effective forwarding policy** · P0 · No preceding task
   - **Open** — [`services/kvm-mcp/hub_network.py`](../group_07_project-main/services/kvm-mcp/hub_network.py) → `ip_forwarding` · [`tests/test_hub_lan_guard.py`](../group_07_project-main/tests/test_hub_lan_guard.py) → `LanGuardTest` · [Short card](AGENT-TASKS-2026-12-19.md#net01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hub_lan_guard.LanGuardTest`
   - **Implement** — Extend the reporting path in `services/kvm-mcp/hub_network.py` to report IPv4 and IPv6 forwarding, interface role and whether isolation is established, unknown or contradicted. Treat missing permissions and firewall data as unknown. Do not modify host routing.
