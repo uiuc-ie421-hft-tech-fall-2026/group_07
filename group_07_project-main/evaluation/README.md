@@ -33,6 +33,12 @@ Both paths require the original review file to match the frozen copy. The review
 the old `--expect` and `--criterion` arguments. Use a fresh folder for each new review.
 Existing run files can still be scored.
 
+Use a hub that exports session IDs and scenario IDs. The runner snapshots known IDs before
+intervention and saves only the new episode matching the target, fault, recorded injection,
+detection window and reviewed first tests. A timeout, missing join or ambiguous match produces
+one incomplete result and exit code 3. The hub retains its full history. Keep the observer and
+hub clocks synchronized and review the saved episode against the recovery criterion.
+
 `make test-evaluation` runs fault 1 end to end against the real hub API and the fake X9, with a stand-in for the person who approves.
 
 `score.py` does not inject faults, verify recovery, or judge whether the expected tests were appropriate. An operator must record and review those facts on the actual target.

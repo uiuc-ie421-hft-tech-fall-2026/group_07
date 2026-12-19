@@ -89,9 +89,10 @@ class HungOsRunTest(GatewayCase):
         out = out or self.out
         argv = ["hung-os", "--hub", self.base, "--server", "x9-lab", "--plan", str(self.source),
                 "--inject", "ssh x9 'echo c | sudo tee /proc/sysrq-trigger'", "--out", str(out), "--poll", "0",
-                "--timeout", "60", *extra]
+                "--timeout", "1200", *extra]
         with unittest.mock.patch.dict("os.environ", {"KVM_SESSION_COOKIE": "session=op"}):
-            return fault_run.main(argv, say=self.lines.append, sleep=self.person, run=self.inject), out
+            return fault_run.main(argv, say=self.lines.append, sleep=self.person, run=self.inject,
+                                  clock=lambda: self.now[0]), out
 
     def test_dry_run_changes_nothing(self):
         code, out = self.run_script()
@@ -137,6 +138,77 @@ class HungOsRunTest(GatewayCase):
         # The evidence folder is never written over.
         code, _ = self.run_script("--yes", out=out)
         self.assertEqual(code, 1)
+
+    def test_two_new_sessions_never_prompt_for_an_arbitrary_one(self):
+        started = int(self.now[0])
+        plan = json.loads(self.source.read_text())
+
+        def session(name):
+            return {"id": name, "server": "x9-lab", "fault": "hung_os", "scenario_id": "case-" + name,
+                    "state": "awaiting_approval", "detected_at": started, "plan": {
+                        "fault_injected_at": started, "expected_first_tests": plan["expected_first_tests"]}}
+
+        original = fault_run.Hub.call
+
+        def call(hub, method, path, body=None):
+            status = original(hub, method, path, body)
+            if path == "agent/recovery" and not self.healthy:
+                status["sessions"] = [session("one"), session("two")]
+            return status
+
+        with unittest.mock.patch.object(fault_run.Hub, "call", call):
+            code, out = self.run_script("--yes")
+        self.assertEqual(code, 3)
+        runs = json.loads((out / "runs.json").read_text())
+        self.assertIn("ambiguous", runs["incomplete"][0]["reasons"][0])
+        self.assertEqual(json.loads((out / "session.json").read_text()), {})
+        self.assertFalse(any("approve or decline" in line for line in self.lines))
+
+    def test_timeout_records_no_completed_recovery(self):
+        code, out = self.run_script("--yes", "--timeout", "0")
+        self.assertEqual(code, 3)
+        runs = json.loads((out / "runs.json").read_text())
+        self.assertEqual(runs["runs"], [])
+        self.assertIn("timed out", runs["incomplete"][0]["reasons"][0])
+
+    def test_history_keeps_only_the_reviewed_episode(self):
+        now = int(self.now[0])
+        plan = json.loads(self.source.read_text())
+        injected = fault_run.utc(now)
+
+        def episode(name, offset, server="x9-lab"):
+            return {"id": name, "server": server, "detected_at": now + offset, "recovered_at": now + offset + 1,
+                    "state": "recovered", "outcome": "recovered", "fault": "hung_os",
+                    "plan": {"fault_injected_at": now, "expected_first_tests": plan["expected_first_tests"]}}
+
+        old1, old2 = episode("old1", 1), episode("old2", 2)
+        chosen, other = episode("new-a", 3), episode("new-b", 3, "fixture-b")
+        session = dict(chosen, scenario_id=recovery.scenario_id(chosen))
+        history = recovery.evaluation_report([old1, old2, other, chosen], "synthetic")
+        original = json.dumps(history)
+
+        def select(data):
+            return fault_run.select_episode(data, session, {"old1", "old2"}, set(), plan, injected,
+                                            fault_run.utc(now + 10))
+
+        result = select(history)
+        self.assertEqual([r["session_id"] for r in result["runs"]], ["new-a"])
+        self.assertEqual(fault_run.score.score(result)["summary"]["hardware_run_count"], 1)
+        self.assertEqual(json.dumps(history), original)
+        ambiguous = recovery.evaluation_report([chosen, episode("second", 5)], "synthetic")
+        self.assertIn("ambiguous", select(ambiguous)["incomplete"][0]["reasons"][0])
+        for change in ({"session_id": "unknown"}, {"scenario_id": "wrong"}, {"fault_injected_at": None},
+                       {"expected_first_tests": ["collect_edac"]}, {"detected_at": fault_run.utc(now - 1)},
+                       {"recovered_at": fault_run.utc(now + 11)}):
+            with self.subTest(change=change):
+                result = select({"runs": [dict(history["runs"][-1], **change)]})
+                self.assertEqual(result["runs"], [])
+                self.assertTrue(result["incomplete"][0]["reasons"])
+        self.assertEqual(select({"runs": []})["runs"], [])
+        declined = dict(chosen, outcome="declined", state="declined", recovered_at=None)
+        result = select(recovery.evaluation_report([declined], "synthetic"))
+        self.assertEqual(result["incomplete"][0]["session_id"], "new-a")
+        self.assertIn("declined", result["incomplete"][0]["reasons"][0])
 
     def test_a_host_already_failing_its_check_is_refused(self):
         self.healthy = False

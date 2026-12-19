@@ -1122,7 +1122,7 @@
 
 <a id="ev02"></a>
 
-- [ ] **EV02 · Keep exactly the current recovery episode** · P0 · After [EV01](#ev01)
+- [x] **EV02 · Keep exactly the current recovery episode** · P0 · After [EV01](#ev01)
   - **Open** — [`evaluation/fault_run.py`](../group_07_project-main/evaluation/fault_run.py) → `hung_os` · [`services/kvm-hub/recovery.py`](../group_07_project-main/services/kvm-hub/recovery.py) → `run_record` · [`tests/test_fault_run.py`](../group_07_project-main/tests/test_fault_run.py) → `HungOsRunTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_fault_run.HungOsRunTest`
   - **Implement** — The hung-OS path saves the whole `agent/recovery/runs` response. Expose a stable session identifier alongside the generated scenario ID in `services/kvm-hub/recovery.py`. Match the new session, target and injection window before accepting a record. Save only that episode for scoring. Preserve unrelated history on the hub.

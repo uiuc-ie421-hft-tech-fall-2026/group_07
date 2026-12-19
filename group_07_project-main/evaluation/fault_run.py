@@ -5,7 +5,7 @@
   hung-os  Fault 1, through the hub's hung-host recovery playbook (docs/HUNG-HOST-RECOVERY.md):
            record the reviewed first tests, inject the fault with the command you give, record the
            injection time, wait while the hub detects the hang and a person approves the reset on
-           the Hub page, then save the hub's run records and score them.
+           the Hub page, then save only the matching episode.
   record   A fault the hub has no playbook for (fault 2, won't boot): write one run record from the
            times and tests you give, after reviewing them.
   score    Merge run files and score them with evaluation/score.py.
@@ -153,6 +153,56 @@ def reviewed_plan(args, folder, *, freeze=False):
 
 # Fault 1 ----------------------------------------------------------------------------------------
 
+def episodes(history):
+    for entry in history.get("runs") or []:
+        yield "runs", entry, entry
+    for entry in history.get("incomplete") or []:
+        yield "incomplete", entry, entry.get("record") or {}
+
+
+def select_episode(history, session, known, old_scenarios, plan, injected, stopped, failure=None):
+    """Require a unique join across the status and evidence endpoints. Never trim hub history in place."""
+    def incomplete(reason):
+        return {"runs": [], "incomplete": [{"scenario_id": plan["scenario_id"], "reasons": [reason]}]}
+
+    if failure or not session:
+        return incomplete(failure or "no matching recovery session")
+    candidates = []
+    for kind, entry, record in episodes(history):
+        if (not record.get("session_id") or record["session_id"] in known
+                or record.get("scenario_id") in old_scenarios
+                or record.get("server") != plan["server"] or record.get("fault") != plan["fault"]
+                or record.get("fault_injected_at") != injected):
+            continue
+        try:
+            detected = score.timestamp(record.get("detected_at"), "detected_at")
+        except score.EvaluationError:
+            continue
+        if injected <= utc(detected.timestamp()) <= stopped:
+            candidates.append((kind, entry, record))
+    if len(candidates) != 1:
+        return incomplete("ambiguous recovery records" if candidates else "no matching recovery record")
+    kind, entry, record = candidates[0]
+    if (record["session_id"] != session["id"] or record.get("scenario_id") != session.get("scenario_id")
+            or entry.get("scenario_id") != record.get("scenario_id")
+            or entry.get("session_id") != record["session_id"]
+            or record["detected_at"] != utc(session["detected_at"])
+            or record.get("expected_first_tests") != plan["expected_first_tests"]):
+        return incomplete("recovery record differs from the observed session or reviewed plan")
+    if kind == "runs":
+        if (session.get("state") not in ("recovered", "recovered_without_action")
+                or record.get("outcome") != session["state"]):
+            return incomplete("recovery not confirmed by both endpoints")
+        try:
+            score.score_run(record)
+        except score.EvaluationError:
+            return incomplete("invalid recovery evidence")
+        if (record["recovered_at"] > stopped or session.get("recovered_at") is None
+                or record["recovered_at"] != utc(session["recovered_at"])):
+            return incomplete("recovery outside the observation window")
+    return {"runs": [entry] if kind == "runs" else [], "incomplete": [entry] if kind == "incomplete" else []}
+
+
 def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subprocess.run):
     out = Path(args.out)
     plan, plan_id = reviewed_plan(args, out)
@@ -178,6 +228,11 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
         say("Dry run: no plan posted or intervention attempted. Execution requires --yes.")
         return None
 
+    previous = hub.call("GET", "agent/recovery/runs")
+    old_scenarios = {s.get("scenario_id") for s in status.get("sessions") or []}
+    for _, entry, record in episodes(previous):
+        before.add(record.get("session_id"))
+        old_scenarios.add(entry.get("scenario_id"))
     write_new(out / "started.json", {"plan_id": plan_id, "started_at": utc(clock())})
     hub.call("POST", "agent/recovery/plan", {"server": args.server, "expected_first_tests": expected})
     if args.inject:
@@ -198,10 +253,22 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
     say(f"fault injected at {injected}; waiting for the hub to detect it (up to {args.timeout} s)")
 
     deadline = clock() + args.timeout
-    session, last_state = None, None
+    session, last_state, failure = None, None, None
+    observed = set()
     while clock() < deadline:
         sessions = [s for s in hub.call("GET", "agent/recovery").get("sessions") or []
-                    if s.get("server") == args.server and s.get("id") not in before]
+                    if s.get("id") and s["id"] not in before and s.get("server") == args.server
+                    and s.get("fault") == plan["fault"] and s.get("scenario_id")
+                    and s["scenario_id"] not in old_scenarios and s.get("detected_at") is not None
+                    and injected <= utc(s["detected_at"]) <= utc(clock())
+                    and (s.get("plan") or {}).get("fault_injected_at") is not None
+                    and utc(s["plan"]["fault_injected_at"]) == injected
+                    and s["plan"].get("expected_first_tests") == expected]
+        observed.update(s["id"] for s in sessions)
+        if len(observed) > 1 or len(sessions) > 1:
+            failure = "ambiguous recovery sessions"
+            session = None
+            break
         session = sessions[0] if sessions else None
         state = session.get("state") if session else "watching"
         if state != last_state:
@@ -215,9 +282,15 @@ def hung_os(args, hub, say=print, sleep=time.sleep, clock=time.time, run=subproc
             break
         sleep(args.poll)
     else:
+        failure = "recovery observation timed out"
         say(f"stopped waiting after {args.timeout} s in state {last_state}")
 
-    runs = hub.call("GET", "agent/recovery/runs")
+    history = hub.call("GET", "agent/recovery/runs")
+    runs = select_episode(history, session, before, old_scenarios, plan, injected, utc(min(deadline, clock())), failure)
+    if runs["incomplete"]:
+        say("Incomplete: " + ", ".join(runs["incomplete"][0]["reasons"]))
+        if last_state in (None, "recovered", "watching") or failure:
+            last_state = "incomplete"
     write_new(out / "runs.json", runs)
     write_new(out / "session.json", session or {})
     write_new(out / "meta.json", {"server": args.server, "fault": "hung_os", "expected_first_tests": expected,

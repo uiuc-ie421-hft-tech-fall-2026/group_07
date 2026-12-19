@@ -841,7 +841,7 @@
 
 <a id="ev02"></a>
 
-- [ ] **EV02 · Keep exactly the current recovery episode** · P0 · After [EV01](#ev01)
+- [x] **EV02 · Keep exactly the current recovery episode** · P0 · After [EV01](#ev01)
   - **Implement** — The hung-OS path saves the whole `agent/recovery/runs` response. Expose a stable session identifier alongside the generated scenario ID in `services/kvm-hub/recovery.py`. Match the new session, target and injection window before accepting a record. Save only that episode for scoring. Preserve unrelated history on the hub.
   - **Verify** — `make test-evaluation test-recovery` with two preexisting sessions, new session on another host, multiple candidates, no candidate and timeout. Ambiguous evidence is incomplete.
   - **Write up** — Before/after record IDs and why each excluded episode was rejected.

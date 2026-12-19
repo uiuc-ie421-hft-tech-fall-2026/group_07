@@ -82,3 +82,5 @@ At the initial review there were three open product issues. [#4](https://github.
 - Historical anchors include the [December 15 results](HARDWARE-TEST-PLAN.md#6-results-2026-12-15), [implementation log](IMPLEMENTATION-STATUS.md), [X10 acceptance](X10-LIVE-VERIFICATION-2026-12-18.md), [parity inventory](IPMI-CONSOLE-PARITY-2026-12-18.md) and [combined integration](https://github.com/ShadoHax/ie421fa26/issues/13). This was a repository-wide planning review with targeted source and deployment checks. It did not requalify every device, third-party dependency or code path. No deployment, service change, fan action, power action, media change or fault injection was performed.
 
 **2026-12-19 UTC · [EV01 #35](https://github.com/ShadoHax/ie421fa26/issues/35)** Offline runs now check a frozen plan against the target and triage catalog. The operator still needs W10 and R13 evidence.
+
+**2026-12-19 UTC · [EV02 #37](https://github.com/ShadoHax/ie421fa26/issues/37)** Scores require a unique recovery episode for the selected target and injection window. Ambiguity and timeout stay incomplete. R13 still needs operator evidence.

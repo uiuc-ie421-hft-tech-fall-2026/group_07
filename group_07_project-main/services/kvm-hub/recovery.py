@@ -252,6 +252,8 @@ class HungHostRecovery:
                              "consecutive_failures": entry.get("failed", 0),
                              "last_check": entry.get("last"), "last_decision": entry.get("decision"),
                              "episode": entry.get("episode")}
+        for session in sessions:
+            session["scenario_id"] = scenario_id(session)
         return {"sessions": sessions, "plans": plans, "monitor": monitor, "interval_s": self.interval,
                 "rule": {"misses": self.misses, "min_span_s": self.min_span, "grace_s": self.grace,
                          "approval_ttl_s": self.approval_ttl}}
@@ -699,6 +701,11 @@ class HungHostRecovery:
         self._stop.set()
 
 
+def scenario_id(session):
+    detected = time.strftime("%Y%m%d-%H%M%S", time.gmtime(session["detected_at"]))
+    return f"hung-os-{slug(session['server'])}-{detected}"
+
+
 def run_record(session, source):
     """One proposal as a fault-run record shaped like evaluation/example.json, with the intervals'
     times (detection, approval, action) and the outcome beside the fields score.py requires."""
@@ -713,9 +720,8 @@ def run_record(session, source):
                         f" ({'sent' if action.get('ok') else 'failed'})")
     if plan.get("injected_recorded_late"):
         evidence.append(f"fault_injected_at was recorded after the detection, by {plan.get('injected_recorded_by')}")
-    detected = time.strftime("%Y%m%d-%H%M%S", time.gmtime(session["detected_at"]))
     return {
-        "scenario_id": f"hung-os-{slug(session['server'])}-{detected}",
+        "scenario_id": scenario_id(session), "session_id": session["id"],
         "mode": "hardware", "fault": session.get("fault", FAULT), "server": session["server"],
         "fault_injected_at": iso(plan.get("fault_injected_at")),
         "detected_at": iso(session["detected_at"]),
@@ -749,7 +755,8 @@ def evaluation_report(sessions, source):
         elif record["fault_injected_at"] and record["recovered_at"] < record["fault_injected_at"]:
             reasons.append("recovery is earlier than the recorded injection")
         if reasons:
-            incomplete.append({"scenario_id": record["scenario_id"], "reasons": reasons, "record": record})
+            incomplete.append({"scenario_id": record["scenario_id"], "session_id": record["session_id"],
+                               "reasons": reasons, "record": record})
         else:
             runs.append(record)
     return {"runs": runs, "incomplete": incomplete,
