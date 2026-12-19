@@ -41,31 +41,147 @@ class IscsiApiTest(unittest.TestCase):
         status, _, body = server.request(path, method, data)
         return status, json.loads(body) if body else None
 
-    def test_rescue_readiness_uses_the_selected_backend_and_requires_the_overlay(self):
+    def bundle(self):
         bundle = self.root / "rescue"
         (bundle / "repository/x86_64").mkdir(parents=True)
-        for name in ("boot.ipxe", "vmlinuz-lts", "initramfs-lts", "modloop-lts", "repository/x86_64/APKINDEX.tar.gz"):
+        for name in ("boot.ipxe", "vmlinuz-lts", "initramfs-lts", "modloop-lts", "repository/x86_64/APKINDEX.tar.gz",
+                     "rescue.apkovl.tar.gz"):
             (bundle / name).write_bytes(b"fixture")
-        meta = bundle / "meta.json"
-        meta.write_text(json.dumps({"persistence": "iscsi-work"}))
-        env = {**self.env, "NETBOOT_RESCUE_ROOT": str(bundle), "NETBOOT_NFS_EXPORTS_FILE": str(self.root / "missing")}
-        with ServerFixture(extra_env=env) as server:
-            def status():
-                return self.json_request(server, "/api/netdisk/status")[1]
+        self.env.update(NETBOOT_RESCUE_ROOT=str(bundle), NETBOOT_NFS_EXPORTS_FILE=str(self.root / "exports"))
+        return bundle
 
-            self.assertEqual(status()["rescue"]["status"], "incomplete")
-            (bundle / "rescue.apkovl.tar.gz").write_bytes(b"overlay")
-            result = status()
-            self.assertFalse(result["nfs"]["bundlePresent"])
-            self.assertEqual(result["rescue"], {"backend": "iscsi", "status": "ready_for_validation",
-                             "bundlePresent": True, "storageConfigured": True,
-                             "targetMountVerified": False, "persistenceVerified": False})
-            meta.write_text("invalid")
-            self.assertEqual(status()["rescue"]["status"], "unknown")
+    def test_rescue_metadata_and_legacy_nfs(self):
+        bundle = self.bundle()
+        meta = bundle / "meta.json"
+        (self.root / "exports").write_text("fixture")
+        with ServerFixture(extra_env=self.env) as server:
+            def status():
+                return self.json_request(server, "/api/netdisk/status")[1]["rescue"]
+
+            legacy = status()
+            self.assertEqual((legacy["backend"], legacy["metadata"]), ("nfs", "legacy"))
+            self.assertEqual(legacy["initiatorPackage"], "unknown")
+            self.assertFalse(legacy["persistenceVerified"])
+            for bad in ("invalid", "{}", '{"persistence":"wrong"}', '{"persistence":"nfs-work"} garbage',
+                        '{"persistence":"nfs-work","persistence":"iscsi-work"}',
+                        '{"persistence":"nfs-work","config":{"iscsi_iqn":"unexpected"}}'):
+                meta.write_text(bad)
+                self.assertEqual(status()["prerequisite"], "metadata")
+                self.assertEqual(status()["status"], "unknown")
             meta.write_text(json.dumps({"persistence": "nfs-work"}))
-            self.assertEqual(status()["rescue"]["status"], "incomplete")
-            (self.root / "missing").write_text("export")
-            self.assertEqual(status()["rescue"]["status"], "ready_for_validation")
+            self.assertEqual(status()["status"], "ready_for_validation")
+            (bundle / "rescue.apkovl.tar.gz").unlink()
+            self.assertEqual(status()["prerequisite"], "bundle")
+            self.assertEqual(status()["status"], "incomplete")
+            (bundle / "rescue.apkovl.tar.gz").write_bytes(b"overlay")
+            (self.root / "exports").unlink()
+            self.assertEqual(status()["prerequisite"], "nfs_export")
+
+    def iscsi_bundle(self):
+        bundle = self.bundle()
+        package = "x86_64/open-iscsi-2.1.9-r0.apk"
+        config = {"target_id": "fixture", "iscsi_iqn": IQN + ":disk",
+                  "target_ip": "192.168.66.20", "boot_server": "192.168.66.1"}
+        manifest = {"schema_version": 1, "id": "alpine-rescue", "mode": "ram", "arch": "x86_64",
+                    "persistence": "iscsi-work", "config": config,
+                    "sources": {"packages": {"files": {package: hashlib.sha256(b"fixture").hexdigest()}}}}
+        (bundle / "meta.json").write_text(json.dumps(manifest))
+        apk = bundle / "repository" / package
+        apk.write_bytes(b"fixture")
+        return bundle, manifest, apk
+
+    def test_rescue_requires_current_boot_portal_and_rejects_unavailable_inventory(self):
+        self.iscsi_bundle()
+        self.state.write_text(json.dumps({"portals": ["192.168.66.1:3260"]}))
+        published = self.root / "http-host"
+        self.env.update(NETBOOT_HTTP_HOST="auto", NETBOOT_RUN_DIR=str(self.root))
+        with ServerFixture(extra_env=self.env) as server:
+            def status():
+                return self.json_request(server, "/api/netdisk/status")[1]["rescue"]
+
+            self.assertEqual(status()["prerequisite"], "portal")
+            published.write_text("192.168.66.2:8000")
+            self.assertEqual(status()["prerequisite"], "portal")
+            published.write_text("192.168.66.1:8000")
+            self.assertEqual(status()["prerequisite"], "lun")
+            (self.root / "iscsi_luns").write_text("#!/bin/sh\nexit 1\n")
+            self.assertEqual(status()["prerequisite"], "inventory")
+        with ServerFixture(extra_env={**self.env, "ISCSI_ENABLE": "0"}) as server:
+            self.assertEqual(self.json_request(server, "/api/netdisk/status")[1]["rescue"]["prerequisite"],
+                             "configuration")
+
+    def test_iscsi_rescue_requires_matching_export_and_client(self):
+        bundle, manifest, apk = self.iscsi_bundle()
+        meta = bundle / "meta.json"
+        config = manifest["config"]
+        (self.root / "exports").write_text("wrong backend")
+        self.state.write_text(json.dumps({"down": True}))
+        with ServerFixture(extra_env=self.env) as server:
+            def check(reason):
+                code, result = self.json_request(server, "/api/netdisk/status")
+                self.assertEqual(code, 200)
+                self.assertFalse(result["nfs"]["bundlePresent"])
+                r = result["rescue"]
+                self.assertEqual(r["prerequisite"], reason, r)
+                self.assertFalse(r["targetMountVerified"] or r["persistenceVerified"])
+                self.assertNotIn(str(self.root), json.dumps(result))
+                self.assertNotIn(config["iscsi_iqn"], json.dumps(result))
+                self.assertEqual(r["status"], "ready_for_validation" if reason == "target_mount" else "incomplete")
+                return r
+
+            for key, value in (("mode", "san"), ("arch", "arm64"), ("id", "other"), ("schema_version", 2)):
+                meta.write_text(json.dumps({**manifest, key: value}))
+                r = self.json_request(server, "/api/netdisk/status")[1]["rescue"]
+                self.assertEqual((r["prerequisite"], r["status"]), ("metadata", "unknown"))
+            meta.write_text(json.dumps({"persistence": "iscsi-work", "config": config}))
+            self.assertEqual(check("initiator_package")["initiatorPackage"], "unknown")
+            meta.write_text(json.dumps(manifest))
+            apk.unlink()
+            self.assertEqual(check("initiator_package")["initiatorPackage"], "missing")
+            apk.write_bytes(b"fixture")
+            self.assertFalse(check("service")["daemonRunning"])
+            state = {"portals": ["0.0.0.0:3260"], "targets": {}}
+            self.state.write_text(json.dumps(state))
+            self.assertFalse(check("portal")["portalMatched"])
+            state["portals"] = ["192.168.66.1:3260"]
+            self.state.write_text(json.dumps(state))
+            self.assertFalse(check("lun")["lunExported"])
+            image = self.root / "luns/disk.img"
+            image.parent.mkdir(exist_ok=True)
+            image.write_bytes(b"disk")
+            target = {"iqn": IQN + ":other", "luns": {"1": str(image)}, "acl": [config["target_ip"]]}
+            state["targets"]["1"] = target
+            self.state.write_text(json.dumps(state))
+            check("lun")
+            target["iqn"] = config["iscsi_iqn"]
+            for luns in ({"2": str(image)}, {"1": str(image) + "-other"}):
+                target["luns"] = luns
+                self.state.write_text(json.dumps(state))
+                check("lun")
+            target["luns"] = {"1": str(image)}
+            self.state.write_text(json.dumps(state))
+            self.assertTrue(check("session")["lunExported"])
+            target["sessions"] = 2
+            self.state.write_text(json.dumps(state))
+            self.assertFalse(check("session")["sessionConfirmed"])
+            target["sessions"] = 1
+            target["acl"] = ["192.168.66.21"]
+            self.state.write_text(json.dumps(state))
+            self.assertFalse(check("initiator")["sessionConfirmed"])
+            target["acl"] = [config["target_ip"]]
+            self.state.write_text(json.dumps(state))
+            check("session")  # a generic iPXE client is not the rescue initiator
+            target["client"] = "iqn.2026-12.lan.kvm-rescue:fixture"
+            target["peer"] = "192.168.66.21"
+            self.state.write_text(json.dumps(state))
+            check("session")
+            target["peer"] = config["target_ip"]
+            self.state.write_text(json.dumps(state))
+            self.assertTrue(check("target_mount")["sessionConfirmed"])
+            state["portals"].append("192.168.66.9:3260")
+            self.state.write_text(json.dumps(state))
+            self.assertNotIn("sessionConfirmed", check("portal"))
+            self.assertTrue(all("--op show" in line for line in (self.root / "tgtadm.log").read_text().splitlines()))
 
     def test_not_configured_lists_nothing_and_refuses_changes(self):
         with ServerFixture() as server:
@@ -84,7 +200,7 @@ class IscsiApiTest(unittest.TestCase):
         with ServerFixture(extra_env=self.env) as server:
             self.assertTrue(self.json_request(server, "/api/capabilities")[1]["iscsi"])
             self.assertEqual(self.json_request(server, "/api/netdisk/status")[1]["iscsi"]["status"],
-                             "ready_for_validation")
+                             "configured")
             for invalid in ({"name": "Disk", "sizeMiB": 64}, {"name": "disk", "sizeMiB": 1.5},
                             {"name": "disk", "sizeMiB": "64"}, {"name": "disk"}, {"name": "disk", "sizeMiB": 64,
                                                                                   "bootEntry": "yes"},
@@ -173,11 +289,15 @@ class IscsiApiTest(unittest.TestCase):
         self.env.update({"ISCSI_ROOT": str(luns), "ISCSI_EXPECTED_MOUNT": expected,
                          "ISCSI_LUNS_TEST_MOUNTS": str(mounts), "ISCSI_LUNS_TEST_UUID_DIR": str(uuid_dir)})
         log = self.root / "tgtadm.log"
+        self.iscsi_bundle()
 
         with ServerFixture(extra_env=self.env) as server:
             # The same path without the expected mounted filesystem is unavailable, not usable fallback.
             write_mounts([])
             before = len(log.read_text().splitlines()) if log.exists() else 0
+            rescue = self.json_request(server, "/api/netdisk/status")[1]["rescue"]
+            self.assertEqual(rescue["prerequisite"], "backing")
+            self.assertNotIn("daemonRunning", rescue)
             status, body = self.json_request(server, "/api/iscsi/luns", "POST",
                                              {"name": "disk", "sizeMiB": 64, "bootEntry": True})
             self.assertEqual(status, 503)

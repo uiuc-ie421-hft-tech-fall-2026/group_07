@@ -600,8 +600,8 @@
 
 <a id="disk04"></a>
 
-- [ ] **DISK04 · Make readiness explain the failing prerequisite** · P1 · After [DISK01](#disk01), [DISK02](#disk02)
-  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) · [`web/overview.js`](../group_07_project-main/web/overview.js) · [Short card](AGENT-TASKS-2026-12-19.md#disk04)
+- [x] **DISK04 · Make readiness explain the failing prerequisite** · P1 · After [DISK01](#disk01), [DISK02](#disk02)
+  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) · [`web/overview.js`](../group_07_project-main/web/overview.js) · [Readiness examples](../group_07_project-main/images/alpine-rescue/README.md#reading-the-rescue-storage-checks) · [API fixtures](../group_07_project-main/tests/test_iscsi_api.py) · [Short card](AGENT-TASKS-2026-12-19.md#disk04)
   - **Baseline** — `make test-netboot`
   - **Implement** — Compare `src/netboot.cpp` netdisk status to `web/overview.js`. Surface bundle kind, initiator package evidence if known, service, portal and whether a specific LUN/session is confirmed. Distinguish missing/invalid metadata from legacy fallback and verified persistence.
   - **First step** — Collect one status fixture per boundary. Start with no manifest, then add a valid bundle, reachable portal, named export and session in sequence. Give each layer its own evidence field and render the first missing requirement.

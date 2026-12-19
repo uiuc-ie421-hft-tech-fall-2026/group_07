@@ -704,7 +704,31 @@ test("overview renders rows as text and opens the matching section", async () =>
   assert.match(text(table), /iSCSI service/);
   assert.match(text(nodes["rescue-checks"]), /iSCSI service/);
   assert.doesNotMatch(text(nodes["rescue-checks"]), /NFS/);
+  assert.equal(nodes["rescue-status"].textContent, "Incomplete");
+  assert.match(text(table), /Session unconfirmed/);
+
+  function showRescue(change) {
+    document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
+      netdisk: { rescue: { ...rescue, metadata: "valid", status: "incomplete", ...change } } } }));
+    return text(nodes["rescue-checks"]);
+  }
+  assert.match(showRescue({ prerequisite: "service", daemonRunning: false }), /service did not answer/);
+  assert.match(text(table), /service did not answer/);
+  assert.match(showRescue({ prerequisite: "portal", portalMatched: false }), /only portal/);
+  assert.match(showRescue({ prerequisite: "initiator_package", initiatorPackage: "unknown" }), /No open-iscsi package evidence/);
+  assert.match(showRescue({ prerequisite: "session", lunExported: true, sessionConfirmed: false }),
+    /Waiting for one matching rescue session/);
+  const connected = showRescue({ prerequisite: "target_mount", status: "ready_for_validation",
+    initiatorPackage: "present", daemonRunning: true, portalMatched: true, lunExported: true,
+    initiatorMatched: true, sessionConfirmed: true, targetMountVerified: false, persistenceVerified: false });
   assert.equal(nodes["rescue-status"].textContent, "Ready to validate");
+  assert.match(connected, /Confirm the work mount/);
+  assert.match(connected, /No marker verified after a reboot/);
+  assert.match(showRescue({ backend: "unknown", metadata: "invalid", status: "unknown", prerequisite: "metadata" }),
+    /Invalid manifest/);
+  assert.equal(nodes["rescue-status"].textContent, "Unavailable");
+  assert.match(showRescue({ backend: "nfs", metadata: "legacy", prerequisite: "nfs_export" }), /Legacy NFS/);
+  assert.doesNotMatch(text(nodes["rescue-checks"]), /iSCSI/);
 
   document.dispatchEvent(new CustomEventDouble("console:status", { detail: { ...state,
     bmcSensors: { sensors: [{ name: "FAN4", value: 0, unit: "RPM", status: "critical" }] },

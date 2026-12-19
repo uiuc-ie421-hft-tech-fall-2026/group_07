@@ -451,7 +451,7 @@
 
 <a id="disk04"></a>
 
-- [ ] **DISK04 · Make readiness explain the failing prerequisite** · P1 · After [DISK01](#disk01), [DISK02](#disk02)
+- [x] **DISK04 · Make readiness explain the failing prerequisite** · P1 · After [DISK01](#disk01), [DISK02](#disk02)
   - **Implement** — Compare `src/netboot.cpp` netdisk status to `web/overview.js`. Surface bundle kind, initiator package evidence if known, service, portal and whether a specific LUN/session is confirmed. Distinguish missing/invalid metadata from legacy fallback and verified persistence.
   - **Verify** — `make test-netboot test-iscsi test-frontend`. Include config on with daemon off, wrong backend, exported LUN with no client, valid session with no reboot proof and legacy NFS.
   - **Write up** — Status examples and prerequisite that each cannot prove.
