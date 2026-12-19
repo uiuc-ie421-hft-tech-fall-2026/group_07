@@ -1,0 +1,269 @@
+#!/bin/sh
+# Run a workload spec in phases and print the run's in-band report as one JSON object.
+#
+# The spec is a literal KEY=VALUE file (never sourced), provisioned per boot:
+#   WORKLOAD=cpu-burn/1            versioned workload name, carried through as a label
+#   PHASE=settle:300               one per phase, in order; kinds settle|load|recovery
+#   PHASE=load:600
+#   PHASE=recovery:300
+#   LOAD_KIND=cpu                  cpu|memory, required with a load phase
+#   LOAD_WORKERS=all               or an integer 1..128
+#   LOAD_SIZE_MIB=1024             memory footprint for LOAD_KIND=memory
+#
+# Load is busybox-only and RAM-only: cpu workers hash a fixed 16 MiB file, memory
+# workers sweep disjoint slices of one shared region file. A unit of work is one
+# iteration of exactly the same operations, so units_per_s compares within one
+# machine. It never means anything across machines or workload versions.
+#
+# SIGTERM/SIGINT aborts: the load stops within seconds, whatever has been measured
+# is still reported, and the outcome is "aborted". Partial evidence is evidence.
+set -eu
+umask 077
+
+CONFIG=/etc/kvm-rescue.conf
+SPEC=/etc/kvm-bench.conf
+RUNS=/tmp
+UPTIME=/proc/uptime
+MEMINFO=/proc/meminfo
+NPROC=nproc
+if [ "${RESCUE_BENCH_TEST_MODE:-0}" = 1 ]; then
+    CONFIG=${RESCUE_BENCH_TEST_CONFIG:?Missing test config}
+    SPEC=${RESCUE_BENCH_TEST_SPEC:?Missing test spec}
+    RUNS=${RESCUE_BENCH_TEST_RUNS:?Missing test runs directory}
+    UPTIME=${RESCUE_BENCH_TEST_UPTIME:?Missing test uptime}
+    MEMINFO=${RESCUE_BENCH_TEST_MEMINFO:?Missing test meminfo}
+    NPROC=${RESCUE_BENCH_TEST_NPROC:-nproc}
+fi
+
+fail() {
+    echo "rescue-bench: $1" >&2
+    exit 1
+}
+
+# ---- configuration ---------------------------------------------------------------------------
+
+[ -r "$CONFIG" ] || fail 'missing rescue config'
+[ -r "$SPEC" ] || fail 'missing workload spec'
+target_id=
+workload=
+load_kind=
+load_workers=all
+load_size_mib=
+phases=
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        TARGET_ID=*) target_id=${line#TARGET_ID=} ;;
+    esac
+done < "$CONFIG"
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        WORKLOAD=*) workload=${line#WORKLOAD=} ;;
+        PHASE=*) phases="$phases${phases:+ }${line#PHASE=}" ;;
+        LOAD_KIND=*) load_kind=${line#LOAD_KIND=} ;;
+        LOAD_WORKERS=*) load_workers=${line#LOAD_WORKERS=} ;;
+        LOAD_SIZE_MIB=*) load_size_mib=${line#LOAD_SIZE_MIB=} ;;
+    esac
+done < "$SPEC"
+printf '%s\n' "$target_id" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' || fail 'invalid target id'
+printf '%s\n' "$workload" | LC_ALL=C grep -Eq '^[a-z][a-z0-9-]{0,30}/[1-9][0-9]*$' ||
+    fail 'invalid workload name (want name/version, like cpu-burn/1)'
+[ -n "$phases" ] || fail 'the spec has no phases'
+
+count=0
+loads=0
+kinds=
+for pair in $phases; do
+    count=$((count + 1))
+    [ "$count" -le 6 ] || fail 'at most 6 phases'
+    kind=${pair%%:*}
+    seconds=${pair#*:}
+    case "$kind" in settle|load|recovery) ;; *) fail "unknown phase kind: $kind" ;; esac
+    case " $kinds " in *" $kind "*) fail "phase kind repeated: $kind" ;; esac
+    kinds="$kinds${kinds:+ }$kind"
+    [ "$kind" = load ] && loads=$((loads + 1))
+    case "$seconds" in ''|*[!0-9]*) fail "phase $kind duration is not a positive integer" ;; esac
+    [ "$seconds" -ge 1 ] && [ "$seconds" -le 14400 ] || fail "phase $kind duration out of range"
+done
+if [ "$loads" -gt 0 ]; then
+    case "$load_kind" in cpu|memory) ;; *) fail 'a load phase needs LOAD_KIND=cpu or memory' ;; esac
+fi
+case "$load_workers" in
+    all) ;;
+    ''|*[!0-9]*) fail 'LOAD_WORKERS must be all or an integer' ;;
+    *) [ "$load_workers" -ge 1 ] && [ "$load_workers" -le 128 ] || fail 'LOAD_WORKERS out of range' ;;
+esac
+if [ "$load_kind" = memory ]; then
+    case "$load_size_mib" in ''|*[!0-9]*) fail 'LOAD_SIZE_MIB must be an integer' ;; esac
+    [ "$load_size_mib" -ge 64 ] && [ "$load_size_mib" -le 262144 ] || fail 'LOAD_SIZE_MIB out of range'
+    case "$load_workers" in
+        ''|*[!0-9]*) ;;
+        *) [ "$load_size_mib" -ge "$load_workers" ] ||
+               fail 'LOAD_SIZE_MIB must leave at least 1 MiB per worker' ;;
+    esac
+fi
+
+uptime_now() {
+    # Integer seconds; phase durations are minutes, sub-second resolution means nothing here.
+    uptime_value=$(cat "$UPTIME") || fail 'cannot read uptime'
+    printf '%s' "${uptime_value%%.*}"
+}
+
+workers_count() {
+    if [ "$load_workers" != all ]; then
+        printf '%s' "$load_workers"
+        return
+    fi
+    found=$($NPROC 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || printf 1)
+    case "$found" in ''|*[!0-9]*) found=1 ;; esac
+    [ "$found" -ge 1 ] || found=1
+    [ "$found" -le 128 ] || found=128
+    printf '%s' "$found"
+}
+
+# ---- run state --------------------------------------------------------------------------------
+
+rundir=$(mktemp -d "$RUNS/bench.XXXXXX") || fail 'cannot create the run directory'
+aborted=
+trap 'aborted=signaled' TERM INT
+cleanup() {
+    rm -f "$rundir/load.flag" 2>/dev/null || :
+    rm -rf "$rundir" 2>/dev/null || :
+}
+trap cleanup EXIT
+
+# Wait $1 seconds, checking for the abort flag at least every 2 s so a signal is
+# honored quickly instead of after the whole phase. Returns 1 when aborted.
+wait_seconds() {
+    deadline=$(( $(uptime_now) + $1 ))
+    while [ "$(uptime_now)" -lt "$deadline" ]; do
+        [ -n "$aborted" ] && return 1
+        sleep 1 &
+        wait $! 2>/dev/null || :
+    done
+    [ -n "$aborted" ] && return 1
+    return 0
+}
+
+# ---- load workers ------------------------------------------------------------------------------
+
+# cpu: hash the same 16 MiB over and over. Big enough that one core cannot hold it
+# in L2, small enough that memory bandwidth is not the point; this is the heat load.
+cpu_worker() {
+    n=0
+    while [ -e "$rundir/load.flag" ]; do
+        sha256sum "$rundir/data" >/dev/null 2>&1
+        n=$((n + 1))
+    done
+    echo "$n" > "$rundir/count.$1"
+}
+
+# memory: sweep this worker's slice of the shared region, write zeros then read back.
+# Everything is tmpfs, so every pass is genuine memory traffic. Slices never overlap.
+mem_worker() {
+    n=0
+    while [ -e "$rundir/load.flag" ]; do
+        dd if=/dev/zero of="$rundir/region" bs=1M "seek=$2" "count=$3" conv=notrunc 2>/dev/null
+        dd if="$rundir/region" of=/dev/null bs=1M "skip=$2" "count=$3" 2>/dev/null
+        n=$((n + 1))
+    done
+    echo "$n" > "$rundir/count.$1"
+}
+
+# Run the load phase for $1 seconds, in the main shell so the abort trap still applies
+# (a command substitution would be a subshell with traps reset). Results land in
+# $rundir/load.result as "work workers elapsed interrupted?" for the caller.
+run_load() {
+    rl_seconds=$1
+    rl_workers=$(workers_count)
+    if [ "$load_kind" = cpu ]; then
+        dd if=/dev/urandom of="$rundir/data" bs=1M count=16 2>/dev/null ||
+            fail 'cannot create the cpu load data file'
+    else
+        rl_available=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' "$MEMINFO")
+        case "$rl_available" in ''|*[!0-9]*) rl_available=0 ;; esac
+        [ "$load_size_mib" -le $((rl_available / 2)) ] ||
+            fail "memory load needs ${load_size_mib} MiB but only ${rl_available} MiB are available"
+        dd if=/dev/zero of="$rundir/region" bs=1M count="$load_size_mib" 2>/dev/null ||
+            fail 'cannot allocate the memory region'
+    fi
+    rl_start=$(uptime_now)
+    : > "$rundir/load.flag"
+    rl_index=1
+    while [ "$rl_index" -le "$rl_workers" ]; do
+        if [ "$load_kind" = cpu ]; then
+            cpu_worker "$rl_index" &
+        else
+            rl_slice=$((load_size_mib / rl_workers))
+            [ "$rl_slice" -ge 1 ] || rl_slice=1
+            mem_worker "$rl_index" $(( (rl_index - 1) * rl_slice )) "$rl_slice" &
+        fi
+        rl_index=$((rl_index + 1))
+    done
+    rl_interrupted=
+    wait_seconds "$rl_seconds" || rl_interrupted=interrupted
+    rm -f "$rundir/load.flag"
+    wait
+    rl_elapsed=$(( $(uptime_now) - rl_start ))
+    [ "$rl_elapsed" -ge 1 ] || rl_elapsed=1
+    rl_total=0
+    rl_index=1
+    while [ "$rl_index" -le "$rl_workers" ]; do
+        if [ -r "$rundir/count.$rl_index" ]; then
+            rl_value=$(cat "$rundir/count.$rl_index")
+            case "$rl_value" in ''|*[!0-9]*) rl_value=0 ;; esac
+            rl_total=$((rl_total + rl_value))
+        fi
+        rl_index=$((rl_index + 1))
+    done
+    # Throughput is honest about its denominator: the time the workers were actually
+    # running, not the nominal phase length. The overshoot of one in-flight iteration
+    # per worker after the flag drops is part of the measurement, so it is in the time too.
+    printf '%s %s %s %s' "$rl_total" "$rl_workers" "$rl_elapsed" "$rl_interrupted" > "$rundir/load.result"
+}
+
+# ---- phases -----------------------------------------------------------------------------------
+
+echo "rescue-bench: $workload starting ($phases)" >&2
+report_phases=
+for pair in $phases; do
+    kind=${pair%%:*}
+    seconds=${pair#*:}
+    [ -n "$aborted" ] && break
+    start_epoch=$(date +%s)
+    start_uptime=$(uptime_now)
+    extra=
+    interrupted=
+    if [ "$kind" = load ]; then
+        echo "rescue-bench: load phase, ${seconds}s" >&2
+        run_load "$seconds"
+        work=$(cut -d' ' -f1 < "$rundir/load.result")
+        workers=$(cut -d' ' -f2 < "$rundir/load.result")
+        elapsed=$(cut -d' ' -f3 < "$rundir/load.result")
+        case "$(cat "$rundir/load.result")" in *interrupted*) interrupted=1 ;; esac
+        units=$(awk "BEGIN{printf \"%.4f\", $work / $elapsed}")
+        extra=",\"work\":$work,\"units_per_s\":$units,\"workers\":$workers,\"load_kind\":\"$load_kind\""
+        [ "$load_kind" = memory ] && extra="$extra,\"size_mib\":$load_size_mib"
+    else
+        echo "rescue-bench: $kind phase, ${seconds}s" >&2
+        wait_seconds "$seconds" || interrupted=1
+    fi
+    end_epoch=$(date +%s)
+    end_uptime=$(uptime_now)
+    [ "$end_epoch" -le "$start_epoch" ] && end_epoch=$((start_epoch + 1))
+    entry="{\"start\":$start_epoch,\"end\":$end_epoch,\"monotonic\":[$start_uptime,$end_uptime]$extra"
+    [ -n "$interrupted" ] && entry="$entry,\"interrupted\":true"
+    entry="$entry}"
+    report_phases="$report_phases${report_phases:+,}\"$kind\":$entry"
+    [ -n "$interrupted" ] && aborted=signaled
+done
+
+if [ -n "$aborted" ]; then
+    outcome_text=aborted
+else
+    outcome_text=completed
+fi
+finished_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf 'unknown')
+printf '{"machine_id":"%s","runner":"rescue-bench/1","workload":"%s","outcome":"%s",' \
+    "$target_id" "$workload" "$outcome_text"
+printf '"finished_at":"%s","phases":{%s}}\n' "$finished_at" "$report_phases"
+[ "$outcome_text" = completed ]

@@ -225,6 +225,8 @@ def overlay(path, config):
         "usr/local/sbin/rescue-edac": ((HERE / "runtime/rescue-edac").read_bytes(), 0o755),
         "usr/local/sbin/rescue-inventory": ((HERE / "runtime/rescue-inventory").read_bytes(), 0o755),
         "usr/local/sbin/rescue-inventory-report": ((HERE / "runtime/rescue-inventory-report").read_bytes(), 0o755),
+        "usr/local/sbin/rescue-bench": ((HERE / "runtime/rescue-bench").read_bytes(), 0o755),
+        "usr/local/sbin/rescue-bench-report": ((HERE / "runtime/rescue-bench-report").read_bytes(), 0o755),
         "usr/local/sbin/rescue-clock": ((HERE / "runtime/rescue-clock").read_bytes(), 0o755),
         **({"etc/inittab": (INITTAB.format(serial=f"{serial_parts(config)[0]}::respawn:/sbin/getty -L "
                                                     f"{serial_parts(config)[1]} {serial_parts(config)[0]} vt100\n").encode(),
