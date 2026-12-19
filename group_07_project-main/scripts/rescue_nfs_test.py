@@ -387,7 +387,8 @@ class Setup:
         after = json.loads((bundle / "meta.json").read_text())["boot"]["url"]
         self.say(f"changed: rebuilt {bundle} (the original is kept as {backup})")
         if before != after:
-            self.say(f"warning: the boot URL changed from {before} to {after}: register the new one in the Boot tab")
+            self.say(f"warning: the boot URL changed from {before} to {after}: register the new one in the Boot tab "
+                     "once if the old entry is a pre-alias literal; entries kvm-web stores as http://hub follow later leases")
 
     # --- checks --------------------------------------------------------------------------------
     def checks(self, config, bundle):
