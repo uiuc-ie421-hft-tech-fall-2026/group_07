@@ -82,7 +82,7 @@
 
 <a id="rel03"></a>
 
-- [ ] **REL03 · Detect services stranded on pruned releases** · P0 · No preceding task
+- [x] **REL03 · Detect services stranded on pruned releases** · P0 · No preceding task
   - **Open** — [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `prune` · [`tests/test_release_deploy.py`](../group_07_project-main/tests/test_release_deploy.py) → `ActivateReleaseTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_release_deploy.ActivateReleaseTest`
   - **Implement** — In `scripts/activate_release.sh` separate release selection from pruning. Protect a release referenced by a managed live process working directory or executable, with exact resolved paths. Warn and preserve on uncertain ownership. Keep selective restarts.
@@ -1131,7 +1131,7 @@
 
 <a id="ag04"></a>
 
-- [ ] **AG04 · Verify the triage catalog across Python and JavaScript** · P1 · No preceding task
+- [x] **AG04 · Verify the triage catalog across Python and JavaScript** · P1 · No preceding task
   - **Open** — [`agent/triage.py`](../group_07_project-main/agent/triage.py) · [`web/triage_rules.js`](../group_07_project-main/web/triage_rules.js) → `triageRecommend` · [`tests/test_triage.py`](../group_07_project-main/tests/test_triage.py) → `TriageTest` · [Short card](AGENT-TASKS-2026-12-19.md#ag04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_triage.TriageTest`
   - **Implement** — Drive `agent/triage.py` and `web/triage_rules.js` from shared `agent/triage-cases.json`. Cover noisy screen evidence, stale BMC, thermal faults, memory counters, blank panel and conflicting power. Do not trigger remediation from a model label.
@@ -1193,8 +1193,8 @@
 
 <a id="ev01"></a>
 
-- [ ] **EV01 · Freeze the experiment before intervention** · P0 · No preceding task
-  - **Open** — [`evaluation/fault_run.py`](../group_07_project-main/evaluation/fault_run.py) → `tests` · [`evaluation/score.py`](../group_07_project-main/evaluation/score.py) → `known_test_ids` · [`tests/test_fault_run.py`](../group_07_project-main/tests/test_fault_run.py) → `RecordAndScoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev01)
+- [x] **EV01 · Freeze the experiment before intervention** · P0 · No preceding task
+  - **Open** — [`evaluation/fault_run.py`](../group_07_project-main/evaluation/fault_run.py) → `validate_plan` · [`evaluation/score.py`](../group_07_project-main/evaluation/score.py) → `known_test_ids` · [`tests/test_fault_run.py`](../group_07_project-main/tests/test_fault_run.py) → `RecordAndScoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_fault_run.RecordAndScoreTest`
   - **Implement** — Add a reviewed plan schema under `evaluation/` and a validator in `evaluation/fault_run.py`. Include fault type, target alias, approved scope reference, expected tests from `agent/triage.py`, recovery criterion, observer, abort condition and UTC. Keep the preview non-actuating.
   - **First step** — Make the plan validator a pure function. Normalize fault class and first-test IDs before the preview. Save a read-only copy of the reviewed expectations with the run, and compare them on resume before accepting observations.
@@ -1204,7 +1204,7 @@
 
 <a id="ev02"></a>
 
-- [ ] **EV02 · Keep exactly the current recovery episode** · P0 · After [EV01](#ev01)
+- [x] **EV02 · Keep exactly the current recovery episode** · P0 · After [EV01](#ev01)
   - **Open** — [`evaluation/fault_run.py`](../group_07_project-main/evaluation/fault_run.py) → `hung_os` · [`services/kvm-hub/recovery.py`](../group_07_project-main/services/kvm-hub/recovery.py) → `run_record` · [`tests/test_fault_run.py`](../group_07_project-main/tests/test_fault_run.py) → `HungOsRunTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_fault_run.HungOsRunTest`
   - **Implement** — The hung-OS path saves the whole `agent/recovery/runs` response. Expose a stable session identifier alongside the generated scenario ID in `services/kvm-hub/recovery.py`. Match the new session, target and injection window before accepting a record. Save only that episode for scoring. Preserve unrelated history on the hub.
@@ -1215,7 +1215,7 @@
 
 <a id="ev03"></a>
 
-- [ ] **EV03 · Record failed attempts without inventing recovery** · P0 · After [EV01](#ev01)
+- [x] **EV03 · Record failed attempts without inventing recovery** · P0 · After [EV01](#ev01)
   - **Open** — [`evaluation/fault_run.py`](../group_07_project-main/evaluation/fault_run.py) → `record` · [`evaluation/score.py`](../group_07_project-main/evaluation/score.py) → `incomplete_run` · [`tests/test_fault_run.py`](../group_07_project-main/tests/test_fault_run.py) → `RecordAndScoreTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_fault_run.RecordAndScoreTest`
   - **Implement** — Extend the manual `record` path in `evaluation/fault_run.py` to emit the scorer's incomplete form for aborted, declined or unobserved recovery. Preserve reason and evidence references. Keep full commands, secrets and raw console text out of shareable metadata.
@@ -1226,7 +1226,7 @@
 
 <a id="ev04"></a>
 
-- [ ] **EV04 · Distinguish run count from two-fault acceptance** · P0 · After [EV02](#ev02), [EV03](#ev03)
+- [x] **EV04 · Distinguish run count from two-fault acceptance** · P0 · After [EV02](#ev02), [EV03](#ev03)
   - **Open** — [`evaluation/score.py`](../group_07_project-main/evaluation/score.py) → `first_test_stats` · [`tests/test_evaluation.py`](../group_07_project-main/tests/test_evaluation.py) → `EvaluationTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_evaluation.EvaluationTest`
   - **Implement** — In `evaluation/score.py` keep generic counters. Add a separate review summary for distinct fault classes, per-case first-test coverage, unmatched catalog entries, evidence references and outstanding human review. Do not self-certify Live from JSON.
@@ -1237,7 +1237,7 @@
 
 <a id="ev05"></a>
 
-- [ ] **EV05 · Rehearse the boot-failure path against realistic observations** · P1 · After [AG04](#ag04)
+- [x] **EV05 · Rehearse the boot-failure path against realistic observations** · P1 · After [AG04](#ag04)
   - **Open** — [`evaluation/replay_boot.py`](../group_07_project-main/evaluation/replay_boot.py) → `replay` · [`tests/test_evaluation.py`](../group_07_project-main/tests/test_evaluation.py) → `EvaluationTest` · [Short card](AGENT-TASKS-2026-12-19.md#ev05)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_evaluation.EvaluationTest`
   - **Implement** — Use `evaluation/replay_boot.py` and `tests/test_evaluation.py`. Feed no-device, unrelated banner, blank, stale, healthy recovery and false-positive kernel-only traces to actual triage. Keep all sample records tagged replay.

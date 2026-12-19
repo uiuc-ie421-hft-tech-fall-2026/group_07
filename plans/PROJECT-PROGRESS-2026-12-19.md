@@ -113,3 +113,19 @@ At the initial review there were three open product issues. [#4](https://github.
 **2026-12-19 UTC · [NET05](AGENT-TASKS-2026-12-19.md#net05) `6d1edda`** Offline uplink-failover evidence is strengthened: clock, probe, gateway, active route and handshake age are independently injected; restart-stale failure/recovery counts are discarded; saved selections reconcile with the actual endpoint route; and only a fresh WireGuard handshake newer than the last path change can make a configured tunnel reachable. The replay covers transient loss, sustained failover/restoration, a dead tunnel peer, pre-transition and stale handshakes, an external route change and stale backup state. `make test-uplink` passed 14/14 in the mandatory Ubuntu-22.04 hook; disposable namespaces measured the backup TCP service 3.95 s after the LAN cut and the primary TCP service 2.05 s after its return, with exactly one transition per sustained change and the default routes unchanged. No real 5G modem, VPS, carrier-NAT rebinding or production/dashboard path was tested; R14 remains open and nothing is Live.
 
 **2026-12-19 UTC · [USB04](AGENT-TASKS-2026-12-19.md#usb04) `devin/usb04-ncm-evidence-intake`** Offline redacted NCM evidence intake is implemented on that branch: exact board/revision/firmware/boot mode, verified physical port/cable, gadget composition, USB tree, Linux driver/lease, firmware entry/DHCP/loader, Alpine continuity, restoration and wired-fallback exclusion all have explicit unknown states. WSL `make test-usb-ncm` passed 25/25, including 16/16 probe tests covering multiple candidates, an unrelated `usb0`, Linux-only, firmware-negative, wrong physical device, missing capture and wired-fallback-inconclusive cases. Both target matrix rows remain evidence-empty `Unknown`; no target was probed and no compatibility, deployment or live status is claimed. W07/R08 and RUN07 remain the manual evidence gates.
+
+**2026-12-19 UTC · [REL03 #33](https://github.com/ShadoHax/ie421fa26/issues/33)** Offline cleanup fixtures retained release A (128 KiB) for an unchanged service, reclaimed it after stop and deferred pruning on lookup failure. W03 and R02 remain open for operator verification.
+
+**2026-12-19 UTC · [EV01 #35](https://github.com/ShadoHax/ie421fa26/issues/35)** Offline runs now check a frozen plan against the target and triage catalog. The operator still needs W10 and R13 evidence.
+
+**2026-12-19 UTC · [EV02 #37](https://github.com/ShadoHax/ie421fa26/issues/37)** Scores require a unique recovery episode for the selected target and injection window. Ambiguity and timeout stay incomplete. R13 still needs operator evidence.
+
+**2026-12-19 UTC · [EV03 #38](https://github.com/ShadoHax/ie421fa26/issues/38)** Declined, aborted and unobserved manual trials retain evidence without a recovery time. R13 remains open for controlled trials by the operator.
+
+**2026-12-19 UTC · [EV04 #39](https://github.com/ShadoHax/ie421fa26/issues/39)** Review tables separate distinct faults, observed first choices and catalog comparisons. R13 needs a human review of two distinct controlled faults.
+
+**2026-12-19 UTC · [AG04 #41](https://github.com/ShadoHax/ie421fa26/issues/41)** Thirty shared cases check ordered causes, evidence and all four first tests in Python and JavaScript. R10 and R13 still require operator evidence.
+
+**2026-12-19 UTC · [EV05 #42](https://github.com/ShadoHax/ie421fa26/issues/42)** Eight synthetic boot traces exercise triage and require a fresh OS probe for recovery. The two positive controls recovered in 90 synthetic seconds. None counts toward R13.
+
+[Combined offline review #43](https://github.com/ShadoHax/ie421fa26/issues/43) tracks the tested commits and outstanding operator checks for these seven cards.
