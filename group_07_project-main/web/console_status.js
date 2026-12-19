@@ -85,7 +85,7 @@ function consoleControlPath(state) {
                detail: "Power and health are read through the BMC. Remote video, input and power controls need separate setup." };
     }
     const ready = state.observation?.video_health?.ok === true ||
-      state.observation?.input?.ready === true || state.capabilities?.gpio === true;
+      state.observation?.input?.ready === true;
     return ready ? { id: "ipkvm", label: "IP-KVM", tone: "ok",
       detail: "The hub has at least one configured capture or control path." }
       : { id: "none", label: "No active control path", tone: "warn",
@@ -125,6 +125,88 @@ const CONSOLE_INPUT_EMULATOR_PROBLEMS = {
     "hub's TX to its GP1.",
 };
 
+// Normalize the input evidence table emitted by newer hubs. Missing or null
+// tri-state values stay null: unknown is not false. Older hubs do not have the
+// table at all, so callers keep their legacy fallback wording in that case.
+function consoleInputEvidence(input) {
+  const evidence = input?.evidence && typeof input.evidence === "object" ? input.evidence : {};
+  const binding = evidence.configured_binding && typeof evidence.configured_binding === "object"
+    ? evidence.configured_binding : {};
+  const host = evidence.host_attachment && typeof evidence.host_attachment === "object"
+    ? evidence.host_attachment : {};
+  const local = evidence.local_transport && typeof evidence.local_transport === "object"
+    ? evidence.local_transport : {};
+  const target = evidence.target_effect && typeof evidence.target_effect === "object"
+    ? evidence.target_effect : {};
+  return {
+    present: input?.evidence !== undefined,
+    transport: evidence.transport || input?.transport || "unknown",
+    binding: binding.state || "unknown",
+    controllerAvailable: typeof binding.controller_available === "boolean" ? binding.controller_available : null,
+    hostState: host.state || "unknown",
+    hostAttached: typeof host.attached === "boolean" ? host.attached : null,
+    hostConfigured: typeof host.configured === "boolean" ? host.configured : null,
+    hostSuspended: typeof host.suspended === "boolean" ? host.suspended : null,
+    localOpen: typeof local.open === "boolean" ? local.open : null,
+    transportReady: typeof evidence.transport_ready === "boolean" ? evidence.transport_ready : null,
+    emulatorReport: evidence.last_valid_emulator_report !== undefined
+      ? evidence.last_valid_emulator_report : input?.emulator ?? null,
+    targetEffect: target.keystroke || "unobserved",
+  };
+}
+
+// The first missing layer in a gadget input chain. This is deliberately not a
+// target-side diagnosis: even the best case says only that the transport can
+// carry reports, never that the target's firmware or OS accepted one.
+function consoleInputProblem(input) {
+  const evidence = consoleInputEvidence(input);
+  if (input?.transport === "uart") {
+    return CONSOLE_INPUT_EMULATOR_PROBLEMS[input.state] || CONSOLE_INPUT_EMULATOR_PROBLEMS.closed;
+  }
+  if (evidence.controllerAvailable === false || evidence.hostState === "unavailable") {
+    return "No USB device controller is available on the hub for keyboard and mouse output.";
+  }
+  if (evidence.binding === "unconfigured") return "The USB keyboard and mouse gadget is not configured on the hub.";
+  if (evidence.binding === "unbound") return "The USB keyboard and mouse gadget is not bound to a device controller.";
+  if (evidence.localOpen === false) return "The hub's keyboard and mouse gadget endpoints are not open.";
+  if (evidence.hostState === "not attached") {
+    return "The bound USB gadget reports no attached host; this does not prove that the cable is absent.";
+  }
+  if (evidence.hostSuspended === true) {
+    return "The USB host has suspended the gadget, so input reports cannot flow now.";
+  }
+  if (evidence.hostConfigured === false) {
+    return "The attached USB host has not configured the keyboard and mouse gadget.";
+  }
+  if (evidence.transportReady === null) return "The USB host state is unknown, so input readiness is unproven.";
+  return "The USB gadget input transport is not ready.";
+}
+
+function consoleInputEffectFragment(input) {
+  return consoleInputEvidence(input).targetEffect === "observed"
+    ? "target input effect separately attested"
+    : "no target input effect attested";
+}
+
+// Positive readiness only: null/unknown evidence is not ready, but it is not
+// rewritten into a measured hardware failure either.
+function consoleInputTransportReady(input) {
+  if (input?.evidence !== undefined) return consoleInputEvidence(input).transportReady === true;
+  return input?.ready === true;
+}
+
+function consoleInputNeedsAttention(input) {
+  if (input?.evidence !== undefined) return !consoleInputTransportReady(input);
+  return input?.ready === false;
+}
+
+function consoleInputAlertTitle(input) {
+  if (input?.evidence !== undefined && consoleInputEvidence(input).transportReady === null) {
+    return "Keyboard and mouse output readiness unproven";
+  }
+  return "Keyboard and mouse output unavailable";
+}
+
 // Only conditions that need a person. A quiet list means nothing was observed
 // to be wrong, not that the machine is proven healthy. The hub monitor applies
 // the same rules (services/kvm-monitor/monitor.py); both are checked against
@@ -146,10 +228,11 @@ function consoleAlerts(state) {
           : "Frames are not arriving and the power state is unknown.");
   }
   const input = state.observation?.input;
-  if (!state.bmcVideoSource && input && input.ready === false) {
-    add("input_unavailable", "warn", "Keyboard and mouse output unavailable",
+  if (!state.bmcVideoSource && input && consoleInputNeedsAttention(input)) {
+    add("input_unavailable", "warn", consoleInputAlertTitle(input),
         input.transport === "uart"
           ? CONSOLE_INPUT_EMULATOR_PROBLEMS[input.state] || CONSOLE_INPUT_EMULATOR_PROBLEMS.closed
+          : input.evidence ? consoleInputProblem(input)
           : hardware?.usb_udc_state === "not attached"
             ? "The hub USB device port is not attached to a target."
             : "The USB gadget endpoints on the hub are not open.", "control");

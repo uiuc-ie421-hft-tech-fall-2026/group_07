@@ -14,9 +14,15 @@ class AgentObservationTest(unittest.TestCase):
     def test_live_power_and_video_signals(self):
         with tempfile.TemporaryDirectory() as directory:
             heartbeat = Path(directory) / "last_frame"
+            gadget = Path(directory) / "gadget"
+            udcs = Path(directory) / "udc"
+            gadget.mkdir()
+            udcs.mkdir()
             server = ServerFixture(extra_env={
                 "KVM_FRAME_HEARTBEAT": str(heartbeat),
                 "KVM_MEMORY_FINDINGS_PATH": str(Path(directory) / "memory.jsonl"),
+                "KVM_USB_GADGET_ROOT": str(gadget),
+                "KVM_UDC_ROOT": str(udcs),
             }).start()
             self.addCleanup(server.stop)
 
@@ -32,6 +38,14 @@ class AgentObservationTest(unittest.TestCase):
             self.assertEqual(missing["video_health"], {"ok": False, "last_frame_age_s": None})
             self.assertNotIn("bmc_health", missing)
             self.assertIsNone(missing["memory_finding"])
+            input_status = missing["input"]
+            self.assertEqual((input_status["transport"], input_status["ready"]), ("gadget", False))
+            evidence = input_status["evidence"]
+            self.assertEqual(evidence["configured_binding"],
+                             {"state": "unconfigured", "controller_available": False})
+            self.assertEqual(evidence["host_attachment"]["state"], "unavailable")
+            self.assertIs(evidence["transport_ready"], False)
+            self.assertEqual(evidence["target_effect"], {"keystroke": "unobserved", "evidence": None})
 
             heartbeat.touch()
             fresh = observation()

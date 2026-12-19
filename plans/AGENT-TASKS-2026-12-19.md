@@ -132,10 +132,10 @@
 
 <a id="net02"></a>
 
-- [ ] **NET02 · Prove separation on a disposable network** · P0 · After [NET01](#net01)
-  - **Implement** — Add a namespace fixture under `tests/` following `test_uplink_failover.py`. Model management, boot, capture and an independent uplink. Test intended allow/deny traffic and the existing LAN guard separately. Make no changes outside the fixture.
-  - **Verify** — Run the new module in privileged disposable Linux CI. Assert DHCP confinement and no cross-zone forwarding in both families while the authorized management path still works. Force an early failure and verify cleanup.
-  - **Write up** — Packet-path matrix, skipped prerequisites and teardown proof.
+- [x] **NET02 · Prove separation on a disposable network** · P0 · After [NET01](#net01)
+  - **Implement** — Added `tests/test_network_separation.py` following `test_uplink_failover.py`. It models management, boot, capture and an independent uplink. Intended allow/deny traffic and the existing LAN guard are tested separately. Production code is unchanged; the test module is registered in `make test-uplink` as required for a new fixture.
+  - **Verify** — Ubuntu-22.04 WSL, running as root in the staged disposable copy: all eight fixture tests passed without a fixture skip. The run asserted DHCP confinement, no cross-zone forwarding in IPv4 or IPv6 while the authorized management path still worked, and cleanup after a forced early failure.
+  - **Write up** — 2026-12-19 offline evidence: packet-path matrix, prerequisites and teardown proof are recorded in the specific card. This does not install adapters, reproduce the production firewall policy or satisfy the physical/operator gates.
   - [Specific instructions for NET02](AGENT-TASKS-SPECIFIC-2026-12-19.md#net02)
 
 <a id="net03"></a>
@@ -148,7 +148,7 @@
 
 <a id="net04"></a>
 
-- [ ] **NET04 · Track a changed boot address across consumers** · P1 · No preceding task
+- [x] **NET04 · Track a changed boot address across consumers** · P1 · No preceding task
   - **Implement** — Use `scripts/netboot_control.py`, `scripts/iscsi_luns.py` and `tests/test_netboot_control.py`. Model two leases and renewal during startup. Identify any stale menu, portal or rescue server selection, changing only the failing layer.
   - **Verify** — `make test-netboot-control test-iscsi test-rescue`. Check old/new addresses, delayed first lease and lost lease. No stale address advertised as healthy.
   - **Write up** — Per-consumer timeline and remaining NFS-only limitations.
@@ -156,10 +156,10 @@
 
 <a id="net05"></a>
 
-- [ ] **NET05 · Verify failover with a stale status file** · P2 · No preceding task
-  - **Implement** — Extend `tests/test_uplink_failover.py` around `scripts/uplink_failover.py`. Replay external route change, dead tunnel peer, stale handshake, recovery hysteresis and restart. Check health rather than link carrier alone.
-  - **Verify** — `make test-uplink` including the isolated namespace case. Time switch and restoration independently, report any skipped privileged case. Preserve the primary management route.
-  - **Write up** — Namespace timing and exact remaining modem/peer experiment.
+- [x] **NET05 · Verify failover with a stale status file** · P2 · No preceding task
+  - **Implement** — `scripts/uplink_failover.py` now discards restart-stale hysteresis counts, reconciles saved selections with the real endpoint route and requires a fresh path-qualified WireGuard handshake before reporting configured-tunnel health. `tests/test_uplink_failover.py` replays external route change, dead tunnel peer, stale handshake, recovery hysteresis and restart with independent clock/probe/gateway/route/handshake evidence.
+  - **Verify** — `make test-uplink` passed 14/14 in the mandatory Ubuntu-22.04 hook, including the isolated namespace case. Switch and restoration were timed independently against real TCP services; no privileged case skipped and the primary management route was unchanged.
+  - **Write up** — [UPLINK-FAILOVER.md](../group_07_project-main/docs/UPLINK-FAILOVER.md) records the semantics and tested boundary. Real modem/peer recovery remains R14.
   - [Specific instructions for NET05](AGENT-TASKS-SPECIFIC-2026-12-19.md#net05)
 
 <a id="ui"></a>
@@ -170,10 +170,11 @@
 
 <a id="ui01"></a>
 
-- [ ] **UI01 · Build a role and route coverage table** · P0 · No preceding task
+- [x] **UI01 · Build a role and route coverage table** · P0 · No preceding task
   - **Implement** — Inventory `src/main.cpp`, `services/kvm-hub/hub.py`, `config/Caddyfile` and `../plans/API-CATALOG.md`. Add a machine-readable test matrix under `tests/` for cookie, token, role, per-target access, confirmation and audit requirements. Include read-like POSTs and WS upgrades.
   - **Verify** — `make test-integration test-audit test-hub-gateway` plus a negative control adding a fake route lacking a matrix entry. Show anonymous, viewer, operator and admin expectations.
   - **Write up** — Uncovered routes and one example for each auth boundary.
+  - **Result · 2026-12-19** — [`tests/role_route_matrix.json`](../group_07_project-main/tests/role_route_matrix.json) pins 191 rows across kvm-web, kvm-hub, kvm-bmc-video and mediamtx — cookie, token, role, per-target access, confirmation and audit columns with anonymous/viewer/operator/admin expectations, read-like POSTs and WebSocket upgrades included. `tests/route_inventory.py` re-extracts the routing evidence statically; the diff fails the build when code and matrix drift in either direction, with negative controls pinning both. Runtime probes re-check the central boundaries against a running hub and kvm-web. [`docs/ROLE-ROUTE-COVERAGE.md`](../group_07_project-main/docs/ROLE-ROUTE-COVERAGE.md) writes up the traces, the uncovered routes and the hub's deliberately unaudited access denials. Verified through the pre-commit hook's full WSL suite, which includes `make test-integration test-audit test-hub-gateway`; offline work without an issue, evidence in the branch commits.
   - [Specific instructions for UI01](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui01)
 
 <a id="ui02"></a>
@@ -186,10 +187,11 @@
 
 <a id="ui03"></a>
 
-- [ ] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
+- [x] **UI03 · Trace configured flags to actual panels** · P1 · No preceding task
   - **Implement** — Follow `src/main.cpp` into `web/console_status.js`, `web/bmc_monitoring.js`, `web/thermal_camera.js` and Hub settings. Inventory each flag and consumer in `docs/CAPABILITIES.md`. Distinguish status indicators from settings that must stay reachable when off.
   - **Verify** — Search for actual readers of `usb_ncm`, `agent`, `wireguard`, `iscsi` and `bmc`. Add frontend fixtures for missing, false, true and contradictory live health. `make test-frontend`.
   - **Write up** — Flag-to-panel table and a list of observed omissions.
+  - **Result · 2026-12-19** — [Issue #69](https://github.com/ShadoHax/ie421fa26/issues/69) maps all nine flags in [`docs/CAPABILITIES.md`](../group_07_project-main/docs/CAPABILITIES.md). Seven have no direct browser flag reader. Explicit GPIO true is now required for pin controls, and configured GPIO alone no longer marks an active IP-KVM path. UI04 owns refresh and additional consumers; R03 remains open.
   - [Specific instructions for UI03](AGENT-TASKS-SPECIFIC-2026-12-19.md#ui03)
 
 <a id="ui04"></a>
@@ -503,7 +505,7 @@
 
 <a id="usb01"></a>
 
-- [ ] **USB01 · Distinguish USB binding from target acceptance** · P1 · No preceding task
+- [x] **USB01 · Distinguish USB binding from target acceptance** · P1 · No preceding task
   - **Implement** — Compare `src/hid_link.cpp`, `src/main.cpp` and `web/console_status.js`. Report bound, attached, transport-ready and target effect separately. Do not claim firmware support from UDC state. Expose an unavailable controller without hiding the BMC path.
   - **Verify** — `make test-kvm-api test-agent-observation test-frontend`. Include no UDC, bound but detached, suspended, resumed and UART selected.
   - **Write up** — State table with exact evidence still owed at T1.
@@ -527,7 +529,7 @@
 
 <a id="usb04"></a>
 
-- [ ] **USB04 · Finish #12 evidence intake without inventing compatibility** · P1 · No preceding task
+- [x] **USB04 · Finish #12 evidence intake without inventing compatibility** · P1 · No preceding task
   - **Implement** — Review `scripts/probe_usb_ncm.py` and the [matrix](06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md). Add a redacted intake template for exact board, firmware, port, Linux driver, DHCP, loader, Alpine and wired fallback. Request observations only from W07/R08.
   - **Verify** — `make test-usb-ncm` with multiple USB interfaces and unrelated NICs. Linux-only, firmware-negative, wrong physical device and missing capture must remain distinct. Update target rows only on evidence.
   - **Write up** — One status per stage for each board, explicitly unknown when absent.
@@ -603,7 +605,7 @@
 
 <a id="inv02"></a>
 
-- [ ] **INV02 · Validate a reviewed board map before installation** · P1 · No preceding task
+- [x] **INV02 · Validate a reviewed board map before installation** · P1 · No preceding task
   - **Implement** — Create an offline validator following `docs/COMPONENT-MAP.md` and `src/component_map.cpp`. Check machine/model, review source, bounded regions, unique IDs, duplicate normalized locators and conflicting labels. Provide a synthetic example only.
   - **Verify** — `make test-inventory` plus `PYTHONPATH=tests python3 -m unittest -v test_component_map_api`. Test swapped model, missing provenance, out-of-range geometry and symlink. Verify missing versus invalid map messages.
   - **Write up** — Validation results and W09 information still needed for each real map.
@@ -681,7 +683,7 @@
 
 <a id="ops03"></a>
 
-- [ ] **OPS03 · Require a fresh archive before SEL clear** · P1 · No preceding task
+- [x] **OPS03 · Require a fresh archive before SEL clear** · P1 · No preceding task
   - **Implement** — In `services/kvm-hub/routine.py` inspect the save/propose/approve path. Add a digest and source recheck if missing. Bind archive, server and current log generation to the approval. Keep the narrow routine grant separate from chat.
   - **Verify** — `make test-routine test-hub-gateway`. Simulate failed archive, newly arrived event, changed identity, revoked admin, decline and repeated approval. No clear on drift. Use a fake SEL only.
   - **Write up** — Archive evidence and exact clear-call count in each case.
@@ -781,18 +783,18 @@
 
 <a id="exp03"></a>
 
-- [ ] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
-  - **Implement** — New orchestration module in `services/kvm-hub`: the experiment states from the design doc, boot arming and power actions as proposals through the existing approval machinery, workload spec provisioning (KEY=VALUE from the catalog), telemetry window capture, report deadline and abort paths, assembly of run records from `reports.jsonl` plus telemetry with the clock cross-checks (`monotonic` versus `recorded_at`).
-  - **Verify** — Fake end-to-end: fake sensors, fake netboot and power state, injected reports; abandonment, abort and timeout paths. Register in `make test-experiment`.
-  - **Write up** — State machine diagram as implemented, including every path that still requires a person.
+- [x] **EXP03 · Run orchestration state machine** · P1 · After [EXP02](#exp02)
+  - **Implement** — `services/kvm-hub/experiment_orchestrator.py` + the `experiment_boot`/`experiment_apply_change` MCP tools (`services/kvm-mcp/experiment_ops.py`) + the `/thermal-samples` sidecar endpoint; every machine-touching step is an approval-gated proposal, failures park for the person's retry, run assembly cross-checks target clocks in monotonic space.
+  - **Verify** — `make test-experiment` includes `test_experiment_orchestrator` (20 fake end-to-end tests: lifecycle, deadline, staleness, identity mismatch, persistence, route gating).
+  - **Write up** — Merged 2026-12-19, issue #62; the as-implemented section of [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) has the state machine diagram and the person-required paths. No live component: the netboot write is refused in production (no service-write grant yet), honestly recorded as a boot failure.
   - [Specific instructions for EXP03](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp03)
 
 <a id="exp04"></a>
 
-- [ ] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
-  - **Implement** — Web surface to propose an experiment, watch runs, read the per-metric verdicts with their numbers, and take the keep/revert decision through the approval machinery.
-  - **Verify** — `node --test` frontend fixtures plus hub gateway tests; role gating assertions.
-  - **Write up** — Operator flow notes, including how inconclusive is presented as an outcome rather than a failure.
+- [x] **EXP04 · Experiment UI** · P1 · After [EXP03](#exp03)
+  - **Implement** — `web/experiments.html` + `web/experiments.js`: propose form prefilled from the watched machine, run watch with phase progress, per-metric verdicts with median/spread/delta numbers, keep/revert through the same proposal-approval machinery as every other machine action. Viewers see the gated inert form; operators and admins can propose.
+  - **Verify** — 19 fixture and DOM-level tests in `tests/experiments.test.cjs` (one fixture per state, verdict rendering, viewer/operator role gating); the page passes the repository-wide header/id consistency invariants; hub gateway tests green.
+  - **Write up** — [EXPERIMENTS.md](../group_07_project-main/docs/EXPERIMENTS.md): operator flow including how inconclusive is a measurement outcome (noise exceeding the effect), never a failure.
   - [Specific instructions for EXP04](AGENT-TASKS-SPECIFIC-2026-12-19.md#exp04)
 
 <a id="exp05"></a>

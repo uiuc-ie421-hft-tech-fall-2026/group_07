@@ -97,6 +97,23 @@ class InventoryReportTest(unittest.TestCase):
         self.env["REPORT_STATUS"] = "401"
         self.assertNotEqual(self.run_report().returncode, 0)
 
+    def test_the_boot_menus_hub_address_wins_over_the_stale_built_one(self):
+        # boot.ipxe passes kvm_rescue_server=${boot-host}; after the hub's lease changes the
+        # bundle's NFS_SERVER can therefore be older than the hub the target actually booted from.
+        cmdline = self.root / "cmdline"
+        self.env["RESCUE_REPORT_TEST_CMDLINE"] = str(cmdline)
+        cmdline.write_text("BOOT_IMAGE=vmlinuz-lts ip=dhcp kvm_rescue_server=192.168.66.9 quiet\n")
+        self.assertEqual(self.run_report().returncode, 0)
+        args = (self.root / "args").read_text()
+        self.assertIn("-verify_ip 192.168.66.9", args)
+        self.assertIn("-connect 192.168.66.9:443", args)
+        self.assertIn(b"Host: 192.168.66.9\r\n", (self.root / "request").read_bytes())
+
+        # A malformed or non-canonical value is not a server; the built-in configuration remains.
+        cmdline.write_text("ip=dhcp kvm_rescue_server=192.168.66.9;reboot kvm_rescue_server=01.2.3.4\n")
+        self.assertEqual(self.run_report().returncode, 0)
+        self.assertIn("-verify_ip 192.168.66.1", (self.root / "args").read_text())
+
     def test_missing_trusted_ca_stops_before_network(self):
         self.ca.unlink()
         self.assertNotEqual(self.run_report().returncode, 0)

@@ -319,6 +319,25 @@ def handler_for(cache, fans=None, dumper=None):
                 else:
                     self.reply(200, tuning.report(fans, int(since) if since is not None else None))
                 return
+            if parsed.path == "/thermal-samples":
+                # The fan controller's tuning history verbatim: the measurement experiment loop's
+                # telemetry source (services/kvm-hub/experiment_orchestrator.py). With
+                # ?since=<unix seconds>, only the samples after that time.
+                since = parsed.query[len("since="):] if parsed.query.startswith("since=") else None
+                if parsed.query and (since is None or not since.isascii() or not since.isdecimal()
+                                     or len(since) > 12):
+                    self.send_error(400)
+                elif fans is None or not cache.config.get("enabled"):
+                    self.reply(503, {"error": "fans_unavailable"})
+                else:
+                    data = fans.tuning_data()
+                    samples = data["samples"]
+                    if since is not None:
+                        samples = [sample for sample in samples if sample["t"] > int(since)]
+                    self.reply(200, {"samples": samples, "interval_s": data["interval_s"],
+                                     "from": samples[0]["t"] if samples else None,
+                                     "to": samples[-1]["t"] if samples else None})
+                return
             if parsed.path == "/identity":
                 # Which server this sidecar watches, for the hub's fan tuning plans (thermal_tuning.py).
                 if parsed.query:

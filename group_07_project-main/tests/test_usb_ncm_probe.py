@@ -1,10 +1,13 @@
-"""Separate the hub capability report from target-side Linux observations."""
+"""Separate hub capability, target observations and redacted intake evidence."""
 
 import gzip
 import importlib.util
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/probe_usb_ncm.py"
@@ -51,32 +54,47 @@ class NcmProbeTest(unittest.TestCase):
             stream.write("# CONFIG_USB_CONFIGFS_NCM is not set\n")
         self.assertEqual(self.report()["kernel_ncm"], "unavailable")
 
-    def target_fixture(self):
-        host = Path(self.temp.name) / "devices"
-        device = host / "1-2.3"
+    def add_device(self, host, device_name, interface_name=None, product="Composite KVM Device"):
+        device = host / device_name
         device.mkdir(parents=True)
         for key, value in dict(idVendor="1d6b", idProduct="0104", manufacturer="PiKVM",
-                               product="Composite KVM Device").items():
+                               product=product, serialnumber="fedcba98765432-v3").items():
             (device / key).write_text(value + "\n")
-        interface = host / "1-2.3:1.2"
+        interface = host / (interface_name or f"{device_name}:1.2")
         interface.mkdir()
         (interface / "bInterfaceClass").write_text("02")
         (interface / "bInterfaceSubClass").write_text("0d")
+        return device, interface
+
+    def bind(self, interface, driver_name, *netnames):
+        driver = Path(self.temp.name) / driver_name
+        driver.mkdir(exist_ok=True)
+        (interface / "driver").symlink_to(driver)
+        for name in netnames:
+            (interface / "net" / name).mkdir(parents=True)
+
+    def target_fixture(self):
+        host = Path(self.temp.name) / "devices"
+        host.mkdir()
+        device, interface = self.add_device(host, "1-2.3")
         return host, device, interface
 
     def test_target_distinguishes_descriptor_from_bound_nic(self):
         host, _, interface = self.target_fixture()
         self.assertEqual(module.target_probe(host)["target_enumeration"], "descriptor_seen")
-        driver = Path(self.temp.name) / "cdc_ncm"
-        driver.mkdir()
-        (interface / "driver").symlink_to(driver)
+        self.bind(interface, "cdc_ncm")
         self.assertEqual(module.target_probe(host)["target_enumeration"], "descriptor_seen")
         (interface / "net/enx123").mkdir(parents=True)
         result = module.target_probe(host)
         self.assertEqual(result["interfaces"], [
-            {"interface": interface.name, "driver": "cdc_ncm", "net": ["enx123"]}])
+            {"interface": interface.name, "usb_device": "1-2.3",
+             "driver": "cdc_ncm", "net": ["enx123"]}])
+        self.assertEqual(result["linux_driver"], "cdc_ncm")
         self.assertEqual(result["target_enumeration"], "linux_netdev")
         self.assertEqual(result["firmware_boot"], "unverified")
+        for key in ("board", "firmware", "physical_port", "dhcp", "loader",
+                    "alpine", "wired_fallback_excluded"):
+            self.assertEqual(result[key], "unknown", key)
 
     def test_target_ignores_other_gadgets_and_non_ncm_interfaces(self):
         host, device, interface = self.target_fixture()
@@ -84,6 +102,9 @@ class NcmProbeTest(unittest.TestCase):
         self.assertEqual(module.target_probe(host)["target_enumeration"], "not_observed")
         (interface / "bInterfaceSubClass").write_text("0D")
         (device / "product").write_text("Another composite gadget")
+        self.assertEqual(module.target_probe(host)["interfaces"], [])
+        (device / "product").write_text("Composite KVM Device")
+        (device / "serialnumber").write_text("another-shared-gadget")
         self.assertEqual(module.target_probe(host)["interfaces"], [])
         self.assertEqual(module.target_probe(host / "missing")["target_enumeration"], "unknown")
 
@@ -94,6 +115,188 @@ class NcmProbeTest(unittest.TestCase):
         self.assertEqual(module.target_probe(host)["target_enumeration"], "descriptor_seen")
         (device / "idVendor").unlink()
         self.assertEqual(module.target_probe(host)["interfaces"], [])
+
+    def test_multiple_candidates_are_listed_and_unrelated_usb0_is_ignored(self):
+        host = Path(self.temp.name) / "multi-devices"
+        host.mkdir()
+        _, first = self.add_device(host, "1-2.3")
+        _, second = self.add_device(host, "1-2.4")
+        self.bind(second, "cdc_ncm", "enxabc")
+        other_device, other = self.add_device(
+            host, "2-1", "2-1:1.0", product="Another composite gadget")
+        self.assertEqual((other_device / "product").read_text().strip(),
+                         "Another composite gadget")
+        self.bind(other, "cdc_ncm", "usb0")
+
+        result = module.target_probe(host)
+        self.assertEqual([row["interface"] for row in result["interfaces"]],
+                         [first.name, second.name])
+        self.assertEqual([row["usb_device"] for row in result["interfaces"]], ["1-2.3", "1-2.4"])
+        self.assertTrue(result["multiple_candidates"])
+        self.assertEqual(result["linux_driver"], "cdc_ncm")
+        self.assertEqual(result["target_enumeration"], "linux_netdev")
+        self.assertNotIn("2-1:1.0", [row["interface"] for row in result["interfaces"]])
+
+    def intake_fixture(self):
+        record = module.intake_template()
+        record["capture"].update({
+            "status": "complete",
+            "observed_at": "2026-12-19T12:30:00Z",
+            "operator_ref": "operator-redacted",
+            "evidence_ref": "private-evidence/fixture-capture",
+        })
+        record["board"].update({
+            "alias": "fixture-board",
+            "exact_model": "FixtureBoard FB-1",
+            "revision": "rev-A",
+            "firmware_version": "fw-test-1",
+            "firmware_date": "2026-01-01",
+            "boot_mode": "uefi",
+        })
+        record["physical"].update({
+            "target_port": "rear USB port labeled fixture-A",
+            "target_port_verified": "yes",
+            "hub_port": "OTG port labeled fixture-hub",
+            "cable_label": "fixture-cable-A",
+            "gadget_profile": "netboot",
+        })
+        record["physical"]["gadget_composition"].update({
+            "keyboard": "present",
+            "mouse": "present",
+            "mass_storage": "absent",
+            "ncm": "present",
+        })
+        record["linux"]["usb_tree_match"].update({
+            "status": "matched",
+            "usb_device": "1-2.3",
+            "interface": "1-2.3:1.2",
+            "evidence_ref": "private-evidence/lsusb-tree",
+        })
+        record["linux"]["driver"].update({
+            "status": "cdc_ncm",
+            "name": "cdc_ncm",
+            "netdev": "enx-fixture",
+            "evidence_ref": "private-evidence/target-probe",
+        })
+        record["linux"]["dhcp"].update({
+            "status": "usb",
+            "detail": "lease arrived on the matching USB netdev",
+            "evidence_ref": "private-evidence/linux-lease",
+        })
+        return record
+
+    def test_template_is_valid_and_every_stage_is_explicitly_unknown(self):
+        record = module.intake_template()
+        self.assertEqual(module.validate_intake(record), [])
+        assessment = module.assess_intake(record)
+        self.assertEqual(assessment["capture"], "missing")
+        self.assertEqual(assessment["outcome"], "missing_capture")
+        self.assertFalse(assessment["matrix_ready"])
+        self.assertEqual(set(assessment["matrix_statuses"].values()), {"unknown"})
+        self.assertEqual(record["wired_fallback"]["excluded"], "unknown")
+        self.assertEqual(record["firmware"]["loader"]["status"], "unknown")
+
+    def test_linux_driver_match_without_firmware_evidence_is_linux_only(self):
+        assessment = module.assess_intake(self.intake_fixture())
+        self.assertEqual(assessment["errors"], [])
+        self.assertTrue(assessment["matrix_ready"])
+        self.assertEqual(assessment["stages"]["linux_driver"], "linux_netdev")
+        self.assertEqual(assessment["stages"]["firmware_entry"], "unknown")
+        self.assertEqual(assessment["matrix_statuses"]["linux_lease"], "usb")
+        self.assertEqual(assessment["outcome"], "linux_only")
+
+    def test_firmware_entry_without_lease_is_distinct_from_linux_only(self):
+        record = self.intake_fixture()
+        record["firmware"]["entry"].update({
+            "status": "observed",
+            "name": "fixture USB network boot entry",
+            "evidence_ref": "private-evidence/firmware-menu",
+        })
+        assessment = module.assess_intake(record)
+        self.assertEqual(assessment["stages"]["firmware_entry"], "observed")
+        self.assertEqual(assessment["stages"]["firmware_dhcp"], "unknown")
+        self.assertEqual(assessment["outcome"], "firmware_entry_without_lease")
+
+    def test_firmware_negative_is_not_reported_as_unknown(self):
+        record = self.intake_fixture()
+        record["firmware"]["entry"]["status"] = "not_observed"
+        assessment = module.assess_intake(record)
+        self.assertEqual(assessment["matrix_statuses"]["firmware_entry"], "not_observed")
+        self.assertEqual(assessment["outcome"], "firmware_negative")
+
+    def test_boot_with_wired_fallback_possible_is_inconclusive(self):
+        record = self.intake_fixture()
+        record["firmware"]["entry"]["status"] = "observed"
+        record["firmware"]["dhcp"]["status"] = "usb"
+        record["firmware"]["loader"]["status"] = "fetched"
+        record["firmware"]["alpine"]["status"] = "usb_network_continuity"
+        record["wired_fallback"]["excluded"] = "no"
+        assessment = module.assess_intake(record)
+        self.assertEqual(assessment["matrix_statuses"]["alpine"], "usb_network_continuity")
+        self.assertEqual(assessment["matrix_statuses"]["wired_fallback_excluded"], "no")
+        self.assertEqual(assessment["outcome"], "inconclusive_wired_fallback")
+
+    def test_excluded_wired_fallback_is_required_for_usb_boot_observation(self):
+        record = self.intake_fixture()
+        record["firmware"]["entry"]["status"] = "observed"
+        record["firmware"]["dhcp"]["status"] = "usb"
+        record["firmware"]["loader"]["status"] = "fetched"
+        record["firmware"]["alpine"]["status"] = "usb_network_continuity"
+        record["wired_fallback"]["excluded"] = "yes"
+        assessment = module.assess_intake(record)
+        self.assertEqual(assessment["outcome"], "alpine_usb_network_observed")
+
+    def test_wrong_physical_device_does_not_count_toward_the_target_row(self):
+        for mode in ("usb_tree", "port"):
+            with self.subTest(mode=mode):
+                record = self.intake_fixture()
+                if mode == "usb_tree":
+                    record["linux"]["usb_tree_match"]["status"] = "wrong_physical_device"
+                else:
+                    record["physical"]["target_port_verified"] = "no"
+                assessment = module.assess_intake(record)
+                self.assertEqual(assessment["identity"], "wrong_physical_device")
+                self.assertEqual(assessment["outcome"], "wrong_physical_device")
+                self.assertFalse(assessment["matrix_ready"])
+                self.assertEqual(set(assessment["matrix_statuses"].values()), {"unknown"})
+
+    def test_missing_capture_leaves_claimed_observations_out_of_the_matrix(self):
+        record = self.intake_fixture()
+        record["capture"]["status"] = "missing"
+        assessment = module.assess_intake(record)
+        self.assertEqual(assessment["stages"]["linux_driver"], "linux_netdev")
+        self.assertEqual(assessment["outcome"], "missing_capture")
+        self.assertFalse(assessment["matrix_ready"])
+        self.assertEqual(set(assessment["matrix_statuses"].values()), {"unknown"})
+
+    def test_redaction_rejects_network_identifiers_but_accepts_an_iso_timestamp(self):
+        record = self.intake_fixture()
+        self.assertEqual(module.validate_intake(record), [])
+        record["notes"] = "lease source 192.0.2.10"
+        errors = module.validate_intake(record)
+        self.assertTrue(any("network identifier" in error for error in errors), errors)
+        assessment = module.assess_intake(record)
+        self.assertEqual(assessment["outcome"], "invalid_intake")
+        self.assertFalse(assessment["matrix_ready"])
+
+    def test_validate_intake_cli_returns_machine_readable_assessment(self):
+        intake = Path(self.temp.name) / "intake.json"
+        intake.write_text(json.dumps(self.intake_fixture()))
+        output = io.StringIO()
+        with mock.patch("sys.stdout", output):
+            status = module.main(["--validate-intake", str(intake)])
+        self.assertEqual(status, 0)
+        payload = json.loads(output.getvalue())
+        self.assertTrue(payload["valid"])
+        self.assertEqual(payload["assessment"]["outcome"], "linux_only")
+
+        output = io.StringIO()
+        with mock.patch("sys.stdout", output):
+            status = module.main(["--intake-template"])
+        self.assertEqual(status, 0)
+        template = json.loads(output.getvalue())
+        self.assertEqual(template["schema"], module.SCHEMA_VERSION)
+        self.assertEqual(template["capture"]["status"], "missing")
 
 
 if __name__ == "__main__":
