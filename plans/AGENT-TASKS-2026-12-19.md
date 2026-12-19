@@ -593,7 +593,7 @@
 
 <a id="inv01"></a>
 
-- [ ] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
+- [x] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
   - **Implement** — Use `services/kvm-hub/inventory_merge.py`, `hardware_profile.py` and `web/inventory_ui.js`. Add missing ID, duplicate identity, disagreement between FRU and SMBIOS and profile timeout cases. Preserve the source and age of each value and require an explicit link.
   - **Verify** — `make test-inventory test-hardware-profile` and `node --test tests/inventory_ui.test.cjs`. An ambiguous match must remain unlinked. A failed scan cannot erase manual values.
   - **Write up** — Field-level precedence and one conflicting sample.
