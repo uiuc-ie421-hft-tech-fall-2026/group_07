@@ -467,13 +467,13 @@
 
 <a id="med02"></a>
 
-- [ ] **MED02 · Explain boot phase and restoration to the operator** · P1 · After [MED01](#med01)
-  - **Open** — [`web/bmc_vmedia.js`](../group_07_project-main/web/bmc_vmedia.js) · [`web/vmedia.js`](../group_07_project-main/web/vmedia.js) · [Short card](AGENT-TASKS-2026-12-19.md#med02)
-  - **Baseline** — `node --test tests/bmc_vmedia_ui.test.cjs`
-  - **Implement** — In `web/vmedia.js` and `web/bmc_vmedia.js` use actual API phase/error fields. Show selected server, image and one-time intent before confirmation. Separate command accepted, boot result unknown and restoration failed. Avoid automatic retries.
+- [x] **MED02 · Explain boot phase and restoration to the operator** · P1 · After [MED01](#med01)
+  - **Open** — [`web/bmc_vmedia.js`](../group_07_project-main/web/bmc_vmedia.js) · [`web/vmedia.js`](../group_07_project-main/web/vmedia.js) · [`web/vmedia_boot_evidence.js`](../group_07_project-main/web/vmedia_boot_evidence.js) · [`tests/vmedia_boot_fixtures.cjs`](../group_07_project-main/tests/vmedia_boot_fixtures.cjs) · [Short card](AGENT-TASKS-2026-12-19.md#med02)
+  - **Baseline** — `node --test tests/vmedia_ui.test.cjs tests/bmc_vmedia_ui.test.cjs`
+  - **Implement** — In `web/vmedia.js`, `web/bmc_vmedia.js` and the shared `web/vmedia_boot_evidence.js` presenter use actual API phase/error fields. Show selected server, image and one-time-or-persistent intent before confirmation. Separate command evidence, unknown boot result and restoration outcome. Avoid automatic retries.
   - **First step** — Capture sanitized fake responses from MED01 as browser fixtures. Map phase, command disposition and restoration result separately. Bind confirmation to the machine and image that were displayed, then discard callbacks after selection changes.
   - **Check the result** — Simulate accepted command with unknown boot and a separate restoration failure. Assert both messages stay visible, no boot-success badge appears and repeated renders cause exactly one submission.
-  - **Verify** — `node --test tests/vmedia_ui.test.cjs tests/bmc_vmedia_ui.test.cjs`. Simulate double-click, focus switch, partial rollback and lost response. Require fresh state before any retry.
+  - **Verify** — `node --test tests/vmedia_ui.test.cjs tests/bmc_vmedia_ui.test.cjs`. Simulate double-click, focus switch, accepted-but-unknown boot, partial rollback, restoration failure and lost response. Require fresh state before any retry.
   - **Write up** — Text and enabled actions in each phase.
 
 <a id="med03"></a>
@@ -899,7 +899,7 @@
 
 <a id="ops02"></a>
 
-- [ ] **OPS02 · Test alert delivery across restarts** · P1 · After [OPS01](#ops01)
+- [x] **OPS02 · Test alert delivery across restarts** · P1 · After [OPS01](#ops01)
   - **Open** — [`services/kvm-monitor/monitor.py`](../group_07_project-main/services/kvm-monitor/monitor.py) → `Tracker` · [`tests/test_monitor.py`](../group_07_project-main/tests/test_monitor.py) → `MonitorServiceTest` · [Short card](AGENT-TASKS-2026-12-19.md#ops02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_monitor.MonitorServiceTest`
   - **Implement** — Use `services/kvm-monitor/alert-cases.json` and `tests/test_monitor.py` with local webhook and mail doubles. Include debounce, escalation, repeated battery warning, loss of hub, destination failure and recovery after restart.
