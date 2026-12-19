@@ -503,8 +503,8 @@
 
 <a id="boot01"></a>
 
-- [ ] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
-  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
+- [x] **BOOT01 · Prove boot selection and audit semantics** · P1 · No preceding task
+  - **Open** — [`src/netboot.cpp`](../group_07_project-main/src/netboot.cpp) → `build_menu` · [`tests/test_netboot_api.py`](../group_07_project-main/tests/test_netboot_api.py) → `NetbootApiTest` · [`tests/test_netboot_toggle_api.py`](../group_07_project-main/tests/test_netboot_toggle_api.py) → `NetbootToggleApiTest` · [`tests/test_boot_asset_server.py`](../group_07_project-main/tests/test_boot_asset_server.py) → `BootAssetServerTest` · [Short card](AGENT-TASKS-2026-12-19.md#boot01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_netboot_api.NetbootApiTest`
   - **Implement** — In `src/netboot.cpp` and `tests/test_netboot_api.py` trace catalog mutations, default selection and actual firmware fetch separately. Document which identity is observable at each stage. Never attribute an anonymous firmware GET to the last signed-in user.
   - **First step** — Use a fixture with two distinct catalog IDs. Record the events produced by adding an entry, choosing a default and serving the generated menu. Inspect the asset server separately for visibility of the eventual client fetch.
@@ -680,7 +680,7 @@
 
 <a id="usb02"></a>
 
-- [ ] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
+- [x] **USB02 · Test release on link loss for both transports** · P1 · No preceding task
   - **Open** — [`firmware/pico-hid/code.py`](../group_07_project-main/firmware/pico-hid/code.py) · [`src/hid_link.cpp`](../group_07_project-main/src/hid_link.cpp) → `hid_uart_release_all` · [`tests/test_pico_hid_protocol.py`](../group_07_project-main/tests/test_pico_hid_protocol.py) → `EmulatorTest` · [Short card](AGENT-TASKS-2026-12-19.md#usb02)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_pico_hid_protocol.EmulatorTest`
   - **Implement** — Use `firmware/pico-hid/code.py`, `src/hid_link.cpp` and `tests/test_pico_hid_protocol.py`. Exercise held modifiers and buttons through silence, UART corruption, close, reconnect and concurrent slow HTTP actions. Cover firmware 1.1 status and absolute pointer.
@@ -791,7 +791,7 @@
 
 <a id="inv01"></a>
 
-- [ ] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
+- [x] **INV01 · Bind inventory to one verified server** · P1 · No preceding task
   - **Open** — [`services/kvm-hub/inventory_merge.py`](../group_07_project-main/services/kvm-hub/inventory_merge.py) → `candidates` · [`tests/test_hardware_profile.py`](../group_07_project-main/tests/test_hardware_profile.py) → `InventoryTest` · [Short card](AGENT-TASKS-2026-12-19.md#inv01)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_hardware_profile.InventoryTest`
   - **Implement** — Use `services/kvm-hub/inventory_merge.py`, `hardware_profile.py` and `web/inventory_ui.js`. Add missing ID, duplicate identity, disagreement between FRU and SMBIOS and profile timeout cases. Preserve the source and age of each value and require an explicit link.
