@@ -137,7 +137,7 @@ rest of this document measures.
 | Dashboard per-DIMM temps when exposed | **Built** | Panel exists with correct empty state — the X9 exposes no per-DIMM sensor, so it has never shown real data. [INV08 #91](https://github.com/ShadoHax/ie421fa26/issues/91) adds offline attribution/reordering/dropped-mapping fixtures; [#108](https://github.com/ShadoHax/ie421fa26/issues/108) adds persistent per-target fan-number labels. |
 | SVG/CAD highlights failing slot | **Built** | Map API + SVG renderer + exact-match highlighting; never displayed a real board (no reviewed map). |
 | Thermal camera preview in UI | **Built** | Merged in `main`: opt-in sidecar, kvm-web relay, Thermal tab, monitor alerts, agent tool and tests. Simulated camera only; no camera verified live. |
-| Android-emulator stretch path researched | **Partial** | Notes only. |
+| Android-emulator stretch path researched | **Done as a stop decision** | [OPT03 #126](https://github.com/ShadoHax/ie421fa26/issues/126) documents why emulator/USB-passthrough is not a product path and what exact-camera evidence would be required for a physical-Android side channel. |
 
 **Verdict: software ready on all three rows; each awaits one physical artifact (sensor-equipped target, reviewed map, actual camera).**
 

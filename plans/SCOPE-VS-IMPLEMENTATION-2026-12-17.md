@@ -92,7 +92,7 @@ both **Live** today.
 |---|---|---|
 | R1 | Chip sparing / PPR map-out | Notes only — correctly so for research; [OPT04 #78](https://github.com/ShadoHax/ie421fa26/issues/78) cross-checked against `memtest.py`/`server.py`/`web/memtest.js` (evidence ladder + R1 revisit criteria, zero repair tools) |
 | R2 | JTAG-as-gadget | Feasibility doc + probe script only; **deferred** (no approved adapter/interface; [OPT05 #83](https://github.com/ShadoHax/ie421fa26/issues/83) offline evidence-bound docs and fake-device tests) |
-| R3 | Android IR emulator | Notes only |
+| R3 | Android IR emulator | **Deferred/stop decision documented** — [OPT03 #126](https://github.com/ShadoHax/ie421fa26/issues/126) rejects emulator/USB-passthrough as a product path; physical Android remains only a conditional side channel after exact-camera validation |
 | R4 | Datacenter-science primer | **Done** — written and cross-linked from every feature README |
 
 ## The 13 original features
