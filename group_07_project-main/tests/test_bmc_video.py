@@ -1767,6 +1767,59 @@ class ReloadTest(BridgeCase):
         self.assertEqual(browser.closed_code, 4009)
         self.assertEqual([target["host"] for target in self.logins], [X10["host"], "192.0.2.11"])
 
+    async def test_unrelated_reload_preserves_viewer_but_access_narrowing_closes_it(self):
+        initial = target_ini("x10", X10["host"]) + target_ini("x9", X9["host"], "read")
+        handler, process_request = await self.serve_ini(initial)
+        x10 = await FakeBmc().start(self, X10["host"])
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        active = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: x10.ready(0)))
+
+        # Another server's edit must leave this viewer and its input alone.
+        self.write_ini(target_ini("x10", X10["host"]) + target_ini("x9", "192.0.2.19", "read"))
+        await self.servers(process_request)
+        await self.relay(browser, x10.sessions[0], b"unrelated")
+        self.assertFalse(active.done())
+        self.assertEqual(len(x10.sessions), 1)
+
+        # The same target loses control access while its old bridge still has
+        # a write-capable input relay. It must end before more keys are accepted.
+        self.write_ini(target_ini("x10", X10["host"], "read") +
+                       target_ini("x9", "192.0.2.19", "read"))
+        await self.servers(process_request)
+        self.assertTrue(await finished(active), "the downgraded viewer kept input")
+        self.assertEqual(browser.closed_code, 4003)
+        self.assertTrue(await until(x10.sessions[0].ended.is_set))
+        self.assertEqual(x10.sessions[0].input(), b"<unrelated")
+
+        read_only = FakeBrowser(BROWSER_FRAMES[:3] + [CLIENT_INIT + PIXEL_FORMAT,
+                                                     ENCODINGS + UPDATE, KEY],
+                                path="/bmc-vnc?server=x10")
+        self.launch(handler(read_only))
+        self.assertTrue(await until(lambda: x10.ready(1)))
+        self.assertTrue(await until(lambda: x10.sessions[1].input() == VIEWING),
+                        repr(x10.sessions[1].input()))
+
+    async def test_password_rotation_keeps_active_video_but_updates_the_next_login(self):
+        ini = target_ini("x10", X10["host"]) + "password_file = secrets/x10\n"
+        handler, process_request = await self.serve_ini(ini, secrets={"x10": "old-password\n"})
+        x10 = await FakeBmc().start(self, X10["host"])
+        browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        active = self.launch(handler(browser))
+        self.assertTrue(await until(lambda: x10.ready(0)))
+        self.assertEqual(self.logins[0]["password"], "old-password")
+
+        self.write_secret("x10", "new-password\n")
+        await self.servers(process_request)
+        await self.relay(browser, x10.sessions[0], b"still active")
+        self.assertFalse(active.done())
+        browser.outbox.put_nowait(None)
+        self.assertTrue(await finished(active))
+        next_browser = FakeBrowser(path="/bmc-vnc?server=x10")
+        self.launch(handler(next_browser))
+        self.assertTrue(await until(lambda: x10.ready(1)))
+        self.assertEqual(self.logins[1]["password"], "new-password")
+
     async def test_a_bad_edit_keeps_the_last_good_config_and_logs_no_secret_line(self):
         _, process_request = await self.serve_ini(target_ini("x10", X10["host"]))
         with contextlib.redirect_stdout(io.StringIO()) as log:

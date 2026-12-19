@@ -89,12 +89,23 @@ def evaluate(records=None, folder=SCREENS):
 
 
 def metrics(rows):
-    correct = sum(row["correct"] for row in rows)
-    classified = sum(row["predicted"] != "unknown" for row in rows)
-    return {"total": len(rows), "correct": correct, "abstained": len(rows) - classified,
-            "coverage": classified / len(rows) if rows else None,
-            "accuracy": correct / len(rows) if rows else None,
-            "accuracy_when_classified": correct / classified if classified else None}
+    def counts(group):
+        total = len(group)
+        attempted = sum(row["source"] not in ("model_off", "missing") for row in group)
+        classified = sum(row["predicted"] != "unknown" for row in group)
+        correct = sum(row["correct"] for row in group)
+        return {"total": total, "attempted": attempted, "classified": classified,
+                "correct": correct, "abstained": total - classified,
+                "coverage": classified / total if total else None,
+                "accuracy": correct / total if total else None,
+                "accuracy_when_classified": correct / classified if classified else None}
+
+    result = counts(rows)
+    result["by_state"] = {state: counts([row for row in rows if row["expected"] == state])
+                          for state in sorted({row["expected"] for row in rows})}
+    result["by_source"] = {source: counts([row for row in rows if row["source"] == source])
+                           for source in sorted({row["source"] for row in rows})}
+    return result
 
 
 def main():

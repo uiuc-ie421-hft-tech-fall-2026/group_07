@@ -1,0 +1,56 @@
+[
+  {
+    "case": "no_eligible_target",
+    "configured": [],
+    "request": {"method": "GET", "path": "/hub/api/agent/playbook/preview"},
+    "expect": {"status": 409, "error": "select_target", "bmc_calls": 0}
+  },
+  {
+    "case": "one_legacy_target",
+    "configured": [{"server": "lab-a", "inventory_id": null, "endpoint_revision": "rev-a1"}],
+    "request": {"method": "GET", "path": "/hub/api/agent/playbook/preview"},
+    "expect": {"status": 200, "target": {"server": "lab-a", "inventory_id": null, "endpoint_revision": "rev-a1"}, "evidence_scope": ["selected-bmc", "hub-console-unlinked"]}
+  },
+  {
+    "case": "two_targets_no_default",
+    "configured": [{"server": "lab-a", "endpoint_revision": "rev-a1"}, {"server": "lab-b", "endpoint_revision": "rev-b1"}],
+    "request": {"method": "GET", "path": "/hub/api/agent/playbook/preview"},
+    "expect": {"status": 409, "error": "select_target", "bmc_calls": 0}
+  },
+  {
+    "case": "explicit_preview_and_start",
+    "configured": [{"server": "lab-a", "endpoint_revision": "rev-a1"}, {"server": "lab-b", "endpoint_revision": "rev-b1"}],
+    "requests": [
+      {"method": "GET", "path": "/hub/api/agent/playbook/preview?server=lab-b"},
+      {"method": "POST", "path": "/hub/api/agent/playbook", "body": {"server": "lab-b", "endpoint_revision": "rev-b1", "expected_test": "read_bmc_sensors"}},
+      {"method": "POST", "path": "/hub/api/agent/playbook/continue", "body": {"id": "session-b", "server": "lab-b", "endpoint_revision": "rev-b1", "expected_test": "read_bmc_events"}}
+    ],
+    "expect": {"status": 200, "session_target": "lab-b", "bmc_call_targets": ["lab-b", "lab-b"], "hub_local_scope": "hub-console-unlinked"}
+  },
+  {
+    "case": "endpoint_drift_after_preview",
+    "configured_before": [{"server": "lab-a", "endpoint_revision": "rev-a1"}],
+    "configured_after": [{"server": "lab-a", "endpoint_revision": "rev-a2"}],
+    "request": {"method": "POST", "path": "/hub/api/agent/playbook", "body": {"server": "lab-a", "endpoint_revision": "rev-a1", "expected_test": "read_bmc_sensors"}},
+    "expect": {"status": 409, "error": "preview_stale", "bmc_calls": 0}
+  },
+  {
+    "case": "missing_target",
+    "configured": [{"server": "lab-a", "endpoint_revision": "rev-a1"}],
+    "request": {"method": "GET", "path": "/hub/api/agent/playbook/preview?server=gone"},
+    "expect": {"status": 404, "error": "target_missing", "bmc_calls": 0}
+  },
+  {
+    "case": "no_physical_link",
+    "configured": [{"server": "lab-a", "inventory_id": null, "endpoint_revision": "rev-a1"}],
+    "local_observation": {"power_led": "off", "scope": "hub-console-unlinked"},
+    "request": {"method": "GET", "path": "/hub/api/agent/playbook/preview?server=lab-a"},
+    "expect": {"status": 200, "target": "lab-a", "local_led_attributed_to_target": false}
+  },
+  {
+    "case": "followup_cannot_switch_target",
+    "session": {"id": "session-a", "target": {"server": "lab-a", "endpoint_revision": "rev-a1"}},
+    "request": {"method": "POST", "path": "/hub/api/agent/playbook/continue", "body": {"id": "session-a", "server": "lab-b", "endpoint_revision": "rev-b1", "expected_test": "read_bmc_events"}},
+    "expect": {"status": 409, "error": "target_changed", "bmc_calls": 0}
+  }
+]
