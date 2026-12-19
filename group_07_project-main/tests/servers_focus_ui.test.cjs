@@ -387,6 +387,16 @@ function powerControls(nodes) {
   return { group, buttons: group ? group.children.filter(child => child.tag === "button") : [] };
 }
 
+function findIn(node, predicate) {
+  if (!node) return undefined;
+  if (predicate(node)) return node;
+  for (const child of node.children || []) {
+    const found = findIn(child, predicate);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 test("BMC power availability follows the reported power state", () => {
   assert.deepEqual(bmcPowerAvailability("on"), { on: false, soft: true, reset: true, cycle: true, off: true });
   assert.deepEqual(bmcPowerAvailability("off"), { on: true, soft: false, reset: false, cycle: false, off: false });
@@ -398,10 +408,19 @@ test("BMC power availability follows the reported power state", () => {
   assert.equal(powerUnavailableReason("on", null), "The BMC has not reported whether the server is on or off.");
 });
 
-test("power buttons show the reported state and disable inapplicable actions", async () => {
+test("power buttons disable inapplicable actions; power itself is the card's dot, not a pill", async () => {
   const on = await openPage("#server-x10", null, true, "on");
   let shown = powerControls(on.nodes);
-  assert.equal(shown.group.children[0].textContent, "Power: on");
+  // The "Power: …" pill is gone: the dot in the card's title is the power indicator.
+  assert.doesNotMatch(text(shown.group), /Power:/);
+  const onCard = on.nodes["selected-card"].children[0];
+  const onDot = findIn(onCard, (node) => node.className === "fleet-dot");
+  assert.equal(onDot.attributes["data-power"], "on");
+  assert.equal(onDot.attributes["aria-label"], "Power on");
+  assert.equal(onDot.attributes["aria-hidden"], undefined);
+  assert.equal(findIn(onCard, (node) => node.className === "fleet-dot-note"), undefined);
+  // The attention badge names its severity.
+  assert.match(text(findIn(onCard, (node) => node.className === "status-badge")), /CRITICAL - needs attention/);
   assert.deepEqual(shown.buttons.map(button => button.textContent),
     ["Power on", "Shut down", "Hard reset", "Power cycle", "Force off"]);
   assert.deepEqual(shown.buttons.map(button => button.disabled), [true, false, false, false, false]);
@@ -410,14 +429,23 @@ test("power buttons show the reported state and disable inapplicable actions", a
 
   const off = await openPage("#server-x10", null, true, "off");
   shown = powerControls(off.nodes);
-  assert.equal(shown.group.children[0].textContent, "Power: off");
+  assert.doesNotMatch(text(shown.group), /Power:/);
+  const offCard = off.nodes["selected-card"].children[0];
+  assert.equal(findIn(offCard, (node) => node.className === "fleet-dot").attributes["data-power"], "off");
+  assert.equal(findIn(offCard, (node) => node.className === "fleet-dot-note"), undefined);
   assert.deepEqual(shown.buttons.map(button => button.disabled), [false, true, true, true, true]);
   assert.equal(shown.buttons[1].title, "The server is already off.");
   assert.match(text(shown.group), /Only Power on is available while the server is off/);
 
   const unknown = await openPage("#server-x10", null, true, null);
   shown = powerControls(unknown.nodes);
-  assert.equal(shown.group.children[0].textContent, "Power: unknown");
+  assert.doesNotMatch(text(shown.group), /Power:/);
+  const unknownCard = unknown.nodes["selected-card"].children[0];
+  const unknownDot = findIn(unknownCard, (node) => node.className === "fleet-dot");
+  assert.equal(unknownDot.attributes["data-power"], "unknown");
+  assert.equal(unknownDot.attributes["aria-label"], "Power unknown");
+  // Only now does the note appear next to the dot: the dot alone cannot say why.
+  assert.equal(findIn(unknownCard, (node) => node.className === "fleet-dot-note").textContent, "Power unknown");
   assert.deepEqual(shown.buttons.map(button => button.disabled), [true, true, true, true, true]);
   assert.equal(shown.buttons[0].title, "The BMC has not reported whether the server is on or off.");
   assert.match(text(shown.group), /until the BMC reports whether the server is on or off/);
