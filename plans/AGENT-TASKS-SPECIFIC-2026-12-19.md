@@ -979,8 +979,8 @@
 
 <a id="fan04"></a>
 
-- [ ] **FAN04 · Normalize and redact the real BMC dump** · P1 · No preceding task
-  - **Open** — [`services/kvm-bmc/probe.py`](../group_07_project-main/services/kvm-bmc/probe.py) → `dump_sections` · [`tests/test_bmc_probe.py`](../group_07_project-main/tests/test_bmc_probe.py) → `BmcProbeTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan04)
+- [x] **FAN04 · Normalize and redact the real BMC dump** · P1 · No preceding task
+  - **Open** — [`services/kvm-bmc/probe.py`](../group_07_project-main/services/kvm-bmc/probe.py) → `dump_sections` · [`tests/bmc_dump_fixture.py`](../group_07_project-main/tests/bmc_dump_fixture.py) · [`tests/test_bmc_probe.py`](../group_07_project-main/tests/test_bmc_probe.py) → `BmcDumpFixtureTest` · [Short card](AGENT-TASKS-2026-12-19.md#fan04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_bmc_probe.BmcProbeTest`
   - **Implement** — Follow `services/kvm-bmc/probe.py` and `src/bmc_proxy.cpp`. Build a redacted fixture for a Redfish-capable generation, missing resources, redirected inventory and IPMI fallback. Separate discovery from a full product dump.
   - **First step** — Use a synthetic service root, system, chassis and thermal collection. Put different sentinel strings in an allowed model field and sensitive metadata. Match dump sections to the product response and carry per-section origin and errors.

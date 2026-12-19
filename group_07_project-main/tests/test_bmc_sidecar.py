@@ -1,13 +1,16 @@
 """Loopback BMC sidecar cache and endpoint contracts without hardware."""
 
+import contextlib
 import copy
 import http.client
 import importlib.util
 from http.server import ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -453,6 +456,38 @@ class BmcDumpProductTest(unittest.TestCase):
                       dump["origins"]["power"]["reads"])
         self.assertNotIn("/redfish/v1/Managers/1/LogServices/SEL/Entries/1",
                          dump["origins"]["power"]["reads"])
+
+    def test_service_log_carries_only_error_types_never_message_content(self):
+        """The logs leg of the redaction contract: the sidecar's only content-adjacent
+        logging is the poll loop's failure line, and it prints the exception type only,
+        so whatever an error message carries never reaches the service log."""
+
+        class LeakyClient:
+            def __init__(self, _config):
+                pass
+
+            def snapshot(self):
+                # Outside the types poll_once catches, so the loop's own failure line runs.
+                raise RuntimeError(f"detail {bmc_dump_fixture.PRIVATE_SENTINEL} detail")
+
+        cache = sidecar.SnapshotCache({"enabled": True, "poll_interval_s": 0.01},
+                                      client_factory=LeakyClient)
+        stop = threading.Event()
+        captured = io.StringIO()
+        with contextlib.redirect_stderr(captured):
+            thread = threading.Thread(target=cache.run, args=(stop,), daemon=True)
+            thread.start()
+            for _ in range(300):
+                if "RuntimeError" in captured.getvalue():
+                    break
+                time.sleep(0.01)
+            stop.set()
+            thread.join(2)
+        logged = captured.getvalue()
+        # The type name is the whole disclosure; the message and its content are not logged.
+        self.assertIn("kvm-bmc: BMC poll failed (RuntimeError)", logged)
+        self.assertNotIn(bmc_dump_fixture.PRIVATE_SENTINEL, logged)
+        self.assertNotIn("detail", logged)
 
 
 if __name__ == "__main__":

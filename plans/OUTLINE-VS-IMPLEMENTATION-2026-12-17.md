@@ -146,7 +146,7 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Scripted probes producing normalized JSON | **Built** | Sidecar probe pipeline. |
-| One-click BMC inventory/schema dump | **Built** | Dump route added 2026-12-15 (67081a9). |
+| One-click BMC inventory/schema dump | **Built** | Dump route added 2026-12-15 (67081a9). FAN04 `6d0d5ea` offline fixtures evidence per-section origins, degradation on missing, redirected or non-local resources and sentinel redaction through the real kvm-web binary; never run against a real Redfish BMC. |
 | Documented fan policy leaving acoustic-max safely | **Built** | `docs/FANS.md` + adaptive per-zone controller, advise-only default, hand-back failsafes, recovery persistence hardened 2026-12-17. Raw mode/duty writes verified live on the X10 2026-12-18 (acceptance pass, with restoration); the controller itself never ran live; X9 refuses duty writes. |
 | Agent suggests but never silently disables protection | **Built** | Approval flow with 30-min recheck and revert-on-limit. |
 

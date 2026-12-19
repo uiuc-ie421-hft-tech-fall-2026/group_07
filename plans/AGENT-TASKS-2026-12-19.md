@@ -734,7 +734,7 @@
 
 <a id="fan04"></a>
 
-- [ ] **FAN04 · Normalize and redact the real BMC dump** · P1 · No preceding task
+- [x] **FAN04 · Normalize and redact the real BMC dump** · P1 · No preceding task
   - **Implement** — Follow `services/kvm-bmc/probe.py` and `src/bmc_proxy.cpp`. Build a redacted fixture for a Redfish-capable generation, missing resources, redirected inventory and IPMI fallback. Separate discovery from a full product dump.
   - **Verify** — `make test-bmc test-bmc-proxy`. Check vendor identity, sensor units, omissions, missing media paths and redaction of private fields. Retain no credentials.
   - **Write up** — Normalized dump field list and the unverified product export.
