@@ -92,6 +92,36 @@ The hook sets `KVM_TEST_REQUIRE=1`, so a test that would skip for want of the
 `openssl` command, a TLS 1.0-capable OpenSSL, the repository root or the
 small-limit upload server fails instead (`tests/required.py`).
 
+## Triage a failing GitHub check
+
+Start with the run for the exact commit, then inspect its jobs and check
+annotations before treating a red check as a test result:
+
+```sh
+gh run list --limit 10 --json databaseId,headSha,status,conclusion
+gh run view RUN_ID --json headSha,conclusion,jobs
+gh api repos/OWNER/REPO/check-runs/CHECK_RUN_ID/annotations
+gh run view RUN_ID --log-failed
+```
+
+Confirm the `headSha` first. For each job, record its start time, runner from
+the workflow, and the names and conclusions of executed steps. A failure with
+`steps: []` means no checkout, compiler or test step ran; read its annotation
+and leave the code verdict unknown. A failure inside a named step belongs to
+that step, while later skipped steps say nothing about those tests. A queued
+job has no result yet. For Python tests, also check the unittest summary for
+`skipped=` and the workflow's dependency preflight; a green suite with a
+skipped optional test is not evidence that the optional path ran.
+
+For example, December 19 run `50454417319` failed with zero executed steps;
+its check annotation says an account payment or spending-limit condition
+prevented job start. The unchanged base run `50453097507` had the same shape.
+By contrast, December 11 run `48752943758` started and failed in `Install
+build and test dependencies`; its later build and test steps were skipped.
+December 11 run `48847312977` executed its build and test steps successfully.
+Only a repository owner can resolve the account condition; changing test code
+does not make an unstarted job run.
+
 ## Hardware and platform checks
 
 Host tests do not demonstrate physical PXE boot, real DHCP lease negotiation,
