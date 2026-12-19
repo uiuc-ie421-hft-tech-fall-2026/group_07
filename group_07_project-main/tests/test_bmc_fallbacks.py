@@ -344,6 +344,22 @@ class SecondVendorTest(unittest.TestCase):
         self.assertEqual(session.gets, [], "driver construction performs no console or Redfish traffic")
         self.assertEqual(session.writes, [])
 
+    def test_identify_preserves_fallback_inventory_source(self):
+        for reported, expected in (("redfish", "redfish"), (None, "fru")):
+            with self.subTest(reported=reported):
+                inventory = {"bmc": {"manufacturer": "Dell Inc."},
+                             "fru": {"Product Name": "PowerEdge R730xd"}}
+                if reported:
+                    inventory["source"] = reported
+                with mock.patch.object(detect, "Ipmitool") as tool_class,                         mock.patch.object(detect, "IpmiDriver") as driver_class:
+                    tool = tool_class.return_value
+                    driver = driver_class.return_value
+                    driver.inventory.return_value = inventory
+                    driver.board_name.return_value = "PowerEdge R730xd"
+                    identity = detect.identify(dict(TARGET))
+                self.assertEqual(identity["inventory_source"], expected)
+                self.assertEqual(tool.interface, "lanplus")
+
     def test_unreachable_ipmi_falls_back_to_labeled_redfish_reads_and_standard_media(self):
         driver, tool, session = self.driver_for(second_vendor_resources())
         self.assertEqual(driver.power_state(), "on")
