@@ -512,6 +512,14 @@ class QuestionTest(ProfileCase):
         view, _ = self.profiles.edit("x9", {"chassis_model": None}, 1, "bob")
         self.assertEqual(view["fields"]["chassis_model"]["state"], "unknown")
 
+    def test_a_scan_created_psu_conflict_does_not_block_unrelated_profile_edits(self):
+        view, _ = self.profiles.edit("x9", {"psu_desired": 2}, 0, "alice")
+        self.assertTrue(self.profiles.observe_value("x9", "psu_expected", 1, "redfish"))
+        view, _ = self.profiles.edit("x9", {"chassis_model": "CSE-815TQ-R700"}, self.version(), "bob")
+        self.assertEqual(view["fields"]["chassis_model"]["value"], "CSE-815TQ-R700")
+        with self.assertRaises(hw.HardwareError):
+            self.profiles.edit("x9", {"psu_desired": 3}, view["version"], "bob")
+
     def test_a_manual_value_beats_one_read_from_the_bmc(self):
         self.profiles.observe("x9")
         view, _ = self.profiles.edit("x9", {"board_model": "X9DRi-F"}, self.version(), "alice")

@@ -624,15 +624,19 @@ class HardwareProfiles:
             return None
         return {"value": field["value"], "source": field["source"], "confirmed": field["state"] == "known"}
 
-    def _validate_psu_counts(self, server, record):
+    def _psu_counts_key(self, server, record):
+        fields = self._effective(server, record)
+        return tuple((fields[name]["value"], fields[name]["source"], fields[name]["state"])
+                     for name in ("psu_expected", "psu_desired"))
+
+    def _psu_counts_conflict(self, server, record):
         """A reviewed intent may be lower than the chassis capacity, never higher."""
         fields = self._effective(server, record)
         bays = fields["psu_expected"]
         desired = fields["psu_desired"]
-        if (bays["state"] == "known" and desired["state"] == "known" and
+        return (bays["state"] == "known" and desired["state"] == "known" and
                 bays["value"] is not None and desired["value"] is not None and
-                desired["value"] > bays["value"]):
-            raise HardwareError("intended power supplies cannot exceed the server's power supply bays")
+                desired["value"] > bays["value"])
 
     # Edits by admins
 
@@ -647,8 +651,11 @@ class HardwareProfiles:
             if version != record["version"]:
                 raise Conflict(f"the profile was changed (version {record['version']}, by "
                                f"{record.get('updated_by') or 'someone'}) since this edit began")
+            psu_counts_before = self._psu_counts_key(server, record)
             changed = apply(record)
-            self._validate_psu_counts(server, record)
+            if (self._psu_counts_key(server, record) != psu_counts_before and
+                    self._psu_counts_conflict(server, record)):
+                raise HardwareError("intended power supplies cannot exceed the server's power supply bays")
             if changed:
                 record["version"] += 1
                 record["updated"] = now_iso(self.clock())
