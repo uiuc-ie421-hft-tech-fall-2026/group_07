@@ -57,7 +57,7 @@ both **Live** today.
 
 | ID | Deliverable | Degree | Notes |
 |---|---|---|---|
-| P1 | Hub services on the Orange Pi 4 Pro | **Live** | The production hub; releases deploy and activate cleanly (latest 2026-12-17). |
+| P1 | Hub services on the Orange Pi 4 Pro | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) found release `a19176d14592` active, including the configured capability code. BMC sidecar running but disabled at startup. Verify reboot recovery separately. |
 | P2 | Capture node publishing video to hub | **Partial** | Pi 3B+ node software and mediamtx relay exist; receiver is unauthenticated by design-for-now; capture hardware absent — this is the single most blocking hardware gap (gates M5/M7/M8). |
 | P3 | Pico UART HID transport | **Partial** | Firmware 1.1 with status frames + absolute pointer written and host-tested; never run on a Pico; needs GP0 wired to hub RX. T1 (hub's own USB device mode) may obsolete it. |
 | P4 | Motherboard pins with release-on-silence | **Partial** | Backend written, untested on the hub. |
@@ -68,7 +68,7 @@ both **Live** today.
 | ID | Deliverable | Degree | Notes |
 |---|---|---|---|
 | D1 | BMC as preferred control path: power, console, virtual media | **Live** (Supermicro) | Power live (M6); the ATEN browser console is deployed, hardened 2026-12-17, and its X10 transport live-verified 2026-12-18; vmedia live on X9 and — mount/arm/reset through the hub API — on X10 (2026-12-18). Orchestrated image boot **Live** (bounded): the X10 booted a RAM-disk image through the product path same-day, visible in the post-reset BMC screenshot; the physical UI button click and human-observed console video remain the unearned remainder. Console is ATEN-protocol only — Dell/HP have management drivers but no console dialect. |
-| D2 | Hub-side monitor and notifications | **Live** | kvm-monitor with webhook/Slack/Discord/ntfy/email passed live 2026-12-15. Pointing it at a phone is a user choice, not engineering. |
+| D2 | Hub-side monitor and notifications | **Live** (local webhook) | Raise and clear reached a local test listener on 2026-12-15. [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) found the monitor inactive and disabled. External receipt remains unverified. |
 | D3 | Agent does routine reversible tasks unattended | **Built**, partially live | Daily read-only routine sweep runs on the hub and already produced a real finding (X9 VBAT). SEL-save-and-propose-clear approval flow tested on fakes only. |
 | D4 | Fan policy/tuning over BMC, thermal protection preserved | **Built**, partially live | Adaptive per-zone control, advise-only default, hand-back failsafes, recovery-persistence hardening. Fan-mode and 100%-duty writes verified live on the X10 2026-12-18 with restoration (acceptance pass) — but the policy *controller* has never driven a live server, lower duty untested, X9 refuses duty writes. |
 

@@ -172,12 +172,12 @@ rest of this document measures.
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
 | Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. |
-| Panels appear/hide by capability flags | **Built** | Flags now report configured truth recomputed per request (merged 2026-12-18, docs/CAPABILITIES.md — a true flag is configuration, not target-side proof) — the hardcoded-false defect is closed. Undeployed at snapshot time; panels trusting them end-to-end unverified. |
+| Panels appear/hide by capability flags | **Built** | The configured flags from `docs/CAPABILITIES.md` are included in [release `a19176d14592`](PROJECT-PROGRESS-2026-12-19.md) as of 2026-12-19 UTC. Browser response to changed flags and target-side operation still require separate evidence. |
 | Auth session required for mutating UI | **Live** | |
 | CAD highlight + audit + triage in one machine view | **Deployed** | Servers/machine view composition exists. |
 | Site-map stretch stub | **Built** | Far beyond a stub: versioned 2D scale elevation + 3D aisle walk. Never laid out for the real rack. |
 
-**Verdict: exceeds the original ask in composition; the capability-flag honesty defect is closed in main (2026-12-18) — what remains is deploying it and proving panels act on honest flags.**
+**Verdict.** The configured flag code is deployed. Verify that each panel responds correctly when configuration or user role changes.
 
 ---
 
@@ -188,12 +188,12 @@ with the 2026-11-16 pivot from single-target recovery KVM to fleet management hu
 
 | Later goal | Origin | Degree | Notes |
 |---|---|---|---|
-| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | Production hub. |
+| Platform pivot: Orange Pi 4 Pro hub | 2026-11-16 scope note | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) confirmed release `a19176d14592`. The running BMC sidecar was disabled at startup. |
 | Capture node (Pi 3B+) publishing video | pivot, P2 | **Partial** | Software exists; capture hardware absent — the top physical blocker. |
 | Pico UART HID emulator | pivot, P3 | **Partial** | Firmware 1.1 host-tested only, never on hardware. |
 | Dedicated BMC/boot/capture interfaces | pivot, P5 | **Partial** | LAN guard built; adapters uninstalled. |
 | D1 BMC-as-preferred-control-path | direction item | **Built**, partially live | See feature 2 — power live, console deployed, vmedia live on X9. |
-| D2 hub-side monitor + notifications | direction item | **Live** | kvm-monitor webhook/email passed live. |
+| D2 hub-side monitor + notifications | direction item | **Live** (local webhook) | Local raise/clear on 2026-12-15. The monitor was inactive and disabled on 2026-12-19 UTC. Delivery to an external recipient still needs verification. |
 | D3 unattended routine reversible tasks | direction item | **Built**, partially live | Daily sweep live on the hub (produced the X9 VBAT finding); approval flows fake-tested. |
 | D4 fan policy/tuning over BMC | direction item | **Built**, fakes only | See feature 10. |
 | Multi-server fleet orientation: dashboard grid with live screen snapshots, per-server focus pages, fleet summary | post-pivot growth | **Deployed** | In daily use; snapshots freshness work merged 2026-12-17. |

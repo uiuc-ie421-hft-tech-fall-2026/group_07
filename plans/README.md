@@ -2,6 +2,18 @@
 
 Implementation guides for the **server management hub**, extending `group_07_project-main/`. It began as the Out-of-Band Remote Recovery Platform; recovery is now one job of a hub meant for everyday management, with an agent that handles routine work and alerts on exceptions. The platform is an Orange Pi 4 Pro hub with a Raspberry Pi 3B+ capture node and a Pico input emulator. Feature folders written before 2026-11-16 still say "the Pi" and assume one Raspberry Pi 4 with a USB gadget; read them with [ARCHITECTURE.md](ARCHITECTURE.md) and [BOM-AND-PORTS.md](BOM-AND-PORTS.md), which win on hardware questions.
 
+## Winter break review · 2026-12-19 UTC
+
+| Start here | Use it for |
+|---|---|
+| [12-hour apartment checklist](MANUAL-CHECKLIST-2026-12-19.md) | Prioritized in-person work, what likely fits, off-site rehearsal, deferred checks and manual approvals |
+| [Project progress](PROJECT-PROGRESS-2026-12-19.md) | Human summary of the semester goals, actual Pi release, open issues and first assignments |
+| [Software and feature assignments](AGENT-TASKS-2026-12-19.md) | 138 scoped task briefs grouped by functionality, with dependencies, verification and handoffs |
+| [Feature map](FEATURE-MAP-2026-12-19.md) | Trace the original 13 features, later targets and issue registers to assignments and acceptance checks |
+| [Hardware branch backlog](HARDWARE-CHECKLIST-2026-12-19.md) | Secondary CAD, PCB, selector and fabrication work, including all 22 chassis measurement holds |
+
+These are dated planning documents. Keep using the two consolidated status ledgers below and check current GitHub claims before taking a task.
+
 ## Read first (contracts)
 
 | Doc | Role |
