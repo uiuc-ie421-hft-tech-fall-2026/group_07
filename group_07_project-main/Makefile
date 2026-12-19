@@ -307,10 +307,11 @@ test: test-experiment
 test-experiment:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment
 
-# Uplink failover (S5): the rule with fake commands; as root, a real switch-over between network namespaces.
+# Uplink failover (S5) and NET02 role separation: rules with fake commands plus, as root,
+# real traffic between disposable network namespaces.
 .PHONY: test-uplink
 test-uplink:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_uplink_failover
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_uplink_failover test_network_separation
 
 # The daily routine sweep and its approved event-log clear, unit and end to end on the fake X9.
 test-routine:
