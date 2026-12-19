@@ -85,7 +85,7 @@
 
 <a id="rel06"></a>
 
-- [ ] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
+- [x] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
   - **Implement** — Add a read-only local report in `scripts/` and tests using injected systemctl output. Return release, service active/enabled/substate, timer trigger/result, presence of an expected heartbeat and missing optional dependencies. Never echo environment, command lines or secrets.
   - **Verify** — Feed active-disabled BMC, successful exited USB, inactive timer job, missing standalone fan unit, disabled optional monitor, failed timer and running stream without heartbeat. Report each distinctly.
   - **Write up** — Sanitized fixture report and restart-risk list.

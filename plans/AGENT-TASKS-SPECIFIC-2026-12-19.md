@@ -114,7 +114,7 @@
 
 <a id="rel06"></a>
 
-- [ ] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
+- [x] **REL06 · Make installed versus startup state visible** · P0 · No preceding task
   - **Open** — [`scripts/activate_release.sh`](../group_07_project-main/scripts/activate_release.sh) → `verify_running` · [`tests/test_system_units.py`](../group_07_project-main/tests/test_system_units.py) → `StartCommandTest` · [Short card](AGENT-TASKS-2026-12-19.md#rel06)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_system_units.StartCommandTest`
   - **Implement** — Add a read-only local report in `scripts/` and tests using injected systemctl output. Return release, service active/enabled/substate, timer trigger/result, presence of an expected heartbeat and missing optional dependencies. Never echo environment, command lines or secrets.
