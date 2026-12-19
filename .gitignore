@@ -4,3 +4,6 @@ __pycache__/
 *.py[cod]
 # Receipts that file transfers leave in a checkout
 transfer.json
+
+# Commit-machinery scratch file (the pre-commit hook writes it per commit)
+.git-msg.txt

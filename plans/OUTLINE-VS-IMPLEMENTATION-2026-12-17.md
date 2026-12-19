@@ -36,7 +36,7 @@ rest of this document measures.
 | PXE/UEFI-HTTP boot into Alpine diskless, Debian Live, memtest86+, Clonezilla | **Partial**, partially live | Alpine rescue RAM bundle live-booted on the X9 (T8d); internet Debian installer and Ubuntu 26.04 installer booted live (T8b/T8c). memtest86+ and Clonezilla not yet live-booted. |
 | Images run from RAM, no residual dependency | **Live** | For the rescue bundle (T8d). |
 | Pick image via `/api/boot-images` + Boot tab | **Live** | Catalog used in the live December boots. |
-| Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt built, off by default, untested live; NFS blocked — vendor kernel has no NFSD. |
+| Optional iSCSI/NFS persist path | **Partial** | iSCSI/tgt and the opt-in rescue work-storage runtime are built, off by default and untested live; NFS blocked — vendor kernel has no NFSD. |
 | Boot select audit-logged | **Built** | Mutating-API audit coverage. |
 | `GET\|PATCH /api/netboot` without colliding with `/api/files` | **Live** | In the baseline table, proxy-mode live boots used it. |
 
@@ -46,14 +46,14 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). |
+| Power on/off/cycle/reset over BMC | **Live** | Timed on the X9 2026-12-15 (T7). The Servers-panel power endpoint's authorization chain — session, role, per-target access, exact-match confirmation, audit — verified live on production 2026-12-18 (issue #6 record); actuation itself was already proven in the X10 acceptance pass. |
 | Sensors into the dashboard | **Live** | X9 temperatures/fans/voltages in the Monitoring panel. |
 | BMC event log / SEL | **Live** | SEL reads live; routine sweep even saves and proposes clears (approval flow fake-tested). |
-| Serial-over-LAN available in UI | **Partial** | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool — but there is no UI surface for it. |
+| Serial-over-LAN available in UI | **Built**, backend partially live | SOL works through IPMI (GRUB and BIOS setup verified live) and exists as an MCP tool. A bounded per-server browser surface is now merged — short sessions, role-gated input, no takeover — but it is offline-tested only and has not driven a real target through the UI path. |
 | BMC virtual console as fallback display/input | **Deployed** | The ATEN browser console showed real live frames (Debian login, 2026-12-11) and is the automatic fallback when capture fails; hardened 2026-12-17 (staleness, takeover admission, handshake validation). Input filtering by access tier enforced. |
 | Inventory record per machine | **Deployed** | Inventory API, hardware profiles, component maps exist and serve the live UI — but no dated end-to-end live inventory capture is recorded, so this does not meet the strict Live bar. (Corrected 2026-12-18; was mis-graded Live on existence-not-evidence.) |
 
-**Verdict: beyond-specification complete on Supermicro; the missing piece is a SOL UI surface. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
+**Verdict: beyond-specification complete on Supermicro; the SOL UI surface is built but still needs live browser-path verification. Multi-vendor is the open frontier (Dell management exists, no console dialect).**
 
 ### 3. BIOS-Level GPIO — *"Opto-isolated GPIO for power, reset, CMOS-clear; power-LED read; software interlock."*
 
@@ -83,12 +83,12 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits — fake-tested only, never a live frame. |
+| Classify screen states (POST error, BIOS menu, panic, boot loop, login, desktop) | **Built** | `read_screen` VLM pipeline with blank detection and rate limits, plus an offline labeled synthetic-frame replay harness — never a live frame. |
 | Root-cause hypothesis correlated with BMC telemetry | **Built**, partially live | Triage produces ranked hypotheses + first test; supervised read-only steps ran live on the hub. |
 | Two supervised playbooks end-to-end | **Partial** | Hung-host recovery playbook exists (propose BMC reset, act on approval) but has never run on a target; no second playbook has run end-to-end. |
 | Destructive actions block on approval | **Built** | One-use digest-bound approvals, audited; CMOS gate untested only because GPIO is unwired. |
 | All agent actions audit-logged with rationale | **Built** | |
-| Measurable: accuracy, resolution rate, TTR | **Not built** | M8 — no evaluation has run. |
+| Measurable: accuracy, resolution rate, TTR | **Partial** | Offline scoring separates hardware and replay accuracy and a synthetic won't-boot replay runs through the real triage rules; no live evaluation has run. |
 
 **Verdict: the machinery exists end-to-end in software; the two-playbook live proof and all measurement are unearned.**
 
@@ -100,20 +100,20 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Research note: which boards enumerate USB-net in firmware | **Not built** | Probe software exists; no board has been probed, no table written. |
+| Research note: which boards enumerate USB-net in firmware | **Not built** | Read-only probe tooling and a dated empty compatibility matrix exist; no board has been probed, so there are no evidence rows. |
 | iPXE over CDC-NCM without target RJ45 | **Not built** | Profile-switch software exists but is off; no target has ever enumerated the NCM function. |
-| Composite descriptor/bandwidth limits documented | **Partial** | Risk noted in the feature README/BOM; no measured analysis. |
+| Composite descriptor/bandwidth limits documented | **Done** | A dated endpoint budget is documented from upstream Linux 6.6 driver assumptions; the vendor kernel and descriptors still need verification. |
 | Clear fallback to physical NIC | **Done** | Physical NIC is and remains the primary path. |
 
-**Verdict: essentially unstarted beyond the software switch — the enumeration research is the cheap first step.**
+**Verdict: unproven on targets — the probe tooling and compatibility matrix exist, and enumeration research is the cheap first step.**
 
 ### 7. Diskless NFS/iSCSI + NVMe — *"Small kernel, then root or data from the Pi; persistent writes survive reboot."*
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| PXE small kernel then mounts root/data from Pi | **Partial** | The rescue bundle is designed for NFSv4 work-data persistence, but the hub kernel cannot serve NFS (no NFSD; Ganesha failed the same way). |
+| PXE small kernel then mounts root/data from Pi | **Partial** | The rescue bundle is designed for NFSv4 work-data persistence and now has an opt-in iSCSI work-storage runtime, but the hub kernel cannot serve NFS and the iSCSI path has never been verified on a target. |
 | No re-copying multi-GB into RAM per boot | **Not built** | Blocked with the row above. |
-| Persistent writes survive reboot | **Not built** | Kernel-blocked. |
+| Persistent writes survive reboot | **Not built** | No reboot-persistence proof; the iSCSI runtime is built but unverified, while NFS remains kernel-blocked. |
 | NVMe (not microSD) backing | **Partial** | NVMe recommended in BOM and present in chassis planning; unused for netdisk. |
 | Measured boot time and link utilization per mode | **Not built** | |
 
@@ -125,10 +125,10 @@ rest of this document measures.
 |---|---|---|
 | Documented memtest→physical-slot method | **Partial** | EDAC/SEL/locator pipeline into Diagnose exists, but physical-slot proof needs a reviewed board map — none installed. |
 | Research note: page-offline vs DIMM vs chip sparing | **Built** | Research notes exist (R1 stays notes-only, correctly). |
-| Agent playbook: memtest → parse → highlight slot | **Not built** | No such playbook exists. |
+| Agent playbook: memtest → parse → highlight slot | **Partial** | `analyze_memtest` and the Diagnose review form can parse one transcript and draft a finding only for an exact reviewed-map locator, but no playbook boots/runs memtest or closes parse→highlight end-to-end. |
 | Honesty about impossibility without MCA logs | **Done** | Documented in the feature docs and UI empty states. |
 
-**Verdict: pipeline built, proof chain incomplete — needs a reviewed X9 slot map and the memtest playbook.**
+**Verdict: pipeline built, proof chain incomplete — needs a reviewed X9 slot map and the end-to-end memtest playbook.**
 
 ### 9. Telemetry / thermal / CAD — *"Per-DIMM temps; CAD highlight; USB thermal camera preview."*
 
@@ -136,7 +136,7 @@ rest of this document measures.
 |---|---|---|
 | Dashboard per-DIMM temps when exposed | **Built** | Panel exists with correct empty state — the X9 exposes no per-DIMM sensor, so it has never shown real data. |
 | SVG/CAD highlights failing slot | **Built** | Map API + SVG renderer + exact-match highlighting; never displayed a real board (no reviewed map). |
-| Thermal camera preview in UI | **Built**, unmerged | `claude/s4-thermal-camera` (pushed 2026-12-17): service, C++ capture, UI, tests. Not merged to `main`; no camera verified live. |
+| Thermal camera preview in UI | **Built** | Merged in `main`: opt-in sidecar, kvm-web relay, Thermal tab, monitor alerts, agent tool and tests. Simulated camera only; no camera verified live. |
 | Android-emulator stretch path researched | **Partial** | Notes only. |
 
 **Verdict: software ready on all three rows; each awaits one physical artifact (sensor-equipped target, reviewed map, actual camera).**
@@ -159,9 +159,9 @@ rest of this document measures.
 | Ranked hypotheses + next test on incident start | **Built**, partially live | Ran live in supervised read-only mode. |
 | Quick-test catalog wired to tools | **Built** | LED/sensors/memtest/PXE/SEL test wiring exists. |
 | Opt-in optimization mode with snapshots + per-batch approval | **Built** | The one criterion the feature README itself checks off (2026-12-15, fakes only). |
-| Fan/thermal awareness integrated in both modes | **Partial** | Optimize mode warns about fan mode; the controller's policy is not read back yet. |
+| Fan/thermal awareness integrated in both modes | **Built** | Optimize mode reads the identity-checked controller policy and faults into plan warnings; fake-tested only, with no live plan run. |
 
-**Verdict: the most complete agent feature; remaining work is integration polish and first live runs.**
+**Verdict: the most complete agent feature; remaining work is first live runs.**
 
 ### 12. Datacenter science — *"Primer + citations grounding the proposal claims."*
 

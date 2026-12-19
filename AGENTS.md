@@ -20,6 +20,10 @@ The repo is private; use `gh` (authenticated) for all issue operations.
    pushed since your session started. If your branch is behind, integrate before writing code.
 2. **Check the ledger before claiming.** `gh issue list --state open`. Read anything tagged
    `agent-claimed` or already assigned — that work is taken. Pick disjoint work or integrate first.
+   Also read both consolidated status documents (`plans/SCOPE-VS-IMPLEMENTATION-2026-12-17.md` and
+   `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md`, or their successors per `plans/README.md`)
+   before choosing work: they carry the current feature-status picture, including what is already
+   built, deployed, or live-verified. Work that contradicts them usually means a stale read.
 3. **Claim before writing code.** Assign the issue to yourself and add the `agent-claimed` label
    with a comment stating your agent name, branch, and the files you expect to touch:
    `gh issue edit N --add-assignee @me --add-label agent-claimed`
@@ -31,9 +35,17 @@ The repo is private; use `gh` (authenticated) for all issue operations.
 6. **Push early, push often.** Push your branch within the first hour and after every commit.
    Unpushed work is invisible and uncoordinated work collides — this has already happened once.
 7. **Never force-push** any branch you did not create. Never rewrite shared history.
-8. **Release or renew claims.** When done or stopping: remove `agent-claimed`, comment status.
+8. **Updating the status documents is part of done.** When your work changes the truth a row
+   states — a merge makes it Built, a deploy makes it Deployed, a dated hardware verification
+   makes it Live — update that row in both scope documents in the same commit or one immediately
+   following. Keep edits scoped to the rows your work affects: these are the two highest-contention
+   files in the repository, so minimal diffs, no wholesale restructuring, no rewriting other rows,
+   and if a concurrent agent landed first, fetch and reapply rather than merging blind. If no row
+   covers your work, add one in the existing style. A status word may only move when the strict
+   vocabulary below is honestly met; when in doubt, leave it low.
+9. **Release or renew claims.** When done or stopping: remove `agent-claimed`, comment status.
    A claim with no commit activity for 48h is stale and may be reclaimed — comment first.
-9. **Semantic conflicts happen.** Textual merges can be clean while behavior conflicts.
+10. **Semantic conflicts happen.** Textual merges can be clean while behavior conflicts.
    When integrating another agent's overlapping work, read both sides' intent and verify the
    composition with tests. Never resolve by picking one side wholesale.
 
@@ -116,8 +128,11 @@ Note: bare `localhost` fails the TLS handshake on the hub (no SNI) — use the r
 ## Documentation culture
 
 - Significant status/analysis documents go in `plans/` with a dated filename and an entry in
-  `plans/README.md`. Read `plans/SCOPE-VS-IMPLEMENTATION-2026-12-17.md` and
-  `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md` for the current feature-status picture.
+  `plans/README.md`. The consolidated feature-status picture lives in
+  `plans/SCOPE-VS-IMPLEMENTATION-2026-12-17.md` and `plans/OUTLINE-VS-IMPLEMENTATION-2026-12-17.md`;
+  every agent reads them before claiming work and maintains them as work lands (protocol steps 2
+  and 8). They drift stale within hours in a multi-agent repo — the maintenance obligation, not
+  any single sweep, is what keeps them honest.
 - Open design questions live in `plans/KVM-ISSUES-2026-12-16.md` (or its successor register) —
   check before assuming something is unspecified.
 - **Status vocabulary is strict.** *Live* means verified end-to-end on real hardware through

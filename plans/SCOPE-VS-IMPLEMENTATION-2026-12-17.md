@@ -45,11 +45,11 @@ both **Live** today.
 | M1 | TLS + login + audit on mutating APIs | **Live** | Passed the live no-cookie sweep and a temporary-viewer 403 sweep (2026-12-15). Only a manual browser-visibility check remains (USER-TODO 4). |
 | M2 | GPIO reset + power LED + CMOS clear with interlock | **Partial** | Software complete incl. interlock and the Orange Pi chardev backend — but the optocoupler board is unwired and untested (T5); pins ship disabled. Blocked on physical wiring, nothing else. |
 | M3 | PXE/iPXE + HTTP boot catalog on one interface | **Live** (proxy mode) | Proxy-DHCP netboot passed live on the X9 four ways 2026-12-15: empty menu, internet Debian installer, Ubuntu 26.04 installer from the Pi, Alpine rescue in RAM. Isolated mode untested — needs the dedicated boot adapter (P5). |
-| M4 | RAM rescue image + persistent netdisk | **Partial** | The Alpine RAM rescue bundle boots live (T8d) with EDAC/DMI/PTP collectors. Persistence is blocked: the vendor kernel has no NFSD and the Ganesha fallback failed for the same reason — needs a compatible kernel. iSCSI (tgt) exists as the alternate path, built but off and untested live. |
+| M4 | RAM rescue image + persistent netdisk | **Partial** | The Alpine RAM rescue bundle boots live (T8d) with EDAC/DMI/PTP collectors. NFS persistence is blocked: the vendor kernel has no NFSD and the Ganesha fallback failed for the same reason — needs a compatible kernel. The rescue bundle now has an opt-in iSCSI work-storage path (tgt) with package staging and runtime verification hooks, but it is off and has never mounted or persisted data on a real target. |
 | M5 | GUI overhaul with video+HID parity | **Deployed** | The full tabbed UI exists and is in daily use (dashboard, rack 2D/3D, Control/Boot/Media/Inventory/Diagnose/Activity). "Video+HID parity" is unmet: video depends on the missing capture path (P2) or the BMC console fallback (now hardened, see D1), and HID has never driven a real target (P3/P4). |
-| M6 | BMC power + sensors + SEL where present | **Live** (X9) | Power timing, SOL (GRUB/BIOS setup), sensors, events all live on the X9 since 2026-12-15. Exceeds spec: X9 virtual-media insert/eject passed live; on the X10 the approved acceptance pass 2026-12-18 verified fan-mode and duty writes with restoration, console RFB transport, and a hub-driven mount/arm/reset boot into a RAM-disk image (plans/X10-LIVE-VERIFICATION-2026-12-18.md). Open: X9 refuses fan-duty writes; no non-Supermicro vendor seen live. |
+| M6 | BMC power + sensors + SEL where present | **Live** (X9) | Power timing, SOL (GRUB/BIOS setup), sensors, events all live on the X9 since 2026-12-15. Exceeds spec: X9 virtual-media insert/eject passed live; on the X10 the approved acceptance pass 2026-12-18 verified fan-mode and duty writes with restoration, console RFB transport, and a hub-driven mount/arm/reset boot into a RAM-disk image (plans/X10-LIVE-VERIFICATION-2026-12-18.md). The panel power endpoint's authorization chain verified live on production 2026-12-18 (issue #6). Open: X9 refuses fan-duty writes; no non-Supermicro vendor seen live. |
 | M7 | Agent observe → triage → one playbook + CMOS approval gate | **Built**, partially live | Triage, supervised playbooks, one-use approvals and the audit trail exist and ran read-only steps live on the hub. Not yet closed: screen interpretation of a live frame (T11), the hung-host recovery playbook's first real run (T12), CMOS gate on real pins (blocked with M2). |
-| M8 | Evaluation: TTR for 2 injected faults + triage first-test correctness | **Not built** | Neither fault-injection run has happened; both need the capture/HID/GPIO hardware paths above. This is the semester deliverable most at risk. |
+| M8 | Evaluation: TTR for 2 injected faults + triage first-test correctness | **Partial** | Offline scoring now separates hardware and replay first-test accuracy and includes a synthetic won't-boot replay through the real triage rules. Neither live fault-injection run has happened; both need the capture/HID/GPIO hardware paths above. This is the semester deliverable most at risk. |
 
 **MVP verdict: the software side is essentially complete except M8; the binding gaps are physical — capture hardware, HID-to-target, opto GPIO wiring, and a kernel that can export NFS.**
 
@@ -76,12 +76,12 @@ both **Live** today.
 
 | ID | Deliverable | Degree | Notes |
 |---|---|---|---|
-| S1 | USB-NCM cable-free PXE | **Partial** | Profile-switch software exists and is off; no target has ever enumerated the NCM function. |
+| S1 | USB-NCM cable-free PXE | **Partial** | Profile-switch software exists and is off; no target has ever enumerated the NCM function. Read-only hub/target probes and a dated firmware-compatibility matrix with the endpoint budget now exist, but X9/X10 enumeration and boot evidence are still uncollected. |
 | S2 | Redfish dump + fan thermal policy | **Partial** | Thermal policy built (D4); the Redfish probe has never run on a real Redfish BMC (the X9 has none). |
 | S3 | CAD SVG + memory-finding highlight | **Built** | Map API + SVG rendering + exact-match highlighting done; no reviewed X9 board map installed, so it has never displayed a real board. |
-| S4 | USB thermal camera preview | **Built**, unmerged | Implemented on `claude/s4-thermal-camera` (service, `src/thermal_camera.cpp`, UI, tests — committed 2026-12-17, pushed). Not yet merged to `main`; no live camera verification. |
+| S4 | USB thermal camera preview | **Built** | Merged in `main`: opt-in loopback sidecar, kvm-web relay, Thermal tab, monitor alerts, agent tool and tests. It has run only against the simulated camera; the USB backend and temperature accuracy are unverified on a real camera. |
 | S5 | 5G + WireGuard failover | **Partial** | kvm-uplink + API + docs built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
-| S6 | Agent remote VLM | **Built** | `read_screen` (blank detection, cache, rate limits) integrated into recovery/diagnostics/Servers page. Fake-tested only — never run on a real X9 screenshot. |
+| S6 | Agent remote VLM | **Built** | `read_screen` (blank detection, cache, rate limits) integrated into recovery/diagnostics/Servers page, with an offline labeled synthetic-frame replay harness. Never run on a real X9 screenshot. |
 | S7 | BIOS optimize mode | **Built** | Profiles, comparison, change plans, admin-only approval. Off by default, untested on hardware. |
 | S8 | `/site` rack map | **Built** | 2D scale elevation + 3D aisle walk with live state/power, versioned admin editing. Never laid out for the real rack. |
 | S9 | Dual LUN / ACM gadget extras | **Not built** | |
@@ -103,12 +103,12 @@ one-paragraph version: of the original 13, one is fully done (12 datacenter scie
 are built-and-awaiting-hardware or live acceptance (2, 3, 9, 10, 11, 13 in part), four are
 partial with specific named blockers (1 persistence/kernel, 5 evaluation, 7 kernel, 8
 slot-map), one is nearly unstarted (6 USB-NCM). Gaps visible only at criterion level and
-worth not losing: serial-over-LAN has no UI surface though it works through IPMI and MCP
-(feature 2); the UI's panel-visibility flags only stopped hardcoding false on
-2026-12-18 — panels acting on them is unverified end-to-end (feature 13); memtest86+ and Clonezilla
-have never been live-booted though Alpine and installers have (feature 1); and no
-memtest-to-slot agent playbook exists though the diagnostic pipeline around it is built
-(feature 8).
+worth not losing: serial-over-LAN now has an offline-tested browser surface but has not
+been verified through that UI on a real target (feature 2); the UI's panel-visibility flags
+only stopped hardcoding false on 2026-12-18 — panels acting on them is unverified end-to-end
+(feature 13); memtest86+ and Clonezilla have never been live-booted though Alpine and
+installers have (feature 1); and memtest evidence parsing plus reviewed-map draft filling
+exists, but no end-to-end memtest-to-slot agent playbook does (feature 8).
 
 ## Hardware branch — nothing fabricated
 
@@ -141,12 +141,12 @@ physical hardware verification — remains the same shape.
 
 ## What this means for prioritization
 
-1. **M8 evaluation is the only binding MVP row with zero progress**, and it depends on
-   capture + HID + GPIO hardware, not more software.
+1. **M8 evaluation still has no live evidence**, and it depends on capture + HID + GPIO
+   hardware, not more software.
 2. The highest-leverage single hardware item is the **capture path** (P2): it gates M5
    parity, M7 live screen interpretation, S6 verification, and both M8 fault runs.
-3. Software-only items that could close without physical access: X10DRU fan-control and
-   vmedia live tests (remote, but they touch a live server), S6 screen-read on a real X9
-   screenshot (remote, read-only), merging the thermal camera branch (S4).
+3. Software-only items that could close without new physical access: S6 screen-read on a real X9
+   screenshot (remote, read-only) and browser-path verification of the new serial console surface.
+   The thermal camera branch is now merged; choosing and calibrating the camera is physical work.
 4. NFS persistence (M4) is blocked on a kernel replacement decision, which is a
    platform risk item worth deciding explicitly rather than rediscovering.
