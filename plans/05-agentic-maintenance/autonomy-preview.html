@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>Agent permissions · KVM Hub</title>
+<style>
+*{box-sizing:border-box}body{background:#10191f;color:#edf6f6;margin:0;font:16px/1.5 system-ui}main{max-width:1140px;margin:auto;padding:36px 4vw}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #384952;padding-bottom:20px}b,small{letter-spacing:1.4px;font-size:12px;color:#89e4cd}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.15;letter-spacing:-1px;margin:30px 0 8px}h2{margin:0 0 16px;font-size:21px}p{margin:4px 0 20px;color:#b7c9d1}
+.grid{display:grid;grid-template-columns:minmax(270px, .88fr) 1.2fr;gap:22px;align-items:start}
+section{background:#18252d;padding:24px;border-radius:14px;border:1px solid #354650;min-width:0}
+label{display:block;margin:13px 0;color:#d8e5e9;font-size:15px}select,button{font:inherit;color:inherit;border:1px solid #48606c;background:#101b22;border-radius:7px;padding:10px}select{display:block;width:100%;margin-top:5px}
+button{cursor:pointer;padding:8px 14px}button:hover{border-color:#89e4cd}input{accent-color:#80dec8;width:17px;height:17px;vertical-align:middle;margin:0 8px 3px 0}
+hr{border:0;border-top:1px solid #344652;margin:20px 0}.action{padding:14px 0;border-top:1px solid #344652}.action p{font-size:14px;margin:4px 0 0}.tag{padding:3px 9px;font-size:13px;border-radius:5px;font-weight:650;background:#364752}.Run{background:#19483e;color:#aaf4da}.Ask{background:#524323;color:#ffdf99}.Stop{background:#503335;color:#ffb9b6}
+#summary{font-size:15px;color:#8de8d0;margin-bottom:18px}#pause{color:#ffc4ba}footer{margin:22px 0;font-size:14px;color:#abc0cb}
+@media(max-width:780px){.grid{grid-template-columns:1fr}section{padding:18px}}
+</style>
+<main><header><b>KVM HUB &nbsp; / &nbsp; AGENT SETTINGS</b><span>Offline preview · No network or saved changes</span></header>
+<h1>What can the agent handle?</h1><p>Try a policy for one server. Compare what runs automatically, what waits for you and what stays blocked.</p>
+<div class="grid"><section><h2>Delegation</h2>
+<form id="prefs">
+<label>Server and access limit<select id="server"><option value="x10">X10 · control</option><option value="x9">X9 · read only</option><option value="lab">Lab spare · full</option></select></label>
+<label>Agent access ceiling<select id="cap"><option value="0">Read</option><option value="1" selected>Control</option><option value="2">Full</option></select></label>
+<label>Permission for this server<select id="mode"><option value="off">No delegation</option><option value="observe">Diagnose and report</option><option value="assist">Diagnose and request approval</option><option value="delegate">Run selected tasks</option></select></label>
+<label>Run started by<select id="trigger"><option value="chat">Operator in chat</option><option value="timer">Scheduled health check</option><option value="admin">Administrator in chat</option></select></label>
+<label><input type="checkbox" id="schedule">Allow scheduled work for this server</label>
+<div id="extras" hidden><hr><small>PREAPPROVED TASKS</small>
+<label><input type="checkbox" id="led">Blink identify LED for 15 seconds</label>
+<label><input type="checkbox" id="power">Power on after a planned shutdown</label>
+<p>Requires an armed start window, confirmed off state and no active maintenance lock.</p>
+<label>Allowed changes per run<select id="budget"><option value="1">One</option><option value="2">Two</option></select></label></div>
+<hr><small>SIMULATE CONDITIONS</small>
+<label>Current evidence<select id="condition"><option value="ok">Fresh checks · planned start due</option><option value="stale">Health evidence is stale</option><option value="window">Outside the change window</option><option value="busy">Operator has taken control</option><option value="decline">User declined power on</option><option value="expired">Grant expired</option></select></label>
+<div class="row"><button type="reset">Reset preview</button><button id="pause" type="button" aria-pressed="false">Pause all</button></div>
+</form></section>
+<section aria-live="polite"><small>SIMULATED RUN</small><h2 id="heading">X10</h2><div id="summary"></div><div id="results"></div></section></div>
+<footer>Illustrative settings only. The simulated scheduler uses the selected access ceiling and target cap. A live grant would also require a current authorizing account, an exact server identity, an expiry and a durable audit record.</footer></main>
+<script id="policy">
+const actions=[
+ ['health','Check sensors and event log',0],
+ ['report','Draft diagnosis and next steps',0],
+ ['power','Start a planned, powered-off host',1],
+ ['led','Blink chassis LED for 15 seconds',1],
+ ['reset','Reset an unresponsive host',1],
+ ['clear','Archive and clear the event log',2],
+ ['settings','Expand the agent’s own permissions',2]
+];
+function preview(p){
+ let remaining=Number(p.budget);
+ const cap=Math.min(({x9:0,x10:1,lab:2})[p.server],Number(p.cap),p.trigger==='chat'?1:2);
+ return actions.map(([id,title,level])=>{
+  const result=(state,why)=>({id,title,state,why});
+  const stop=why=>result('Stop',why);
+  if(p.paused)return stop('All agent work is paused.');
+  if(p.mode==='off')return stop('No permission has been delegated.');
+  if(p.trigger==='timer'&&!p.schedule)return stop('Scheduled runs are disabled.');
+  if(p.condition==='expired')return stop('The grant has expired.');
+  if(id==='settings')return stop('Only a person can grant more access.');
+  if(level>cap)return stop('Exceeds the effective access limit.');
+  if(p.condition==='decline'&&id==='power')return stop('A decline is final for this request.');
+  if(!level)return result('Run',id==='health'?'Read this server again before making a decision.':'Summarize local evidence. No screen or external model access.');
+  if(p.mode==='observe')return stop('This policy permits diagnosis only.');
+  if(p.condition==='busy')return stop('Manual control suspends changes.');
+  if(p.condition==='stale')return stop('Collect fresh evidence and evaluate again.');
+  if(p.condition==='window')return stop('Wait for an authorized change window.');
+  if(id==='reset'||id==='clear')return result('Ask','A person must approve this exact action after reviewing evidence.');
+  if(p.mode!=='delegate'||!p[id])return result('Ask','No matching automatic permission.');
+  if(!(remaining>0))return stop('The automatic change budget is exhausted.');
+  remaining--;
+  return result('Run',id==='power'?'One attempt. Verify the power state and OS heartbeat.':'A timed blink only. Forced illumination is excluded.');
+ });
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);
+let paused=false;
+function draw(){
+ const p={paused};
+ for(const e of $('prefs').elements)if(e.id)p[e.id]=e.type==='checkbox'?e.checked:e.value;
+ $('extras').hidden=p.mode!=='delegate';
+ $('pause').textContent=paused?'Resume preview':'Pause all';
+ $('pause').setAttribute('aria-pressed',String(paused));
+ $('heading').textContent=$('server').selectedOptions[0].textContent;
+ const rows=preview(p);
+ $('summary').textContent=['Run','Ask','Stop'].map(s=>s+' '+rows.filter(x=>x.state===s).length).join('   /   ');
+ $('results').replaceChildren(...rows.map(x=>{
+  const row=document.createElement('div');row.className='action';
+  const line=document.createElement('div');line.className='row';line.textContent=x.title;
+  const tag=document.createElement('span');tag.className='tag '+x.state;tag.textContent=x.state;line.append(tag);
+  const why=document.createElement('p');why.textContent=x.why;row.append(line,why);return row;
+ }));
+}
+$('prefs').onchange=draw;
+$('prefs').onreset=()=>{paused=false;queueMicrotask(draw)};
+$('pause').onclick=()=>{paused=!paused;draw()};
+draw();
+</script></html>

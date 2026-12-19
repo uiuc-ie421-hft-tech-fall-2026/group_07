@@ -1,4 +1,5 @@
 """Static checks on the systemd units in system/: what each sandbox lets the service reach."""
+import os
 import unittest
 from pathlib import Path
 
@@ -39,6 +40,27 @@ class ProtectHomeTest(unittest.TestCase):
                 for value in settings.get("ProtectHome", []):
                     self.assertIn(value, ("read-only", "no", "false"),
                                   f"{path.name} hides /home from a service that may run from a checkout there")
+
+
+class StartCommandTest(unittest.TestCase):
+    def test_every_script_a_unit_runs_is_executable(self):
+        # systemd runs the command itself, so a script without the executable bit fails the unit
+        # (203/EXEC). A release activation sets the bit on scripts/*.sh; a checkout that install.sh
+        # links to /opt/pikvm has only the bits the repository records.
+        checked = 0
+        for path in units():
+            settings = unit_settings(path)
+            for key in ("ExecStart", "ExecStartPre", "ExecStartPost", "ExecStopPost"):
+                for value in settings.get(key, []):
+                    command = (value.lstrip("-+!@:").split() or [""])[0]
+                    if not command.startswith("/opt/pikvm/scripts/"):
+                        continue
+                    script = ROOT / command[len("/opt/pikvm/"):]
+                    checked += 1
+                    with self.subTest(unit=path.name, script=script.name):
+                        self.assertTrue(script.is_file(), f"{path.name} runs {command}, which is not in the repository")
+                        self.assertTrue(os.access(script, os.X_OK), f"{path.name} runs {command}, which is not executable")
+        self.assertTrue(checked, "no unit runs a script from /opt/pikvm/scripts")
 
 
 class RunFolderTest(unittest.TestCase):

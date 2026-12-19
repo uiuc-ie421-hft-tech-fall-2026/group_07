@@ -553,6 +553,17 @@ class RecoveryApiTest(GatewayCase):
         decide = {"conversation": session["conversation"], "approve": True,
                   "proposal": conversation["awaiting"]["id"], "digest": conversation["awaiting"]["digest"]}
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, viewer)[0], 403)
+        # Only a JSON true or false is a decision. Any other value used to count as one: "false" approved.
+        for answer in ("false", "no", "true", 0, 1, None, [], {"approve": False}):
+            with self.subTest(approve=answer):
+                self.assertEqual(
+                    self.json_request("POST", "/hub/api/agent/decide", {**decide, "approve": answer}, op),
+                    (400, {"error": "approve must be true or false"}))
+        self.assertEqual(self.json_request("POST", "/hub/api/agent/decide",
+                                           {"conversation": session["conversation"]}, op)[0], 400)
+        self.assertFalse(self.reset_sent())
+        state = self.json_request("GET", "/hub/api/agent/recovery", headers=viewer)[1]
+        self.assertEqual(state["sessions"][0]["state"], "awaiting_approval")   # still waiting for a real answer
         self.assertEqual(self.json_request("POST", "/hub/api/agent/decide", decide, op)[0], 200)
         session = self.wait_for(lambda: next(
             (s for s in self.json_request("GET", "/hub/api/agent/recovery", headers=viewer)[1]["sessions"][:1]

@@ -10,6 +10,17 @@ echo "----------------------------------------"
 
 if [[ "${KVM_CAPTURE_MODE:-local}" == "remote" ]]; then
     echo "Remote capture mode: starting hub receiver"
+    # mediamtx-remote.yml lets only this hub read the stream. Who may publish it comes from
+    # /etc/kvm/capture-hub.env, handed to MediaMTX as its override for the hdmi path's publishIPs.
+    publishers="${KVM_CAPTURE_NODE_IP:-}"
+    publishers="${publishers//[[:space:]]/}"
+    if [[ -n "$publishers" ]]; then
+        echo "Only $publishers may publish the console video (KVM_CAPTURE_NODE_IP)"
+        export MTX_PATHS_HDMI_PUBLISHIPS="$publishers"
+    elif [[ -z "${MTX_PATHS_HDMI_PUBLISHIPS:-}" ]]; then
+        echo "WARNING: KVM_CAPTURE_NODE_IP is not set in /etc/kvm/capture-hub.env:" \
+             "any host that can reach port 8554 can publish the console video" >&2
+    fi
     exec "$PROJECT_ROOT/bin/mediamtx" "$PROJECT_ROOT/config/mediamtx-remote.yml"
 fi
 

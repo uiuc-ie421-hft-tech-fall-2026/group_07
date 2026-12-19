@@ -2137,7 +2137,10 @@ document.addEventListener("DOMContentLoaded", async () => {
           driveStatus.textContent = prevText;
           return;
         }
-        alert("The disk client has changed since this drive list was loaded. Check the new list, then mount again.");
+        // "unlisted": the same client no longer offers that drive (unplugged, or now in use there).
+        alert(data.error === "unlisted"
+          ? "That drive is no longer in the disk client's list. Check the new list, then mount again."
+          : "The disk client has changed since this drive list was loaded. Check the new list, then mount again.");
         driveListRetries = 0;
         await refreshDrives();
         return;

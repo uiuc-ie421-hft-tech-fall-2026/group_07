@@ -1,4 +1,6 @@
-# Remote publisher mode. Restrict port 8554 to the private capture-node link.
+# Remote publisher mode: a capture node publishes the console video to this hub over RTSP/TCP on
+# port 8554. Keep that port on the private capture-node link as well: the address rules under
+# paths are the only check MediaMTX makes here, and the stream is not encrypted.
 webrtcAddress: 127.0.0.1:8889
 rtspAddress: :8554
 rtspTransports: [tcp]
@@ -10,3 +12,14 @@ webrtcAdditionalHosts: []
 
 paths:
   hdmi:
+    # Only the hub itself reads the stream: kvm-remote-snapshot over RTSP, and Caddy's signed-in
+    # WHEP proxy for browsers. Both connect from loopback. Caddy must stay out of
+    # webrtcTrustedProxies, or MediaMTX would judge each viewer by the browser's address.
+    readIPs: ['127.0.0.1', '::1']
+    # Who may publish is publishIPs, which scripts/start_stream.sh sets from KVM_CAPTURE_NODE_IP
+    # in /etc/kvm/capture-hub.env (as MTX_PATHS_HDMI_PUBLISHIPS). Unset, any address may publish.
+    #
+    # MediaMTX 1.15 logs these per-path settings as deprecated in favour of authInternalUsers.
+    # They stay because an environment variable cannot fill that list on the bundled 1.15.3,
+    # and MediaMTX refuses a file that uses both forms. Keep at least one setting under hdmi:
+    # that version crashes on an environment override for a path with none.
