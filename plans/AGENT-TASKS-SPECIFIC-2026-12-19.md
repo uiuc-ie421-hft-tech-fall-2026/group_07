@@ -1665,7 +1665,7 @@
 
 <a id="opt03"></a>
 
-- [ ] **OPT03 · Bound the Android IR alternative** · P3 · No preceding task
+- [x] **OPT03 · Bound the Android IR alternative** · P3 · No preceding task
   - **Open** — [`../plans/09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md`](09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md) · [`docs/THERMAL-CAMERA.md`](../group_07_project-main/docs/THERMAL-CAMERA.md) · [Short card](AGENT-TASKS-2026-12-19.md#opt03)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_thermal_camera.SourceTest`
   - **Implement** — Review `../plans/09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md` only for a chosen camera lacking native support. Compare USB passthrough, radiometric access, app permissions and export controls. Keep an unsupported result valid.
@@ -1673,6 +1673,7 @@
   - **Check the result** — An RGB screenshot or vendor color scale alone fails the temperature-data requirement. A permitted offline sample must retain dimensions, units and reference values across export. Record unknown capabilities as blockers and leave the path parked.
   - **Verify** — Using documented capabilities or an isolated fixture, distinguish an image preview from actual temperature samples. No app account or external upload assumed.
   - **Write up** — R3 feasibility or stop decision.
+  - **Result · 2026-12-19** — [Issue #126](https://github.com/ShadoHax/ie421fa26/issues/126) updates [04-android-ir-emulator-stretch.md](09-telemetry-thermal-cad/04-android-ir-emulator-stretch.md) with a path matrix, reopen evidence checklist and footer decision: emulator USB is unsupported/fragile, Genymotion is not an arm64-SBC or offline-account-free product path, the closed vendor application is excluded as a dependency, and open Tiny1-C Android applications are only possible side-channel evidence sources after exact-camera validation. The existing isolated parser check distinguishes documented bottom-half 1/64 K samples from malformed streams; `test_thermal_camera.SourceTest` passed 5/5 offline. No hardware capability is claimed.
 
 <a id="opt04"></a>
 
