@@ -311,13 +311,10 @@
       });
     } else {
       control = el("input", { id, type: field.type === "int" ? "number" : "text", min: field.min, max: field.max,
-        spellcheck: "false", value: initial });
+        spellcheck: "false", value: initial, placeholder: field.placeholder });
     }
     control.dataset.field = field.field;
     control.dataset.initial = initial;
-    const touched = () => { control.dataset.touched = "1"; };
-    control.addEventListener("input", touched);
-    control.addEventListener("change", touched);
     const label = el("label", { class: "hw-field", for: id });
     label.appendChild(el("span", {}, field.label));
     label.appendChild(control);
@@ -328,7 +325,7 @@
     const values = {};
     container.querySelectorAll("[data-field]").forEach((control) => {
       const raw = control.value.trim();
-      if (raw === "" || (raw === (control.dataset.initial || "") && !control.dataset.touched)) return;
+      if (raw === "" || raw === (control.dataset.initial || "")) return;
       values[control.dataset.field] = control.getAttribute("type") === "number" ? Number(raw) : raw;
     });
     return values;
@@ -344,7 +341,9 @@
     const fields = el("div", { class: "hw-fields" });
     question.fields.forEach((field) => {
       const shown = Object.assign({}, field);
-      if (field.field === "psu_expected" && shown.value === null && question.suggested) shown.value = question.suggested;
+      if (field.field === "psu_expected" && shown.value === null && question.suggested) {
+        shown.placeholder = String(question.suggested);
+      }
       fields.appendChild(input(shown));
     });
     box.appendChild(fields);

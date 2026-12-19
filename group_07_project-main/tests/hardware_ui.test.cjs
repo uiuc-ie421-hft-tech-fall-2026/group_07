@@ -159,22 +159,25 @@ test("an admin confirms the guess with the profile's version; a viewer reads onl
   assert.equal(walk(viewer.body, (node) => node.tag === "button" && /Save|Don't know|Confirm|Look up/.test(node.textContent)).length, 0);
 });
 
-test("a chassis suggestion fills the bay count but never the intended count", async () => {
+test("a chassis suggestion stays a placeholder and never fills the intended count", async () => {
   const view = VIEW(true);
   view.questions[0].suggested = 2;
+  Object.assign(view.questions[0], { guess: null, guess_source: null, state: "unknown" });
   view.questions[0].fields.forEach((field) => { field.value = null; });
   const h = load(view);
   await h.ui.openPanel("x9-lab");
   await settle();
   const inputs = Object.fromEntries(walk(h.body, (node) => node.dataset.field)
     .map((node) => [node.dataset.field, node.attributes.value]));
-  assert.equal(inputs.psu_expected, "2");
+  assert.equal(inputs.psu_expected, "");
+  assert.equal(walk(h.body, (node) => node.dataset.field === "psu_expected")[0].attributes.placeholder, "2");
   assert.equal(inputs.psu_desired, "");
 });
 
 test("saving only intent does not make the untouched bay estimate manual", async () => {
   const view = VIEW(true);
   view.questions[0].suggested = 2;
+  Object.assign(view.questions[0], { guess: null, guess_source: null, state: "unknown" });
   view.questions[0].fields.forEach((field) => { field.value = null; });
   const h = load(view);
   await h.ui.openPanel("x9-lab");
@@ -189,9 +192,29 @@ test("saving only intent does not make the untouched bay estimate manual", async
   assert.deepEqual(post.body.values, { psu_desired: 1 });
 });
 
+test("an unchanged or undone bay count is not submitted with the intent", async () => {
+  const view = VIEW(true);
+  Object.assign(view.questions[0], { guess: null, guess_source: null, state: "unknown" });
+  const h = load(view);
+  await h.ui.openPanel("x9-lab");
+  await settle();
+  const inputs = walk(h.body, (node) => node.dataset.field);
+  inputs.forEach((node) => { node.value = node.attributes.value || ""; });
+  const bays = inputs.find((node) => node.dataset.field === "psu_expected");
+  bays.value = "3";
+  bays.value = "2";
+  inputs.find((node) => node.dataset.field === "psu_desired").value = "1";
+  const save = walk(h.body, (node) => node.tag === "button" && node.textContent === "Save")[0];
+  await save.listeners.click();
+  await settle();
+  const post = h.calls.find((call) => call.method === "POST" && call.url.endsWith("/answer"));
+  assert.deepEqual(post.body.values, { psu_desired: 1 });
+});
+
 test("retyping the suggested bay count saves it", async () => {
   const view = VIEW(true);
   view.questions[0].suggested = 2;
+  Object.assign(view.questions[0], { guess: null, guess_source: null, state: "unknown" });
   view.questions[0].fields.forEach((field) => { field.value = null; });
   const h = load(view);
   await h.ui.openPanel("x9-lab");
@@ -200,7 +223,6 @@ test("retyping the suggested bay count saves it", async () => {
   inputs.forEach((node) => { node.value = node.attributes.value || ""; });
   const bays = inputs.find((node) => node.dataset.field === "psu_expected");
   bays.value = "2";
-  bays.listeners.input();
   inputs.find((node) => node.dataset.field === "psu_desired").value = "1";
   const save = walk(h.body, (node) => node.tag === "button" && node.textContent === "Save")[0];
   await save.listeners.click();
