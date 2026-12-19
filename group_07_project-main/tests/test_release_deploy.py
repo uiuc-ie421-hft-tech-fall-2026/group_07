@@ -341,6 +341,19 @@ class ActivateReleaseTest(unittest.TestCase):
         self.assertEqual((self.tmp / "units" / "kvm-thermal-camera.service").read_text(), local_text)
         self.assertNotIn("disable --now kvm-thermal-camera.service", self.log.read_text().splitlines())
 
+    def test_snapshot_failure_before_activation_preserves_local_unit_edits(self):
+        self.run_script(str(self.make_tree(self.tmp / "before-snapshot-old")), "aaa")
+        local_text = "[Service]\nEnvironment=LOCAL_HUB=1\n"
+        (self.tmp / "units" / "kvm-hub.service").write_text(local_text)
+        self.log.write_text("")
+        self.env["TMPDIR"] = str(self.tmp / "missing-tmpdir")
+
+        result = self.run_script(str(self.make_tree(self.tmp / "before-snapshot-new", hub="v2")), "bbb", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.running(), self.tmp / "releases" / "aaa")
+        self.assertEqual((self.tmp / "units" / "kvm-hub.service").read_text(), local_text)
+        self.assertFalse(any(line.startswith(("restart ", "disable ", "enable ")) for line in self.log.read_text().splitlines()))
+
     def test_first_release_switches_link_and_keeps_old_tree(self):
         src = self.make_tree(self.tmp / "incoming-a", hub="v1", binary="bin1")
         self.run_script(str(src), "aaa")

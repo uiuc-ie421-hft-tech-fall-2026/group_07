@@ -643,11 +643,13 @@ migrate_uploads "$OLD"
 echo "Switching $LINK: ${OLD:-nothing} -> $DEST"
 prepare_video_config
 note_active
+# Snapshot before the link, previous-release marker or any unit changes. If this
+# preparation itself fails, activation has not started and there is nothing to roll back.
+snapshot_unit_state "$DEST"
 PREVIOUS=$(cat "$RELEASES/previous" 2>/dev/null || true)
 trap switch_back EXIT
 [[ -z "$OLD" ]] || printf '%s\n' "$OLD" > "$RELEASES/previous"
 switch_to "$DEST"
-snapshot_unit_state "$DEST"
 install_units "$DEST"
 restart_changed "$OLD" "$DEST" || switch_back
 verify_running || switch_back
