@@ -6,15 +6,20 @@ const { sourceLabel, psuText, psuTone, infoLabel, fleetLine, guessText, lookupTe
 const { bannerFor } = require("../web/ai_banner.js");
 const { rackInfoLabel } = require("../web/rack.js");
 
-test("power supply lines say detected against expected, and where the count came from", () => {
+test("power supply lines say present against intended, and where the count came from", () => {
   const short = { expected: 2, expected_source: "manual", expected_confirmed: true, detected: 1, ok: 1, fault: 0,
-    warning: 0, text: "1 of 2 detected · 1 OK, 1 not detected" };
-  assert.equal(psuText(short), "Power supplies: 1 of 2 detected · 1 OK, 1 not detected");
+    warning: 0, text: "1 of 2 intended supplies present · 1 OK, 1 not detected" };
+  assert.equal(psuText(short), "Power supplies: 1 of 2 intended supplies present · 1 OK, 1 not detected");
   assert.equal(psuTone(short), "warn");
   const guessed = { ...short, expected_source: "ai", expected_confirmed: false };
-  assert.equal(psuText(guessed), "Power supplies: 1 of 2 detected · 1 OK, 1 not detected (expected count: AI guess, unconfirmed)");
+  assert.equal(psuText(guessed), "Power supplies: 1 of 2 intended supplies present · 1 OK, 1 not detected (intended count: AI guess, unconfirmed)");
   assert.equal(psuTone({ expected: 2, detected: 2, ok: 1, fault: 1 }), "fault");
   assert.equal(psuTone({ expected: null, detected: 1, ok: 1, fault: 0 }), "ok");
+  assert.equal(psuTone({ desired: 2, detected: 1, ok: 1, fault: 0 }), "warn");
+  const single = { expected: 1, detected: 1, ok: 1, fault: 0, assessment: "intentional_single",
+    text: "1 of 1 intended supply present · 1 OK, 1 not detected" };
+  assert.equal(psuText(single), "Power supplies: 1 of 1 intended supply present · 1 OK, 1 not detected (intentional single supply)");
+  assert.equal(psuTone(single), "ok");
   assert.equal(psuText({ error: "no answer" }), "Power supplies: not readable (no answer)");
   assert.equal(psuTone({ error: "no answer" }), "unknown");
   assert.equal(psuText(null), "");
@@ -26,7 +31,7 @@ test("the info marker, fleet line and badges", () => {
   assert.equal(infoLabel({ open: 0 }), "");
   assert.equal(infoLabel(undefined), "");
   assert.equal(fleetLine({ power_supplies: { servers_with_fault: 1, servers_short: 2 }, info_needed: 1 }),
-    "1 server with a power supply fault · 2 servers with fewer power supplies than expected · 1 server needs info from an admin");
+    "1 server with a power supply fault · 2 servers with fewer power supplies than intended · 1 server needs info from an admin");
   assert.equal(fleetLine({ power_supplies: {}, info_needed: 0 }), "");
   assert.equal(sourceLabel({ source: "ai", state: "guessed" }), "AI guess · unconfirmed");
   assert.equal(sourceLabel({ source: "ai", state: "known", confirmed: true }), "AI guess · confirmed");
@@ -101,10 +106,12 @@ function load(view, replies = {}) {
 }
 
 const VIEW = (canEdit) => ({ server: "x9-lab", version: 3, can_edit: canEdit, info_needed: 1, notes: [], skipped: [],
-  lookup: {}, fields: { psu_expected: { label: "Power supply bays", value: 2, source: "ai", state: "guessed" } },
+  lookup: {}, fields: { psu_expected: { label: "Power supply bays", value: 2, source: "ai", state: "guessed" },
+    psu_desired: { label: "Power supplies intended", value: null, source: null, state: "unknown" } },
   questions: [{ id: "psu_expected", prompt: "How many power supplies should x9-lab have?", help: "Count the bays.",
     guess: 2, guess_source: "ai", state: "guessed",
-    fields: [{ field: "psu_expected", label: "Power supply bays", type: "int", min: 1, max: 8, value: 2 }] }] });
+    fields: [{ field: "psu_expected", label: "Power supply bays", type: "int", min: 1, max: 8, value: 2 },
+      { field: "psu_desired", label: "Power supplies intended", type: "int", min: 1, max: 8, value: null }] }] });
 
 test("a card gets the power supply line and the info marker; no marker without open questions", () => {
   const { ui } = load(VIEW(true));
@@ -113,13 +120,13 @@ test("a card gets the power supply line and the info marker; no marker without o
   title.className = "fleet-card-title";
   card.appendChild(title);
   ui.decorateCard(card, { name: "x9-lab", info_needed: { open: 2 }, power_supplies: { expected: 2, expected_source: "manual",
-    expected_confirmed: true, detected: 1, ok: 1, text: "1 of 2 detected · 1 OK, 1 not detected",
+    expected_confirmed: true, detected: 1, ok: 1, text: "1 of 2 intended supplies present · 1 OK, 1 not detected",
     supplies: [{ name: "PS1 Status", status: "ok" }, { name: "bay 2 (no sensor)", status: "not_detected" }] } });
   const marker = walk(title, (node) => node.className === "info-needed-btn")[0];
   assert.ok(marker, "info marker");
   assert.match(marker.attributes["aria-label"], /Info needed: 2 questions about x9-lab/);
   const shown = text(card);
-  assert.match(shown, /Power supplies: 1 of 2 detected · 1 OK, 1 not detected/);
+  assert.match(shown, /Power supplies: 1 of 2 intended supplies present · 1 OK, 1 not detected/);
   assert.match(shown, /bay 2 \(no sensor\): Not detected/);
 
   const quiet = richElement("article");
@@ -149,6 +156,19 @@ test("an admin confirms the guess with the profile's version; a viewer reads onl
   assert.match(shown, /ask an admin/);
   assert.match(shown, /How many power supplies should x9-lab have\?/);
   assert.equal(walk(viewer.body, (node) => node.tag === "button" && /Save|Don't know|Confirm|Look up/.test(node.textContent)).length, 0);
+});
+
+test("a chassis suggestion fills the bay count but never the intended count", async () => {
+  const view = VIEW(true);
+  view.questions[0].suggested = 2;
+  view.questions[0].fields.forEach((field) => { field.value = null; });
+  const h = load(view);
+  await h.ui.openPanel("x9-lab");
+  await settle();
+  const inputs = Object.fromEntries(walk(h.body, (node) => node.dataset.field)
+    .map((node) => [node.dataset.field, node.attributes.value]));
+  assert.equal(inputs.psu_expected, "2");
+  assert.equal(inputs.psu_desired, "");
 });
 
 test("BMC population uses physical capacity only when independently known", () => {

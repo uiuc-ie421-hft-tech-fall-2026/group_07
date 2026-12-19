@@ -637,10 +637,11 @@
 
 <a id="inv06"></a>
 
-- [ ] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
+- [x] **INV06 · Separate expected PSU redundancy from installed count** · P2 · No preceding task
   - **Implement** — In `services/kvm-hub/hardware_profile.py` and `services/kvm-mcp/psu.py` propose an optional reviewed desired count. Keep actual bays and presence independent. Update `web/hardware_ui.js` only after the shape is agreed.
   - **Verify** — `make test-hardware-profile` and `node --test tests/hardware_ui.test.cjs`. Test intentional single, missing required second, stale profile, numbering disagreement, input lost and clear. Live faults always take precedence.
   - **Write up** — Expectation, presence and severity table.
+  - **Result · 2026-12-19** — [#98](https://github.com/ShadoHax/ie421fa26/issues/98) separates `psu_desired` (reviewed intended installed count) from `psu_expected`/`bay_count` (chassis capacity), `installed`/`detected` presence and per-supply health. Offline fixtures cover lost redundancy, intentional single supply, failed supply precedence, unknown intent, stale profile rejection, non-contiguous numbering, input lost and clear, and atomic rejection of intended counts above known bays. `make test-hardware-profile` passed 53 tests; `node --test tests/hardware_ui.test.cjs` passed 9 tests. No deployment or live power-supply acceptance is claimed.
   - [Specific instructions for INV06](AGENT-TASKS-SPECIFIC-2026-12-19.md#inv06)
 
 <a id="inv07"></a>

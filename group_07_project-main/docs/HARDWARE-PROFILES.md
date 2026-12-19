@@ -1,31 +1,65 @@
 # Power supplies and hardware profiles
 
-The Servers page shows, for each server, how many power supplies the BMC sees against how many the
-server should have, and the state of each:
+The Servers page shows, for each server, how many power supplies the BMC sees, how many the
+reviewed deployment intends to have installed, and the state of each bay or sensor:
 
-    Power supplies: 1 of 2 detected · 1 OK, 1 not detected
-    Power supplies: 2 of 2 detected · 1 fault, 1 OK
-    Power supplies: 1 detected (expected count unknown) · 1 OK
+    Power supplies: 1 of 2 intended supplies present · 1 OK, 1 not detected
+    Power supplies: 2 of 2 intended supplies present · 1 fault, 1 OK
+    Power supplies: 1 of 1 intended supply present · 1 OK, 1 not detected (intentional single supply)
+    Power supplies: 1 present in 2 bays (intended count unknown) · 1 OK, 1 not detected
 
-A supply in fault, or fewer supplies than expected, puts the server in attention. It then shows in
-the Servers page's attention list, in the hub monitor's notifications (`fleet-servers.json`) and in
-the agent's fleet summary. The bar under the server counts adds a fleet line, for example "1 server
-with a power supply fault".
+A live supply fault or warning always takes precedence. Otherwise a shortfall against the reviewed
+intended count means lost redundancy; one present supply against an intended count of one is an
+intentional single supply, not a fault. Chassis capacity by itself never proves that missing
+redundancy was intended. With no reviewed intended count, the summary says the intent is unknown.
 
-## Where the expected count comes from
+The summary shape keeps four facts independent:
+
+| Field | Meaning |
+|---|---|
+| `desired`, `desired_source`, `desired_confirmed` | reviewed intended installed supply count; nullable when intent is unknown |
+| `expected`, `expected_source`, `expected_confirmed` | compatibility aliases of the `desired` fields for existing consumers |
+| `installed` (also `detected` for compatibility) | observed installed supplies, counting present supplies even when faulty |
+| `bay_count`, `bay_count_source` | physical chassis bays or slots; nullable when unknown |
+| `supplies[]` | per-bay/per-sensor presence, health, detail, model and provenance |
+
+`assessment` compresses those facts for the UI as `failed_supply`, `degraded_supply`,
+`lost_redundancy`, `intentional_single`, `redundant` or `unknown_intent`. Live faults win before
+the redundancy labels. `numbering_disagreement` is set when supply numbers are not contiguous, so
+the product does not silently renumber PSU2 as bay 1.
+
+| Reviewed intent | Observed presence | Live health | Assessment and severity |
+|---|---|---|---|
+| 2 intended | 1 present | no supply fault or warning | `lost_redundancy`; attention |
+| 1 intended | 1 present | no supply fault or warning | `intentional_single`; no redundancy attention |
+| 2 intended | 2 present | one supply faulty | `failed_supply`; fault attention takes precedence |
+| unknown | any count | no supply fault or warning | `unknown_intent`; no redundancy attention |
+| any intent | any count | input lost or another failure | `failed_supply`; live fault attention takes precedence |
+
+A fault, or fewer installed supplies than the reviewed intent, puts the server in attention. It then
+shows in the Servers page's attention list, in the hub monitor's notifications (`fleet-servers.json`)
+and in the agent's fleet summary. The bar under the server counts adds a fleet line, for example
+"1 server with a power supply fault".
+
+## Where bay count and intent come from
 
 The number of supply bays belongs to the **chassis and its power distribution board**, not to the
 motherboard. The same X9 board ships in single-supply and in redundant chassis. Supermicro chassis
 part numbers with an R before the wattage, such as `CSE-815TQ-R700`, are redundant. The BMC itself
-reports only the supplies it sees. So the count comes from the server's hardware profile, in this
-order:
+reports only the supplies it sees. So the bay count comes from the server's hardware profile, in
+this order:
 
-1. An admin's answer, or a guess an admin confirmed.
+1. An admin's bay answer, or a bay-count guess an admin confirmed.
 2. A Redfish BMC that lists its empty bays (a power supply with `State: Absent`). The length of its
    list is then the number of bays.
-3. An AI guess, shown as "AI guess, unconfirmed".
+3. An AI bay-count guess, shown as unconfirmed capacity evidence only.
 
-With none of these, the summary says "N detected (expected count unknown)". It never invents one.
+The intended installed count is different: it is the reviewed deployment choice stored as
+`psu_desired`. Enter 2 when both supplies are required for redundancy, or 1 when one supply is
+intentional. It is never inferred from a Redfish slot list, SMBIOS population or an AI chassis
+guess. When both facts are known, the profile rejects an intended count greater than the bay count
+before saving; a multi-field edit is checked atomically. Unknown values stay null rather than being
+invented.
 
 ## Reading the supplies
 
@@ -48,7 +82,7 @@ from `ipmitool sensor` (first byte offsets 0 to 7), a reading such as `0x1`, or 
 | fault | failure, input lost, or input lost or out of range |
 | warning | predictive failure, input out of range but present, or configuration error |
 | ok | presence detected and nothing else |
-| not_detected | no presence bit, or a bay expected but with no sensor |
+| not_detected | no presence bit, or a chassis bay with no sensor |
 | unknown | no readable state ("No Reading") |
 
 Recent event-log entries about power supplies add detail ("last event: Failure detected, 11/02").
@@ -58,9 +92,10 @@ state alone decides the status: an old failure that has cleared does not make a 
 ## Hardware profiles
 
 `services/kvm-hub/hardware_profile.py` keeps a few facts per server in
-`<state dir>/hardware-profiles.json`: board, chassis and system model, power supply bays, CPU sockets,
-DIMM slots, maximum memory, PCIe slots, fan headers, BMC generation, whether the fans are stock and
-their RPM range, and whether the VGA is cabled to the hub's capture.
+`<state dir>/hardware-profiles.json`: board, chassis and system model, power supply bays, the
+reviewed intended power supply count, CPU sockets, DIMM slots, maximum memory, PCIe slots, fan
+headers, BMC generation, whether the fans are stock and their RPM range, and whether the VGA is
+cabled to the hub's capture.
 
 Each fact records where it came from:
 
@@ -93,7 +128,8 @@ see the questions read-only, with "ask an admin".
 The starter questions (`QUESTIONS` in `hardware_profile.py`; adding one is one entry):
 
 - the chassis model (the bays depend on it);
-- how many power supplies, with a hint when the chassis part number says redundant ("R");
+- how many power supply bays there are and how many supplies are intended, with a hint when the
+  chassis part number says redundant ("R");
 - the board model, when the FRU and inventory do not name it;
 - "Fans: stock (OEM) assumed. Replaced with non-OEM fans? Enter their RPM range." The stock default
   is a guess, so the question stays open until an admin confirms it, enters a range or skips it;
