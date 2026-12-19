@@ -112,11 +112,11 @@
 
 <a id="rel09"></a>
 
-- [ ] **REL09 · Fix the runbook health checklist** · P0 · After [REL06](#rel06)
+- [x] **REL09 · Fix the runbook health checklist** · P0 · After [REL06](#rel06)
   - **Implement** — In `../AGENTS.md` propose a minimal replacement of the blanket fan-unit check with core service readiness, expected optional units and fan ownership from the sidecar. Separate disabled-at-start from failed. Retain production restrictions. Coordinate protocol edits with the owner.
   - **Verify** — Walk the revised commands against saved REL06 fixtures and a missing core unit. A missing optional camera must not mask a failed web service.
   - **Write up** — Redacted expected output and owner-reviewed protocol diff.
-  - **Offline result · 2026-12-19** — [Issue #71](https://github.com/ShadoHax/ie421fa26/issues/71) proposes core, optional and startup checks in `AGENTS.md`; [fixture comparison](REL09-HEALTH-CHECK-2026-12-19.md) covers missing web, absent optional camera and active-but-disabled sidecar. Owner review and R02 live check remain open.
+  - **Offline result · 2026-12-19** — [Issue #71](https://github.com/ShadoHax/ie421fa26/issues/71) proposes core, optional and startup checks in `AGENTS.md`; [fixture comparison](REL09-HEALTH-CHECK-2026-12-19.md) covers missing web, absent optional camera and active-but-disabled sidecar. The owner approved the merged runbook/`AGENTS.md` diff in [PR #95](https://github.com/ShadoHax/ie421fa26/pull/95); the R02 live check remains open.
   - [Specific instructions for REL09](AGENT-TASKS-SPECIFIC-2026-12-19.md#rel09)
 
 <a id="net"></a>
@@ -854,10 +854,11 @@
 
 <a id="ag02"></a>
 
-- [ ] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
+- [x] **AG02 · Carry target identity across every playbook step** · P0 · After [AG01](#ag01)
   - **Implement** — Implement the selected context in `services/kvm-hub/playbook.py` and `hub.py`. Preserve the existing expected-test check. Store the verified target in the session and refuse a changed target at follow-up, image inspection and verification. Do not infer a new host from the current list.
   - **Verify** — `make test-playbook test-hub-gateway`. Use two BMCs, no explicit server, rename, replacement, local-only observation, takeover during a pending read and a valid second step. Count per-server calls.
   - **Write up** — Session trace showing preflight, first test, verification and stop reasons.
+  - **Result · 2026-12-19** — [Issue #77](https://github.com/ShadoHax/ie421fa26/issues/77) implements one-server target binding (`server`, `inventory_id`, non-secret `endpoint_revision`) across preview, start, follow-up, image inspection and outcome verification, refusing target drift/replacement/switch and keeping unlinked hub-local power LEDs separate from `selected-bmc` evidence. Offline `make test-playbook` (22/22) and `make test-hub-gateway` (180/180) passed; AG03 UI wiring and R10 live acceptance remain open.
   - [Specific instructions for AG02](AGENT-TASKS-SPECIFIC-2026-12-19.md#ag02)
 
 <a id="ag03"></a>
