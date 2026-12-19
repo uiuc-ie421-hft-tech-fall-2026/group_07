@@ -172,7 +172,7 @@ rest of this document measures.
 
 | Original criterion | Degree | Evidence / gap |
 |---|---|---|
-| Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. [#94](https://github.com/ShadoHax/ie421fa26/issues/94) adds a direct link to the existing authenticated camera reader on the Hub page, deployed December 19 at 18:04 UTC on `27f15c3`. Fresh local USB webcam frames and refusal of unauthenticated reader access were observed after activation; signed-in browser playback remains open. |
+| Recovery without the old settings-only drawer | **Deployed** | Tabbed console UI in daily use. [#94](https://github.com/ShadoHax/ie421fa26/issues/94) adds a direct link to the existing authenticated camera reader on the Hub page, deployed December 19 at 18:04 UTC on `27f15c3`. Fresh local USB webcam frames and refusal of unauthenticated reader access were observed after activation; the owner reported those frames also appeared briefly in the BMC console fallback. The #94 follow-up uses a dedicated webcam mode and keeps signed HDMI links and server screen files on the console path. Separated browser playback remains open. |
 | Panels appear/hide by capability flags | **Built** | The configured flags from `docs/CAPABILITIES.md` are included in [release `a19176d14592`](PROJECT-PROGRESS-2026-12-19.md) as of 2026-12-19 UTC. Browser response to changed flags and target-side operation still require separate evidence. |
 | Auth session required for mutating UI | **Live** | |
 | CAD highlight + audit + triage in one machine view | **Deployed** | Servers/machine view composition exists. |

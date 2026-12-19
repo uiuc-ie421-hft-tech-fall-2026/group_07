@@ -332,11 +332,11 @@ Not a kvm-web JSON API, but part of the contract:
 
 | Path | Upstream | Auth |
 |---|---|---|
-| `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify` **or** short-lived query token from `GET /api/video/token` |
+| `/whep/*` (via Caddy) | MediaMTX on localhost | Cookie via `forward_auth` → `/api/auth/verify`. The HDMI offer and session resource also accept a short-lived query token from `GET /api/video/token`. |
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for WHEP requests only (the offer and its session resource, `?token=` appended); `/api/auth/verify` accepts it only when Caddy's `X-Forwarded-Uri` is a plain `/whep/` path, never as a session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
+| GET | `/api/video/token` | `{url, token, expires_in}` for players that struggle with cookies. Any signed-in role. 60 s, reusable for the HDMI WHEP offer and its session resource (`?token=` appended); `/api/auth/verify` accepts it only for those paths in Caddy's `X-Forwarded-Uri`. The separate webcam viewer requires a signed-in browser session. Bound to the issuing session (ends at sign-out or role change); ≤ 8 per session. (**exists**; see `docs/AUTH.md`) |
 | GET | `/api/video/health` | `{ok, last_frame_age_s}` based on tee mtime |
 | GET | `/api/agent/snapshot` | Authenticated JPEG still from the existing capture process; 503 if missing or older than 3 seconds. |
 | GET | `/api/agent/observation` | Authenticated read-only power LED state and video heartbeat with observation time, input status, `action_in_progress` and the latest memory finding; no BMC inference. |
