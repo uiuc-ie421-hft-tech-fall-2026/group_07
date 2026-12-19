@@ -857,7 +857,7 @@
 
 <a id="ev04"></a>
 
-- [ ] **EV04 · Distinguish run count from two-fault acceptance** · P0 · After [EV02](#ev02), [EV03](#ev03)
+- [x] **EV04 · Distinguish run count from two-fault acceptance** · P0 · After [EV02](#ev02), [EV03](#ev03)
   - **Implement** — In `evaluation/score.py` keep generic counters. Add a separate review summary for distinct fault classes, per-case first-test coverage, unmatched catalog entries, evidence references and outstanding human review. Do not self-certify Live from JSON.
   - **Verify** — `make test-evaluation` with two hung cases, one hung plus one replay, two distinct hardware fixtures, missing suggestion and unknown catalog. Check rates and coverage denominators separately.
   - **Write up** — JSON table and what remains for the human reviewer.

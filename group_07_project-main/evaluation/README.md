@@ -6,6 +6,27 @@ Run `python3 evaluation/score.py runs.json --output report.json` from the projec
 
 Records may also carry the times of each stage (`detected_at`, `approved_at`, `action_at`) and an `outcome`. The scorer then reports detection, approval, action and verification intervals for that run. A top-level `incomplete` array lists runs that cannot be scored, each as `{"scenario_id", "reasons"}`; the summary counts and lists them (`incomplete_run_count`, `incomplete_runs`) rather than dropping them. The hub's hung-host recovery playbook writes this format (`GET /hub/api/agent/recovery/runs`; see `docs/HUNG-HOST-RECOVERY.md`).
 
+## Reading the review table
+
+The original `summary` counts runs. The separate `review.hardware` and `review.replay`
+tables count distinct named fault classes, observed choices and comparable choices.
+A missing or invalid fault label adds no class. Coverage divides the respective counts by
+completed runs in that mode. Accuracy divides accepted choices by comparable choices.
+A choice is comparable only if it and all expected tests are in the available catalog.
+Undefined rates are JSON `null`. Incomplete attempts appear separately.
+
+For example, two hardware trials of the same fault with one correct choice and one
+missing choice yield these fields in `review.hardware`:
+
+```json
+{"run_count":2,"distinct_fault_count":1,"observed_count":1,"comparable_count":1,
+ "accepted_count":1,"first_test_coverage":0.5,"accuracy_among_comparable":1.0}
+```
+
+Every hardware case is queued for human review. Check the cited evidence, the approved
+scope, the time source, actual recovery and first choice, and confirm two distinct
+faults before reporting acceptance. JSON alone does not establish live verification.
+
 ## Running T12 with `fault_run.py`
 
 Freeze one reviewed plan per new run folder before any intervention. Use the [schema](plan.schema.json)

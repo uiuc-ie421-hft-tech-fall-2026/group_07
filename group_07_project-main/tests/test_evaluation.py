@@ -22,6 +22,47 @@ def run(scenario, start, end, first, mode="hardware"):
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_review_separates_fault_classes_and_evidence_types(self):
+        case = dict(run("a", "2026-11-15T12:00:00Z", "2026-11-15T12:00:10Z", "collect_edac"), fault="hung_os")
+        repeat = dict(case, scenario_id="b", fault="Hung-OS")
+        replay = dict(case, scenario_id="c", mode="replay", fault="wont_boot")
+        incomplete = {"scenario_id": "d", "reasons": ["aborted"]}
+        report = evaluation.score({"runs": [case, repeat, replay], "incomplete": [incomplete]})
+        self.assertTrue(report["summary"]["minimum_hardware_runs_recorded"])
+        review = report["review"]
+        self.assertEqual(review["hardware"]["fault_classes"], ["hung_os"])
+        self.assertEqual(review["hardware"]["run_count"], 2)
+        self.assertEqual(review["replay"]["fault_classes"], ["wont_boot"])
+        self.assertEqual(review["incomplete"], [incomplete])
+        self.assertEqual(review["hardware_cases_awaiting_review"], ["a", "b"])
+        self.assertEqual(review["hardware"]["cases"][0]["evidence"], case["evidence"])
+        self.assertEqual(evaluation.score({"runs": [case, replay]})["review"]["hardware"]["distinct_fault_count"], 1)
+        second = dict(replay, mode="hardware", agent_first_test=None)
+        result = evaluation.score({"runs": [case, second]})["review"]
+        self.assertEqual(result["hardware"]["distinct_fault_count"], 2)
+        self.assertEqual(result["human_review_count_pending"], 2)
+        self.assertEqual(result["hardware"]["first_test_coverage"], 0.5)
+        self.assertEqual(result["hardware"]["accuracy_among_comparable"], 1)
+        self.assertIsNone(result["hardware"]["cases"][1]["accepted"])
+
+    def test_review_excludes_unknown_ids_from_comparisons(self):
+        from unittest.mock import patch
+        case = run("a", "2026-11-15T12:00:00Z", "2026-11-15T12:00:10Z", "check_power_state")
+        unknown = dict(case, scenario_id="b", expected_first_tests=["unknown"], agent_first_test="unknown")
+        result = evaluation.score({"runs": [case, unknown]})["review"]["hardware"]
+        self.assertEqual(result["distinct_fault_count"], 0)
+        self.assertEqual(result["observed_count"], 2)
+        self.assertEqual(result["comparable_coverage"], 0.5)
+        self.assertEqual(result["accepted_count"], 0)
+        self.assertEqual(result["accuracy_among_comparable"], 0)
+        self.assertEqual(result["cases"][1]["unrecognized_test_ids"], ["unknown"])
+        self.assertIsNone(result["cases"][1]["accepted"])
+        with patch.object(evaluation, "known_test_ids", return_value=None):
+            review = evaluation.score({"runs": [case]})["review"]
+        self.assertFalse(review["catalog_available"])
+        self.assertEqual(review["hardware"]["comparable_count"], 0)
+        self.assertIsNone(review["hardware"]["accuracy_among_comparable"])
+
     def test_two_hardware_faults_and_first_test_rate(self):
         report = evaluation.score({"runs": [
             run("memory-fault", "2026-11-15T12:00:00Z", "2026-11-15T12:04:30Z", "collect_edac"),

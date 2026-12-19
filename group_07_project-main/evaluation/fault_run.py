@@ -382,12 +382,18 @@ def merge_and_score(paths, output, say=print):
     say(coverage("replay", summary["replay_agent_first_test_correct_rate"]))
     say(f"Hardware median recovery {str(median) + ' s' if median is not None else 'n/a'}, "
         f"{summary['incomplete_run_count']} incomplete runs")
+    review = report["review"]["hardware"]
+    say(f"Hardware fault classes {review['distinct_fault_count']}, comparable first tests "
+        f"{review['comparable_count']}/{review['run_count']}, pending operator reviews "
+        f"{report['review']['human_review_count_pending']}")
     if not summary["minimum_hardware_runs_recorded"]:
         say("M8 requires at least two hardware runs with first tests.")
     elif not summary["agent_first_tests_recorded_for_hardware"]:
         say("Missing hardware first tests. Review the run records before reporting M8.")
+    elif review["distinct_fault_count"] < 2:
+        say("M8 requires review of two distinct hardware faults. Fewer than two classes are identified.")
     else:
-        say("Hardware first tests recorded. M8 still requires review of two fault runs.")
+        say("M8 still requires review of both fault classes, first choices and recovery evidence.")
     if summary.get("unrecognized_test_ids"):
         say("unrecognized test IDs (typo?): " + ", ".join(summary["unrecognized_test_ids"]))
     return report
