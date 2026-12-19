@@ -62,8 +62,15 @@ test("the snapshot line says how old the picture is, where it came from and why 
 test("a tile model: state, power, hottest, attention, console first", () => {
   const model = dash.dashTileModel("x10", FLEET.servers[0], { has_frame: true, age_s: 900, source: "bmc preview", sha256: SHA });
   assert.equal(model.tone, "fault");
-  assert.equal(model.label, "Needs attention");
+  assert.equal(model.label, "CRITICAL - needs attention");
+  assert.equal(dash.dashTileModel("x9-lab", { name: "x9-lab", state: "attention", attention: ["FAN2 is warning"] }, null).label,
+    "WARNING - needs attention");
   assert.equal(model.power, "on");
+  assert.deepEqual(model.powerIndicator, { state: "on", label: "Power on" });
+  assert.deepEqual(dash.dashTileModel("x9-lab", { name: "x9-lab", state: "ok", power: "off" }, null).powerIndicator,
+    { state: "off", label: "Power off" });
+  assert.deepEqual(dash.dashTileModel("x9-lab", { name: "x9-lab", state: "unreachable" }, null).powerIndicator,
+    { state: "unknown", label: "Power unknown" });
   assert.equal(model.hottest, "CPU1 Temp 71 °C");
   assert.deepEqual(model.attention, ["CPU1 Temp critical", "FAN3 below lower threshold", "PSU2 lost input"]);
   assert.equal(model.more, 1);
@@ -137,7 +144,14 @@ test("one tile per server with its snapshot, state and console link; no IP-KVM c
   const [x10, x9] = tiles(nodes);
   assert.equal(x10.attributes["data-tone"], "fault");
   assert.match(text(x10), /Taken just now · BMC preview/);
-  assert.match(text(x10), /Power on · Hottest CPU1 Temp 71 °C/);
+  // Power is the dot, not facts-line text; the facts keep the hottest sensor only.
+  assert.match(text(x10), /Hottest CPU1 Temp 71 °C/);
+  assert.doesNotMatch(text(x10), /Power/);
+  const x10Dot = find(x10, (node) => node.className === "dash-dot");
+  assert.equal(x10Dot.attributes["data-power"], "on");
+  assert.equal(x10Dot.attributes["aria-label"], "Power on");
+  assert.equal(find(x10, (node) => node.className === "dash-dot-note"), undefined);
+  assert.match(text(x10), /CRITICAL - needs attention/);
   assert.match(text(x10), /CPU1 Temp critical/);
   assert.match(text(x10), /and 1 more/);
   const img = find(x10, (node) => node.tag === "img");
@@ -151,7 +165,9 @@ test("one tile per server with its snapshot, state and console link; no IP-KVM c
   // No frame: a placeholder, and why.
   assert.equal(find(x9, (node) => node.tag === "img"), undefined);
   assert.match(text(x9), /No snapshot \| No snapshot: another iKVM session holds the console/);
-  assert.match(text(x9), /x9-lab \| Healthy \| Power off/);
+  assert.match(text(x9), /x9-lab \| Healthy/);
+  assert.doesNotMatch(text(x9), /Power/);
+  assert.equal(find(x9, (node) => node.className === "dash-dot").attributes["data-power"], "off");
   assert.equal(nodes["dashboard-note"].hidden, true);
 });
 
@@ -164,6 +180,11 @@ test("a stored frame is shown with its age before a new one arrives", async () =
   assert.match(text(x10), /Taken 5 min ago · BMC preview · from the last screen reading/);
   assert.equal(find(x10, (node) => node.tag === "img").src, `/hub/api/snapshots/x10/image?v=${SHA.slice(0, 16)}`);
   assert.match(text(x10), /Not checked yet/);  // no fleet state yet
+  // With nothing reported, the dot is the unknown-power amber and the note says why.
+  const dot = find(x10, (node) => node.className === "dash-dot");
+  assert.equal(dot.attributes["data-power"], "unknown");
+  assert.equal(dot.attributes["aria-label"], "Power unknown");
+  assert.equal(find(x10, (node) => node.className === "dash-dot-note").textContent, "Power unknown");
 });
 
 test("nothing is fetched while the page is hidden or the dashboard is not shown", async () => {

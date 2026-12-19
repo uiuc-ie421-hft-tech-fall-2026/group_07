@@ -4,7 +4,7 @@
 (function (root) {
   "use strict";
 
-  const LABELS = { unreachable: "Unreachable", attention: "Needs attention", off: "Powered off", ok: "Healthy",
+  const LABELS = { unreachable: "Unreachable", off: "Powered off", ok: "Healthy",
     unknown: "Not checked yet" };
 
   // Performance mode (poll.js) stretches the steady-state interval; busy polls stay quick.
@@ -14,11 +14,15 @@
 
   // ---- pure helpers (exported for tests) --------------------------------------------------
 
+  // An attention item with "critical", "fault" or "non-recoverable" is the critical severity;
+  // anything else that needs attention is a warning.
+  function criticalAttention(server) {
+    return (server.attention || []).some((item) => /critical|fault|non-recoverable/i.test(item));
+  }
+
   function toneFor(server) {
     if (server.state === "unreachable") return "fault";
-    if (server.state === "attention") {
-      return (server.attention || []).some((item) => /critical|fault|non-recoverable/i.test(item)) ? "fault" : "warn";
-    }
+    if (server.state === "attention") return criticalAttention(server) ? "fault" : "warn";
     if (server.state === "ok") return "ok";
     if (server.state === "off") return "off";
     return "unknown";
@@ -26,6 +30,7 @@
 
   function stateLabel(server) {
     if (server.checking && !server.checked) return "Checking…";
+    if (server.state === "attention") return (criticalAttention(server) ? "CRITICAL" : "WARNING") + " - needs attention";
     return LABELS[server.state] || server.state || "Unknown";
   }
 
@@ -129,6 +134,12 @@
     return value === "on" || value === "off" ? value : "unknown";
   }
 
+  // The fleet dot is a power indicator: what it shows and how it is read out.
+  function powerIndicator(power) {
+    const state = observedPower(power);
+    return { state, label: state === "unknown" ? "Power unknown" : "Power " + state };
+  }
+
   function bmcPowerAvailability(power) {
     const state = observedPower(power);
     return {
@@ -150,8 +161,8 @@
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { toneFor, stateLabel, ago, countsLine, factsFor, compactLine, askQuestion, hubLink,
-      focusFrom, mentions, focusedSummary, summaryQuestion, selectsCard, observedPower, bmcPowerAvailability,
-      powerUnavailableReason };
+      focusFrom, mentions, focusedSummary, summaryQuestion, selectsCard, observedPower, powerIndicator,
+      criticalAttention, bmcPowerAvailability, powerUnavailableReason };
   }
   if (typeof document === "undefined" || !document.addEventListener) return;
 
@@ -463,13 +474,9 @@
     const group = el("div", { class: "fleet-power", role: "group", "aria-label": "Power for " + server.name });
     const state = powerState.get(server.name);
     const route = server.endpoint;
-    const power = observedPower(server.power);
     const available = bmcPowerAvailability(server.power);
     const destination = server.host + ", IPMI port " + route.ipmi_port +
       (route.redfish !== "off" ? ", Redfish " + route.redfish : "");
-    group.appendChild(el("span", { class: "status-badge fleet-power-state",
-      "data-tone": power === "on" ? "ok" : power === "off" ? "off" : "warn",
-      title: "Latest power state reported by the BMC" }, "Power: " + power));
     for (const [action, label, warning] of powerActions) {
       const button = el("button", { class: action === "off" ? "btn btn-danger-text" : "btn", type: "button" }, label);
       button.title = warning;
@@ -506,7 +513,9 @@
     const node = el("article", { class: "fleet-card", id: "server-" + server.name, "data-tone": tone });
     const head = el("header", { class: "fleet-card-head" });
     const title = el("div", { class: "fleet-card-title" });
-    title.appendChild(el("span", { class: "fleet-dot", "data-tone": tone, "aria-hidden": "true" }));
+    const power = powerIndicator(server.power);
+    title.appendChild(el("span", { class: "fleet-dot", "data-power": power.state, role: "img",
+      "aria-label": power.label, title: power.label }));
     const name = el("h2", {}, selectable ? undefined : server.name);
     if (selectable) {
       // The title is a real link: focusable, Enter selects, and a middle click opens a new tab.
@@ -523,6 +532,7 @@
       });
     }
     title.appendChild(name);
+    if (power.state === "unknown") title.appendChild(el("span", { class: "fleet-dot-note" }, power.label));
     head.appendChild(title);
     head.appendChild(el("span", { class: "status-badge", "data-tone": tone }, stateLabel(server)));
     node.appendChild(head);

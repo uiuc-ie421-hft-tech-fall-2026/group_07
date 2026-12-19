@@ -6,7 +6,8 @@ Implementation guides for the **server management hub**, extending `group_07_pro
 
 | Start here | Use it for |
 |---|---|
-| [12-hour apartment checklist](MANUAL-CHECKLIST-2026-12-19.md) | Prioritized in-person work, what likely fits, off-site rehearsal, deferred checks and manual approvals |
+| [12-hour apartment checklist](MANUAL-CHECKLIST-2026-12-19.md) | What to physically fit, cable, label and verify. [Motherboard button wiring and isolation](MANUAL-CHECKLIST-2026-12-19.md#gpio) includes the Orange Pi header and disconnected bench checks. |
+| [Manual software and owner acceptance](REMOTE-ACCEPTANCE-2026-12-19.md) | R01–R14 after the apartment prerequisites. Access, startup, optional equipment, recovery, trials that need an observer and owner decisions. |
 | [Project progress](PROJECT-PROGRESS-2026-12-19.md) | Human summary of the semester goals, actual Pi release, open issues and first assignments |
 | [Software and feature assignments](AGENT-TASKS-2026-12-19.md) | 138 scoped task briefs grouped by functionality, with dependencies, verification and handoffs |
 | [Specific agent instructions](AGENT-TASKS-SPECIFIC-2026-12-19.md) | The same 138 IDs with code entry points, a small first change, concrete fixtures and expected results. Open the matching card before implementation. |
@@ -26,6 +27,7 @@ Read and maintain the affected entries alongside both consolidated status ledger
 | [VERIFICATION-2026-12-08.md](VERIFICATION-2026-12-08.md) | Live Orange Pi checks and Feature 1–13 acceptance gaps |
 | [X10-LIVE-VERIFICATION-2026-12-18.md](X10-LIVE-VERIFICATION-2026-12-18.md) | Dated X10 fan, media, screenshot, console transport, and image-boot evidence, including the approved live acceptance pass and remaining checks for issue #4 |
 | [IPMI-CONSOLE-PARITY-2026-12-18.md](IPMI-CONSOLE-PARITY-2026-12-18.md) | Supermicro ATEN console capability/endpoint inventory, product coverage matrix, first backend parity slice, and remaining slices for issue #18 |
+| [EXPERIMENT-LOOP-2026-12-19.md](EXPERIMENT-LOOP-2026-12-19.md) | The measurement experiment loop design: benchmark runs, noise-aware before/after comparison, and the slices that close BIOS optimization's core gap |
 | [HARDWARE-TEST-PLAN.md](HARDWARE-TEST-PLAN.md) | Targets vs. what has been tested, a table of every software component and its gaps, a step-by-step hardware test for each untested path, and everything still missing |
 | [SCOPE-VS-IMPLEMENTATION-2026-12-17.md](SCOPE-VS-IMPLEMENTATION-2026-12-17.md) | Every originally intended feature (MVP, platform, direction, stretch, research) mapped to its current degree of implementation |
 | [OUTLINE-VS-IMPLEMENTATION-2026-12-17.md](OUTLINE-VS-IMPLEMENTATION-2026-12-17.md) | The original 13-feature outline scored criterion by criterion, plus goals added after the outline and their status |

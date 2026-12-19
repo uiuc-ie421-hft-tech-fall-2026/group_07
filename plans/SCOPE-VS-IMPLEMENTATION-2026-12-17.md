@@ -43,7 +43,7 @@ both **Live** today.
 | ID | Original deliverable | Degree | What stands between now and done |
 |---|---|---|---|
 | M1 | TLS + login + audit on mutating APIs | **Live** | Passed the live no-cookie sweep and a temporary-viewer 403 sweep (2026-12-15). Only a manual browser-visibility check remains (USER-TODO 4). |
-| M2 | GPIO reset + power LED + CMOS clear with interlock | **Partial** | Software complete incl. interlock and the Orange Pi chardev backend — but the optocoupler board is unwired and untested (T5); pins ship disabled. Blocked on physical wiring, nothing else. |
+| M2 | GPIO reset + power LED + CMOS clear with interlock | **Partial** | [W08, December 19](MANUAL-CHECKLIST-2026-12-19.md#gpio) proposes line offsets from read-only inspection. No verified switch, sense or release behavior. Both boards require AC removal for CMOS. Keep JBT1 disconnected. |
 | M3 | PXE/iPXE + HTTP boot catalog on one interface | **Live** (proxy mode) | Proxy-DHCP netboot passed live on the X9 four ways 2026-12-15: empty menu, internet Debian installer, Ubuntu 26.04 installer from the Pi, Alpine rescue in RAM. Isolated mode untested — needs the dedicated boot adapter (P5). |
 | M4 | RAM rescue image + persistent netdisk | **Partial** | The Alpine RAM rescue bundle boots live (T8d) with EDAC/DMI/PTP collectors. NFS persistence is blocked: the vendor kernel has no NFSD and the Ganesha fallback failed for the same reason — needs a compatible kernel. The rescue bundle now has an opt-in iSCSI work-storage path (tgt) with package staging and runtime verification hooks, but it is off and has never mounted or persisted data on a real target. |
 | M5 | GUI overhaul with video+HID parity | **Deployed** | The full tabbed UI exists and is in daily use (dashboard, rack 2D/3D, Control/Boot/Media/Inventory/Diagnose/Activity). "Video+HID parity" is unmet: video depends on the missing capture path (P2) or the BMC console fallback (now hardened, see D1), and HID has never driven a real target (P3/P4). |
@@ -57,7 +57,7 @@ both **Live** today.
 
 | ID | Deliverable | Degree | Notes |
 |---|---|---|---|
-| P1 | Hub services on the Orange Pi 4 Pro | **Live** | [2026-12-19 UTC inventory](PROJECT-PROGRESS-2026-12-19.md) found release `a19176d14592` active, including the configured capability code. BMC sidecar running but disabled at startup. Verify reboot recovery separately. |
+| P1 | Hub services on the Orange Pi 4 Pro | **Live** | [December 19 observations](PROJECT-PROGRESS-2026-12-19.md) recorded `a19176d14592` initially and `807646bb02c2` at 07:22 UTC. The BMC sidecar was still running but disabled at startup. Reboot recovery remains unverified. |
 | P2 | Capture node publishing video to hub | **Partial** | Pi 3B+ node software and mediamtx relay exist; receiver is unauthenticated by design-for-now; capture hardware absent — this is the single most blocking hardware gap (gates M5/M7/M8). |
 | P3 | Pico UART HID transport | **Partial** | Firmware 1.1 with status frames + absolute pointer written and host-tested; never run on a Pico; needs GP0 wired to hub RX. T1 (hub's own USB device mode) may obsolete it. |
 | P4 | Motherboard pins with release-on-silence | **Partial** | Backend written, untested on the hub. |
@@ -82,7 +82,7 @@ both **Live** today.
 | S4 | USB thermal camera preview | **Built** | Merged in `main`: opt-in loopback sidecar, kvm-web relay, Thermal tab, monitor alerts, agent tool and tests. It has run only against the simulated camera; the USB backend and temperature accuracy are unverified on a real camera. |
 | S5 | 5G + WireGuard failover | **Partial** | kvm-uplink + API + docs built and namespace-tested; never tested with a real modem, VPS, or WireGuard handshake. |
 | S6 | Agent remote VLM | **Built** | `read_screen` (blank detection, cache, rate limits) integrated into recovery/diagnostics/Servers page, with an offline labeled synthetic-frame replay harness. Never run on a real X9 screenshot. |
-| S7 | BIOS optimize mode | **Built** | Profiles, comparison, change plans, admin-only approval. Off by default, untested on hardware. |
+| S7 | BIOS optimize mode | **Built**, core loop missing | Profiles, comparison, change plans, admin-only approval — but the design's step 4 (supervised experiment loop measuring batch effects) was never built, so "optimization" has no evidence mechanism. Experiment loop under construction (plans/EXPERIMENT-LOOP-2026-12-19.md, issue #49); domain model + comparison engine landed 2026-12-19, offline-tested only. Off by default, untested on hardware. |
 | S8 | `/site` rack map | **Built** | 2D scale elevation + 3D aisle walk with live state/power, versioned admin editing. Never laid out for the real rack. |
 | S9 | Dual LUN / ACM gadget extras | **Not built** | |
 

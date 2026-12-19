@@ -1,142 +1,255 @@
-# Before leaving the apartment · Winter break handoff
+# Before leaving the apartment · What to physically install
 
-19 December 2026 UTC · [Progress](PROJECT-PROGRESS-2026-12-19.md) · [Software assignments](AGENT-TASKS-2026-12-19.md) · [Feature map](FEATURE-MAP-2026-12-19.md) · [Separate fabrication work](HARDWARE-CHECKLIST-2026-12-19.md)
+**19 December 2026 UTC** · [GPIO wiring and parts](#gpio) · [Pico and USB](#w07) · [Video cable chain](#video) · [Final walk-away test](#w10) · [Remote and owner tasks R01–R14](REMOTE-ACCEPTANCE-2026-12-19.md) · [CAD and PCB backlog](HARDWARE-CHECKLIST-2026-12-19.md)
 
-**The minimum win is one machine you can reach, see, recover and verify from outside the apartment.** Keep a working hub and a known-good server available while preparing the other. Use the first hour to decide whether that is feasible. The Pi already answers over Tailscale. Assume every new peripheral is missing until you find it. No thermal camera work this break. Normal cooling and temperature alarms still matter.
+**If you have no optocouplers and a few unidentified transistors, leave the GPIO pins disconnected.** Use the working management controllers (BMCs) for the trip. Photograph the headers and arrange the cable route now. You can still finish the network, local boot, cooling, USB and recovery checks below. To gain a physical power-button fallback, you need a separate isolated switch and an attended test. No software installed after departure can fit the missing wires.
 
-Use this as a work sheet. Check off only observed results. Write **blocked + missing part or person** beside anything skipped. The times are stop points in a 12-hour work budget, including two hours protected for handoff. Start downloads or backups early, in parallel with other work. If a part is out, spend its block on the fallback. A purchase that arrives after departure cannot close a physical dependency.
+**Leave one known-good system that you can reach, see, control and recover from the travel laptop.** Start with the X9's existing wired host path. Its BMC is read-only in the last reviewed policy. The X10 had product-driven image boot evidence but no established normal OS network or disk boot. Check what is actually installed. You have not chosen a GPIO target. I would start with the X9SPU-F **only** if you may service and control it, the front-panel harness matches and it can be taken out of use. Otherwise leave both on their existing BMC arrangements.
 
-**Authority throughout.** You make the live decisions. A plan or last week's permission grants no agent permission today. Name each server, the exact action, allowed window and recovery plan before any power action, reboot, media change or fault. Approve production changes and experiments individually, including service restarts. Warn users before deployment. Never take over an active console without checking. Keep credentials, console contents, backup keys and the private cabling sheet out of Git and GitHub. Keep an independent recovery session open during access changes.
+### What I could check from here
 
-## What I expect you can finish in 12 hours
+On December 19 at 07:22–07:25 UTC the Orange Pi 4 Pro pointed to `807646bb02c2`. The earlier [review](PROJECT-PROGRESS-2026-12-19.md) covered a different release. The current GPIO file still disables power and assigns no reset, LED or CMOS line. The USB controller was `not attached` with two HID functions and mass storage configured. No external data disk, local video device or capture configuration file was visible. UART7 had no device node. The BMC sidecar was running but disabled at startup. A temporary temperature guard was active. These observations cannot tell us which part is in a drawer, which physical socket a cable reaches, or what will survive loss of power.
 
-**Likely** assumes the currently reachable Pi, authorized logins and the existing BMC cables still work. **Conditional** needs parts, a helper, a maintenance window or an owner decision. **Later** keeps the work on the list. P0 takes precedence over P1, even if that uses a P1 time block. The time boxes below are maximum effort, not promises. A conditional item gets only the unused portion of its block.
+### Fit the work to 12 hours
 
-| Priority | Work block | Likely in this visit | Conditional this visit | Later if blocked |
-|---|---|---|---|---|
-| P0 | W01 | Inventory, cable labels, photos, choose safe host | Correct existing airflow or mounting problem | Replacement parts, sustained thermal qualification |
-| P0 | W02 | Travel laptop, hotspot, fresh SSH/admin, check password and expiry | Off-site backup restore check, second access device, contact helper | New remote power equipment or independent ISP |
-| P0 | W03 | Service and startup audit, clock, storage, check rollback | Approve startup correction and rehearse a safe restart with an observer | Recovery after site power loss, unattended cold-start proof |
-| P0 | W04 | Match both BMCs to boxes, preserve state, observe previews | Motion and input, SOL, battery service, second observation path | PR #20 deployment and complete #4 acceptance |
-| P0 | W05 | Trace X9 networking and normal boot choice, inspect X10 disk/NIC | Verify one OS login, reserve address, prove normal boot and approved OS check | New NIC, alternate firmware setup, extra isolated segment |
-| P1 | W06 | Record existing images, space and fallback | Attach spare SSD and reserve a single isolated client | New storage, export, M4 two-boot test and optional NFS |
-| P1 | W07 | Identify data port and cable destination | T1 with a suitable cable, or already prepared Pico, one Linux probe | Two-board #12 evidence, T2/T3, new Pico build |
-| P1 | W08 | Inventory gaps, leave controls safely disabled | One complete preassembled video or isolated GPIO kit | New wiring, T5 CMOS, T6 mode changes and latency |
-| P0 | W09 | Review routine and alarms, gather accessible labels | External test alert and clear, verified board-map inputs | Independent monitoring service and service-only inspections |
-| P0 | W10–W11 | Outside rehearsal, label each path, restore state, observe, write handoff | Demonstrate assisted recovery and approved reboot result | Any action requiring an absent helper or untested hardware |
+**Likely** means the inspection or preparation should fit with what is already there. **Conditional** requires the parts and permission in hand. **Later** means keep the task queued and write down the missing item. Each row is a stop time. Keep the last two hours for proving and leaving a safe resting state.
 
-**If you only have the equipment already connected**, spend W06–W08 on W02–W05 failures, restoring a reliable OS login, and W09 delivery. Skip buying or assembling parts during the last two hours. The fallback outcome is a remote software lab and whichever BMC operations you proved. Without an independently recoverable hub, a reachable host OS, a connected input path and dedicated storage, some target tests will still need another visit.
+| Elapsed | Priority and job | Likely to finish | Conditional or later |
+|---|---|---|---|
+| 00:00–00:45 | [W01](#w01) P0 | Photograph, inventory, label power and signal paths | Replacements if unsafe |
+| 00:45–02:00 | [W02](#w02) P0 | Try the travel laptop on cellular, identify an independent way back | New UPS, remote outlet or helper |
+| 02:00–03:00 | [W03](#w03) P0 | Check fans, mounts, startup hazards and recovery media | Cooling rebuild, attended restart |
+| 03:00–04:30 | [W04](#w04) P0 | Match BMC ports to boxes, check local console and battery warnings | Battery service, firmware retention and external console trial |
+| 04:30–06:00 | [W05](#w05) P0 | Trace the host Ethernet and normal boot disk on each server | Fit missing NIC or disk, prove one OS login |
+| 06:00–07:00 | [W06](#w06) P1 | Lay out isolated boot cabling and identify a spare disk | Attach a dedicated SSD or adapter |
+| 07:00–08:00 | [W07](#w07) P1 | Identify the device port and record the destination | Prove one safe USB path or prepare an existing Pico |
+| 08:00–09:00 | [W08](#w08) P1 | Photograph headers and reserve cable routes | Choose **one** ready kit. A new GPIO build needs a separate bench block |
+| 09:00–10:00 | [W09](#w09) P0 | Capture board, DIMM and PSU evidence, verify phone reception | External alert setup, inaccessible labels |
+| 10:00–11:00 | [W10](#w10) P0 | Rehearse from the travel laptop with no apartment LAN | Already approved assisted recovery |
+| 11:00–12:00 | [W11](#w11) P0 | Restore, observe and leave a private handoff | No new installation |
 
-### Keep these jobs queued beyond departure
+If a P0 step fails, use the three P1 hours to fix it. **With only two hours** spend 20 minutes on W01, 40 on W02, 20 on W03 and 40 on W10–W11. If you have all the GPIO parts and want to prioritize T5, reserve W06–W08 together for the isolated bench work after P0 passes. Three hours is a time limit, not a guarantee of safe installation. Thermal imaging stays parked. Ordinary console capture and reliable cooling are still in scope.
 
-| Priority | Owner work | Time expectation |
+### Put these on the table first
+
+| For | Physical items to find or bring |
+|---|---|
+| P0 fallback | Travel laptop and charger, phone with cellular data, local display with the right VGA input or active converter, known wired keyboard, Ethernet leads, removable labels, camera, recovery media and a protected backup destination |
+| P0 service | Matching equipment manuals, ESD protection, suitable tools, secure mounts and cooling, correct replacement battery only after checking the board marking and procedure |
+| P1 networking and storage | Compatible host NIC and riser if missing, spare USB Ethernet adapter or a verified isolated switch segment, extra patch lead, separate expendable SSD and matching enclosure with adequate power |
+| P1 direct control | Documented device-mode cable and power arrangement or a Pico, data cable, 3.3 V UART interface and safe power sequencing. See [W07](#w07) before buying a cable. |
+| P1 pins | [Two isolated contact channels, harness, meter and pulse indicator](#gpio). One channel suffices for a power-only bench trial. |
+| P1 capture | [Active VGA source to HDMI output converter, CSI bridge, ribbon, 3B+, media, supply and network link](#video) |
+
+**Service precautions.** Coordinate any outage. Before handling internal connectors, shut the affected equipment down cleanly, disconnect every AC supply and other source of standby or backfeed power, follow its service procedure and use ESD precautions. De-energize the Pi before changing header wiring, including any PoE supply. A stopped OS is not proof of isolation. Keep power supplies closed. Do not unplug cooling or the only working management path for a test. Reconnect only after checking orientation and securing loose leads. These are operator instructions. Any agent still needs specific authorization for each server action, deployment, service change or experiment under [AGENTS.md](../AGENTS.md). [X9 installation instructions](https://www.supermicro.com/manuals/motherboard/C216/MNL-1330.pdf#page=27) · [X10 installation instructions](https://www.supermicro.com/manuals/motherboard/C600/MNL-1689.pdf#page=23)
+
+## Get one server ready first
+
+<a id="w01"></a>
+### W01 · Identify and label the actual machines
+
+- [ ] **Likely** — Take a wide photo showing the router, switch, hub, X9 and X10. Follow each plug and label both ends with box and function. Distinguish hub power, switch power, each server supply, BMC, host LAN, boot link, USB target and video source. Record which devices would disappear together.
+- [ ] **Likely** — Record current power state, boot choices, loaded media, normal OS, controller access, fan owner and visible warnings for each host. Check whether one server is the only reliable fallback. Do one machine at a time.
+- [ ] **Likely** — Photograph the model suffix, PCB revision, front-panel connector with its pin-1 mark, harness labels and the Orange Pi header with the board text legible. Do not remove a live harness to get a better picture. Keep identifiers, photos and credentials private.
+
+<a id="w02"></a>
+### W02 · Make sure you can get back in
+
+- [ ] **Likely** — Keep the original session open. Disconnect the travel laptop from apartment Wi-Fi and Ethernet and use a phone hotspot. Open a fresh VPN connection, SSH login and trusted HTTPS login. Check both server cards and the correct console. Repeat after closing the new sessions. Confirm access to second factors away from home.
+- [ ] **Conditional** — Label the recovery path if the Orange Pi disappears. If you already have an independently reachable outlet or console, confirm the right device is visible over cellular without changing power. Otherwise walk a local helper through identifying the correct box and lead by photo. Their first action is to call you. A switch controlled solely by the failed Pi cannot rescue it.
+- [ ] **Conditional** — If neither exists, write **no recovery after hub or ISP failure**. Keep the current uplink, startup settings and remote power state stable over break. Check backup readability and account recovery while the local keyboard is available. Use [the access worksheet](REMOTE-ACCEPTANCE-2026-12-19.md#access) for the account and backup details.
+
+<a id="w03"></a>
+### W03 · Make cooling and startup independent of your presence
+
+- [ ] **Likely** — Check both CPU heatsinks and fans where fitted, air ducts, DIMM and riser airflow, PSU alarms, secured drives, stand-offs and cables clear of blades. Check for loose metal, unsupported cards and strain on connectors. Pay special attention to the open-bench X10.
+- [ ] **Likely** — Match actual spinning fans with RPM and temperature readings. Identify who maintains safe cooling if the hub process exits. The temporary guard is insufficient proof. Confirm a safe autonomous board/fan policy before any hub restart. If you cannot establish safe unattended operation, leave the affected machine off by owner decision.
+- [ ] **Conditional** — Locate the Pi's recoverable boot medium, local display and keyboard. Check the [startup inventory](REMOTE-ACCEPTANCE-2026-12-19.md#startup) with a person present. Only in an approved window with independent cooling, rehearse a graceful restart and repeat W02. Leave cold recovery unverified if skipped. Do not simulate a site blackout.
+
+<a id="w04"></a>
+### W04 · Establish the console and firmware fallback
+
+- [ ] **Likely** — Trace each dedicated management jack to its existing management switch or segment. Keep that working path. Use the local screen and keyboard to identify which machine matches each remote image. Look for an advancing clock, then an approved harmless key and release at a safe prompt. Compare embedded and standalone consoles. Check the permissions on the actual account. Coordinate #4 with its owner.
+- [ ] **Likely** — During a planned local boot, photograph the normal disk entry, boot mode, one-time boot menu key, serial redirection settings, PXE choice and clock. Verify how to leave setup without saving. If you need SOL, record the selected COM channel, baud and whether firmware and OS each produce output. No picture or usable input means the corresponding remote firmware work stays blocked.
+- [ ] **Conditional** — For battery warnings check the precise cell, orientation, manual and downtime approval. Preserve firmware settings first. If the board needs service, use its specified procedure, recheck clock and boot order and verify retention locally. Defer unattended firmware changes if retention is uncertain. Keep the local console available until W10.
+
+<a id="w05"></a>
+### W05 · Give one host a normal boot path and usable Ethernet
+
+- [ ] **Likely** — Trace a second cable from a **host** NIC, separate from the BMC. For X9 check the currently wired host port first. For X10DRU-XLL inspect the actual riser and NIC. Verify compatibility and cooling before fitting a card in a service window. A responding BMC alone supplies neither host Ethernet nor proof of a working OS.
+- [ ] **Conditional** — Connect the host port to the intended host network. Compare the link light, switch port and the OS interface that actually acquires a lease. In a Linux shell use `ip -br link`, `ip -br address`, `ip route` and `lsblk -o NAME,SIZE,TYPE,MODEL,MOUNTPOINTS`. Keep output private. Match the OS and disk to the physical box. Reserve a stable lease if authorized. Do not repurpose an unknown disk.
+- [ ] **Conditional** — If an approved ordinary boot is possible, use the intended local disk with no installer first or stale override. Verify a fresh OS login from the management path and identify a host-only health check. Preserve the ability to choose a one-time alternative. X9 previously needed a manual UEFI choice. Prove remote firmware input before relying on it. X10's successful RAM banner did not establish a disk OS.
+- [ ] **If blocked** — Record the exact missing NIC, riser, cable, installed OS or login. Continue with BMC reads and software fixtures. Leave remote fault injection, boot-order changes and unattended resets blocked on that server.
+
+## Install only the optional paths you can prove
+
+<a id="w06"></a>
+### W06 · Connect the rescue network and data disk
+
+- [ ] **Conditional** — Plug a spare USB Ethernet adapter into an available host-mode hub port. Tag its cable **BOOT** and connect to a spare host NIC or a dedicated isolated boot switch. Keep the hub's uplink, BMC and everyday host network intact. Record the adapter identity and link on both ends. Do not start DHCP on the apartment LAN. If only a shared port is available, keep the known arrangement until isolation is reviewed.
+- [ ] **Conditional** — Put the spare SSD in its enclosure, give it sufficient independent power and attach it to a free **host** port. Compare `lsblk -o NAME,TYPE,SIZE,MODEL,TRAN,MOUNTPOINTS` before and after. Record the unique stable device reference privately. Check it remains present while other USB devices are in use. If the fast port is also your device-mode candidate, allocate it to one function only.
+- [ ] **Likely** — Leave a known RAM rescue image, its digest, an exit to normal boot and the independent BMC cable available. Record whether boot networking can be tested without recabling. If there is no confirmed disposable SSD or isolated data path, defer persistence. No formatting or kernel change is needed to inventory a disk.
+- [ ] **Afterward** — A single approved writer, a pre-provisioned test filesystem and the two-boot marker check are [R06](REMOTE-ACCEPTANCE-2026-12-19.md#r06). Never mount the live backing file simultaneously on the hub. NFS needs a different kernel capability. A data volume beside RAM root and a SAN root are separate results.
+
+<a id="w07"></a>
+### W07 · Choose one keyboard and mouse path
+
+**First label the physical destination.** A UI selection cannot transfer a USB cable to another host. If the BMC already gives reliable input and you lack the pieces below, keep BMC input and leave T1–T3 and #12 on the list.
+
+- [ ] **Direct gadget, conditional** — Identify the dual-role port against the [Orange Pi 4 Pro manual, §5.3](https://orangepi.net/wp-content/uploads/2026/01/OrangePi_4_Pro_A733_User-Manual_v1.4.pdf#page=230). The manual identifies the blue OTG port and describes the Type-C supply separately. Verify the revision, actual Linux role and power arrangement. Do not assume the Type-C power socket provides gadget data or join two powered host ports with a generic A-to-A lead. If VBUS isolation, device mode or the cable is uncertain, skip this connection.
+- [ ] **With a verified connection** — Read `cat /sys/class/udc/*/state` before and after. A configured controller plus matching target-side `lsusb -t` is enumeration evidence. Confirm keyboard, pointer, key release on tab close and the intended storage state. Check firmware input only during an approved boot. Record which server stays connected. Switching profiles or testing the second board will need alternate recovery and may need someone local.
+- [ ] **Pico alternative, conditional** — While the Pico is on your laptop, install the correct CircuitPython image and copy both [firmware files](../group_07_project-main/firmware/pico-hid/README.md). Check the documented GP15 maintenance recovery before stowing it. The target USB port powers the Pico. Use a known data cable. Do not join the two boards' power rails.
+- [ ] **Pico serial link** — Prefer a known powered-off-safe 3.3 V UART interface if the boards can power down separately. Route hub TX to Pico GP1/RX (physical 2), Pico GP0/TX (physical 1) to hub RX, and signal reference per the interface design. For a compatible common-reference UART that means Pico GND (3) to the UART ground. Never use RS-232 levels. If one end could feed an unpowered board through a signal line, leave it disconnected until the interface is protected. [Pico pinout](https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008307-DS-2-pico-datasheet.pdf?disposition=inline#page=5)
+- [ ] **UART choices** — Orange Pi header 8 (PL6, TX), 10 (PL7, RX), 6 (ground) are [UART7 candidates](https://orangepi.net/wp-content/uploads/2026/01/OrangePi_4_Pro_A733_User-Manual_v1.4.pdf#page=148). No `/dev/ttyS7` was present at inspection. Confirm mapping and console conflicts before any approved overlay or reboot. A suitable USB-to-3.3 V UART on a free hub host port can avoid that change. Reserve its stable serial device for `KVM_HID_UART`. Do not substitute a random existing tty.
+- [ ] **Pass** — At 115200 8N1, look for firmware 1.1, changing sequence and `ready` in the authenticated `/api/agent/observation`. Test one key, key release and pointer on the correct screen. Keep a working alternate keyboard path. [HID diagnostics](../group_07_project-main/docs/HID-LINK.md)
+- [ ] **If needed later** — Leave a spare client PC reachable with a clearly designated disposable test drive for T3. Collect NCM port evidence for each board separately while a person can move the cable. Keep the last good HID profile and wired recovery. Never switch a gadget carrying active media or the only network path. See [R07](REMOTE-ACCEPTANCE-2026-12-19.md#r07) and [R08](REMOTE-ACCEPTANCE-2026-12-19.md#r08).
+
+<a id="w08"></a>
+<a id="gpio"></a>
+### W08 · Wire the motherboard buttons through isolated contacts
+
+**What the missing board does.** The Orange Pi controls the input side of an isolated switch. The output side is a separate two-terminal contact that closes briefly, just as the case button does. There is one switch per button. A third, independent circuit can report whether the power light is on. An unidentified PNP, NPN or MOSFET cannot supply that isolation on its own. Do not connect an Orange Pi GPIO, 3.3 V rail or ground directly to JF1.
+
+**If you only have loose transistors today, stop after step 1.** You can lay out, photograph and label a disconnected harness, keep both case buttons usable and test BMC fallback. You cannot finish this part remotely without a helper fitting and qualifying the missing hardware.
+
+#### 1. Identify the button end before buying a harness
+
+- [ ] **Likely** — With the equipment safe to service, photograph the board name, revision, pin-1 mark, JF1 and the case lead before touching anything. Find the power and reset paths on the existing case cable. If it is one ribbon, get a matching keyed pass-through breakout. Do not cut the ribbon or offset the original plug by a row.
+- [ ] **Likely** — If a switch cable can be removed safely, check continuity **only on the passive button lead disconnected from all electronics**. Verify open when released and closed only while its matching button is pressed. Label the two pairs `PWR A/B` and `RST A/B`. If the front panel is active electronics or the pair cannot be identified, stop at the photographs. Do not try candidate pins with a screwdriver.
+- [ ] **Likely** — Choose **one** authorized target. Write the host alias on both ends and identify the corresponding physical console. The installed software drives one hub-local harness. A browser target selection does not switch the wiring. Do not parallel two servers, or use GPIO to bypass a read-only management policy.
+
+| Board | Power and reset pairs | What must be checked locally |
 |---|---|---|
-| P0 | R01 CI account, R02 release decision, R03 role checks, R04 browser recovery | Inspect CI and exercise safe reads this visit if convenient. Plan release and disruptive acceptance separately. |
-| P1 | R05 SOL, R06 persistence, R07 boot/media, R08 USB evidence, R09 inventory, R10 diagnostics, R11 routine | Record available parts and missing connections now. Complete remotely where W11 permits. |
-| P1 | R12 thermal and BIOS policy, R13 fault runs | Advice, compare and dry runs remotely. Reserve disruptive work for an approved, recoverable lab window. |
-| P2 | R14 policy, vendor parity, real carrier and alternate network trials | Decisions can be remote. Actual recabling and loss-of-link drills need independent recovery. |
-| P3 | Parked thermal camera, Android alternative, dual LUN, ACM, chip sparing and JTAG | Retained under [OPT](AGENT-TASKS-2026-12-19.md#opt) and [USB](AGENT-TASKS-2026-12-19.md#usb). No time allocated this visit. |
+| X9SPU-F | JF1 **1–2** power, **3–4** reset. The next pair is unrelated. | Orient by pin 1. The overview drawing and the detailed table disagree on pin 2's electrical label. Treat 1–2 solely as a pair for a floating, normally open contact. Never use pin 2 as a ground reference. The PWR LED pair 15–16 is documented with +5 V on 15. Keep it off the Pi. [Supermicro drawing](https://www.supermicro.com/manuals/motherboard/C216/MNL-1330.pdf#page=42) · [LED table](https://www.supermicro.com/manuals/motherboard/C216/MNL-1330.pdf#page=43) · [Button table](https://www.supermicro.com/manuals/motherboard/C216/MNL-1330.pdf#page=45) |
+| X10DRU-XLL | The JF1 drawing shows the power pair at the 1–2 end and reset in the adjacent row. | Supermicro also describes a proprietary front-panel card. **Hold wiring** until the actual assembly, breakout and passive button pairs are confirmed. Use only its verified switch-side pairs. Never transpose the X9 LED pinout or push loose leads into an add-on connector. No matching adapter means BMC only. [Supermicro X10 manual, §2-6, p. 2-21](https://www.supermicro.com/manuals/motherboard/C600/MNL-1689.pdf#page=43) |
 
-## The 12-hour apartment pass
+#### 2. Choose the isolation hardware
 
-The inline forecast covers the first check or record in each item. Installation, replacement, restart, fault injection or settings changes mentioned within it remain conditional. Stop a block at its time limit and record the last verified step. If time collapses to two hours, use 20 minutes for W01, 40 for W02, 20 for W03 read-only checks and 40 for W10–W11. Leave hardware experiments for a return visit.
+**Preferred for a short visit** — Obtain a two-channel, 3.3 V logic-compatible, **active-low** interface with two independent, normally open, floating switch outputs rated for low-level DC signals. Choose optical isolation with nonpolar PhotoMOS outputs for the opto target. A suitable dry-contact relay can simulate a button but does not by itself prove the optical requirement. Look for documentation of unpowered behavior, released inputs, GPIO current, output leakage and isolation between each contact pair and the controller. A module marked “opto” can still have shared output grounds or a 5 V input pull-up. Reject an unknown circuit, shared output common, active-high-only board or mains AC-only solid-state relay.
 
-| Elapsed time | Work block | Result to keep if time is short |
-|---|---|---|
-| 00:00–00:45 | W01 · inventory and safety | Identify the machine that can stay available safely. |
-| 00:45–02:00 | W02 · independent remote access | Establish a new session over a phone hotspot. |
-| 02:00–03:00 | W03 · restart survival | Know what comes back and who can rescue the hub. |
-| 03:00–04:30 | W04 · server and console access | Demonstrate video, input and an independent recovery route. |
-| 04:30–06:00 | W05 · networking and local boot | One safe host boots normally with no installer or override. |
-| 06:00–07:00 | W06 · rescue and data path | Identify one usable boot path and one dedicated data device or defer it. |
-| 07:00–08:00 | W07 · USB and input | Prove and leave one known target attached, or rely on BMC. |
-| 08:00–09:00 | W08 · capture and pins | Prove any ready fallbacks. Leave unqualified outputs disconnected. |
-| 09:00–10:00 | W09 · sensors, alerts and records | Receive the alert away from the LAN. Record unresolved faults. |
-| 10:00–11:00 | W10 · remote-only rehearsal | Start again from a fresh device/session, including recovery checks. |
-| 11:00–12:00 | W11 · restore, observe and hand over | Safe resting state, contact plan and honest go/no-go per path. |
+- [ ] **Buy or find** — Two channels, one keyed front-panel pass-through for the exact chassis, two separate two-wire leads, locking or shrouded controller connectors, insulated enclosure, stand-offs, strain relief, labels, a meter and a way to capture a short pulse on a dummy load. For unattended use choose a hardware limit that releases each contact even if its command stays low. A bare optocoupler cannot time out.
+- [ ] **Read the terminal drawing** — With a compatible module, the Pi side has logic power/reference and two inputs. Wire only the supply specified by the module. A 3.3 V logic rating alone does not mean the Pi can power its coils. With a relay, each button gets the separate `COM` and `NO` of **its own** channel. Leave `NC` empty. With a nonpolar PhotoMOS switch use its two load terminals. Avoid an ordinary polarized optotransistor across a pair of uncertain polarity.
+- [ ] **If building one** — The example below is for a disconnected low-voltage bench fixture. Identify the complete part markings and check the package pinouts. If that cannot be done, buy an assembled interface or postpone. A new circuit is outside the one-hour W08 allowance.
 
-### W01 · Identify the equipment and the safe baseline
+<details>
+<summary>Optional bench build with an identified PNP and a separate optical switch</summary>
 
-- [ ] **P0 · Likely** — Walk the power and network chains from outlet to router, switch, hub, management ports and host NICs. Photograph labels, trace cables, tag both ends, and record which outlet powers which device. Distinguish BMC management from OS networking. Record what drops together if the switch loses power.
-- [ ] **P0 · Likely** — Find a spare bootable recovery medium, known data cables, spare Ethernet adapter, external SSD, keyboard/monitor and any already-built capture, Pico or isolated GPIO kit. Check available USB ports and independent power against [BOM and ports](BOM-AND-PORTS.md). No re-cabling of the only working access path during the trip.
-- [ ] **P0 · Likely** — Inspect both machines for actual fans, shrouds, heatsinks, unobstructed airflow, secured cards and storage, stable mounts, supply count and warnings. Record cold/idle readings and current BMC fan owner. The X10 was an open bench with a transient temperature guard. **If safe unattended cooling or power is uncertain, leave that host off by owner decision.** Do not depend on a transient guard, a chat session or a web page.
-- [ ] **P0 · Likely** — Identify one recoverable test host and one known-good fallback. X9 has the strongest wired PXE history but currently has read-only BMC access. X10 has the stronger product image-boot evidence but its OS NIC and persistent boot are unconfirmed. Record current power, boot disk, next-boot flag, mounted image, running OS and management permissions before changing anything.
+A known **2N3906 PNP** can drive the input LED of a **Panasonic AQY212EH**. The PhotoMOS provides the isolated, normally open output. A lone transistor is insufficient. This is a proposed circuit for testing, unverified on your equipment. Repeat once per button. Do not substitute an unknown “P” device, a P-channel MOSFET or an NPN into these connections. [onsemi 2N3906](https://www.onsemi.com/download/data-sheet/pdf/2n3906-d.pdf) · [Panasonic ratings](https://industry.panasonic.com/global/en/products/control/relay/photomos/number/aqy212eh) · [Panasonic package and wiring drawing](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/8522/semi_eng_ge1a_aqy21_e.pdf#page=7)
 
-### W02 · Make remote access independent of the apartment
+For one channel, use a verified PNP, one AQY212EH DIP-4, 2.2 kΩ, 10 kΩ and 270 Ω resistors, a current-limited 3.3 V bench supply and a separate dummy contact circuit. Locate E, B and C from the **exact** transistor datasheet. Read the relay package from its index mark.
 
-- [ ] **P0 · Likely** — Confirm whether the login password exposed in the December 15 notes was changed. If uncertain, rotate it privately while locally present. Verify a fresh key-based SSH login, sudo access and a separate admin web login before closing the original. Keep the deliberate sudo policy intact. Store recovery credentials and second factors in an accessible private vault. Remove obsolete test accounts or temporary tokens only after verifying replacements.
-- [ ] **P0 · Likely** — On the laptop you will travel with, disconnect apartment Wi-Fi and Ethernet. Over cellular or a separate network, reconnect to Tailscale, open the trusted HTTPS name from [AGENTS.md](../AGENTS.md), sign in and read both server cards, then open a **new** SSH session. Repeat in a fresh browser. Check VPN access policy, device expiry on **both** ends, MFA recovery, certificate renewal and a reachable backup device. Do not publish management listeners to the internet.
-- [ ] **P0 · Conditional** — Establish one independent way back if the Pi itself disappears. Prefer a tested out-of-band path already available or a named local helper with a labeled cable/outlet photo and a narrow call-first procedure. An outlet controlled only through the Pi cannot recover the Pi. Keep router, switch, hub and server power independently identifiable. If nothing independent exists, record **no remote recovery after hub or ISP loss** and prohibit remote changes likely to sever the last path.
-- [ ] **P0 · Conditional** — Back up working configuration, private credentials, service overrides, boot catalog and important state to protected storage away from the Pi. Check readability and a sample restore in an isolated location. Record the current and previous release and which data live outside the release. A release rollback does not restore configuration, boot order or user data.
+```text
+Controller side, one channel                    Isolated load side
 
-### W03 · Check startup and recovery while someone can still intervene
-
-Run this **read-only** inventory from a signed-in hub shell. Keep full output private. For each unit compare running state with startup intent. The timers trigger short jobs, so an idle job can be healthy.
-
-```bash
-date -u
-readlink -f /opt/pikvm
-cat /opt/pikvm-releases/previous
-systemctl list-units --failed --no-legend
-systemctl is-active caddy kvm-web kvm-hub kvm-bmc-video kvm-bmc kvm-stream tailscaled ssh
-systemctl is-enabled caddy kvm-web kvm-hub kvm-bmc-video kvm-bmc kvm-stream tailscaled ssh
-systemctl list-timers --all 'kvm-*'
-systemctl is-active kvm-monitor kvm-uplink kvm-iscsi kvm-remote-snapshot
-df -h /opt/pikvm
-lsblk -o NAME,SIZE,TYPE,FSTYPE
-cat /sys/class/udc/*/state
+3.3 V ─────────────────────── PNP emitter
+3.3 V ── 10 kΩ ──┐
+                  ├────────── PNP base
+active-low ─ 2.2 kΩ ┘
+PNP collector ── 270 Ω ──── AQY pin 1 (+)    AQY pin 4 ── switch wire A
+controller GND ──────────── AQY pin 2 (−)    AQY pin 3 ── switch wire B
 ```
 
-- [ ] **P0 · Likely** — At review time `kvm-bmc` was running but disabled. Confirm that the intended telemetry service will start on boot. Check its target, power policy and fan ownership before approving any change. Fan control belongs to the sidecar. There is no standalone `kvm-fancontrol` unit in this release. Keep BMC cooling autonomous. Verify that no host depends on the temporary bench guard before **any** hub shutdown.
-- [ ] **P0 · Likely** — Check the running `kvm-stream` working directory and heartbeat. The observed working directory belonged to a pruned release. An active process alone gives no picture. If using BMC only, record that capture is unavailable and keep the known BMC fallback.
-- [ ] **P0 · Conditional** — Confirm router and switch settings survive a normal restart, hub storage is healthy, clocks are plausible, and the expected BMC management link comes up automatically. Check local recovery media and how to regain access if the hub will not boot. With owner approval, a safe maintenance window, local console and independent cooling, rehearse a **planned graceful hub restart** and repeat W02 and the inventory. Never cut power to test this. If skipped, mark cold recovery unverified and keep remote reboots out of scope.
+1. Start disconnected from the Pi and server. At the bench simulate the control level **through the 2.2 kΩ resistor**. High or open should release the switch. Low should close it. Measure voltage across the 270 Ω resistor to derive LED current. Never put an ammeter across the supply.
+2. The design estimate is about 6.9 mA from `(3.3 − 0.2 − 1.25) / 270`. Panasonic specifies 5–30 mA recommended LED current. Measure under load. Verify actual GPIO sink requirement, rail budget, off-state leakage and release for the selected parts. An unsuitable reading means redesign before any connection.
+3. The pull-up biases a floating base off. It cannot defeat a pin actively held low. **This simple stage has no timeout.** Keep it on the bench unless a separate hardware pulse limit and fail-open behavior are demonstrated. Do not leave a breadboard in service over break.
 
-### W04 · Preserve a working screen and a way to intervene
+</details>
 
-- [ ] **P0 · Likely** — Check X9 and X10 battery alarms locally. If service is needed, use the board procedure and an approved outage, preserve settings and recheck time and boot order afterward. Record any unresolved alarm. Do not plan unattended BIOS changes against an unreliable clock or battery.
-- [ ] **P0 · Likely** — Trace each BMC cable to the correct machine. Reserve stable addresses where authorized. Save the private mapping of product name, inventory ID, chassis label, BMC identity, OS interface, power outlet, console route and expected access. Verify the selected server against an independent local screen. Check serial redirection settings if SOL is needed. Keep a local keyboard available until W11.
-- [ ] **P0 · Conditional** — Coordinate with the [#4 owner](https://github.com/ShadoHax/ie421fa26/issues/4). Observe a changing clock or counter on the named standalone and embedded BMC consoles. Compare the label, source and screenshot. On an approved control target at a harmless prompt, demonstrate one visible benign input response and a released key. For a sleeping display test Wake only when permitted. X9 read access should suppress ordinary input. Check its separate Wake policy. Do not assume other-target selection gives control.
-- [ ] **P0 · Conditional** — Test a second independent means of observing recovery, such as BMC preview, SOL or an OS heartbeat. Document how to regain local control when a browser claims a stale session. If a frame stays black or a command cannot be seen taking effect, leave power, boot and media experiments blocked for that target. Preserve the known view and record the exact failure for the console owner.
+#### 3. Match the Orange Pi end, with the motherboard disconnected
 
-### W05 · Make one host usable after a reboot
+The following is a **proposed allocation**, not an installed pin map. Header positions are physical numbers. Confirm the pin-1 mark on the actual Orange Pi 4 Pro A733, match the printed board revision and count the two rows. The [Xunlong 40-pin table, §3.15](https://orangepi.net/wp-content/uploads/2026/01/OrangePi_4_Pro_A733_User-Manual_v1.4.pdf#page=122) and [3.3 V specification](https://www.manualslib.com/manual/4700508/Orange-Pi-4-Pro.html?page=122) apply to this board. Never copy Raspberry Pi BCM numbers.
 
-- [ ] **P0 · Likely** — Confirm a **host** NIC and bootable operating system on each candidate. If an appropriate X10 NIC/riser is already available and an approved safe service window exists, install and verify it using the equipment procedure. Otherwise give the wired X9 priority for network tests. A working X10 BMC can still serve virtual CD. It cannot supply OS Ethernet or prove that the host disk boots.
-- [ ] **P0 · Likely** — Check X10's actual drive model, installation state and boot mode. The earlier RAM banner and a detected Intel card prove neither an installed OS nor a successful disk boot. With specific permission, verify an ordinary boot to the intended disk and a fresh OS login. Record the fallback order and any transient media or override. Preserve user data and stop at an installer prompt.
-- [ ] **P0 · Conditional** — On one eligible host establish a stable lease, trusted OS login and usable health signal. From the hub verify the **host's** SSH banner or the chosen check and correlate it with actual OS identity. Record a proposed `os_check` for later review. Neither target had one configured. Check who can approve actions before raising any target permissions. Preserve X9 read-only by default.
-- [ ] **P0 · Likely** — For X9 retain a verified local-disk fallback. The working PXE path used a one-time UEFI choice, and IPMI PXE overrides were ignored. Confirm the route into firmware from off-site before relying on netboot. Do not leave an installer first in the permanent boot order.
-- [ ] **P0 · Conditional** — If a spare adapter exists, label and wire a separate boot segment, preserving hub access and BMC access. Keep forwarding and DHCP confined as intended. The Pi's forwarding settings require a policy review in both IP families before declaring isolation. If separation cannot be shown, leave shared boot experiments off and use the proven bounded paths only.
+| Orange Pi physical pin | Kernel pad and proposed app setting | Connect on the controller side only |
+|---|---|---|
+| 15 | PK24 · `POWER_PIN=gpiochip0:344` | Active-low input 1, labeled PWR |
+| 18 | PK25 · `RESET_PIN=gpiochip0:345` | Active-low input 2, labeled RST |
+| 22 | PD23 · `POWER_LED_PIN=gpiochip0:119` | Optional verified 3.3 V sense output into Pi. Leave disconnected and disabled initially |
+| 1 or 17 | 3.3 V rail | Only the reviewed low-current logic supply or pull-up if compatible |
+| 6 | Controller ground | Controller-side reference only. Do not run it to JF1 |
+| None | `CMOS_CLEAR_PIN=-1` | No wire to the clear pads |
 
-### W06 · Make rescue and persistence possible
+At inspection, libgpiod 2.2.1 reported these lines as **unnamed inputs**. The pin controller reported the named pads unclaimed and the same numbered GPIO ranges on `2000000.pinctrl`. This is why the examples use chip and offset. Unclaimed does not prove voltage, correct physical wiring, boot behavior or spare current. Recheck after any image, kernel, overlay or hardware change. If even one mapping differs, stop and remap before enabling an output.
 
-- [ ] **P1 · Likely** — Keep a known bootable RAM image, its digest and the normal exit path. Verify menu entries point at existing assets and the image fits. Keep the dedicated read-only BMC share limited to approved machines and images. Record whether the proxy menu should remain enabled. Disable or remove nothing still needed by another user.
-- [ ] **P1 · Conditional** — For M4 find a **separate hub-side** SSD with sufficient space and stable power. Record model, persistent ID, filesystem and mount policy. Verify the service would stop if the disk disappears instead of writing to the SD card. Never repurpose an unknown disk. There was about 16 GiB free on the Pi and no separate data disk in the inventory.
-- [ ] **P1 · Conditional** — If ready, reserve a single isolated initiator and label the disposable data LUN. No shared writable ext4, no mounting its live backing file on the hub. Follow R06 remotely only if recovery, isolation and device identity are proven. Without that storage and link, keep the RAM demo and mark reboot persistence blocked. Do not swap the production kernel to chase NFS before leaving.
+```bash
+# Read-only checks for the inspected image. Do not use a GPIO sweep.
+tr -d '\0' </proc/device-tree/model
+echo
+gpiodetect
+sudo gpioinfo -c gpiochip0 119 344 345
+sudo grep -E '^(119|344|345):' /sys/kernel/debug/pinctrl/2000000.pinctrl/gpio-ranges
+sudo grep -E 'PD23|PK24|PK25' /sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins
+readlink -f /opt/pikvm/config/gpio_pinout.conf
+```
 
-### W07 · Leave the right USB cable connected
+#### 4. Qualify each output on a dummy load first
 
-- [ ] **P1 · Conditional** — With independent hub power and a verified data-capable port, try T1 using a **single** designated test host. Correlate the physical port, controller state, keyboard/mouse and storage on the host. Verify key release after closing the tab and pointer movement. Check firmware input during an already approved boot. Label the machine the cable actually reaches in the rack/console settings. Selection of another BMC must never redirect physical HID.
-- [ ] **P1 · Later unless ready** — If T1 fails and a Pico is present, use the [firmware first checks](../group_07_project-main/firmware/pico-hid/README.md). Verify the correct UART, hub TX to GP1, GP0 to hub RX and ground, with no hub 5 V feed to the Pico. Confirm status back to the hub, keyboard and mouse only, and key release within one second of link silence on an isolated setup. Pico input cannot provide USB storage or NCM. Otherwise leave BMC input as the fallback.
-- [ ] **P1 · Later unless ready** — For [#12](https://github.com/ShadoHax/ie421fa26/issues/12), if both target ports are accessible, record each cable/port, firmware version and Linux USB tree now. A target disconnected before departure cannot be tested later without a helper. If a profile trial is already approved, follow R08 for each target before parking the cable. Never change profiles under active media or a boot/data dependency. Leave normal HID functional. No automatic multi-host switching is assumed.
-- [ ] **P1 · Conditional** — If a spare client PC and disposable drive are available, label the drive and ensure the PC itself remains reachable if T3 is planned. Otherwise postpone drive passthrough. Use only a reviewed client build after REL04.
+- [ ] Power down the controller before attaching signal leads. Keep both motherboard plugs **physically disconnected**. Wire the module input side as above. Use a separate low-voltage test indicator with appropriate current limiting on each floating contact pair. Use a logic recorder on the dummy circuit for brief pulses. A continuity beeper can miss them. Keep any instrument ground away from the actual motherboard circuit.
+- [ ] Confirm that both channels are open with no controller power, at idle and while the Pi and service start. Verify a lost input, stopped service and interrupted pulse on a spare or isolated bench setup. Prove the independent limiter releases a stuck-low input. Do not pull power on the production Pi. A channel that closes on boot, stays on, chatters or bumps its neighbor fails.
+- [ ] **Only in an approved local service window** — Back up the original configuration privately. The web process reads [config/gpio_pinout.conf](../group_07_project-main/config/gpio_pinout.conf) relative to `/opt/pikvm` at startup. The file resolves inside the current release. A different release can replace it. Keep the verified mapping off-repo and revalidate after changes. A persistent override is tracked by PIN01. Keep BMC access and autonomous cooling available.
+- [ ] Start with this **disconnected test** example after verifying pin 15. Use a single setting per key. Keep unused lines explicitly disabled.
 
-### W08 · Complete only ready fallback paths
+```ini
+GPIO_BACKEND=chardev
+POWER_PIN=gpiochip0:344
+POWER_PRESS_MS=200
+RESET_PIN=-1
+RESET_PULSE_MS=200
+POWER_LED_PIN=-1
+CMOS_CLEAR_PIN=-1
+```
 
-- [ ] **P1 · Later unless ready** — **Video capture, independent of thermal imaging.** If the Raspberry Pi 3B+, VGA converter, HDMI-to-CSI bridge, separate power and private link exist, assemble and secure them. Verify EDID/timings and the actual source host. Use [the capture guide](../group_07_project-main/docs/CAPTURE-NODE.md) on a release with the publisher restriction. Before enabling remote mode, restrict the publisher and confirm other hosts cannot publish. Confirm moving video, fresh snapshot and stale/recovery indication on disconnect/reconnect. Record ten paired stopwatch samples if ready. If a link is missing, keep BMC video and record the missing part.
-- [ ] **P1 · Later unless ready** — **GPIO only with a reviewed isolated board and enough time.** Start disconnected from the target, with qualified help and the exact board diagram. Confirm line mapping, polarity, idle release, pulse widths and safe behavior on startup, termination and loss of control on the bench. Verify LED sense against actual on/off states. Keep any unverified lines disabled. Follow [GPIO](../group_07_project-main/docs/GPIO.md) and T5 with a person present. Treat every server pulse and any CMOS operation as a separate decision. Skip live CMOS for the trip unless a complete attended recovery and firmware restoration are available.
-- [ ] **P1 · Likely** — Missing parts or time means no improvisation. Leave loose controls unplugged and record blocked T4/T5/T6. Spend the recovered hour on first-boot verification, SOL, map photographs or external alert receipt. Do not start a new dependency in the last two hours.
+- [ ] Warn viewers. An authorized operator can restart only `kvm-web` to reload a reviewed file with `sudo systemctl restart kvm-web`. Check `sudo journalctl -u kvm-web -b --no-pager | grep 'GPIO' | tail -20` and the above `gpioinfo` command. Expect the assigned line held by `kvm-web` and at its released level. A failed request or conflicting owner means restore the disabled setting.
+- [ ] Use the console's **Press button** on the dummy channel. [The UI](../group_07_project-main/web/power_controls.js) routes this action to the pins even when other controls use BMC. Confirm one closure of about 200 ms on PWR and none on RST. Recheck idle. Enable `RESET_PIN=gpiochip0:345` only after mapping channel two, reload as above and separately observe a GPIO reset pulse on its dummy circuit. The UI's ordinary Reset can route to BMC. Verify the route first. If uncertain, skip reset. Do not use Power cycle for a pulse test.
+- [ ] Record the actual levels and pulse duration, measured startup behavior and release on failure. If anything disagrees, disconnect the harness with equipment isolated, restore the original file and restart in the approved window. Recheck the disabled configuration. [GPIO behavior](../group_07_project-main/docs/GPIO.md) · [Application routing](../group_07_project-main/src/main.cpp)
 
-### W09 · Give the person off-site usable evidence
+#### 5. Attach only a qualified channel
 
-- [ ] **P0 · Likely** — Photograph board model/revision and visible DIMM silk-screen labels, populated slots, fan connectors, PSU bays and rack positions, without disturbing live parts. Capture orientation and one reference dimension. Keep photos private. Write down unavailable views. Record expected redundancy separately from detected supply count. Preserve a clean basis for a later [reviewed component map](../group_07_project-main/docs/COMPONENT-MAP.md).
-- [ ] **P0 · Conditional** — Choose one private notification destination and the person who responds. Follow [MONITOR.md](../group_07_project-main/docs/MONITOR.md) after approval. Verify a harmless test raise and clear with receipt times on cellular, check routing, mute/escalation and what happens when the hub is unreachable. An on-hub daemon cannot report its own complete outage. Arrange an independent heartbeat check or explicit scheduled human check-ins. If alert delivery fails, treat unattended operation as unmonitored.
-- [ ] **P0 · Likely** — Check the daily routine card, last run and unresolved battery warnings. Keep automated control, fan tuning, routine SEL clearing and delegation at the least privileges required. A configured agent provider implies no permission to send screenshots externally.
+1. Obtain specific approval and stop the target cleanly. Isolate every supply on the server and controller. Do not remove a working case lead until you have marked its orientation. Keep the isolated device secured off metal and the wiring clear of fans.
+2. Install the keyed pass-through. Preserve each case button as a normally open switch across its own original pair. Connect the two **isolated** output wires in parallel, initially PWR only. Leave RST capped and separate. No shared jumper between pairs. [Parallel front-panel wiring principle](https://docs.pikvm.org/_diy_wiring_atx/)
 
-### W10 · Rehearse the winter-break workflow
+```text
+Verified power pair A ──┬── original case power button ──┬── B
+                        └── isolated channel 1 NO ──────┘
 
-- [ ] **P0 · Likely** — Put away the local monitor and keyboard. Use the travel laptop on an outside network with new sessions. Recover the private address from your own notes, sign in over HTTPS, connect SSH, inspect timers, open the correct server, see a changing image, compare power/sensors and reach an independent check. Verify phone delivery. Close and reopen the approved session. Record every step requiring a physical touch.
-- [ ] **P0 · Likely** — Rehearse reading the release and rollback instructions without deploying. A release upgrade is optional and has its own R02 gate. If a reboot or image boot was already approved, prove **normal boot restored** from off-site with a real OS response. Stop on ambiguity. Do not repeat an unacknowledged action.
-- [ ] **P0 · Conditional** — Test the local-help plan by walking the helper through identification only. If they cannot identify the right box with no guesswork, mark hands-on recovery unavailable. Reconfirm that the helper must wait for an explicit instruction for any action.
+Verified reset pair A ──┬── original case reset button ──┬── B
+                        └── isolated channel 2 NO ──────┘
+```
 
+3. Inspect before restoring power. With an observer and separate authorization, verify normal case-button operation and one intended short power press from a known state. Check the local screen, BMC transition and audit against the target label. Do not retry an uncertain response. An unexpected transition or failed local button means isolate and restore the original harness.
+4. Only in a separate authorized interval, after a clean shutdown and isolation, fit RST if qualified. A reset interrupts the OS. Use only an approved disposable state with no writes or attached media. Verify a single observed transition and normal recovery. If this test cannot be done, leave reset disconnected and disabled. Test no other server.
+5. Leave enabled only channels with completed tests, mechanical retention, independent release and a recovery plan. Otherwise unplug and cap each isolated lead, restore disabled settings and use BMC. Software release retries alone do not make a stuck output safe.
+
+#### 6. Sense the power light separately
+
+- [ ] **Optional** — The simplest non-contact trial is a visible-light phototransistor facing the **actual case power LED** inside an opaque removable sleeve. Keep the original LED working. Do not use a standby, UID, network or disk light. If there is no distinct power LED, keep sense disabled. The BMC remains a separate source.
+- [ ] **Bench example only** — For a verified [Vishay TEPT4400](https://www.vishay.com/docs/81341/tept4400.pdf), try emitter to Pi ground and collector to the proposed pin 22 input with a 10 kΩ pull-up to Pi 3.3 V. This starting resistor is an estimate. Measure light and dark levels before attaching the GPIO. Confirm the input thresholds with margin, varying room lighting and checking sleep/blink states. [Vishay application note](https://www.vishay.com/docs/84154/appnotesensors.pdf#page=3)
+- [ ] **After verification** — If lit gives low and dark gives high, use `POWER_LED_PIN=gpiochip0:119` and `POWER_LED_ACTIVE_HIGH=0`. For another reviewed sensor match the actual polarity. Compare the authenticated `GET /api/power/state` with the real machine in both states. A slipped sensor can look like off. Leave `POWER_LED_PIN=-1` if ambiguous. Never feed either board's LED rail directly into the Pi.
+- [ ] **CMOS remains a local service procedure.** Both board manuals require AC removal and describe JBT1 as pads. The X10 manual also requires removal of the onboard battery. A dark LED or a software “off” status cannot establish those conditions. Leave `CMOS_CLEAR_PIN=-1`, leave JBT1 untouched and keep approval/interlock tests on fakes. [X9 p. 2-27](https://www.supermicro.com/manuals/motherboard/C216/MNL-1330.pdf#page=53) · [X10 p. 2-28](https://www.supermicro.com/manuals/motherboard/C600/MNL-1689.pdf#page=50)
+
+<a id="video"></a>
+#### W08 alternative · Leave ordinary console capture connected
+
+- [ ] **Conditional** — Verify the adapter converts **from VGA to HDMI**. With the Pi 3B+ off, seat the correctly oriented CSI ribbon in the compatible capture bridge and camera connector and close both latches according to their markings. Connect server VGA out → powered active VGA-to-HDMI converter → bridge HDMI in. Keep the other known console available.
+- [ ] Power the 3B+ from an adequate supply. Cable its Ethernet to the private capture link. Verify you can still reach the capture node after putting away the local display. Match its source label to the right server. A missing converter supply, wrong-direction converter or reversed ribbon cannot be fixed by a remote restart.
+- [ ] Check a changing local picture, boot-screen timing and an OS mode. If the receiver is already authorized and configured, confirm one permitted publisher, a fresh hub frame, correct target and stale-frame handling on the isolated test setup. Keep the stream private. Use the [capture-node runbook](../group_07_project-main/docs/CAPTURE-NODE.md) later for software activation. Record ten paired timing samples if practical. Keep BMC fallback if any part is missing. This is separate from the shelved thermal camera.
+
+## Finish before walking out
+
+<a id="w09"></a>
+### W09 · Collect the evidence you cannot fetch over SSH
+
+- [ ] **Likely** — Photograph board model and revision, DIMM bank lettering and orientation, populated slots, visible fan header labels, riser arrangement, drive labels, PSU bays, rack positions and a reference scale. Note what is inaccessible. Do not disturb live parts. Capture both ends of the new cables and any unused leads parked safely. Use [component-map requirements](../group_07_project-main/docs/COMPONENT-MAP.md) for the later drawing.
+- [ ] **Conditional** — If the redundant PSU alarm or thermal behavior requires a physical observation, book an attended service window. Never interrupt the only supply. Low-duty trials, case closure and interventions requiring a battery, jumper, fan or new cable need another person on site. Keep the separate [fabrication list](HARDWARE-CHECKLIST-2026-12-19.md) outside this clock.
+- [ ] **Conditional** — From cellular, confirm receipt and clearance of an approved harmless test alert. Name who checks the site if the Pi itself vanishes. The December observation found the monitor inactive. Without a working destination or independent check-in, mark alerts unproven. See [R11](REMOTE-ACCEPTANCE-2026-12-19.md#r11).
+
+<a id="w10"></a>
+### W10 · Rehearse with your hands off the equipment
+
+- [ ] **Likely** — Put away the local keyboard and display. Use only the travel laptop on cellular. Start new VPN, SSH and web sessions. Find the machine from the private labels. Compare the moving console, power and sensors with its independent OS response. Verify the correct host receives any authorized benign input. Record every time you have to walk back to the rack.
+- [ ] **Conditional** — If a restart or image boot was separately approved and already performed, confirm that the ordinary OS, disk choice, networking and login have returned. Do not create a fault or reboot just to complete this worksheet. Verify a helper can identify the right outlet and cable without touching either.
+- [ ] **Likely** — If an outside test fails, fix wiring or record the exact visit needed. Reserve the final hour for restoring and observing. Avoid new installations or unreviewed config changes.
+
+<a id="w11"></a>
 ### W11 · Freeze the resting state
 
 - [ ] **P0 · Likely** — Restore the intended disk/menu, media, firmware flags, fan ownership, temporary roles and tokens, and cable routing. Compare to the W01 record. Review activity, failed units, timestamps, storage space and thermal trends for at least the final 30 minutes. Make no new upgrades in this interval.
@@ -167,47 +280,7 @@ Copy this blank table into a private note. Keep a timestamp and evidence referen
 | Alerts received, last test, contact and recovery notes | ___ | ___ | ___ |
 | Remote-ready / observe only / local visit needed | ___ | ___ | ___ |
 | Next allowed step and action requiring a local visit | ___ | ___ | ___ |
+| GPIO destination, physical pins, switch pairs, isolation, measured release and LED truth | ___ | ___ | ___ |
+| Missing item and who can physically install it | ___ | ___ | ___ |
 
-## Manual software checks and owner decisions
-
-These are follow-ups, **outside** the 12-hour budget unless needed to pass a W step. They are also the acceptance instructions for the [task list](AGENT-TASKS-2026-12-19.md). Run only where the relevant W row passed. For each run preserve UTC, release, target alias, actor role, initial state, exact product surface, expected and observed result, redacted evidence, restoration and remaining gaps. A dated product-path record is required for Live. Track the work in GitHub without operational details. Do not close unrelated issues.
-
-- [ ] **R01 · Restore the CI service.** The repository owner should inspect GitHub Actions billing and available budget. Do not change spending without a decision. After resolution rerun both failing workflows on a known commit. Confirm actual build and test steps began and inspect skipped tests. See REL01–REL02.
-- [ ] **R02 · Release change window.** Confirm current main, conflicts, staged WSL gate, prior release and private backup. Review `scripts/activate_release.sh` watch paths and expected disruptions. Avoid active viewers, boot transfers, disk sessions and thermal ownership. Warn the operator, deploy only the agreed committed ref via [the runbook](../AGENTS.md) and confirm the release pointer, TLS, login, service states, timer results, console, no new faults and unchanged fan ownership. Compare enabled and optional units separately. If readiness or identity regresses, invoke the runbook rollback in the authorized window and retest. A stage-only copy does not activate anything. Rebuild/deploy rescue assets separately.
-- [ ] **R03 · Browser roles, access and media token.** Use disposable viewer, operator and admin sessions. Confirm viewer reads but cannot upload, send HID, start iKVM or actuate. Verify target-read restrictions for an operator. Check revoked sessions and capability changes in an already-open tab. Obtain a signed WHEP URL privately, exchange a valid offer without a cookie and check expired/wrong path refusals. Record negotiation separately from actual pictures. Inspect one redacted audit event per attempted mutation. Revoke temporary access.
-- [ ] **R04 · #4 console and image boot.** Coordinate with the current claimant and use the reconciled build. Compare standalone and embedded motion, Wake, input and identity. With permission try simultaneous distinct servers and same-server takeover, confirming the unrelated viewer survives and stale images expire. For an explicitly approved UI image run, preserve old media, boot flags and state, click the actual Servers button once, verify the expected banner via an independent console, consumed one-shot flag and restored media/normal OS. Mark a second boot, persistent override and data persistence **separately**. Do not convert an uncertain reset into a retry or eject. Test forced rollback failures on fakes.
-- [ ] **R05 · SOL, control and bridge.** After the browser SOL release, try a short read on a named redirected console. With separate permission send a harmless key, confirm its visible effect, busy refusal and no forced takeover. Observe the exact target and actor audit. In a lab or approved window check bridge reload with a viewer, credential rotation and zero-target idle. Verify sidecar versus per-server power availability, including the chosen role policy for quiet fan mode. Keep actual actuation independently gated.
-- [ ] **R06 · M4 single-writer trial.** Use W05–W06, [iSCSI](../group_07_project-main/docs/ISCSI.md) and [the rescue guide](../group_07_project-main/images/alpine-rescue/README.md#optional-iscsi-work-disk). Confirm fixed initiator, isolated portal, approved dedicated pre-provisioned whole-device ext4 LUN 1, matching IQN and an iSCSI-enabled bundle. Boot to RAM, run `rescue-work mount`, `rescue-work status`, `rescue-work probe-write UNIQUE`, then sync and cleanly unmount. After an approved reboot to the same rescue, mount again and run `rescue-work probe-check UNIQUE`. Verify wrong token refusal and retained diagnostics. Record boot timings, bytes and session teardown. Restore normal boot and initial export policy. A target-side export test or tmpfs write is insufficient. NFS is a separate [conditional procedure](07-diskless-netboot/04-t9-live-test.md) for a compatible lab kernel.
-- [ ] **R07 · Other boot and media paths.** Test one approved disposable image per run. Distinguish Debian Live from netinst, memtest86+ from a prior manual X10 sample, and Clonezilla's menu from an imaging operation. Stop before any install, restore or disk write. Compare ISO digest with the OS-visible optical device on X9, then restore attachment and access. Record firmware, catalog entry, source, timing and normal boot. For T2/T3 verify a disposable USB file and a spare client drive end-to-end, normal unmount and abrupt client disconnect. IPv6 is optional on an isolated approved path. Do not change public listener scope.
-- [ ] **R08 · #12 USB evidence.** Follow the [dated matrix](06-usb-gadget-extensions/NCM-COMPATIBILITY-2026-12-18.md). Capture hub `python3 scripts/probe_usb_ncm.py` and profile dry run. On **each attached target** collect `python3 scripts/probe_usb_ncm.py --target` and `lsusb -t`. Correlate physical port and driver. After separate approval record firmware entry, DHCP, loader, HTTP and rescue network continuity without wired data fallback. Keep BMC recovery. A negative firmware result and a successful Linux test are different rows. Restore wired boot, original USB profile and input.
-- [ ] **R09 · Inventory and memory.** Confirm machine identity before binding `inventory_id`. Review FRU versus SMBIOS, PSU count, installed capacity and conflicts. Import one dated inventory, EDAC and clock report by a supported path. Check latest and unavailable states, exact locator and SVG highlight with a reviewed map. Require an operator to record any finding. Never invent a bad module. Publish real rack positions and test 2D/3D navigation and concurrent edit rejection.
-- [ ] **R10 · Agent and screen.** Create a least-privilege test token on the Hub page. From a second PC use the trusted CA and list targets/read sensors, then revoke. Obtain explicit data-export and spending consent before any model or AI lookup. Compare a permitted preview, browser frame and, if set up, capture against visible text, selected item, confidence, blank/sleep, cache and audit redaction. Run the supervised read-only test and follow-up on the right target. Inspect evidence, manual takeover and Verify. Use fakes for CMOS approval until attended W08.
-- [ ] **R11 · Routine and alerts.** Inspect the daily card against its dated report and Activity. Choose whether routine log-clearing proposals should ever be granted. Keep off by default. Use a disposable fixture for save, digest, approval/decline and postcondition. Do not erase production logs to complete a checklist. Test confirmed AI profile edits separately from suggestions. Verify actual delivery and resolution in W09.
-- [ ] **R12 · Fans and BIOS.** Review the [fan policy](../group_07_project-main/docs/FANS.md) with the selected BMC matched to the sidecar, fresh temperature thresholds, RPMs and an independent thermal observer. Separate sensor dump, advice, manual full mode, closed-loop duty, hand-back and tuning evidence. Keep low-duty, service-loss, load and tuning trials attended on suitable equipment. Require checks after the documented settling interval and verified hand-back. After battery retention is resolved, use [BIOS compare](../group_07_project-main/docs/BIOS-OPTIMIZE.md), record the baseline and choose UEFI/legacy intent. Approve only an exact batch, obtain separate reboot permission, read back and compare or restore. Never equate pending values with applied settings.
-- [ ] **R13 · Two controlled evaluation cases.** Use a designated recoverable lab machine. Freeze acceptable first tests, actor, fault, recovery criterion, time source and emergency stop before each injection. Rehearse [the harness](../group_07_project-main/evaluation/README.md) without `--yes`. For hung OS require a working independent OS check, BMC access, fresh history and human decision. For won't-boot prearrange a reversible single-boot scenario and a proven return path. Approve every disruptive step separately. Preserve failed or partial runs. Score the two distinct hardware cases only after confirming host recovery. Compare replay separately. Defer if someone would have to visit to undo a failure.
-- [ ] **R14 · Office-hours decisions.** Decide whether to retain the present VPN and PXE scope, allow an independent uplink trial, grant remote control per target, prioritize vendor parity writes, enable hosted inference, or sponsor optional USB, BIOS and delegation extensions. No tunnel migration, paid service or delegation is assumed. For S5 arrange modem, tunnel peer and a separate way back before testing interruption on a lab link. Time actual dashboard recovery and return to primary, with the under-60-second target. Never disconnect the only site uplink remotely.
-
-### Additional conditional work to keep for later
-
-- [ ] **P1 · Later · Boot firmware and serial.** If unattended X9 PXE is needed, document the original boot order and test the chosen UEFI path returning to disk before committing to it. Legacy OpROM remains optional after battery retention. Verify the correct SOL port and speed against firmware, stage a rescue console argument for that target and check the kernel log and login prompt through the product. Remove the override and verify the normal console.
-- [ ] **P1 · Later · Network storage edge cases.** On an isolated, recoverable setup check a controlled lease change against the menu, rescue server, iSCSI portal and any NFS binding. If NFS is pursued on a capable kernel, verify RPC masking and restoration, export permissions, timed rescue, all three collectors and timer undo. Test SAN boot and throughput separately from RAM-root data persistence.
-- [ ] **P1 · Later · Retire test residue without breaking boot.** Inventory old SOL/webhook logs, test credentials, downloads, dedicated share contents and menu entries. Check whether anything is still referenced or needed for evidence. Get a retention decision and protected copy before removal. If retiring media, first confirm no server is using it, then verify the menu, share permissions, rollback and normal boot. Preserve the limited share scope if retained.
-- [ ] **P2 · Later · PSU and machine details.** On a qualified redundant lab setup only, arrange an attended, authorized redundancy alarm and recovery exercise with independent power supervision. Never interrupt a sole supply. Check presence versus fault, alert clearance and history. Compare exact board model and installed slots with the Servers Info panel, ensure AI guesses remain unconfirmed and hand-entered fields survive. Verify the provider-off prompt and rack shortcuts.
-- [ ] **P2 · Later · Recovery alternatives.** If the VPN strategy changes, test a proposed replacement independently before retiring current access. If a UPS, independently reachable outlet or backup WAN is added, label its dependency chain and verify recovery without intentionally taking down the apartment. For WHEP, NBD IPv6, carrier and USB throughput, record separate client and transport results.
-- [ ] **P2 · Later · Controller and BIOS trial.** On a recoverable attended rig, compare idle and loaded advice, verify safe ownership transfer and independently observe RPM and temperatures. Exercise hand-back and recheck after an hour of representative history and the 30-minute tuning interval. Emulate hub loss and broken telemetry on fakes first. A disconnected controller may be unable to restore the prior mode. Preserve firmware protection and do not plan low-duty experiments remotely.
-- [ ] **P3 · Parked · Thermal imaging.** Retain the Linux radiometric camera selection, powered port, physical mount, distance and field of view, sample frame layout, reference calibration, region thresholds, alert delivery, CPU-load check and optional Android feasibility review. Resume only if you reopen [OPT01–OPT03](AGENT-TASKS-2026-12-19.md#opt).
-
-### Where the older human checklist went
-
-| [USER-TODO](USER-TODO.md) items | Updated destination |
-|---|---|
-| 1–5 | W02, W04, R03 and R10. Temporary sudo rule removal was already recorded. |
-| 6–13 | W04–W08, stable lease, firmware/serial follow-up and alternate access decision. |
-| 14–22 | R02–R06, R11–R14, residue review. Item 19's earlier iSCSI address fix landed. |
-| 23–29 | R06–R07, R11–R12 and conditional storage tests. Keep the dedicated share and routine permissions narrow. |
-| 30–35 | Discovery superseded by X10 evidence. Retain serial, lease, optional IPv6, evaluation and failover trials. |
-| 36–41 | R10 and R12. Sample BIOS, bootloader, login and sleep separately. Check caching and redaction. |
-| 42–45 | W04–W05, R04–R05, R09 and PSU follow-up. The X10 RAM banner does not settle disk boot. |
-| 46–49 | Parked imaging above. |
-
-Items 30, 42 and 44 predate the [newer X10 product-path record](X10-LIVE-VERIFICATION-2026-12-18.md). Do not repeat discovery, recreate the SMB share or assume a Redfish virtual-media endpoint. Direct IPMI commands remain capability evidence only. The [hardware plan](HARDWARE-TEST-PLAN.md) supplies T0–T12 details. Its old permission language is superseded by [AGENTS.md](../AGENTS.md).
+Keep a private copy on the travel laptop. For remaining tasks use [the R01–R14 guide](REMOTE-ACCEPTANCE-2026-12-19.md) and [the older checklist crosswalk](REMOTE-ACCEPTANCE-2026-12-19.md#where-the-older-human-checklist-went). A blocked hardware step leaves offline development available.

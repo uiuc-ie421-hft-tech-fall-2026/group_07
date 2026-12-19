@@ -301,6 +301,12 @@ test: test-bios-optimize
 test-bios-optimize:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_bios_optimize
 
+# The experiment loop (EXP01): workload/run validation, metric extraction, noise-aware comparison.
+.PHONY: test-experiment
+test: test-experiment
+test-experiment:
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_experiment
+
 # Uplink failover (S5): the rule with fake commands; as root, a real switch-over between network namespaces.
 .PHONY: test-uplink
 test-uplink:
