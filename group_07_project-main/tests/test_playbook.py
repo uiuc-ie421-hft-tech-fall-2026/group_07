@@ -3,12 +3,13 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services/kvm-hub"))
-from playbook import Playbook  # noqa: E402
+from playbook import Playbook, PlaybookError, endpoint_revision  # noqa: E402
 
 
 class Response:
@@ -27,6 +28,48 @@ class Response:
 
 class Hub:
     targets = {}
+
+
+class LocalOnlyHub:
+    """Single configured target whose BMC is unreachable so triage falls back to local observations."""
+
+    def __init__(self, server="x9", target=None):
+        self.targets = {server: dict(target or {"host": "192.0.2.10", "access": "read"})}
+        self.calls = []
+
+    def call(self, name, arguments, caller):
+        self.calls.append((name, arguments, caller))
+        raise RuntimeError("bmc unreachable")
+
+
+class MultiBmcHub:
+    def __init__(self, targets):
+        self.targets = {name: dict(cfg) for name, cfg in targets.items()}
+        self.calls = []
+        self.warning_servers = set(targets)
+        self.on_call = None
+
+    def call(self, name, arguments, caller):
+        server = arguments["server"]
+        host = (self.targets.get(server) or {}).get("host")
+        self.calls.append((name, dict(arguments), dict(caller), host))
+        if self.on_call:
+            self.on_call(name, arguments, caller, host)
+        if name == "server_overview":
+            problems = ([{"name": "VBAT", "unit": "V", "status": "warning"}]
+                        if server in self.warning_servers else [])
+            return {"sensors": {"problems": problems}}, []
+        if name == "get_event_log":
+            return {"events": [{"event": f"{server} VBAT low"}]}, []
+        if name == "get_sensors":
+            return {"sensors": [{"name": "VBAT", "unit": "V", "status": "warning"}]}, []
+        raise AssertionError(name)
+
+    def calls_for(self, server):
+        return [entry for entry in self.calls if entry[1].get("server") == server]
+
+    def calls_for_host(self, host):
+        return [entry for entry in self.calls if entry[3] == host]
 
 
 class ImageResponse:
@@ -75,7 +118,7 @@ class PlaybookTest(unittest.TestCase):
                     return {"text": "Debian login visible; cause unknown.", "model": "fake"}
 
             agent = Agent()
-            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory, agent)
+            playbook = Playbook(LocalOnlyHub(), "http://127.0.0.1:8000", directory, agent)
             with patch("playbook.urllib.request.urlopen", side_effect=lambda *a, **k:
                        Response({"power": {"state": "off"}}) if a[0].full_url.endswith("observation") else
                        Response({"state": "off", "source": "gpio_led"})):
@@ -101,17 +144,20 @@ class PlaybookTest(unittest.TestCase):
                     return Response({"power": {"state": "off"}})
                 return Response({"state": "off", "source": "gpio_led"})
 
-            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            hub = LocalOnlyHub()
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", side_effect=open_request):
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(session["state"], "observed")
             self.assertEqual(session["test"]["id"], "check_power_state")
             self.assertEqual(session["result"]["data"]["state"], "off")
+            self.assertEqual(session["result"]["scope"], "hub-console-unlinked")
+            self.assertFalse(session["local_led_attributed_to_target"])
             self.assertEqual(len(calls), 3)
             self.assertEqual(session["verification"]["status"], "confirmed")
             self.assertTrue(all(cookie == "sid=local" for _, cookie in calls))
             self.assertNotIn("sid=local", (Path(directory) / "playbook.json").read_text())
-            restored = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            restored = Playbook(hub, "http://127.0.0.1:8000", directory)
             self.assertEqual(restored.current()["id"], session["id"])
             self.assertEqual(restored.takeover(session["id"], "human")["state"], "taken_over")
 
@@ -119,7 +165,7 @@ class PlaybookTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             observation = {"power": {"state": "on"}, "memory_finding": {
                 "confidence": 0.9, "evidence": ["ECC"]}}
-            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            playbook = Playbook(LocalOnlyHub(), "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", return_value=Response(observation)) as opened:
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(opened.call_count, 1)
@@ -293,11 +339,355 @@ class PlaybookTest(unittest.TestCase):
                     return Response({"power": {"state": "off"}})
                 return Response(next(readings))
 
-            playbook = Playbook(Hub(), "http://127.0.0.1:8000", directory)
+            playbook = Playbook(LocalOnlyHub(), "http://127.0.0.1:8000", directory)
             with patch("playbook.urllib.request.urlopen", side_effect=open_request):
                 session = playbook.start("sid=local", "operator")
             self.assertEqual(session["verification"]["status"], "changed")
             self.assertEqual(session["verification"]["data"]["state"], "unknown")
+
+    def test_zero_or_multiple_targets_require_explicit_selection_with_zero_bmc_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            empty_hub = MultiBmcHub({})
+            playbook = Playbook(empty_hub, "http://127.0.0.1:8000", directory)
+            with self.assertRaises(PlaybookError) as preview_err:
+                playbook.preview("sid=local", "operator")
+            self.assertEqual((preview_err.exception.status, preview_err.exception.code), (409, "select_target"))
+            with self.assertRaises(PlaybookError) as start_err:
+                playbook.start("sid=local", "operator")
+            self.assertEqual((start_err.exception.status, start_err.exception.code), (409, "select_target"))
+            self.assertEqual(empty_hub.calls, [])
+
+            two_hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read"},
+                "lab-b": {"host": "192.0.2.2", "access": "read"},
+            })
+            playbook_two = Playbook(two_hub, "http://127.0.0.1:8000", directory)
+            with self.assertRaises(PlaybookError) as two_preview:
+                playbook_two.preview("sid=local", "operator")
+            self.assertEqual((two_preview.exception.status, two_preview.exception.code), (409, "select_target"))
+            with self.assertRaises(PlaybookError) as two_start:
+                playbook_two.start("sid=local", "operator")
+            self.assertEqual((two_start.exception.status, two_start.exception.code), (409, "select_target"))
+            with self.assertRaises(PlaybookError) as missing_err:
+                playbook_two.preview("sid=local", "operator", server="gone")
+            self.assertEqual((missing_err.exception.status, missing_err.exception.code), (404, "target_missing"))
+            self.assertEqual(two_hub.calls, [])
+
+    def test_two_bmcs_explicit_selection_isolates_calls_and_excludes_secrets_from_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "user": "ADMIN", "password": "secret-a", "access": "read"},
+                "lab-b": {"host": "192.0.2.2", "user": "ADMIN", "password": "secret-b", "access": "control",
+                          "inventory_id": "inv-b", "vmedia_password": "vm-secret"},
+            })
+            rev_before_pw_rotate = endpoint_revision(hub.targets["lab-b"])
+            hub.targets["lab-b"]["password"] = "rotated-secret-b"
+            self.assertEqual(endpoint_revision(hub.targets["lab-b"]), rev_before_pw_rotate)
+            self.assertNotIn("secret", rev_before_pw_rotate)
+
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "on"}})):
+                preview = playbook.preview("sid=local", "operator", server="lab-b")
+                self.assertEqual(preview["target"], {
+                    "server": "lab-b",
+                    "inventory_id": "inv-b",
+                    "endpoint_revision": rev_before_pw_rotate,
+                })
+                self.assertEqual(preview["expected_test"], "read_bmc_sensors")
+                self.assertEqual(preview["evidence_scope"], ["selected-bmc", "hub-console-unlinked"])
+                self.assertFalse(preview["local_led_attributed_to_target"])
+
+                started = playbook.start(
+                    "sid=local", "operator",
+                    expected_test=preview["expected_test"],
+                    server="lab-b",
+                    endpoint_revision=preview["target"]["endpoint_revision"],
+                )
+            self.assertEqual(started["target"]["server"], "lab-b")
+            self.assertEqual(started["state"], "awaiting_next_test")
+
+            continued = playbook.continue_test(
+                started["id"], "read_bmc_events", "sid=local", "operator",
+                server="lab-b", endpoint_revision=rev_before_pw_rotate,
+            )
+            self.assertEqual(continued["state"], "observed")
+            verified = playbook.verify_outcome(
+                started["id"], "sid=local", "operator",
+                server="lab-b", endpoint_revision=rev_before_pw_rotate,
+            )
+            self.assertEqual(verified["outcome"]["status"], "unchanged")
+            self.assertEqual(len(hub.calls_for("lab-a")), 0)
+            self.assertEqual([entry[0] for entry in hub.calls_for("lab-b")], [
+                "server_overview", "server_overview",
+                "get_sensors", "get_sensors",
+                "get_event_log", "get_event_log",
+                "get_sensors",
+            ])
+            persisted = (Path(directory) / "playbook.json").read_text()
+            self.assertNotIn("rotated-secret-b", persisted)
+            self.assertNotIn("vm-secret", persisted)
+
+    def test_endpoint_drift_between_preview_and_start_returns_preview_stale_with_zero_bmc_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read"},
+            })
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "on"}})):
+                preview = playbook.preview("sid=local", "operator", server="lab-a")
+                calls_after_preview = len(hub.calls)
+                hub.targets["lab-a"]["host"] = "192.0.2.99"
+                with self.assertRaises(PlaybookError) as stale:
+                    playbook.start(
+                        "sid=local", "operator",
+                        expected_test=preview["expected_test"],
+                        server="lab-a",
+                        endpoint_revision=preview["target"]["endpoint_revision"],
+                    )
+            self.assertEqual((stale.exception.status, stale.exception.code), (409, "preview_stale"))
+            self.assertEqual(len(hub.calls), calls_after_preview)
+            self.assertIsNone(playbook.current())
+
+            # Access policy change also changes endpoint_revision.
+            hub.targets["lab-a"]["host"] = "192.0.2.1"
+            hub.targets["lab-a"]["access"] = "control"
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "on"}})):
+                with self.assertRaises(PlaybookError) as access_drift:
+                    playbook.start(
+                        "sid=local", "operator",
+                        expected_test=preview["expected_test"],
+                        server="lab-a",
+                        endpoint_revision=preview["target"]["endpoint_revision"],
+                    )
+            self.assertEqual((access_drift.exception.status, access_drift.exception.code), (409, "preview_stale"))
+            self.assertEqual(len(hub.calls), calls_after_preview)
+
+    def test_unlinked_local_power_led_is_never_attributed_to_selected_bmc_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read"},
+            })
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "off", "source": "gpio_led"}})):
+                preview = playbook.preview("sid=local", "operator", server="lab-a")
+            self.assertEqual(preview["target"]["server"], "lab-a")
+            self.assertIsNone(preview["target"]["inventory_id"])
+            self.assertFalse(preview["local_led_attributed_to_target"])
+            self.assertEqual(preview["local_evidence_scope"], "hub-console-unlinked")
+            # Sensor warning on selected BMC is not masked by an unlinked hub LED reading off.
+            self.assertEqual(preview["next_test"]["id"], "read_bmc_sensors")
+
+            # Even without sensor warnings, unlinked LED off is not attributed as target power_path.
+            hub.warning_servers.clear()
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "off", "source": "gpio_led"}})):
+                quiet_preview = playbook.preview("sid=local", "operator", server="lab-a")
+            self.assertFalse(quiet_preview["local_led_attributed_to_target"])
+            self.assertEqual(quiet_preview["hypotheses"][0]["cause"], "unknown")
+
+    def test_followup_image_inspection_and_verify_refuse_target_switch_and_in_place_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class Agent:
+                def __init__(self):
+                    self.calls = 0
+
+                def interpret_image(self, image, mime, prompt):
+                    self.calls += 1
+                    return {"text": "frame", "model": "fake"}
+
+            hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read"},
+                "lab-b": {"host": "192.0.2.2", "access": "read"},
+            })
+            agent = Agent()
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory, agent)
+            rev_a1 = endpoint_revision(hub.targets["lab-a"])
+            rev_b1 = endpoint_revision(hub.targets["lab-b"])
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "on"}})):
+                session = playbook.start("sid=local", "operator", expected_test="read_bmc_sensors",
+                                         server="lab-a", endpoint_revision=rev_a1)
+            calls_after_start = len(hub.calls)
+
+            # Follow-up cannot switch to lab-b.
+            with self.assertRaises(PlaybookError) as switch_err:
+                playbook.continue_test(session["id"], "read_bmc_events", "sid=local", "operator",
+                                       server="lab-b", endpoint_revision=rev_b1)
+            self.assertEqual((switch_err.exception.status, switch_err.exception.code), (409, "target_changed"))
+            self.assertEqual(len(hub.calls), calls_after_start)
+
+            # In-place replacement of lab-a's host invalidates follow-up and image inspection.
+            hub.targets["lab-a"]["host"] = "192.0.2.99"
+            with self.assertRaises(PlaybookError) as replace_err:
+                playbook.continue_test(session["id"], "read_bmc_events", "sid=local", "operator")
+            self.assertEqual((replace_err.exception.status, replace_err.exception.code), (409, "target_changed"))
+            self.assertEqual(playbook.current()["state"], "awaiting_next_test")
+            self.assertEqual(len(hub.calls_for_host("192.0.2.99")), 0)
+
+            with patch("playbook.urllib.request.urlopen", return_value=ImageResponse()) as snap:
+                with self.assertRaises(PlaybookError) as img_err:
+                    playbook.inspect_image(session["id"], "sid=local", "operator")
+            self.assertEqual((img_err.exception.status, img_err.exception.code), (409, "target_changed"))
+            self.assertEqual(snap.call_count, 0)
+            self.assertEqual(agent.calls, 0)
+
+            # Restore lab-a, complete step 2, then replace lab-a before verify_outcome.
+            hub.targets["lab-a"]["host"] = "192.0.2.1"
+            playbook.continue_test(session["id"], "read_bmc_events", "sid=local", "operator",
+                                   server="lab-a", endpoint_revision=rev_a1)
+            with self.assertRaises(PlaybookError) as verify_switch:
+                playbook.verify_outcome(session["id"], "sid=local", "operator", server="lab-b")
+            self.assertEqual((verify_switch.exception.status, verify_switch.exception.code), (409, "target_changed"))
+
+            hub.targets["lab-a"]["host"] = "192.0.2.99"
+            calls_before_verify = len(hub.calls)
+            checked = playbook.verify_outcome(session["id"], "sid=local", "operator")
+            self.assertEqual(checked["outcome"]["status"], "inconclusive")
+            self.assertEqual(checked["outcome"]["reason"], "target_changed")
+            self.assertIn("no other target was compared", checked["outcome"]["detail"])
+            self.assertEqual(len(hub.calls), calls_before_verify)
+            self.assertEqual(len(hub.calls_for_host("192.0.2.99")), 0)
+            self.assertEqual(len(hub.calls_for("lab-b")), 0)
+
+    def test_paused_read_on_replaced_a_while_switching_to_b_never_appends_to_b_or_calls_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read"},
+                "lab-b": {"host": "192.0.2.2", "access": "read"},
+            })
+            entered_a = threading.Event()
+            release_a = threading.Event()
+
+            def on_call(name, arguments, caller, host):
+                if name == "get_sensors" and arguments["server"] == "lab-a" and host == "192.0.2.1":
+                    entered_a.set()
+                    self.assertTrue(release_a.wait(timeout=5))
+
+            hub.on_call = on_call
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            rev_a1 = endpoint_revision(hub.targets["lab-a"])
+            rev_b1 = endpoint_revision(hub.targets["lab-b"])
+            thread_out = {}
+
+            def run_a():
+                with patch("playbook.urllib.request.urlopen",
+                           side_effect=lambda *a, **k: Response({"power": {"state": "on"}})):
+                    thread_out["session"] = playbook.start(
+                        "sid=local", "operator-a", expected_test="read_bmc_sensors",
+                        server="lab-a", endpoint_revision=rev_a1,
+                    )
+
+            worker = threading.Thread(target=run_a)
+            worker.start()
+            self.assertTrue(entered_a.wait(timeout=5))
+            session_a_id = playbook.current()["id"]
+
+            # Replace A's endpoint, take over A, and start a fresh session on B while A's read is still paused.
+            hub.targets["lab-a"]["host"] = "192.0.2.99"
+            playbook.takeover(session_a_id, "operator-b")
+            with patch("playbook.urllib.request.urlopen",
+                       side_effect=lambda *a, **k: Response({"power": {"state": "on"}})):
+                session_b = playbook.start(
+                    "sid=local", "operator-b", expected_test="read_bmc_sensors",
+                    server="lab-b", endpoint_revision=rev_b1,
+                )
+            calls_b_after_start = len(hub.calls_for("lab-b"))
+
+            # Finish the paused read of A.
+            release_a.set()
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+
+            # Zero calls to replacement A, zero extra calls to B, and no A result appended to B.
+            self.assertEqual(len(hub.calls_for_host("192.0.2.99")), 0)
+            self.assertEqual(len(hub.calls_for("lab-b")), calls_b_after_start)
+            self.assertEqual(thread_out["session"]["state"], "superseded")
+            current = playbook.current()
+            self.assertEqual(current["id"], session_b["id"])
+            self.assertEqual(current["target"]["server"], "lab-b")
+            self.assertEqual(len(current["steps"]), 1)
+            self.assertEqual(current["steps"][0]["result"]["server"], "lab-b")
+
+            # The valid unchanged session on B continues cleanly.
+            finished_b = playbook.continue_test(
+                session_b["id"], "read_bmc_events", "sid=local", "operator-b",
+                server="lab-b", endpoint_revision=rev_b1,
+            )
+            self.assertEqual(finished_b["state"], "observed")
+            self.assertEqual([step["result"]["server"] for step in finished_b["steps"]], ["lab-b", "lab-b"])
+
+    def test_paused_read_on_replaced_a_without_takeover_skips_verification_on_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = MultiBmcHub({
+                "lab-a": {"host": "192.0.2.1", "access": "read"},
+            })
+            entered_a = threading.Event()
+            release_a = threading.Event()
+
+            def on_call(name, arguments, caller, host):
+                if name == "get_sensors" and host == "192.0.2.1":
+                    entered_a.set()
+                    self.assertTrue(release_a.wait(timeout=5))
+
+            hub.on_call = on_call
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            rev_a1 = endpoint_revision(hub.targets["lab-a"])
+            result_box = {}
+
+            def run_a():
+                with patch("playbook.urllib.request.urlopen",
+                           side_effect=lambda *a, **k: Response({"power": {"state": "on"}})):
+                    result_box["session"] = playbook.start(
+                        "sid=local", "operator", expected_test="read_bmc_sensors",
+                        server="lab-a", endpoint_revision=rev_a1,
+                    )
+
+            worker = threading.Thread(target=run_a)
+            worker.start()
+            self.assertTrue(entered_a.wait(timeout=5))
+            hub.targets["lab-a"]["host"] = "192.0.2.99"
+            release_a.set()
+            worker.join(timeout=5)
+
+            session = result_box["session"]
+            self.assertEqual(len(hub.calls_for_host("192.0.2.99")), 0)
+            self.assertEqual(session["verification"]["status"], "inconclusive")
+            self.assertEqual(session["verification"]["reason"], "target_changed")
+            self.assertIsNone(session["next_test"])
+            self.assertEqual(session["state"], "needs_operator")
+            self.assertEqual(session["stop_reason"], "target_changed")
+
+    def test_legacy_session_without_bound_target_never_infers_host_from_current_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = {
+                "id": "p-legacy",
+                "state": "awaiting_next_test",
+                "test": {"id": "read_bmc_sensors", "method": "GET", "path": "/api/bmc/sensors"},
+                "result": {"status": "observed", "data": {"sensors": []}},
+                "steps": [{"test": {"id": "read_bmc_sensors", "method": "GET", "path": "/api/bmc/sensors"},
+                           "result": {"status": "observed", "data": {"sensors": []}}}],
+                "next_test": {"id": "read_bmc_events", "method": "GET", "path": "/api/bmc/events"},
+            }
+            (Path(directory) / "playbook.json").write_text(json.dumps(legacy))
+            hub = MultiBmcHub({"x9": {"host": "192.0.2.1", "access": "read"}})
+            playbook = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with self.assertRaises(PlaybookError) as cont_err:
+                playbook.continue_test("p-legacy", "read_bmc_events", "sid=local", "operator")
+            self.assertEqual((cont_err.exception.status, cont_err.exception.code), (409, "target_changed"))
+            with self.assertRaises(PlaybookError) as img_err:
+                playbook.inspect_image("p-legacy", "sid=local", "operator")
+            self.assertEqual((img_err.exception.status, img_err.exception.code), (409, "target_changed"))
+            legacy["state"] = "observed"
+            (Path(directory) / "playbook.json").write_text(json.dumps(legacy))
+            playbook_obs = Playbook(hub, "http://127.0.0.1:8000", directory)
+            with self.assertRaises(PlaybookError) as verify_err:
+                playbook_obs.verify_outcome("p-legacy", "sid=local", "operator")
+            self.assertEqual((verify_err.exception.status, verify_err.exception.code), (409, "target_changed"))
+            self.assertEqual(hub.calls, [])
 
     @staticmethod
     def _warning_call(hub):
