@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <title>Management Hub</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <script src="ui_prefs.js?v=wake1"></script>
+    <script src="ui_prefs.js?v=screen1"></script>
     <link rel="stylesheet" href="styles.css?v=wake1" />
     <link rel="stylesheet" href="hardware_ui.css?v=psu2" />
     <link rel="stylesheet" href="dashboard.css?v=dash4" />
@@ -25,10 +25,10 @@
     <script src="panel_tabs.js" defer></script>
     <script src="memory_findings_ui.js?v=memtest1" defer></script>
     <script src="memory_sel_ui.js" defer></script>
-    <script src="bmc_monitoring.js" defer></script>
+    <script src="bmc_monitoring.js?v=fanlabel1" defer></script>
     <script src="vmedia_boot_evidence.js?v=boot2" defer></script>
     <script src="bmc_vmedia.js?v=boot2" defer></script>
-    <script src="fan_control.js?v=thermalid1" defer></script>
+    <script src="fan_control.js?v=fanlabel1" defer></script>
     <script src="thermal_camera.js" defer></script>
     <script src="iscsi_luns.js" defer></script>
     <script src="inventory_ui.js" defer></script>
@@ -506,7 +506,7 @@
                 <span id="rescue-status" class="status-badge" data-tone="unknown">Checking…</span>
               </div>
               <dl id="rescue-checks" class="status-table"></dl>
-              <p class="note">These checks cover the bundle and hub configuration. For iSCSI, verify the dedicated LUN separately. A target mount and persistence across a reboot still have to be confirmed on real hardware.</p>
+              <p class="note">A connected client can still have an unmounted disk. Confirm the work mount on the target and verify a unique marker after a reboot. The hub cannot prove either step from a session alone.</p>
             </section>
 
             <section class="panel-section" data-panel-tab="boot" hidden>
