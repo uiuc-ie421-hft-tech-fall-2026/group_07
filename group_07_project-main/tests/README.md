@@ -10,6 +10,10 @@ Requires a C/C++17 toolchain, Make, Bash, Python 3.10+, curl, and Node.js 18+.
 There are no pip or npm dependencies. The suite builds both applications from
 source, uses temporary files and loopback HTTP servers, and needs no root access
 or Raspberry Pi hardware. A clean checkout is sufficient; do not run install.sh.
+The commit-tests workflow additionally installs `websockets==13.1` and checks
+`websockets.asyncio.server` before running `ServedReadinessTest` explicitly.
+That loopback handshake test is optional in a local dependency-free run but
+must finish without a skip in CI.
 
 | Target | Coverage |
 | --- | --- |
