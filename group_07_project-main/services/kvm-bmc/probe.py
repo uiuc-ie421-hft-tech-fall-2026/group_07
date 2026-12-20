@@ -350,11 +350,16 @@ class RedfishClient:
         if not sensors:
             sensors = self.thermal_sensors(chassis)
         events = []
+        log_sequence = 0
         for owner in (manager, system, chassis):
             for log in self.try_members(owner, "LogServices", limit=8):
+                log_sequence += 1
+                log_name = (self.short_string(log.get("Id"), 64) or self.short_string(log.get("Name"), 64) or
+                            self.short_string(log.get("@odata.id"), 128) or f"log-{log_sequence}")
                 for entry in self.try_members(log, "Entries", limit=50):
                     events.append({
                         "id": self.short_string(entry.get("Id")),
+                        "log": log_name,
                         "ts": self.short_string(entry.get("Created"), 64),
                         "severity": {"OK": "ok", "Warning": "warn", "Critical": "crit"}.get(
                             entry.get("Severity"), "unknown") if isinstance(entry.get("Severity"), str) else "unknown",

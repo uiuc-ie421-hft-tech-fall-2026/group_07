@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { focusFrom, mentions, focusedSummary, selectsCard, bmcPowerAvailability, powerUnavailableReason,
+const { focusFrom, routineScrollRequested, mentions, focusedSummary, selectsCard, bmcPowerAvailability, powerUnavailableReason,
   memtestAvailability, memtestUnavailableReason } = require("../web/servers.js");
 const { serverHeadline, forServer, findingLine } = require("../web/routine.js");
 const { element, text, documentDouble, CustomEventDouble, settle } = require("./dom_double.cjs");
@@ -27,6 +27,8 @@ test("a #server- hash focuses only on a configured server", () => {
   assert.equal(focusFrom("#server-", names), null);
   assert.equal(focusFrom("", names), null);
   assert.equal(focusFrom("#server-%E0%A4%A", names), null);  // a malformed escape is not a crash
+  assert.equal(routineScrollRequested("?routine=1&filter=attention"), true);
+  assert.equal(routineScrollRequested("?filter=attention"), false);
 });
 
 test("steps are matched to a server by its whole name", () => {

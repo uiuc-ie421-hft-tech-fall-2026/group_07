@@ -773,6 +773,7 @@ class RedfishDriverTests(unittest.TestCase):
         self.assertEqual(log["entries"], 2)
         self.assertEqual(log["events"][-1]["event"], "PCI SERR on bus 3B")
         self.assertEqual((log["events"][-1]["date"], log["events"][-1]["time"]), ("2026-11-21", "09:30:00"))
+        self.assertEqual(log["events"][-1]["ts"], "2026-11-21T09:30:00+00:00")
 
     def test_inventory_and_chassis_status(self):
         inventory = self.driver.inventory()
