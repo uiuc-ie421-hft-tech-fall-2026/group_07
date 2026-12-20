@@ -223,7 +223,7 @@ test-inventory: $(BUILD_DIR)/kvm-web-test
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_inventory_api test_rescue_inventory_import test_rescue_edac_import test_rescue_clock_import test_component_map_api test_component_map_validator
 
 test-evaluation:
-	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run
+	PYTHONPATH=tests $(PYTHON) -m unittest -v test_evaluation test_fault_run test_boot_cost
 
 test-triage:
 	PYTHONPATH=tests $(PYTHON) -m unittest -v test_triage

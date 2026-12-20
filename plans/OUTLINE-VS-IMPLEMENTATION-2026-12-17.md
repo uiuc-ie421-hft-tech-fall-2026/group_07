@@ -115,7 +115,7 @@ rest of this document measures.
 | No re-copying multi-GB into RAM per boot | **Not built** | Blocked with the row above. |
 | Persistent writes survive reboot | **Not built** | No reboot-persistence proof; the iSCSI runtime is built but unverified, while NFS remains kernel-blocked. |
 | NVMe (not microSD) backing | **Partial** | NVMe recommended in BOM and present in chassis planning; unused for netdisk. |
-| Measured boot time and link utilization per mode | **Not built** | |
+| Measured boot time and link utilization per mode | **Partial** | BOOT05 adds an offline reducer for timestamped rows, artifact byte totals, operator wait separation and comparison rates; no instrumented boot trace or live per-mode measurement exists. |
 
 **Verdict: the one feature that is truly blocked on a platform decision (kernel replacement), not on effort.**
 
