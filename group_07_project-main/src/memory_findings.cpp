@@ -243,7 +243,6 @@ std::vector<std::string> read_observation_records(const std::string &path, const
     return scanned;
 }
 
-bool memory_findings_handle_http
 bool memory_findings_handle_http(struct mg_connection *c, struct mg_http_message *hm,
                                  const std::string &user) {
     std::string uri(hm->uri.buf, hm->uri.len);
