@@ -280,6 +280,20 @@ class SupermicroDriver(IpmiDriver):
         code = data[-1] if data else None
         return {"mode": LAN_MODES.get(code, f"unknown ({code})"), "code": code}
 
+    def lan_config(self, channel=1):
+        result = super().lan_config(channel)
+        if self.target.get("web") == "off":
+            return result
+        try:
+            import aten_web
+            web_config = aten_web.network_config(self)
+        except (IpmiError, ValueError) as error:
+            kind = error.kind if isinstance(error, IpmiError) else "malformed_response"
+            result["source_errors"] = {"aten_web_config": kind}
+            return result
+        import network_inventory
+        return network_inventory.merge_network_inventory(result, web=web_config)
+
     # --- virtual media: standard Redfish VirtualMedia, else the OEM VM1/CfgCD (X10) ----
     # With neither (X10 firmware 3.27), the ATEN web CGI /cgi/op.cgi: see aten_web.virtual_media.
 

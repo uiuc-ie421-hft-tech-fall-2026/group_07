@@ -53,6 +53,7 @@ class FakeX10Web(http.server.ThreadingHTTPServer):
         self.pending = None
         self.status_xml = True
         self.capture_preview = False  # X10 3.27: the X9's CapturePreview.cgi is not there
+        self.ipv6_malformed = False
         self.preview_bmp = make_bmp(512, 384)
         self.preview_requested = False
         super().__init__(("127.0.0.1", 0), self.Handler)
@@ -115,6 +116,14 @@ class FakeX10Web(http.server.ThreadingHTTPServer):
                 c = fake.config
                 return self.reply(f'<?xml version="1.0"?>\n<IPMI>\n<VM HOST="{c["host"]}" PATH="{c["path"]}" '
                                   f'USER="{c["user"]}" PWD="{c["pwd"]}"/>\n</IPMI>\n'.encode("latin-1"))
+            if self.path == "/cgi/ipmi.cgi" and raw.startswith("CONFIG_INFO.XML=(0,0)&"):
+                fixture = Path(__file__).resolve().parent / "fixtures" / "aten_network_config.xml"
+                return self.reply(fixture.read_bytes())
+            if self.path == "/cgi/ipmi.cgi" and raw.startswith("CONFIG_IPV6.XML=(0,0)&"):
+                if fake.ipv6_malformed:
+                    return self.reply(b"<IPMI><BMC_IPV6>")
+                fixture = Path(__file__).resolve().parent / "fixtures" / "aten_network_ipv6.xml"
+                return self.reply(fixture.read_bytes())
             if self.path != "/cgi/op.cgi":
                 return self.reply(status=404)
             op = form.get("op")
@@ -226,6 +235,27 @@ class X10WebCgiTest(unittest.TestCase):
         self.assertFalse(driver.virtual_media_status()["devices"][0]["inserted"])
         self.assertEqual(driver.unmount_virtual_media()["note"], "nothing was inserted")
         self.assertEqual(len(self.web.op_forms("umount_iso")), 2)
+
+    def test_network_config_reads_the_aten_forms_without_mutating_network_state(self):
+        driver = self.driver(resources=False)
+        result = aten_web.network_config(driver)
+        self.assertEqual(result["hostname"], "bmc-example")
+        self.assertEqual(result["management_ports"]["rmcp"], 623)
+        self.assertEqual(result["lan_mode"], {"mode": "unknown (9)", "code": 9})
+        self.assertEqual(result["ipv6"]["addresses"], ["2001:db8::10/64"])
+        posts = [request[2] for request in self.web.requests if request[1] == "/cgi/ipmi.cgi"]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(self.web.ops(), [])
+        self.assertEqual(self.web.requests[-1][1], "/cgi/logout.cgi")
+        self.assertNotIn("PAR03_COMMUNITY_SENTINEL", json.dumps(result))
+
+    def test_a_malformed_optional_ipv6_form_does_not_discard_the_primary_network_inventory(self):
+        self.web.ipv6_malformed = True
+        result = aten_web.network_config(self.driver(resources=False))
+        self.assertEqual(result["ipv4"]["address"], "192.0.2.10")
+        self.assertEqual(result["hostname"], "bmc-example")
+        self.assertEqual(result["ipv6"]["addresses"], [])
+        self.assertIsNone(result["ipv6"]["autoconf"])
 
     def test_no_redfish_at_all_goes_straight_to_the_web_cgi(self):
         driver = self.driver(resources=False)

@@ -141,6 +141,29 @@ Invalid password disable: yes
 Attempt Count Reset Int.: 300
 User Lockout Time       : 300
 """
+LAN6 = """Getting parameter(s)...
+IPv6/IPv4 Support:
+    IPv6 only: no
+    IPv4 and IPv6: yes
+    IPv6 Destination Addresses for LAN alerting: no
+IPv6/IPv4 Addressing Enables: both
+IPv6 Status:
+    Static address max:  4
+    Dynamic address max: 8
+    DHCPv6 support:      yes
+    SLAAC support:       yes
+IPv6 Static Address 0:
+    Enabled:        yes
+    Address:        2001:db8::10/64
+    Status:         active
+IPv6 Dynamic Address 0:
+    Source/Type:    SLAAC
+    Address:        fe80::5a20:ffff:feff:ffff/64
+    Status:         active
+IPv6 Router Address Configuration Control:
+    Enable static router address:  yes
+    Enable dynamic router address: yes
+"""
 
 USERS = """ID  Name	     Callin  Link Auth	IPMI Msg   Channel Priv Limit
 1                    true    false      false      Unknown (0x00)
@@ -263,6 +286,8 @@ def main():
         out = "Clearing SEL.  Please allow a few seconds to erase.\n"
     elif words == "lan print 1":
         out = LAN
+    elif words == "lan6 print 1":
+        out = LAN6
     elif words == "user list 1":
         out = USERS
     elif words == "chassis power status":
