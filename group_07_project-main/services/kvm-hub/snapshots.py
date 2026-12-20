@@ -109,8 +109,11 @@ class Snapshots:
             try:
                 image, mime, info = self._grab(server)
                 if image is None:
-                    error = ("the BMC made no preview image (on the X9 this is how a sleeping display looks; "
-                             "a key press through the console wakes it)")
+                    # No preview at all: the host has no video signal or another iKVM session holds
+                    # the console (aten_web.py cannot tell which). The dashboard composes the short
+                    # power-aware caption for this kind; the screen reading keeps the long version.
+                    error = "the BMC made no preview image"
+                    kind = "no_preview"
                 else:
                     with self.lock:
                         self.held[server] = {"image": image, "mime": mime, "taken": self.clock(),
