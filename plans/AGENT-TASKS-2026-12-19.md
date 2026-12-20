@@ -318,7 +318,7 @@
 
 <a id="vid04"></a>
 
-- [ ] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
+- [x] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
   - **Implement** — Use `scripts/remote_snapshot_loop.sh`, `scripts/capture_node_start.sh` and `tests/test_capture_receiver.py` with a disposable stream. Interrupt mid-frame, restart the publisher, swap timing and reconnect. Keep heartbeat tied to completed frames.
   - **Verify** — `make test-capture-receiver test-video-health test-video-snapshot test-monitor`. Stale frame must stop serving, trigger a single alert, and recover with a new image. Measure the stale interval against T6.
   - **Write up** — Timeline of heartbeat, snapshot response and alert clearance.
