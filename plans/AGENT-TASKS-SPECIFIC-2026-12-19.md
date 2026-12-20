@@ -421,7 +421,7 @@
 
 <a id="vid04"></a>
 
-- [ ] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
+- [x] **VID04 · Exercise a stalled remote publisher** · P1 · After [VID03](#vid03)
   - **Open** — [`scripts/remote_snapshot_loop.sh`](../group_07_project-main/scripts/remote_snapshot_loop.sh) · [`tests/test_video_snapshot.py`](../group_07_project-main/tests/test_video_snapshot.py) → `VideoSnapshotTest` · [Short card](AGENT-TASKS-2026-12-19.md#vid04)
   - **Baseline** — `PYTHONPATH=tests python3 -m unittest -v test_video_snapshot.VideoSnapshotTest`
   - **Implement** — Use `scripts/remote_snapshot_loop.sh`, `scripts/capture_node_start.sh` and `tests/test_capture_receiver.py` with a disposable stream. Interrupt mid-frame, restart the publisher, swap timing and reconnect. Keep heartbeat tied to completed frames.
