@@ -53,8 +53,10 @@ def normalize_supply(member, source):
     member = _obj(member)
     supply_id = _text(member.get("MemberId")) or _text(member.get("Id"))
     state = _state(member.get("Status"))
+    if state == "Absent":
+        return None
     input_watts, input_known = _watts(member, ("PowerInputWatts", "InputWatts"))
-    output_watts, output_known = _watts(member, ("PowerOutputWatts", "OutputWatts", "PowerCapacityWatts"))
+    output_watts, output_known = _watts(member, ("PowerOutputWatts", "LastPowerOutputWatts", "OutputWatts"))
     line_voltage, line_known = _watts(member, ("LineInputVoltage",))
     return {
         "supply_id": supply_id,
@@ -103,7 +105,9 @@ def normalize(power_members):
         member = _obj(member)
         source = _text(member.get("@odata.id")) or "Chassis/Power"
         for supply in _items(member.get("PowerSupplies")):
-            supplies.append(normalize_supply(supply, source))
+            record = normalize_supply(supply, source)
+            if record is not None:
+                supplies.append(record)
         for control in _items(member.get("PowerControl")):
             consumption.append(normalize_consumption(control, source))
     return {
