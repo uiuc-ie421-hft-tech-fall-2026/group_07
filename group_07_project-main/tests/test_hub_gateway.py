@@ -1261,6 +1261,68 @@ class HubApiTest(GatewayCase):
         target["access"] = "read"
         self.assertEqual(self.json_request("POST", path, body, self.ADMIN)[0], 403)
 
+    def test_boot_device_edit_requires_review_binds_target_and_reads_back(self):
+        path = "/hub/api/bmc/x9-lab/boot-device"
+        fleet = self.json_request("GET", "/hub/api/fleet", headers=self.OPERATOR)[1]
+        endpoint = next(item["endpoint"] for item in fleet["servers"] if item["name"] == "x9-lab")
+        status, before = self.json_request("GET", path, headers=self.OPERATOR)
+        self.assertEqual(status, 200)
+        reviewed = {key: before.get(key) for key in ("device", "device_label", "persistent", "efi", "valid")
+                    if key in before}
+        confirm = {"server": "x9-lab", "host": "127.0.0.1", "device": "cdrom", "persistent": False,
+                   "efi": True, "endpoint": endpoint}
+        body = {"device": "cdrom", "persistent": False, "efi": True, "confirm": confirm, "reviewed": reviewed}
+        viewer = {"Cookie": "session=view"}
+        self.assertEqual(self.json_request("POST", path, body)[0], 401)
+        self.assertEqual(self.json_request("POST", path, body, viewer)[0], 403)
+        self.assertEqual(self.json_request("POST", path.replace("x9-lab", "missing"), body, self.OPERATOR)[0], 404)
+        self.assertEqual(self.json_request("POST", path, body, {**self.OPERATOR, "Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(self.json_request("POST", path, dict(body, device="usb"), self.OPERATOR)[0], 400)
+        self.assertEqual(self.json_request("POST", path, dict(body, persistent="yes"), self.OPERATOR)[0], 400)
+        # no review, wrong confirm, stale review: nothing reaches the driver
+        self.assertEqual(self.json_request("POST", path, {k: v for k, v in body.items() if k != "reviewed"}, self.OPERATOR)[0], 409)
+        self.assertEqual(self.json_request("POST", path, dict(body, confirm=dict(confirm, device="pxe")), self.OPERATOR)[0], 409)
+        stale = dict(body, reviewed=dict(reviewed, device="disk" if before.get("device") != "disk" else "pxe"))
+        self.assertEqual(self.json_request("POST", path, stale, self.OPERATOR)[0], 409)
+        # a consumed/expired override is a different state even with device and mode unchanged
+        if "valid" in reviewed:
+            stale_valid = dict(body, reviewed=dict(reviewed, valid=not reviewed["valid"]))
+            self.assertEqual(self.json_request("POST", path, stale_valid, self.OPERATOR)[0], 409)
+        # a read-only target refuses the change: the setter never runs (reads are legitimate there)
+        bootdev_writes = lambda: [call for call in self.work.read_state().get("calls", [])
+                                  if "bootdev" in " ".join(map(str, call["argv"]))]
+        writes_before = len(bootdev_writes())
+        target = self.service.hub.targets["x9-lab"]
+        target["access"] = "read"
+        self.assertEqual(self.json_request("POST", path, body, self.ADMIN)[0], 403)
+        self.assertEqual(len(bootdev_writes()), writes_before)
+        target["access"] = "control"
+        # lock contention: a held boot lock refuses the edit before anything runs
+        lock = hub.boot_lock(self.service.hub, "x9-lab")
+        lock.acquire()
+        try:
+            self.assertEqual(self.json_request("POST", path, body, self.OPERATOR)[0], 409)
+        finally:
+            lock.release()
+        status, result = self.json_request("POST", path, body, self.OPERATOR)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["readback"]["device"], "cdrom")
+        self.assertEqual(result["readback"]["persistent"], False)
+        self.assertEqual(result["readback"]["efi"], True)
+        self.assertIn("no power action", result["note"])
+        # the fake state shows no power command at any point
+        power_calls = [call for call in self.work.read_state()["calls"]
+                       if any("power" in str(part) or "chassis power" in " ".join(map(str, call["argv"])) for part in [call])]
+        self.assertEqual(self.work.read_state()["power"], "on")
+        # clear (device none) is a first-class reviewed edit too
+        status, current = self.json_request("GET", path, headers=self.OPERATOR)
+        clear_reviewed = {key: current.get(key) for key in ("device", "device_label", "persistent", "efi", "valid") if key in current}
+        clear = {"device": "none", "persistent": False, "efi": False, "reviewed": clear_reviewed,
+                 "confirm": {"server": "x9-lab", "host": "127.0.0.1", "device": "none", "persistent": False,
+                             "efi": False, "endpoint": endpoint}}
+        status, result = self.json_request("POST", path, clear, self.OPERATOR)
+        self.assertEqual((status, result["readback"]["device"]), (200, "none"))
+
     def test_virtual_media_from_the_servers_page(self):
         class FakeMedia:
             family = "fake"
@@ -1425,7 +1487,7 @@ class HubApiTest(GatewayCase):
         self.assertIn("clearing the CD boot override failed", reply["error"])
         self.assertIn("the image was ejected again", reply["error"])
         self.assertNotIn("power", [call[0] for call in media.trace()])
-        self.assertEqual(media.trace()[-2:], [("boot", "none", False, False), ("unmount",)])
+        self.assertEqual(media.trace()[-2:], [("boot", "none", False, None), ("unmount",)])
         audited = [json.loads(line) for line in hub.audit_path.read_text().splitlines()[audit_before:]]
         self.assertEqual([entry["tool"] for entry in audited],
                          ["mount_virtual_media", "set_boot_device", "set_boot_device", "unmount_virtual_media"])
@@ -1453,7 +1515,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["actions"]["boot_override"]["result"]["device"], "none")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "on"),
-                                         ("power", "reset", "on"), ("boot", "none", False, False)])
+                                         ("power", "reset", "on"), ("boot", "none", False, None)])
         self.assertEqual(len([call for call in media.trace() if call[0] == "power"]), 1)
         self.assertNotIn(("unmount",), media.trace())
         media.fail_power = False
@@ -1474,7 +1536,7 @@ class HubApiTest(GatewayCase):
         self.assertNotIn("power", [call[0] for call in media.trace()])
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", True, image), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "powering off"),
-                                         ("boot", "none", False, False)])
+                                         ("boot", "none", False, None)])
 
         # With a verifiably empty original drive the same pre-dispatch failure ejects only the media
         # this sequence inserted.
@@ -1490,7 +1552,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["media_decision"], "ejected_image_inserted_by_boot")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "powering off"),
-                                         ("boot", "none", False, False), ("unmount",)])
+                                         ("boot", "none", False, None), ("unmount",)])
         media.state_after_mount = None
 
         media.clear_calls()
@@ -1611,7 +1673,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["media_decision"], "ejected_image_inserted_by_boot")
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", False, None), ("mount", image),
                                          ("boot", "cdrom", False, False), ("power_state", "on"),
-                                         ("boot", "none", False, False), ("unmount",)])
+                                         ("boot", "none", False, None), ("unmount",)])
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
     def test_boot_flag_failure_never_ejects_the_preexisting_exact_image(self):
@@ -1627,7 +1689,7 @@ class HubApiTest(GatewayCase):
         self.assertIn("the previously inserted image remains in the virtual CD", reply["error"])
         self.assertEqual((media.inserted, media.image), (True, image))
         self.assertEqual(media.trace(), [("power_state", "on"), ("media_status", True, image), ("mount", image),
-                                         ("boot", "cdrom", False, False), ("boot", "none", False, False)])
+                                         ("boot", "cdrom", False, False), ("boot", "none", False, None)])
         self.assertNotIn(("unmount",), media.trace())
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
@@ -1643,7 +1705,7 @@ class HubApiTest(GatewayCase):
         self.assertEqual(reply["rollback"]["actions"]["media"]["ok"], False)
         self.assertIn("ejecting the image during rollback failed", reply["error"])
         self.assertEqual((media.inserted, media.image), (True, image))
-        self.assertEqual(media.trace()[-3:], [("power_state", "on"), ("boot", "none", False, False), ("unmount",)])
+        self.assertEqual(media.trace()[-3:], [("power_state", "on"), ("boot", "none", False, None), ("unmount",)])
         self.assertNotIn("power", [call[0] for call in media.trace()])
 
     def test_uncertain_power_dispatch_has_an_exactly_one_power_call_audit(self):

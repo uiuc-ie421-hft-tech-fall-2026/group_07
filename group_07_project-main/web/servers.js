@@ -768,6 +768,9 @@
     $("fleet-hardware").hidden = !hardware;
     $("fleet-poll").textContent = data.total ? "Checked every " + Math.round(data.poll_seconds / 60 * 10) / 10 +
       " min" + (data.agent && data.agent.auto && data.agent.provider !== "off" ? "; the agent rewrites the summary when something changes" : "") : "";
+    root.kvmCanControl = !!data.can_control;
+    root.kvmFleetServers = Object.fromEntries(data.servers.map(server =>
+      [server.name, { host: server.host, endpoint: server.endpoint, access: server.access }]));
     const selectedName = focusFrom(location.hash, data.servers.map(server => server.name));
     const selected = data.servers.find(server => server.name === selectedName);
     arrange(!!selected);

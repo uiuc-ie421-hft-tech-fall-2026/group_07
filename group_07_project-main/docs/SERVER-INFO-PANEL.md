@@ -24,6 +24,17 @@ Restricted data disappears when the session loses the role: a refresh after revo
 403 from the hub and the section replaces its rows with the denial explanation. The panel
 never decides access from a cached client-side role copy — it always asks the hub.
 
+## Boot editing (PAR12)
+
+Under a successful boot read, a session the fleet marked able to control gets the edit form:
+canonical device list, persistent and EFI checkboxes, one "Review and apply" button. The
+confirm dialog names server, BMC address, device, persistence and firmware mode and states
+that applying never restarts the server. The POST carries the reviewed echo — exactly the
+state the panel displays, since the display is the review — and the hub re-validates it
+against a live re-read. A 409 refreshes the domain instead of retrying, so the operator
+always reviews the state that is actually current. Readback mismatches are displayed, never
+hidden. One submission at a time; viewers never see the form.
+
 ## Further adapters to register
 
 The panel is the display half of PAR10's narrow gateway. As more PAR02 adapters land

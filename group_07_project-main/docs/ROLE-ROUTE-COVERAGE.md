@@ -66,6 +66,21 @@ several of them is the control role because the global method gate cannot tell t
    operator's console identity. The physical LED itself is outside what software can confirm —
    the page keeps "LED seen blinking" as a separate human observation field.
 
+### Reviewed-state editing: `POST /hub/api/bmc/x9-lab/boot-device`
+
+1. Fresh session, `need("operator")`, 404/415 ordering as with power. The device must be one
+   of the canonical names (`none` is the clear), `persistent` and `efi` real booleans —
+   separating one-time from persistent and legacy from EFI at the schema, not in prose.
+2. Two independent confirmations. `confirm` echoes server, host, endpoint and the exact
+   requested tuple, derived from the current target config. `reviewed` echoes the override
+   the operator was shown; the hub then re-reads the live override under the shared boot
+   lock (the same lock virtual-media boots serialize on, so an edit cannot interleave with
+   a media boot) and answers 409 with the current state when it no longer matches.
+3. Only then one `set_boot_device` call, an immediate re-read through the same driver, and
+   a reply carrying before/readback. The route never calls power — the response states that
+   the override only arms the next boot. Control-level: read-only targets refuse even an
+   admin before any setter runs; the mutation is audited.
+
 ### A confirmed mutation: `POST /hub/api/bmc/x9-lab/power` with `{"action": "soft", "confirm": {...}}`
 
 1. Same edge path as the read: `forward_auth`, then the hub.

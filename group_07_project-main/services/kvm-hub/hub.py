@@ -55,7 +55,7 @@ from fleet import Fleet  # noqa: E402
 import hub_network  # noqa: E402
 import server as mcp  # noqa: E402
 import supermicro  # noqa: E402
-from ipmi import IpmiError  # noqa: E402
+from ipmi import IpmiError, BOOT_DEVICES  # noqa: E402
 import targets as target_config  # noqa: E402
 from agent_keys import KeyStoreError  # noqa: E402
 from agent_memory import NoteError  # noqa: E402
@@ -1011,7 +1011,8 @@ class Handler(BaseHTTPRequestHandler):
     def console_api(self, method, path):
         try:
             # A revoked operator session must not outlive sign-out in the fleet cache.
-            fresh = path.endswith(("/serial", "/power", "/identify")) or path == "agent/decide"
+            fresh = path.endswith(("/serial", "/power", "/identify")) or path == "agent/decide" \
+                    or (method == "POST" and path.endswith("/boot-device"))
             user = self.service.console_user(self.headers.get("Cookie", ""), fresh=fresh)
         except ConsoleUnavailable:
             return self.send_json(503, {"error": "the console's sign-in service is not answering; try again shortly"},
@@ -1218,6 +1219,73 @@ class Handler(BaseHTTPRequestHandler):
                 except IpmiError as error:
                     return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
                 return self.send_json(200, result)
+            match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/boot-device", path)
+            if match and method == "POST":
+                # Controlled boot-device editing (PAR12). The operator must echo the current
+                # override exactly as reviewed; the hub then re-reads it under the shared boot
+                # lock and refuses when the live state has moved on. The change is applied once
+                # and read back through the same driver. Nothing here ever calls power.
+                if not need("operator"):
+                    return
+                server = match.group(1)
+                target = service.hub.targets.get(server)
+                if not target:
+                    return self.send_json(404, {"error": "server not found"})
+                if self.headers.get_content_type() != "application/json":
+                    return self.send_json(415, {"error": "expected application/json"})
+                body = self.read_json()
+                device = body.get("device")
+                if device not in BOOT_DEVICES:
+                    return self.send_json(400, {"error": "unknown boot device"})
+                persistent = body.get("persistent")
+                efi = body.get("efi")
+                if not isinstance(persistent, bool) or not isinstance(efi, bool):
+                    return self.send_json(400, {"error": "persistent and efi must be booleans"})
+                expected = {"server": server, "host": target["host"], "device": device,
+                            "persistent": persistent, "efi": efi,
+                            "endpoint": target_config.control_endpoint(target)}
+                if body.get("confirm") != expected:
+                    return self.send_json(409, {"error": "Check the server address and confirm the boot override again."})
+                reviewed = body.get("reviewed")
+                if not isinstance(reviewed, dict) or "device" not in reviewed:
+                    return self.send_json(409, {"error": "Review the current boot override first."})
+                lock = boot_lock(service.hub, server)
+                if not lock.acquire(blocking=False):
+                    return self.send_json(409, {"error": "a boot operation is already running for this server"})
+                try:
+                    caller = {"name": "console:" + name, "access": "control"}
+                    try:
+                        before, _ = service.hub.call("get_boot_device", {"server": server}, caller=caller)
+                    except mcp.ToolError as error:
+                        return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                                              {"error": str(error)})
+                    except IpmiError as error:
+                        return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                    # Compare the keys the operator reviewed; device/persistent/efi are mandatory.
+                    keys = ("device", "device_label", "persistent", "efi", "valid")
+                    current = {key: before.get(key) for key in keys if key in before}
+                    # valid matters as much as the tuple: a consumed or expired one-time
+                    # override is a different state even when device and mode are unchanged.
+                    stale = any(key in current and current[key] != reviewed.get(key)
+                                for key in ("device", "persistent", "efi", "valid"))
+                    if stale:
+                        return self.send_json(409, {"error": "The current boot override changed since review; review it again.",
+                                                    "current": current})
+                    arguments = {"server": server, "device": device, "persistent": persistent, "efi": efi}
+                    try:
+                        applied, _ = service.hub.call("set_boot_device", arguments, caller=caller)
+                        readback, _ = service.hub.call("get_boot_device", {"server": server}, caller=caller)
+                    except mcp.ToolError as error:
+                        return self.send_json({"denied": 403, "unsupported": 409}.get(error.kind, 400),
+                                              {"error": str(error)})
+                    except IpmiError as error:
+                        return self.send_json(409 if error.kind in ("busy", "unsupported") else 503, {"error": str(error)})
+                    return self.send_json(200, {"server": server, "before": current,
+                                                "applied": {key: applied.get(key) for key in ("bmc_reply",) if key in applied},
+                                                "readback": {key: readback.get(key) for key in keys if key in readback},
+                                                "note": "no power action was sent; the override arms the next boot the operating system or operator starts"})
+                finally:
+                    lock.release()
             match = re.fullmatch(r"bmc/([A-Za-z0-9_.-]{1,64})/identify", path)
             if match and method == "POST":
                 # Bounded chassis identify (PAR13): a timed blink request, never the forced

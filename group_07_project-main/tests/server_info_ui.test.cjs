@@ -156,3 +156,102 @@ test("denied and error states render as bounded notes, not raw errors", async ()
   assert.match(rendered, /read failed/);
   assert.ok(!/undefined|null|\[object/.test(rendered));
 });
+
+// ---- PAR12: controlled boot editing ---------------------------------------------------------
+
+const { reviewedFrom, readbackNote, bootEditForm, canEditBoot } = require("../web/server_info.js");
+
+function bootPage({ bootBody, canControl = true, fleetServer = { host: "192.0.2.10", endpoint: { ipmi_port: 6623 } } } = {}) {
+  const mountPoint = element("div");
+  const document = documentDouble({ "server-info-panel": mountPoint });
+  const posts = [];
+  const boot = bootBody === undefined ? { device: "pxe", device_label: "Force PXE", persistent: false, efi: false, valid: true } : bootBody;
+  const controller = createController({ fetchJson: async (path, options) => {
+    if (options && options.method === "POST") { posts.push([path, JSON.parse(options.body)]); return bootPage.reply; }
+    if (path.includes("boot-device")) return { status: 200, body: boot };
+    return { status: 200, body: {} };
+  } });
+  const confirmMessages = [];
+  const root = { kvmCanControl: canControl, kvmFleetServers: { "x9-lab": fleetServer },
+    confirm: (message) => { confirmMessages.push(message); return root.answer; }, answer: true };
+  mount(document, mountPoint, controller, { root });
+  return { mountPoint, controller, posts, confirmMessages, root, document };
+}
+
+test("the boot editor applies once with the reviewed echo and readback comparison", async () => {
+  const page = bootPage();
+  bootPage.reply = { status: 200, body: { readback: { device: "cdrom", persistent: false, efi: true } } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = (function find(node) {
+    if (node.className === "server-info-boot-edit") return node;
+    for (const child of node.children) { const hit = find(child); if (hit) return hit; }
+    return null;
+  })(page.mountPoint);
+  assert.ok(form, "the edit form renders under a successful boot read");
+  const select = form.children[0].children[0];
+  select.value = "cdrom";
+  const button = form.children.find((child) => child.tag === "button");
+  const sent = button.listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.equal(page.posts.length, 1);
+  const [path, body] = page.posts[0];
+  assert.equal(path, "bmc/x9-lab/boot-device");
+  assert.equal(body.device, "cdrom");
+  assert.deepEqual(body.confirm, { server: "x9-lab", host: "192.0.2.10", endpoint: { ipmi_port: 6623 },
+    device: "cdrom", persistent: false, efi: true });
+  // the reviewed echo is exactly the displayed state, device/persistent/efi included
+  assert.equal(body.reviewed.device, "pxe");
+  assert.equal(body.reviewed.persistent, false);
+  assert.match(page.confirmMessages[0], /Boot x9-lab from cdrom/);
+  assert.match(page.confirmMessages[0], /never restarts/);
+  assert.match(text(page.mountPoint), /Readback matches/);
+});
+
+test("a declined confirmation sends nothing; viewers never see the form", async () => {
+  const page = bootPage();
+  page.root.answer = false;
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = (function find(node) {
+    if (node.className === "server-info-boot-edit") return node;
+    for (const child of node.children) { const hit = find(child); if (hit) return hit; }
+    return null;
+  })(page.mountPoint);
+  form.children[0].children[0].value = "cdrom";
+  const button = form.children.find((child) => child.tag === "button");
+  await button.listeners.click();
+  assert.equal(page.posts.length, 0);
+  const viewer = bootPage({ canControl: false });
+  viewer.controller.select("x9-lab");
+  await settleDom();
+  assert.ok(!text(viewer.mountPoint).includes("Review and apply"));
+});
+
+test("a stale-review 409 is explained and the domain refreshes instead of retrying", async () => {
+  const page = bootPage();
+  bootPage.reply = { status: 409, body: { error: "The current boot override changed since review; review it again." } };
+  page.controller.select("x9-lab");
+  await settleDom();
+  const form = (function find(node) {
+    if (node.className === "server-info-boot-edit") return node;
+    for (const child of node.children) { const hit = find(child); if (hit) return hit; }
+    return null;
+  })(page.mountPoint);
+  form.children[0].children[0].value = "cdrom";
+  const button = form.children.find((child) => child.tag === "button");
+  button.listeners.click();
+  await settleDom();
+  await settleDom();
+  assert.equal(page.posts.length, 1);  // exactly one attempt, no automatic retry
+  assert.match(text(page.mountPoint), /changed since review/);
+});
+
+test("readback mismatches are displayed, never hidden", () => {
+  assert.match(readbackNote({ device: "cdrom", persistent: false, efi: true }, { device: "pxe", persistent: false, efi: true }), /MISMATCH.*device/);
+  assert.equal(readbackNote({ device: "cdrom", persistent: false, efi: true }, { device: "cdrom", persistent: false, efi: true }),
+    "Readback matches the requested override.");
+  assert.deepEqual(reviewedFrom({ device: "pxe", persistent: false, efi: true, valid: true, extra: "dropped" }),
+    { device: "pxe", persistent: false, efi: true, valid: true });
+});

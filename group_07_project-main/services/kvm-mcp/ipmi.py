@@ -828,7 +828,10 @@ class IpmiDriver:
         if options:
             arguments.append("options=" + ",".join(options))
         output = self.ipmi.run(*arguments, timeout=15)
-        return {"device": device, "persistent": persistent, "efi": efi, "bmc_reply": output.strip()}
+        # An absent preference (None) is a legacy-mode command on this wire either way — ipmitool
+        # cannot express "no mode preference" — but the reply must report the boolean that was
+        # actually requested, never the caller's None.
+        return {"device": device, "persistent": persistent, "efi": bool(efi), "bmc_reply": output.strip()}
 
     def identify(self, seconds=15, force=False):
         arguments = ["chassis", "identify", "force" if force else str(int(seconds))]

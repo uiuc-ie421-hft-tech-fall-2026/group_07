@@ -123,8 +123,8 @@
   // before it can touch the view. This is what keeps a slow reply for A out of B's panel.
   function createController(options) {
     const fetchJson = options.fetchJson;
-    const controller = { state: { server: null, generation: 0, domains: emptyDomains() },
-                         onChange: options.onChange || (() => {}), DOMAINS };
+    const controller = { state: { server: null, generation: 0, domains: emptyDomains(), bodies: {} },
+                         onChange: options.onChange || (() => {}), DOMAINS, fetchJson };
     const state = controller.state;
     async function load(domain, server, generation) {
       let status = 0;
@@ -138,12 +138,14 @@
       }
       if (generation !== state.generation || server !== state.server) return;  // stale: never render
       state.domains[domain.key] = settle(domain, status, body);
+      state.bodies[domain.key] = status === 200 ? body : null;
       controller.onChange(state);
     }
     controller.select = function select(server) {
       state.server = server;
       state.generation += 1;
       state.domains = emptyDomains();
+      state.bodies = {};
       controller.onChange(state);
       if (!server) return;
       const generation = state.generation;
@@ -160,6 +162,92 @@
       if (state.domains[domain.key].state === "denied") state.domains[domain.key].rows = [];
     }
     return state;
+  }
+
+
+  // ---- controlled boot editing (PAR12) -----------------------------------------------------
+
+  const BOOT_DEVICES = ["none", "pxe", "disk", "safe", "diag", "cdrom", "bios", "floppy"];
+
+  // The edit form is offered only when the fleet said the session can control. The hub
+  // re-enforces everything; this copy is only about not offering a control that cannot work.
+  function canEditBoot(root) {
+    return !!(root && root.kvmCanControl);
+  }
+
+  // The reviewed echo is exactly what the operator currently sees: the displayed boot rows
+  // come from the same body, so the review requirement is the display itself.
+  function reviewedFrom(boot) {
+    const reviewed = {};
+    for (const key of ["device", "device_label", "persistent", "efi", "valid"]) {
+      if (boot && key in boot) reviewed[key] = boot[key];
+    }
+    return reviewed;
+  }
+
+  // Compare requested with read-back values; any mismatch is shown, never hidden.
+  function readbackNote(requested, readback) {
+    const parts = [];
+    for (const key of ["device", "persistent", "efi"]) {
+      if (readback && key in readback && readback[key] !== requested[key]) {
+        parts.push(key + " read back as " + JSON.stringify(readback[key]) + ", not the requested " + JSON.stringify(requested[key]));
+      }
+    }
+    if (parts.length) return "MISMATCH: " + parts.join("; ");
+    return "Readback matches the requested override.";
+  }
+
+  // The edit form under the boot rows. One pending submission at a time; the confirm dialog
+  // names the server and BMC address, and the POST carries the reviewed echo of what was
+  // displayed. A 409 means the state moved or the confirmation is stale: the boot domain is
+  // refreshed so the operator reviews the new state before trying again.
+  function bootEditForm(document, context) {
+    const { server, host, endpoint, boot, submit, busy } = context;
+    const form = document.createElement("form");
+    form.className = "server-info-boot-edit";
+    const deviceLabel = document.createElement("label");
+    deviceLabel.textContent = "Next boot override ";
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Boot device");
+    for (const device of BOOT_DEVICES) {
+      const option = document.createElement("option");
+      option.value = device;
+      option.textContent = device === "none" ? "none (clear the override)" : device;
+      select.appendChild(option);
+    }
+    deviceLabel.appendChild(select);
+    form.appendChild(deviceLabel);
+    const persistentLabel = document.createElement("label");
+    const persistent = document.createElement("input");
+    persistent.type = "checkbox";
+    persistentLabel.appendChild(persistent);
+    persistentLabel.appendChild(document.createTextNode ? document.createTextNode(" persistent (every boot, not just the next)") : { textContent: " persistent", children: [] });
+    form.appendChild(persistentLabel);
+    const efiLabel = document.createElement("label");
+    const efi = document.createElement("input");
+    efi.type = "checkbox";
+    efi.checked = true;
+    efiLabel.appendChild(efi);
+    efiLabel.appendChild(document.createTextNode ? document.createTextNode(" EFI (unchecked: legacy)") : { textContent: " EFI", children: [] });
+    form.appendChild(efiLabel);
+    const button = document.createElement("button");
+    button.className = "btn";
+    button.type = "button";
+    button.textContent = "Review and apply";
+    button.disabled = !!busy;
+    if (busy) button.title = "A boot override request is already in progress.";
+    button.addEventListener("click", () => {
+      if (button.disabled) return;
+      const device = select.value;
+      if (!BOOT_DEVICES.includes(device)) return;
+      submit({ device, persistent: !!persistent.checked, efi: !!efi.checked });
+    });
+    form.appendChild(button);
+    const note = document.createElement("p");
+    note.className = "muted server-info-boot-note";
+    note.textContent = "Applying never restarts the server: the override arms the next boot.";
+    form.appendChild(note);
+    return { form, select, persistent, efi, button };
   }
 
   // ---- rendering ---------------------------------------------------------------------------
@@ -245,6 +333,7 @@
           time.textContent = stamp + " from the BMC via the hub";
           section.appendChild(time);
         }
+        if (domain.key === "boot") maybeBootEditor(section, state);
         children.push(section);
       }
       if (typeof mountPoint.replaceChildren === "function") mountPoint.replaceChildren(...children);
@@ -253,12 +342,70 @@
         for (const child of children) mountPoint.appendChild(child);
       }
     }
+    // The boot editor appears only under a successful boot read, only when the fleet called
+    // the session able to control, and it stays disabled while one submission is in flight.
+    let bootBusy = false;
+    let bootMessage = null;
+    async function submitBoot(state, requested) {
+      const server = state.server;
+      const fleetServer = (opts.root.kvmFleetServers || {})[server] || {};
+      const endpoint = fleetServer.endpoint;
+      const host = fleetServer.host;
+      const boot = state.bodies.boot;
+      if (!endpoint || !host || !boot) return;
+      const mode = requested.persistent ? "every boot" : "the next boot only";
+      const firmware = requested.efi ? "EFI" : "legacy";
+      const action = requested.device === "none" ? "Clear the boot override" :
+        "Boot " + server + " from " + requested.device;
+      const question = action + " (" + mode + ", " + firmware + ") on " + server +
+        " (BMC " + host + ")?\n\nThis never restarts the server: the override arms the next boot.";
+      if (typeof opts.root.confirm !== "function" || !opts.root.confirm(question)) return;
+      bootBusy = true;
+      bootMessage = null;
+      draw(controller.state);
+      const body = { device: requested.device, persistent: requested.persistent, efi: requested.efi,
+        confirm: { server, host, endpoint, device: requested.device, persistent: requested.persistent, efi: requested.efi },
+        reviewed: reviewedFrom(boot) };
+      const reply = await controller.fetchJson("bmc/" + encodeURIComponent(server) + "/boot-device",
+        { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(body) });
+      bootBusy = false;
+      if (reply.status === 200) {
+        bootMessage = { error: false, text: readbackNote(requested, reply.body && reply.body.readback) +
+          " No power action was sent." };
+      } else if (reply.status === 409) {
+        bootMessage = { error: true, text: (reply.body && reply.body.error) || "The override changed since review; review it again." };
+      } else if (reply.status === 403 || reply.status === 401) {
+        bootMessage = { error: true, text: "This session cannot change the boot override (any more)." };
+      } else {
+        bootMessage = { error: true, text: "The boot override change failed" + (reply.status ? " (" + reply.status + ")" : "") + "." };
+      }
+      controller.select(server);  // re-read every domain; a stale review refreshes what the operator sees
+    }
+    function maybeBootEditor(section, state) {
+      if (!canEditBoot(opts.root) || !state.bodies.boot || state.domains.boot.state !== "ok") return;
+      const fleetServer = (opts.root.kvmFleetServers || {})[state.server] || {};
+      const { form } = bootEditForm(document, {
+        server: state.server, host: fleetServer.host, endpoint: fleetServer.endpoint,
+        boot: state.bodies.boot, busy: bootBusy,
+        submit: (requested) => submitBoot(state, requested),
+      });
+      section.appendChild(form);
+      if (bootMessage) {
+        const note = document.createElement("p");
+        note.className = bootMessage.error ? "server-info-error" : "muted";
+        note.textContent = bootMessage.text;
+        note.setAttribute("role", bootMessage.error ? "alert" : "status");
+        section.appendChild(note);
+      }
+    }
     controller.onChange = draw;
     draw(controller.state);
     return { draw };
   }
 
-  const exported = { DOMAINS, emptyDomains, rowsFor, settle, createController, clearRestricted, renderSection, mount, ageText };
+  const exported = { DOMAINS, emptyDomains, rowsFor, settle, createController, clearRestricted, renderSection, mount, ageText,
+                     BOOT_DEVICES, canEditBoot, reviewedFrom, readbackNote, bootEditForm };
   if (typeof module === "object" && module.exports) module.exports = exported;
   root.kvmServerInfo = exported;
 
@@ -269,9 +416,10 @@
     document.addEventListener("DOMContentLoaded", () => {
       const mountPoint = document.getElementById("server-info-panel");
       if (!mountPoint) return;
-      async function fetchJson(path) {
+      async function fetchJson(path, options) {
         try {
-          const response = await root.fetch("/hub/api/" + path, { headers: { Accept: "application/json" } });
+          const response = await root.fetch("/hub/api/" + path,
+            Object.assign({ headers: { Accept: "application/json" } }, options || {}));
           let body = null;
           try { body = await response.json(); } catch (error) { body = null; }
           return { status: response.status, body };
@@ -280,7 +428,7 @@
         }
       }
       const controller = createController({ fetchJson });
-      mount(document, mountPoint, controller);
+      mount(document, mountPoint, controller, { root });
       document.addEventListener("servers:focus", (event) => {
         controller.select((event.detail && event.detail.server) || null);
       });
