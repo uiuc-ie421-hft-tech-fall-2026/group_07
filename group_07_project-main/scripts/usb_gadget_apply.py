@@ -143,6 +143,8 @@ def apply(root, profile, *, modprobe=None, restart=None):
     after = plan(root, profile)
     return {**after, "no_op": False, "changed": True,
             "previous_profile": state["current_profile"], "transition": f"{state['current_profile']}->{profile}",
+            "network_dependency": state["network_dependency"],
+            "network_dependency_warning": state["network_dependency_warning"],
             "hid_descriptor_reopen": "web_restart" if restart else "caller_required"}
 
 
