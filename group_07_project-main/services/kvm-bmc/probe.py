@@ -243,6 +243,11 @@ class RedfishClient:
         return {"OK": "ok", "Warning": "warn", "Critical": "crit"}.get(value, "unknown") if isinstance(value, str) else "unknown"
 
     @staticmethod
+    def sensor_state(value):
+        state = value.get("State") if isinstance(value, dict) else None
+        return "absent" if isinstance(state, str) and state.strip().lower() == "absent" else None
+
+    @staticmethod
     def short_string(value, limit=256):
         return value[:limit] if isinstance(value, str) else None
 
@@ -263,6 +268,8 @@ class RedfishClient:
             for link in related[:16]:
                 uri = link.get("@odata.id") if isinstance(link, dict) else None
                 if not isinstance(uri, str) or not re.fullmatch(r"/redfish/v1/[A-Za-z0-9_./-]{1,256}", uri):
+                    continue
+                if "//" in uri or ".." in uri.split("/"):
                     continue
                 if "/Memory/" not in uri:
                     continue
@@ -295,18 +302,23 @@ class RedfishClient:
             critical = self.number(item.get("UpperThresholdCritical"))
             if critical is not None:
                 entry["upper_critical"] = critical
+            if self.sensor_state(item.get("Status")) == "absent":
+                entry["state"] = "absent"
             sensors.append(entry)
         for index, item in enumerate((thermal.get("Fans") or [])[:32]):
             if not isinstance(item, dict):
                 continue
-            sensors.append({
+            entry = {
                 "id": self.short_string(item.get("MemberId")) or f"fan{index}",
                 "name": self.short_string(item.get("Name") or item.get("FanName")),
                 "value": self.number(item.get("Reading")),
                 "unit": self.short_string(item.get("ReadingUnits"), 32) or "RPM",
                 "status": self.health(item.get("Status")),
                 "locator": self.sensor_locator(item),
-            })
+            }
+            if self.sensor_state(item.get("Status")) == "absent":
+                entry["state"] = "absent"
+            sensors.append(entry)
         return sensors
 
     def snapshot(self):
@@ -332,6 +344,8 @@ class RedfishClient:
             critical = limits.get("UpperCritical") if isinstance(limits, dict) else None
             if isinstance(critical, dict) and self.number(critical.get("Reading")) is not None:
                 entry["upper_critical"] = critical["Reading"]
+            if self.sensor_state(item.get("Status")) == "absent":
+                entry["state"] = "absent"
             sensors.append(entry)
         if not sensors:
             sensors = self.thermal_sensors(chassis)

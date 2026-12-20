@@ -164,6 +164,16 @@ class BmcProbeTest(unittest.TestCase):
         self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": [
             {"@odata.id": "/redfish/v1/Systems/1/Memory/Slot1"},
             {"@odata.id": "/redfish/v1/Systems/1/Memory/CPU0_DIMM_A10"}]}), "CPU0_DIMM_A10")
+        for unsafe_uri in (
+            "/redfish/v1/Systems/1/../Memory/CPU0_DIMM_A1",
+            "/redfish/v1/../Systems/1/Memory/CPU0_DIMM_A1",
+            "/redfish/v1//Systems/1/Memory/CPU0_DIMM_A1",
+            "/redfish/v1/Systems/1/Memory//CPU0_DIMM_A1",
+            "/redfish/v1/Systems/1/Memory/..",
+        ):
+            with self.subTest(uri=unsafe_uri):
+                self.assertEqual(locate({"PhysicalContext": "Memory", "RelatedItem": [
+                    {"@odata.id": unsafe_uri}]}), "Memory")
 
     def test_dimm_temperature_attribution_and_reordering_stay_distinct(self):
         def snapshot_for(sensor_docs, order):
@@ -204,7 +214,9 @@ class BmcProbeTest(unittest.TestCase):
             "unit": "Cel", "status": "warn", "locator": "CPU0_DIMM_A10"})
         self.assertEqual(by_id["dimm-b1"], {
             "id": "dimm-b1", "name": "Memory Temperature", "value": None,
-            "unit": "Cel", "status": "unknown", "locator": "CPU0_DIMM_B1"})
+            "unit": "Cel", "status": "unknown", "state": "absent", "locator": "CPU0_DIMM_B1"})
+        self.assertNotIn("state", by_id["dimm-a1"])
+        self.assertNotIn("state", by_id["dimm-a10"])
         self.assertEqual(by_id["chassis-temp"]["locator"], "Chassis")
 
         # Dropping RelatedItem keeps generic sensors at Memory context with no guessed DIMM slot.
@@ -246,6 +258,8 @@ class BmcProbeTest(unittest.TestCase):
         self.assertEqual((thermal_fwd["t-a1"]["locator"], thermal_fwd["t-a10"]["locator"]),
                          ("CPU0_DIMM_A1", "CPU0_DIMM_A10"))
         self.assertIsNone(thermal_fwd["t-b1"]["value"])
+        self.assertEqual((thermal_fwd["t-b1"]["status"], thermal_fwd["t-b1"]["state"]), ("unknown", "absent"))
+        self.assertNotIn("state", thermal_fwd["t-a1"])
         self.assertEqual(thermal_fwd["t-board"]["locator"], "SystemBoard")
         self.assertTrue(all(entry["unit"] == "Cel" for entry in thermal_fwd.values()))
 
@@ -290,6 +304,36 @@ class BmcProbeTest(unittest.TestCase):
         self.assertEqual(by_id["bad-types"], {
             "id": "bad-types", "name": None, "value": 45,
             "unit": None, "status": "unknown", "locator": None})
+
+    def test_sensor_state_preserves_absent_without_changing_status(self):
+        resources = {
+            "/redfish/v1/": {"Chassis": {"@odata.id": "/redfish/v1/Chassis"}},
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {"Thermal": {"@odata.id": "/redfish/v1/Chassis/1/Thermal"}},
+            "/redfish/v1/Chassis/1/Thermal": {
+                "Temperatures": [
+                    {"MemberId": "t-enabled", "Name": "Inlet", "ReadingCelsius": 24,
+                     "Status": {"State": "Enabled", "Health": "OK"}},
+                    {"MemberId": "t-absent", "Name": "DIMM_B1", "ReadingCelsius": None,
+                     "Status": {"State": "Absent"}},
+                    {"MemberId": "t-absent-health", "Name": "DIMM_B2", "ReadingCelsius": None,
+                     "Status": {"State": " absent ", "Health": "OK"}},
+                ],
+                "Fans": [
+                    {"MemberId": "f-absent", "Name": "FAN5", "Reading": None,
+                     "Status": {"State": "Absent"}},
+                    {"MemberId": "f-present", "Name": "FAN1", "Reading": 1800,
+                     "Status": {"State": "Enabled", "Health": "OK"}},
+                ],
+            },
+        }
+        sensors = probe.RedfishClient({"enabled": True}, resources.__getitem__).snapshot()["sensors"]
+        by_id = {entry["id"]: entry for entry in sensors}
+        self.assertNotIn("state", by_id["t-enabled"])
+        self.assertEqual((by_id["t-absent"]["status"], by_id["t-absent"]["state"]), ("unknown", "absent"))
+        self.assertEqual((by_id["t-absent-health"]["status"], by_id["t-absent-health"]["state"]), ("ok", "absent"))
+        self.assertEqual((by_id["f-absent"]["status"], by_id["f-absent"]["state"]), ("unknown", "absent"))
+        self.assertNotIn("state", by_id["f-present"])
 
     def test_production_http_error_is_probe_error_and_optional_branch_degrades(self):
         client = probe.RedfishClient(probe.read_config(self.config))
